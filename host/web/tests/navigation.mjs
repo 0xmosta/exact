@@ -32,7 +32,7 @@ const jsBuild = (plan, out) => {
 };
 if (js) jsBuild('app.plan', dist);
 else cpSync(process.env.EXACT_ROUTER_DIST, dist, { recursive: true });
-if (!js) for (const name of ['motion-glue.js', 'collection-glue.js']) cpSync('host/web/' + name, dist + '/' + name);
+if (!js) for (const name of ['motion-glue.js', 'touch-action.js', 'collection-glue.js']) cpSync('host/web/' + name, dist + '/' + name);
 const bytes = [...readFileSync(dir + '/app.plan')];
 if (!js) {
   const plan = Buffer.from(bytes), envelope = JSON.parse(readFileSync(dist + '/exact.json', 'utf8'));

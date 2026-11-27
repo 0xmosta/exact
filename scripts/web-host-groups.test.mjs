@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { webHostFiles } from './app.mjs';
 import { suiteBrowser } from './agent-launch.mjs';
 import { engineTests } from './coverage.mjs';
-import { buildHostGlue, MODULE_PRELUDE } from '../host/web-js/glue.mjs';
+import { buildHostGlue, MODULE_PRELUDE, stageHostGlue } from '../host/web-js/glue.mjs';
 import { glueDeclarations } from '../host/web/tests/glue-fixture.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +18,17 @@ const engineTest = await engineTests(['chromium']);
 const GROUPS = ['base', 'module', 'storage', 'rust', 'gpu', 'gpuModules', 'native', 'development'];
 // Groups that always ship with another: storage ships whenever module does (an app with app.ts; scripts/app.mjs).
 const WITH = { module: ['storage'] };
+
+test('staged JS motion glue links its contact policy without the source tree', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-web-motion-'));
+  try {
+    stageHostGlue(ROOT, dir);
+    const { reorderPress } = await import(join(dir, 'motion-glue.js'));
+    expect(reorderPress({ pointerType: 'mouse' }).move()).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 engineTest.chromium('built wasm storage saves across reloads without declared documents', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'exact-web-storage-'));
