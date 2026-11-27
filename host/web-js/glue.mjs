@@ -169,8 +169,12 @@ export async function buildHostGlue(root, { production = false, packageViews = f
     for (const name of HOST_ENTRIES) {
       writeFileSync(resolve(stage, name), await bundleHostModule(root, name, { production, packageViews }));
     }
-    const admission = await import(resolve(root, 'host/web/grant-admission.js'));
-    writeFileSync(resolve(stage, 'grant-admission.js'), `export { ${Object.keys(admission).join(', ')} } from './navigation.js';\n`);
+    // The shipped grant-admission.js asks navigation.js for every name: one it lacks unlinks each importer at run time.
+    const names = Object.keys(await import(resolve(root, 'host/web/grant-admission.js')));
+    const navigation = new Set(new Bun.Transpiler({ loader: 'js' }).scan(readFileSync(resolve(stage, 'navigation.js'), 'utf8')).exports);
+    const missing = names.filter(name => !navigation.has(name));
+    if (missing.length) throw new Error(`host/web/grant-admission.js exports ${missing.join(', ')}, which navigation.js does not re-export`);
+    writeFileSync(resolve(stage, 'grant-admission.js'), `export { ${names.join(', ')} } from './navigation.js';\n`);
     writeFileSync(resolve(stage, 'module-prelude.js'), modulePrelude(root));
     // Readers may already have a published module open while another build finishes.
     for (const name of BUILT_HOST_FILES) {
