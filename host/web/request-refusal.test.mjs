@@ -14,7 +14,7 @@ import { cdpBrowser, chromium } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
 import { bundleHostModule, localImports } from '../web-js/glue.mjs';
-import { runtimeSource, stageRuntime } from './tests/stand-ins.mjs';
+import { runtimeSource, stageRuntime, stageHostHelpers } from './tests/stand-ins.mjs';
 const { unavailable } = chromium(), chromeTest = need('chrome', unavailable);
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -468,6 +468,7 @@ test('the production file command refuses a source outside the admitted fs.read 
   writeFileSync(resolve(dir, 'rt-stub.js'), `export const journal=[],clock={now:0,agent:true},inflight={n:0},Hosts={},OnHooks={},Views=new Map(),data={appId:'test.files'};export const nextTicket=()=>1,viewId=()=>1,painted=()=>Promise.resolve(),pressFeedback=()=>{};\n`);
   writeFileSync(resolve(dir, 'navigation-stub.js'), `export { inertAncestor, liveById } from './navigation.js';\nexport const reportPlace=()=> ['en','UTC','1'].join(String.fromCharCode(0));\n`);
   writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(ROOT, 'host/web-js/admission.js'), 'utf8')));
+  stageHostHelpers(dir);
   for (const name of ['grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
   const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { getElementById: () => ({ localName: 'button', isConnected: true, getAttribute: () => null, dispatchEvent() {}, closest: () => null }), contains: () => true /* liveById: a live, attached element */ } });
@@ -854,6 +855,7 @@ test('rust-data decodes an ABI child scope before the production executor refuse
     const source = localImports(readFileSync(resolve(ROOT, 'host/web-js', name), 'utf8'));
     writeFileSync(resolve(dir, name), source);
   }
+  stageHostHelpers(dir);
   for (const name of ['http-body.js', 'grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
   writeFileSync(resolve(dir, 'admission-data.js'), `import {createGrantSet} from './admission.js';export const rustGrantSet=createGrantSet(${JSON.stringify(set)}),tsGrantSet=createGrantSet(${JSON.stringify(normalized(''))});\n`);
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
@@ -899,7 +901,7 @@ test('ts-data installs the native Store facade and a later gpu-glue shader uses 
   const set = normalized('secret.keep token');
   const app = resolve(dir, 'source.js');
   writeFileSync(app, `export const appId='test.ts';export const grants='secret.keep token';export function answer(name,args,store){return name==='kept'?String(store.get('exact.kept.answer')):store.get('token')}\n`);
-  writeFileSync(resolve(dir, 'ts-data.js'), readFileSync(resolve(ROOT, 'host/web-js/ts-data.js'), 'utf8')
+  writeFileSync(resolve(dir, 'ts-data.js'), runtimeSource('ts-data.js')
     .replace('__APP_TS__', pathToFileURL(app).href).replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
   writeFileSync(resolve(dir, 'rt-stub.js'), `export const clock={agent:false,now:0},journal=[],Resources=[],inflight={n:0};export const drive=()=>{},time=()=>{},Origin={now:()=>"app"};export const checkpoint=()=>({kept:null});export const commit=f=>f();export const R=()=>{};export const painted=()=>Promise.resolve();export const canvasCommitted=()=>Promise.resolve();\n`);
   // The runtime's objects as ts-data.js reads them (rt-link.js): the stub's, in an object other modules may add to.
@@ -907,6 +909,7 @@ test('ts-data installs the native Store facade and a later gpu-glue shader uses 
   writeFileSync(resolve(dir, 'names.js'), `export const sourceTypes={read:[[],'s'],kept:[[],'s']};\n`);
   writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(ROOT, 'host/web-js/admission.js'), 'utf8')));
   writeFileSync(resolve(dir, 'admission-data.js'), `import {createGrantSet} from './admission.js';export const tsGrantSet=createGrantSet(${JSON.stringify(set)});\n`);
+  stageHostHelpers(dir);
   for (const name of ['grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
   writeFileSync(resolve(dir, 'gpu-glue.js'), await bundleHostModule(ROOT, 'gpu-glue.js'));
   writeFileSync(resolve(dir, 'ts-fetch.js'), runtimeSource('ts-fetch.js')); writeFileSync(resolve(dir, 'shape.js'), runtimeSource('shape.js')); writeFileSync(resolve(dir, 'uploads.js'), runtimeSource('uploads.js'));
@@ -967,7 +970,7 @@ export function answer(name, args, store, storage) {
   return name === 'later' ? Promise.resolve(answers.spread) : answers[args[0]];
 }
 `);
-  writeFileSync(resolve(dir, 'ts-data.js'), readFileSync(resolve(ROOT, 'host/web-js/ts-data.js'), 'utf8')
+  writeFileSync(resolve(dir, 'ts-data.js'), runtimeSource('ts-data.js')
     .replace('__APP_TS__', pathToFileURL(app).href).replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
   writeFileSync(resolve(dir, 'rt.js'), `export const clock={agent:false,now:0},journal=[],Resources=[],inflight={n:0};export const drive=()=>{},time=()=>{},Origin={now:()=>"app"};export const checkpoint=()=>({kept:null});export const commit=f=>f();export const R=()=>{};export const painted=()=>Promise.resolve();export const canvasCommitted=()=>Promise.resolve();\n`); writeFileSync(resolve(dir, 'rt-link.js'), "import * as rt from './rt.js'; export { rt };\n"); // (and rt-link.js, ts-stream.js's way to them)
   writeFileSync(resolve(dir, 'rt-link.js'), "import * as rt from './rt.js'; export { rt };\n");
@@ -975,6 +978,7 @@ export function answer(name, args, store, storage) {
   writeFileSync(resolve(dir, 'names.js'), `export const sourceTypes={ledger:[["s"],${ledger}],later:[[],${ledger}],read:[[],"s"],stream:[[],"s"]};\n`);
   writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(ROOT, 'host/web-js/admission.js'), 'utf8')));
   writeFileSync(resolve(dir, 'admission-data.js'), `import {createGrantSet} from './admission.js';export const tsGrantSet=createGrantSet(${JSON.stringify(normalized('fs.read app:/data'))});\n`);
+  stageHostHelpers(dir);
   for (const name of ['grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js', 'storage-environment.js', 'http-body.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
   for (const name of ['ts-fetch.js', 'ts-stream.js', 'ts-body-from.js', 'shape.js', 'uploads.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
   try {
@@ -1132,13 +1136,14 @@ export function answer(name, args, store, storage) {
     : storage.fs[name]('app:/data/file', new Uint8Array([1])))
     .then(() => 'unexpected success', error => error.kind + ':' + error.code);
 }`);
-    writeFileSync(resolve(dir, 'ts-data.js'), readFileSync(resolve(ROOT, 'host/web-js/ts-data.js'), 'utf8')
+    writeFileSync(resolve(dir, 'ts-data.js'), runtimeSource('ts-data.js')
       .replace('__APP_TS__', './source.js').replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
     writeFileSync(resolve(dir, 'rt.js'), 'export const clock={now:0},journal=[],Resources=[],inflight={n:0};export const drive=()=>{},time=()=>{},Origin={now:()=>"app"};export const checkpoint=()=>({kept:null});export const commit=f=>f();export const R=()=>{};export const painted=()=>Promise.resolve();export const canvasCommitted=()=>Promise.resolve();');
     writeFileSync(resolve(dir, 'rt-link.js'), "import * as rt from './rt.js'; export { rt };\n");
     writeFileSync(resolve(dir, 'names.js'), `export const sourceTypes=${JSON.stringify(Object.fromEntries([...methods, 'open', 'work', 'directories', 'document', 'known-folder', 'known-copy'].map(n => [n, [[], 's']])))};`);
     writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(ROOT, 'host/web-js/admission.js'), 'utf8')));
     writeFileSync(resolve(dir, 'admission-data.js'), `import {createGrantSet} from './admission.js';export const tsGrantSet=createGrantSet(${JSON.stringify(normalized(spec))});`);
+    stageHostHelpers(dir);
     for (const name of ['grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js', 'http-body.js', 'storage-environment.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
     writeFileSync(resolve(dir, 'ts-fetch.js'), runtimeSource('ts-fetch.js')); writeFileSync(resolve(dir, 'shape.js'), runtimeSource('shape.js')); writeFileSync(resolve(dir, 'uploads.js'), runtimeSource('uploads.js'));
     // No storage adapters are installed: a grant refusal must not need them.
@@ -1164,6 +1169,7 @@ export function answer(name, args, store, storage) {
 test('storage re-homes an answer\'s writes to the background before retiring it', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-rehome-'));
   try {
+    stageHostHelpers(dir);
     cpSync(resolve(ROOT, 'host/web/storage.js'), resolve(dir, 'storage.js'));
     writeFileSync(resolve(dir, 'grant-admission.js'), hostFixtureFile(resolve(ROOT, 'host/web/grant-admission.js')));
     writeFileSync(resolve(dir, 'storage-environment.js'), "export const directories = {}; export const agentStorageRefusal = 'no store'; export const agentReads = []; export const emptyRead = () => []; export const storageKey = () => 'k';");
@@ -1278,6 +1284,7 @@ try {
   writeFile: () => new Promise(ok => globalThis.land.push(() => ok(''))),
   readFile: () => new Promise(ok => globalThis.land.push(() => ok('contents'))),
 });`);
+  stageHostHelpers(dir);
   cpSync(resolve(ROOT, 'host/web/storage.js'), resolve(dir, 'storage.js'));
   writeFileSync(resolve(dir, 'grant-admission.js'), hostFixtureFile(resolve(ROOT, 'host/web/grant-admission.js')));
   const worker = new Worker(pathToFileURL(workerPath), { type: 'module' });
@@ -1337,6 +1344,7 @@ ${body}
   writeFile: () => new Promise(ok => { globalThis.writes++; globalThis.land.push(() => ok('')); }),
   readFile: () => new Promise(ok => globalThis.land.push(() => ok('contents'))),
 });`);
+  stageHostHelpers(dir);
   cpSync(resolve(ROOT, 'host/web/storage.js'), resolve(dir, 'storage.js'));
   writeFileSync(resolve(dir, 'grant-admission.js'), hostFixtureFile(resolve(ROOT, 'host/web/grant-admission.js')));
   const worker = new Worker(pathToFileURL(resolve(dir, 'worker.mjs')), { type: 'module' });
