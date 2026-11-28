@@ -150,7 +150,9 @@ virtual clock retains its virtual time.
 - **Each test sets up what it uses.** macOS XCTest classes run one per process
   (`host/apple/xctest.mjs`). iOS classes share processes: the bare and hosted
   runs each divide their classes between two simulator clones, and the touch
-  run uses one app. A class's tests can fall in more than one run, and the
+  run's tests share one hosted process, one after another, but a test that says
+  `missing("process", …)`, which runs after them in a process of its own. A
+  class's tests can fall in more than one run, and the
   classes that precede a class differ from run to run, so a class cannot rely
   on an earlier class. The bundle installs the development composition as it
   loads (`TestsInstall.swift`), so the capabilities a
@@ -314,6 +316,13 @@ fixtures and exposes no menu. Nonadjacent selection, repeated-URL identity and
 authored navigation through the menu remain unqualified there.
 Tests that declare `missing("touch", …)` run on the selected simulator without
 clones, so their fixture and the touch runner share one screen.
+A touch test whose real touch must reach a window over the keys' picture also
+declares `missing("process", …)` and checks that no keys have shown in its
+process (`TestKeys.shown`): on the iPhone 18 Pro with iOS 27.0, once another
+test's keys have shown, a later test's window receives no real touch over the
+picture, while an app makes its window before its keys ever show. The bundle
+starts the keyboard's window watch as it loads (`TestKeys.install`), as an app's
+first `ExactView` does before its keys show.
 
 With `EXACT_SIM` naming an iPhone Duo, rebuild Duo Lab and the host fixture, then run
 `bun scripts/smoke.mjs duo --only navigation,navigation-gestures,host-navigation`.

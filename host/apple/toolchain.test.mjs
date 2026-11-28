@@ -613,6 +613,38 @@ for (const kept of [false, true]) test(`hosted touches keep device ownership thr
   expect(locked).toBe(false);
 }));
 
+for (const only of [null, ['AloneTests']]) test(`a touch test that says missing("process", …) runs ${only ? 'alone, and no run goes unnamed, when it is all --only selects' : 'after the shared touch tests in a process of its own, through one handoff'}`, () => iosRunsFixture(async ({ opening, options }) => {
+  writeFileSync(resolve(options.pkg, 'tests/ExactKitTests/AloneTests.swift'), `class AloneTests: XCTestCase {
+    func testAlone() {
+      throw missing("touch", "the keys' picture")
+      throw missing("process", "no keys shown before")
+    }
+  }`);
+  const events = [];
+  opening.mockImplementation(async () => ({
+    kept: false, pid: 123,
+    async handoff() { events.push('handoff'); return { port: 1234, token: 'fixture-token' }; },
+    async close() { events.push('close'); },
+    async end() { events.push('end'); return null; },
+  }));
+  await iosTestRuns({ ...options, only, runApple: (command, args, { env } = {}) => {
+    if (args[0] !== 'test-without-building') return;
+    // An xcodebuild that names no test runs every test
+    expect(args.some(a => a.startsWith('-only-testing:') || a.startsWith('-skip-testing:'))).toBe(true);
+    if (env.TEST_RUNNER_EXACT_TOUCH_PORT === undefined) return;
+    expect([env.TEST_RUNNER_EXACT_TOUCH_PORT, env.TEST_RUNNER_EXACT_TOUCH_TOKEN]).toEqual(['1234', 'fixture-token']);
+    events.push(args.filter(a => a.startsWith('-only-testing:')).map(a => a.slice('-only-testing:ExactKitTests/'.length)).join(' '));
+  } });
+  expect(events).toEqual(['handoff', ...(only ? [] : ['FixtureTests/testTouch']), 'AloneTests/testAlone', 'end']);
+}));
+
+test('a test that says missing("process", …) without missing("touch", …) is refused', () => iosRunsFixture(async ({ options }) => {
+  writeFileSync(resolve(options.pkg, 'tests/ExactKitTests/AloneTests.swift'), `class AloneTests: XCTestCase {
+    func testAlone() { throw missing("process", "no keys shown before") }
+  }`);
+  await expect(iosTestRuns({ ...options, runApple: () => {} })).rejects.toThrow('AloneTests/testAlone: missing("process", …) without missing("touch", …)');
+}));
+
 test('the iOS tests build without coverage into the derived data that every test run names', () => iosRunsFixture(async ({ opening, options }) => {
   opening.mockImplementation(async () => ({ kept: false, pid: 123, handoff: () => ({ port: 1234, token: 'fixture-token' }), close: async () => {}, end: async () => null }));
   const builds = [], runs = [];
