@@ -2330,7 +2330,7 @@ host.
 | Zero or one `WheelEvent` (the action takes it or leaves it) | `wheel` |
 | Zero or one `HistorySwipeEvent` (the action takes it or leaves it) | `historyswipe`, on the navigation root |
 | Zero or one `ScrollDragEvent` (the action takes it or leaves it) | `scrolldragend`: the release velocity and where the scroll will stop (below) |
-| Zero or one `DragEvent` (the action takes it or leaves it) | `drop`, `dragenter`, `dragleave`, `dragstart`, `dragend` |
+| Zero or one `DragEvent` (the action takes it or leaves it) | `drop`, `dragenter`, `dragover`, `dragleave`, `dragstart`, `dragend` |
 | Zero or one `ClipboardEvent` (the action takes it or leaves it) | `copy`, `cut`, `paste` ([clipboard](#clipboard)) |
 | Zero or one `FocusEvent` (the action takes it or leaves it) | `focusin`, `focusout`: `target` is the focused element's `id` (or `""`); `relatedTarget` is `some(id)` for the other element or `none` |
 | Zero or one `Selection` (the action takes it or leaves it) | `selectionchange`, on a `text` ([text selection](#text-selection)) |
@@ -2660,7 +2660,7 @@ the drag carries files, plain text or a link and its source allows a copy
 (LLP 1094.001): its `DragEvent` is `offsetX`, `offsetY`, `files` (a
 `string[]` of `doc:` handles minted as a picker's are, LLP 1069.010 D1,
 readable under `fs.read doc:/`), `text`, `url`, `dropEffect` (`"copy"`, the
-operation Exact takes) and the modifiers. `text` is
+operation Exact takes), the modifiers, and `clientX` and `clientY` (the point from the viewport, `frame()`'s space). `text` is
 the drag's plain text, its items' joined by line breaks; `url` is its first
 link that is not a file (a `file:` URL is a file), of any scheme, so check
 it before following it. Each is `""` when the drag has none, so a link
@@ -2736,10 +2736,39 @@ column dragenter=entered dragleave=left drop=took position="relative"
       text "Drop files to attach" role="status"
 ```
 
-Web, macOS, iOS and Windows support these events. The driver's
-`tap <target> dragenter [<path…>] [--text "…"] [--url "…"]` brings that drag over the target and leaves it there (for a
-screenshot); `tap <target> drop …` drops it, and `tap <target>
-dragleave` takes it away undropped.
+The web, macOS, iOS, Android, Linux and Windows support these events; tvOS and the terminal take no drag. The driver's
+`tap <target> dragenter [<path…>] [--text "…"] [--url "…"] [at <x> <y>]` brings that drag over the target, at that
+point from its top left or its middle, and leaves it there (for a screenshot); another `dragenter` with the same
+paths, text and link moves it; `tap <target> drop … [at <x> <y>]` drops it, and `tap <target> dragleave` takes it
+away undropped.
+
+`dragover` is DOM's `dragover` heard as a notification (LLP 1094.000 D18): a node that declares it hears where a drag
+is while it is over its box, to draw where a drop would land, such as the line between two rows. It decides
+nothing: what a drop there does is still what `drop` declares. Each node under the drag that declares it hears it,
+innermost first, at its own offsets, at most once a display frame and only when its record changed: the offsets,
+`clientX` and `clientY`, the modifiers, or its `dropEffect`, which is `"copy"` when a release there would deliver
+the drop to this node and `"none"` otherwise (over a nested `drop`, over a field that keeps the drag, or where nothing
+takes it). A still drag over content that scrolls or moves hears the new point; one held still over still content
+hears nothing more. It comes after the node's `dragenter`, none comes after its `dragleave` or the drop, and the drop
+carries its own point, which an action places by:
+
+```text
+state rows = ["Fuji", "Rainier", "Hood"]
+state line = -1
+action moved(e: DragEvent)
+  line = e.dropEffect == "copy" ? min(rows.length, max(0, round(e.offsetY / 44))) : -1
+action left
+  line = -1
+action took(e: DragEvent)
+  line = -1
+  rows = rows.slice(0, round(e.offsetY / 44)).concat([e.text]).concat(rows.slice(round(e.offsetY / 44)))
+column dragover=moved dragleave=left drop=took position="relative"
+  for row in rows key=row
+    text row height=44
+```
+
+Rows of differing heights count the rows above the point with `frame(id)`: `rows.filter(r => frame(r).y +
+frame(r).height / 2 <= e.clientY).length`. Every host that takes a drag supports it.
 
 `draggable` is HTML's attribute: a node a person can lift and drop into
 another app, a boolean that may be bound, on a box, a `link`, a `button` or

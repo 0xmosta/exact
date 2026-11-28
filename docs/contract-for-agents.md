@@ -5707,7 +5707,8 @@ handles of any type, a folder's included, with the drag's `text` and `url`,
 and takes a file drag over a field inside its node (a dropped file is lent:
 copy an attachment the app keeps, [taking a drop](recipes/drag-in.md)); an app can show a drop
 overlay at `dragenter`, which the `drop` action clears when the drop lands
-and `dragleave` clears otherwise; a `paste`'s `ClipboardEvent` carries `files` too. See
+and `dragleave` clears otherwise, and `dragover` tells a node where the drag is, at most once a frame, to draw where a
+drop would land (it decides nothing); a `paste`'s `ClipboardEvent` carries `files` too. See
 [Pointer](contract-grammar.md#pointer) and [Clipboard](contract-grammar.md#clipboard).
 A Paste button can send a mutation that calls `@exact/clipboard`'s `readText()` with the
 `clipboard.read` grant. To insert the result at the caret, call `setRangeText(id, text)`

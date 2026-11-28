@@ -738,7 +738,7 @@ async function openWebUnlocked({
         }
         const r = id == null ? null : (await ask({ op: 'layout' })).nodes.find(n => n.id === id);
         if (id != null && (!r || (r.w === 0 && r.h === 0))) throw new Error(`view ${id} has no box on screen`);
-        const point = ['contextmenu', 'mouse', 'auxclick', 'clicks', 'dblclick', 'wheel', 'press'].includes(kind)
+        const point = ['contextmenu', 'mouse', 'auxclick', 'clicks', 'dblclick', 'wheel', 'press', 'drop', 'dragenter'].includes(kind)
           ? opts.at
           : null;
         // CDP's bits for the modifiers held: Alt 1, Control 2, Meta 4, Shift 8.

@@ -1332,6 +1332,7 @@ impl Em<'_> {
                 | EventKind::Wheel
                 | EventKind::Drop
                 | EventKind::Dragenter
+                | EventKind::Dragover // @ref LLP 1094.000 D18: documents-glue.js's hover.
                 | EventKind::Dragleave
                 | EventKind::Dragstart // @ref LLP 1094.000 D16: drag-out.js tells the node.
                 | EventKind::Dragend

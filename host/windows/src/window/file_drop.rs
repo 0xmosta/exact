@@ -45,8 +45,11 @@ use winit::{
     window::WindowId,
 };
 
+/// What OLE tells the window of a drag: where it is, with the modifiers
+/// held and whether its source allows a copy, which the presenter keeps for
+/// `dragover`'s answer (LLP 1094.000 D18); its leave; its drop.
 enum Drag {
-    Over(POINTL, MODIFIERKEYS_FLAGS),
+    Over(POINTL, MODIFIERKEYS_FLAGS, bool),
     Leave,
     Drop(POINTL, MODIFIERKEYS_FLAGS, Dropped),
 }
@@ -202,7 +205,11 @@ impl IDropTarget_Impl for Target_Impl {
     ) -> Result<()> {
         let effect = unsafe { effect.as_mut() }.ok_or(E_POINTER)?;
         let answer = if self.carries.get() {
-            (self.dispatch)(Drag::Over(*pt, keys))
+            (self.dispatch)(Drag::Over(
+                *pt,
+                keys,
+                *effect & DROPEFFECT_COPY != DROPEFFECT_NONE,
+            ))
         } else {
             Answer::default()
         };
@@ -342,7 +349,7 @@ fn dispatch<D: DataSource>(
             p.drag_left();
             Answer::default()
         }
-        Drag::Over(pt, keys) | Drag::Drop(pt, keys, _) => {
+        Drag::Over(pt, keys, _) | Drag::Drop(pt, keys, _) => {
             let mut pt = POINT { x: pt.x, y: pt.y };
             if !unsafe { ScreenToClient(hwnd, &mut pt) }.as_bool() {
                 return Answer::default();
@@ -361,10 +368,16 @@ fn dispatch<D: DataSource>(
                     takes: p.dropped(at, held, &dropped).is_some(),
                     scrolls: false,
                 },
-                _ => Answer {
-                    takes: p.drag_over(at, held).is_some(),
-                    scrolls: p.drag_scrolls(),
-                },
+                _ => {
+                    // Whether a drag carries files decides only an Android field's answer
+                    if let Drag::Over(_, _, copy) = drag {
+                        p.drag_offer(false, copy);
+                    }
+                    Answer {
+                        takes: p.drag_over(at, held).is_some(),
+                        scrolls: p.drag_scrolls(),
+                    }
+                }
             }
         }
     };

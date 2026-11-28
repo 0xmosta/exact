@@ -161,6 +161,69 @@ test('a column takes dropped text and links, and a text drag over its textarea i
   }
 }, 60000);
 
+// LLP 1094.000 D18 on the JS target: a list that hears `dragover` hears where the agent's held drag is at each
+// `dragenter` step's own frame, at the step's point, once for each change; another payload ends the held drag first;
+// the drop lands at its own point with no `dragover` between the move and the release.
+test('a list hears where a held drag is, and the drop lands at its own point', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..');
+  mkdirSync(resolve(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(resolve(root, 'target/drop-hover-test-'));
+  let browser, server;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Drop Hover Test', app: { id: 'test.drop-hover', name: 'Drop Hover Test' }, host: { web: {} } }));
+    writeFileSync(resolve(dir, 'app.contract'), `component DropHover
+  state log = ""
+  action entered(e: DragEvent)
+    log = \`\${log}enter;\`
+  action moved(e: DragEvent)
+    log = \`\${log}over \${e.offsetY} \${e.clientY - e.offsetY} \${e.dropEffect};\`
+  action left
+    log = \`\${log}leave;\`
+  action took(e: DragEvent)
+    log = \`\${log}drop \${e.offsetY} \${e.text};\`
+  view
+    column padding=0
+      text "above" height=40
+      column testId="list" width=300 height=200 dragenter=entered dragover=moved dragleave=left drop=took
+        text "row"
+`);
+    const dist = resolve(dir, 'dist');
+    const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'drop-hover-test', '--out', dist, '--render', 'none'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
+    });
+    const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+    expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path.startsWith('/shared/')) return new Response(Bun.file(resolve(root, 'host/web', path.slice('/shared/'.length))));
+      const file = resolve(dist, path === '/' ? 'index.html' : path.slice(1));
+      return existsSync(file) ? new Response(Bun.file(file)) : new Response('Not found', { status: 404 });
+    } });
+    browser = await open({ host: 'web', url: server.url.href, size: [800, 800] });
+    const log = async () => (await browser.state()).slots.log.split(';').filter(Boolean);
+    await browser.tap('list', { dragenter: [], text: 'Fuji', at: [10, 60] });
+    const [enter, first] = await log();
+    expect(enter).toBe('enter');
+    const [, offset, top, effect] = first.split(' ');
+    expect({ offset, effect }).toEqual({ offset: '60', effect: 'copy' });
+    // The same drag moved: its new point at the step's own frame, on the same visit
+    await browser.tap('list', { dragenter: [], text: 'Fuji', at: [10, 90] });
+    expect((await log()).slice(2)).toEqual([`over 90 ${top} copy`]);
+    await browser.tap('list', { dragenter: [], text: 'Fuji', at: [10, 90] });
+    expect((await log()).length).toBe(3);
+    // Another payload ends the held drag first
+    await browser.tap('list', { dragenter: [], text: 'Rainier', at: [10, 90] });
+    expect((await log()).slice(3)).toEqual(['leave', 'enter', `over 90 ${top} copy`]);
+    // The drop at its own point: no dragover between the move and the release
+    await browser.tap('list', { drop: [], text: 'Rainier', at: [10, 120] });
+    await browser.clock('settle');
+    expect((await log()).slice(6)).toEqual(['drop 120 Rainier']);
+  } finally {
+    await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
 for (const runtime of ['JS', 'wasm']) {
   const check = need('fixture', runtime === 'wasm' && !process.env.EXACT_WEB_DIST ? 'name a wasm web build with EXACT_WEB_DIST' : null);
   check(`${runtime}: tapping a file input holds one picker for a choice or cancellation`, async () => {

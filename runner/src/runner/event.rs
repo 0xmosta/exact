@@ -196,6 +196,11 @@ pub enum Event {
     /// its own descendants hears it); its `files` are empty, as the DOM's are
     /// until the drop.
     Dragenter(super::DropEvent),
+    /// That drag is over the view's box at a new point (DOM's `dragover`,
+    /// LLP 1094.000 D18): at most once a display frame, the latest, its
+    /// `drop_effect` the host's answer for the view there. It decides
+    /// nothing.
+    Dragover(super::DropEvent),
     /// That drag left the view's box or was cancelled (DOM's `dragleave`,
     /// likewise); a drop sends none, as the DOM's does.
     Dragleave(super::DropEvent),
@@ -404,46 +409,6 @@ pub struct KeyModifiers {
     pub meta: bool,
 }
 
-impl KeyModifiers {
-    /// The modifiers a host writes as a chord prefix with no key —
-    /// `Shift+Meta`, `Control+`, or nothing — as [`KeyModifiers::split`]
-    /// names them; `None` for any other word.
-    pub fn held(prefix: &str) -> Option<Self> {
-        let mut held = Self::default();
-        for name in prefix.split('+').filter(|n| !n.is_empty()) {
-            *match name {
-                "Shift" => &mut held.shift,
-                "Control" => &mut held.ctrl,
-                "Alt" => &mut held.alt,
-                "Meta" => &mut held.meta,
-                _ => return None,
-            } = true;
-        }
-        Some(held)
-    }
-
-    /// A key as a host writes it, split: the modifiers named before it with
-    /// any of `Shift+`, `Control+`, `Alt+` and `Meta+`, and the key's name —
-    /// the chord syntax of `aria-keyshortcuts` and Playwright
-    /// (`"Shift+Enter"`, `"Meta+s"`, `"+"`, `"Shift++"`). A bare name holds
-    /// no modifier.
-    pub fn split(chord: &str) -> (Self, &str) {
-        let mut held = Self::default();
-        let mut rest = chord;
-        while let Some((name, key)) = rest.split_once('+').filter(|(_, key)| !key.is_empty()) {
-            *match name {
-                "Shift" => &mut held.shift,
-                "Control" => &mut held.ctrl,
-                "Alt" => &mut held.alt,
-                "Meta" => &mut held.meta,
-                _ => break,
-            } = true;
-            rest = key;
-        }
-        (held, rest)
-    }
-}
-
 impl Event {
     /// The bit of a host's event kind that marks a person's act the host
     /// identified where only a person can begin it (LLP 1123 D6).
@@ -571,6 +536,7 @@ impl Event {
             Event::MidiMessage(m) => Some(m.value()),
             Event::Drop(d)
             | Event::Dragenter(d)
+            | Event::Dragover(d)
             | Event::Dragleave(d)
             | Event::Dragstart(d)
             | Event::Dragend(d) => Some(d.value()),
@@ -856,6 +822,7 @@ impl<D: DataSource> Runner<D> {
             Event::Wheel(_) => "wheel",
             Event::Drop(_) => "drop",
             Event::Dragenter(_) => "dragenter",
+            Event::Dragover(_) => "dragover",
             Event::Dragleave(_) => "dragleave",
             Event::Dragstart(_) => "dragstart",
             Event::Dragend(_) => "dragend",
@@ -1066,6 +1033,7 @@ impl<D: DataSource> Runner<D> {
             Event::Wheel(_) => (EventKind::Wheel, None, "wheel"),
             Event::Drop(_) => (EventKind::Drop, None, "drop"),
             Event::Dragenter(_) => (EventKind::Dragenter, None, "dragenter"),
+            Event::Dragover(_) => (EventKind::Dragover, None, "dragover"),
             Event::Dragleave(_) => (EventKind::Dragleave, None, "dragleave"),
             Event::Dragstart(_) => (EventKind::Dragstart, None, "dragstart"),
             Event::Dragend(_) => (EventKind::Dragend, None, "dragend"),

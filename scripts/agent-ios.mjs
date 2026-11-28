@@ -417,7 +417,7 @@ async function openIOSOwned({ a, bundle, id, dev, plan, size, extra, session, ho
                     ...(opts.modifiers ? { modifiers: opts.modifiers } : {}),
                   })
                 : ['drop', 'dragenter', 'dragleave'].includes(kind)
-                  ? await ask({ op: 'tap', id, [kind]: opts[kind], text: opts.text, url: opts.url })
+                  ? await ask({ op: 'tap', id, [kind]: opts[kind], text: opts.text, url: opts.url, ...(opts.at ? { at: opts.at } : {}) })
                   : kind === 'hover'
                       ? await ask({ op: 'tap', id, hover: true })
                       : kind === 'press'

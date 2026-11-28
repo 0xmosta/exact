@@ -132,7 +132,7 @@ fn counts(p: &Presenter<()>) -> [f64; 3] {
     })
 }
 
-fn text(text: &str) -> Dropped {
+pub(super) fn text(text: &str) -> Dropped {
     Dropped {
         text: text.into(),
         ..Default::default()
@@ -370,7 +370,7 @@ fn below_the_fold(listens: bool) -> (Presenter<()>, ViewId) {
 }
 
 /// One display frame at `at` ms: the clock moves, then the motion step.
-fn frame_at(p: &mut Presenter<()>, at: f64) {
+pub(super) fn frame_at(p: &mut Presenter<()>, at: f64) {
     p.clock(at);
     p.tick(at);
     p.frame();
@@ -837,7 +837,7 @@ fn an_inner_scroller_at_its_end_leaves_the_drag_to_the_one_around_it() {
 }
 
 /// The app `source`, its first frame painted.
-fn booted(source: &str) -> Presenter<()> {
+pub(super) fn booted(source: &str) -> Presenter<()> {
     let (mut p, error) = Presenter::boot_with_fixture_fonts(
         &crate::test_plan(source),
         (),
@@ -869,7 +869,7 @@ fn logging_zone() -> (Presenter<()>, (f32, f32)) {
     (booted(source), (100., 50.))
 }
 
-fn log(p: &Presenter<()>) -> String {
+pub(super) fn log(p: &Presenter<()>) -> String {
     p.host
         .runner()
         .slot("log")
@@ -1009,13 +1009,25 @@ fn an_enter_that_disables_the_target_at_the_release_does_not_move_the_drop() {
 }
 
 #[test]
-fn a_hover_answers_with_the_target_after_its_enters_ran() {
+fn a_hover_answers_from_the_declarations_before_its_enters_run() {
     let (mut p, outer) = self_disabling_zone();
+    let inner = {
+        let kernel = p.host.kernel();
+        kernel
+            .node_by_key(kernel.find_by_test_id("inner")[0])
+            .unwrap()
+            .id
+    };
     assert_eq!(
-            p.drag_over((100., 50.), KeyModifiers::default()),
-            Some(outer),
-            "the zone disabled itself as the drag came over it, so the column above takes the drop there"
-        );
+        p.drag_over((100., 50.), KeyModifiers::default()),
+        Some(inner),
+        "the report's answer comes before its enter ran (LLP 1094.000 D16)"
+    );
+    assert_eq!(
+        p.drag_over((100., 50.), KeyModifiers::default()),
+        Some(outer),
+        "the zone disabled itself as the drag came over it, so the column above takes the drop there next"
+    );
 }
 
 #[test]

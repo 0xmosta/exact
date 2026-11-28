@@ -139,7 +139,8 @@ final class DragOutIOSTests: XCTestCase {
     }
 
     /// LLP 1094.000 D16: each node that joins a drag hears `dragstart` once
-    /// UIKit's callback returns, at the point in its box where it joined,
+    /// UIKit's callback returns, at the point in its box where it joined and
+    /// that point in the viewport (D18), each card its own through its end,
     /// and `dragend` with the drag's outcome; a drag offers no move, and a
     /// node that stops being draggable keeps its interaction until its drag
     /// ends, lifting nothing new.
@@ -168,19 +169,19 @@ final class DragOutIOSTests: XCTestCase {
         XCTAssertFalse(sources.dragInteraction(first, sessionAllowsMoveOperation: session))
         XCTAssertEqual(heard, [], "nothing runs inside UIKit's callback")
         settle()
-        XCTAssertEqual(heard, ["10 69 100.0,60.0"])
+        XCTAssertEqual(heard, ["10 69 100.0,60.0,120.0,80.0"])
         let added = sources.dragInteraction(second, itemsForAddingTo: session, withTouchAt: CGPoint(x: 30, y: 40))
         session.carried += added
         sources.dragInteraction(first, session: session, willAdd: added, for: second)
         settle()
-        XCTAssertEqual(heard, ["10 69 100.0,60.0", "20 69 30.0,40.0"])
+        XCTAssertEqual(heard, ["10 69 100.0,60.0,120.0,80.0", "20 69 30.0,40.0,50.0,240.0"])
         // The card turned undraggable mid-drag keeps its interaction for the drag's end, and lifts nothing new
         p.apply(wireBatch([["op": "props", "id": 10, "set": ["draggable": "false"]]]))
         XCTAssertTrue(drags(card).first === first)
         XCTAssertTrue(sources.dragInteraction(first, itemsForBeginning: PointDragSession(at: CGPoint(x: 120, y: 80), in: window)).isEmpty)
         sources.dragInteraction(first, session: session, didEndWith: .copy)
         settle()
-        XCTAssertEqual(heard.suffix(2), ["10 70 100.0,60.0\ncopy", "20 70 30.0,40.0\ncopy"])
+        XCTAssertEqual(heard.suffix(2), ["10 70 100.0,60.0,120.0,80.0\ncopy", "20 70 30.0,40.0,50.0,240.0\ncopy"])
         XCTAssertTrue(drags(card).isEmpty, "its drag over, the undraggable card's interaction comes off")
         // A cancelled drag ends `none`; a node gone by then hears none
         heard = []
@@ -190,7 +191,7 @@ final class DragOutIOSTests: XCTestCase {
         settle()
         sources.dragInteraction(second, session: again, didEndWith: .cancel)
         settle()
-        XCTAssertEqual(heard, ["20 69 100.0,80.0", "20 70 100.0,80.0\nnone"])
+        XCTAssertEqual(heard, ["20 69 100.0,80.0,120.0,280.0", "20 70 100.0,80.0,120.0,280.0\nnone"])
         heard = []
         let last = PointDragSession(at: CGPoint(x: 120, y: 280), in: window)
         last.carried = sources.dragInteraction(second, itemsForBeginning: last)
@@ -199,7 +200,7 @@ final class DragOutIOSTests: XCTestCase {
         p.apply(wireBatch([["op": "children", "id": 1, "ids": [10]], ["op": "destroy", "id": 21], ["op": "destroy", "id": 20]]))
         sources.dragInteraction(second, session: last, didEndWith: .copy)
         settle()
-        XCTAssertEqual(heard, ["20 69 100.0,80.0"])
+        XCTAssertEqual(heard, ["20 69 100.0,80.0,120.0,280.0"])
     }
 
     /// The lift reads what the touch lands on now, as the window routes it:

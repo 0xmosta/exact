@@ -15,6 +15,13 @@ pub fn wall_since(started: std::time::Instant) -> Wall {
 impl<D: DataSource> Presenter<D> {
     /// A motion frame.
     pub fn tick(&mut self, now_ms: f64) {
+        self.tick_turn(now_ms, true);
+    }
+
+    /// A motion step on a turn that is a display frame or not (the Canvas
+    /// reader ticks on input turns too): a drag's `dragover` goes out at a
+    /// display frame only (LLP 1094.000 D18).
+    fn tick_turn(&mut self, now_ms: f64, display: bool) {
         let animating = self.arrange.is_some()
             || self.group.is_some()
             || self.focus.is_some()
@@ -34,7 +41,12 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         self.tick_arrange(self.host.now());
-        self.tick_drag_edge(self.host.now());
+        self.tick_drag_edge(self.host.now(), display);
+        // Motion moved what a drag may be over, its layout or its transforms: it is found again once the picture
+        // shows it
+        if layout || paint || animating {
+            self.drag_moved();
+        }
         self.tick_field_drag(self.host.now());
         self.settle_wheel_snaps();
         self.step_glides(now_ms);
@@ -94,7 +106,7 @@ impl<D: DataSource> Presenter<D> {
             None
         };
         if !self.timers_hidden && self.needs_animation_frame() {
-            self.tick(now);
+            self.tick_turn(now, vsync);
         }
         self.release_overdue();
         // Asked on every turn: a replaced reader ends flights with no tick after.

@@ -217,6 +217,8 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         p.session?.sampler?.activity()
         armRest(after: Self.restDelay)
         p.leaves?.scrolled()
+        // A drag held still over what scrolled is found again at the next frame (LLP 1094.000 D18)
+        p.dragIn?.scrolled()
         p.menus.rehostPopovers()
         // Give pixels to what this frame shows before it commits. Queue a
         // slice only for text within reach or pending rows. Every UIKit

@@ -260,7 +260,7 @@ let session = null;
  * what the drag carries. The page's own drop of the drag is delivered within its event, before the browser's
  * `dragend`: the drag carries no file item, the one kind a drop waits for (drag-in.js `receive`). */
 function follow(start, node, source, live) {
-  const s = session = { node, start, source, at: offset(node, start), live, started: false };
+  const s = session = { node, start, source, at: offset(node, start), client: [start.clientX, start.clientY], live, started: false };
   setTimeout(() => begun(s));
   // WebKit sends a source removed during the drag its `dragend` alone
   s.onEnd = (event) => ended(s, event);
@@ -294,7 +294,7 @@ function end(s) {
 /** Tells the node the drag's `kind`, unless it is gone from the page or the app. */
 function tell(s, kind, effect, event) {
   if (!s.live(s.node)) return;
-  const detail = { x: s.at[0], y: s.at[1], effect, shift: event.shiftKey, ctrl: event.ctrlKey, alt: event.altKey, meta: event.metaKey };
+  const detail = { x: s.at[0], y: s.at[1], cx: s.client[0], cy: s.client[1], effect, shift: event.shiftKey, ctrl: event.ctrlKey, alt: event.altKey, meta: event.metaKey };
   s.node.dispatchEvent(new CustomEvent(`exact${kind}`, { detail }));
 }
 

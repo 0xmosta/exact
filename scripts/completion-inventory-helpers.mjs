@@ -117,10 +117,10 @@ export function helperClassifications(group) {
     ["runner:runner/src/runner/event.rs",
       "Event::acted Event::bare Event::checked_payload Event::focus_payload Event::height_release_payload Event::key Event::pan_payload " +
       "Event::pan_release_payload Event::press Event::pressed Event::record Event::transform_geometry_payload Event::transform_release_payload " +
-      "Event::unacted Event::unmark_kind KeyModifiers::held KeyModifiers::split"],
+      "Event::unacted Event::unmark_kind"],
     ["runner:runner/src/runner/event/binding.rs", "ActionBinding::retained_utf8_bytes"],
     ["runner:runner/src/runner/event/frame_navigation.rs", "FrameNavigation::parse FrameNavigation::value other"],
-    ["runner:runner/src/runner/event/keyboard.rs", "KeyboardEvent::chord KeyboardEvent::parse KeyboardEvent::value"],
+    ["runner:runner/src/runner/event/keyboard.rs", "KeyModifiers::held KeyModifiers::split KeyboardEvent::chord KeyboardEvent::parse KeyboardEvent::value"],
     ["runner:runner/src/runner/field.rs", "Event::edit_payload Event::field_payload FieldSelection::at_end FieldSelection::caret FieldSelection::clamped FieldSelection::parse FieldSelection::through_rewrite SelectionDirection::name SelectionDirection::of utf16_len"],
     ["runner:runner/src/runner/host_kinds.rs", "Event::clipboard_payload Event::media_payload Event::of_host_kind Event::paste_files_payload Event::selection_change_payload Event::selection_payload"],
     ["runner:runner/src/runner/modules/declared/desktop.rs", "chord_refusal"],

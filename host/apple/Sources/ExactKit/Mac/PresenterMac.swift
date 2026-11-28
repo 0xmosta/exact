@@ -471,6 +471,7 @@ package final class Presenter {
         ImageLink.pixelated?.refresh(in: self)
         ImageLink.animated?.poke()
         followPointerAfterScroll()
+        FileDrag.owe() // a scroll moves what is under a drag: each of its frames looks again (LLP 1094.000 D18)
         guard !applying, !inScrollCallback else { return }
         menus.layout()
         inScrollCallback = true
@@ -1162,8 +1163,9 @@ package final class Presenter {
                 leaves?.batchApplied(moved: moved)
                 flushFragment()
             }
-            // Only scheduled: the hit-test is the next display frame's.
+            // Only scheduled: the hit-test is the next display frame's, and so is a drag's look after a commit (LLP 1094.000 D18).
             if relaid { followPointer() }
+            FileDrag.owe()
         }
         // No view changed: no pass over the views. A correction may have scrolled a context preview's source.
         if bulkRetired?.isEmpty != false, Self.onlySnapshots(batch) { tables.sync(batch); positionContexts(); return }

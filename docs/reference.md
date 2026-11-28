@@ -6537,7 +6537,9 @@ not as path text in the field; a drag of plain text over a field is the
 field's unless the field declares `drop`, and on Windows, where a field takes
 no drag, it lands on the `drop` above. An app can show an overlay at
 `dragenter`; the `drop` action clears it when the drop lands, and
-`dragleave` otherwise ([grammar](contract-grammar.md#pointer)). A dropped
+`dragleave` otherwise ([grammar](contract-grammar.md#pointer)). `dragover`
+tells a node where the drag is, at most once a frame, for a line where a drop
+would land; it decides nothing. A dropped
 file is lent, not given: an app copies an attachment it keeps into
 `app:/data` ([taking a drop](recipes/drag-in.md)):
 
@@ -6554,7 +6556,7 @@ column dragenter=entered dragleave=left drop=took
   textarea paste=pasted
 ```
 
-| Host | `drop`, `dragenter`, `dragleave` | `ClipboardEvent.files` |
+| Host | `drop`, `dragenter`, `dragover`, `dragleave` | `ClipboardEvent.files` |
 | --- | --- | --- |
 | Web (JS and wasm targets) | yes: Chromium's handles, else read-only copies; a folder's entry as a read-only folder; `text/plain` and `text/uri-list` | `clipboardData.files`, read-only copies |
 | macOS | yes: file URLs, promised files (Photos', an Exact app's), strings and links, a field forwarding a file drag to its `drop` node | file URLs, else PNG or TIFF data written as `image.png` |
@@ -6566,8 +6568,8 @@ column dragenter=entered dragleave=left drop=took
 | terminal | none | empty (text only) |
 
 The driver: `tap <target> drop [<path…>] [--text "…"] [--url "…"]` (files,
-folders except on iOS and Android, text and a link), `tap <target> dragenter …` and `tap <target>
-dragleave`, `type <target> paste --file <path…>` and `type <target> paste
+folders except on iOS and Android, text and a link), `tap <target> dragenter …` (each with `at <x> <y>`, a
+point from the target's top left) and `tap <target> dragleave`, `type <target> paste --file <path…>` and `type <target> paste
 --image <png>`. A test drops with `tap "zone" drop file "a.pdf" text "…" url
 "…"`, with at least one of those parts.
 
