@@ -500,6 +500,7 @@ public final class ExactSession {
     var pendingSurfaceRecords: [(Runtime) -> Batch] = []
     var pendingSurfaceWork: [([String: Any], Int)] = []
     private var pendingApplyCallbacks: [(epoch: Int, landed: (() -> Void)?, dropped: (() -> Void)?)] = []
+    private var pendingShareAcks: [([String: Any], SessionLease)] = []
     /// Authentication sessions this session opened (`Auth.swift`, LLP 1069.006).
     let authSessions = AuthSessions()
 
@@ -887,7 +888,7 @@ public final class ExactSession {
             // A fresh boot over a running app (the dev menu's reload from the baked plan) starts the views over; the library already replaced its host.
             routerOp = nil; routerBeneath = nil
             notificationHost.replaceBackgroundActions(self)
-            if booted { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false } // a fresh boot's autofocus waits again
+            if booted { awaitingTree = true; resetHeld(); viewsEpoch += 1; forgetAppearances(); presenter.launchAutofocusReleased = false; shareHost.reconcileAfterBoot(self) } // a fresh boot's autofocus waits again
             booted = true; app.buildSessionBooted(self)
             text.commitFonts()
             appFileRoots = AppFiles.learn(runtime) // before the first frame's `app:/` images load (LLP 1069.002 D7)
@@ -982,6 +983,7 @@ public final class ExactSession {
         keptFocus = nil
         awaitingTree = true // the tint a reset gives back is reported with the new tree
         if batch.replacesTree { cancelStage(); runtime.held = false } else { resetHeld() }
+        if restart { shareHost.reconcileAfterBoot(self) }
         viewsEpoch += 1
         forgetAppearances()
         booted = true; app.buildSessionBooted(self)
@@ -1169,6 +1171,17 @@ public final class ExactSession {
             let (payload, auth, issued) = (op.payload, op.op == .auth, SessionLease(self))
             DispatchQueue.main.async { if let session = issued.session { if auth { session.authOp(payload) } else { session.presenceOp(payload, issued: issued) } } }
         }
+        // Share acknowledgements dispatch after this batch's `onLanded` so a
+        // reactive ack triggered in the landing batch observes `landed == true`.
+        // Cancellations record immediately so any queued async ack skips retirement.
+        for op in outputs.shareAcks {
+            if op.payload["cancel"] as? Bool == true,
+               let ticket = (op.payload["ticket"] as? NSNumber)?.uint64Value {
+                shareHost.cancelShareAck(self, ticket: ticket)
+            } else {
+                pendingShareAcks.append((op.payload, SessionLease(self)))
+            }
+        }
         // Each presenter takes its boot's table, a second one with the same too.
         ThemeRoles.apply(outputs.roles, root: presenter.root); if outputs.roles != nil { presenter.applyThemeTint() }
         let orientationChanged = presenter.orientationChangesScreen(batch)
@@ -1206,6 +1219,14 @@ public final class ExactSession {
             let nested = pendingApplyCallbacks; pendingApplyCallbacks = []
             if state != .destroyed && viewsEpoch == startEpoch { landed?() } else { dropped?() }
             for cb in nested { if state != .destroyed && viewsEpoch == cb.epoch { cb.landed?() } else { cb.dropped?() } }
+            let ackOps = pendingShareAcks; pendingShareAcks = []
+            for (payload, issued) in ackOps {
+                DispatchQueue.main.async {
+                    guard let session = issued.session, let ticket = (payload["ticket"] as? NSNumber)?.uint64Value,
+                          let id = payload["shareId"] as? String else { return }
+                    session.shareHost.acknowledgeShare(session, ticket: ticket, id: id, issued: issued)
+                }
+            }
             ExactLaunch.shared.applied(self, batch, orientationChanged: orientationChanged)
             workEnded()
             #if os(macOS)
@@ -1441,6 +1462,7 @@ public final class ExactSession {
         PageFacts.forget(pageObservers); for (center, token) in placeObservers { center.removeObserver(token) }
         leaveObserver.map(NotificationCenter.default.removeObserver)
         shareHost.sessionDestroyed(self)
+        pendingShareAcks = []
         let pendingCallbacks = pendingApplyCallbacks; pendingApplyCallbacks = []
         for cb in pendingCallbacks { cb.dropped?() }
         #if os(macOS)

@@ -1,5 +1,4 @@
 //! The runner: boot, actions, events, resources, timers, the clock.
-//!
 //! @ref LLP 1004 D3 (the refusal tuple) / D4 (the data seam) / D5 (restart)
 //! Each event settles derives and changed resource arguments, evaluates all
 //! sites, and applies one atomic kernel batch; hosts then lay out and paint.
@@ -649,7 +648,8 @@ pub struct Runner<D: DataSource> {
     held: held::Held,
     fonts: std::rc::Rc<std::cell::RefCell<crate::bridge::RuntimeFonts>>,
     /// Auth sessions (LLP 1069.006): live ones, and answers to deliver.
-    auth: crate::auth::Sessions,
+    pub(crate) auth: crate::auth::Sessions,
+    pub(crate) share_ack: crate::share_ack::PendingAcks,
     /// The device capabilities linked (LLP 1047 D3): [`DeviceLinks`].
     device_links: DeviceLinks<D>,
     /// The view whose event is being dispatched, stamped on the commands
@@ -1039,6 +1039,7 @@ impl<D: DataSource> Runner<D> {
             device_holds: Vec::new(),
             held_replies: Vec::new(),
             auth: Default::default(),
+            share_ack: Default::default(),
             device_links: DeviceLinks::CORE,
             input_source: None,
             journal_start: 0,
@@ -1154,11 +1155,6 @@ impl<D: DataSource> Runner<D> {
         runner.roles.install();
         runner.origins.booted();
         Ok(runner)
-    }
-
-    /// The auth sessions this runner keeps (LLP 1069.006; [`crate::auth`]).
-    pub fn auth_mut(&mut self) -> &mut crate::auth::Sessions {
-        &mut self.auth
     }
 
     /// Append a line to the journal the agent API's `logs` reads, stamped
@@ -1491,6 +1487,10 @@ impl<D: DataSource> Runner<D> {
     fn eval(&self, code: Code, params: &[Value], frames: &[Frame]) -> Result<Value, RunnerError> {
         let env = self.env(params, frames);
         Ok(vm::eval(self.plan.code(code), &env, &[])?.value)
+    }
+    /// The auth sessions this runner keeps (LLP 1069.006; [`crate::auth`]).
+    pub fn auth_mut(&mut self) -> &mut crate::auth::Sessions {
+        &mut self.auth
     }
 }
 #[cfg(test)]

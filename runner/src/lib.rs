@@ -108,6 +108,7 @@ pub mod native_geometry;
 pub mod rows;
 pub mod secrets;
 pub mod share;
+pub mod share_ack;
 pub mod sound;
 pub mod stdlib;
 pub mod store;

@@ -696,6 +696,10 @@
         "action": { "type": "string", "pattern": "^/", "description": "A path one of the app's routes matches, as the router matches a location: `/share/` matches no route `/share`." },
         "method": { "enum": ["GET", "POST"] },
         "enctype": { "enum": ["application/x-www-form-urlencoded", "multipart/form-data"] },
+        "claim": {
+          "enum": ["delivered", "acknowledged"],
+          "description": "When the host retires an inbox share (LLP 1133.024 D1, D3, D4). `delivered` (default) retires once the delivery batch and any attachment copies have applied; `acknowledged` keeps the share in the inbox across kills and relaunches until data code calls `acknowledgeShare(id)`."
+        },
         "params": {
           "type": "object",
           "properties": {

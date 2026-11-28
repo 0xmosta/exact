@@ -314,8 +314,7 @@ impl<D: DataSource> Bridge<D> {
                 if Self::presenter_work(h, &mut presenter, &r) {
                     continue;
                 }
-                if r.request.is_auth() {
-                    Self::auth_arm(h, x, &mut presenter, &r);
+                if Self::host_request_arm(h, x, &mut presenter, &r) {
                     continue;
                 }
                 let dispatch = match r.request.continuation {

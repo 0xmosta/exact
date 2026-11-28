@@ -303,6 +303,30 @@ impl<D: DataSource> Bridge<D> {
         self.emit(out)
     }
 
+    /// Dispatches reserved presenter-handled requests (`exact-auth:` and
+    /// `exact-share-ack:`), returning true if handled.
+    pub(super) fn host_request_arm(
+        h: &mut crate::host::Host<D>,
+        x: &dyn crate::executor::Io,
+        presenter: &mut crate::batch::Batch,
+        r: &exact_runner::RequestOut,
+    ) -> bool {
+        if r.request.is_auth() {
+            Self::auth_arm(h, x, presenter, r);
+            return true;
+        }
+        if r.request.is_share_ack() {
+            match exact_runner::share_ack::arm(h.runner_mut(), r, true) {
+                exact_runner::share_ack::Arm::Settled => x.notify(),
+                exact_runner::share_ack::Arm::Dispatch(req) => {
+                    presenter.share_ack(r.ticket, &req.id)
+                }
+            }
+            return true;
+        }
+        false
+    }
+
     /// An `exact-auth:` request (LLP 1069.006 D3): refused now (the
     /// executor wakes to deliver it), or handed to the session to open an
     /// `ASWebAuthenticationSession` — which, under the agent, holds it
@@ -328,6 +352,9 @@ impl<D: DataSource> Bridge<D> {
     ) {
         for ticket in auth::forgotten(h.runner_mut()) {
             presenter.auth_cancel(ticket);
+        }
+        for ticket in exact_runner::share_ack::forgotten(h.runner_mut()) {
+            presenter.share_ack_cancel(ticket);
         }
     }
 

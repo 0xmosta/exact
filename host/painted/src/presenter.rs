@@ -1031,6 +1031,11 @@ impl<D: DataSource> Presenter<D> {
             }
             // Android's reader opens the browser. The headless hosts keep D5's 501;
             // the agent holds the request before either path (LLP 1146 D4).
+            if r.request.is_share_ack() {
+                let _ = exact_runner::share_ack::arm(self.host.runner_mut(), &r, false);
+                self.executor.notify();
+                continue;
+            }
             if r.request.is_auth() {
                 let browser = if cfg!(target_os = "android") && self.has_shell() {
                     exact_runner::auth::Browser::Android

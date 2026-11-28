@@ -878,6 +878,7 @@ fn read(request: &Request, work: bool) -> bool {
         && request.surface.is_none()
         && !request.is_native()
         && !request.is_auth()
+        && !request.is_share_ack()
 }
 
 fn has_ready(state: &State) -> bool {

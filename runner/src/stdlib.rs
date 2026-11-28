@@ -146,7 +146,8 @@ fn call_value(
         | Stdlib::Params
         | Stdlib::SearchParam
         | Stdlib::Fragment
-        | Stdlib::SharedFiles => {
+        | Stdlib::SharedFiles
+        | Stdlib::ShareId => {
             return router?.call(plan, f, args);
         }
         Stdlib::EncodeURIComponent => {

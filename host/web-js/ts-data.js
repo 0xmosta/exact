@@ -626,6 +626,17 @@ export function install(data, rustSources = null, modules = null) {
   });
   const kept = () => loadOnce(keyLoads, "keys", () => import('./storage-environment.js').then(({ keyStore, storageKey }) =>
     keyStore(typeof location === 'object' && appId ? storageKey(appId) : null, globalThis.indexedDB)));
+  const SHARE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  globalThis.acknowledgeShare = id => {
+    if (typeof id !== 'string' || !SHARE_UUID.test(id)) {
+      const e = new TypeError('acknowledgeShare(id): id must be a canonical UUID string');
+      Object.defineProperty(e, 'status', { value: 400, enumerable: true });
+      return Promise.reject(e);
+    }
+    const e = new DOMException('acknowledgeShare: this host has no durable share inbox (LLP 1133.024 D3)', 'NotSupportedError');
+    Object.defineProperty(e, 'status', { value: 501, enumerable: true });
+    return Promise.reject(e);
+  };
   __AUTH_INSTALL__
   // A module's `kept(source, args, value)` is given the answers its page was
   // rendered with, once, before it is first asked: they are its own answers,

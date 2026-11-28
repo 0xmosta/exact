@@ -23,7 +23,7 @@ pub(crate) struct ContentBox {
 pub struct Batch {
     /// Deferred store read and data activation still need a retry (LLP 1126.001 WP12).
     pub store_status: Option<(bool, bool)>,
-    ops: Vec<String>,
+    pub(crate) ops: Vec<String>,
     /// The first frame updates the native views left by the previous runner.
     pub(crate) replaces_tree: bool,
     /// The views this batch creates: each starts at its presentation's

@@ -6601,12 +6601,25 @@ attached, without any userinfo: `https://name:password@x.test/trip` arrives as
 from the member and an Android build its intent filters; the web's member takes the
 text members only. `apps/fieldnotes` receives text and files this way.
 
-On iOS and macOS the extension saves the share in an inbox. The app claims each share
-once and removes its inbox record when it delivers the action route. If the action needs
-sign-in or a network connection, save the pending text or URL in persistent app state
-when the route receives it. Restore it after a relaunch and clear it when the action
-succeeds or the person discards it. The extension’s checkmark means the share reached
-the inbox. The app’s submission may still be pending.
+On iOS and macOS the extension saves the share in an inbox. By default (`"claim": "delivered"`),
+the app claims each share once and removes its inbox record when it delivers the action route and
+any attachments. Set `"claim": "acknowledged"` to keep the share on disk across kills and relaunches
+until app data code explicitly acknowledges it (LLP 1133.024 D1, D3, D4):
+- Read the share identifier with `shareId(entry)`, which returns the canonical lowercase UUID once
+  attachments have finished landing (`pending == 0`) and `""` otherwise (including while files copy,
+  on forged or restored URLs, on the web, or after acknowledgement).
+- Call `acknowledgeShare(id)` from TypeScript data code (or `exact_data::share::acknowledge(id)` in
+  Rust) once the share has been durably saved, submitted, or dismissed. The host moves the inbox
+  directory into same-volume staging, syncs both directories, revokes its launch and file tokens,
+  and delivers the next queued share in strict FIFO order. Retries of an identifier retired earlier
+  in the same session answer `200`; transient I/O errors leave the inbox entry intact and reject
+  with `OperationError` (`status: 502`) for retry.
+- The build refuses `"claim": "acknowledged"` beside `share_target.handle`, refuses the reserved
+  parameter name `_exact_share` in `share_target.params`, strips `claim` on the web (where
+  `acknowledgeShare` rejects with `NotSupportedError`, `status: 501`), and refuses
+  `"claim": "acknowledged"` on Android.
+The extension’s checkmark means the share reached the inbox; the app’s submission may still be
+pending.
 
 `share_target.apple` holds Apple's words:
 

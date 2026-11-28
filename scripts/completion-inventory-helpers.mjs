@@ -290,5 +290,11 @@ export function helperClassifications(group) {
     ["painted:host/painted/src/canvas/surface.rs", "CanvasHost::surface_wake_fd"],
     ["painted:host/painted/src/surfaces/wake.rs", "Presenter::surface_wake_fd"],
   ]),
+  group("share acknowledgements", ["durable operation"], "active acknowledged inbox share until durable host retirement and token revocation", "durable",
+    "runner/src/share_ack.rs tracks exact-share-ack: tickets, validates canonical UUIDs, and binds/revokes launch share tokens (LLP 1133.024 D3, D4). The Apple host retires the App Group inbox directory atomically via same-volume staging and F_FULLFSYNC before revoking tokens and completing the ticket.", [
+    ["runner:runner/src/request.rs", "Request::is_share_ack Request::share_ack"],
+    ["runner:runner/src/runner/picker/shared.rs", "Claims::claim_inner#tokens:2"],
+    ["runner:runner/src/share_ack.rs", "AckRequest::from_json AckRequest::to_json arm begin_claim bind_id canonical_uuid clear_token complete conflicts_with_live finish_claim forgotten has_live_uuid has_visit is_live_ticket requeue_settled revoke stage_id take_any_settled"],
+  ]),
   ];
 }

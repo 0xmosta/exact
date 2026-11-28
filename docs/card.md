@@ -44,6 +44,7 @@ functions: call -> result
   searchParam(entry, name) -> string
   select(router, tabName) -> Router
   sharedFiles(entry, name) -> SharedFiles
+  shareId(entry) -> string
   s.slice(start, end?) -> text|list
   sortBy(xs, x => key, "desc"?) -> T[]  (stable)
   text.split(separator) -> string[]
