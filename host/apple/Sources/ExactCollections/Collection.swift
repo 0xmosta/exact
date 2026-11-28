@@ -678,8 +678,12 @@ final class CollectionHost: ListHosting {
         let speed = motion?(id) ?? 0
         let ahead = speed * (presenter?.leadTime(id) ?? 0)
         let top = max(0, facts.offset), end = min(entry.snapshot.extent, top + facts.portMain)
+        // Stay quiet only while rows cover the scroll view's bounds and the lead past them: the built run is measured in
+        // the runner's port, which leaves out the insets the list does not draw through, such as a home indicator's,
+        // and content shows there
         guard !requiringLead || (max(0, top + min(0, ahead)) >= window.built[0]
-              && min(entry.snapshot.extent, end + max(0, ahead)) <= window.built[1]),
+              && min(entry.snapshot.extent, end + max(0, ahead)) <= window.built[1]
+              && covers(id, ahead: CGFloat(ahead))),
               !window.owesReveal(offset: top, port: facts.portMain, extent: entry.snapshot.extent),
               !window.owesEdge(offset: top, port: facts.portMain, velocity: speed),
               !window.owesRetirement(offset: top, port: facts.portMain, moving: entry.travelled)

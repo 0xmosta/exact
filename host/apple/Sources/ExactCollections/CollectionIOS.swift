@@ -416,13 +416,15 @@ extension CollectionHost {
         guard scroll.contentOffset != target else { return }
         scroll.setContentOffset(target, animated: false)
     }
+    func covers(_ id: UInt32) -> Bool { covers(id, ahead: 0) }
     /// Coverage runs retain gaps and outlying pins. An offset-only frame
     /// compares the port with those numbers without visiting row views.
-    func covers(_ id: UInt32) -> Bool {
+    /// `ahead` extends the port toward the travel, by the lead it needs.
+    func covers(_ id: UInt32, ahead: CGFloat) -> Bool {
         guard let entry = entries[id], let scroll = presenter?.views[id]?.scroll,
               let records = rowRecords(id) else { return false }
         let port = entry.snapshot.horizontal ? scroll.bounds.minX...scroll.bounds.maxX : scroll.bounds.minY...scroll.bounds.maxY
-        return records.coverage?.covers(port) ?? false
+        return records.coverage?.covers((port.lowerBound + min(0, ahead))...(port.upperBound + max(0, ahead))) ?? false
     }
     /// Rows beyond the coverage run at the port's leading edge, at the
     /// mounted rows' mean size. A pinned row across a gap cannot end travel.
