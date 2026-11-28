@@ -5746,8 +5746,10 @@ const thumb = await storage.fs.compressImage(files[0].path, `app:/tmp/upload/${s
 ```
 
 Both paths are `app:/` files (`fs.read` on `from`, `fs.write` on `to`); create
-`to`'s parent directory first with `storage.fs.mkdir`. `to` is replaced atomically,
-and left as it was on any failure. It always re-encodes, so
+`to`'s parent directory first with `storage.fs.mkdir`. A `doc:` handle, such as a
+dropped file, is refused (`failed`): copy it into `app:/` first with
+`storage.fs.copyFile`. `to` is replaced atomically, and left as it was on any failure;
+it may be `from`, so that copy can be compressed in place. It always re-encodes, so
 compare the pick's `size`, `width` and `height` first to skip it. It is one
 storage operation in the module's queue; natively it runs off the JS thread. A bad option
 (a `type` other than `'image/jpeg'`, the default, or `'image/png'`; a
