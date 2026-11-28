@@ -50,6 +50,8 @@ final class ListRowsIOSTests: XCTestCase {
             ["op": "children", "id": 20, "ids": [21]], ["op": "children", "id": 1, "ids": [10, 20]],
             ["op": "frame", "id": 20, "x": 0.0, "y": 40.0, "w": 300.0, "h": 40.0],
             ["op": "frame", "id": 21, "x": 0.0, "y": 0.0, "w": 300.0, "h": 40.0],
+            // A padded row's content box, which layout sends every box with padding or a border
+            ["op": "fieldContent", "id": 20, "rect": [16.0, 12.0, 268.0, 28.0], "padding": [12.0, 16.0, 0.0, 16.0]],
             ["op": "content", "id": 1, "w": 300.0, "h": 2000.0],
             ["op": "style", "id": 11, "style": ["opacity": 0.5]],
             ["op": "present", "id": 11, "property": "opacity", "x": 0.5],
@@ -71,6 +73,8 @@ final class ListRowsIOSTests: XCTestCase {
             [["op": "style", "id": 30, "style": ["opacity": 0.5]]],                // outside any list
             [["op": "children", "id": 30, "ids": [1, 50]]],                        // reorders a header
             [["op": "frame", "id": 30, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0]],
+            [["op": "fieldContent", "id": 30, "rect": [8.0, 8.0, 284.0, 284.0]]],  // outside any list
+            [["op": "fieldContent", "id": 42, "rect": [8.0, 8.0, 284.0, 24.0]]],   // a row under a header
             [["op": "present", "id": 71, "property": "opacity", "x": 0.0]],        // a tab's badge fading
             [["op": "style", "id": 42, "style": ["opacity": 0.5]]],                // a row under a header
             [["op": "children", "id": 4, "ids": [40]]],                             // a header's list
@@ -336,9 +340,14 @@ final class ListRowsIOSTests: XCTestCase {
             ["op": "children", "id": 1, "ids": [10, 200]],
             ["op": "layoutHits", "id": 200, "boxes": [[NSNull(), [0, 0, 300, 40], 1200]]],
             ["op": "frame", "id": 200, "x": 0, "y": 40, "w": 300, "h": 40],
+            ["op": "fieldContent", "id": 200, "rect": [12, 8, 276, 24], "padding": [8, 12, 8, 12]],
         ])
         XCTAssertTrue(p.onlyListRows(fill))
-        XCTAssertTrue(p.onlyRowFill(fill))
+        XCTAssertTrue(p.onlyRowFill(fill), "a padded row is a row fill")
+        // The list's own content box reaches no projection input, but the page passes read the port
+        let port = wireBatch([["op": "fieldContent", "id": 1, "rect": [0, 8, 300, 284], "padding": [8, 0, 8, 0]]])
+        XCTAssertTrue(p.onlyListRows(port))
+        XCTAssertFalse(p.onlyRowFill(port))
         let before = p.navigationHost.syncCalls
         p.apply(fill)
         XCTAssertEqual(scroll.contentOffset.y, 200, accuracy: 0.5)

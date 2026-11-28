@@ -91,13 +91,14 @@ extension Presenter {
     /// Whether every op in `batch` is a list snapshot or lands in a
     /// virtualized list's rows or a scroll view's content: on a node under
     /// one, on a node the batch places under one, or on its own children
-    /// and content size. A port's frame and rank also qualify unless the
-    /// projection names that port. A node on the way up that the projection reads
-    /// (a header, a tab, tablist or tabpanel, a route, the stack's Back
-    /// control), a list that is a route or a routes' owner, or one inside a
-    /// header, a tab or the Back control makes the op count, and so does a batch that says the
-    /// root tabs (`rootTabs`), which the projection reads. Read before the batch applies,
-    /// while its destroys still have views.
+    /// and content size. A port's frame, rank and content box
+    /// (`fieldContent`) also qualify unless the projection names that port.
+    /// A node on the way up that the projection reads (a header, a tab,
+    /// tablist or tabpanel, a route, the stack's Back control), a list that
+    /// is a route or a routes' owner, or one inside a header, a tab or the
+    /// Back control makes the op count, and so does a batch that says the
+    /// root tabs (`rootTabs`), which the projection reads. Read before the
+    /// batch applies, while its destroys still have views.
     func onlyListRows(_ batch: Batch) -> Bool {
         guard !batch.controls, batch.rootTabs == nil else { return false }
         if batch.ops.isEmpty { return true }
@@ -202,7 +203,7 @@ extension Presenter {
             case .children, .content:
                 if let list = views[op.id], holdsRows(list) { return rowsList(list) }
                 return inRows(op.id)
-            case .frame, .rank:
+            case .frame, .rank, .fieldContent:
                 if let list = views[op.id], holdsRows(list) { return !projected(list) && rowsList(list) }
                 return inRows(op.id)
             case .create, .props:
