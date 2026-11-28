@@ -612,7 +612,6 @@ impl<D: DataSource> Runner<D> {
                         pending_res[i] = upload;
                         self.resources[i].failed_args = None;
                         awaiting[i] = false;
-                        self.forget_deferred(i);
                         if let Some(waiting) = &mut self.resources[i].waiting {
                             waiting.slept = true;
                         }
@@ -624,6 +623,7 @@ impl<D: DataSource> Runner<D> {
                         let paged = (want.as_ref())
                             .filter(|_| states[i].is_none())
                             .and_then(|w| self.seed_member(i, &w.args, &mut Vec::new()));
+                        self.forget_deferred(i);
                         let state = match states[i].take().or(paged) {
                             Some(s) => s.sleeping(),
                             None => {
@@ -809,10 +809,7 @@ impl<D: DataSource> Runner<D> {
                         .is_some_and(failed_for);
                     // A ticket kept for other arguments (LLP 1054.000.000 D3) takes these, joined.
                     if let Some(super::UploadEnd::Sent(t)) = &mark {
-                        if let Some(p) = self.pending.iter_mut().find(|p| p.ticket == *t) {
-                            p.args.clone_from(&args);
-                            self.note_kept(Target::Resource(i), *t);
-                        }
+                        self.keep_upload_context(i, *t, &args);
                     }
                     // @ref LLP 1027.005 D3/D4 — only a persisted boot seed, or an entry waiting
                     // for its identity, ignores context, and only for known, equal identifying
@@ -1001,6 +998,7 @@ impl<D: DataSource> Runner<D> {
                             self.inspect_request(i);
                             // An upload's arguments answer as it ended (D10).
                             let ledger = self.ledger_answer(i, mark.as_ref());
+                            self.note_activation_ask(i, &args);
                             let asked = match ledger.unwrap_or_else(|| self.query_caused(i, &args))
                             {
                                 Ok(Answer::Now(v)) => {
