@@ -1194,7 +1194,8 @@ fn face_counts(
                 }
                 let class = lower.class_rows(attrs)?.map(|(_, rows)| rows).unwrap_or_default();
                 for a in class.iter().chain(attrs) {
-                    if matches!(a.name.as_str(), "class" | "testId") { continue; }
+                    // An image's `disclosure` is its row's chevron's, which `disclosure.rs` judges
+                    if matches!(a.name.as_str(), "class" | "testId") || tag == "image" && a.name == "disclosure" { continue; }
                     let allowed = match crate::tags::attr(&a.name) {
                         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().all(|r| {
                             if tag == "text" {
