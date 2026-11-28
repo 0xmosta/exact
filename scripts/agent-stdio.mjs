@@ -60,20 +60,22 @@ export function apkChanges(a, apk) {
     ...record.sources.filter((root) => root.sha256 && digest(root.file) !== root.sha256).map((root) => shown(root.file))];
 }
 
-export async function phoneScreenshot({ ask, udid, appId, container, path, window, film, own, skipMotion, run = spawnSync }) {
+export async function phoneScreenshot({ ask, udid, appId, container, path, window, film, own, skipMotion, checkCapture = false, run = spawnSync }) {
   // Held-contact stills set film to skip the motion wait. They still picture the display.
   const display = window === 'display' || (!own && (!film || skipMotion));
   const source = 'tmp/exact-agent.png';
-  const request = { op: 'screenshot', window: display ? 'display' : window, ...(skipMotion ? { skipMotion } : {}) };
+  const request = { op: 'screenshot', window: display ? 'display' : window, ...(skipMotion ? { skipMotion } : {}), ...(checkCapture ? { checkCapture: true } : {}) };
   const observe = async (req, deadline) => {
     try {
       const reply = await ask(req, deadline);
+      if (reply?.stale) return reply;
       return reply?.error ? null : reply;
     } catch { return null; }
   };
   // Preparation can wait for images, motion and a canvas. The post-capture probe only reads geometry and focus.
   const r = display ? (await observe(request, 30000) ?? {})
     : await ask({ ...request, path: `${container}/${source}`, ...(film ? { film } : {}) });
+  if (r.stale) return r;
   if (r.error) throw new Error(r.error);
   const args = display
     ? ['capture', 'screenshot', '--device', udid]
@@ -89,7 +91,7 @@ export async function phoneScreenshot({ ask, udid, appId, container, path, windo
       throw new Error(`phone screenshot (${display ? 'devicectl capture' : 'devicectl copy'}): ${detail}`);
     }
     if (!display) return { ...r, screenshot: path, pixels: 'app' };
-    const reply = await displayPictureReply(req => observe(req, 2000), r, destination, { keepPixels: true });
+    const reply = await displayPictureReply(req => observe({ ...req, ...(checkCapture ? { checkCapture: true } : {}) }, 2000), r, destination, { keepPixels: true });
     renameSync(destination, out);
     return { ...reply, screenshot: path };
   } finally {
@@ -281,9 +283,9 @@ export async function openStdio({ host, plan, world, size, app, appServerUrl, en
         if (r.error) throw new Error(r.error);
         return r;
       },
-      async screenshot(path, window = false, film = false, { own, skipMotion } = {}) {
+      async screenshot(path, window = false, film = false, { own, skipMotion, checkCapture = false } = {}) {
         if (device) return phoneScreenshot({ ask: (req, optionalMs) => ask(req, state.session, optionalMs),
-          udid: ph.udid, appId: a.id, container: ready.container, path, window, film, own, skipMotion });
+          udid: ph.udid, appId: a.id, container: ready.container, path, window, film, own, skipMotion, checkCapture });
         // A sandboxed Mac app writes only in its container (`mac --sandbox`, LLP 1030.005 D4); the driver moves the file out.
         const contained = macBuild && macSandboxed(a) ? resolve(homedir(), 'Library/Containers', a.id, 'Data/tmp', `exact-agent-${process.pid}${extname(path)}`) : null;
         const remote = droid ? droid.shot : contained ?? path;

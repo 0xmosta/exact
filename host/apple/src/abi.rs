@@ -1417,7 +1417,7 @@ impl<D: DataSource> Bridge<D> {
             {
                 h.take_ended_actions()
             }
-            Some(h) => match h.drop_stream(&request) {
+            Some(h) => match h.agent_batch(&request) {
                 Some(Ok(batch)) => batch,
                 Some(Err(e)) => return self.refuse(&e),
                 None => h.answer_hold(&request).unwrap_or_else(|| h.agent(&request)),

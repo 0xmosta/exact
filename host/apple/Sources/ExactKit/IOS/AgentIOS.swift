@@ -1426,20 +1426,33 @@ extension Agent {
     /// Settings switch sits beneath an app's choice.
     /// An app whose Info.plist fixes `UIUserInterfaceStyle` (the manifest's
     /// `userInterfaceStyle`) ignores it, as it ignores the device's switch.
-    func systemScheme(dark: Bool) {
-        guard !["Light", "Dark"].contains(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String ?? "") else { return }
-        guard let window = session.presenter.viewport.window else { return }
-        window.windowScene?.traitOverrides.userInterfaceStyle = dark ? .dark : .light
-        window.updateTraitsIfNeeded()
+    private func updateSceneTraits(in window: UIWindow) {
+        let windows = window.windowScene?.windows ?? [window]
+        for w in windows {
+            w.updateTraitsIfNeeded()
+            var vc = w.rootViewController
+            while let current = vc {
+                current.updateTraitsIfNeeded()
+                current.viewIfLoaded?.updateTraitsIfNeeded()
+                vc = current.presentedViewController
+            }
+        }
         session.view?.updateTraitsIfNeeded()
     }
-    var systemDark: Bool { session.presenter.viewport.window?.windowScene?.traitCollection.userInterfaceStyle == .dark }
+
+    func systemScheme(dark: Bool) {
+        guard !["Light", "Dark"].contains(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String ?? "") else { return }
+        guard let window = session.presenter.viewport.window ?? session.view?.window else { return }
+        window.windowScene?.traitOverrides.userInterfaceStyle = dark ? .dark : .light
+        updateSceneTraits(in: window)
+    }
+    var systemDark: Bool { (session.presenter.viewport.window ?? session.view?.window)?.windowScene?.traitCollection.userInterfaceStyle == .dark }
     /// `prefer contrast more` (LLP 1095 D7): the scene's contrast trait, so
     /// platform colours resolve as Increased Contrast shows them.
     func systemContrast(more: Bool) {
-        guard let window = session.presenter.viewport.window else { return }
+        guard let window = session.presenter.viewport.window ?? session.view?.window else { return }
         window.windowScene?.traitOverrides.accessibilityContrast = more ? .high : .normal
-        window.updateTraitsIfNeeded()
+        updateSceneTraits(in: window)
     }
     #if os(iOS)
     /// `prefer ask-siri` (LLP 1094.000 D10): whether UIKit adds its Ask Siri
