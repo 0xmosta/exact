@@ -488,3 +488,27 @@ fn a_tab_split_is_literal_and_an_untabbed_stack_can_still_bind_it() {
     let bound = r#"navigationSplit=(e.name == "home" ? "300" : "none")"#;
     assert_eq!(split_of(&stack(bound, "")).as_deref(), Some("300"));
 }
+
+#[test]
+fn navigation_split_restore_takes_the_platforms_answer_or_none() {
+    // LLP 1127 D12: what a split shows again after a Back to the list at a compact width, said or computed
+    for value in [
+        r#""auto""#,
+        r#""none""#,
+        r#"(e.name == "home" ? "none" : "auto")"#,
+    ] {
+        let route = format!("navigationSplit=\"split\" navigationSplitRestore={value}");
+        assert!(contract::compile(&stack(&route, "")).is_ok(), "{value}");
+    }
+    for value in [r#""keep""#, r#"(e.name == "home" ? "none" : "keep")"#] {
+        let route = format!("navigationSplit=\"split\" navigationSplitRestore={value}");
+        let error = contract::compile(&stack(&route, "")).unwrap_err();
+        assert_eq!(error.id, "lower-attr-value", "{error}");
+        assert!(
+            error
+                .message
+                .contains("\"keep\"` is not a value: it takes \"auto\""),
+            "{error}"
+        );
+    }
+}

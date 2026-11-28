@@ -4,7 +4,8 @@ import XCTest
 @testable import ExactKit
 @testable import ExactNavigation
 
-/// LLP 1127 D12 on UIKit: what N0's pop of N1 is, decided once as the collapsed split first shows the list.
+/// LLP 1127 D12 on UIKit: what N0's pop of N1 is, decided once as the collapsed split first shows the list, and the
+/// author's choice of the empty detail after it (`navigationSplitRestore`).
 extension SplitIOSTests {
     /// LLP 1127 D4, D12: a fold UIKit answers with the list while a book is selected is no Back, though the book
     /// declares one: N0's pop of N1 is decided as the collapsed split first shows the list after nesting N1, and a
@@ -53,6 +54,115 @@ extension SplitIOSTests {
         XCTAssertEqual(presses, [back, back, back], "its Back, a third time")
         XCTAssertNotEqual(navigation.selectedKey, stuck.key, "the router leaves the page")
         XCTAssertTrue(split.kept.isEmpty, "UIKit keeps nothing")
+    }
+
+    /// LLP 1127 D12: with `navigationSplitRestore="none"` on the stack's first route, UIKit's Back button from the page
+    /// to the folded list is the page's own Back.
+    func testUIKitsBackToTheListUnderRestoreNoneClosesThePage() throws {
+        try closesUnderRestoreNone { split, _ in split.list.popViewController(animated: true) }
+    }
+
+    /// LLP 1127 D12: so is the agent's `back`.
+    func testTheAgentsBackToTheListUnderRestoreNoneClosesThePage() throws {
+        try closesUnderRestoreNone { _, agent in XCTAssertNil(agent.back()["error"], "the agent's Back is the page's own Back") }
+    }
+
+    /// LLP 1127 D12: the root's choice is read as a Back to the list is decided, so turning it to `"none"` while UIKit
+    /// keeps the page sends no Back: the router keeps the page, and the unfold shows it.
+    func testARestoreThatTurnsNoneLeavesAKeptPage() throws {
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first)
+        split.list.popViewController(animated: true)
+        until("the list shows") { !split.nested && !agent.nativeInFlight() }
+        XCTAssertTrue(split.kept.first === page, "UIKit keeps the page")
+        try tap(session, "row-forget")
+        until("the root says none") { !agent.nativeInFlight() }
+        waitForMainQueue("the turn a Back would follow in")
+        XCTAssertEqual(navigation.selectedKey, page.key, "the router keeps the page")
+        XCTAssertTrue(split.kept.first === page, "UIKit still keeps it")
+        XCTAssertNil(navigation.restDifference, "at rest")
+        try resize(CGSize(width: 1100, height: 800), .regular)
+        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertTrue(split.detailRoutes.first === page && split.shown.count == 2, "the page shows beside the list")
+    }
+
+    /// LLP 1127 D11, D12: under `navigationSplitRestore="none"`, UIKit's history choice of the list from a book's notes
+    /// is a history selection to the list, which presses no Back control: the router leaves both, and an unfold shows
+    /// the empty detail.
+    func testAHistoryChoiceOfTheListUnderRestoreNoneLeavesTheDetail() throws {
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-forget")
+        until("the root says none") { !agent.nativeInFlight() }
+        try tap(session, "row-a")
+        until("the book is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        try tap(session, "notes-a")
+        until("the notes are pushed") { split.shown.count == 3 && !agent.nativeInFlight() }
+        let root = try XCTUnwrap(split.list.stackRoutes.first as? RouteController)
+        var presses: [UInt32] = []
+        let press = session.presenter.onPress
+        session.presenter.onPress = { presses.append($0); press?($0) }
+        defer { session.presenter.onPress = press }
+        split.list.popToRootViewController(animated: true)
+        until("the list shows") { !split.nested && !agent.nativeInFlight() }
+        XCTAssertEqual(navigation.selectedKey, root.key, "the router is at the list")
+        XCTAssertEqual(presses, [], "no Back control is pressed")
+        XCTAssertTrue(split.kept.isEmpty, "UIKit keeps nothing")
+        XCTAssertNil(navigation.restDifference, "at rest")
+        try resize(CGSize(width: 1100, height: 800), .regular)
+        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertTrue(split.detailRoutes.isEmpty && split.shown.count == 1, "the empty detail beside the list")
+    }
+
+    /// LLP 1127 D12: a Back to the list is decided as UIKit's drag begins, so a root that turns to `"none"` while the
+    /// finger is down changes nothing: the router keeps the page, and UIKit keeps it out of sight.
+    func testARestoreThatTurnsNoneDuringTheDragLeavesThePage() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first), forget = try node(session, "row-forget").id
+        let pop = InteractivePop()
+        navigation.setAppDelegate(split.list, pop)
+        defer { navigation.setAppDelegate(split.list, nil) }
+        pop.interactive = true
+        let library = try XCTUnwrap(split.list.viewControllers.first)
+        split.list.popViewController(animated: true)
+        until("UIKit's drag shows the list beneath") { library.viewIfLoaded?.window != nil }
+        pop.interaction.update(0.4)
+        session.presenter.press(forget)
+        until("the root says none") { session.presenter.views.values.contains { $0.props["navigationSplitRestore"] == "none" } }
+        pop.interaction.finish()
+        pop.interactive = false
+        until("back at the list") { !split.nested && split.list.transitionCoordinator == nil && !agent.nativeInFlight() }
+        waitForMainQueue("the turn a Back would follow in")
+        XCTAssertEqual(navigation.selectedKey, page.key, "the router keeps the page")
+        XCTAssertTrue(split.kept.first === page, "UIKit keeps it")
+        XCTAssertNil(navigation.restDifference, "at rest")
+    }
+
+    /// Under `navigationSplitRestore="none"`, `back` from the page to the folded list takes the page out of the router
+    /// and UIKit, and an unfold shows the empty detail.
+    private func closesUnderRestoreNone(_ back: (SplitIOS, Agent) -> Void) throws {
+        let session = try boot(), agent = Agent(session: session), navigation = session.presenter.navigationHost
+        let split = try split(session)
+        try tap(session, "row-forget")
+        until("the root says none") { !agent.nativeInFlight() }
+        try tap(session, "row-page")
+        until("the page is pushed") { split.nested && split.shown.count == 2 && !agent.nativeInFlight() }
+        let page = try XCTUnwrap(split.detailRoutes.first)
+        back(split, agent)
+        until("the list shows") { !split.nested && !agent.nativeInFlight() }
+        XCTAssertNotEqual(navigation.selectedKey, page.key, "the router leaves the page")
+        XCTAssertTrue(split.kept.isEmpty, "UIKit keeps nothing")
+        XCTAssertNil(navigation.restDifference, "at rest")
+        try resize(CGSize(width: 1100, height: 800), .regular)
+        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertTrue(split.detailRoutes.isEmpty && split.shown.count == 1, "the empty detail beside the list")
     }
 
     /// The window at `size` and the size class `width`, as an unfolding display sets them.

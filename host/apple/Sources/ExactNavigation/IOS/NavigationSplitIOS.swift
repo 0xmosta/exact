@@ -356,16 +356,20 @@ extension NavigationHost {
     }
 
     /// Whether UIKit's pop of N1 off N0, collapsed, only shows the list (LLP 1127 D11, D12): N1 keeps its routes and
-    /// the router keeps them, unless N1 holds only its first route and that route declares a Back of its own, which
-    /// the pop is then (LLP 1115 D5). A history choice of the list while N1 holds more keeps N1 whole. It is asked as a
-    /// pop is decided (`SplitIOS.keepsOnPop`) and by the agent's `back` before its pop; every later read takes the
-    /// decision, `SplitIOS.listPop`.
+    /// the router keeps them, unless the stack's first route says `navigationSplitRestore="none"`, or N1 holds only
+    /// its first route and that route declares a Back of its own, which the pop is then (LLP 1115 D5). Otherwise a
+    /// history choice of the list while N1 holds more keeps N1 whole. It is asked as a pop is decided
+    /// (`SplitIOS.keepsOnPop`) and by the agent's `back` before its pop; every later read takes the decision,
+    /// `SplitIOS.listPop`.
     func popOnlyShowsList(_ split: SplitIOS) -> Bool {
         let routes = split.detailRoutes
         guard let first = routes.first else { return false }
-        // The route's node as the tree holds it now: a route written anew keeps its controller
-        let node = routeIDs.compactMap { presenter.views[$0] }.first { $0.props["navigationKey"] == first.key } ?? first.node
-        return routes.count > 1 || !declaresBack(node)
+        // Each route's node as the tree holds it now: a route written anew keeps its controller
+        func live(_ route: RouteController) -> NodeView {
+            routeIDs.compactMap { presenter.views[$0] }.first { $0.props["navigationKey"] == route.key } ?? route.node
+        }
+        if let root = split.list.stackRoutes.first as? RouteController, live(root).props["navigationSplitRestore"] == "none" { return false }
+        return routes.count > 1 || !declaresBack(live(first))
     }
 
     /// How the split's routes show against the stack's top (LLP 1127 D5):

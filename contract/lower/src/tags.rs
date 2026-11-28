@@ -655,8 +655,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationScroll" => AttrTarget::Prop(p("navigationScroll")),
         // @ref LLP 1075.003 §9.17 — the root tablist's tab bar accessory, by HTML id.
         "navigationTabAccessory" => AttrTarget::Prop(p("navigationTabAccessory")),
-        // @ref LLP 1116.004 D1.2 — a wide window's split: "none", or the list column's width.
-        "navigationSplit" => AttrTarget::Prop(p("navigationSplit")),
+        // @ref LLP 1116.004 D1.2, LLP 1127 D12 — a wide window's split ("none", or the list column's width), and its restore.
+        "navigationSplit" | "navigationSplitRestore" => AttrTarget::Prop(p(name)),
         // @ref LLP 1075.003.000 — the node the app's native code receives.
         "hatch" => AttrTarget::Prop(p("hatch")),
         "closedby" => AttrTarget::Prop(p("closedby")),

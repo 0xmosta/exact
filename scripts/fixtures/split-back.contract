@@ -13,8 +13,10 @@
 // book's and the photo's headers have an item, and a book's and the notes'
 // Back is their `id="back"` control. The root asks with
 // `navigationSplit="split"`; Plain makes it say `"none"`, and the
-// stack pushes as one that does not split. Stuck's Back control
-// refuses its first two presses: a Back the router refuses.
+// stack pushes as one that does not split. Forget makes it say
+// `navigationSplitRestore="none"`: a Back to the list while folded then
+// closes the page. Stuck's Back control refuses its first two presses: a
+// Back the router refuses.
 // A titled page's pressable title names a menu. Page's row is current while a page shows; one row's press pushes book c,
 // another's replaces the book with book d, and another's shows book c alone.
 routes nav
@@ -45,6 +47,7 @@ component App
   state renewals = 0
   state counted = 0
   state plain = false
+  state forget = false
   action follow(url: string)
     nav = top(nav).name == "book" and url.startsWith("/book/") ? replace(nav, url) : go(nav, url)
   action back
@@ -73,6 +76,8 @@ component App
     refusals = refusals + 1
   action pushOnly
     plain = true
+  action forgetPages
+    forget = true
   action pushBook(id: string)
     nav = push(nav, path("book", id))
   action replaceBook(id: string)
@@ -83,7 +88,7 @@ component App
     main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "library"
-          column navigationKey=`${e.id}` navigationSplit=(plain ? "none" : "split") position="absolute" inset=0 display="flex" flex-direction="column"
+          column navigationKey=`${e.id}` navigationSplit=(plain ? "none" : "split") navigationSplitRestore=(forget ? "none" : "auto") position="absolute" inset=0 display="flex" flex-direction="column"
             header
               text "Library" role="heading" aria-level=1
             list testId="books" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
@@ -102,6 +107,8 @@ component App
                   text "Count"
                 button press=pushOnly testId="row-plain"
                   text "Plain"
+                button press=forgetPages testId="row-forget"
+                  text "Forget"
                 button press=pushBook("c") testId="row-press"
                   text "Book c"
                 button press=replaceBook("d") testId="row-replace"
