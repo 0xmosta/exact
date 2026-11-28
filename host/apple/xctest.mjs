@@ -494,8 +494,17 @@ export async function iosTestRuns({ pkg, derived, destination, udid, env, canvas
       const touchEnv = { ...env, TEST_RUNNER_EXACT_TOUCH_PORT: String(port), TEST_RUNNER_EXACT_TOUCH_TOKEN: token };
       // Run the shared process only when it has tests: xcodebuild with no -only-testing runs every test
       const shared = touchOnly.filter(t => !ownProcess.includes(t));
+      const diag = process.env.EXACT_DIAG_ALONE ?? '';
+      console.log(`diag: alone ${diag || 'after'}`);
+      if (diag === 'first') for (const test of ownProcess) testRun(hosted, [`-only-testing:${test}`], touchEnv, false);
       if (shared.length) testRun(hosted, shared.map(t => `-only-testing:${t}`), touchEnv, false);
-      for (const test of ownProcess) testRun(hosted, [`-only-testing:${test}`], touchEnv, false);
+      if (diag === 'fresh') {
+        if (touches.kept) await touches.close(); else await touches.end();
+        touches = await openTouches({ udid, appId: 'com.exact.testhost' });
+        const again = await touches.handoff();
+        console.log(`diag: fresh runner ${touches.pid} port ${again.port}`);
+        for (const test of ownProcess) testRun(hosted, [`-only-testing:${test}`], { ...env, TEST_RUNNER_EXACT_TOUCH_PORT: String(again.port), TEST_RUNNER_EXACT_TOUCH_TOKEN: again.token }, false);
+      } else if (diag !== 'first') for (const test of ownProcess) testRun(hosted, [`-only-testing:${test}`], touchEnv, false);
     } catch (error) { failures.push(error); }
     finally {
       try {
