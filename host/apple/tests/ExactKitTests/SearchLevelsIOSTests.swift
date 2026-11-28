@@ -513,6 +513,7 @@ final class SearchLevelsIOSTests: XCTestCase {
             XCTAssertTrue(results.parent === container)
             XCTAssertTrue(results.visible, fixture.searchFacts)
             XCTAssertTrue(try fixture.inactive(retained.node))
+            XCTAssertEqual(fixture.host.routesShown[retained.node.id], .hidden, fixture.searchFacts)
             XCTAssertEqual(try fixture.value(), "Fuji")
         }
         move(regular: false)
@@ -561,6 +562,53 @@ final class SearchLevelsIOSTests: XCTestCase {
         XCTAssertEqual(fixture.host.shownKeys, [fixture.list.key, chosen.key])
         XCTAssertEqual(fixture.count("backs"), 0)
         XCTAssertEqual(fixture.count("cancelCount"), 0)
+    }
+
+    /// LLP 1127 D5, D12, LLP 1127.000 D3: folded, UIKit's Back from a chosen result to the results is the result's own
+    /// Back, whatever N0's pop of N1 decided, so the book the router returns to is kept behind the results, hidden.
+    func testABackToTheResultsFoldedKeepsTheVisitBeneathHidden() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents a search only in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        let results = try XCTUnwrap(fixture.search.results)
+        try fixture.navigate("/book/b")
+        let retained = try XCTUnwrap(fixture.split.detail.topViewController as? RouteController)
+        try fixture.navigate("/push-result")
+        try fixture.openQuery("Fuji")
+        try fixture.tap("result-a")
+        fixture.settle("the result is above its Back landing")
+        resize(regular: false)
+        waitFor("UIKit collapses the split") { fixture.split.controller.isCollapsed }
+        fixture.settle("the column handoff completes")
+        XCTAssertTrue(fixture.split.list.topViewController === fixture.split.detail, fixture.searchFacts)
+        fixture.split.list.popViewController(animated: true)
+        fixture.settle("UIKit's Back to the results")
+        XCTAssertEqual(fixture.host.shownKeys, [fixture.list.key, retained.key], fixture.searchFacts)
+        XCTAssertTrue(results.visible, fixture.searchFacts)
+        XCTAssertEqual(fixture.host.routesShown[retained.node.id], .hidden, fixture.searchFacts)
+    }
+
+    /// LLP 1127 D4, D12: the host's own detach of N1 at a fold that keeps the search in front is no pop, where UIKit
+    /// nests N1 for a moment at the collapse it answered with the list: the book behind the results stays kept, hidden.
+    func testTheHostsDetachAtAFoldToTheSearchIsNoPop() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents a search only in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/book/b")
+        let retained = try XCTUnwrap(fixture.split.detail.topViewController as? RouteController)
+        try fixture.openQuery("Fuji")
+        resize(regular: false)
+        waitFor("UIKit collapses the split") { fixture.split.controller.isCollapsed }
+        fixture.settle("the column handoff completes")
+        XCTAssertFalse(fixture.split.nested, fixture.searchFacts)
+        // UIKit's moment of nesting at a collapse it answered with the list (`SplitSearchState.collapseToPrimary`)
+        fixture.split.searchState.collapseToPrimary = true
+        fixture.split.list.pushViewController(fixture.split.detail, animated: false)
+        XCTAssertTrue(fixture.split.nested, fixture.searchFacts)
+        fixture.host.scheduleSplitProjection()
+        waitFor("the host detaches N1 again") { !fixture.split.nested }
+        fixture.settle("the search is in front")
+        XCTAssertTrue(fixture.split.detail.topViewController === retained, fixture.searchFacts)
+        XCTAssertEqual(fixture.host.selectedKey, retained.key, fixture.searchFacts)
+        XCTAssertEqual(fixture.host.routesShown[retained.node.id], .hidden, fixture.searchFacts)
     }
 
     func testAResultChosenFoldedLiesOverTheResultsOnceTheSplitExpands() throws {

@@ -79,6 +79,7 @@ extension NavigationHost {
         }
         split.listNode = rule.list
         split.rule = rule
+        split.keepsOnPop = { [weak self, weak split] in split.map { self?.popOnlyShowsList($0) ?? true } ?? true }
         split.changed = { [weak self, weak split] in
             guard let self, let split else { return }
             if self.split === split { splitChanged() } else { runHeldSync() }
@@ -347,7 +348,7 @@ extension NavigationHost {
     func popSource(_ transition: UIViewControllerTransitionCoordinator, on nav: UINavigationController) -> Swipe? {
         let from = transition.viewController(forKey: .from)
         if let split, nav === split.list, from === split.detail {
-            if popOnlyShowsList(split) { return nil }
+            if split.listPop() != .closes { return nil }
             return split.detailRoutes.last.map { ($0.node, $0.key, 1 + split.detailRoutes.count) }
         }
         let beneath = split?.detail === nav ? 2 : 1
@@ -356,7 +357,9 @@ extension NavigationHost {
 
     /// Whether UIKit's pop of N1 off N0, collapsed, only shows the list (LLP 1127 D11, D12): N1 keeps its routes and
     /// the router keeps them, unless N1 holds only its first route and that route declares a Back of its own, which
-    /// the pop is then (LLP 1115 D5). A history choice of the list while N1 holds more keeps N1 whole.
+    /// the pop is then (LLP 1115 D5). A history choice of the list while N1 holds more keeps N1 whole. It is asked as a
+    /// pop is decided (`SplitIOS.keepsOnPop`) and by the agent's `back` before its pop; every later read takes the
+    /// decision, `SplitIOS.listPop`.
     func popOnlyShowsList(_ split: SplitIOS) -> Bool {
         let routes = split.detailRoutes
         guard let first = routes.first else { return false }

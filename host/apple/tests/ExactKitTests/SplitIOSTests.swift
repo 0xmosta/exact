@@ -15,12 +15,12 @@ import ExactCore
 /// sets it, so each test runs the same on any simulator:
 /// bun host/apple/build.mjs --test --ios --only SplitIOSTests
 final class SplitIOSTests: XCTestCase {
-    private var window: UIWindow?
+    var window: UIWindow?
     private var session: ExactSession?
     /// The view booted out of the window (`boot(mounted: false)`), which nothing else holds.
     private var unmounted: ExactView?
     /// UIKit's proposals as an iPhone Duo's fold makes them (`split(_:)`).
-    private var proposals: FoldProposals?
+    var proposals: FoldProposals?
 
     /// UIKit's split delegate as UIKit calls it at an iPhone Duo's fold: UIKit's collapse proposal there is the detail
     /// (measured, LLP 1127 D4), and a test window's trait change has it propose the list. Exact returns whatever
@@ -80,7 +80,7 @@ final class SplitIOSTests: XCTestCase {
     func until(_ what: String, _ done: () -> Bool) { waitFor(what, cap: 20, done) }
 
     /// The split, once installed and at rest.
-    private func split(_ session: ExactSession) throws -> SplitIOS {
+    func split(_ session: ExactSession) throws -> SplitIOS {
         let navigation = session.presenter.navigationHost, agent = Agent(session: session)
         until("a list whose rows push is a split") { navigation.split != nil && !agent.nativeInFlight() }
         let split = try XCTUnwrap(navigation.split)
@@ -101,7 +101,7 @@ final class SplitIOSTests: XCTestCase {
         session.presenter.views.values.contains { $0.props["testId"] == testId }
     }
 
-    private func tap(_ session: ExactSession, _ testId: String) throws {
+    func tap(_ session: ExactSession, _ testId: String) throws {
         let target = try node(session, testId)
         if let lists = session.presenter.groupedLists as? GroupedListHost, lists.draws(target.id) {
             until("the row \(testId) is in the window") {

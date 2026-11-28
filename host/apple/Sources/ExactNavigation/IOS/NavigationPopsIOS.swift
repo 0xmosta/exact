@@ -334,13 +334,17 @@ extension RouteController {
     /// 1075.003 §9.16), so the stack is read, not the parent.
     /// A split's detail column keeps its routes as UIKit takes it off the
     /// list's column for a person's Back collapsed, and so does the router
-    /// where that Back only shows the list (`popOnlyShowsList`, LLP 1127
-    /// D12); where it is the detail's own Back, they are in no stack the
-    /// person sees until UIKit nests the column again or expands the split.
+    /// where that Back only shows the list, as N0's pop decided once
+    /// (`SplitIOS.listPop`, LLP 1127 D12); where it was the detail's own
+    /// Back, they are in no stack the person sees until UIKit nests the
+    /// column again or expands the split. A list on top with no pop, as
+    /// after a fold UIKit answered with the list, holds them.
     var inStack: Bool {
         guard let stack, stack.stackRoutes.contains(where: { $0 === self }) else { return false }
-        guard let host, let split = host.split, split.detail === stack, !split.showsDetail else { return true }
-        return host.popOnlyShowsList(split)
+        guard let host, let split = host.split, split.detail === stack else { return true }
+        // Every read takes the decision's step, while N1 is nested too, so a nest is seen in the turn it happens
+        let pop = split.listPop()
+        return split.showsDetail || pop != .closes
     }
 
     /// The stack it is in: its plain tab, checked first because under More

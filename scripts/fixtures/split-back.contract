@@ -13,7 +13,8 @@
 // book's and the photo's headers have an item, and a book's and the notes'
 // Back is their `id="back"` control. The root asks with
 // `navigationSplit="split"`; Plain makes it say `"none"`, and the
-// stack pushes as one that does not split.
+// stack pushes as one that does not split. Stuck's Back control
+// refuses its first two presses: a Back the router refuses.
 // A titled page's pressable title names a menu. Page's row is current while a page shows; one row's press pushes book c,
 // another's replaces the book with book d, and another's shows book c alone.
 routes nav
@@ -27,6 +28,7 @@ routes nav
     photo "/photo/:id"
     bare "/bare/:id"
     titled "/titled/:id"
+    stuck "/stuck/:id"
 
 keyframes enter-end
   from opacity=0 translate="10% 0"
@@ -65,6 +67,10 @@ component App
     nav = replace(nav, path("page", "n"))
   action count
     counted = counted + 1
+  state refusals = 0
+  action stuckBack
+    nav = refusals >= 2 ? back(nav) : nav
+    refusals = refusals + 1
   action pushOnly
     plain = true
   action pushBook(id: string)
@@ -107,6 +113,9 @@ component App
                   image "symbol:forward-chevron"
                 link href=path("titled", "t") testId="row-titled"
                   text "Titled"
+                  image "symbol:forward-chevron"
+                link href=path("stuck", "s") testId="row-stuck"
+                  text "Stuck"
                   image "symbol:forward-chevron"
         if e.name == "book"
           for r in [renewals] key=r
@@ -174,6 +183,11 @@ component App
             column id="titled-menu" popover="auto" role="menu"
               button press=count popovertarget="titled-menu" popovertargetaction="hide" testId="titled-count"
                 text "Count"
+        if e.name == "stuck"
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="stuck-page"
+            text "Stuck"
+            button id="back" press=stuckBack testId="back-stuck"
+              text "Back"
         if e.name == "photo"
           column navigationKey=`${e.id}` navigationSource=`art-${e.params.id}` position="absolute" inset=0 testId="photo-page"
             header

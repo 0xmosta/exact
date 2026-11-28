@@ -295,14 +295,48 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// Whether N1's routes are in the stack UIKit shows: in their column, or
     /// nested in N0. Collapsed, a pop of N1 off N0 leaves its routes in it.
     var showsDetail: Bool { moving || !controller.isCollapsed || nested }
+    /// Whether N0's pop of N1 keeps N1's routes or is r1's Back, asked once for each pop (LLP 1127 D12)
+    var keepsOnPop: () -> Bool = { true }
+    enum ListPop { case keeps, closes }
+    /// Whether N1 has been nested in N0 since the split last expanded or a pop of it was decided
+    private var armed = false
+    private var decided: ListPop?
+    /// Whether the host is taking N1 off N0 itself (`reveal(.primary)`, collapsed), which is no pop: the list it then
+    /// shows decides nothing, and N1's routes behind it are kept
+    private var detaching = false
+
+    /// What N0's pop of N1 decided, collapsed (LLP 1127 D12): N1 keeps its routes, out of sight, or the pop was r1's
+    /// Back and closes them. It is decided once, the first time the collapsed split shows the list after N1 was nested
+    /// in N0, so a fact that changes later decides nothing. Nil while N1 shows, and where the list came on top with N1
+    /// never nested since the split collapsed, as after a fold UIKit answered with the list, which holds its routes.
+    func listPop() -> ListPop? {
+        if !controller.isCollapsed {
+            armed = false; decided = nil; detaching = false
+        } else if nested {
+            // N1's routes are in the stack the person sees again, where a refused Back leaves them with no move of their
+            // own, so the next pop of them is followed too (`NavigationHost.followPops`)
+            if !detaching, !armed { for route in detailRoutes { route.held = true } }
+            if !detaching { armed = true; decided = nil }
+        } else {
+            detaching = false
+        }
+        guard controller.isCollapsed, !nested, !moving else { return nil }
+        if armed { decided = keepsOnPop() ? .keeps : .closes; armed = false }
+        return decided
+    }
+    /// Forgets what N0's pop of N1 decided, for a pop the router followed as a Back to a search's results, which is
+    /// the result branch's own Back whatever the pop decided (LLP 1127.000 D3): the routes N1 then holds behind the
+    /// results are kept, out of sight
+    func forgetListPop() { armed = false; decided = nil }
     /// The routes N1 holds.
     var detailRoutes: [RouteController] { detail.stackRoutes.compactMap { $0 as? RouteController } }
     /// The controller whose top the person sees.
     var front: UINavigationController { showsDetail && !detailRoutes.isEmpty ? detail : list }
     /// The routes the columns hold, root first, shown or kept out of sight (`kept`): what a write of the router's
-    /// stack is compared with.
+    /// stack is compared with. N1's routes after a pop that was r1's Back are in neither.
     var held: [RouteController] {
-        list.stackRoutes.prefix(1).compactMap { $0 as? RouteController } + detailRoutes
+        let kept = self.kept
+        return list.stackRoutes.prefix(1).compactMap { $0 as? RouteController } + (showsDetail ? detailRoutes : kept)
     }
     /// The routes UIKit shows as one stack, root first.
     var shown: [RouteController] {
@@ -576,7 +610,11 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
 
     /// N1's routes UIKit keeps out of sight while the collapsed split shows its list, which the router keeps too and
     /// the runner is told are hidden (LLP 1127 D5, D12).
-    var kept: [RouteController] { controller.isCollapsed && !moving && !nested ? detailRoutes : [] }
+    var kept: [RouteController] {
+        // Every read takes the decision's step, while N1 is nested too, so a nest is seen in the turn it happens
+        let pop = listPop()
+        return controller.isCollapsed && !moving && !nested && pop != .closes ? detailRoutes : []
+    }
 
     /// The stack, root first, in the two columns; what UIKit shows of it is
     /// UIKit's. A push or pop within the detail is animated as a stack's is;
@@ -605,8 +643,9 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
             return Self.same(detail.viewControllers, [empty]) || write([empty], detail, false)
         }
         let rest = Array(stack.dropFirst())
-        let current = detailRoutes
-        // Compare with the installed columns so a request kept during a move still reveals its detail
+        // Compare with the routes the columns hold, so a request kept during a move still reveals its detail, and so does
+        // a detail the router keeps after refusing r1's Back
+        let current = Array(held.dropFirst())
         let moved = relocated || list.stackRoutes.first !== root || !current.elementsEqual(rest, by: ===)
         let hadDetail = !current.isEmpty
         let column: [UIViewController] = [root] + (nested ? [detail] : [])
@@ -620,6 +659,8 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
             showsPrimary = showsPrimary || searchState.collapseToPrimary
         }
         #endif
+        // The host's own detach is held only while the projection asks for the list over nested N1 (`listPop`)
+        if !(collapsed && nested && showsPrimary) { detaching = false }
         if collapsed, nested, showsPrimary {
             // Let UIKit pop nested N1 with its routes and zoom still in place
             reveal(.primary, animated: animated)
@@ -703,6 +744,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// UIKit's `show(_:)`, animated as UIKit animates it only where `animated`
     /// (not under the agent's frozen clock, nor before the split's first frame).
     private func reveal(_ column: UISplitViewController.Column, animated: Bool) {
+        if column == .primary, controller.isCollapsed, nested { armed = false; decided = nil; detaching = true }
         if animated { controller.show(column) } else { UIView.performWithoutAnimation { controller.show(column) } }
     }
 
@@ -711,6 +753,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// After each layout: what shows is reported when it changed, and a move
     /// UIKit ended without saying so ends here, its stack shown.
     private func laidOut() {
+        _ = listPop()
         if move != nil, !moving || (move == .collapsing && controller.isCollapsed && controller.transitionCoordinator == nil) { settle() }
         let now = Showing(collapsed: controller.isCollapsed, mode: controller.displayMode, nested: nested)
         guard now != told else { return }

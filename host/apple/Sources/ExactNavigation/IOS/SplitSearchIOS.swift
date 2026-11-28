@@ -236,7 +236,7 @@ extension NavigationHost {
         let removedController: UIViewController
         if nav === split.list {
             // A Back to the results is the result's; a Back that only shows the list keeps the detail (LLP 1127 D12)
-            guard split.controller.isCollapsed, !state.collapseToPrimary, toResults || !popOnlyShowsList(split),
+            guard split.controller.isCollapsed, !state.collapseToPrimary, toResults || split.listPop() == .closes,
                   nav.viewControllers.first === landing, let top = split.detail.topViewController as? RouteController else { return }
             // The secondary can keep the route in its own stack after leaving the primary's stack.
             (source, removedController) = (top, split.detail)
@@ -292,6 +292,7 @@ extension NavigationHost {
         if pop.returnsToResults {
             let returned = selectedKey == pop.landing && presenter.session?.runtime.visitLocation(pop.landing) == location
             if returned {
+                split.forgetListPop()
                 state.resultBase = nil
                 state.reveal = nil
                 state.primaryForeground = true
