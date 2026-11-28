@@ -188,8 +188,41 @@ public final class ExactView: UIView {
     /// UIKit can deliver any batch between resizing this view and laying it
     /// out. Resize the native container first: laying it out in the old frames
     /// can collapse a refreshing large title and strand its refresh inset.
-    public override var frame: CGRect { didSet { fitAheadOfLayout() } }
-    public override var bounds: CGRect { didSet { fitAheadOfLayout() } }
+    public override var frame: CGRect { didSet { resized() } }
+    public override var bounds: CGRect { didSet { resized() } }
+
+    /// UIKit's size transitions under way, counted once for each route told of one (`sizeTransitionBegins`)
+    private var sizeTransitions = 0
+
+    /// Whether the screen turned during a size transition, told as the last one under way ends
+    private var orientationOwed = false
+
+    /// UIKit's size transition (a fold, a rotation, a window resize) sets this view's frame before it changes the size
+    /// classes, then lays the view out in the same call, where nothing else can run between the two. A fit at the frame
+    /// would lay the app out for the old size classes: a split that UIKit collapsed for the new size expands and
+    /// collapses again, and the fit in UIKit's layout runs a second time. So a transition leaves the fit to that
+    /// layout, and the end of the last one under way fits whatever UIKit did not lay out.
+    package func sizeTransitionBegins(_ coordinator: any UIViewControllerTransitionCoordinator) {
+        sizeTransitions += 1
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self else { return }
+            sizeTransitions -= 1
+            guard sizeTransitions == 0 else { return }
+            fitAheadOfLayout()
+            if orientationOwed { orientationOwed = false; session.tellPreferencesSoon() }
+        }
+    }
+
+    private func resized() {
+        if sizeTransitions > 0 { setNeedsLayout() } else { fitAheadOfLayout() }
+    }
+
+    /// The screen turned (`screen.orientation`, LLP 1061 D4). A turn under a size transition, as a fold is, is told as
+    /// the transition ends: told at once, its batch, which lays navigation out again, ran ahead of the transition's
+    /// first frame whenever UIKit's next update came after it.
+    func orientationChanged() {
+        if sizeTransitions > 0 { orientationOwed = true } else { session.tellPreferencesSoon() }
+    }
 
     private func fitAheadOfLayout() {
         guard !fitting, session.booted, window != nil,
@@ -382,7 +415,7 @@ public final class ExactView: UIView {
         #if os(iOS)
         sceneGeometry = window?.windowScene?.observe(\.effectiveGeometry, options: [.initial, .old, .new]) { [weak self] _, change in
             guard change.oldValue?.interfaceOrientation != change.newValue?.interfaceOrientation else { return }
-            DispatchQueue.main.async { [weak self] in self?.session.tellPreferencesSoon() }
+            DispatchQueue.main.async { [weak self] in self?.orientationChanged() }
         }
         if window != nil { session.presenter.resolveOrientationLock() } // a lock told before there was a window
         session.presenter.dragIn?.sync() // a drag is heard through the window it joined, and none it left
