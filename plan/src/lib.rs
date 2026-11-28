@@ -951,9 +951,8 @@ impl Plan {
 
     /// This plan without its resources' compiled values (`initial` and
     /// `initial_args`), the data pool rebuilt to hold only what its other
-    /// rows still name. It is what a data module binds with: a source reads
-    /// the plan's declarations there, never the bake's answers, which can be
-    /// most of a baked plan's bytes.
+    /// rows still name. Used where the full plan structure is kept without
+    /// the bake's cached answers; data module binding uses [`Self::for_data_bind`].
     pub fn without_compiled_values(&self) -> Plan {
         let mut plan = self.clone();
         for row in &mut plan.resources {
@@ -976,6 +975,110 @@ impl Plan {
         });
         plan.data = std::borrow::Cow::Owned(data);
         plan
+    }
+
+    /// This plan reduced to what a running GUI app's data module binds with:
+    /// app identity, source signatures (`sources`, `source_params`), only the
+    /// `types` and `fields` reachable from those signatures, and the string
+    /// pool rebuilt from only the names those tables reference. Drops all UI
+    /// tables, UI-only types/enums, bytecode, data pools, and UI strings so
+    /// op 1 bind requests stay within the 16 MiB logic ABI message limit.
+    pub fn for_data_bind(&self) -> Plan {
+        let mut reachable = vec![false; self.types.len()];
+        let mut stack: Vec<TypesId> = Vec::new();
+        for src in &self.sources {
+            stack.push(src.ty);
+            for p in src.params.iter() {
+                stack.push(self.source_params[p.0 as usize].ty);
+            }
+        }
+        while let Some(id) = stack.pop() {
+            let i = id.0 as usize;
+            if i >= self.types.len() || reachable[i] {
+                continue;
+            }
+            reachable[i] = true;
+            let row = &self.types[i];
+            if let Some(elem) = row.elem {
+                stack.push(elem);
+            }
+            for f in row.fields.iter() {
+                stack.push(self.fields[f.0 as usize].ty);
+            }
+        }
+        let mut remap = vec![None; self.types.len()];
+        let mut next = 0u32;
+        for (i, &keep) in reachable.iter().enumerate() {
+            if keep {
+                remap[i] = Some(TypesId(next));
+                next += 1;
+            }
+        }
+        let map_ty = |id: TypesId| remap[id.0 as usize].expect("reachable type");
+        let mut names =
+            builder::PlanBuilder::new(self.kernel_schema_digest, self.compiler_identity);
+        let mut fields = Vec::new();
+        let mut types = Vec::with_capacity(next as usize);
+        for (i, row) in self.types.iter().enumerate() {
+            if !reachable[i] {
+                continue;
+            }
+            let start = fields.len() as u32;
+            for f in row.fields.iter() {
+                let field = &self.fields[f.0 as usize];
+                fields.push(FieldsRow {
+                    name: names.str(self.str(field.name)),
+                    ty: map_ty(field.ty),
+                });
+            }
+            types.push(TypesRow {
+                kind: row.kind,
+                elem: row.elem.map(map_ty),
+                fields: if row.fields.len == 0 {
+                    FieldsRange::default()
+                } else {
+                    FieldsRange {
+                        start,
+                        len: row.fields.len,
+                    }
+                },
+                name: names.str(self.str(row.name)),
+            });
+        }
+        let mut source_params = Vec::new();
+        let mut sources = Vec::with_capacity(self.sources.len());
+        for row in &self.sources {
+            let start = source_params.len() as u32;
+            for p in row.params.iter() {
+                source_params.push(SourceParamsRow {
+                    ty: map_ty(self.source_params[p.0 as usize].ty),
+                });
+            }
+            sources.push(SourcesRow {
+                name: names.str(self.str(row.name)),
+                params: if row.params.len == 0 {
+                    SourceParamsRange::default()
+                } else {
+                    SourceParamsRange {
+                        start,
+                        len: row.params.len,
+                    }
+                },
+                ty: map_ty(row.ty),
+            });
+        }
+        let base = names.finish().expect("valid plan with interned names");
+        Plan {
+            app_id: self.app_id.clone(),
+            snapshot_entry: self.snapshot_entry.clone(),
+            surface: self.surface.clone(),
+            snapshot_refresh: self.snapshot_refresh,
+            sources,
+            source_params,
+            types,
+            fields,
+            ..base
+        }
     }
 }
 

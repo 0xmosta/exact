@@ -703,13 +703,11 @@ fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
             }
-            // What a Rust data module binds with (rust-data.js): the plan
-            // without the bake's answers, which the page already has in
-            // `app.js` and which can be most of a baked plan's bytes.
-            if let Err(e) = std::fs::write(
-                dir.join("app.bind.plan"),
-                plan.without_compiled_values().encode(),
-            ) {
+            // What a Rust data module binds with (rust-data.js): only the
+            // app identity, source signatures, types, fields, and their names
+            // so UI tables and strings never push op 1 past the 16 MiB seam.
+            if let Err(e) = std::fs::write(dir.join("app.bind.plan"), plan.for_data_bind().encode())
+            {
                 eprintln!("app.bind.plan: {e}");
                 return ExitCode::from(1);
             }
@@ -993,4 +991,37 @@ fn dump_plan(plan: &exact_plan::Plan) {
             n.handlers.len
         );
     }
+}
+
+#[test]
+fn data_bind_plan_keeps_signatures_within_logic_message_limit() {
+    let huge_ui_enum = "x".repeat(exact_runner::MAX_HOST_WORK_BYTES);
+    let source = format!(
+        r#"shape Greeting
+  text: string
+
+component App
+  state label: enum<"Ready", "{huge_ui_enum}"> = "Ready"
+  resource greeting = greeting("A") as shape Greeting
+  view
+    column
+      text label
+      text greeting.text
+"#
+    );
+    let mut plan = contract::compile(&source).unwrap();
+    plan.app_id = "example.bind".into();
+    let bytes = plan.for_data_bind().encode();
+    assert!(bytes.len() + 9 <= exact_runner::MAX_HOST_WORK_BYTES);
+    let bound = exact_plan::Plan::decode(&bytes).unwrap();
+    assert_eq!(bound.app_id, "example.bind");
+    assert_eq!(bound.sources.len(), 1);
+    assert_eq!(bound.str(bound.sources[0].name), "greeting");
+    let param_ty = bound.type_(bound.source_params[bound.sources[0].params.start as usize].ty);
+    assert_eq!(param_ty.kind, exact_plan::TypeKind::String);
+    let ty = bound.type_(bound.sources[0].ty);
+    assert_eq!(bound.str(ty.name), "Greeting");
+    let field = &bound.fields[ty.fields.start as usize];
+    assert_eq!(bound.str(field.name), "text");
+    assert!(bound.strings.iter().all(|s| s.len() < 1024));
 }

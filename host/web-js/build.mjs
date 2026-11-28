@@ -1136,10 +1136,12 @@ for (const name of ['style.css', ...services.map(([name]) => name)]) {
 }
 const named = (name, bytes) => copiedNames.has(name) ? name : contentFiles[name] = contentName(name, bytes);
 const audioSession = manifest.audio_session ? [['audio-session.js', hostCopy('host/web/audio-session.js')]] : [];
+const bindPlan = rust ? readFileSync(resolve(gen, 'app.bind.plan')) : null;
+if (bindPlan && bindPlan.length + 9 > (16 << 20)) throw new Error(`app.bind.plan is ${bindPlan.length} bytes, exceeding the 16 MiB Rust logic ABI bind limit`);
 for (const [name, bytes] of [
   ...leafFiles,
-  // The module binds with the plan's declarations, not the bake's answers.
-  ...(rust ? [['app.bind.plan', readFileSync(resolve(gen, 'app.bind.plan'))]] : []),
+  // The module binds with the plan's source declarations, not UI tables or baked answers.
+  ...(bindPlan ? [['app.bind.plan', bindPlan]] : []),
   ...audioSession,
   // Launch modules' web services, which marks.js imports after startup.
   ...services,

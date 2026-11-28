@@ -1083,6 +1083,60 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
+#[test]
+fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
+    let mut b = PlanBuilder::new(0x1111, 0x2222);
+    let num = b.primitive(TypeKind::Number);
+    let str_ty = b.primitive(TypeKind::String);
+    // UI-only enum and record that no data source references.
+    let ui_enum_pad = "u".repeat(256 * 1024);
+    let ui_enum = b.string_enum(&["Ready".into(), ui_enum_pad.clone()]);
+    let _ui_record = b.record("UiOnly", &[("state", ui_enum)]);
+    // Data-source record and list types, including a nested record.
+    let item = b.record("Item", &[("id", num), ("title", str_ty)]);
+    let items = b.list(item);
+    let _src = b.source("items", &[str_ty], items);
+    let mut plan = b.finish().unwrap();
+    plan.app_id = "example.bind".into();
+    let pad = "x".repeat(256 * 1024);
+    plan.strings.push(pad.clone());
+
+    let bound = plan.for_data_bind();
+    let encoded = bound.encode();
+    let decoded = Plan::decode(&encoded).unwrap();
+    assert_eq!(decoded, bound);
+    assert_eq!(decoded.app_id, "example.bind");
+    assert_eq!(decoded.sources.len(), 1);
+    assert_eq!(decoded.str(decoded.sources[0].name), "items");
+    assert_eq!(decoded.sources[0].params.len, 1);
+    let param_ty =
+        decoded.type_(decoded.source_params[decoded.sources[0].params.start as usize].ty);
+    assert_eq!(param_ty.kind, TypeKind::String);
+    let list_ty = decoded.type_(decoded.sources[0].ty);
+    assert_eq!(list_ty.kind, TypeKind::List);
+    let item_ty = decoded.type_(list_ty.elem.unwrap());
+    assert_eq!(decoded.str(item_ty.name), "Item");
+    let field_names: Vec<_> = item_ty
+        .fields
+        .iter()
+        .map(|f| decoded.str(decoded.field(f).name))
+        .collect();
+    assert_eq!(field_names, vec!["id", "title"]);
+    assert!(decoded.nodes.is_empty());
+    assert!(decoded.resources.is_empty());
+    assert!(decoded.data.is_empty());
+    assert!(decoded.code.is_empty());
+    assert!(!decoded
+        .strings
+        .iter()
+        .any(|s| s == &pad || s == &ui_enum_pad || s == "UiOnly"));
+    assert!(
+        encoded.len() < 4096,
+        "unexpected bind size: {}",
+        encoded.len()
+    );
+}
+
 /// Version 6 adds the header's `surface` (LLP 1101.003 D9), which every host
 /// checks before it boots a plan; declared sources add the `fetches` and
 /// `fetch_parts` tables (LLP 1162.001); the format slot, each strings table's
