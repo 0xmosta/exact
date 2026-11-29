@@ -484,3 +484,114 @@ fn a_page_row_measured_at_the_estimate_yields_the_place_too() {
         "the page measured"
     );
 }
+
+/// #2286: a `scroll-start="end"` list whose real row heights (60-400 pt) far
+/// exceed the estimate must not fire `reachstart` while still opening at its
+/// end; a genuinely short list still fires `reachstart` once opening settles.
+#[test]
+fn opening_at_end_suppresses_reachstart_until_settled() {
+    let run = |count: usize, height: fn(usize) -> f64| {
+        let source = format!(
+            "component App
+  state starts = 0
+  action onStart
+    starts = starts + 1
+  view
+    list virtualized=true height=700 estimated-item-height=32 scroll-start=\"end\" reachstart=onStart
+      for i in range({count}) key=i
+        text `Row ${{i}}` height=40
+"
+        );
+        let mut r = Runner::boot(
+            contract::compile(&source).unwrap(),
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        assert!(r.collections()[0].at_end, "starts opening at end");
+        for pass in 0..8 {
+            let c = &r.collections()[0];
+            if !c.at_end && !c.pending && c.correction.is_none() {
+                break;
+            }
+            let offset = c
+                .correction
+                .map(|k| k.offset)
+                .unwrap_or((c.total_extent - 700.).max(0.));
+            let feedback = CollectionFeedback {
+                view: c.view,
+                revision: c.revision,
+                scroll_sequence: c.scroll_sequence + 1,
+                offset,
+                port_cross: 400.,
+                port_main: 700.,
+                cross: 400.,
+                padding: [0., 0.],
+                measurements: c
+                    .rows
+                    .iter()
+                    .map(|row| exact_runner::RowMeasurement {
+                        view: row.view,
+                        epoch: row.epoch,
+                        size: height(row.index),
+                    })
+                    .collect(),
+                focus_view: None,
+                interaction_view: None,
+            };
+            // Match iOS's default limit=0 on the first report, then fill slices.
+            let fill = CollectionFill {
+                limit: if pass == 0 { Some(0) } else { Some(8) },
+                ..Default::default()
+            };
+            assert!(r
+                .collection_feedback_filled(feedback, fill)
+                .unwrap()
+                .error
+                .is_none());
+        }
+        r
+    };
+
+    // 31 tall mixed rows (60..400 pt): estimated extent 992 < port + margin,
+    // yet real extent > 6,000 pt. `reachstart` must stay 0 during opening.
+    let mut tall = run(31, |i| 60. + ((i % 5) as f64) * 85.);
+    assert!(!tall.collections()[0].at_end, "tall list settled at end");
+    assert_eq!(starts(&tall), 0., "no premature reachstart at mount");
+    // Scrolling to the top later still fires `reachstart`.
+    let c = &tall.collections()[0];
+    let fb = CollectionFeedback {
+        view: c.view,
+        revision: c.revision,
+        scroll_sequence: c.scroll_sequence + 1,
+        offset: 0.,
+        port_cross: 400.,
+        port_main: 700.,
+        cross: 400.,
+        padding: [0., 0.],
+        measurements: vec![],
+        focus_view: None,
+        interaction_view: None,
+    };
+    assert!(tall
+        .collection_feedback_filled(fb, Default::default())
+        .unwrap()
+        .error
+        .is_none());
+    assert_eq!(
+        starts(&tall),
+        1.,
+        "reachstart stays armed for real scroll to start"
+    );
+
+    // A short 3-row list genuinely fits inside the reach band once settled.
+    let short = run(3, |_| 44.);
+    assert!(!short.collections()[0].at_end, "short list settled");
+    assert_eq!(
+        starts(&short),
+        1.,
+        "short list fires reachstart once settled"
+    );
+}

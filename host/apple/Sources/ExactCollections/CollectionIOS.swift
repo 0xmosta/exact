@@ -345,7 +345,7 @@ extension CollectionHost {
     }
     /// UIKit's batch-update and scroll timing, which Signal's transcript rides.
     static let smoothDuration: TimeInterval = 0.3
-    func correct(_ id: UInt32, top: Double, extent: Double, smooth: Bool = false, authored: Bool = false) {
+    func correct(_ id: UInt32, top: Double, extent: Double, smooth: Bool = false, authored: Bool = false, toEnd: Bool = false) {
         guard let node = presenter?.views[id], let scroll = node.scroll else { return }
         let content = node.contentBox(), insets = scroll.adjustedContentInset
         let horizontal = entries[id]?.snapshot.horizontal ?? false
@@ -387,12 +387,12 @@ extension CollectionHost {
         let through = drawnThrough(id, node, scroll)
         if horizontal {
             let maximum = max(-insets.left, scroll.contentSize.width + insets.right - scroll.bounds.width)
-            target = CGPoint(x: min(maximum, max(-insets.left, CGFloat(top) + content.minX - insets.left + through.left)),
+            target = CGPoint(x: toEnd ? maximum : min(maximum, max(-insets.left, CGFloat(top) + content.minX - insets.left + through.left)),
                 y: scroll.contentOffset.y)
         } else {
             let maximum = max(-insets.top, scroll.contentSize.height + insets.bottom - scroll.bounds.height)
             target = CGPoint(x: scroll.contentOffset.x,
-                y: min(maximum, max(-insets.top, CGFloat(top) + content.minY - insets.top + through.top)))
+                y: toEnd ? maximum : min(maximum, max(-insets.top, CGFloat(top) + content.minY - insets.top + through.top)))
         }
         target = Self.reachable(target, in: scroll)
         // A smooth correction is UIKit's scroll animation (LLP 1070.000

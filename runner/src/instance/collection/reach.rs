@@ -253,7 +253,12 @@ impl Collection {
         fill: CollectionFill,
     ) -> Result<Option<CollectionEdges>, InstanceError> {
         let reached = self.geometric_edges(fill.velocity)?;
-        let ready = [0, 1].map(|i| reached[i] && self.edge_armed[i] && self.edge_handlers[i]);
+        // A list still opening at its end has not yet measured its end window;
+        // suppress `reachstart` until opening settles (short lists still fire
+        // once `settle_start` clears `at_end` before this check).
+        let ready = [0, 1].map(|i| {
+            reached[i] && self.edge_armed[i] && self.edge_handlers[i] && !(i == 0 && self.at_end)
+        });
         let edge = (0..2).find(|&i| ready[i]);
         // A build-only report runs no action (LLP 1072 §5): the edge stays
         // armed and the report is pending, so the next report runs it.

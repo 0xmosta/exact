@@ -362,6 +362,9 @@ package class ScrollView: UIScrollView, SafeIndicators {
         if let held = endContent, contentSize.height > held, endKeepingNode != nil, !bounds.isEmpty,
            contentOffset.y >= max(-settled.inset.top, contentSize.height + settled.inset.bottom - settled.size.height) - 1 {
             endContent = contentSize.height
+        } else if endContent == nil, let node = endKeepingNode, node.presenter?.collections.snapshot(node.id)?.atEnd == true,
+                  !bounds.isEmpty, contentSize.height > 0, !scrollsItself {
+            endContent = contentSize.height
         }
         settled = now
         // Drop the fact for a list that stopped keeping its end, what it held being of geometry it no longer keeps; not for

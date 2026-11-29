@@ -36,7 +36,7 @@ extension BatchReader {
         var rows: [CollectionSnapshot.Row]?, fixed: [CollectionSnapshot.Fixed] = [], correction: CollectionSnapshot.Correction?
         var count: UInt64?, request: UInt64?, lastRequest: UInt64?
         var window: CollectionSnapshot.Window?
-        var horizontal = false, pending = false, seeking = false, waiting = false, live = false, valid = true
+        var horizontal = false, pending = false, seeking = false, waiting = false, live = false, atEnd = false, valid = true
         try object { r, key in
             switch key {
             case "view": view = try r.collectionID()
@@ -49,6 +49,7 @@ extension BatchReader {
             case "pending": pending = try r.collectionBool()
             case "seeking": seeking = try r.collectionBool()
             case "live": live = try r.collectionBool()
+            case "atEnd": atEnd = try r.collectionBool()
             case "waiting": waiting = try r.collectionBool()
             case "request": request = try r.collectionUInt()
             case "lastRequest": lastRequest = try r.collectionUInt()
@@ -80,6 +81,7 @@ extension BatchReader {
             count: count.map { Int(clamping: $0) } ?? rows.count, pending: pending, seeking: seeking,
             waiting: waiting, request: request ?? 0, lastRequest: lastRequest ?? 0, window: window)
         snapshot.live = live
+        snapshot.atEnd = atEnd
         return snapshot
     }
 

@@ -673,7 +673,14 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if window == nil, pressContact?.routesBubbledPress == true { cancelPressContact() }
         presenter?.transformGeometry.changed()
         presenter?.videoVisibility?.changed(); presenter?.unshown(self)
-        if window != nil { presenter?.flushPendingFocus(); presenter?.elementScrolls.flush(); materializeJoiningGlass(); refreshTextForAppearance() }
+        if window != nil {
+            presenter?.flushPendingFocus(); presenter?.elementScrolls.flush(); materializeJoiningGlass(); refreshTextForAppearance()
+            if let presenter, !presenter.applying, scrollView?.bounds.isEmpty == false,
+               presenter.collections.snapshot(id)?.atEnd == true {
+                presenter.collections.changed(id, user: false)
+                presenter.collections.flushIfNeeded()
+            }
+        }
         if window == nil, textRaster != nil { DispatchQueue.main.async { [weak self] in self?.dropTextRasterOffWindow() } }
     }
     /// Glass content participates in UIKit's interactive effect. Other

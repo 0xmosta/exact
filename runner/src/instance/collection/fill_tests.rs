@@ -860,6 +860,7 @@ fn snapshot_json_preserves_u64_metadata_as_decimal_strings() {
         parent: None,
         restored: false,
         live: false,
+        at_end: false,
         seeking: false,
         waiting: false,
         request: 0,

@@ -326,6 +326,7 @@ impl Tree {
                 parent: c.parent,
                 restored: c.restored,
                 live: c.live,
+                at_end: c.at_end,
                 seeking: c.target.is_some() && !c.request_waits(),
                 waiting: c.request_waits(),
                 request: c.request,

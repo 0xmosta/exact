@@ -423,7 +423,7 @@ extension CollectionHost {
         guard animating.contains(id), let clip = presenter?.views[id]?.scroll?.contentView else { return }
         NSAnimationContext.runAnimationGroup({ c in c.duration = 0; clip.animator().setBoundsOrigin(clip.bounds.origin) })
     }
-    func correct(_ id: UInt32, top: Double, extent: Double, smooth: Bool = false, authored: Bool = false) {
+    func correct(_ id: UInt32, top: Double, extent: Double, smooth: Bool = false, authored: Bool = false, toEnd: Bool = false) {
         guard let node = presenter?.views[id], let scroll = node.scroll,
               let document = scroll.documentView else { return }
         let content = node.contentBox()
@@ -439,7 +439,7 @@ extension CollectionHost {
         let maximum = max(0, horizontal ? document.frame.width - clip.bounds.width : document.frame.height - clip.bounds.height)
         // A running animation takes the correction as its own target or is stopped by it, below.
         if !authored && !holdsEnd && !animating.contains(id) && Self.leavesRubberBand(at: at, wanted: wanted, maximum: maximum) { return }
-        let along = holdsEnd ? maximum : min(maximum, max(0, wanted))
+        let along = (holdsEnd || toEnd) ? maximum : min(maximum, max(0, wanted))
         let target = horizontal ? NSPoint(x: along, y: clip.bounds.minY) : NSPoint(x: clip.bounds.minX, y: along)
         // A smooth correction is AppKit's scroll animation (LLP 1070.000
         // §6.2), as UIKit's is on iOS; one already running goes on and

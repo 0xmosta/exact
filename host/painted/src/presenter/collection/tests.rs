@@ -11,6 +11,7 @@ fn snapshot() -> CollectionSnapshot {
         parent: None,
         restored: false,
         live: false,
+        at_end: false,
         seeking: false,
         waiting: false,
         request: 0,

@@ -13,6 +13,7 @@ impl Collection {
             parent: self.parent,
             restored: self.restored,
             live: self.live,
+            at_end: self.at_end,
             seeking: self.target.is_some() && !self.request_waits(),
             waiting: self.request_waits(),
             request: self.request,

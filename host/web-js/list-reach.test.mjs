@@ -459,3 +459,28 @@ test('a held reader below a page is offered the next only where the band reaches
   })()`);
   expect(result).toEqual([[1, 352, 330, 2], [1, 352, 352, 1], [1, 640, 640, 1], [1, 640, 640, 2]]);
 }, 60_000);
+
+// #2286: a tall scroll-start="end" list whose rows exceed the estimate must not fire reachstart during opening.
+test('scroll-start="end" suppresses reachstart while opening tall rows and fires once scrolled to start', async () => {
+  const result = await evaluate(`(async () => {
+    const el = document.createElement('div');
+    el.style.cssText = 'height:700px;width:400px;overflow:auto';
+    document.getElementById('exact-root').append(el);
+    let starts = 0;
+    const own = rt.scope(() => list.vl(el, () => Array.from({length:31}, (_, i) => i), i => i(), (w, i) => {
+      const row = document.createElement('div');
+      row.textContent = String(i());
+      row.style.height = (60 + (i() % 5) * 85) + 'px';
+      w.append(row);
+    }, {est:32, pw:[], ph:[700], atEnd: true, start: () => { starts++; }}));
+    rt.settled();
+    await exact.lists.pending(); await exact.lists.settle();
+    const atMount = starts;
+    await new Promise(resolve => { el.addEventListener('scroll', resolve, {once:true}); el.scrollTop = 0; });
+    await exact.lists.settle();
+    const afterScroll = starts;
+    rt.end(own); el.remove(); rt.settled();
+    return { atMount, afterScroll };
+  })()`);
+  expect(result).toEqual({ atMount: 0, afterScroll: 1 });
+}, 60_000);

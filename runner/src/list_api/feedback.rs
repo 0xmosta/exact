@@ -229,6 +229,9 @@ pub struct CollectionSnapshot {
     pub restored: bool,
     /// It has shown its settled first rows: a change to it may move them (LLP 1010 §6.12).
     pub live: bool,
+    /// Still opening at its end (`scroll-start="end"`, LLP 1010 §6.5): the host
+    /// keeps the port at its laid-out end until the opening settles.
+    pub at_end: bool,
     /// A `scrollIntoView` is under way (LLP 1070.000): its corrections are
     /// authored moves, which a host applies whatever it has sampled since,
     /// until the reader's own input takes the port over.
@@ -479,6 +482,9 @@ pub fn snapshots_json(snapshots: &[CollectionSnapshot]) -> String {
         }
         if c.live {
             out.push_str("\"live\":true,");
+        }
+        if c.at_end {
+            out.push_str("\"atEnd\":true,");
         }
         if c.seeking {
             out.push_str("\"seeking\":true,");

@@ -569,7 +569,22 @@ final class CollectionHost: ListHosting {
                 correcting = false
             }
             entry.batchInsets = nil
-            if let correction = entry.snapshot.correction, correction.from != nil {
+            // While a `scroll-start="end"` list is still opening, unmeasured rows
+            // taller than the estimate make the laid-out content taller than the
+            // runner's estimated extent (both at bootstrap and as overscan rows
+            // mount above the port). Pin to the laid-out end so Frame 1 and every
+            // opening frame keep the newest row at the bottom (#2286).
+            let openingAtEnd = entry.snapshot.atEnd && !entry.snapshot.underWay
+                && (entry.snapshot.count > 0 || !entry.snapshot.fixed.isEmpty)
+            if openingAtEnd {
+                if let correction = entry.snapshot.correction, correction.from == nil {
+                    _ = entry.cursor.takeCorrection(revision: entry.snapshot.revision,
+                        sequence: correction.sequence == planned ? entry.cursor.sequence : correction.sequence, authored: entry.authored)
+                }
+                correcting = true
+                correct(view, top: entry.snapshot.extent, extent: entry.snapshot.extent, smooth: false, authored: entry.authored, toEnd: true)
+                correcting = false
+            } else if let correction = entry.snapshot.correction, correction.from != nil {
                 // Rows before the anchor changed size in this batch: the
                 // offset moves with them before this frame displays, even
                 // under a pan or a fling, which go on from there. A port this

@@ -1207,7 +1207,7 @@ class Collection {
       }
       if (this.edgeArmed[0]) this.startAsked = false;
     }
-    const ready = [0, 1].map(i => reached[i] && this.edgeArmed[i] && !!this.edges[i]);
+    const ready = [0, 1].map(i => reached[i] && this.edgeArmed[i] && !!this.edges[i] && !(i === 0 && this.atEnd));
     const i = ready.indexOf(true);
     if (i < 0) return null;
     this.disarm(i);

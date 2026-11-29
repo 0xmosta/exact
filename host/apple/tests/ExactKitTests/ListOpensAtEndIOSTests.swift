@@ -48,6 +48,72 @@ final class ListOpensAtEndIOSTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(worst.gap), 1, "every committed frame shows the newest row at the composer: \(worst.at); \(trace.prefix(8).joined(separator: ", "))")
     }
 
+    /// #2286: 31 mixed 60-400 pt rows (well above the 32 pt estimate) mounted directly at launch
+    /// and pushed on a route keep row 30 at the port's bottom in every committed Core Animation frame
+    /// and never fire a premature `reachstart` while opening.
+    func testTallMixedRowsOpenAtEndWithoutFlashingOrPrematureReachstart() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "Core Animation commits frames only in a scene window") }
+        let plan = try fixturePlan("LIST_OPENS_AT_END")
+        let session = ExactApp.shared.makeSession(label: "list-opens-at-end-tall")
+        sessions.append(session)
+        let exactView = ExactView(session: session)
+        let host = UIViewController()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(exactView)
+        self.window = window
+
+        var directFrames = 0, directWorst: (gap: CGFloat, at: String) = (0, ""), directTrace: [String] = []
+        var pushedFrames = 0, pushedWorst: (gap: CGFloat, at: String) = (0, ""), pushedTrace: [String] = []
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in
+            func sample(_ listId: String, _ lastId: String, frames: inout Int, worst: inout (gap: CGFloat, at: String), trace: inout [String]) {
+                guard let list = view(session, listId), list.window != nil, let sv = list.scroll, !sv.bounds.isEmpty else { return }
+                frames += 1
+                let portBottom = list.convert(list.bounds, to: nil).maxY - sv.adjustedContentInset.bottom
+                guard let last = view(session, lastId) else {
+                    if abs(worst.gap) < 9999 { worst = (9999, "frame \(frames): newest row \(lastId) not mounted") }
+                    trace.append("\(frames): missing \(lastId)")
+                    return
+                }
+                let gap = last.convert(last.bounds, to: nil).maxY - portBottom
+                let snapshot = session.presenter.listHost.entries[list.id]?.snapshot
+                trace.append("\(frames): gap \(Int(gap.rounded())) off \(Int(sv.contentOffset.y)) cs \(Int(sv.contentSize.height)) ext \(Int(snapshot?.extent ?? -1)) atEnd \(snapshot?.atEnd ?? false) rev \(snapshot?.revision ?? 0)")
+                if abs(gap) > abs(worst.gap) { worst = (gap, "frame \(frames): \(lastId) \(gap) pt past port bottom") }
+            }
+            sample("direct-list", "direct-row-30", frames: &directFrames, worst: &directWorst, trace: &directTrace)
+            sample("pushed-list", "pushed-row-30", frames: &pushedFrames, worst: &pushedWorst, trace: &pushedTrace)
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        exactView.frame = host.view.bounds
+        exactView.layoutIfNeeded()
+        exactView.fit()
+        until("direct list settled at end") {
+            guard let list = view(session, "direct-list"),
+                  let snap = session.presenter.listHost.entries[list.id]?.snapshot else { return false }
+            return !snap.atEnd && !snap.pending && snap.live
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        XCTAssertGreaterThan(directFrames, 0)
+        XCTAssertLessThanOrEqual(abs(directWorst.gap), 1, "direct mount kept row 30 at bottom: \(directWorst.at); \(directTrace.prefix(10).joined(separator: ", "))")
+        XCTAssertEqual(view(session, "direct-starts")?.props["text"], "direct-starts:0", "no premature reachstart on direct mount")
+
+        session.presenter.press(try XCTUnwrap(view(session, "open-pushed")).id)
+        until("pushed list settled at end") {
+            guard let list = view(session, "pushed-list"), list.window != nil,
+                  let snap = session.presenter.listHost.entries[list.id]?.snapshot else { return false }
+            return !snap.atEnd && !snap.pending && snap.live
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        XCTAssertGreaterThan(pushedFrames, 0)
+        XCTAssertLessThanOrEqual(abs(pushedWorst.gap), 1, "pushed route kept row 30 at bottom: \(pushedWorst.at); \(pushedTrace.prefix(10).joined(separator: ", "))")
+        XCTAssertEqual(view(session, "pushed-starts")?.props["text"], "pushed-starts:0", "no premature reachstart on pushed route")
+    }
+
     /// The fixture `key` in a window of the test host's scene, the screen's size.
     private func fixture(_ key: String) throws -> ExactSession {
         let plan = try fixturePlan(key)
