@@ -205,7 +205,8 @@ extension NavigationHost: NavigationHosting {
     #endif
 
     /// An authored scroller holds the native container alongside the root's children.
-    func ownerMount(_ root: NodeView) -> UIView { root.scroll ?? root }
+    /// Beside the root's children, in its scroller's content view when it scrolls (`ScrollContent`)
+    func ownerMount(_ root: NodeView) -> UIView { root.scroll?.content ?? root }
 
     /// The primary controller keeps its allocation while route content avoids the keyboard.
     func ownerFrame(_ owner: UIViewController, in root: UIView) -> CGRect {

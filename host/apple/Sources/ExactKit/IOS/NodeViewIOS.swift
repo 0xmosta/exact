@@ -1240,6 +1240,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             if pageBand != .zero, extras?.nativeScrollView != nil { setPageBand(.zero) } // the list leaving keeps its scrollTop
             if reach != .zero { setReach(.zero) } // the box's own reach, or a native list's, goes as the scroll view comes
             let sv = ScrollView(frame: bounds)
+            sv.holdChildren()
             sv.backgroundColor = .clear
             sv.contentInsetAdjustmentBehavior = .never
             sv.delegate = self
@@ -1248,7 +1249,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 // In the window first, as `syncClipBox` says.
                 let children = subviews.filter { $0 is NodeView }
                 addSubview(sv); ScrollportBars.raise(in: self)
-                for child in children { sv.addSubview(child) }
+                for child in children { sv.content?.addSubview(child) }
             }
             scroll = sv
             applyScrollEdge(sv) // a scroll view made when first needed (`needScroll`) has no restyle to give it its edge effects
@@ -1262,7 +1263,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             dropZoom()
             // Neither axis scrolls any more: the children come back out.
             GlassGroups.moving(in: self) {
-                for child in sv.subviews where child is NodeView { addSubview(child) }
+                for child in sv.content?.subviews ?? [] where child is NodeView { addSubview(child) }
                 scroll = nil
                 if presenter?.navigation.container === self { presenter?.navigation.fitOwner() }
                 sv.removeFromSuperview()
@@ -1322,7 +1323,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // row (itself, or a child wider than the port), and a page a few points too wide keeps its bounce.
         let travel = size.width - box.width
         let row = { (v: NodeView) in v.style["display"]?.string == "flex" || v.style["flex_direction"] != nil ? !(v.style["flex_direction"]?.string ?? "row").hasPrefix("column") : false }
-        let carousel = travel > 0.5 && (travel > box.width / 4 || row(self) || sv.subviews.contains { ($0 as? NodeView).map { $0.frame.width > box.width + 0.5 && row($0) } ?? false })
+        let carousel = travel > 0.5 && (travel > box.width / 4 || row(self) || container.subviews.contains { ($0 as? NodeView).map { $0.frame.width > box.width + 0.5 && row($0) } ?? false })
         // One that fits inside an author's scroller that scrolls down leaves
         // the drag to it, as a nested UIScrollView does (an `EmptyState` in a
         // page's `scroll`). The presenter's viewport is no author's.

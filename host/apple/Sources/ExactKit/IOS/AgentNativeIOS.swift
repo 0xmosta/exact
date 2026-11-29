@@ -435,6 +435,7 @@ extension Presenter {
             if sub === o.metal || sub === o.overlay { return ("canvas", id) }
             if sub === o.field || sub === o.textArea { return ("editor", id) }
             if sub === o.scroll { return ("scroll", id) }
+            if sub === o.scroll?.content { return ("scroll content", id) }
             if sub === o.video || sub === o.web { return ("heavy", id) }
             if sub === controls.controls[id] { return ("control", id) }
             if segments.inspectionOwns(sub) { return ("segment", id) }
@@ -689,7 +690,7 @@ extension Presenter {
             if let parent = f.parent {
                 guard let pv = views[parent] else { report.skip("reparented"); continue }
                 if sv === pv {
-                } else if sv === pv.scroll || sv === pv.overlay {
+                } else if sv === pv.scroll?.content || sv === pv.overlay {
                     sizeOnly = true
                 } else if let sv, [pv.clipBox, pv.materialView?.contentView, pv.glassGroupView?.contentView, pv.glassSlot?.contentView].contains(where: { $0 === sv }) {
                     sizeOnly = !(sv.frame == pv.bounds && sv.bounds.origin == .zero)

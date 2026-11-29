@@ -199,7 +199,7 @@ extension NodeView {
         }
         dense?.top = top
         #if os(iOS) || os(tvOS)
-        if parent is ScrollView || parent is PresentationMount { parent.keepPlatformViewsOver() }
+        if parent.scrollHolder != nil || parent is PresentationMount { parent.keepPlatformViewsOver() }
         #endif
     }
 

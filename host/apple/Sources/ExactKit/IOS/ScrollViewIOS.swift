@@ -87,6 +87,62 @@ package struct SafeIndicatorTerm {
     }
 }
 
+/// The view a node's scroller holds the node's children in (`NodeView.container`): UIKit lays a scroll view out in each
+/// frame it moves, and that pass does work for each of the scroll view's direct subviews, so the children go under this
+/// one view. It sits at the content's origin, as large as the content or the port where the content is smaller (what
+/// a scroll container's extent is to its other readers), and never moves; it draws nothing; a touch reaches its
+/// children as the scroll view's own walk does (`NodeView.hitChildren`), past its bounds too, as a row's hit slop may
+/// lie. UIKit's views a press or a lift puts beside its children are kept over the ranked ones (`keepPlatformViewsOver`).
+/// A child's own UIKit safe area, where the scroller hands its insets on (its adjustment off), is its place against the
+/// content's edges, as in a UIKit scroll view whose content is one view, not against the port as it scrolls.
+package final class ScrollContent: UIView {
+    package override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = nil
+    }
+    required init?(coder: NSCoder) { nil }
+    /// The scroll view it is in, which made it (`ScrollView.holdChildren`).
+    package fileprivate(set) weak var scroll: ScrollView?
+    package override func didAddSubview(_ subview: UIView) {
+        super.didAddSubview(subview)
+        FocusSearch.joined(subview)
+        keepPlatformViewsOver()
+    }
+    package override func layoutSubviews() {
+        super.layoutSubviews()
+        keepPlatformViewsOver()
+    }
+    package override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { true }
+    package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, isUserInteractionEnabled, alpha >= 0.01 else { return nil }
+        return NodeView.hitChildren(in: self, at: point, with: event)
+    }
+    /// The navigation's lifted routes beside the node's children when the node is the navigation's root
+    /// (`ownerMount`), else the children with each empty box's own
+    package override var accessibilityElements: [Any]? {
+        get {
+            super.accessibilityElements ?? scroll?.scrollingNode?.presenter?.navigation.lifted?.accessibilityElements(of: self)
+                ?? NodeView.emptyBoxAccessibility(in: self)
+        }
+        set { super.accessibilityElements = newValue }
+    }
+    package override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        NodeView.textRasterAncestryChanged(self)
+        NodeView.extensionsUnder(self)
+        NodeView.textGeometry &+= 1
+        ScrollMembership.epoch &+= 1
+        NodeView.scrollLayoutEpoch &+= 1
+    }
+}
+
+extension UIView {
+    /// The scroll view this view holds a node scroller's children for: itself, or the one its content view is in
+    /// (`ScrollContent`). Ask it of a holder instead of whether the holder is a scroll view.
+    package var scrollHolder: ScrollView? { self as? ScrollView ?? (self as? ScrollContent)?.scroll }
+}
+
 /// A scroll container — the viewport over the document, and a node whose
 /// effective `overflow` scrolls. The platform pans it (LLP 1002 D4: scroll
 /// always wins; UIKit does not chain a pan out of a nested scroll view at
@@ -95,12 +151,38 @@ package struct SafeIndicatorTerm {
 /// (`AgentIOS.swift`).
 package class ScrollView: UIScrollView, SafeIndicators {
     var scrollingNode: NodeView? { (superview as? NodeView) ?? (self as? Viewport)?.documentNode }
+    /// Where a node's scroller holds the node's children (`holdChildren`); nil on a viewport, whose document is one view.
+    package private(set) var content: ScrollContent?
+    /// Makes `content`, under the views UIKit adds later: its indicators, its edge effects, a refresh control, which it
+    /// puts under the content.
+    package func holdChildren() {
+        guard content == nil else { return }
+        let view = ScrollContent(frame: .zero)
+        view.scroll = self
+        insertSubview(view, at: 0)
+        content = view
+        fitContent()
+    }
+    /// `content` at the content's extent, the port's where the content is smaller
+    private func fitContent() {
+        guard let content else { return }
+        let extent = CGRect(x: 0, y: 0, width: max(bounds.width, contentSize.width), height: max(bounds.height, contentSize.height))
+        if content.frame != extent { content.frame = extent }
+    }
+    #if DEBUG
+    package override func didAddSubview(_ subview: UIView) {
+        super.didAddSubview(subview)
+        // Each view directly here costs UIKit's pass over the scroll view in every frame it moves (`ScrollContent`)
+        if content != nil, subview is NodeView { assertionFailure("node \((subview as! NodeView).id) was added to a scroll view, not its content view") }
+    }
+    #endif
     /// Where it last came to rest along x and y, and on which snap area (`ScrollSnapIOS.swift`).
     var snapRested = [ScrollSnap.Rested(), ScrollSnap.Rested()]
     /// UIKit's paging is on because its snap is a pager's (`ScrollSnapIOS.swift`).
     package internal(set) var snapPages = false
     package override func layoutSubviews() {
         super.layoutSubviews()
+        fitContent() // the port's size may have changed
         settlePort()
         syncIndicators()
         keepPlatformViewsOver()
@@ -185,6 +267,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override var contentSize: CGSize {
         didSet {
             guard contentSize != oldValue else { return }
+            fitContent()
             setNeedsLayout()
             // Judge a list that holds no end under geometry it has kept, which content that shrinks to its offset puts at
             // its end with no scroll; a held end stays, since only the runner's corrections follow growth (`heldEnd`), and
@@ -353,8 +436,9 @@ package class ScrollView: UIScrollView, SafeIndicators {
     }
     package override var accessibilityElements: [Any]? {
         get {
-            super.accessibilityElements ?? scrollingNode?.presenter?.navigation.lifted?.accessibilityElements(of: self)
-                ?? NodeView.emptyBoxAccessibility(in: self)
+            // A node's scroller leaves its children's list to its content view, which UIKit reads among its own views
+            super.accessibilityElements ?? (content != nil ? nil : scrollingNode?.presenter?.navigation.lifted?.accessibilityElements(of: self)
+                ?? NodeView.emptyBoxAccessibility(in: self))
         }
         set { super.accessibilityElements = newValue }
     }
@@ -366,6 +450,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         let inEdge = (layer.mask as? CAShapeLayer).flatMap { mask in
             mask.path.map { $0.contains(CGPoint(x: point.x - mask.frame.minX, y: point.y - mask.frame.minY)) }
         } ?? true
+        // The children are under `content`, whose own walk this one leads to
         if inEdge, let child = NodeView.hitChildren(in: self, at: point, with: event) { return child }
         // A paragraph's scroller with nothing to scroll is its node, as on the
         // web, where a click on it bubbles to the button around it: a
@@ -373,7 +458,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         // beside every `overflow-x: hidden` (`overflow-y` computes to `auto`),
         // so a truncating title is one. A scroller holding nodes (a page) keeps
         // its blank ground: its bounce, and the tap there that ends editing.
-        if !hasRange, !subviews.contains(where: { $0 is NodeView }), let owner = superview as? NodeView { return owner }
+        if !hasRange, !(content ?? self).subviews.contains(where: { $0 is NodeView }), let owner = superview as? NodeView { return owner }
         return self
     }
 
@@ -788,7 +873,7 @@ extension NodeView {
         // Keep later visible candidates too: a deleted anchor cannot hold the
         // reader's position, but the next surviving message still can.
         if groupedOwner { readingAnchors = presenter?.groupedLists?.scrollAnchors(for: id) ?? [] }
-        else { anchors(in: sv) }
+        else { anchors(in: (sv as? ScrollView)?.content ?? sv) } // its children are in its content view (`ScrollContent`)
     }
     /// A sideways offset UIKit clamped to a range a layout passed through (a strip framed wider for a moment as an
     /// iPhone Duo unfolds or turns, over one batch or several) goes back as a batch ends, as far as the range then

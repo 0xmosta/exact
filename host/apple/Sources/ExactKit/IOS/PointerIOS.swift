@@ -382,9 +382,9 @@ extension NodeView {
         // which may be a scroller's `ScrollView` or one of Exact's containers.
         var responder = next
         if let presenter, let parent = presenter.pressParent(of: self), parent !== superview { responder = parent }
-        // Exact's own containers (a clip box, a material or glass effect
+        // Exact's own containers (a clip box, a scroller's content, a material or glass effect
         // and its content view) are no step: a container swap keeps the route.
-        while let view = responder as? UIView, view is PlainView || view is UIVisualEffectView
+        while let view = responder as? UIView, view is PlainView || view is ScrollContent || view is UIVisualEffectView
                 || (view.superview as? UIVisualEffectView)?.contentView === view {
             responder = view.next
         }
