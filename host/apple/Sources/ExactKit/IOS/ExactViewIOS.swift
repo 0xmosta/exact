@@ -709,6 +709,12 @@ public final class ExactView: UIView {
             session.primeView(insets: (insets.top, insets.right, insets.bottom, insets.left), displayScale: PageFacts.displayScale(self))
             primedInsets = insets
             guard boot else { return }
+            // The session keeps the budget of geometry corrections where its window marks the person's acts
+            // (LLP 1123 D6, `WindowActs`): not under the agent, whose input is none of the person's, nor in an
+            // embedder's own window, nor on tvOS, whose window marks none yet
+            #if os(iOS)
+            session.runtime.setMarksInputs(window is ExactWindow && !ExactEnv.agentMode)
+            #endif
             session.boot(size: size, fallbackSize: {
                 // Refusal can change the root policy before the bake settles.
                 self.fitSession(boot: false)

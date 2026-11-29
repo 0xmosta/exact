@@ -226,3 +226,27 @@ final class PersonActNativeIOSTests: XCTestCase {
     }
 }
 #endif
+
+#if os(iOS)
+/// A session keeps the budget where its window marks the person's acts (LLP 1123 D6): an `ExactWindow`'s, and not an
+/// embedder's own window, as the view sets it as it boots the session.
+final class PersonActWindowIOSTests: XCTestCase {
+    func testOnlyAnExactWindowsSessionKeepsTheBudget() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the session's window is in the test host's scene") }
+        for (window, marks) in [(ExactWindow(windowScene: scene) as UIWindow, true), (UIWindow(windowScene: scene), false)] {
+            window.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+            let host = UIViewController()
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            let session = ExactApp.shared.makeSession(label: "person-acts-window")
+            let view = ExactView(session: session)
+            host.view.addSubview(view)
+            view.frame = host.view.bounds
+            view.layoutIfNeeded()
+            XCTAssertEqual(session.runtime.launchModes & 4 != 0, marks, "\(type(of: window))")
+            session.destroy()
+            window.isHidden = true
+        }
+    }
+}
+#endif

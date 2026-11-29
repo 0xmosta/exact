@@ -394,8 +394,16 @@ package final class Runtime {
     /// 5, the switch"), and whether the host marks the person's acts, so the session keeps the budget of geometry
     /// corrections (LLP 1123 D6).
     package func setLaunchModes(flatNodes: Bool, ownerLayout: Bool, markInputs: Bool = false) {
-        on { () -> Void in _ = exact_launch_modes(rt, (flatNodes ? 1 : 0) | (ownerLayout ? 2 : 0) | (markInputs ? 4 : 0)) }
+        setLaunchModes((flatNodes ? 1 : 0) | (ownerLayout ? 2 : 0) | (markInputs ? 4 : 0))
     }
+    /// The launch modes last set, as `exact_launch_modes` takes them.
+    package private(set) var launchModes: UInt32 = 0
+    private func setLaunchModes(_ bits: UInt32) {
+        launchModes = bits
+        on { () -> Void in _ = exact_launch_modes(rt, bits) }
+    }
+    /// Whether the boots after this call mark the person's acts (LLP 1123 D6), the other modes as last set.
+    package func setMarksInputs(_ marks: Bool) { setLaunchModes(marks ? launchModes | 4 : launchModes & ~4) }
 
     /// Whether the dispatch being made is a person's act's (LLP 1123 D6, `PersonAct`): the session says so while
     /// the act's own dispatches are made, so each carries the act's lineage.
