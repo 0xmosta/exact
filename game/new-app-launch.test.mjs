@@ -300,18 +300,24 @@ test('launchers and generated own commands find pinned Bun with an old PATH', ()
   } finally {rmSync(parent, {recursive: true, force: true});}
 });
 
-test('a launcher whose creating Bun is not on this machine runs the Bun on PATH', () => {
+test('a generated launcher records no machine Bun path and runs the Bun on PATH', () => {
   const parent = mkdtempSync(resolve(tmpdir(), 'exact-bun-'));
+  const prevHome = process.env.HOME;
   try {
+    // Even when creating from a Bun outside $HOME/.bun-<pinned>, the tracked launcher must stay machine-independent.
+    process.env.HOME = parent;
     const dir = resolve(parent, 'moved'); createApp(dir);
-    const launcher = resolve(dir, 'exact.mjs'), text = readFileSync(launcher, 'utf8');
-    // The app as another account or machine checks it out: the Bun `exact new` ran is not there.
-    writeFileSync(launcher, text.replace(`'${process.execPath}'`, `'${resolve(parent, 'gone/bun')}'`), {mode: 0o755});
+    const launcher = resolve(dir, 'exact.mjs'), line2 = readFileSync(launcher, 'utf8').split('\n')[1];
+    assert.ok(!line2.includes(process.execPath), line2);
+    assert.ok(!line2.includes(parent), line2);
     const env = {...process.env, HOME: parent, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`};
     delete env.BUN;
     const run = spawnSync(launcher, ['--help'], {env, encoding: 'utf8'});
     assert.equal(run.status, 0, run.stderr);
-  } finally {rmSync(parent, {recursive: true, force: true});}
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+    rmSync(parent, {recursive: true, force: true});
+  }
 });
 
 test('a script moves to the pinned Bun, and a test file, whose `bun test` cannot move, names the Bun to run it with', () => {
