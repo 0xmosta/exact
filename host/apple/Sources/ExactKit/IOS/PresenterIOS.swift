@@ -56,6 +56,7 @@ package final class Presenter {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             projectionSyncOwed = false
+            // Re-entry: a batch being applied runs these syncs as it ends, after what this would read
             guard !applying else { return }
             // Rows stay carried: a trait refresh never pulls a row (and a
             // first responder or a touch in it) out of its cell. Lists mount
@@ -254,33 +255,6 @@ package final class Presenter {
     let pinnedRoom = PinnedRoom()
     /// A native prompt outside the session's mounts, associated by its creator.
     package weak var keyboardPrompt: UITextField?
-    var keyboardEditor: UIView? {
-        guard let responder = FirstResponder.current as? UIView, responder is UIKeyInput,
-              mounts(responder) || responder === keyboardPrompt else { return nil }
-        return responder
-    }
-    var hasKeyboardEditor: Bool { keyboardEditor != nil }
-
-    /// A route's content or its projected search field currently owns text input.
-    package func ownsKeyboard(in container: UIView) -> Bool { edits(in: container) || editsInBar(of: container) }
-    /// Whether the keyboard's editor is in `container`'s content.
-    func edits(in container: UIView) -> Bool { keyboardEditor?.isDescendant(of: container) == true }
-    /// Whether the keyboard's editor is the search field of the bar over `container`'s route.
-    package func editsInBar(of container: UIView) -> Bool {
-        guard let editor = keyboardEditor else { return false }
-        return (ViewPresentation.controller(for: container) as? any RouteSurface)?.headerSearchEditor === editor
-    }
-    /// The docked keyboard's occupied geometry in its owning container.
-    package func keyboardGuideTop(in container: UIView) -> CGFloat? {
-        #if os(tvOS)
-        return nil
-        #else
-        guard container.window != nil, hasKeyboardEditor else { return nil }
-        if let view = container as? ExactView, !view.hasKeyboardGuide { return nil }
-        let guide = container.keyboardLayoutGuide.layoutFrame
-        return guide.height > 0 ? guide.minY : nil
-        #endif
-    }
 
     init() {
         viewport.addSubview(root)
@@ -639,6 +613,9 @@ package final class Presenter {
             session?.log("focus \"\(name)\" refused: hidden ancestor")
             return
         }
+        #if os(iOS)
+        target.headerSearch?.keepEditing()
+        #endif
         guard responder.becomeFirstResponder() else {
             session?.log("focus \"\(name)\" refused: UIKit did not accept first responder")
             return
@@ -648,15 +625,20 @@ package final class Presenter {
 
     /// The action's blur(): drop focus and the keyboard, and any focus still
     /// waiting to be delivered; blur(html-id) only when that node holds it.
+    /// A bar's search field ends through its search, which holds the end back
+    /// while UIKit moves the bar into search (`HeaderSearch.resign`).
     func blurElement(_ args: [Any]) {
         pendingFocus = nil
         if let name = args.first as? String {
             guard let target = views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name }) else { return }
             let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target
+            #if os(iOS)
+            if let search = target.headerSearch, responder.isFirstResponder || search.presenting { search.resign(); return }
+            #endif
             if responder.isFirstResponder { _ = responder.resignFirstResponder() }
             return
         }
-        // `endEditing` resigns text editors only; a focused control resigns itself.
+        // `endEditing` resigns text editors only (a bar's search through its search); a focused control resigns itself.
         if !endEditing(), let held = views.values.first(where: { $0.isFirstResponder }) { _ = held.resignFirstResponder() }
     }
 
@@ -723,6 +705,8 @@ package final class Presenter {
     /// `at`: the touch's point in the window.
     package func press(_ id: UInt32, held: String = "", at: CGPoint? = nil, bubbled: Bool = false) {
         navigation.finishBootOwner()
+        let finishActivation = views[id].flatMap(navigation.beginSearchActivation)
+        defer { finishActivation?() }
         pressHeld = held; pressPoint = at.map(client); defer { pressHeld = ""; pressPoint = nil }
         if let node = views[id], let url = node.defaultLink, node.activateLink(url, bubbled: bubbled) { return }
         let original = views[id]
@@ -1391,14 +1375,14 @@ package final class Presenter {
     }
 
     /// A frame, content box or scene, in a batch or after one (a flight
-    /// landing, FlightsIOS.swift).
+    /// landing, FlightsIOS.swift; a route's edge moving, EdgeFramesIOS.swift).
     package func applyGeometry(_ op: BatchOp) {
-        // Outside a batch, carried rows go back to their authored parents
-        // first, as before a batch, so the new box is theirs; the projections
-        // remount on the next turn. Inside one, a carried row's box is placed
-        // from its authored parent (`gridOrigin`) and goes home with it.
+        // Outside a batch, only the carried rows this op must read at home go back, by a batch's
+        // rule: a box moved under a carried row is placed in its cell (`cellFrame`), and the
+        // projections remount on the next turn. Every row sent home showed its cell empty and the
+        // list's hidden sections over it for a frame, each time a sheet's bar moved its edge.
         if !applying {
-            groupedLists?.prepare()
+            groupedLists?.prepare([op])
             requestProjectionSync()
         }
         let id = op.id

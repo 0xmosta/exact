@@ -53,6 +53,9 @@ pub trait Routing {
     fn take_refusals(&self) -> Vec<String>;
     /// The pending change, once.
     fn take_change(&mut self) -> Option<RouterChange>;
+    /// The number of committed router assignments that returned a new value, an equal one included: a handler that
+    /// leaves the router as it was counts none.
+    fn revision(&self) -> u64;
     /// The visit opened as the top, or moved to another location, with that
     /// location, once: the latest commit since the last take that changed the
     /// router decides, read against the router committed before it in every
@@ -154,6 +157,7 @@ pub struct RouterContext {
     param_names: Vec<String>,
     table: Table,
     committed: Option<Value>,
+    revision: u64,
     pending: Option<RouterChange>,
     /// What [`Routing::take_opened`] gives
     opened: Option<(u64, String)>,
@@ -294,6 +298,7 @@ impl RouterContext {
             param_names,
             table,
             committed: None,
+            revision: 0,
             pending: None,
             opened: None,
             fragment: None,
@@ -914,6 +919,9 @@ impl Routing for RouterContext {
                     .is_some_and(|old| !crate::compare::same(old, &value));
             super::history::step(before.as_ref(), &after, &mut self.ahead, forward);
         }
+        // A successful assignment may keep every visit and location unchanged.
+        let old = self.committed.as_ref();
+        self.revision += u64::from(old.is_none_or(|old| !crate::compare::same(old, &value)));
         self.committed = Some(value);
         if let Some(mut change) = change {
             change.due = due;
@@ -952,6 +960,10 @@ impl Routing for RouterContext {
             }
             self.pending = Some(change);
         }
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn fragment_due(&self) -> bool {
@@ -1177,6 +1189,11 @@ impl<D: DataSource> Runner<D> {
     /// Returns `None` after a take until navigation changes again, or without a router.
     pub fn take_router_change(&mut self) -> Option<RouterChange> {
         self.router.as_mut()?.take_change()
+    }
+
+    /// The router's committed revision (`Routing::revision`).
+    pub fn router_revision(&self) -> u64 {
+        self.router.as_ref().map_or(0, |r| r.revision())
     }
 
     /// What [`Routing::take_opened`] gives, for an input's own commit (`run_held`)

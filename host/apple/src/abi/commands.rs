@@ -42,6 +42,23 @@ pub fn confirmation_is_alert(texts: u32, actions: u32, cancels: u32) -> bool {
 }
 
 impl<D: DataSource> Bridge<D> {
+    /// Copy the immutable binary bake receipt to the output buffer.
+    pub fn baked_compat(&mut self, compat: &str) -> u32 {
+        self.copy_out(compat.as_bytes())
+    }
+
+    /// Copy the plan baked into the library to the output buffer: what a carried
+    /// restart of a baked app boots again (`rebuild`).
+    pub fn baked_plan(&mut self, plan: &[u8]) -> u32 {
+        self.copy_out(plan)
+    }
+
+    fn copy_out(&mut self, bytes: &[u8]) -> u32 {
+        self.output.clear();
+        self.output.extend_from_slice(bytes);
+        self.output.len() as u32
+    }
+
     /// The first ask for `perf` (`exact_measure_work`): this runtime counts
     /// its plan sites' work from now, where its bake counts any, and every
     /// runtime booted after counts from boot.
@@ -563,11 +580,14 @@ impl<D: DataSource> Bridge<D> {
     /// the root route asks for the split (LLP 1127 D1). `null` where
     /// `Runner::stack_split` answers `None`; each host admits a split from the
     /// answer by its own rule (LLP 1127 D22). Not a batch: nothing changes.
-    pub fn stack_split(&mut self, view: u32, retained: u32) -> u32 {
+    pub fn stack_split(&mut self, view: u32, retained: u32, results: u32) -> u32 {
         let json = self
             .host
             .as_ref()
-            .and_then(|h| h.runner().stack_split(view, (retained != 0).then_some(retained)))
+            .and_then(|h| {
+                h.runner()
+                    .stack_split_excluding(view, (retained != 0).then_some(retained), (results != 0).then_some(results))
+            })
             .map(|split| {
                 let rows: Vec<String> = split
                     .rows

@@ -1431,11 +1431,9 @@ impl<D: DataSource> Runner<D> {
         self.full = full;
     }
 
-    /// Rebind a list row that leaves the window to the item the window
-    /// needs next, instead of destroying it and building one (LLP 1078; off
-    /// by default). The receipts name every view of a rebound row
-    /// `renewed`: a host that turns this on resets what it keeps by view
-    /// for each of them, as for a new one.
+    /// Rebind a list row that leaves the window to the item the window needs next, instead of destroying it and
+    /// building one (LLP 1078; off by default). The receipts name every view of a rebound row `renewed`: a host that
+    /// turns this on resets what it keeps by view for each of them, as for a new one.
     pub fn set_row_reuse(&mut self, on: bool) {
         self.reuse = on;
     }

@@ -38,6 +38,7 @@ extension NodeView {
                 return
             }
         }
+        endScrollToTop()
         presenter?.elementScrolls.revealEnded(scrollView)
         // A smooth correction's driver ends its own motion (`OffsetDriver`);
         // a UIKit animation's end is not its end.

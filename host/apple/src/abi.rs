@@ -208,13 +208,6 @@ impl<D: DataSource> Bridge<D> {
         &self.output[..len.min(self.output.len())]
     }
 
-    /// Copy the immutable binary bake receipt to the output buffer.
-    pub fn baked_compat(&mut self, compat: &str) -> u32 {
-        self.output.clear();
-        self.output.extend_from_slice(compat.as_bytes());
-        self.output.len() as u32
-    }
-
     /// This binary's `compat.json` (LLP 1030 D3a), for the delivery facts
     /// every subsequent boot hands the runner before its first frame. The
     /// `host!` macro passes the app's `COMPAT` const; nothing crosses the C ABI for it.

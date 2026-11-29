@@ -330,6 +330,7 @@ impl Lowerer<'_> {
         // type is a text field, `checkbox` a form control.
         let canonical_type = controls::canonical_type_attrs(tag, expanded);
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
+        controls::check_search_results_placement(tag, parent_tag, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
         let face = (control == Some("button"))
@@ -690,6 +691,10 @@ impl Lowerer<'_> {
         let (custom, refused_custom) = custom_props::merged(expanded, scope, &self.types.shapes);
         self.errors.extend(refused_custom);
         for (index, a) in expanded.iter().enumerate() {
+            // LLP 1048.003 D1: literal none leaves the title field unwritten.
+            if tag == "head" && a.name == "title" && matches!(a.value, Expr::None(_)) {
+                continue;
+            }
             if panel.is_some() && matches!(a.name.as_str(), "href" | "target" | "windowKind") {
                 continue;
             }

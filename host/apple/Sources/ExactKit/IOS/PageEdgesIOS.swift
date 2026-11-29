@@ -77,12 +77,23 @@ extension Presenter {
                     routes[ObjectIdentifier(route)] = r
                     sides = sideReach(of: v, in: route.node)
                 } else { found = pageBands(of: v, sv, margins: m, area: area, judge); own = found.band }
+            } else if v.scrollView != nil, v.window != nil,
+                      let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) }) {
+                // A row that scrolls sideways inside the route's scroller runs under the sides that scroller reaches
+                sides = nestedSideReach(of: v, in: route.node)
             }
             if v.pageBand != found.band || v.bandInset != own { v.setPageBand(found.band, inset: own) }
             v.setSideReach(sides)
             bars += found.topLifts.map { ($0.bar, v, $0.over, .top) } + found.bottomLifts.map { ($0.bar, v, $0.over, .bottom) }
         }
         #if os(iOS)
+        // A picture that names edges to mirror on reaches its route's side where the kernel gives it no extension
+        for v in NodeView.namesExtension.allObjects where v.presenter === self && v.props["boxExtension"] == nil && v.window != nil {
+            let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface })
+                .first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) })
+            let out = route.map { sideExtension(of: v, in: $0.node) } ?? .zero
+            if out != v.extras?.extensionAsked ?? .zero { v.setExtension(out) }
+        }
         // The bar's and the bottom bar's own edge effects follow a banded scroller (D2).
         for c in navigation.routeSurfaces.values {
             let r = routes[ObjectIdentifier(c)]
@@ -159,7 +170,7 @@ extension Presenter {
             return openFoot(of: v, sv, in: c.node, judge, apart: apart) ?? Bands()
         }
         #endif
-        if !c.ridingBars.isEmpty, case .edges(let edges)? = navigation.covers[c.node.id], edges.top > 0.5 { return Bands() }
+        if !c.ridingBars.isEmpty, navigation.padsTop(c) { return Bands() }
         return controlBands(of: v, in: c.node, judge, apart: apart)
     }
 

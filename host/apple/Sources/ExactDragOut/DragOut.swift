@@ -344,7 +344,7 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
             parameters.visiblePath = LiftTarget.rounded(view)
             parameters.backgroundColor = view.ownFill.flatMap { $0.alpha > 0 ? UIColor(cgColor: $0) : nil } ?? .clear
         }
-        guard let target = LiftTarget.target(view, around: parameters.visiblePath?.bounds) else { return nil }
+        guard let target = LiftTarget.target(view, around: parameters.visiblePath?.bounds, detached: true) else { return nil }
         return UITargetedDragPreview(view: view, parameters: parameters, target: target)
     }
 

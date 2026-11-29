@@ -30,8 +30,10 @@ pub(crate) mod line_height;
 mod miswiring;
 mod navigation_back;
 mod nested_header;
+mod owner_env;
 mod parts;
 mod roles;
+mod route_untitled;
 mod routeless_header;
 mod rows;
 mod screens;
@@ -168,6 +170,13 @@ pub(crate) fn with_text_styles(
     let checking = contract_checking::Checking::new(checked);
     let checked_view = checking.expanded();
     let controlled = roles::controlled(&checked_view);
+    let targets = crate::icons::shipped();
+    // Back's history names the routes under the top of a stack, so an app whose stacks never hold two routes has none
+    let names_history = (targets.is_empty() || targets.iter().any(|t| t.name == "ios"))
+        && route_untitled::stacks_grow(checked.file.routes.as_ref());
+    // The unnamed routes, named once the walk has seen two pushed routes: a stack whose other routes are presented over
+    // it never shows Back's history
+    let (mut untitled, mut pushed, mut unnamed) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
     crate::menu_rows::notes(&checked_view, &mut out);
     crate::symbols::tints(&root.view, checked.file, lowered, &mut out);
     let start = (false, None, Vec::new(), Vec::new());
@@ -176,6 +185,7 @@ pub(crate) fn with_text_styles(
         .walk_regions_with(start, warning_regions);
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let (mut seen_buttons, mut seen_symbols) = (BTreeSet::new(), BTreeSet::new());
+    let mut owned = BTreeSet::new();
     let mut seen_alert_font = BTreeSet::new();
     let mut role_cache = crate::alert_role::RoleCache::default();
     let (var_tokens, mut undeclared) =
@@ -277,17 +287,33 @@ pub(crate) fn with_text_styles(
             let no_bar = literal(attrs, "navigationBar") == Some("none");
             if route && !no_bar {
                 header_bar::route_header(visit.regions()[0], &mut out);
+                route_untitled::head_before_header(visit.regions()[0], &mut out);
                 nested_header::nested_header(visit.regions()[0], &mut out);
                 fixed_beside::fixed_beside(visit, &mut out);
             }
             if let (true, Some(name)) = (route, back) {
                 drawn_back(attrs, visit.regions()[0], name, &mut out);
             }
+            if route {
+                // The not-found screen the compiler writes (LLP 1116.009 D2), at the routes' own span, shows for a
+                // visit no author pushes
+                let written = checked.file.routes.as_ref().is_some_and(|r| r.span == span);
+                if names_history && !written && !route_untitled::presented(attrs) {
+                    pushed.insert(span);
+                    if route_untitled::unnamed(visit, no_bar) && untitled.insert(span) {
+                        unnamed.push(route_untitled::warning(span));
+                    }
+                }
+                owner_env::env_in_owner(visit, &checked.file.styles, &mut owned, &mut out);
+            }
             if literal(attrs, "role") == Some("tablist") {
                 tabs::single_tab(visit, &mut out);
                 tabs::search_tab(visit, &mut out);
             }
         }
+    }
+    if pushed.len() > 1 {
+        out.extend(unnamed);
     }
     out.extend(crate::var_tokens::undeclared_warning(&undeclared));
     (checked.file.styles.iter()).for_each(|s| line_height::multiplier(&s.attrs, &mut out));

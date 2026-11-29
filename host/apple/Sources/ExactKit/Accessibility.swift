@@ -1174,7 +1174,7 @@ extension Presenter {
                   !sibling.bounds.isEmpty, inFront(sibling, of: at) else { return false }
             if let cover = sibling as? NodeView {
                 let progressTrack = cover.kind == "control" && cover.props["type"] == "progress" && cover.props["value"] != nil
-                let fill = (segments.control(of: cover.id) == nil && !cover.groundIsSheets && !cover.groundIsSidebar && !progressTrack ? cover.cgColor("background_color") : nil) ?? cover.fieldGround
+                let fill = (segments.control(of: cover.id) == nil && !cover.groundIsSheets && !cover.groundIsSplitColumns && !progressTrack ? cover.cgColor("background_color") : nil) ?? cover.fieldGround
                 // Read committed style rather than `layer.backgroundColor` / `layer.cornerRadius`:
                 // `syncModal()` runs at the end of `apply(_:)`, before `NodeLayer.display()` updates the layer.
                 guard !cover.cssVisibilityHidden, cover.style["display"]?.string != "none",
@@ -1416,6 +1416,9 @@ extension Agent {
                 #if os(iOS) || os(tvOS)
                 if node.video?.state()["pictureInPicture"] as? Bool == true { row["pictureInPicture"] = ["presentation": "system"] }
                 if let why = unshown[node.id] { row["unshown"] = why }
+                #endif
+                #if os(iOS)
+                if let search = presenter.navigation.searchChrome(node) { row["search"] = search }
                 #endif
             }
             return row

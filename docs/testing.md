@@ -264,6 +264,19 @@ Ordinary app launches keep their saved website data.
   its own. What a host paints but does not report, such as WebKit's added
   `translate`, needs a film (`host/web/tests/presence-webkit.test.mjs`).
 
+- **The end of each test is compared with a fresh build.** On iOS, `test` reads
+  every shown node's box after a test's last step (`boxes`, in the content of the
+  nearest scroller, so scrolling does not count), boots the same state again with
+  every view built new (`rebuild`, the dev loop's restart with the app's state
+  carried), and reads them again. A box that differs by a point or more fails the
+  test: the host kept layout from what happened before, such as a fold and back,
+  which a person sees until something re-renders. Fix the host, not the test.
+  The restart keeps the focus but not a component's own `state`, so a test whose
+  tree is not the same after it (each node's type, props and focus) is not
+  compared, with a note, nor is one whose screen does not settle or whose plan
+  does not apply again. A component's own `state` that changes only styles is
+  not in the tree: when such a test fails, check that state before the host.
+
 For a `contextPopover` source, use `tap <source> drag 0 0 press 1000` under
 `--touch platform`, then `clock settle`. `tap <action>` selects UIKit's
 row. An explicit `tap <root> at <x> <y>` on UIKit's backdrop dismisses it;
@@ -523,3 +536,31 @@ still breaks the gate's budget.
   symbolicated backtrace at every wait on a lower-priority thread, and its
   diagnostics collection can wait out a 600 s timeout; `build.mjs --test --ios`
   runs without both.
+
+## Measuring the host's speed
+
+- **Measure the release build with the feel probe.** `host/apple/feel/probe.mjs`
+  with `measure <step>` times a transition and labels whose its late frames'
+  time was (Exact's host, its runtime, the app's JS or modules, a platform
+  framework); a SwiftUI twin of the screen, probed the same way, is the baseline
+  (`host/apple/feel/README.md`).
+- **Keep the work under accessibility's overrides.** A Time Profiler trace of a
+  drive by the touch runner has accessibility on, and
+  `-[UIApplicationAccessibility sendEvent:]` wraps every touch: an override that
+  calls the same selector passes through, and the app's work is under it. Such a
+  trace still shows where the time goes: drop only accessibility's own frames,
+  and compare its absolute numbers only with runs that had accessibility on too.
+  A Mac benchmark does not stand for iOS: measure on the simulator or a phone.
+- **Hot paths do only the needed work.** A trace that names a host function
+  and its cost is evidence enough to change that function. No unconditional
+  `NSLog` or `print` (`caps` counts them); a class check before a protocol
+  check, whose first test of a class searches every loaded conformance (Swift's
+  runtime lookups under UIKit's or SwiftUI's own frames are the platform's); in
+  a development build (`EXACT_INSPECT`, `EXACT_AGENT`), a private class looked
+  up once, not by its name's string; the first responder found once per pass;
+  a derived image kept across a resize and remade off the main thread.
+- **Read why a speed-up was not taken before you try it.** A comment at the
+  code may name the test that failed or the measurement that showed no gain.
+  Do not land that change, or a narrower form of it, after a failed test until
+  you know its cause, or after no gain until a measurement on the target shows
+  one; a temporary change to find either is fine. Keep the named test passing.

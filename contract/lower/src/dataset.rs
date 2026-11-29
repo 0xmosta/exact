@@ -20,7 +20,7 @@ use exact_plan::BindingsRow;
 /// `host/web-js`'s row tests check the names their Rust writers emit; the
 /// markers the JS glue writes (`agent.js`, `modes.js`, `gpu-refusal.js`)
 /// and the render host's `audio-session` are kept here by hand.
-const HOST_WORDS: [&str; 157] = [
+const HOST_WORDS: [&str; 158] = [
     "accept",
     "accessibilitybusy",
     "accessibilitydisabled",
@@ -116,6 +116,7 @@ const HOST_WORDS: [&str; 157] = [
     "navigationgrabber",
     "navigationhistory",
     "navigationinitialdetent",
+    "navigationinspector",
     "navigationpopoveradaptation",
     "navigationpopoveranchor",
     "navigationpopoverarrows",

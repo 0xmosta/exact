@@ -56,6 +56,34 @@ final class GroupedPressIOSTests: GroupedListFixture {
         XCTAssertNil(lists.cell(carrying: row))
     }
 
+    /// The menu lifts such a row's cell over its controller's view, above the list, which clips, as a collection view
+    /// lifts its own cell: in a list narrower than the screen (a split's sidebar), the list's edge would cut the grown
+    /// cell and its shadow.
+    func testAContextMenuLiftsACustomRowsCellOverItsControllersView() throws {
+        let p = presenter(inController: true) { self.model(custom: true) }
+        defer { window.isHidden = true }
+        let row = try XCTUnwrap(p.views[21])
+        row.applyProps(set: ["contextPopover": "row-menu"], clear: [])
+        p.apply(wireBatch([
+            ["op": "create", "id": 40, "kind": "view", "props": ["popover": "auto", "id": "row-menu"], "style": [:], "handlers": []],
+            ["op": "create", "id": 41, "kind": "button", "props": ["text": "Archive"], "style": [:], "handlers": ["press"]],
+            ["op": "children", "id": 40, "ids": [41]],
+            ["op": "children", "id": 1, "ids": [2, 3, 40]],
+        ]))
+        p.menus.context.sync()
+        let cell = try self.cell(p, 21)
+        XCTAssertTrue(row.isDescendant(of: cell), "carried into its cell")
+        let interaction = try XCTUnwrap(row.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+        let menu = p.menus.context
+        let configuration = try XCTUnwrap(menu.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: 20, y: 20)))
+        defer { menu.contextMenuInteraction(interaction, willEndFor: configuration, animator: nil) }
+        let lifted = try XCTUnwrap(menu.contextMenuInteraction(interaction, configuration: configuration, highlightPreviewForItemWithIdentifier: configuration.identifier))
+        XCTAssertTrue(lifted.view === cell, "the cell lifts")
+        let container = try XCTUnwrap(LiftTarget.container(of: cell))
+        XCTAssertFalse(container === cell.superview, "the controller's view is above the list")
+        XCTAssertTrue(lifted.target.container === container, "the cell lifts over the controller's view")
+    }
+
     /// A row that takes a press look of its own while its menu is open
     /// still returns to the cell that lifted it: the cell that shows it,
     /// whatever its press.

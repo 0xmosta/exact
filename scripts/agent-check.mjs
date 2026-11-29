@@ -358,7 +358,7 @@ function partAfterScroller(it, nodes, items) {
 }
 
 /** A node as a builder names it: its testId, else its type and an excerpt of its text, else its id (`tree`'s nodes by id). */
-function named(id, nodes, fallback) {
+export function named(id, nodes, fallback) {
   const n = id == null ? null : nodes.get(id);
   if (!n) return fallback ?? (id == null ? 'a view' : `#${id}`);
   if (n.props?.testId != null) return /\s/.test(n.props.testId) ? JSON.stringify(n.props.testId) : n.props.testId;

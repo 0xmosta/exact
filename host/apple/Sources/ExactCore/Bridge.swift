@@ -173,9 +173,9 @@ package struct ControlRead: Equatable {
 /// host retains (0 for none), the answer's JSON (`null` for a stack that
 /// pushes), and the newest batch the runtime had made when it was read.
 package struct SplitRead {
-    package let view: UInt32, retained: UInt32, json: Data, sequence: UInt64
-    package init(view: UInt32, retained: UInt32, json: Data, sequence: UInt64) {
-        (self.view, self.retained, self.json, self.sequence) = (view, retained, json, sequence)
+    package let view: UInt32, retained: UInt32, results: UInt32, json: Data, sequence: UInt64
+    package init(view: UInt32, retained: UInt32, results: UInt32 = 0, json: Data, sequence: UInt64) {
+        (self.view, self.retained, self.results, self.json, self.sequence) = (view, retained, results, json, sequence)
     }
 }
 
@@ -247,7 +247,7 @@ package final class Runtime {
     /// On the owner, the stack whose split rule a batch that can change it
     /// carries (`Batch.split`): the one main last asked the runtime about, and
     /// the last JSON read for it (`Batch.splitChanged`).
-    package var splitAsked: (view: UInt32, retained: UInt32)?
+    package var splitAsked: (view: UInt32, retained: UInt32, results: UInt32)?
     package var splitReadJson: (view: UInt32, json: Data)?
     package init(hooks: RuntimeHooks = .headless) {
         self.hooks = hooks
@@ -401,11 +401,15 @@ package final class Runtime {
         on { exact_set_wake(rt, wake, UnsafeMutableRawPointer(bitPattern: ctx)) }
     }
     /// This binary's baked `compat.json`, read on a throwaway runtime.
-    package static func bakedCompat() -> Data {
+    package static func bakedCompat() -> Data { baked(exact_baked_compat) }
+    /// This binary's baked plan, read on a throwaway runtime: what a baked app boots again with its state carried (`rebuild`).
+    package static func bakedPlan() -> Data { baked(exact_baked_plan) }
+    private static func baked(_ copy: (ExactRuntime) -> UInt32) -> Data {
         let runtime = Runtime(hooks: .headless)
         defer { runtime.destroy() }
         return runtime.on(busy: Data()) {
-            let length = exact_baked_compat(runtime.rt)
+            // The copy can move the output buffer, so its address is read after it
+            let length = copy(runtime.rt)
             return Data(bytes: exact_out(runtime.rt), count: Int(length))
         }
     }
@@ -830,9 +834,9 @@ package final class Runtime {
     package func dialogClose(_ view: UInt32, now: Double) -> Batch {
         on { read(exact_dispatch(rt, view, 49, write(""), now)) }
     }
-    /// HTML's `cancel`: a file input's picker was dismissed (LLP 1069.002
-    /// D2), or a person's close request closed a dialog.
-    package func pickerCancel(_ view: UInt32, now: Double) -> Batch {
+    /// HTML's `cancel`: the person dismissed what `view` opened, a file input's picker (LLP 1069.002 D2), a
+    /// dialog by a close request, or a header search by its close button.
+    package func cancel(_ view: UInt32, now: Double) -> Batch {
         return on {
             let n = write("")
             return read(exact_dispatch(rt, view, 27, n, now))

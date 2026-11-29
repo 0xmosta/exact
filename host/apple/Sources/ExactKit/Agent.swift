@@ -356,6 +356,10 @@ public final class Agent {
             return
         }
         switch op {
+        #if os(iOS)
+        case "tree" where presenter.navigation.holdsAgentTargets:
+            emit(["error": "The UIKit targets are moving. Run clock settle first."])
+        #endif
         case "tree" where req["ax"] as? Bool == true: emit(accessibilityElementsTree(req)) // LLP 1080.002
         case "tree":
             var tree = decorateTree(presenter.elements.decorateRegions(session.natives.decorate(session.webviews.tree(line))))
@@ -364,6 +368,12 @@ public final class Agent {
             #endif
             emit(session.canvases.decorate(req, tree))
         case "layout": emit(tagged(inspectLayout(req) ?? layout(req))) // LLP 1080.001: `native`, `agree`
+        #if os(iOS) || os(tvOS)
+        case "boxes": emit(tagged(boxes()))
+        #else
+        case "boxes": emit(["error": "boxes: only UIKit hosts list their boxes for a fresh-build comparison"])
+        #endif
+        case "rebuild": emit(tagged(session.app.rebuild() ? ["rebuilt": true] : ["error": "rebuild: the running plan did not boot again with the app's state"]))
         // A call that moved something settles the canvases before it
         // replies (LLP 1012's fixed point; LLP 1014 D5 reads placements
         // after a frame, so the frame is rendered here, not left to the
