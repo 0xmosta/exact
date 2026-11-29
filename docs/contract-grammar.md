@@ -2808,9 +2808,11 @@ body is markup. Each piece closes what it opens, and a block stands at the
 top or in `div`, `blockquote`, `li`, `dd`, `th` or `td`. What the author
 leaves unsaid, a run's font or colour, is the destination's own. A
 picture's `src` is one of `files`, each once and in their order, and each
-file's item carries the text through the block that holds its picture, so
-a collection of places is one item a place; with no `files`, `pictures`
-lists the pictures, and the drag is one item (LLP 1094.000 D19). **On
+file's item carries its file and then the text through the block that
+holds its picture, so a collection of places is one item a place, which
+Notes takes as its pictures alone; with no `files`, `pictures` lists the
+pictures, and the drag is one item of the text with its pictures inside,
+which Notes takes whole (LLP 1094.000 D19). **On
 Android a destination that takes plain text gets the words of `html`, not
 `text`**: Android reads a drag item's plain text from its formatted text,
 so write `html` whose words read well alone. `names`, which needs `files`, gives the name a destination is

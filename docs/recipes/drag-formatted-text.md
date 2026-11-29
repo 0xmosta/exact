@@ -23,10 +23,11 @@ row draggable=true dataTransfer=DataTransfer(text=c.name, html=`<h2>${escapeHtml
   What you write goes with the drag, as a copy from another app does, and
   the destination keeps what it keeps. A role (`-exact-label`) is the
   colour the app shows as the drag begins.
-- **Pictures**: a picture's `src` is one of `files`, and each file's item
-  carries the text through the block that holds its picture, so a
-  collection is one item a place. With no `files`, list them in
-  `pictures=`, and the drag is one item.
+- **Pictures**: each picture's `src` is one of `files` or of `pictures`.
+  With `files`, each picture is also a file that Photos, Files and a
+  page's upload take, and Notes takes the pictures without the text.
+  With `pictures`, the drag is one item, the text with its pictures
+  inside: Notes takes both, and Photos and Files take nothing.
 
 ## On Android, `text=` is not used
 

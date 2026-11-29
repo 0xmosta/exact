@@ -342,14 +342,15 @@ final class DragHtmlIOSTests: XCTestCase {
         return try XCTUnwrap(loaded)
     }
 
-    func testEachFilesItemLeadsWithItsPartOfTheFormattedText() throws {
+    func testEachFilesItemCarriesItsFileThenItsPartOfTheFormattedText() throws {
         let opened = Opened()
         let card = try node(["draggable": "true", "dataTransferFiles": "app:/data/fuji.jpg\napp:/data/hood.jpg",
                              "dataTransferText": "Peaks", "dataTransferHtml": collection])
         let items = DragItems.items(of: card, in: nil, open: opened.open)
         XCTAssertEqual(items.count, 2, "one item a file")
         let first = items[0].itemProvider.registeredTypeIdentifiers
-        XCTAssertEqual(Array(first.prefix(4)), [UTType.flatRTFD.identifier, UTType.rtf.identifier, UTType.html.identifier, UTType.jpeg.identifier], "the forms, then the file")
+        XCTAssertEqual(Array(first.prefix(4)), [UTType.jpeg.identifier, UTType.flatRTFD.identifier, UTType.rtf.identifier, UTType.html.identifier],
+                       "the file, then the forms: WebKit takes an item's first type of public.content as its file")
         XCTAssertTrue(first.contains(UTType.utf8PlainText.identifier), "the text on the first file's item")
         XCTAssertFalse(first.contains("com.apple.uikit.attributedstring"), "no attributed string object, whose plain text would lead")
         XCTAssertTrue(opened.onMain.isEmpty, "the lift opens no picture")

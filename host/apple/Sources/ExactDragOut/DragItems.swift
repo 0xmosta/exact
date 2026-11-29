@@ -39,9 +39,9 @@ enum DragItems {
     /// `url` Foundation cannot read (`URL(string:)`), which the sources
     /// journal as it arrives.
     /// Each `app:/` file is opened when a destination asks, through `open`.
-    /// The formatted text's part of each item (D19) is its first forms, and
+    /// The formatted text's part of each item (D19) follows its file, and
     /// `NodeItem.type`'s data names the file's type, so an Exact drop reads
-    /// the file behind them.
+    /// the file among them.
     static func items(of node: NodeView, in session: ExactSession?, open: @escaping DragFiles.Opener = DragFiles.open) -> [UIDragItem] {
         let files = DragFiles.files(of: node)
         let url = url(of: node)
@@ -59,14 +59,15 @@ enum DragItems {
         var providers = files.enumerated().map { at, file in
             let (entry, name) = file
             let provider = NSItemProvider()
-            formatted(provider, at)
             provider.suggestedName = name
             provider.registerFileRepresentation(forTypeIdentifier: type(entry).identifier, fileOptions: [], visibility: .all,
                                                 loadHandler: entry.hasPrefix("app:/") ? appFile(entry, name, scratch, journal, open: open) : shipped(entry, session?.app.resolver, journal))
+            // The file first: WebKit loads an item's first type of public.content as its file, which flat RTFD ahead of it was
+            formatted(provider, at)
             return provider
         }
         let words = ([url.map { $0 as NSURL }, text.map { $0 as NSString }] as [NSItemProviderWriting?]).compactMap { $0 }
-        // The lead is the first file's item unless that file is itself text, by its own type: its formatted forms come first
+        // The lead is the first file's item unless that file is itself text, by its own type
         let lead = files.first.map { type($0.entry).conforms(to: .text) } == false ? providers.first : nil
         if lead == nil, !words.isEmpty {
             providers.append(NSItemProvider())
@@ -87,11 +88,11 @@ enum DragItems {
 
     private static func url(of node: NodeView) -> URL? { node.props["dataTransferUrl"].flatMap { $0.isEmpty ? nil : URL(string: $0) } }
 
-    /// A part of the formatted text as its provider's first forms (D19):
-    /// RTFD when it shows a picture, then RTF and HTML, made once, when a
-    /// destination first asks for one, on the copy queue, which reads its
-    /// pictures: a shipped one through the resolver found at the lift, an
-    /// `app:/` one through `open`.
+    /// A part of the formatted text as forms of its provider (D19), after a
+    /// file's item's file: RTFD when it shows a picture, then RTF and HTML,
+    /// made once, when a destination first asks for one, on the copy queue,
+    /// which reads its pictures: a shipped one through the resolver found
+    /// at the lift, an `app:/` one through `open`.
     static func formats(_ part: DragHtml.Part, look: DragHtml.Look, on provider: NSItemProvider, _ resolver: AssetResolver?, _ journal: DragFiles.Journal, open: @escaping DragFiles.Opener) {
         let made = Made {
             let pictures = DragHtml.pictures(part.sources, read: { entry in
