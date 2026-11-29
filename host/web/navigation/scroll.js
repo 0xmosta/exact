@@ -124,14 +124,35 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
     release
   };
 }
+/** Whether `el` currently scrolls through the document (`scroll document`, LLP 1048.003 D4). */
+export const pageScroller = (el) =>
+  !!el?.isConnected &&
+  el.getAttribute?.("data-scrolldocument") === "true" &&
+  !el.hasAttribute?.("data-exact-offpage") &&
+  !!globalThis.document?.documentElement?.hasAttribute?.("data-scrolldocument");
+
+/** The scrolling box holding `el`'s offsets and extents: the document's scroller when `pageScroller(el)`, else `el`. */
+export const scrollPort = (el) =>
+  pageScroller(el) ? (document.scrollingElement ?? document.documentElement) : el;
+
+/** Whether a window `scroll` or `scrollend` event came from the document itself. */
+export const isDocumentScroll = (event) => {
+  const doc = globalThis.document;
+  const t = event?.target;
+  return t === doc || t === globalThis || t === doc?.scrollingElement || t === doc?.documentElement;
+};
+
 export function scrollDrag(el, listen, began, ended) {
   const o = { passive: true };
-  let down = 0, finger = null, dragging = false, from = [0, 0], seen = [];
+  let down = 0, finger = null, dragging = false, from = null, dragPort = null, seen = [];
   // `touches` is every finger on the surface; one outside `el` is no part of its drag, and its lift is never heard here.
   const own = (e) => [...e.touches].filter((t) => el.contains(t.target));
   const follow = (e) => {
     if (!down) {
-      from = [el.scrollLeft, el.scrollTop];
+      const doc = globalThis.document?.scrollingElement ?? globalThis.document?.documentElement;
+      from = new Map([[el, [el.scrollLeft, el.scrollTop]]]);
+      if (doc && doc !== el) from.set(doc, [doc.scrollLeft, doc.scrollTop]);
+      dragPort = null;
       finger = null;
     }
     const touches = own(e);
@@ -158,27 +179,36 @@ export function scrollDrag(el, listen, began, ended) {
       at(e, t);
     }
   }, o);
-  listen("scroll", () => {
+  const scrolled = (port) => {
     if (down && !dragging) {
       dragging = true;
+      dragPort = port ?? scrollPort(el);
       began();
     }
+  };
+  listen("scroll", () => {
+    if (!pageScroller(el)) scrolled(el);
   }, o);
   const lift = (e) => {
     if (own(e).length) {
       return follow(e);
     }
     down = 0;
+    const port = dragPort ?? scrollPort(el);
+    const origin = from?.get(port) ?? [port.scrollLeft, port.scrollTop];
+    from = null;
+    dragPort = null;
     if (!dragging) {
       return;
     }
     dragging = false;
     const b = seen.at(-1), a = b && (seen.findLast((s) => b[0] - s[0] >= 100) ?? seen[0]), dt = b && e.timeStamp - b[0] < 100 ? b[0] - a[0] : 0, axis = (i, moved) => moved && dt > 0 ? (a[i] - b[i]) / dt : 0;
     seen = [];
-    ended(axis(1, el.scrollLeft !== from[0]), axis(2, el.scrollTop !== from[1]));
+    ended(axis(1, port.scrollLeft !== origin[0]), axis(2, port.scrollTop !== origin[1]));
   };
   listen("touchend", lift, o);
   listen("touchcancel", lift, o);
+  return () => scrolled(scrollPort(el));
 }
 // A scroll drag (Charlie, 2026-11-10), the web's nearest to UIKit's `scrollViewWillBeginDragging` and `scrollViewWillEndDragging`: with a touch down on `el`, its offset moving begins one (`began()`, once); the last touch lifting ends it, `ended(vx, vy)`: the finger's velocity over the last 100 ms of its moves, as UIKit's is the pan's, in CSS px per ms, negated so it is positive as scrollLeft and scrollTop grow; 0 on an axis the drag did not scroll, or when the finger rested 100 ms before lifting. The finger's own touch events, one clock: `scroll` events come at frame times, which trail the touches by the page's input latency. A mouse, a wheel or a programmatic scroll is no drag, and the browser never says where a fling will rest. Passive: the browser's scrolling is untouched.
 

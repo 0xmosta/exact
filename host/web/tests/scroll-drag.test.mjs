@@ -97,3 +97,113 @@ test('a finger outside the scroller neither holds its drag open nor makes a late
   r.scroll(0, 100, 600);
   expect(r.said).toEqual([]);
 });
+
+test('a scroll document scroller tracks drag offsets from document.scrollingElement and responds to forwarded document scrolls', () => {
+  const prevDocument = globalThis.document;
+  const scrollingElement = { scrollLeft: 0, scrollTop: 0 };
+  globalThis.document = {
+    scrollingElement,
+    documentElement: { hasAttribute: name => name === 'data-scrolldocument' },
+  };
+  try {
+    const el = {
+      isConnected: true,
+      scrollLeft: 0,
+      scrollTop: 0,
+      getAttribute: name => (name === 'data-scrolldocument' ? 'true' : null),
+      hasAttribute: () => false,
+      contains: target => target !== OUTSIDE,
+    };
+    const heard = {}, said = [];
+    const onDocScroll = scrollDrag(
+      el,
+      (type, fn) => { heard[type] = fn; },
+      () => said.push(['start']),
+      (vx, vy) => said.push(['end', vx, vy]),
+    );
+    const finger = ([identifier, clientX, clientY, target = el]) => ({ identifier, clientX, clientY, target });
+    const touch = (type, t, touches, changed = touches) => heard[type]({ timeStamp: t, touches: touches.map(finger), changedTouches: changed.map(finger) });
+
+    touch('touchstart', 0, [[1, 100, 350]]);
+    // Element scroll events are ignored while the document owns scrolling.
+    heard.scroll({ timeStamp: 16 });
+    expect(said).toEqual([]);
+    for (let t = 16; t <= 192; t += 16) {
+      touch('touchmove', t, [[1, 100, 350 - t]]);
+      scrollingElement.scrollTop = t;
+      onDocScroll();
+    }
+    touch('touchend', 200, [], [[1, 100, 150]]);
+    expect(said).toEqual([['start'], ['end', 0, 1]]);
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+  }
+});
+
+test('switching scroll document mid-drag does not report velocity from the other port\'s offset', () => {
+  const prevDocument = globalThis.document;
+  const scrollingElement = { scrollLeft: 120, scrollTop: 0 };
+  let docMode = false;
+  globalThis.document = {
+    scrollingElement,
+    documentElement: { hasAttribute: name => docMode && name === 'data-scrolldocument' },
+  };
+  try {
+    const el = {
+      isConnected: true,
+      scrollLeft: 0,
+      scrollTop: 0,
+      getAttribute: name => (name === 'data-scrolldocument' ? String(docMode) : null),
+      hasAttribute: () => false,
+      contains: target => target !== OUTSIDE,
+    };
+    const heard = {}, said = [];
+    scrollDrag(
+      el,
+      (type, fn) => { heard[type] = fn; },
+      () => said.push(['start']),
+      (vx, vy) => said.push(['end', vx, vy]),
+    );
+    const finger = ([identifier, clientX, clientY, target = el]) => ({ identifier, clientX, clientY, target });
+    const touch = (type, t, touches, changed = touches) => heard[type]({ timeStamp: t, touches: touches.map(finger), changedTouches: changed.map(finger) });
+
+    // Start dragging vertically on the inner element with sideways finger drift.
+    touch('touchstart', 0, [[1, 100, 300]]);
+    for (let t = 16; t <= 160; t += 16) {
+      touch('touchmove', t, [[1, 100 + t / 2, 300 - t]]);
+      el.scrollTop = t;
+      heard.scroll({ timeStamp: t });
+    }
+    // Switch to document scrolling before lift while document has a non-zero scrollLeft.
+    docMode = true;
+    touch('touchend', 170, [], [[1, 180, 140]]);
+    expect(said).toEqual([['start'], ['end', 0, 1]]);
+
+    // Switch to document scrolling after touchstart and before the first scroll, then drag vertically on the document.
+    said.length = 0;
+    docMode = false;
+    el.scrollLeft = 0;
+    el.scrollTop = 0;
+    scrollingElement.scrollLeft = 120;
+    scrollingElement.scrollTop = 0;
+    const onDoc = scrollDrag(
+      el,
+      (type, fn) => { heard[type] = fn; },
+      () => said.push(['start']),
+      (vx, vy) => said.push(['end', vx, vy]),
+    );
+    touch('touchstart', 1000, [[2, 100, 300]]);
+    docMode = true;
+    for (let t = 16; t <= 160; t += 16) {
+      touch('touchmove', 1000 + t, [[2, 100 + t / 2, 300 - t]]);
+      scrollingElement.scrollTop = t;
+      onDoc();
+    }
+    touch('touchend', 1170, [], [[2, 180, 140]]);
+    expect(said).toEqual([['start'], ['end', 0, 1]]);
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+  }
+});

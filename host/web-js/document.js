@@ -15,7 +15,7 @@
 // host's `documentHead` writes them (document-glue.js). Where no head sets a
 // title it is the selected route's header's heading, else the app's name
 // (navigation.js `pageTitle`, both web targets': LLP 1115.000 D4.1).
-import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport } from "./navigation.js";
+import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll } from "./navigation.js";
 import { rt as Link } from "./rt-link.js";
 import { scope, mounted, owner, onEnd, adopting, end, stood, PrepareTasks } from "./rt.js";
 
@@ -173,14 +173,60 @@ export function fitViewport() {
 export const Docs = new Set();
 let Marked = false, Page = null, Listening = false, Path = [];
 const Scrolled = new WeakMap();
-const hidden = e => { for (let a = e; a; a = a.parentElement) if (a.style?.getPropertyValue("visibility") === "hidden") return true; return false; };
+const Scrolling = new Set();
+const hidden = e => {
+  for (let a = e; a; a = a.parentElement) {
+    if (a.style?.getPropertyValue?.("visibility") === "hidden" || a.style?.getPropertyValue?.("display") === "none") return true;
+  }
+  return false;
+};
+const dispatchDocScroll = (prop, ending) => ev => {
+  if (!isDocumentScroll(ev)) return;
+  const targets = [];
+  for (const e of [...Docs]) {
+    if (!e.isConnected) {
+      Docs.delete(e);
+      Scrolling.delete(e);
+    } else if (pageScroller(e)) {
+      if (ending) {
+        if (Scrolling.has(e) && e[prop]?.size) targets.push([e, [...e[prop]]]);
+      } else {
+        Scrolling.add(e);
+        if (e[prop]?.size) targets.push([e, [...e[prop]]]);
+      }
+    }
+  }
+  if (ending) Scrolling.clear();
+  for (const [e, fns] of targets) {
+    for (const fn of fns) {
+      if (e[prop]?.has(fn) && pageScroller(e)) fn(ev);
+    }
+  }
+};
 export function markDocument() {
-  if (!Docs.size && !Marked) return;
+  if (!Docs.size && !Marked && !Page) return;
   const live = [];
-  for (const e of Docs) if (!e.isConnected) Docs.delete(e); else if (e.getAttribute("data-scrolldocument") === "true") (hidden(e) ? e.setAttribute("data-exact-offpage", "") : live.push(e));
+  for (const e of Docs) {
+    if (!e.isConnected) {
+      Docs.delete(e);
+      Scrolling.delete(e);
+    } else if (e.getAttribute("data-scrolldocument") === "true") (hidden(e) ? e.setAttribute("data-exact-offpage", "") : live.push(e));
+    else e.removeAttribute("data-exact-offpage");
+  }
   const page = live.length === 1 ? live[0] : null, scrolls = typeof globalThis.scrollTo === "function" && typeof globalThis.scrollY === "number";
-  if (scrolls && !Listening) { Listening = true; addEventListener("scroll", () => { if (Page?.isConnected) Scrolled.set(Page, [scrollX, scrollY]); }, { passive: true }); }
-  for (const e of live) e.removeAttribute("data-exact-offpage");
+  if (live.length > 0 && !Listening && typeof addEventListener === "function") {
+    Listening = true;
+    const onScroll = dispatchDocScroll("$docScroll", false);
+    addEventListener("scroll", ev => {
+      if (scrolls && isDocumentScroll(ev) && Page?.isConnected && pageScroller(Page)) Scrolled.set(Page, [scrollX, scrollY]);
+      onScroll(ev);
+    }, { passive: true });
+    addEventListener("scrollend", dispatchDocScroll("$docScrollEnd", true), { passive: true });
+  }
+  for (const e of live) {
+    e.removeAttribute("data-exact-offpage");
+    e.$bootScroll = e.$bootScrollEnd = false;
+  }
   const was = Marked;
   Marked = live.length > 0;
   document.documentElement?.toggleAttribute?.("data-scrolldocument", Marked);
@@ -192,6 +238,7 @@ export function markDocument() {
   Path = path;
   // One that left the page (a popped route, or the rendered page's, adopted) hands nothing on.
   if (page && Page !== page) { if (scrolls && (Page?.isConnected || Scrolled.has(page))) scrollTo(...(Scrolled.get(page) ?? [0, 0])); Page = page; }
+  else if (!page && Page && (!Page.isConnected || !Docs.has(Page))) Page = null;
 }
 
 // @ref LLP 1075.003 §3.7 — a navigation tab is built the first time it is

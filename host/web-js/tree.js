@@ -11,6 +11,13 @@ import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes,
 import { Adopt, adopting, PrepareTasks } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg';
+const trackDoc = e => {
+  onMount(() => Docs.add(e));
+  onEnd(() => {
+    Docs.delete(e);
+    if (e.getAttribute?.('data-scrolldocument') === 'true') e.setAttribute('data-exact-offpage', '');
+  });
+};
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
@@ -40,7 +47,7 @@ export function h(p, tag, cls, attrs, text, ns) {
         if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
       }
     if (tag === 'a') Links?.made(e, attrs);
-    if ('data-scrolldocument' in attrs) onMount(() => Docs.add(e));
+    if ('data-scrolldocument' in attrs) trackDoc(e);
     if (tag === 'img') Hooks.image?.(e);
   }
   if (Paint) e.$paintFacts = bits;
@@ -117,7 +124,7 @@ function adopt(p, tag, cls, attrs) {
       else if (e.getAttribute(k) !== String(v)) e.setAttribute(k, v);
     }
     if (tag === 'a') Links?.made(e, attrs, rendered);
-    if ('data-scrolldocument' in attrs) onMount(() => Docs.add(e));
+    if ('data-scrolldocument' in attrs) trackDoc(e);
     if (tag === 'img') Hooks.image?.(e);
   }
   Paint?.list(e);
@@ -220,7 +227,7 @@ const navigable = v => {
 export function P(e, name, f) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
-  if (name === 'data-scrolldocument') onMount(() => Docs.add(e));
+  if (name === 'data-scrolldocument') trackDoc(e);
   const fx = effect(() => {
     let v = f();
     v = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));

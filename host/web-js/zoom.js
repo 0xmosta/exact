@@ -246,7 +246,7 @@ function offsetTo(e, to, extent, port, was) {
 function report(e, end) {
   (e.$zoomReported ??= []).push(e.$zoom);
   queueMicrotask(() => {
-    e.dispatchEvent(new Event('scroll'));
+    e.dispatchEvent(Object.assign(new Event('scroll'), { $zoom: true }));
     if (end) e.dispatchEvent(Object.assign(new Event('scrollend'), { $zoom: true }));
   });
 }
