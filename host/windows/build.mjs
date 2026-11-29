@@ -7,7 +7,7 @@
 // NucBox"), it opens on the desktop of the user signed in at the console, through a one-off scheduled task, as
 // host/windows/reference/draw.mjs opens WinUI's, and returns once the window is up.
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -15,7 +15,8 @@ import { bakeTarget, buildBake, copyShaders, developmentBuildEnv, resolveApp, wi
 import { namesPlatform } from '../../scripts/app-shells.mjs';
 import { guardFlags, reportBuilt } from '../../scripts/help.mjs';
 import { unclaimedNote } from '../../scripts/links.mjs';
-import { pickIcon, readPng, WINDOWS_ICON_SIZES, windowsIconRes } from '../../scripts/app-icons.mjs';
+import { pickWindowsIcons, windowsIconRes } from '../../scripts/app-icons.mjs';
+import { decodePng } from '../../scripts/png.mjs';
 import { syncStaticTree } from '../web/serve.mjs';
 
 const quote = (s) => `'${String(s).replaceAll("'", "''")}'`;
@@ -156,6 +157,29 @@ export function writePackagedReceipt(app, build, output, runtime = []) {
   writeFileSync(resolve(output, 'receipt.json'), JSON.stringify({ build: { backendOrigin: build.backendOrigin ?? null, products } }, null, 2) + '\n');
 }
 
+/** Build the executable's `.res` icon (LLP 1163 D6) at a content-addressed path under `cacheDir`, returning its path
+ * or `''` when the manifest names no Windows icon. Atomic publish keeps concurrent builds sharing a target directory
+ * isolated and avoids relinking when the picked PNGs are unchanged. */
+export function prepareWindowsIcon(app, cacheDir = process.env.EXACT_WINDOWS_OUTPUT ?? app.target) {
+  const icons = pickWindowsIcons(app.manifest, app.dir);
+  if (!icons) return '';
+  const unique = new Map();
+  for (const { icon } of icons) {
+    if (!unique.has(icon.path)) unique.set(icon.path, { bytes: icon.bytes, sha256: createHash('sha256').update(icon.bytes).digest('hex') });
+  }
+  const digest = createHash('sha256').update(JSON.stringify(['res-v2', icons.map(({ side, icon }) => [side, unique.get(icon.path).sha256])])).digest('hex');
+  const iconRes = resolve(cacheDir, 'windows-icons', `${digest.slice(0, 16)}.res`);
+  if (!existsSync(iconRes)) {
+    const decoded = new Map([...unique.entries()].map(([path, { bytes }]) => [path, decodePng(bytes)]));
+    const bySide = new Map(icons.map(({ side, icon }) => [side, decoded.get(icon.path)]));
+    mkdirSync(dirname(iconRes), { recursive: true });
+    const temporary = `${iconRes}.${process.pid}.tmp`;
+    writeFileSync(temporary, windowsIconRes(bySide));
+    renameSync(temporary, iconRes);
+  }
+  return iconRes;
+}
+
 if (import.meta.main) {
   const args = guardFlags('windows', process.argv.slice(2));
   if (process.platform !== 'win32') throw new Error('build the Windows host on Windows with the MSVC Rust target');
@@ -171,20 +195,10 @@ if (import.meta.main) {
   const profile = args.includes('--release') ? 'release' : 'gpu-dev';
   const runtime = profile === 'release' ? windowsRuntime(target) : [];
   const trust = process.env.EXACT_UPDATE_TRUST ?? (profile === 'release' ? 'production' : 'development');
-  // The executable's icon (LLP 1163 D6), which the app crate's build script links. Made again only
-  // when the picked file changes, since a new file relinks the executable; its source's digest is kept beside it.
-  let icon;
-  try { icon = pickIcon(app.manifest, app.dir, { purposes: ['any', 'maskable'], px: 256, formats: ['png'], native: true, name: 'the Windows icon' }); }
+  // The executable's icon (LLP 1163 D6), which the app crate's build script links.
+  let iconRes = '';
+  try { iconRes = prepareWindowsIcon(app); }
   catch (error) { console.error(`${app.name}: ${error.message}`); process.exit(1); }
-  const iconRes = icon ? resolve(process.env.EXACT_WINDOWS_OUTPUT ?? app.target, 'windows-icon.res') : '';
-  if (icon) {
-    const source = createHash('sha256').update(JSON.stringify(['res-v1', WINDOWS_ICON_SIZES])).update(readFileSync(icon.path)).digest('hex'), made = `${iconRes}.sha256`;
-    if (!existsSync(iconRes) || !existsSync(made) || readFileSync(made, 'utf8') !== source) {
-      mkdirSync(dirname(iconRes), { recursive: true });
-      writeFileSync(iconRes, windowsIconRes(readPng(icon.path)));
-      writeFileSync(made, source);
-    }
-  }
   // A running copy holds its executable and DLL open, so another directory lets
   // a second copy be packaged beside it.
   const output = outAt >= 0 ? resolve(args[outAt + 1]) : resolve(process.env.EXACT_WINDOWS_OUTPUT ?? resolve(app.dir, 'dist-windows'));

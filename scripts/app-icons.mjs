@@ -315,11 +315,55 @@ export function webThemeColors(manifest) {
 /** The sizes of the Windows executable's icon: the shell's at 100% to 400% scale (Microsoft, "Construct your
  * Windows app's icon"). */
 export const WINDOWS_ICON_SIZES = [16, 20, 24, 32, 40, 48, 64, 256];
+
+/** Read a PNG file's bytes and IHDR dimensions once, returning null when the file is missing or not a PNG. */
+function readPngFacts(path) {
+  if (!existsSync(path)) return null;
+  const bytes = readFileSync(path);
+  if (bytes.length < 24 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.toString('latin1', 12, 16) !== 'IHDR') return null;
+  const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+  return { path, format: 'png', width, height, sizes: `${width}x${height}`, bytes };
+}
+
+/** The PNG each frame in `WINDOWS_ICON_SIZES` takes (LLP 1163 D6): for each frame size, the smallest square `any`,
+ * else `maskable`, PNG of at least that size, or null when the manifest names no Windows icon. Refuses a manifest
+ * whose largest qualifying PNG is smaller than 256 px. Reads each candidate PNG once and attaches its `bytes` so
+ * hashing and decoding use the exact bytes whose dimensions were checked. */
+export function pickWindowsIcons(manifest, dir) {
+  const { field, entries } = list(manifest, 'light');
+  const candidates = entries
+    .map((entry, index) => ({ entry, index, file: readPngFacts(resolve(dir, entry.src)) }))
+    .filter(({ file }) => file && file.width === file.height);
+  const pick = (px) => {
+    let small = null;
+    for (const purpose of ['any', 'maskable']) {
+      const usable = candidates.filter(({ entry }) => purposes(entry).includes(purpose));
+      const large = usable.filter(({ file }) => file.width >= px).sort((a, b) => a.file.width - b.file.width || a.index - b.index);
+      if (large[0]) return { ...large[0].file, src: large[0].entry.src, index: large[0].index, field };
+      for (const candidate of usable) if (!small || candidate.file.width > small.file.width) small = candidate;
+    }
+    if (small) throw new Error(`${field}[${small.index}]: ${small.entry.src} is ${small.file.width}×${small.file.height} px, and the Windows icon needs at least ${px} px; use a larger file`);
+    return null;
+  };
+  const largest = pick(WINDOWS_ICON_SIZES.at(-1));
+  if (!largest) return null;
+  return WINDOWS_ICON_SIZES.map((side) => ({
+    side,
+    icon: side === WINDOWS_ICON_SIZES.at(-1) ? largest : pick(side),
+  }));
+}
+
 /** The Windows executable's icon as a compiled resource file, the `.res` form `rc.exe` writes and MSVC's linker
  * takes as an input: an RT_ICON per size, each a PNG, and RT_GROUP_ICON 1 naming them, which Explorer shows and
- * the host loads for its window (LLP 1163 D6). `image` is the picked icon's pixels. */
-export function windowsIconRes(image) {
-  const pngs = WINDOWS_ICON_SIZES.map((side) => encodePng(resize(image, side, side)));
+ * the host loads for its window (LLP 1163 D6). `source` is either one decoded PNG image for every size, a `Map`
+ * keyed by size, or a `side => image` lookup returning the picked image for each size in `WINDOWS_ICON_SIZES`. */
+export function windowsIconRes(source) {
+  const imageFor = typeof source === 'function' ? source : source instanceof Map ? (side) => source.get(side) : () => source;
+  const pngs = WINDOWS_ICON_SIZES.map((side) => {
+    const image = imageFor(side);
+    if (!image) throw new Error(`Windows icon is missing an image for ${side}×${side} px`);
+    return encodePng(image.width === side && image.height === side ? image : resize(image, side, side));
+  });
   const resource = (type, name, flags, data, language = 0x0409) => {
     const header = Buffer.alloc(32);
     header.writeUInt32LE(data.length, 0); header.writeUInt32LE(32, 4);

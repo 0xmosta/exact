@@ -1422,7 +1422,9 @@ a square `any` of at least 192 px the legacy fallback, and a 16:9 `any` of at le
 640×360 px the TV banner. tvOS takes the brand assets in the app's catalogs, else a 5:3 `any` of
 at least 1280×768 px (an 8:3 and a 29:9 one give the Top Shelf images); the
 watch app a square one of 1024 px, or `host.ios.icon` when its `icon.json` lists
-watchOS; Windows a square `any` of at least 256 px, linked into the executable.
+watchOS; Windows takes for each frame size (16, 20, 24, 32, 40, 48, 64 and 256 px)
+the smallest square `any`, else `maskable`, PNG of at least that size (requiring a
+qualifying PNG of 256 px or larger), linked into the executable.
 To select an
 [Icon Composer project](https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer),
 set `host.ios.icon` or `host.macos.icon` to its app-relative `.icon` directory,
