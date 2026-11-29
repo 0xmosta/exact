@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.ui.PlayerView
@@ -58,7 +59,7 @@ class MediaPlayerTest {
             override fun decodeBitmap(data: ByteArray) = error("unexpected embedded artwork")
             override fun loadBitmap(uri: Uri) = loads.getOrPut(uri) { SettableFuture.create() }
         }
-        fun row() = MediaPlayer(RuntimeEnvironment.getApplication(), loader) { AutoCloseable {} }.also {
+        fun row() = MediaPlayer(RuntimeEnvironment.getApplication(), loader) { _, _ -> AutoCloseable {} }.also {
             made += it
             it.bind(Events())
         }
@@ -92,7 +93,9 @@ class MediaPlayerTest {
         loads.remove(retry)!!.setException(java.io.IOException("offline"))
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(loads.containsKey(retry))
+        ReflectionHelpers.callInstanceMethod<Player.Listener>(p, "listener").onIsPlayingChanged(true)
         station("Offline", retry.toString(), paused = true)
+        assertTrue(p.backgroundPlayback)
         station("Other", "", row = other)
         station("Offline", retry.toString())
         loads.getValue(retry).set(image)
@@ -106,8 +109,123 @@ class MediaPlayerTest {
         assertEquals(C.WAKE_MODE_LOCAL, playbackWakeMode(Uri.parse("file:///radio.mp3")))
     }
 
+    private fun station(vararg values: Pair<String, Any?>): JSONObject {
+        val file = java.io.File("../../../apps/metronome/assets/kick.wav").canonicalFile
+        check(file.isFile)
+        return props("audio" to true, "uri" to Uri.fromFile(file).toString(), "loop" to true, *values)
+    }
+
+    @Test fun pausedAudioKeepsItsClaimUntilResumeOrSourceChange() {
+        var claims = 0
+        var closed = 0
+        lateinit var native: Player
+        val p = MediaPlayer(RuntimeEnvironment.getApplication()) { player, _ ->
+            native = player
+            claims++
+            AutoCloseable { closed++ }
+        }.also { made += it }
+        p.bind(Events())
+        val audio = station("paused" to true)
+        p.update(audio, 0, 0, null)
+        assertEquals(0, claims)
+
+        p.update(station("paused" to false), 0, 0, null)
+        val listener = ReflectionHelpers.callInstanceMethod<Player.Listener>(p, "listener")
+        listener.onIsPlayingChanged(true)
+        native.pause()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(p.engaged)
+        assertTrue(p.snapshot()!!.paused)
+        assertTrue(p.backgroundPlayback)
+        assertEquals(0, closed)
+
+        p.update(station("src" to "another station", "paused" to false), 0, 0, null)
+        assertFalse(p.snapshot()!!.paused)
+        assertEquals(1, claims)
+        assertEquals(0, closed)
+        listener.onIsPlayingChanged(true)
+        native.pause()
+        shadowOf(Looper.getMainLooper()).idle()
+        p.update(station("paused" to true, "src" to "assets/b.mp4"), 0, 0, null)
+        assertFalse(p.backgroundPlayback)
+        assertEquals(1, closed)
+
+        p.update(station("paused" to false, "src" to "assets/b.mp4"), 0, 0, null)
+        listener.onIsPlayingChanged(true)
+        p.update(station("paused" to false, "src" to "assets/live.mp4"), 0, 0, null)
+        assertEquals(2, claims)
+        assertEquals(1, closed)
+        native.pause()
+        shadowOf(Looper.getMainLooper()).idle()
+        // The replacement was paused while buffering its first sample.
+        assertEquals(2, closed)
+        assertFalse(p.engaged)
+    }
+
+    @Test fun aClaimedPlayerPreparesAgainAfterFallingBehindTheLiveWindow() {
+        val events = Events()
+        lateinit var native: Player
+        var closed = 0
+        val p = MediaPlayer(RuntimeEnvironment.getApplication()) { player, _ ->
+            native = player
+            AutoCloseable { closed++ }
+        }.also { made += it }
+        p.bind(events)
+        p.update(station("paused" to false), 0, 0, null)
+        // Media3 enters IDLE on a playback error before delivering its listener callbacks.
+        native.stop()
+        val listener = ReflectionHelpers.callInstanceMethod<Player.Listener>(p, "listener")
+        listener.onPlayerError(PlaybackException("behind live window", null, PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW))
+        assertEquals(Player.STATE_BUFFERING, native.playbackState)
+        assertTrue(native.playWhenReady)
+        assertEquals(0, closed)
+        assertFalse(events.names.any { it.startsWith("error") })
+    }
+
+    @Test fun scrollingAPausedAudioRowRetainsThePlayerUntilItsClaimExpires() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        lateinit var player: MediaPlayer
+        lateinit var native: Player
+        var closed = 0
+        var releases = 0
+        val natives = dev.exact.canvas.Natives(activity, { java.io.File("../../../apps/metronome").canonicalFile }, emptyMap()) { context ->
+            player = MediaPlayer(context) { exo, _ -> native = exo; AutoCloseable { closed++ } }
+            // The reader's Rust event sink is outside this JVM test.
+            object : dev.exact.canvas.VideoPlayer by player {
+                override fun bind(sink: MediaSink) = player.bind(object : MediaSink by Events() {
+                    override fun retentionExpired() = sink.retentionExpired()
+                })
+                override fun release() { releases++; player.release() }
+            }
+        }
+        val row = setOf(5)
+        try {
+            natives.lazy = true
+            val props = station("paused" to false, "src" to "assets/kick.wav",
+                "generation" to 1, "slot" to 1, "session" to 1)
+            natives.ensure(1, 0, 100, 50, props.toString(), 5)
+            natives.near(row, row, row)
+            ReflectionHelpers.callInstanceMethod<Player.Listener>(player, "listener").onIsPlayingChanged(true)
+            native.pause()
+            shadowOf(Looper.getMainLooper()).idle()
+            natives.near(emptySet(), emptySet(), row)
+            assertEquals(0, closed)
+            assertTrue(player.backgroundPlayback)
+            native.play()
+            assertFalse(player.snapshot()!!.paused)
+            native.pause()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(10).minusMillis(1))
+            assertEquals(0, closed)
+            assertEquals(0, releases)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1))
+            assertEquals(1, closed)
+            assertFalse(player.engaged)
+            assertEquals(1, releases)
+        } finally { natives.destroyAll() }
+    }
+
     @Test fun backgroundPlaybackAudioLetsTheDisplaySleepByDefault() {
-        val playback = MediaPlayer(RuntimeEnvironment.getApplication()) { null }.also { made += it }
+        val playback = MediaPlayer(RuntimeEnvironment.getApplication()) { _, _ -> null }.also { made += it }
         val standard = player()
         for (p in listOf(playback, standard)) {
             val audio = props("audio" to true, "controls" to true)

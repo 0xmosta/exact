@@ -5232,9 +5232,10 @@ keep playing when the user goes Home or locks the device. Android's foreground
 media service shows the playback notification and supplies a system pause
 control. An audio element with empty bounds can play, including inside
 a closed dialog or a canvas that composites its children. `exactPage().frozen`
-stays false while the playback service is in the foreground. Pausing in the app
-or through the system ends background playback for that element, as does
-removing it or reaching the end of its source. Opted-in audio lets the display
+stays false while the playback service is in the foreground. After audio has started, pausing releases audio focus and keeps the
+system card available for Play for ten minutes of uptime. Deep sleep suspends
+that timer. Replacing a paused source, removing the element, or reaching the
+end of the source releases its claim. Opted-in audio lets the display
 sleep by default. Android pauses a `video` when the activity stops and keeps
 its position.
 

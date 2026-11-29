@@ -13,5 +13,5 @@ import dev.exact.video.PlaybackService
 internal val videoPlayers: ((Context) -> VideoPlayer)? = { context ->
     val application = context.applicationContext
     val artwork = PlaybackArtwork(application)
-    MediaPlayer(context, artwork) { player -> PlaybackService.claim(application, player, artwork) }
+    MediaPlayer(context, artwork) { player, lost -> PlaybackService.claim(application, player, artwork, lost) }
 }
