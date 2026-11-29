@@ -15,13 +15,18 @@ import { loadOnce } from '../web/load-once.js';
 const loads = {};
 // The commit pass visits symbols, app:/ images and tinted rasters until their
 // scope ends, in place of document-wide queries (LLP 1071.001 A7).
-const Images = new Set();
+const Images = new Set(), Dirty = new Set(), PendingConnect = new Set(), ScaleDown = new Set(), AppURLs = new Map();
 const image = e => {
+  Dirty.add(e);
   if (!Images.has(e)) {
     Images.add(e);
     onEnd(() => {
       Images.delete(e);
+      Dirty.delete(e);
+      PendingConnect.delete(e);
+      ScaleDown.delete(e);
       e.$app = null;
+      e.$appPending = 0;
       e.$appSeq = (e.$appSeq ?? 0) + 1;
     });
   }
@@ -34,17 +39,121 @@ Hooks.image = e => {
 };
 
 let Table = {}, rolesReady = false;
-let Pending = false;
+let Pending = false, RefreshAll = true, Observer = null, Root = null;
+const OBSERVED_ATTRS = [
+  "class", "style", "dir", "role", "disabled", "popover", "navigationkey",
+  "aria-selected", "aria-checked", "aria-controls", "navigationpresentation",
+  "data-symbol-path", "data-symbol-fill", "data-symbol-mirror",
+  "data-symbol-viewbox", "data-symbol-nonzero", "data-symbol-evenodd",
+  "data-symbol-source", "data-symbol-sized", "data-button-style", "data-exact-text",
+  "data-exact-bar", "data-exact-sidebar", "data-exact-sidebar-tabs",
+  "data-exact-said", "data-exact-open", "data-exact-chooser", "data-exact-held",
+  "data-exact-site", "data-exact-in-sheet", "data-exact-on",
+  "data-exact-width", "data-exact-height", "data-x-modes", "data-x-accent",
+  "data-x-lc", "data-x-pin", "data-x-b", "data-x-scrub", "data-destructive",
+];
+function markSubtree(node) {
+  if (RefreshAll || !Images.size) return false;
+  if (node === Root) { RefreshAll = true; return true; }
+  if (node.localName === "img") {
+    if (Images.has(node) && !Dirty.has(node)) { Dirty.add(node); return true; }
+    return false;
+  }
+  if (!node.childElementCount) return false;
+  let hit = false;
+  for (const el of Images) if (!Dirty.has(el) && node.contains(el)) { Dirty.add(el); hit = true; }
+  return hit;
+}
+function absorb(records) {
+  let hit = false;
+  const seen = new Set();
+  for (const m of records) {
+    if (RefreshAll) return true;
+    const t = m.target;
+    if (m.type === "attributes") {
+      if (t === document.documentElement || m.attributeName === "data-exact-sidebar" || m.attributeName === "data-exact-sidebar-tabs" || m.attributeName === "data-x-scrub") {
+        RefreshAll = true;
+        return true;
+      }
+      if (seen.has(t)) continue;
+      seen.add(t);
+      if (t.localName === "img") {
+        if (Images.has(t) && !Dirty.has(t)) { Dirty.add(t); hit = true; }
+      } else if (t.hasAttribute?.("data-exact-text") && t.parentElement?.matches?.("button[data-button-style]")) {
+        if (markSubtree(t.parentElement)) hit = true;
+      } else if (t.childElementCount) {
+        if (markSubtree(t)) hit = true;
+      }
+    } else if (m.type === "childList") {
+      if (t === document.head) {
+        if ([...m.addedNodes, ...m.removedNodes].some(n => n.localName === "style" || n.localName === "link")) {
+          RefreshAll = true;
+          return true;
+        }
+        continue;
+      }
+      if (t.parentNode === document.head && (t.localName === "style" || t.localName === "link")) {
+        RefreshAll = true;
+        return true;
+      }
+      if (m.addedNodes.length) {
+        if (PendingConnect.size) hit = true;
+        // Connected subtrees moved into a new context (e.g., portals) may inherit new font/scale/direction.
+        for (const n of m.addedNodes) if (n.nodeType === 1 && markSubtree(n)) hit = true;
+      }
+      if (t.localName === "button" || t.localName === "header" || t.hasAttribute?.("data-exact-on")) {
+        if (markSubtree(t)) hit = true;
+      } else if (t.hasAttribute?.("data-exact-text") && t.parentElement?.matches?.("button, [data-exact-on~='press']")) {
+        if (markSubtree(t.parentElement)) hit = true;
+      }
+    } else if (m.type === "characterData") {
+      const p = t.parentElement;
+      if (p?.parentNode === document.head && p.localName === "style") {
+        RefreshAll = true;
+        return true;
+      }
+      if (p?.hasAttribute?.("data-exact-text") && p.parentElement?.matches?.("button, [data-exact-on~='press']")) {
+        if (markSubtree(p.parentElement)) hit = true;
+      }
+    }
+  }
+  return hit;
+}
+function runFullRefresh() {
+  const liveObserver = !!Root && typeof Observer?.takeRecords === "function";
+  RefreshAll = false; Dirty.clear(); PendingConnect.clear();
+  if (liveObserver) for (const el of Images) if (!el.isConnected) PendingConnect.add(el);
+  refresh();
+}
+function flush() {
+  Pending = false;
+  const liveObserver = !!Root && typeof Observer?.takeRecords === "function";
+  if (liveObserver) absorb(Observer.takeRecords());
+  if (!Images.size) { RefreshAll = false; Dirty.clear(); PendingConnect.clear(); return; }
+  if (RefreshAll || !liveObserver) {
+    runFullRefresh();
+  } else {
+    if (PendingConnect.size) for (const el of PendingConnect) if (el.isConnected) { PendingConnect.delete(el); Dirty.add(el); }
+    if (ScaleDown.size) for (const el of ScaleDown) Dirty.add(el);
+    if (!Dirty.size) return;
+    const targets = [];
+    for (const el of Dirty) if (el.isConnected) targets.push(el); else PendingConnect.add(el);
+    Dirty.clear();
+    if (!targets.length) return;
+    refresh(targets);
+  }
+}
 function schedule() {
   if (typeof window === "undefined" || globalThis.__exactRender) return refresh();
   if (Pending) return;
   Pending = true;
   // After runs before navigation projection and queued root-font commands.
   // A microtask reads their final styles without waiting on a visible frame.
-  queueMicrotask(() => {
-    Pending = false;
-    refresh();
-  });
+  queueMicrotask(flush);
+}
+function scheduleAll() {
+  RefreshAll = true;
+  schedule();
 }
 // A role, or an icon token (LLP 1121 D10): by name, by `sf/<name>`, or the build's own form,
 // `icon|sf|viewBox|path|svg`; an icon's SVG that is no template is shown as the file. An
@@ -92,17 +201,19 @@ function everyRole() {
     Table = { ...m.default, ...Table };
     for (const e of Images) if (e.hasAttribute("data-symbol-source")) draw(e, e.getAttribute("data-symbol-source").slice(7));
     rolesReady = true;
-    refresh();
+    runFullRefresh();
   }), error => journal.push(`t=${clock.now} symbol roles: unavailable: ${error.message}`)).finally(() => inflight.n--);
 }
 // In forced colours the mask takes the parent's used foreground. Explicit inheritance
 // lets preserve-parent-color use that foreground while keeping the mask's background paint.
 // https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop
-const STYLE = '@property --exact-tint{syntax:"<color>";inherits:false;initial-value:#000}:where(img[data-symbol-path]){--exact-tint:currentcolor}:where(img[data-symbol-file]){width:1em;height:1em;object-fit:contain}img[data-symbol-path]{background-color:var(--exact-tint)!important;mask-image:var(--exact-symbol-mask);mask-repeat:no-repeat;mask-position:var(--exact-symbol-position,center);mask-size:var(--exact-symbol-fit,contain);mask-origin:content-box;mask-clip:content-box}' +
+const STYLE = '@property --exact-tint{syntax:"<color>";inherits:false;initial-value:#000}:where(img[data-symbol-path]){--exact-tint:currentcolor}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"],[data-symbol-sized],[data-exact-width],[data-exact-height])){width:calc(1em * var(--exact-symbol-scale,1));height:calc(1em * var(--exact-symbol-scale,1))}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"])){aspect-ratio:1}:where(img[data-symbol-file]){width:1em;height:1em;object-fit:contain}img[data-symbol-path]{background-color:var(--exact-tint)!important;mask-image:var(--exact-symbol-mask);mask-repeat:no-repeat;mask-position:var(--exact-symbol-position,center);mask-size:var(--exact-symbol-fit,contain);mask-origin:content-box;mask-clip:content-box}' +
   '@media (forced-colors:active){img[data-symbol-path]{color:inherit!important;forced-color-adjust:preserve-parent-color;background-color:currentColor!important}}';
 /** `table`: role → [path, filled], for sources a binding names. */
 export function symbols(table) {
   Table = table;
+  AppURLs.clear();
+  RefreshAll = true;
   if (typeof document === "undefined") return;
   document.head.append(Object.assign(document.createElement("style"), { textContent: STYLE }));
   // A hook before this one (pictures.js: a package's scheme) takes its sources first.
@@ -111,7 +222,7 @@ export function symbols(table) {
     // Drop any previous symbol or app:/ rendering before delegating (including to
     // pictures.js) so a late app-file reply or old symbol mask cannot paint over it.
     if (!v?.startsWith("symbol:")) unsymbol(e);
-    if (e.localName === "img" && e.$app && !v?.startsWith("app:/")) { e.$app = null; e.$appSeq = (e.$appSeq ?? 0) + 1; e.removeAttribute("data-app-src"); }
+    if (e.localName === "img" && e.$app && !v?.startsWith("app:/")) { e.$app = null; e.$appPending = 0; e.$appSeq = (e.$appSeq ?? 0) + 1; e.removeAttribute("data-app-src"); }
     if (prior?.(e, v)) { template(e, null); return true; }
     if (e.localName === "img" && v?.startsWith("app:/")) { appSource(e, v); return true; }
     // A `data:` source past its bound shows nothing, as on every host (LLP 1011 §2; exact_raster::MAX_DATA_URL_BYTES).
@@ -127,19 +238,25 @@ export function symbols(table) {
   };
   After.push(schedule);
   if (typeof window !== "undefined" && !globalThis.__exactRender) {
+    (globalThis.exact ??= {}).refreshSymbols = scheduleAll;
     // A bare plan need not commit on resize, nor when the colour scheme or the
     // contrast recolours a title, whose colour the symbol on its face takes (as
     // glue.js `mediaChanged` refreshes too). Projection can follow the resize
     // listener, so observe its published marker rather than repeat its rule.
-    addEventListener("resize", schedule);
-    for (const query of ["(prefers-color-scheme: dark)", "(prefers-contrast: more)"]) matchMedia(query).addEventListener("change", schedule);
-    matchMedia("(forced-colors: active)").addEventListener("change", event => { if (!event.matches) schedule(); });
-    const observer = new MutationObserver(schedule);
-    observer.observe(document.getElementById("exact-root"), {
-      attributes: true, subtree: true, attributeFilter: ["data-exact-sidebar"],
+    addEventListener("resize", scheduleAll);
+    for (const query of ["(prefers-color-scheme: dark)", "(prefers-contrast: more)"]) matchMedia(query).addEventListener("change", scheduleAll);
+    matchMedia("(forced-colors: active)").addEventListener("change", event => { if (!event.matches) scheduleAll(); });
+    Observer?.disconnect?.();
+    Root = document.getElementById("exact-root");
+    Observer = new MutationObserver(records => { if (absorb(records)) schedule(); });
+    if (Root) Observer.observe(Root, {
+      attributes: true, subtree: true, childList: true, characterData: true, attributeFilter: OBSERVED_ATTRS,
     });
-    observer.observe(document.documentElement, {
-      attributes: true, attributeFilter: ["dir"],
+    if (document.documentElement) Observer.observe(document.documentElement, {
+      attributes: true, attributeFilter: ["dir", "style", "class", "data-x-scrub", "data-x-modes"],
+    });
+    if (document.head) Observer.observe(document.head, {
+      childList: true, subtree: true, characterData: true,
     });
   }
 }
@@ -170,11 +287,34 @@ function appSource(e, v) {
   }
   onMount(() => {
     if (e.$appSeq !== seq || e.$app !== v) return;
+    const appId = data.appId;
+    const key = `${appId ?? ""}\0${v}`;
+    const cached = globalThis.exact?.appURLCached ? globalThis.exact.appURLCached(v) : AppURLs.get(key);
+    if (cached && e.getAttribute("src") !== cached) {
+      e.$appPending = seq;
+      e.setAttribute("src", cached);
+      template(e, cached);
+    }
     inflight.n++;
     (loadOnce(loads, "Files", () => import(new URL("./picker-glue.js", import.meta.url).href).then(() => globalThis.exact.appURL)))
-      .then(appURL => appURL(v, data.appId))
-      .then(url => { if (e.$appSeq === seq && e.$app === v && e.getAttribute("src") !== url) { if (url) e.setAttribute("src", url); else e.removeAttribute("src"); template(e, url || null); } })
-      .catch(() => {}).finally(() => inflight.n--);
+      .then(appURL => appURL(v, appId))
+      .then(url => {
+        if (url) AppURLs.set(key, url);
+        else AppURLs.delete(key);
+        const next = url || null;
+        if (e.$appSeq !== seq || e.$app !== v) return;
+        const confirmed = e.$appPending === seq && next && e.getAttribute("src") === next;
+        if (e.$appPending === seq) e.$appPending = 0;
+        if (e.getAttribute("src") !== next) {
+          if (next) e.setAttribute("src", next); else e.removeAttribute("src");
+          template(e, next);
+          Observer?.takeRecords?.();
+        } else if (confirmed && e.$appReady) {
+          for (const fn of e.$appReady) fn();
+        }
+      })
+      .catch(() => { if (e.$appPending === seq) e.$appPending = 0; })
+      .finally(() => inflight.n--);
   }, (e.$appMountKey ??= {}));
 }
 // A raster with a `-exact-tint-color` is a template (element.rs `host_css`, LLP
@@ -212,10 +352,10 @@ function template(e, v) {
   e.$untemplate = () => template(e, null);
   if (!globalThis.__exactRender) tintFit(e);
 }
-function refresh() {
+function refresh(targets) {
   if (typeof window === "undefined" || globalThis.__exactRender) return; // the render host's document answers no query and computes no style; the page's glue sizes its symbols
   const symbols = [], rasters = [];
-  for (const el of Images) {
+  for (const el of targets ?? Images) {
     if (!el.isConnected) continue;
     if (el.$app === undefined && el.hasAttribute("data-app-src")) appSource(el, el.getAttribute("data-app-src"));
     if (el.hasAttribute("data-symbol-source") && !el.getAttribute("data-symbol-path") && !el.hasAttribute("data-symbol-file")) {
@@ -250,9 +390,17 @@ function refresh() {
     el.style.setProperty("--exact-symbol-mask", el.symbolMask);
   }
   // Sources can set intrinsic size synchronously; percentage padding must resolve against the resulting layout.
-  const fits = configs.map(({ el, point, objectFit }) => [el, ...symbolFit(el,
-    ...symbolSize(el.getAttribute("data-symbol-viewbox") || "0 0 24 24", point, el.getAttribute("data-symbol-source")), objectFit)]);
+  const fits = configs.map(({ el, point, objectFit }) => {
+    if (typeof ScaleDown !== "undefined") { if (objectFit === "scale-down") ScaleDown.add(el); else ScaleDown.delete(el); }
+    return [el, ...symbolFit(el,
+      ...symbolSize(el.getAttribute("data-symbol-viewbox") || "0 0 24 24", point, el.getAttribute("data-symbol-source")), objectFit)];
+  });
   for (const [el, fit, position] of fits) { el.style.setProperty("--exact-symbol-fit", fit); el.style.setProperty("--exact-symbol-position", position); }
   // A symbol's new intrinsic size can change the space its raster siblings have.
-  for (const el of rasters) tintFit(el);
+  for (const el of rasters) {
+    tintFit(el);
+    if (typeof ScaleDown !== "undefined") { if (getComputedStyle(el).objectFit === "scale-down") ScaleDown.add(el); else ScaleDown.delete(el); }
+  }
+  // Discard style writes made by refresh() itself so syncSymbolPlaceholder refits do not self-trigger.
+  if (typeof Observer !== "undefined") Observer?.takeRecords?.();
 }

@@ -96,6 +96,7 @@ pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
             "data-symbol-mirror",
             "data-symbol-nonzero",
             "data-symbol-path",
+            "data-symbol-sized",
             "data-symbol-source",
             "data-symbol-viewbox",
             "src",

@@ -283,6 +283,7 @@ impl Em<'_> {
         // separators yield to authored edges and images (LLP 1084 D7), and a
         // native button's floor yields to authored size and padding.
         let button = kind == NodeType::Control && parts.props.contains_key("data-button-style");
+        let image = kind == NodeType::Image;
         let mark = match id {
             StyleId::BorderWidthTop if b.written => Some("data-exact-top-width"),
             StyleId::BorderStyleTop if b.written => Some("data-exact-top-style"),
@@ -295,8 +296,21 @@ impl Em<'_> {
             {
                 Some("data-exact-hidden")
             }
-            StyleId::Width if b.written && button => Some("data-exact-width"),
-            StyleId::Height if b.written && button => Some("data-exact-height"),
+            StyleId::Width if b.written && (button || image) => Some("data-exact-width"),
+            StyleId::Height if b.written && (button || image) => Some("data-exact-height"),
+            StyleId::AspectRatio
+            | StyleId::BoxSizing
+            | StyleId::Top
+            | StyleId::Right
+            | StyleId::Bottom
+            | StyleId::Left
+            | StyleId::FlexGrow
+            | StyleId::FlexBasis
+            | StyleId::AlignSelf
+                if b.written && image =>
+            {
+                Some("data-symbol-sized")
+            }
             StyleId::PaddingTop if b.written && button => Some("data-exact-padding-top"),
             StyleId::PaddingRight if b.written && button => Some("data-exact-padding-right"),
             StyleId::PaddingBottom if b.written && button => Some("data-exact-padding-bottom"),

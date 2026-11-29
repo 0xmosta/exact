@@ -1310,35 +1310,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         out.insert("data-native".into(), String::new());
     }
     if node.node_type == NodeType::Image {
-        if let Some(role) = node
-            .props
-            .str(PropId::ImageSource)
-            .and_then(|s| s.strip_prefix("symbol:"))
-        {
-            // A role, an icon token's form, or `sf/` a role's Apple name (LLP 1121 D10).
-            let symbol = exact_kernel::symbol_path(role);
-            out.insert("data-symbol-source".into(), format!("symbol:{role}"));
-            match exact_kernel::Icon::parse(role).filter(|i| i.path.is_empty() && !i.svg.is_empty())
-            {
-                // An icon's SVG that is no template: the page draws the file.
-                Some(icon) => {
-                    out.insert("src".into(), format!("assets/{}", icon.svg));
-                    out.insert("data-symbol-file".into(), String::new());
-                }
-                None => {
-                    out.insert(
-                        "data-symbol-path".into(),
-                        symbol.map(|s| s.d).unwrap_or("").into(),
-                    );
-                }
-            }
-            // How it is filled, and by which rule (element_symbol.rs).
-            symbol::fill_marks(&mut out, role, symbol);
-            // Decorative unless the author named it (`alt`, `aria-label`).
-            if !out.contains_key("alt") {
-                out.insert("alt".into(), String::new());
-            }
-        }
+        symbol::image_marks(&mut out, node);
     }
     // A link to an absolute URL leaves the app, as natively (the system
     // browser): a new browsing context, unless the author named a `target`

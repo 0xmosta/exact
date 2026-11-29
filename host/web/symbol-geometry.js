@@ -26,13 +26,31 @@ export function symbolMask(path, filled, nonzero, box, width, height, weight, mi
   return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" ${width === height ? `width="${width}" height="${height}" ` : ''}viewBox="${minX} ${minY} ${w} ${h}">${body}</svg>`)}")`;
 }
 
-const pendingRefits = new Set();
+const pendingRefits = new Map();
 function refitAfterPlaceholder({ currentTarget: el }) {
   const refit = el.symbolRefit;
   el.symbolRefit = null;
-  if (!el.isConnected || el.getAttribute('src') !== el.symbolPlaceholder || pendingRefits.has(refit)) return;
-  pendingRefits.add(refit);
-  requestAnimationFrame(() => { pendingRefits.delete(refit); refit(); });
+  if (!el.isConnected || el.getAttribute('src') !== el.symbolPlaceholder) return;
+  // Icons without fixed CSS dimensions (path-only templates or symbols with authored
+  // auto/sizing rules) can shift sibling layout on placeholder load and need a full refit.
+  const full = el.getAttribute('data-symbol-source')?.startsWith('symbol:icon||')
+    || el.hasAttribute('data-symbol-sized')
+    || el.hasAttribute('data-exact-width')
+    || el.hasAttribute('data-exact-height')
+    || el.style.width === 'auto'
+    || el.style.height === 'auto';
+  if (!pendingRefits.has(refit)) {
+    pendingRefits.set(refit, full ? null : new Set([el]));
+    requestAnimationFrame(() => {
+      const batch = pendingRefits.get(refit);
+      pendingRefits.delete(refit);
+      batch ? refit(batch) : refit();
+    });
+  } else if (full) {
+    pendingRefits.set(refit, null);
+  } else {
+    pendingRefits.get(refit)?.add(el);
+  }
 }
 
 export function syncSymbolPlaceholder(el, refit) {

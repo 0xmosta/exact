@@ -14,10 +14,10 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 writeFileSync(resolve(dir, 'symbols.js'), localImports(readFileSync(resolve(import.meta.dir, '../../web-js/symbols.js'), 'utf8')));
 copyFileSync(resolve(import.meta.dir, '../symbol-geometry.js'), resolve(dir, 'symbol-geometry.js'));
 copyFileSync(resolve(import.meta.dir, '../load-once.js'), resolve(dir, 'load-once.js'));
-writeFileSync(resolve(dir, 'rt.js'), 'export const { After, PropHooks, Hooks, inflight, journal, clock, data, onEnd } = globalThis.rtStandIn;\n');
+writeFileSync(resolve(dir, 'rt.js'), 'export const { After, PropHooks, Hooks, inflight, journal, clock, data, onEnd, onMount } = globalThis.rtStandIn;\n');
 writeFileSync(resolve(dir, 'picker-glue.js'), '');
 const After = [], PropHooks = {}, inflight = { n: 0 };
-globalThis.rtStandIn = { After, PropHooks, Hooks: {}, inflight, journal: [], clock: { now: 0 }, data: { appId: 'com.example' }, onEnd() {} };
+globalThis.rtStandIn = { After, PropHooks, Hooks: {}, inflight, journal: [], clock: { now: 0 }, data: { appId: 'com.example' }, onEnd() {}, onMount: f => f() };
 
 class Img {
   constructor() { this.localName = 'img'; this.attrs = new Map(); this.props = new Map(); this.classList = [];
@@ -46,7 +46,8 @@ globalThis.addEventListener = () => {};
 globalThis.matchMedia = () => ({ addEventListener() {} });
 globalThis.MutationObserver = class { observe() {} };
 globalThis.getComputedStyle = () => ({ fontSize: '17px', fontWeight: '400', objectFit: 'contain', paddingLeft: '0', paddingRight: '0', paddingTop: '0', paddingBottom: '0', getPropertyValue: () => '' });
-globalThis.exact = { appURL: async (path) => `blob:test/${path}` };
+let mockAppURL = async (path) => `blob:test/${path}`;
+globalThis.exact = { appURL: (path, appId) => mockAppURL(path, appId) };
 
 async function refresh() {
   for (const f of After) f();
@@ -410,5 +411,128 @@ test('a static icon without a viewBox keeps its nonzero fill rule', async () => 
       return [e.hasAttribute('data-symbol-nonzero'), e.hasAttribute('data-symbol-evenodd'),
         decodeURIComponent(e.symbolMask).match(/fill-rule="([a-z]+)"/)[1]];
     })).toEqual([true, false, 'nonzero']);
+  } finally { await browser.close(); server.stop(true); }
+}, 15000);
+
+test('remounted app:/ images show their cached URL immediately and revalidate on store change or deletion', async () => {
+  const { symbols } = await import(resolve(dir, 'symbols.js'));
+  symbols({});
+  const prior = mockAppURL;
+  const pending = [];
+  mockAppURL = path => new Promise(resolve => pending.push({ path, resolve }));
+  const nextPending = async () => {
+    while (!pending.length) await Promise.resolve();
+    return pending.shift();
+  };
+  try {
+    const first = new Img();
+    expect(PropHooks.src(first, 'app:/data/avatar.png')).toBe(true);
+    expect(first.getAttribute('src')).toBeNull();
+    (await nextPending()).resolve('blob:test/v1');
+    while (inflight.n) await Bun.sleep(1);
+    expect(first.getAttribute('src')).toBe('blob:test/v1');
+
+    // Remounting the same path applies the cached blob URL synchronously before the store read finishes.
+    const second = new Img();
+    expect(PropHooks.src(second, 'app:/data/avatar.png')).toBe(true);
+    expect(second.getAttribute('src')).toBe('blob:test/v1');
+    (await nextPending()).resolve('blob:test/v2');
+    while (inflight.n) await Bun.sleep(1);
+    expect(second.getAttribute('src')).toBe('blob:test/v2');
+
+    // A deleted file clears both the element and the cache so later mounts start blank.
+    const third = new Img();
+    expect(PropHooks.src(third, 'app:/data/avatar.png')).toBe(true);
+    expect(third.getAttribute('src')).toBe('blob:test/v2');
+    (await nextPending()).resolve('');
+    while (inflight.n) await Bun.sleep(1);
+    expect(third.getAttribute('src')).toBeNull();
+
+    const fourth = new Img();
+    expect(PropHooks.src(fourth, 'app:/data/avatar.png')).toBe(true);
+    expect(fourth.getAttribute('src')).toBeNull();
+    (await nextPending()).resolve('');
+    while (inflight.n) await Bun.sleep(1);
+  } finally {
+    mockAppURL = prior;
+  }
+});
+
+test('symbols take their CSS size before placeholder decode and incremental refresh skips unchanged rows', async () => {
+  const rows = Array.from({ length: 12 }, (_, i) =>
+    `<div class="row"><button type="button"><img id="row-${i}" data-symbol-source="symbol:book" data-symbol-path="M0 0L24 24" style="font-size:11px"></button></div>`
+  ).join('');
+  const content = `<div id="spacer" style="height:100px"></div>
+    <div id="list">${rows}</div>
+    <div id="deep"><div class="a"><div class="b"><div class="c"><img id="deep-sym" data-symbol-source="symbol:book" data-symbol-path="M0 0L24 24"></div></div></div></div>
+    <img id="authored" data-symbol-source="symbol:book" data-symbol-path="M0 0L24 24" style="font-size:11px;width:24px;height:24px">
+    <img id="single-axis" data-symbol-source="symbol:book" data-symbol-path="M0 0L24 24" data-symbol-sized style="font-size:16px;width:40px">
+    <img id="ratio-axis" data-symbol-source="symbol:book" data-symbol-path="M0 0L24 24" data-symbol-sized style="font-size:16px;width:40px;aspect-ratio:2">`;
+  const boot = `import { symbols } from '/symbols.js';
+    import { h, commit } from '/rt.js';
+    symbols({ book: ['M0 0L24 24', false] });
+    // Before commit/refresh assigns placeholder srcs, CSS already sizes symbols to 1em * --exact-symbol-scale.
+    const r0 = document.getElementById('row-0').getBoundingClientRect();
+    const auth = document.getElementById('authored').getBoundingClientRect();
+    const single = document.getElementById('single-axis').getBoundingClientRect();
+    const ratio = document.getElementById('ratio-axis').getBoundingClientRect();
+    globalThis.beforeRefresh = {
+      src: document.getElementById('row-0').getAttribute('src'),
+      row: [r0.width, r0.height],
+      authored: [auth.width, auth.height],
+      single: [single.width, single.height],
+      ratio: [ratio.width, ratio.height],
+    };
+    commit(() => {});
+    globalThis.mountOne = () => commit(() => {
+      document.getElementById('spacer').style.height = '180px';
+      const row = document.createElement('div');
+      document.getElementById('list').append(row);
+      h(row, 'img', 0, { id: 'row-new', 'data-symbol-source': 'symbol:book', 'data-symbol-path': 'M0 0L24 24', style: 'font-size:11px' }, 0);
+    });
+    globalThis.growDeep = () => commit(() => { document.getElementById('deep').style.fontSize = '25px'; });
+    globalThis.ready = true;`;
+  const server = symbolServer(content, boot);
+  const browser = await suiteBrowser('chromium', { timeout: 10000 });
+  try {
+    const page = await browser.newPage();
+    await symbolReady(page, server.url.href);
+    const result = await page.evaluate(async () => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const reads = new Map();
+      const orig = window.getComputedStyle;
+      window.getComputedStyle = (el, pseudo) => {
+        if (el?.localName === 'img') reads.set(el.id, (reads.get(el.id) ?? 0) + 1);
+        return orig(el, pseudo);
+      };
+      globalThis.mountOne();
+      await new Promise(r => requestAnimationFrame(r));
+      const afterScroll = Object.fromEntries(reads);
+      reads.clear();
+      globalThis.growDeep();
+      await new Promise(r => requestAnimationFrame(r));
+      const afterDeep = Object.fromEntries(reads);
+      const deepSvg = new DOMParser().parseFromString(
+        decodeURIComponent(document.getElementById('deep-sym').getAttribute('src').split(',')[1]),
+        'image/svg+xml'
+      ).documentElement;
+      return {
+        beforeRefresh: globalThis.beforeRefresh,
+        afterScroll,
+        afterDeep,
+        deepWidth: Number(deepSvg.getAttribute('width')),
+      };
+    });
+    expect(result.beforeRefresh.src).toBeNull();
+    expect(Math.abs(result.beforeRefresh.row[0] - 11 * 1.2)).toBeLessThan(0.05);
+    expect(Math.abs(result.beforeRefresh.row[1] - 11 * 1.2)).toBeLessThan(0.05);
+    expect(result.beforeRefresh.authored).toEqual([24, 24]);
+    expect(result.beforeRefresh.single).toEqual([40, 40]);
+    expect(result.beforeRefresh.ratio).toEqual([40, 20]);
+    // Only the newly mounted row's symbol was measured; none of the 12 existing rows were touched.
+    expect(Object.keys(result.afterScroll)).toEqual(['row-new']);
+    // Inherited font-size change 4 levels up still refreshes the descendant symbol (and only it).
+    expect(Object.keys(result.afterDeep)).toEqual(['deep-sym']);
+    expect(result.deepWidth).toBeCloseTo(25 * 1.2, 2);
   } finally { await browser.close(); server.stop(true); }
 }, 15000);

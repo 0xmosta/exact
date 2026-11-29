@@ -60,8 +60,8 @@ async function appURL(path, appId) {
     } catch {
       if (urlPending.get(path) !== promise) return urlPending.get(path) ?? urls.get(path)?.[0] ?? '';
       const was = urls.get(path);
-      if (was) URL.revokeObjectURL(was[0]);
       urls.delete(path);
+      if (was) setTimeout(() => URL.revokeObjectURL(was[0]), 0);
       return ''; // no such file, or not an app:/data|cache|tmp path: nothing to show
     } finally {
       if (urlPending.get(path) === promise) urlPending.delete(path);
@@ -73,12 +73,14 @@ async function appURL(path, appId) {
 function made(path, blob, version) {
   const was = urls.get(path);
   if (was && was[1] === version) return was[0];
-  if (was) URL.revokeObjectURL(was[0]);
   const url = URL.createObjectURL(blob);
   urls.set(path, [url, version]);
+  // Defer revocation one tick so an element optimistically showing the prior URL swaps first.
+  if (was) setTimeout(() => URL.revokeObjectURL(was[0]), 0);
   return url;
 }
 globalThis.exact.appURL = appURL;
+globalThis.exact.appURLCached = path => urls.get(path)?.[0] ?? null;
 
 // A bundled page's given files (LLP 1020.001 D7): for a page of the app's origin
 // under its `assets/` or `deck/` (an .html or .htm file), read as the URL parser

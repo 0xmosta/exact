@@ -379,11 +379,13 @@ class Collection {
       const el = Views.get(id);
       if (el) el.$collectionFixed = side ? 'trail' : 'lead';
       if (el?.hasAttribute('data-exact-list-item')) {
-        el.setAttribute('role', 'presentation');
+        if (el.getAttribute('role') !== 'presentation') el.setAttribute('role', 'presentation');
         if (item.hidden) {
-          el.setAttribute('aria-hidden', 'true'); el.setAttribute('inert', '');
+          if (el.getAttribute('aria-hidden') !== 'true') el.setAttribute('aria-hidden', 'true');
+          if (!el.hasAttribute('inert')) el.setAttribute('inert', '');
         } else {
-          el.removeAttribute('aria-hidden'); el.removeAttribute('inert');
+          if (el.hasAttribute('aria-hidden')) el.removeAttribute('aria-hidden');
+          if (el.hasAttribute('inert')) el.removeAttribute('inert');
         }
       }
     }
