@@ -7311,8 +7311,11 @@ An app outside this checkout names its data crate in app.json (LLP 1153.003 D2):
 "rust": { "data": { "crate": "field-log-data", "type": "field_log_data::FieldLog" } }
 ```
 
-`source`, optional, is what every host and the web's module run: the type itself, its `::default()` (the
-default) or its `::new(…)` with literal arguments (`"field_log_data::FieldLog::new(true)"`). A source
+`type` may name a `pub use` re-export or a type alias (an authored build script passing one to
+`exact_bake::host::app`, `exact_js_bake::build_mixed_with` or `build_beside` wraps it in `exact_bake::named!` or
+`exact_js_bake::named!`). `source`, optional, is what every host and the web's module run: the type itself (for a
+unit struct, including one re-exported with `pub use`), its `::default()` (the default) or its `::new(…)` with
+literal arguments (`"field_log_data::FieldLog::new(true)"`); a plain type alias uses `::default()` or `::new(…)`. A source
 built from anything else (a local, a path read at build time) is exported by a crate of the app's own,
 named in app.json's `rust.module.package` (Update Lab's `logic/`), which supplies the module instead. Beside
 `app.ts`, that crate also carries the data crate's `RUST_SOURCES`, which the web reads from the module:
