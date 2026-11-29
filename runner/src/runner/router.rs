@@ -1152,16 +1152,13 @@ impl<D: DataSource> Runner<D> {
             ));
             return;
         }
-        self.commands.push(super::Command {
-            window_reach: None,
-            name: "scrollToFragment".into(),
-            args: vec![
-                Value::Number(visit as f64),
-                Value::str(&fragment),
-                Value::Number(activation as f64),
-            ],
-            source: None,
-        });
+        let args = vec![
+            Value::Number(visit as f64),
+            Value::str(&fragment),
+            Value::Number(activation as f64),
+        ];
+        let lineage = self.issued_with_lineage();
+        (self.commands).push(super::Command::own("scrollToFragment", args, lineage));
     }
 
     /// A refused commit's navigation intent goes with it (LLP 1153 D5).

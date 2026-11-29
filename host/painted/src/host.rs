@@ -33,6 +33,8 @@ mod back;
 mod bars;
 #[path = "content_region/host.rs"]
 mod content;
+#[path = "host_dispatch.rs"]
+mod dispatch;
 #[path = "host_error.rs"]
 mod error;
 #[path = "first_frame.rs"]
@@ -102,6 +104,7 @@ impl PlanBytes<'_> {
 /// One runner, one painter.
 pub struct Host<D: DataSource> {
     runner: Runner<D>,
+    acts: dispatch::Acts,
     pub(crate) incoming_links: crate::app::IncomingLinks,
     secret_session: system::SecretSession,
     doc_watch: Option<crate::doc_watch::DocWatch>,
@@ -347,6 +350,7 @@ impl<D: DataSource> Host<D> {
         }
         let mut host = Host {
             runner,
+            acts: Default::default(),
             incoming_links: Default::default(),
             secret_session,
             doc_watch: None,
@@ -904,87 +908,6 @@ impl<D: DataSource> Host<D> {
     /// Whether another pump must settle an admission failure.
     pub fn has_request_refusals(&self, allow_ordered: bool) -> bool {
         self.runner.has_request_refusals(allow_ordered)
-    }
-
-    /// A real path arriving at the `open-file` field becomes the document
-    /// path, for an app granted `fs.read doc:/` (LLP 1069.010 D1): this
-    /// host's one route in besides `EXACT_LAUNCH_URL`.
-    fn document_value(&self, view: ViewId, event: Event) -> Event {
-        let Event::Change(exact_runner::ControlValue::Text(path)) = &event else {
-            return event;
-        };
-        let open_file = self
-            .runner
-            .kernel()
-            .node(view)
-            .is_some_and(|n| n.props.str(exact_kernel::PropId::TestId) == Some("open-file"));
-        let granted = self.runner.covers("fs.read", "doc:/");
-        match open_file && granted {
-            true => match exact_data::documents::open_route(path, 0) {
-                Some(doc) => Event::Change(exact_runner::ControlValue::Text(doc)),
-                None => event,
-            },
-            false => event,
-        }
-    }
-
-    /// Deliver an event at the app's clock (milliseconds). A refusal is the
-    /// error; the tree is untouched (as the kernel was).
-    pub fn dispatch_at(&mut self, view: ViewId, event: Event, now_ms: f64) -> Option<String> {
-        self.dispatch_at_with(view, event, now_ms, None)
-    }
-
-    /// [`Self::dispatch_at`], telling `committed` what the event's own dispatch committed
-    /// ([`exact_runner::InputCommit`]), whether a handler runs or not. A refusal here drops it uncalled,
-    /// as the runner does a held event's when it is dropped.
-    pub(crate) fn dispatch_at_with(
-        &mut self,
-        view: ViewId,
-        event: Event,
-        now_ms: f64,
-        committed: Option<Box<dyn FnOnce(exact_runner::InputCommit) + Send>>,
-    ) -> Option<String> {
-        let event = self.document_value(view, event);
-        let press = matches!(event, Event::Press | Event::PressWith(_));
-        let refused = |host: &Self, dialog| {
-            let refusal = if host.neutral_dialog_invoker(view) {
-                None
-            } else {
-                host.navigation.refusal(host.runner.kernel(), view, dialog)
-            };
-            refusal.filter(|_| press).map(str::to_string)
-        };
-        if let Some(refusal) = refused(self, false) {
-            self.log(refusal.clone());
-            return Some(refusal);
-        }
-        self.now_ms = now_ms.max(self.now_ms);
-        if let Some(refusal) = refused(self, true) {
-            self.log(refusal.clone());
-            return Some(refusal);
-        }
-        // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
-        let a = crate::traced(c"exact dispatch", || match committed {
-            Some(committed) => {
-                self.runner
-                    .dispatch_at_with_receipt(view, event, self.now_ms, committed)
-            }
-            None => self.runner.dispatch_at(view, event, self.now_ms),
-        });
-        self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")))
-    }
-
-    /// [`Self::dispatch_at`] with nothing the clock owes run first, for a target just
-    /// checked (an image's `load`); the clock then moves to the commit's, as there.
-    pub(crate) fn dispatch_now(&mut self, view: ViewId, event: Event) -> Option<String> {
-        let event = self.document_value(view, event);
-        let dispatched = crate::traced(c"exact dispatch", || self.runner.dispatch(view, event));
-        self.now_ms = self.runner.now_ms().max(self.now_ms);
-        let at_ms = self.now_ms;
-        match dispatched {
-            Ok(receipt) => self.commit(&[Timed { at_ms, receipt }], None),
-            Err(e) => self.commit(&[], Some(format!("{e:?}"))),
-        }
     }
 
     // Current eligibility only DENIES an old picture's target. It never finds

@@ -699,6 +699,7 @@ impl<D: DataSource> Runner<D> {
                 name,
                 args,
                 source: self.input_source,
+                lineage: self.issued_with_lineage(),
             });
         }
         // The app's chosen language, before the settlement reads its tables.

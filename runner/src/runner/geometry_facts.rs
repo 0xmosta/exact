@@ -304,6 +304,19 @@ impl<D: DataSource> Runner<D> {
         out
     }
 
+    /// Whether the budget is on and spent: a delivery publishes nothing until an identified
+    /// independent input renews it.
+    pub fn geometry_spent(&self) -> bool {
+        self.geometry.marked && self.geometry.left == 0
+    }
+
+    /// Whether the work running carries an identified independent input's lineage (a person's
+    /// act's own dispatch, or work traced to one or to the boot), which a command it issues
+    /// carries to the host.
+    pub(super) fn issued_with_lineage(&self) -> bool {
+        self.cause().independent()
+    }
+
     /// A commit begins: nothing applied outside it counts as its own, and the freshness now is
     /// what its own is compared with and what a refusal restores.
     pub(super) fn begin_geometry(&mut self) {

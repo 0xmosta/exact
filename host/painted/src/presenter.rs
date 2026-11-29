@@ -32,6 +32,7 @@ use tiny_skia::Pixmap;
 
 pub mod access;
 pub mod accesskit;
+mod act;
 mod activities;
 mod addressed_tap;
 mod ahead;
@@ -616,6 +617,10 @@ impl<D: DataSource> Presenter<D> {
             (painted_boot && !assets.is_selected()).then_some((&mut images, scale)),
             false,
         )?;
+        // Mark before the first delivery, which the presenter makes: the budget runs from the boot
+        if services.marked {
+            host.mark_inputs();
+        }
         // @ref LLP 1115.000 D10.3 — a hairline is one device pixel of this.
         let error = error.or(host.set_display_scale(f64::from(scale)));
         #[cfg(windows)]
