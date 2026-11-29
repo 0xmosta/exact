@@ -12,8 +12,7 @@ use super::copies::{self, Copies, Dragged};
 use exact_painted::drag_formats::{
     cf_html, file_group_descriptor, page_lengths, rtf, Described, Picture,
 };
-use exact_painted::image::Assets;
-use exact_painted::presenter::drag_out::Lift;
+use exact_painted::{image::Assets, picker::AppFiles, presenter::drag_out::Lift};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -23,19 +22,26 @@ use windows::{
     core::{implement, Ref, Result, BOOL, HRESULT, HSTRING},
     Win32::{
         Foundation::{
-            DATA_S_SAMEFORMATETC, DV_E_FORMATETC, DV_E_LINDEX, DV_E_TYMED, E_INVALIDARG, E_NOTIMPL,
-            OLE_E_ADVISENOTSUPPORTED, POINT, S_OK,
+            GlobalFree, DATA_S_SAMEFORMATETC, DV_E_FORMATETC, DV_E_LINDEX, DV_E_TYMED,
+            E_INVALIDARG, E_NOTIMPL, HANDLE, OLE_E_ADVISENOTSUPPORTED, POINT, S_OK,
         },
         Globalization::{WideCharToMultiByte, CP_ACP},
+        Graphics::Gdi::HBITMAP,
         System::{
             Com::{
                 IAdviseSink, IBindCtx, IDataObject, IDataObject_Impl, IEnumFORMATETC,
                 IEnumSTATDATA, IStream, DATADIR_GET, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
-                STGMEDIUM_0, STGM_READ, STGM_SHARE_DENY_NONE, TYMED_HGLOBAL, TYMED_ISTREAM,
+                STGMEDIUM_0, STGM_READ, STGM_SHARE_DENY_NONE, TYMED_GDI, TYMED_HGLOBAL,
+                TYMED_ISTREAM,
             },
             DataExchange::RegisterClipboardFormatW,
-            Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
-            Ole::{ReleaseStgMedium, CF_HDROP, CF_TEXT, CF_UNICODETEXT},
+            Memory::{
+                GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GLOBAL_ALLOC_FLAGS,
+                GMEM_MOVEABLE,
+            },
+            Ole::{
+                OleDuplicateData, ReleaseStgMedium, CF_BITMAP, CF_HDROP, CF_TEXT, CF_UNICODETEXT,
+            },
         },
         UI::Shell::{
             IDataObjectAsyncCapability, IDataObjectAsyncCapability_Impl, SHCreateMemStream,
@@ -46,7 +52,7 @@ use windows::{
 
 /// The lines a drag journals while it runs, written once it ends.
 #[derive(Clone, Default)]
-pub(super) struct Journal(Rc<RefCell<Vec<String>>>);
+pub(in crate::window::file_drop) struct Journal(Rc<RefCell<Vec<String>>>);
 
 impl Journal {
     /// A line, once: a receiver may ask for a form many times over a drag.
@@ -104,7 +110,7 @@ impl Form {
 }
 
 #[implement(IDataObject, IDataObjectAsyncCapability)]
-pub(super) struct DataObject {
+pub(in crate::window::file_drop) struct DataObject {
     text: String,
     url: String,
     html: String,
@@ -114,6 +120,7 @@ pub(super) struct DataObject {
     pictures: Vec<Dragged>,
     copies: Arc<Copies>,
     assets: Assets,
+    app: Option<AppFiles>,
     /// What `SetData` gave it, kept until it goes.
     kept: RefCell<Vec<(FORMATETC, STGMEDIUM)>>,
     asynchronous: Cell<bool>,
@@ -141,10 +148,11 @@ impl DataObject {
             text: lift.text.clone(),
             url: lift.url.clone(),
             html: lift.html.clone(),
-            copies: Copies::start(&copied, &lift.assets),
+            copies: Copies::start(&copied, &lift.assets, lift.app.clone()),
             files,
             pictures,
             assets: lift.assets.clone(),
+            app: lift.app.clone(),
             kept: RefCell::default(),
             asynchronous: Cell::new(true),
             operating: Cell::new(false),
@@ -156,7 +164,7 @@ impl DataObject {
     fn forms(&self) -> Vec<Form> {
         let mut out = Vec::new();
         if !self.files.is_empty() {
-            if self.copies.done() {
+            if self.copies.done() && self.files.iter().any(|f| self.copies.path(f).is_some()) {
                 out.push(Form::Drop);
             }
             out.extend([Form::Group, Form::Contents]);
@@ -189,18 +197,22 @@ impl DataObject {
     fn medium(&self, form: Form, index: i32) -> Result<STGMEDIUM> {
         self.heard_copies();
         match form {
-            Form::Drop => global(&drop_files(
-                &self
+            Form::Drop => {
+                let resolved: Vec<_> = self
                     .files
                     .iter()
                     .filter_map(|f| self.copies.path(f))
-                    .collect::<Vec<_>>(),
-            )),
+                    .collect();
+                if resolved.is_empty() {
+                    return Err(DV_E_FORMATETC.into());
+                }
+                global(&drop_files(&resolved))
+            }
             Form::Group => {
                 let described: Vec<Described> = (self.files.iter())
                     .map(|f| Described {
                         name: f.name.clone(),
-                        size: copies::size(f, &self.assets),
+                        size: copies::size(f, &self.assets, self.app.as_ref()),
                     })
                     .collect();
                 global(&file_group_descriptor(&described))
@@ -230,11 +242,11 @@ impl DataObject {
                     &mut |src| {
                         let file = shown.iter().find(|f| f.entry == src)?;
                         // D19's bound on a picture the rich forms carry
-                        if copies::size(file, &self.assets) > PICTURE_BYTES {
+                        if copies::size(file, &self.assets, self.app.as_ref()) > PICTURE_BYTES {
                             journal.say(format!("drag: the picture {src} is larger than 32 MiB, so the RTF leaves it out"));
                             return None;
                         }
-                        copies::read(file, &self.assets)
+                        copies::read(file, &self.assets, self.app.as_ref())
                             .ok()
                             .map(|bytes| Picture { bytes })
                     },
@@ -262,10 +274,14 @@ impl DataObject {
                 None,
             )
         };
-        if let Some(path) = self.copies.path(file).or_else(|| copies::app_path(file)) {
+        if let Some(path) = self
+            .copies
+            .path(file)
+            .or_else(|| copies::app_path(file, self.app.as_ref()))
+        {
             return on(&path);
         }
-        let bytes = copies::read(file, &self.assets).map_err(|why| {
+        let bytes = copies::read(file, &self.assets, self.app.as_ref()).map_err(|why| {
             self.journal
                 .say(format!("drag: {} could not be read: {why}", file.entry));
             windows::core::Error::from(E_INVALIDARG)
@@ -293,12 +309,30 @@ impl DataObject {
     }
 }
 
+/// Strip Windows' `\\?\` and `\\?\UNC\` verbatim prefixes returned by
+/// `canonicalize` so `CF_HDROP` and `file:` URIs carry ordinary Win32 paths.
+fn plain_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        raw.into_owned()
+    }
+}
+
 /// `path` as a `file:` URI (RFC 8089): its drive and its parts, `/` between
 /// them, every byte but RFC 3986's unreserved characters and `:`
 /// percent-encoded.
 fn file_uri(path: &std::path::Path) -> String {
-    let mut out = String::from("file:///");
-    for b in path.to_string_lossy().replace('\\', "/").bytes() {
+    let plain = plain_path(path);
+    let (prefix, tail) = match plain.strip_prefix(r"\\") {
+        Some(unc) => ("file://", unc),
+        None => ("file:///", plain.as_str()),
+    };
+    let mut out = String::from(prefix);
+    for b in tail.replace('\\', "/").bytes() {
         if b.is_ascii_alphanumeric() || b"-._~/:".contains(&b) {
             out.push(char::from(b));
         } else {
@@ -356,7 +390,7 @@ fn drop_files(paths: &[std::path::PathBuf]) -> Vec<u8> {
         .to_vec()
     };
     for path in paths {
-        out.extend(wide(&path.to_string_lossy()));
+        out.extend(wide(&plain_path(path)));
     }
     out.extend([0, 0]);
     out
@@ -367,6 +401,7 @@ fn global(bytes: &[u8]) -> Result<STGMEDIUM> {
     let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))? };
     let at = unsafe { GlobalLock(memory) }.cast::<u8>();
     if at.is_null() {
+        let _ = unsafe { GlobalFree(Some(memory)) };
         return Err(E_INVALIDARG.into());
     }
     unsafe {
@@ -381,7 +416,7 @@ fn global(bytes: &[u8]) -> Result<STGMEDIUM> {
 }
 
 /// A copy of a kept medium for a caller to release: its global memory
-/// copied, or its stream or other interface shared.
+/// copied, its GDI bitmap duplicated, or its stream shared.
 fn copied(medium: &STGMEDIUM) -> Result<STGMEDIUM> {
     if medium.tymed == TYMED_HGLOBAL.0 as u32 {
         let memory = unsafe { medium.u.hGlobal };
@@ -400,6 +435,20 @@ fn copied(medium: &STGMEDIUM) -> Result<STGMEDIUM> {
             tymed: medium.tymed,
             u: STGMEDIUM_0 {
                 pstm: std::mem::ManuallyDrop::new(stream),
+            },
+            pUnkForRelease: std::mem::ManuallyDrop::new(None),
+        });
+    }
+    if medium.tymed == TYMED_GDI.0 as u32 {
+        let bitmap = unsafe { medium.u.hBitmap };
+        let dup = unsafe { OleDuplicateData(HANDLE(bitmap.0), CF_BITMAP, GLOBAL_ALLOC_FLAGS(0)) };
+        if dup.is_invalid() {
+            return Err(DV_E_FORMATETC.into());
+        }
+        return Ok(STGMEDIUM {
+            tymed: TYMED_GDI.0 as u32,
+            u: STGMEDIUM_0 {
+                hBitmap: HBITMAP(dup.0),
             },
             pUnkForRelease: std::mem::ManuallyDrop::new(None),
         });
@@ -426,7 +475,10 @@ impl IDataObject_Impl for DataObject_Impl {
             return self.medium(form, format.lindex);
         }
         let kept = self.kept.borrow();
-        match kept.iter().find(|(f, _)| f.cfFormat == format.cfFormat) {
+        match kept
+            .iter()
+            .find(|(f, m)| f.cfFormat == format.cfFormat && format.tymed & m.tymed != 0)
+        {
             Some((_, medium)) => copied(medium),
             None => Err(DV_E_FORMATETC.into()),
         }
@@ -440,12 +492,26 @@ impl IDataObject_Impl for DataObject_Impl {
         let Some(format) = (unsafe { format.as_ref() }) else {
             return E_INVALIDARG;
         };
+        if format.dwAspect != DVASPECT_CONTENT.0 {
+            return DV_E_FORMATETC;
+        }
+        if let Some(form) = self.form(format) {
+            if form == Form::Contents
+                && format.lindex != -1
+                && usize::try_from(format.lindex)
+                    .ok()
+                    .is_none_or(|i| i >= self.files.len())
+            {
+                return DV_E_LINDEX;
+            }
+            return S_OK;
+        }
         let kept = self
             .kept
             .borrow()
             .iter()
-            .any(|(f, _)| f.cfFormat == format.cfFormat);
-        if self.form(format).is_some() || kept {
+            .any(|(f, m)| f.cfFormat == format.cfFormat && format.tymed & m.tymed != 0);
+        if kept {
             S_OK
         } else {
             DV_E_FORMATETC

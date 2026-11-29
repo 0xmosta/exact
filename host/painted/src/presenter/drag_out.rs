@@ -382,7 +382,7 @@ pub struct Lift {
     pub assets: crate::image::Assets,
     /// The session's own files, which `files`' `app:/` entries are read
     /// through, as the lift found them pinned (LLP 1094.000 D3).
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub app: Option<crate::picker::AppFiles>,
     /// The node's box, within its clip, cut from the frame last shown.
     pub picture: Option<LiftPicture>,
@@ -404,10 +404,19 @@ pub struct LiftPicture {
 
 impl<D: exact_runner::DataSource> Presenter<D> {
     /// Hand the drags a mouse lifts to `lifter`, the desktop host's own
-    /// (LLP 1094.000 D13); none lifts nothing by the mouse.
+    /// (LLP 1094.000 D13, D20); none lifts nothing by the mouse.
     pub fn set_lifter(&mut self, lifter: Option<Lifter>) {
         self.lifter = lifter;
         self.shown = None;
+    }
+
+    /// Update the mouse drag threshold in logical points (e.g. from Windows'
+    /// `SM_CXDRAG`/`SM_CYDRAG`, LLP 1094.000 D20).
+    #[cfg(windows)]
+    pub fn set_drag_slop(&mut self, slop: f64) {
+        if slop.is_finite() && slop > 0.0 {
+            self.slop = slop;
+        }
     }
 
     /// The node a mouse press on `hit` arms, and a digest of what it offers
@@ -548,7 +557,7 @@ impl<D: exact_runner::DataSource> Presenter<D> {
                 Vec::new()
             },
             assets: self.assets.clone(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             app: self.host.app_files(),
             picture,
             hotspot,
@@ -572,6 +581,20 @@ impl<D: exact_runner::DataSource> Presenter<D> {
         let cut = rect
             .zip(self.shown.as_ref())
             .and_then(|(rect, (pixels, scale))| crop(pixels, *scale, rect));
+        #[cfg(windows)]
+        let cut = cut.or_else(|| {
+            if self.shown.is_some() || rect.is_none() {
+                return None;
+            }
+            let pixels = self.frame_with_canvas_tick(crate::paint::FrameTarget::Pixels, false)?;
+            let rect = self
+                .boxes
+                .iter()
+                .find(|b| b.id == id)
+                .filter(|b| b.visible)
+                .map(clipped)?;
+            crop(&pixels, self.brush.scale, rect)
+        });
         match cut {
             Some((picture, corner)) => (Some(picture), (origin.0 - corner.0, origin.1 - corner.1)),
             None => (None, (0., 0.)),
@@ -580,7 +603,7 @@ impl<D: exact_runner::DataSource> Presenter<D> {
 
     /// Keep the frame `pixels` shown at `scale`, for a lift's picture, while
     /// the plan has a node that drags and a host lifts by the mouse.
-    pub(in crate::presenter) fn keep_shown(&mut self, pixels: Option<&Arc<Pixmap>>, scale: f32) {
+    pub(crate) fn keep_shown(&mut self, pixels: Option<&Arc<Pixmap>>, scale: f32) {
         let drags = self.lifter.is_some()
             && *self.plan_drags.get_or_insert_with(|| {
                 exact_runner::uses(self.host.runner().plan()).has(exact_runner::Capability::DragOut)

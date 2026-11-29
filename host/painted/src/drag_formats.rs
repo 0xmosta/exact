@@ -97,6 +97,17 @@ pub struct Described {
     pub size: u64,
 }
 
+/// One parsed entry from a shell `FileGroupDescriptorW` payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDescriptor {
+    /// Entry name from `cFileName` (up to the first NUL).
+    pub name: String,
+    /// Declared byte length when `FD_FILESIZE` is set.
+    pub size: Option<u64>,
+    /// Whether `FD_ATTRIBUTES` marks `FILE_ATTRIBUTE_DIRECTORY`.
+    pub is_directory: bool,
+}
+
 /// The shell's `FileGroupDescriptorW` of `files`: a count, then one
 /// `FILEDESCRIPTORW` a file, 592 bytes each, giving its size and its name
 /// (at most 259 UTF-16 units and a NUL), with the shell's progress shown
@@ -118,6 +129,94 @@ pub fn file_group_descriptor(files: &[Described]) -> Vec<u8> {
         out.extend_from_slice(&entry);
     }
     out
+}
+
+/// Parse a `FileGroupDescriptorW` byte payload into its file descriptors.
+pub fn parse_file_group_descriptor(bytes: &[u8]) -> Vec<FileDescriptor> {
+    const FD_ATTRIBUTES: u32 = 0x04;
+    const FD_FILESIZE: u32 = 0x40;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const ENTRY_SIZE: usize = 592;
+    const NAME_OFFSET: usize = 72;
+    if bytes.len() < 4 {
+        return Vec::new();
+    }
+    let count = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let max_entries = (bytes.len() - 4) / ENTRY_SIZE;
+    let mut out = Vec::with_capacity(count.min(max_entries));
+    for i in 0..count.min(max_entries) {
+        let e = &bytes[4 + i * ENTRY_SIZE..4 + (i + 1) * ENTRY_SIZE];
+        let flags = u32::from_le_bytes([e[0], e[1], e[2], e[3]]);
+        let attrs = u32::from_le_bytes([e[36], e[37], e[38], e[39]]);
+        let is_directory = (flags & FD_ATTRIBUTES) != 0 && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        let size = ((flags & FD_FILESIZE) != 0).then(|| {
+            let hi = u32::from_le_bytes([e[64], e[65], e[66], e[67]]) as u64;
+            let lo = u32::from_le_bytes([e[68], e[69], e[70], e[71]]) as u64;
+            (hi << 32) | lo
+        });
+        let mut units = Vec::new();
+        for &pair in e[NAME_OFFSET..].as_chunks::<2>().0 {
+            let unit = u16::from_le_bytes(pair);
+            if unit == 0 {
+                break;
+            }
+            units.push(unit);
+        }
+        let name = String::from_utf16_lossy(&units);
+        out.push(FileDescriptor {
+            name,
+            size,
+            is_directory,
+        });
+    }
+    out
+}
+
+/// Sanitize a virtual filename from an external drag's `FileGroupDescriptorW`
+/// into a safe single Windows path component.
+pub fn safe_virtual_filename(raw: &str) -> String {
+    let leaf = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let mut out = String::with_capacity(leaf.len());
+    for ch in leaf.chars() {
+        let bad =
+            ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*');
+        out.push(if bad { '_' } else { ch });
+    }
+    let trimmed = out.trim_end_matches(['.', ' ']).to_string();
+    if trimmed.is_empty() || matches!(trimmed.as_str(), "." | "..") {
+        return "dropped-file".to_owned();
+    }
+    let stem = trimmed.split('.').next().unwrap_or(&trimmed);
+    let reserved = matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if reserved {
+        format!("_{trimmed}")
+    } else {
+        trimmed
+    }
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@
 //! A copy stays when the drag ends, since Explorer may read it after the
 //! drop; a drag's folder from more than a day ago is swept at the next.
 
-use exact_painted::image::Assets;
+use exact_painted::{image::Assets, picker::AppFiles};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -42,17 +42,17 @@ impl Dragged {
     }
 }
 
-/// The copies, made once; each entry's path when its copy is done.
+/// The copies, made once; each `(entry, name)`'s path when its copy is done.
 #[derive(Default)]
 pub(super) struct Copies {
     done: AtomicBool,
-    paths: Mutex<HashMap<String, PathBuf>>,
+    paths: Mutex<HashMap<(String, String), PathBuf>>,
     failed: Mutex<Vec<String>>,
 }
 
 impl Copies {
     /// Copy each of `files` that has no own path, on a thread of its own.
-    pub fn start(files: &[Dragged], assets: &Assets) -> Arc<Copies> {
+    pub fn start(files: &[Dragged], assets: &Assets, app: Option<AppFiles>) -> Arc<Copies> {
         let copies = Arc::new(Copies::default());
         let wanted: Vec<Dragged> = files.iter().filter(|f| f.own.is_none()).cloned().collect();
         if wanted.is_empty() {
@@ -63,12 +63,12 @@ impl Copies {
         let copy = move || {
             let result = folder().map(|folder| {
                 for (n, file) in wanted.iter().enumerate() {
-                    match copy_one(&folder.join(n.to_string()), file, &assets) {
+                    match copy_one(&folder.join(n.to_string()), file, &assets, app.as_ref()) {
                         Ok(path) => {
                             made.paths
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
-                                .insert(file.entry.clone(), path);
+                                .insert((file.entry.clone(), file.name.clone()), path);
                         }
                         Err(why) => {
                             made.fail(format!("drag: {} was not copied: {why}", file.entry))
@@ -109,7 +109,7 @@ impl Copies {
             self.paths
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .get(&file.entry)
+                .get(&(file.entry.clone(), file.name.clone()))
                 .cloned()
         })
     }
@@ -120,12 +120,21 @@ impl Copies {
     }
 }
 
-/// The source of `file`'s bytes: an `app:/` file through the app's own
-/// roots, which the runner admitted it against (D2), or a shipped one.
-pub(super) fn read(file: &Dragged, assets: &Assets) -> Result<Vec<u8>, String> {
+/// Open an `app:/` file through the session's pinned roots and `fs.read` grants (LLP 1094.000 D3).
+fn open_app(entry: &str, app: Option<&AppFiles>) -> Result<std::fs::File, String> {
+    let app = app.ok_or_else(|| "the app's files are not open".to_string())?;
+    app.open_file(entry)
+}
+
+/// The source of `file`'s bytes: an `app:/` file through the session's pinned
+/// roots and `fs.read` grants (D3), or a shipped one.
+pub(super) fn read(
+    file: &Dragged,
+    assets: &Assets,
+    app: Option<&AppFiles>,
+) -> Result<Vec<u8>, String> {
     if file.entry.starts_with("app:/") {
-        let mut source =
-            exact_painted::picker::open_known(&file.entry).ok_or("the app's files are not open")?;
+        let mut source = open_app(&file.entry, app)?;
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut source, &mut bytes).map_err(|e| e.to_string())?;
         return Ok(bytes);
@@ -139,15 +148,15 @@ pub(super) fn read(file: &Dragged, assets: &Assets) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "the app does not ship it".into())
 }
 
-/// An `app:/` file's own path, as the file the app's roots open names it
-/// (`GetFinalPathNameByHandleW`), for a stream that reads it in place.
-pub(super) fn app_path(file: &Dragged) -> Option<PathBuf> {
+/// An `app:/` file's own path, as the session's pinned roots open it
+/// (`GetFinalPathNameByHandleW`), for a read-only stream that reads it in place.
+pub(super) fn app_path(file: &Dragged, app: Option<&AppFiles>) -> Option<PathBuf> {
     use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
     if !file.entry.starts_with("app:/") {
         return None;
     }
-    let opened = exact_painted::picker::open_known(&file.entry)?;
+    let opened = open_app(&file.entry, app).ok()?;
     let mut wide = vec![0u16; 1024];
     let length = unsafe {
         GetFinalPathNameByHandleW(
@@ -166,9 +175,10 @@ pub(super) fn app_path(file: &Dragged) -> Option<PathBuf> {
 }
 
 /// The size of `file`'s bytes, as its stream's descriptor gives it.
-pub(super) fn size(file: &Dragged, assets: &Assets) -> u64 {
+pub(super) fn size(file: &Dragged, assets: &Assets, app: Option<&AppFiles>) -> u64 {
     let path = match file.entry.starts_with("app:/") {
-        true => exact_painted::picker::open_known(&file.entry)
+        true => open_app(&file.entry, app)
+            .ok()
             .and_then(|f| f.metadata().ok())
             .map(|m| m.len()),
         false => assets
@@ -187,8 +197,13 @@ pub(super) fn size(file: &Dragged, assets: &Assets) -> u64 {
 }
 
 /// `file` copied into `inner` under the name it is offered under, made new.
-fn copy_one(inner: &Path, file: &Dragged, assets: &Assets) -> Result<PathBuf, String> {
-    if file.name.is_empty() || file.name.contains(['/', '\\']) {
+fn copy_one(
+    inner: &Path,
+    file: &Dragged,
+    assets: &Assets,
+    app: Option<&AppFiles>,
+) -> Result<PathBuf, String> {
+    if exact_grants::WindowsPath::validate_component(&file.name).is_err() {
         return Err("its name is no file's name".into());
     }
     std::fs::create_dir_all(inner).map_err(|e| e.to_string())?;
@@ -199,15 +214,13 @@ fn copy_one(inner: &Path, file: &Dragged, assets: &Assets) -> Result<PathBuf, St
         .open(&target)
         .map_err(|e| e.to_string())?;
     let copied = if file.entry.starts_with("app:/") {
-        exact_painted::picker::open_known(&file.entry)
-            .ok_or_else(|| "the app's files are not open".to_string())
-            .and_then(|mut source| {
-                std::io::copy(&mut source, &mut out)
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
-            })
+        open_app(&file.entry, app).and_then(|mut source| {
+            std::io::copy(&mut source, &mut out)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
     } else {
-        read(file, assets).and_then(|bytes| {
+        read(file, assets, app).and_then(|bytes| {
             std::io::Write::write_all(&mut out, &bytes).map_err(|e| e.to_string())
         })
     };

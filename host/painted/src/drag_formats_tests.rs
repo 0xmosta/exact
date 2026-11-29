@@ -232,3 +232,44 @@ fn a_page_reads_each_rem_as_px_at_16() {
         "<p style=\"font-size: 24px; margin-left: 2em; text-indent: 8px;\">3rem of text</p>"
     );
 }
+
+#[test]
+fn file_group_descriptor_round_trips_and_sanitizes_virtual_names() {
+    let mut bytes = file_group_descriptor(&[
+        Described {
+            name: "Mount Fuji.png".into(),
+            size: 0x1_0000_0379,
+        },
+        Described {
+            name: "folder".into(),
+            size: 0,
+        },
+    ]);
+    // Mark the second descriptor as a directory (`FD_ATTRIBUTES | FILE_ATTRIBUTE_DIRECTORY`).
+    let second = 4 + 592;
+    let flags = u32::from_le_bytes(bytes[second..second + 4].try_into().unwrap()) | 0x04;
+    bytes[second..second + 4].copy_from_slice(&flags.to_le_bytes());
+    bytes[second + 36..second + 40].copy_from_slice(&0x10u32.to_le_bytes());
+
+    let parsed = parse_file_group_descriptor(&bytes);
+    assert_eq!(
+        parsed,
+        vec![
+            FileDescriptor {
+                name: "Mount Fuji.png".into(),
+                size: Some(0x1_0000_0379),
+                is_directory: false,
+            },
+            FileDescriptor {
+                name: "folder".into(),
+                size: Some(0),
+                is_directory: true,
+            },
+        ]
+    );
+    assert!(parse_file_group_descriptor(&[1, 0]).is_empty());
+    assert_eq!(safe_virtual_filename(r"..\sub/pic:1?.png."), "pic_1_.png");
+    assert_eq!(safe_virtual_filename("CON.txt"), "_CON.txt");
+    assert_eq!(safe_virtual_filename(".."), "dropped-file");
+    assert_eq!(safe_virtual_filename(""), "dropped-file");
+}

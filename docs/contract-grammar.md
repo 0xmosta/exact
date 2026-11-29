@@ -2869,9 +2869,10 @@ Win32 app drags: its `text` as `CF_UNICODETEXT` and `CF_TEXT`, its `url` as
 the shell's `UniformResourceLocator`, its formatted text as `CF_HTML` and
 Rich Text Format, and its files as `FileGroupDescriptorW` and
 `FileContents`, then as `CF_HDROP` once their copies are made; an `app:/`
-file goes as a copy, never as the app's own file. A touch or a pen does not
-lift there yet, and the drag shows the system's cursor without the node's
-picture (LLP 1094.000 D20).
+file goes as a copy, never as the app's own file. The drag carries the
+node's picture through `IDragSourceHelper`, and the window displays
+incoming drag pictures through `IDropTargetHelper`; a touch or a pen does
+not lift there yet (LLP 1094.000 D20).
 
 `beforeunload` is DOM's: the window is about to close or the app to quit
 (macOS: its close button, File ▸ Close Window, ⌘Q; the web: leaving the page).

@@ -540,6 +540,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         if self.scale != scale || p.viewport() != viewport {
             self.caret.clear();
             self.scale = scale;
+            p.set_drag_slop(file_drop::drag_slop(scale));
             let now = self.started.elapsed().as_secs_f64() * 1000.;
             if let Some(error) = p.person_resized(now, viewport, scale as f32) {
                 return Err(error);
@@ -1231,7 +1232,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                     | WindowEvent::Touch(_)
             )
         {
-            let up = self.buttons & !buttons_down();
+            let up = self.buttons & !file_drop::buttons_down();
             if up != 0 {
                 self.buttons &= !up;
                 p.buttons_released(up);
@@ -1470,30 +1471,3 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-/// The mouse buttons down now, as `pointer_aux` numbers them (1 the primary).
-/// [GetAsyncKeyState](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getasynckeystate)
-/// reads the physical buttons, so a swapped primary is read as the right one.
-#[allow(unsafe_code)]
-fn buttons_down() -> u32 {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
-    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
-    let (primary, secondary) = if swapped {
-        (VK_RBUTTON, VK_LBUTTON)
-    } else {
-        (VK_LBUTTON, VK_RBUTTON)
-    };
-    [
-        (primary, 1),
-        (secondary, 2),
-        (VK_MBUTTON, 4),
-        (VK_XBUTTON1, 8),
-        (VK_XBUTTON2, 16),
-    ]
-    .into_iter()
-    .filter(|(key, _)| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
-    .fold(0, |bits, (_, bit)| bits | bit)
-}

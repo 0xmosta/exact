@@ -16,6 +16,7 @@ fn lift(files: Vec<DragFile>, root: PathBuf) -> Lift {
         html: "<p><b>富士</b></p><div><img src=\"assets/fuji.png\"></div>".into(),
         pictures: Vec::new(),
         assets: Assets::embedded(root),
+        app: None,
         picture: None,
         hotspot: (0., 0.),
     }
@@ -154,4 +155,84 @@ fn a_format_another_gives_it_is_answered_back() {
     );
     assert_eq!(bytes(&object, format), b"image");
     assert!(offered(&object).contains(&format));
+}
+
+#[test]
+fn verbatim_prefixes_are_stripped_from_hdrop_and_file_uris() {
+    let local = PathBuf::from(r"\\?\C:\Users\Test User\Mount Fuji.png");
+    let unc = PathBuf::from(r"\\?\UNC\server\share\Mount Fuji.png");
+    assert_eq!(
+        file_uri(&local),
+        "file:///C:/Users/Test%20User/Mount%20Fuji.png"
+    );
+    assert_eq!(file_uri(&unc), "file://server/share/Mount%20Fuji.png");
+    let hdrop = drop_files(&[local, unc]);
+    let header = std::mem::size_of::<DROPFILES>();
+    let units: Vec<u16> = hdrop[header..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
+        .collect();
+    let decoded = String::from_utf16(&units).unwrap();
+    assert_eq!(
+        decoded,
+        "C:\\Users\\Test User\\Mount Fuji.png\0\\\\server\\share\\Mount Fuji.png\0\0"
+    );
+}
+
+#[test]
+fn drag_source_helper_stores_and_reads_back_drag_image_bits() {
+    use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
+    unsafe { OleInitialize(None) }.unwrap();
+    let object: IDataObject =
+        DataObject::new(&lift(Vec::new(), PathBuf::new()), Journal::default()).into();
+    let picture = exact_painted::presenter::drag_out::LiftPicture {
+        width: 4,
+        height: 4,
+        scale: 1.0,
+        rgba: vec![0x80; 4 * 4 * 4],
+    };
+    super::super::image(&picture, (1., 2.), &object).unwrap();
+    let drag_image = registered("DragImageBits");
+    assert_eq!(
+        unsafe { object.QueryGetData(&asked(drag_image, TYMED_HGLOBAL.0 as u32)) },
+        S_OK
+    );
+    assert!(!bytes(&object, drag_image).is_empty());
+    unsafe { OleUninitialize() };
+}
+
+#[test]
+fn an_app_file_without_pinned_storage_is_refused_and_journaled() {
+    let journal = Journal::default();
+    let data = DataObject::new(
+        &lift(
+            vec![DragFile {
+                entry: "app:/data/secret.txt".into(),
+                name: "secret.txt".into(),
+            }],
+            PathBuf::new(),
+        ),
+        journal.clone(),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !data.copies.done() && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    let object: IDataObject = data.into();
+    assert_eq!(
+        unsafe { object.QueryGetData(&asked(CF_HDROP.0, TYMED_HGLOBAL.0 as u32)) },
+        DV_E_FORMATETC
+    );
+    let mut contents = asked(Form::Contents.format(), TYMED_ISTREAM.0 as u32);
+    contents.lindex = 0;
+    assert!(unsafe { object.GetData(&contents) }.is_err());
+    assert!(
+        journal
+            .take()
+            .iter()
+            .any(|l| l.contains("app:/data/secret.txt")),
+        "copy failure is journaled"
+    );
 }

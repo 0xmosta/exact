@@ -159,7 +159,7 @@ export const classifications = [
     ["painted:host/painted/src/text/field.rs", "FieldTextRun::character_metrics FieldTextRun::same_metrics"],
     ["painted:host/painted/src/presenter/drag_out.rs",
       "Presenter::ask_drag Presenter::carried_values Presenter::drag_source_at Presenter::inside Presenter::lift_source_at " +
-      "Presenter::mouse_lift Presenter::mouse_lift_of Presenter::mouse_lifts Presenter::set_lifter"],
+      "Presenter::mouse_lift Presenter::mouse_lift_of Presenter::mouse_lifts Presenter::set_drag_slop Presenter::set_lifter"],
     ["painted:host/painted/src/presenter/reader_selection.rs",
       "Presenter::reader_select Presenter::report_selection Presenter::selection_policy Presenter::selection_reports"],
     ["painted:host/painted/src/presenter/reader_selection/mouse.rs",
@@ -647,7 +647,7 @@ export const classifications = [
     ["apple:host/apple/src/textflow.rs", "exact_text_balanced_breaks exact_text_line_breaks exact_textflow_flow exact_textflow_free exact_textflow_prepare"],
     ["painted:host/painted/src/lower.rs", "Host::play_transitions"],
     ["painted:host/painted/src/desktop.rs", "Screen::json"],
-    ["painted:host/painted/src/drag_formats.rs", "cf_html file_group_descriptor link_pictures page_lengths"],
+    ["painted:host/painted/src/drag_formats.rs", "cf_html file_group_descriptor link_pictures page_lengths parse_file_group_descriptor safe_virtual_filename"],
     ["painted:host/painted/src/drag_formats/canonical.rs", "El::attr El::style"],
     ["painted:host/painted/src/drag_formats/rtf.rs", "rtf"],
     ["painted:host/painted/src/screen_capture.rs", "sizes"],
@@ -1093,7 +1093,7 @@ export const classifications = [
   ]),
   group("picker results", ["one-shot"], "current picker/share request and its app file roots", "UI-owned",
     "host/painted/src/picker.rs configures app file roots and copies/selects paths for the current picker/share. Persistent copies are separate from the UI continuation receiving them.", [
-    ["painted:host/painted/src/picker.rs", "AppFiles::of AppFiles::open_path agent cold_share copy_in dimensions file know_roots open open_known place publish resolve roots scripted set_roots xdg_base"],
+    ["painted:host/painted/src/picker.rs", "AppFiles::of AppFiles::open_file AppFiles::open_path agent cold_share copy_in dimensions file know_roots open open_known place publish resolve roots scripted set_roots xdg_base"],
   ]),
   group("presence storage", ["durable operation"], "app-scoped secret vault/backend and secret generation", "durable",
     "host/painted/src/presence_secrets.rs backend/on_keystore select the app vault; system_support.rs SecretSession seeds and remembers secret records. Stored secret state is separate from a session-owned presence check.", [

@@ -879,7 +879,7 @@ impl<D: DataSource> Host<D> {
     /// This session's own files as a drag reads them: its app's roots as
     /// storage pinned them, and its grants (LLP 1094.000 D3); `None` before
     /// its storage opened them.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn app_files(&mut self) -> Option<crate::picker::AppFiles> {
         let roots = self.app_roots()?;
         crate::picker::AppFiles::of(&roots, &self.grants())
