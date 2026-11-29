@@ -1,7 +1,8 @@
 // A drag's formatted text on iOS and the Mac (LLP 1094.000 D19): the
 // canonical form the runner admitted (`dataTransferHtml`), split among the
 // items after the top-level block that holds each file's picture, and each
-// part's forms, RTFD when a picture shows, then RTF, then HTML with no `img`.
+// part's forms: RTFD when a picture shows, then RTF, then HTML with each
+// picture that was read as a `data:` URI.
 // The attributed string is built here from the canonical form
 // (`DragRich`), never through `NSAttributedString`'s HTML importer, which
 // loads WebKit on the main thread. Pictures are read off the main thread,
@@ -160,21 +161,30 @@ enum DragHtml {
         }
     }
 
-    /// The part as HTML for a destination that reads it: no `img`, since its
-    /// pictures are RTFD's attachments and the items' files and an Exact
-    /// entry means nothing to a page; each role as the app shows it now and
-    /// each `rem` in `px` at the platform's body size, as that page would
-    /// read them otherwise as its own.
-    static func html(_ part: Part, look: Look) -> String {
-        let source = part.source.replacingOccurrences(of: #"<img [^>]*>"#, with: "", options: .regularExpression)
-        var out = "", rest = Substring(source)
+    /// The part as HTML for a destination that reads it: each picture of
+    /// `pictures` as a `data:` URI of the type its name gives, as RTFD's
+    /// attachment takes it, since an Exact entry means nothing to a page and
+    /// WebKit reads HTML ahead of RTFD; a picture that was not read (a Mac
+    /// file's item's, whose file is the picture, or one past D19's bounds)
+    /// left out; each role as the app shows it now and each `rem` in `px` at
+    /// the platform's body size, as that page would read them otherwise as
+    /// its own.
+    static func html(_ part: Part, pictures: [String: Data] = [:], look: Look) -> String {
+        var out = "", rest = Substring(part.source)
         while let open = rest.range(of: " style=\"") {
             out += rest[..<open.upperBound]
             let value = rest[open.upperBound...].prefix { $0 != "\"" }
             out += escaped(pageStyle(unescaped(value), look: look))
             rest = rest[value.endIndex...]
         }
-        return out + rest
+        return (out + rest).replacing(try! Regex(#"<img [^>]*>"#, as: Substring.self)) { match in
+            let tag = match.output
+            guard let open = tag.range(of: " src=\""), let close = tag[open.upperBound...].firstIndex(of: "\"") else { return "" }
+            let src = unescaped(tag[open.upperBound..<close])
+            guard let bytes = pictures[src] else { return "" }
+            let type = UTType(filenameExtension: (src as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            return tag[..<open.upperBound] + "data:\(type);base64,\(bytes.base64EncodedString())" + tag[close...]
+        }
     }
 
     /// A canonical `style` as a page reads it: roles resolved, a role the
@@ -234,7 +244,7 @@ enum DragHtml {
         if let rtf = try? string.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
             out.append((.rtf, rtf))
         }
-        out.append((.html, Data(html(part, look: look).utf8)))
+        out.append((.html, Data(html(part, pictures: pictures, look: look).utf8)))
         return out
     }
 

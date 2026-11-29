@@ -2,8 +2,9 @@
 // canonical form split among the items after the block that holds each
 // file's picture, each element and declaration as both of D19's tables'
 // Apple column says, roles as the app shows them, each item's forms ahead of
-// its file (RTFD when a picture shows, then RTF, then HTML with no `img`),
-// made only when asked for, and an Exact drop still reading the item's file.
+// its file (RTFD when a picture shows, then RTF, then HTML with each picture
+// that was read as a `data:` URI), made only when asked for, and an Exact
+// drop still reading the item's file.
 import UniformTypeIdentifiers
 import XCTest
 @testable import ExactCore
@@ -122,7 +123,10 @@ final class DragHtmlTests: XCTestCase {
         XCTAssertTrue(rtfd.text.hasPrefix("Peaks\nTwo & more\nFuji"), rtfd.text)
         let rtf = try NSAttributedString(data: forms[1].1, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)
         XCTAssertTrue(bold(try font(rtf.attributes(at: 0, effectiveRange: nil))), "the title is bold in RTF")
-        XCTAssertFalse(String(decoding: forms[2].1, as: UTF8.self).contains("<img"), "the HTML form carries no picture")
+        let bytes = try XCTUnwrap(pictures["app:/data/fuji.jpg"])
+        XCTAssertTrue(String(decoding: forms[2].1, as: UTF8.self).hasSuffix("<p>Fuji</p><div><img src=\"data:image/jpeg;base64,\(bytes.base64EncodedString())\" alt=\"Fuji\"></div>"),
+                      "the HTML form carries the picture as a data: URI, as WebKit, which reads HTML ahead of RTFD, keeps it")
+        XCTAssertFalse(DragHtml.html(part, pictures: [:], look: .init()).contains("<img"), "a picture that was not read stays out")
         XCTAssertEqual(DragHtml.forms(DragHtml.parts("<p>Fuji</p>", files: [])[0], pictures: [:], look: .init()).map(\.0), [.rtf, .html], "no picture, no RTFD")
     }
 
@@ -409,7 +413,7 @@ final class DragHtmlMacTests: XCTestCase {
         let item = try XCTUnwrap(pasteboard.pasteboardItems?.first)
         let rtf = try NSAttributedString(data: try XCTUnwrap(item.data(forType: .rtf)), options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)
         XCTAssertTrue(rtf.string.hasPrefix("Peaks\nTwo & more\nFuji"), rtf.string)
-        XCTAssertFalse(item.string(forType: .html)?.contains("<img") ?? true, "the HTML form carries no picture")
+        XCTAssertFalse(item.string(forType: .html)?.contains("<img") ?? true, "a Mac file's item's HTML carries no picture: its file is the picture")
         XCTAssertEqual(item.data(forType: .init(NodeItem.type)), Data(UTType.jpeg.identifier.utf8), "the node item names the file's type")
         XCTAssertEqual(pasteboard.string(forType: promised), UTType.jpeg.identifier, "and the file is still promised")
     }
