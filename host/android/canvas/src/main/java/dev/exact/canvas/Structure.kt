@@ -236,3 +236,29 @@ internal class Structure {
         return pageChanged
     }
 }
+
+
+/** The predecessor of a queued row keeps its drawing and hosted children until the last replacement is ready. */
+internal class RowRetirement {
+    val pending = HashMap<Int, Int?>()
+    private val kept = HashSet<Int>()
+    private val queued = ArrayList<Int>()
+
+    fun predecessor(id: Int): Int? =
+        if (pending.containsKey(id)) pending[id] else id.takeUnless { it == 0 }
+
+    fun keepIfDrawn(id: Int): Boolean {
+        if (!pending.containsValue(id)) return false
+        kept.add(id)
+        return true
+    }
+
+    fun queue(id: Int) { queued.add(id) }
+
+    fun releasePrevious(id: Int?) {
+        if (id != null && !pending.containsValue(id) && kept.remove(id)) queue(id)
+    }
+
+    /** The preceding stream's drawing can be replayed until the next stream arrives. */
+    fun takeQueued(): MutableList<Int> = ArrayList(queued).also { queued.clear() }
+}

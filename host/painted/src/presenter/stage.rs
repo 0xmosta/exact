@@ -392,10 +392,10 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// Follow the first root's stack after a commit or a change of the
-    /// window: sheets open and close, a route change starts its crossing,
-    /// and the routes in a sheet are laid out in its block.
+    /// Follow the first root's stack after a commit or window change.
+    /// Open and lay out its sheets, close them, and start route crossings.
     pub(super) fn sync_stage(&mut self) {
+        let was_moving = self.stage_moving();
         let now = self.host.now();
         let presents = self.stage_presents();
         let still = self.motion_off() || !presents;
@@ -615,7 +615,7 @@ impl<D: DataSource> Presenter<D> {
         self.update_hosted_back();
         self.hold_arriving();
         self.place_sheets(&stack, &kinds);
-        self.dirty |= self.stage_moving();
+        self.dirty |= was_moving || self.stage_moving();
     }
 
     /// The height a `fit-content` detent asks of a sheet's route, `key`:

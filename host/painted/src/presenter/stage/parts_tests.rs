@@ -123,6 +123,28 @@ fn a_push_plays_the_entrance_over_the_route_beneath_and_the_pop_its_exit() {
 }
 
 #[test]
+fn an_advance_that_finishes_a_crossfade_owes_the_rest_frame() {
+    let mut p = phone_source(ROUTES);
+    tap(&mut p, "open-fade");
+    after(&mut p, 200.0);
+    assert!(p.stage_moving());
+    assert!(!p.dirty);
+
+    assert!(p.advance(p.host().now() + 250.0).is_none());
+    assert!(!p.stage_moving());
+    assert!(p.dirty());
+
+    back(&mut p);
+    after(&mut p, 200.0);
+    assert!(p.stage_moving());
+    assert!(!p.dirty);
+
+    assert!(p.advance(p.host().now() + 250.0).is_none());
+    assert!(!p.stage_moving());
+    assert!(p.dirty());
+}
+
+#[test]
 fn an_offset_routes_exit_scales_its_bar_about_the_routes_centre() {
     let source = ROUTES
         .replace("to opacity=0 rotate=\"10deg\"", "to scale=0.5")

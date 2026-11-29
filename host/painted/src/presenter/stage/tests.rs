@@ -332,7 +332,14 @@ fn a_sheet_drags_to_its_tallest_detent_and_down_out_of_the_window() {
             .unwrap();
     }
     p.pointer_up(200., y - 300.0, t + 400.).unwrap();
-    after(&mut p, 1000.0);
+    after(&mut p, 50.0);
+    assert!(p.stage_moving());
+    assert!(!p.dirty);
+
+    assert!(p.advance(p.host().now() + 1000.0).is_none());
+    assert!(!p.stage_moving());
+    assert!(p.dirty);
+    p.frame();
     let (_, frame) = p.top_sheet().unwrap();
     assert!(near(frame.1, STATUS), "{frame:?}");
     // Flung down from there, it leaves the window: the route pops.

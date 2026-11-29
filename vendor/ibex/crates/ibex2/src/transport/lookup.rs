@@ -1,21 +1,30 @@
 //! A system name lookup off the request's own thread. The OS resolver
-//! (`getaddrinfo`) can't be interrupted, so each lookup runs on a helper of its
-//! own and the request waits for whichever comes first: the answer, its
+//! (`getaddrinfo`) can't be interrupted, so a lookup runs on a reusable
+//! helper and the request waits for whichever comes first: the answer, its
 //! signal's abort, or its deadline. An abort or a deadline returns the request
 //! at once even while the resolver hangs; the helper finishes in the
 //! background and its answer is dropped. At most [`HELPERS`] lookups run at
 //! once, and a request waiting for a free helper waits interruptibly too.
 
 use crate::stdlib::abort::AbortSignal;
+use std::collections::VecDeque;
 use std::sync::{mpsc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
 /// Lookups that may run at once, per process.
 pub(crate) const HELPERS: usize = 4;
 
-/// The helpers' count, and its wake.
+type Lookup = Box<dyn FnOnce() + Send>;
+
+struct Workers {
+    started: usize,
+    active: usize,
+    jobs: VecDeque<Lookup>,
+}
+
 pub(crate) struct Pool {
-    active: Mutex<usize>,
+    workers: Mutex<Workers>,
+    ready: Condvar,
     freed: Condvar,
     most: usize,
     /// Requests waiting for a free helper now (for tests to observe).
@@ -70,26 +79,48 @@ pub(crate) fn off_thread<T: Send + 'static>(
 impl Pool {
     pub(crate) const fn new(most: usize) -> Pool {
         Pool {
-            active: Mutex::new(0),
+            workers: Mutex::new(Workers {
+                started: 0,
+                active: 0,
+                jobs: VecDeque::new(),
+            }),
+            ready: Condvar::new(),
             freed: Condvar::new(),
             most,
             waiting: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
-    fn count(&self) -> MutexGuard<'_, usize> {
-        self.active.lock().unwrap_or_else(|e| e.into_inner())
+    fn workers(&self) -> MutexGuard<'_, Workers> {
+        self.workers.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn free(&self) {
-        *self.count() -= 1;
+        self.workers().active -= 1;
         self.freed.notify_all();
+    }
+
+    fn work(&self) {
+        loop {
+            let lookup = {
+                let mut workers = self.workers();
+                loop {
+                    if let Some(lookup) = workers.jobs.pop_front() {
+                        break lookup;
+                    }
+                    workers = self.ready.wait(workers).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            // A panic drops the slot and reports Ended. The helper can still
+            // take another lookup.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(lookup));
+        }
     }
 
     /// Lookups running now.
     #[cfg(test)]
     pub(crate) fn running(&self) -> usize {
-        *self.count()
+        self.workers().active
     }
 
     /// Requests waiting for a free helper now.
@@ -112,22 +143,22 @@ impl Pool {
         // its wait can't miss it.
         let _registration = signal.register(move || {
             let _ = woken.send(Message::Aborted);
-            let _count = self.count();
+            let _workers = self.workers();
             self.freed.notify_all();
         });
         {
-            let mut count = self.count();
-            let waited = *count >= self.most;
+            let mut workers = self.workers();
+            let waited = workers.active >= self.most;
             if waited {
                 self.waiting
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
-            while *count >= self.most && !signal.aborted() && !expired() {
-                count = match deadline {
-                    None => self.freed.wait(count).unwrap_or_else(|e| e.into_inner()),
+            while workers.active >= self.most && !signal.aborted() && !expired() {
+                workers = match deadline {
+                    None => self.freed.wait(workers).unwrap_or_else(|e| e.into_inner()),
                     Some(at) => {
                         let left = at.saturating_duration_since(Instant::now());
-                        (self.freed.wait_timeout(count, left))
+                        (self.freed.wait_timeout(workers, left))
                             .unwrap_or_else(|e| e.into_inner())
                             .0
                     }
@@ -145,30 +176,36 @@ impl Pool {
             if expired() {
                 return Err(Unanswered::TimedOut);
             }
-            *count += 1;
-        }
-        #[cfg(test)]
-        let held = gate::held_here();
-        let slot = Slot {
-            pool: self,
-            answered: Some(answered),
-        };
-        let started = std::thread::Builder::new()
-            .name("ibex2-lookup".into())
-            .spawn(move || {
+            if workers.active == workers.started {
+                std::thread::Builder::new()
+                    .name("ibex2-lookup".into())
+                    .spawn(move || self.work())
+                    .map_err(|error| {
+                        Unanswered::Failed(format!("a lookup helper could not start: {error}"))
+                    })?;
+                workers.started += 1;
+            }
+            #[cfg(test)]
+            let held = gate::held_here();
+            let slot = Slot {
+                pool: self,
+                answered: Some(answered),
+            };
+            let signal = signal.clone();
+            workers.jobs.push_back(Box::new(move || {
                 let mut slot = slot;
+                if signal.aborted() || deadline.is_some_and(|at| Instant::now() >= at) {
+                    return;
+                }
                 #[cfg(test)]
                 let _held = held.map(|held| held.pass());
                 let found = lookup();
                 if let Some(answered) = slot.answered.take() {
                     let _ = answered.send(Message::Found(found));
                 }
-            });
-        if let Err(error) = started {
-            // The closure, and its slot with it, was dropped: the place is back.
-            return Err(Unanswered::Failed(format!(
-                "a lookup helper could not start: {error}"
-            )));
+            }));
+            workers.active += 1;
+            self.ready.notify_one();
         }
         let message = match deadline {
             None => answer.recv().ok(),
@@ -181,7 +218,7 @@ impl Pool {
         match message {
             Some(_) if signal.aborted() => Err(Unanswered::Aborted),
             // An answer that came at the deadline is not taken after it.
-            Some(Message::Found(_)) if expired() => Err(Unanswered::TimedOut),
+            _ if expired() => Err(Unanswered::TimedOut),
             Some(Message::Found(found)) => Ok(found),
             Some(Message::Aborted) => Err(Unanswered::Aborted),
             Some(Message::Ended) | None => Err(Unanswered::Failed(
@@ -257,6 +294,15 @@ mod tests {
 
     const PROMPT: Duration = Duration::from_millis(500);
     const BOUND: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn consecutive_lookups_reuse_the_helper() {
+        static POOL: Pool = Pool::new(1);
+        let abort = AbortController::new();
+        let lookup = || std::thread::current().id();
+        let first = POOL.run(&abort.signal(), None, lookup).unwrap();
+        assert_eq!(POOL.run(&abort.signal(), None, lookup).unwrap(), first);
+    }
 
     fn until(mut ready: impl FnMut() -> bool) {
         let end = Instant::now() + BOUND;

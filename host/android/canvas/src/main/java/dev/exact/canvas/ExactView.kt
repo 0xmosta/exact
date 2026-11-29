@@ -82,13 +82,9 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         resolving(Player(fonts)).also { it.width = width; it.height = height; it.window.set(main.window) }
     }
     private val rows = HashMap<Int, android.graphics.RenderNode>()
-    /** Rows the last stream freed: dropped when the next stream arrives, as the last one may be replayed again. */
-    private val freeing = ArrayList<Int>()
-    /** Rows being recorded on the worker, and the optional predecessor drawn until it is ready. */
-    private val pending = HashMap<Int, Int?>()
-    /** Rows freed while being recorded, and replaced rows freed while still drawn for one being recorded. */
+    private val retirement = RowRetirement()
+    private val pending = retirement.pending
     private val cancelled = HashSet<Int>()
-    private val stale = HashSet<Int>()
     /** Each scroller's rows, one RenderNode, moved (translated) on frames exact2 did not paint. */
     private val groups = HashMap<Int, android.graphics.RenderNode>()
     internal val nativeOrigins = PaintedOrigins()
@@ -983,9 +979,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         ops = stream
         tookAt = System.nanoTime()
         android.os.Trace.beginSection("exact ingest")
-        val freed = ArrayList(freeing)
-        for (id in freeing) free(id)
-        freeing.clear()
+        val freed = retirement.takeQueued()
+        freed.removeAll { !free(it) }
         layers.flush { slots.gone(Slots.layer(it)); natives?.layerFreed(it) }
         unrowedSeen.clear()
         nativeLayerRows.clear()
@@ -1009,15 +1004,19 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         android.os.Trace.endSection()
     }
 
-    private fun free(id: Int) {
+    private fun free(id: Int): Boolean {
         // Still waiting to be made: it never is, but its slots' sets are recorded ([keepSlots]).
-        laterRows.remove(id)?.let { if (!it.made) { it.made = true; keepSlots(it) } }
-        rowTall.delete(id)
-        when {
-            pending.containsKey(id) -> { cancelled.add(id); slots.gone(id) }
-            pending.containsValue(id) -> stale.add(id)
-            else -> { rows.remove(id)?.discardDisplayList(); tokens.remove(id); slots.gone(id) }
+        laterRows.remove(id)?.let {
+            val previous = pending.remove(id)
+            if (!it.made) { it.made = true; keepSlots(it) }
+            retirement.releasePrevious(previous)
         }
+        rowTall.delete(id)
+        if (retirement.keepIfDrawn(id)) return false
+        if (pending.containsKey(id)) cancelled.add(id)
+        else { rows.remove(id)?.discardDisplayList(); tokens.remove(id) }
+        slots.gone(id)
+        return true
     }
 
     /** A scroll step draws retained changes through the ticker and a changed root through this view. The rows it
@@ -1196,6 +1195,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                         // Where the stream draws it (op 17, right after its sets), if it does.
                         if (j < n && b.get(j) == 17 && b.get(j + 1) == id) wait.top = f(b, j + 3)
                         laterRows[id] = wait
+                        val previous = b.get(i + 2) and 0x3fffffff
+                        pending[id] = retirement.predecessor(previous)
                         later.add(wait)
                         if (!laterPosted) { laterPosted = true; android.view.Choreographer.getInstance().postFrameCallback(laterFrame) }
                     } else makeRow(b, i, shown)
@@ -1206,7 +1207,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                     if (ingestRow == 0) { rowTop.put(b.get(i + 1), b.get(i + 3)); rowGroup.put(b.get(i + 1), ingestGroup) }
                     i += 4
                 }
-                18 -> { freeing.add(b.get(i + 1)); i += 2 }
+                18 -> { retirement.queue(b.get(i + 1)); i += 2 }
                 20 -> { if (ingestRow == 0) { val gid = b.get(i + 1); liveGroups.add(gid); ingestGroups.add(ingestGroup); ingestGroup = gid }; i += 2 }
                 21 -> { if (ingestRow == 0) ingestGroup = if (ingestGroups.isEmpty()) 0 else ingestGroups.removeAt(ingestGroups.lastIndex); i += 1 }
                 23 -> {
@@ -1271,6 +1272,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
      * frame, else on the worker. */
     private fun makeRow(b: IntBuffer, i: Int, shown: Boolean) {
         val id = b.get(i + 1); val previous = b.get(i + 2) and 0x3fffffff; val len = b.get(i + 5)
+        val deferred = laterRows.remove(id) != null
+        val predecessor = if (deferred) pending.remove(id) else retirement.predecessor(previous)
         val body = i + 6; val end = body + len - 1
         val node = android.graphics.RenderNode("exact row")
         node.setPosition(0, 0, Math.ceil(f(b, i + 3).toDouble()).toInt(), Math.ceil(f(b, i + 4).toDouble()).toInt())
@@ -1279,10 +1282,12 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         val clip = b.get(i + 2) and (1 shl 30) == 0
         node.setClipToBounds(clip)
         // In view this frame: made now, never a blank row for a frame. Otherwise on the worker.
-        if (async && !shown) record(id, previous, node, b, body, end) else {
+        if (async && !shown) {
+            record(id, predecessor ?: 0, node, b, body, end)
+        } else {
             // Again into the node of the row it replaces (owned, shown, and nothing else drawing that node):
             // what references it stands, and HWUI damages this row only.
-            val again = if (retain && owner != null && previous != 0 && !pending.containsKey(previous) &&
+            val again = if (!deferred && retain && owner != null && previous != 0 && !pending.containsKey(previous) &&
                 !pending.containsValue(previous)) rows.remove(previous) else null
             val into = again ?: node
             if (again != null) {
@@ -1293,6 +1298,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             rowDrawings.record(into, b, body, end, main)
             rows.put(id, into)?.let { if (it !== into) it.discardDisplayList() }
         }
+        if (deferred) retirement.releasePrevious(predecessor)
     }
 
     private val later = java.util.ArrayDeque<Structure.Later>()
@@ -1373,7 +1379,6 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         if (l.made) return
         l.made = true
         val id = l.b.get(l.at + 1)
-        laterRows.remove(id)
         makeRow(l.b, l.at, now || l.b.get(l.at + 2) < 0 || near(id, f(l.b, l.at + 4)))
         // Its groups were recorded without it: they are recorded again once it is made, not with the next stream.
         if (!pending.containsKey(id)) rowPainted = true
@@ -1442,11 +1447,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                         if (!regrouping) { regrouping = true; android.view.Choreographer.getInstance().postFrameCallback(regroupFrame) }
                     }
                 }
-                // The row it replaces may still be in the last recorded drawing: it goes with the next stream.
-                if (stale.contains(previous) && !pending.containsValue(previous)) {
-                    stale.remove(previous)
-                    freeing.add(previous)
-                }
+                retirement.releasePrevious(previous)
             }
         }
     }

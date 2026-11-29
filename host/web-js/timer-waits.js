@@ -107,7 +107,7 @@ export function timerWaits() {
       agent = value;
     },
   });
-  if (typeof document === 'undefined') { return; }
+  if (typeof document === 'undefined' || typeof window === 'undefined') { return; }
   const changed = () => { if (!clock.agent) { if (offscreen()) { control.check(); } else { requestFrame(); } } };
   document.addEventListener('scroll', e => { activity.moved(e.target === document ? document.scrollingElement : e.target, rt.wall()); changed(); }, true);
   document.addEventListener('scrollend', e => { activity.ended(e.target === document ? document.scrollingElement : e.target); changed(); }, true);

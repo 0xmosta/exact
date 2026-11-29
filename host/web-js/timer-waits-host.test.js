@@ -51,6 +51,16 @@ function fixture() {
     intersect(value) { intersect([{ isIntersecting: value }]); },
   };
 }
+test('a render installs clock rules without a browser window', () => {
+  delete globalThis.window;
+  globalThis.document = {};
+  delete rt.timerWait;
+  rt.clock = { agent: true };
+
+  timerWaits();
+
+  expect(rt.timerWait.execution({ due: 10, wait: 2 }, false)).toBe(10);
+});
 test('an advance that stops on a journal line ends the check, and drive schedules the rest', () => {
   const f = fixture();
   let advances = 0, drives = 0;

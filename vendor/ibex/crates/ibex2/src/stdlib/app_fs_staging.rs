@@ -1,14 +1,14 @@
 //! Where an app file is written before it is put in place: a directory per
-//! launch in each app root, `<root>/.exact-staging/<launch>/`, holding an
-//! exclusive lock on its `.lock` for the life of the process that made it
-//! (Exact local patch 54). A process that ends during a write, by an exit
-//! that does not join its workers, a kill or a crash, never removes its
-//! staging file, so a launch's first use of a root removes every launch
-//! directory there whose lock no live process holds. Making a launch
-//! directory and sweeping both hold the staging directory's own
-//! `.namespace.lock`, so a sweep never sees a launch directory before its
-//! lock. The image spool (`spool_dir` in Exact's
-//! `host/painted/src/image/remote.rs`) works the same way.
+//! launch in each app root, `<root>/.exact-staging/<launch>/`. On iOS the
+//! name includes the process ID so a suspended process holds no lock in its
+//! App Group. Elsewhere the process holds an exclusive lock on `.lock` until
+//! it ends (Exact local patch 54).
+//!
+//! On first use of a root, a launch removes directories whose owners have
+//! exited. Outside iOS, making a launch directory and sweeping both hold
+//! `.namespace.lock`, so a sweep never sees a directory before its lock.
+//! On iOS the owner is known as soon as the name exists, and only an
+//! unambiguously dead PID is swept.
 //!
 //! A path of that name the app made before is left as it is: it is ours only
 //! if it is a directory holding `.namespace.lock`, or an empty one. A root
@@ -25,9 +25,10 @@ use std::sync::Mutex;
 /// The directory in each app root that holds the launch directories. It is
 /// no app path: `parse` refuses it, and a root's listing leaves it out.
 pub(super) const STAGING: &str = ".exact-staging";
-/// The staging directory's lock, and the mark that it is ours.
+/// The mark that the staging directory is ours, also its lock outside iOS.
 const NAMESPACE: &str = ".namespace.lock";
-/// A launch directory's lock.
+/// A launch directory's lock outside iOS.
+#[cfg(any(not(target_os = "ios"), test))]
 const LOCK: &str = ".lock";
 
 #[cfg(unix)]
@@ -41,6 +42,7 @@ struct Launch {
     name: String,
     dir: (u64, u64),
     /// Open, and locked, for the life of the process.
+    #[cfg(not(target_os = "ios"))]
     _lock: File,
 }
 
@@ -122,9 +124,8 @@ fn launch(root: &Dir) -> io::Result<Dir> {
             // or the identity of a root that was removed.
             Ok(_) => drop(launches.remove(at)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => drop(launches.remove(at)),
-            // Any other error (`EMFILE`, a passing failure) keeps the entry and
-            // its lock, which a `Staged` in flight relies on: the write stages
-            // beside its target this once.
+            // A passing error leaves this launch's entry in place for an
+            // in-flight Staged. This write stages beside its target.
             Err(e) => return Err(e),
         }
     }
@@ -140,7 +141,23 @@ fn launch(root: &Dir) -> io::Result<Dir> {
         // A file or a link of that name, the app's.
         Err(e) => return Err(e),
     };
-    let namespace = lock_file(&staging, NAMESPACE)?;
+    #[cfg(target_os = "ios")]
+    let (name, dir) = process_launch(&staging)?;
+    #[cfg(not(target_os = "ios"))]
+    let (name, dir, lock) = locked_launch(&staging)?;
+    launches.push(Launch {
+        root: id,
+        name,
+        dir: identity_of(&dir)?,
+        #[cfg(not(target_os = "ios"))]
+        _lock: lock,
+    });
+    Ok(dir)
+}
+
+#[cfg(not(target_os = "ios"))]
+fn locked_launch(staging: &Dir) -> io::Result<(String, Dir, File)> {
+    let namespace = lock_file(staging, NAMESPACE)?;
     // Another launch holds it only to sweep and make its directory: asked a
     // while, never waited on without end.
     let mut attempts = 0;
@@ -154,23 +171,59 @@ fn launch(root: &Dir) -> io::Result<Dir> {
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    sweep(&staging);
-    let mut bytes = [0; 12];
-    getrandom::getrandom(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
-    let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let dir = make(&staging, &name)?;
+    sweep(staging);
+    let name = launch_nonce()?;
+    let dir = make(staging, &name)?;
     let lock = lock_file(&dir, LOCK)?;
     if !try_lock(&lock) {
         return Err(io::Error::other("a new launch directory's lock is held"));
     }
-    drop(namespace);
-    launches.push(Launch {
-        root: id,
-        name,
-        dir: identity_of(&dir)?,
-        _lock: lock,
-    });
-    Ok(dir)
+    Ok((name, dir, lock))
+}
+
+fn launch_nonce() -> io::Result<String> {
+    let mut bytes = [0; 12];
+    getrandom::getrandom(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(any(target_os = "ios", all(unix, test)))]
+fn process_launch(staging: &Dir) -> io::Result<(String, Dir)> {
+    // Publish the ownership marker before any launch directory appears.
+    open_at(staging, NAMESPACE, libc::O_RDWR | libc::O_CREAT)?;
+    if let Ok(names) = entries(staging) {
+        for name in names {
+            if process_owner(&name).is_some_and(process_ended) {
+                let _ = remove_tree(staging, &name);
+            }
+        }
+    }
+    let name = format!("p{:08x}-{}", std::process::id(), launch_nonce()?);
+    let dir = make(staging, &name)?;
+    Ok((name, dir))
+}
+
+#[cfg(any(target_os = "ios", all(unix, test)))]
+fn process_owner(name: &str) -> Option<libc::pid_t> {
+    let (pid, nonce) = name.strip_prefix('p')?.split_once('-')?;
+    if pid.len() != 8
+        || nonce.len() != 24
+        || !pid
+            .bytes()
+            .chain(nonce.bytes())
+            .all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    i32::from_str_radix(pid, 16).ok().filter(|&pid| pid > 0)
+}
+
+#[cfg(any(target_os = "ios", all(unix, test)))]
+fn process_ended(pid: libc::pid_t) -> bool {
+    // SAFETY: the parsed PID is positive and signal zero only tests existence.
+    // A permission error or a reused PID delays reclamation.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 /// This launch's directory in `root`, opened again.
@@ -184,6 +237,7 @@ fn reopen(root: &Dir, name: &str) -> io::Result<Dir> {
 
 /// Remove the launch directories in `staging` whose lock no process holds.
 /// Only a launch's name is considered, so nothing else there is removed.
+#[cfg(not(target_os = "ios"))]
 fn sweep(staging: &Dir) {
     let Ok(names) = entries(staging) else {
         return;
@@ -226,11 +280,11 @@ fn make(dir: &File, name: &str) -> io::Result<File> {
     mkdir(dir, name)?;
     directory(dir, name)
 }
-#[cfg(unix)]
+#[cfg(all(unix, any(not(target_os = "ios"), test)))]
 fn lock_file(dir: &File, name: &str) -> io::Result<File> {
     open_at(dir, name, libc::O_RDWR | libc::O_CREAT)
 }
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "ios")))]
 fn open_lock(dir: &File) -> io::Result<File> {
     open_at(dir, LOCK, libc::O_RDWR)
 }
@@ -251,7 +305,7 @@ fn has_file(dir: &File, name: &str) -> bool {
         .is_ok_and(|meta| meta.is_file())
 }
 /// `flock`, which Android has and the standard library's lock does not cover there.
-#[cfg(unix)]
+#[cfg(all(unix, any(not(target_os = "ios"), test)))]
 fn try_lock(file: &File) -> bool {
     // SAFETY: the descriptor is live through the call.
     unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
@@ -316,6 +370,28 @@ mod tests {
     use crate::stdlib::fs::run;
     use std::{fs, path::PathBuf};
 
+    #[cfg(unix)]
+    #[test]
+    fn process_staging_sweeps_dead_owners_without_holding_a_file_lock() {
+        let path = roots("process-owner");
+        let data = open_root(&path.join("data")).unwrap();
+        let staging = make(&data, STAGING).unwrap();
+        let (live, _) = process_launch(&staging).unwrap();
+        let dead = format!("p{:08x}-{}", i32::MAX, "0".repeat(24));
+        make(&staging, &dead).unwrap();
+        let unknown = "2".repeat(24);
+        make(&staging, &unknown).unwrap();
+
+        let (second, _) = process_launch(&staging).unwrap();
+
+        assert!(child(&staging, &live).is_ok());
+        assert!(child(&staging, &unknown).is_ok());
+        assert!(child(&staging, &dead).is_err());
+        assert!(try_lock(&lock_file(&staging, NAMESPACE).unwrap()));
+        assert!(!has_file(&child(&staging, &second).unwrap(), LOCK));
+        let _ = std::fs::remove_dir_all(path);
+    }
+
     fn roots(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "ibex-staging-{name}-{}",
@@ -352,10 +428,14 @@ mod tests {
     /// The launch directories in `data`'s staging directory.
     fn launches(path: &Path) -> Vec<String> {
         let mut names = listed(path.join("data").join(STAGING));
+        #[cfg(target_os = "ios")]
+        names.retain(|name| process_owner(name).is_some());
+        #[cfg(not(target_os = "ios"))]
         names.retain(|name| name.len() == 24);
         names
     }
 
+    #[cfg(not(target_os = "ios"))]
     const ENDED: &str = "IBEX_STAGING_ENDED_ROOTS";
 
     thread_local! {
@@ -364,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn a_passing_error_keeps_the_launch_and_its_lock() {
+    fn a_passing_error_keeps_the_launch() {
         let path = roots("passing");
         let grants = GrantSet::parse("fs.write app:/data").unwrap();
         let dirs = directories(&path);
@@ -372,22 +452,23 @@ mod tests {
         first.write_all(b"first").unwrap();
         let launch = launches(&path);
         assert_eq!(launch.len(), 1);
-        let lock = path.join("data").join(STAGING).join(&launch[0]).join(LOCK);
         REOPEN_FAILS.with(|fails| fails.set(true));
         // The write lands, staged beside its target this once.
         call(&dirs, FsOp::AtomicWriteFile, "app:/data/b", Some(b"b")).unwrap();
         REOPEN_FAILS.with(|fails| fails.set(false));
-        // The launch still holds its lock, so no sweep can take `first`.
-        let other = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&lock)
-            .unwrap();
-        assert!(
-            !try_lock(&other),
-            "the passing error released the launch's lock"
-        );
-        drop(other);
+        #[cfg(not(target_os = "ios"))]
+        {
+            let lock = path.join("data").join(STAGING).join(&launch[0]).join(LOCK);
+            let other = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(lock)
+                .unwrap();
+            assert!(
+                !try_lock(&other),
+                "the passing error released the launch's lock"
+            );
+        }
         first.publish().unwrap();
         assert_eq!(fs::read(path.join("data/a")).unwrap(), b"first");
         assert_eq!(fs::read(path.join("data/b")).unwrap(), b"b");
@@ -395,6 +476,7 @@ mod tests {
         let _ = fs::remove_dir_all(path);
     }
 
+    #[cfg(not(target_os = "ios"))]
     #[test]
     fn the_sweep_judges_a_lock_it_finds_and_makes_none() {
         let path = roots("judges");
@@ -438,6 +520,7 @@ mod tests {
         let _ = fs::remove_dir_all(path);
     }
 
+    #[cfg(not(target_os = "ios"))]
     #[test]
     fn a_root_named_twice_is_claimed_once_and_a_missing_one_is_skipped() {
         let path = roots("once");
@@ -460,6 +543,7 @@ mod tests {
         let _ = fs::remove_dir_all(path);
     }
 
+    #[cfg(not(target_os = "ios"))]
     #[test]
     fn a_launch_removes_the_staging_files_of_one_that_ended_and_spares_the_rest() {
         if let Some(path) = std::env::var_os(ENDED) {
@@ -611,6 +695,9 @@ mod tests {
         let launch = launches(&path);
         assert_eq!(launch.len(), 1);
         let own = path.join("data").join(STAGING).join(&launch[0]);
+        #[cfg(target_os = "ios")]
+        assert!(listed(own).is_empty());
+        #[cfg(not(target_os = "ios"))]
         assert_eq!(listed(own), [".lock"]);
         assert_eq!(listed(path.join("data")), [STAGING, "a", "b"]);
 

@@ -156,8 +156,9 @@ impl<D: DataSource> Presenter<D> {
         now_ms: f64,
         advanced: exact_runner::Advanced,
     ) -> Option<String> {
+        let stage_was_moving = self.stage_moving();
         let (e, paint) = self.host.advanced(advanced);
-        self.dirty |= paint;
+        self.dirty |= paint || stage_was_moving;
         self.release_overdue();
         let after = self.finish_commit();
         self.hatch_timers(now_ms);
@@ -173,6 +174,7 @@ impl<D: DataSource> Presenter<D> {
     /// A display frame for the frame tasks (LLP 1073 D5): timers due by
     /// `now_ms`, then every frame task once at it.
     pub fn animation_frame(&mut self, now_ms: f64) -> Option<String> {
+        let stage_was_moving = self.stage_moving();
         let admission = self.admit_timer_waits(now_ms, true);
         let (e, paint) = if self.live_clock.is_some()
             && self
@@ -188,7 +190,7 @@ impl<D: DataSource> Presenter<D> {
         } else {
             self.host.frame(now_ms)
         };
-        self.dirty |= paint;
+        self.dirty |= paint || stage_was_moving;
         let after = self.finish_commit();
         self.hatch_presented(now_ms);
         self.settle_wheel_snaps();
