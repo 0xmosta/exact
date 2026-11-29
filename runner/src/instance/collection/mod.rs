@@ -6,6 +6,7 @@ mod index;
 mod inset;
 mod into_view;
 mod keep;
+mod laid_out;
 mod nest;
 mod reach;
 mod replacement;
@@ -256,7 +257,8 @@ pub(crate) struct Collection {
     /// What a retiring row may be rebound to another item under (LLP 1078):
     /// `None` when no row of this list can be.
     reuse: Option<Rc<reuse::Reuse>>,
-    /// It has shown its settled first rows (`live`), recorded by the report that confirmed them.
+    /// It has shown its settled first rows (`live`), recorded by the report, or the commit that measures its rows,
+    /// that confirmed them.
     live: bool,
 }
 fn index_error(e: index::IndexError) -> InstanceError {
@@ -306,14 +308,15 @@ impl Collection {
     }
 
     /// @ref LLP 1010 §6.12 — whether the list has shown its settled first
-    /// rows, as an accepted report confirmed them (`note_settled`). Opening,
-    /// restoring and a new incarnation are not live, and what changes rows
-    /// then moves none. Once live, it stays so.
+    /// rows, as a report, or the commit that measures them, confirmed them
+    /// (`note_settled`). Opening, restoring and a new incarnation are not
+    /// live, and what changes rows then moves none. Once live, it stays so.
     pub(crate) fn live(&self) -> bool {
         self.live
     }
 
-    /// After an accepted report: it confirmed the list's first rows settled
+    /// After an accepted report, or the commit that measures the rows the last one found
+    /// (`measure_laid_out`): it confirmed the list's first rows settled
     /// when the host showed a port at rest (not animating toward a
     /// destination), nothing is pending, no correction is outstanding (the
     /// start at a list's end or a restored place included; a correction a
@@ -1109,11 +1112,7 @@ impl Collection {
         by_view: &BTreeMap<ViewId, usize>,
         mut fill: CollectionFill,
     ) -> Result<(bool, Option<CollectionEdges>), InstanceError> {
-        // A row's extent in the index is its size and the gap after it, but
-        // for a row that is not displayed, around which no gap is laid out.
-        for m in &mut feedback.measurements {
-            m.size += self.gap_after(by_view.get(&m.view).and_then(|&i| self.mounted.get(i)));
-        }
+        self.with_gaps(&mut feedback.measurements, by_view);
         let waited = self.request_waits();
         self.animating = fill.animating;
         self.view_offset = fill.view_offset;
@@ -1179,20 +1178,8 @@ impl Collection {
         if landing {
             self.refuse_if_inner_gone(u, frames)?;
         }
-        // @ref LLP 1070 H4, Q3 (a): a row list anchors only an estimate
-        // replaced by a first measurement, the jump virtualization makes. A
-        // card measured again moves what follows it, as Chrome, which does
-        // not anchor on the inline axis, moves it. So its re-measurements
-        // land before the anchor is taken.
-        if self.axis == ListAxis::Horizontal && !changed_width {
-            let (again, first): (Vec<_>, Vec<_>) = feedback.measurements.drain(..).partition(|m| {
-                let row = &self.mounted[by_view[&m.view]];
-                self.index.is_measured_at(row.position)
-            });
-            for measurement in again {
-                self.measure(by_view, measurement)?;
-            }
-            feedback.measurements = first;
+        if !changed_width {
+            self.measure_again_across(by_view, &mut feedback.measurements)?;
         }
         // The first port has no previous fixed range to anchor against.
         // Decide end-follow only after its lead and trail have been measured.
@@ -1214,10 +1201,10 @@ impl Collection {
         let first_measured = if changed_width {
             Vec::new()
         } else {
-            self.first_measured(&feedback, by_view)
+            self.first_measured(&feedback.measurements, by_view)
         };
         let anchor = Some(
-            match self.restoring(&feedback, fill.gesture || fill.velocity != 0.0) {
+            match self.restoring(feedback.offset, fill.gesture || fill.velocity != 0.0) {
                 Some(anchor) => anchor,
                 None => {
                     let resized = anchor_height != feedback.port_main && fill.velocity == 0.0;
@@ -1274,15 +1261,15 @@ impl Collection {
         }
         Ok((changed, self.edge_event(fill)?))
     }
-    /// The rows `feedback` measures for the first time, whose height was the
-    /// list's estimate, as `measure` takes them: by a current token. One
+    /// The rows `measurements` measure for the first time, whose height was
+    /// the list's estimate, as `measure` takes them: by a current token. One
     /// measured at the estimate counts too: its place was the estimate's.
     fn first_measured(
         &self,
-        feedback: &CollectionFeedback,
+        measurements: &[RowMeasurement],
         by_view: &BTreeMap<ViewId, usize>,
     ) -> Vec<Rc<str>> {
-        (feedback.measurements.iter())
+        (measurements.iter())
             .filter_map(|m| {
                 let row = self.mounted.get(*by_view.get(&m.view)?)?;
                 let first = self.fixed_side(m.view).is_none()
@@ -1291,6 +1278,36 @@ impl Collection {
                 first.then(|| self.index.shared_key(row.position).cloned())?
             })
             .collect()
+    }
+    /// A row's extent in the index is its size and the gap after it, but for
+    /// a row that is not displayed, around which no gap is laid out.
+    fn with_gaps(&self, measurements: &mut [RowMeasurement], by_view: &BTreeMap<ViewId, usize>) {
+        for m in measurements {
+            m.size += self.gap_after(by_view.get(&m.view).and_then(|&i| self.mounted.get(i)));
+        }
+    }
+    /// @ref LLP 1070 H4, Q3 (a) — a row list anchors only an estimate
+    /// replaced by a first measurement, the jump virtualization makes. A card
+    /// measured again moves what follows it, as Chrome, which does not anchor
+    /// on the inline axis, moves it. So a row list's re-measurements land
+    /// here, before the anchor is taken, and only its first ones are left.
+    fn measure_again_across(
+        &mut self,
+        by_view: &BTreeMap<ViewId, usize>,
+        measurements: &mut Vec<RowMeasurement>,
+    ) -> Result<(), InstanceError> {
+        if self.axis != ListAxis::Horizontal {
+            return Ok(());
+        }
+        let (again, first): (Vec<_>, Vec<_>) = measurements.drain(..).partition(|m| {
+            let row = &self.mounted[by_view[&m.view]];
+            self.index.is_measured_at(row.position)
+        });
+        for measurement in again {
+            self.measure(by_view, measurement)?;
+        }
+        *measurements = first;
+        Ok(())
     }
     /// One mounted row's measured size into the index.
     fn measure(

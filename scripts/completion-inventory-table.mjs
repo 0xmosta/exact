@@ -304,7 +304,7 @@ export const classifications = [
     ["runner:runner/src/runner/list_seam.rs",
       "Runner::collection_travel Runner::collection Runner::collection_data Runner::collection_feedback Runner::collection_feedback_bytes Runner::collection_feedback_filled " +
       "Runner::collection_live Runner::collection_mounted Runner::collection_shown Runner::collections Runner::collections_bounded Runner::collections_json Runner::collections_shallow " +
-      "Runner::kept_positions_json Runner::list_sections"],
+      "Runner::kept_positions_json Runner::list_sections Runner::measure_laid_out_rows"],
     ["runner:runner/src/runner/gates.rs", "Runner::collection_reply_key"],
     ["runner:runner/src/runner/foresee.rs", "Runner::foresee"],
     ["runner:runner/src/runner/into_view.rs", "Runner::into_view_json Runner::reveal_collection_index Runner::scroll_into_view Runner::scroll_into_view_at Runner::set_list_covered"],
@@ -1109,7 +1109,7 @@ export const classifications = [
     ["runner:runner/src/instance/children.rs", "needs_update#regions_skipped:1"],
     ["runner:runner/src/instance/collection/index.rs", "SumTree::fill#zeros:1"],
     ["runner:runner/src/instance/collection/into_view.rs", "Collection::settle_target#reports:1"],
-    ["runner:runner/src/instance/collection/mod.rs", "Collection::build_row#row_constructed:1 Collection::feedback#size:1 Collection::realize_window_with_row#rows_reused:1 Collection::update_data#regions_skipped:1"],
+    ["runner:runner/src/instance/collection/mod.rs", "Collection::build_row#row_constructed:1 Collection::with_gaps#size:1 Collection::realize_window_with_row#rows_reused:1 Collection::update_data#regions_skipped:1"],
     ["runner:runner/src/instance/collection/nest.rs", "Kept::put#clock:1"],
     ["runner:runner/src/instance/collection/rekey.rs", "Collection::rekey_full#rows_keyed:1 Collection::rekey_shared#rows_keyed:1"],
     ["runner:runner/src/instance/collection/reuse.rs", "Collection::rebind#row_rebound:1 Collection::rebind#rows_rebound:1"],

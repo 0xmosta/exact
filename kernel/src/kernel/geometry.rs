@@ -462,6 +462,27 @@ impl Kernel {
         self.arena.is_root(top).then_some(top)
     }
 
+    /// Whether layout under `key` still stands in for a size a host reports
+    /// and has not yet: a replaced element's natural size, or a control's or a
+    /// native module's (LLP 1069.001 D3, LLP 1024 D4), which until then lays
+    /// out at a fallback. A hidden node takes no room, and a determinate
+    /// progress bar's size is its own whatever its host reports.
+    pub fn awaits_host_size(&self, key: NodeKey) -> bool {
+        let Some(slot) = self.arena.resolve(key) else {
+            return false;
+        };
+        self.arena.subtree(slot).into_iter().any(|s| {
+            let node_type = self.arena.node_type(s);
+            !self.arena.flags(s).has(NodeFlags::HIDDEN)
+                && self.arena.intrinsic(s).is_none()
+                && (node_type.is_replaced()
+                    || matches!(node_type, NodeType::Control | NodeType::NativeView))
+                && crate::ControlKind::of(node_type, self.arena.props(s))
+                    != Some(crate::ControlKind::ProgressBar)
+                && self.arena.props(s).str(crate::PropId::SemanticTag) != Some("audio")
+        })
+    }
+
     /// Whether text under `slot` is estimated, or an image or video still
     /// waits for its natural size (LLP 1051.000 D5). An
     /// `audio` has none to wait for (LLP 1042 §8).

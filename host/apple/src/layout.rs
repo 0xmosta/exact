@@ -698,8 +698,14 @@ impl<D: DataSource> Host<D> {
         Ok(())
     }
 
-    /// The lists' metadata, when it moved.
+    /// The lists' metadata, when it moved, after the runner has measured the
+    /// rows this layout settled (LLP 1010 §6.5).
     pub(super) fn emit_collections(&mut self, batch: &mut Batch) -> Result<(), String> {
+        if !self.native_mode() {
+            self.runner
+                .measure_laid_out_rows()
+                .map_err(|e| format!("{e:?}"))?;
+        }
         let mut heads = self.runner.collections_shallow();
         #[cfg(target_os = "macos")]
         self.publish_section_tables(batch, &heads)?;

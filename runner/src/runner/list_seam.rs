@@ -53,6 +53,14 @@ pub trait Lists<D: DataSource> {
     }
     /// A host's latest travel of list `view`.
     fn collection_travel(&self, _: &mut Tree, _view: ViewId, _travel: (u64, u64, f64)) {}
+    /// [`Runner::measure_laid_out_rows`]'s pass: whether any list's snapshot changed.
+    fn measure_laid_out(
+        &self,
+        _: &mut Tree,
+        _: &Kernel,
+    ) -> Result<bool, crate::instance::InstanceError> {
+        Ok(false)
+    }
     /// A host's report on list `view`: whether it changed, and the edges it
     /// reached.
     fn update_collection(
@@ -464,6 +472,27 @@ impl<D: DataSource> Runner<D> {
         match (self.links.lists, &self.tree) {
             (Some(lists), Some(tree)) => (lists.kept_json)(tree),
             _ => "[]".to_string(),
+        }
+    }
+    /// @ref LLP 1010 §6.5 — the rows the host's last layout settled, measured
+    /// by the runner itself: a host whose kernel lays the rows out calls it
+    /// after that layout and before it writes the lists' snapshots, so no
+    /// snapshot counts a mounted row at a size other than the one it shows.
+    /// Builds no row and fires no edge; whether any snapshot changed.
+    pub fn measure_laid_out_rows(&mut self) -> Result<bool, RunnerError> {
+        if self.poisoned {
+            return Err(RunnerError::Poisoned);
+        }
+        let Some(tree) = self.tree.as_mut() else {
+            return Ok(false);
+        };
+        let lists = self.seams.lists;
+        match lists.measure_laid_out(tree, &self.kernel) {
+            Ok(changed) => Ok(changed),
+            Err(error) => {
+                self.poison();
+                Err(error.into())
+            }
         }
     }
     /// Decode the common numeric LE protocol before touching state.

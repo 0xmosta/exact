@@ -473,7 +473,7 @@ fn split_recycled_action_row_forgets_the_previous_selection() {
         .find("            box navigationSplit")
         .unwrap()
         + start;
-    source.replace_range(start..end, "            list virtualized=true height=240 testId=\"rows\"\n              for x in items key=x\n                box press=open(x) height=48 testId=`row-${x}`\n                  text x\n");
+    source.replace_range(start..end, "            list virtualized=true height=240 estimated-item-height=48 testId=\"rows\"\n              for x in items key=x\n                box press=open(x) height=48 testId=`row-${x}`\n                  text x\n");
     let mut p = boot_source(1200., &source);
     p.host.runner_mut().set_row_reuse(true);
     assert_eq!(p.settle_collections(), None);
