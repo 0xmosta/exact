@@ -361,15 +361,27 @@ async function operate(op, path, bytes, scope, expect = null) {
  * the bytes never pass through JavaScript. */
 async function copyFile(from, to, scope, fs) {
   if (!coversPath(scope, 'fs.read', from)) throw failure(`denied: fs.copyFile ${from}: needs \`fs.read doc:/\``, 'denied');
-  return fs.copyIn(to, async () => {
-    const found = await locate('copyFile', from, false, false);
-    if (found.root !== undefined) throw failure(`fs.copyFile ${from}: a handle's own directory is read-only`);
-    try {
-      const h = await entry(found);
-      if (h.kind === 'directory') throw failure(`fs.copyFile ${from}: it is a folder`, 'EISDIR');
-      return await h.getFile();
-    } catch (e) { throw failed('copyFile', from, e, true); }
-  });
+  return fs.copyIn(to, () => documentFile('copyFile', from));
+}
+
+/** `compressImage` or `transformImage` (`method`) from a document into an
+ * app file (LLP 1069.002 A1.13), as `copyFile` takes one: `fs.read` on
+ * `from`, then `fs` admits `to` and the options before the document is
+ * opened, and reads its File as a picked entry's. */
+async function image(method, from, to, options, scope, fs) {
+  if (!coversPath(scope, 'fs.read', from)) throw failure(`denied: fs.${method} ${from}: needs \`fs.read doc:/\``, 'denied');
+  return fs[method](from, to, options, () => documentFile(method, from));
+}
+
+/** The File of the document `from` names, for `op`, which reads it in the host. */
+async function documentFile(op, from) {
+  const found = await locate(op, from, false, false);
+  if (found.root !== undefined) throw failure(`fs.${op} ${from}: a handle's own directory is read-only`);
+  try {
+    const h = await entry(found);
+    if (h.kind === 'directory') throw failure(`fs.${op} ${from}: it is a folder`, 'EISDIR');
+    return await h.getFile();
+  } catch (e) { throw failed(op, from, e, true); }
 }
 
 function base64(bytes) { let text = ''; for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.subarray(i, i + 16384)); return btoa(text); }
@@ -780,7 +792,7 @@ async function declaredFile(handle) {
 }
 
 globalThis.exact.documents = {
-  mint, run, files, copyFile, observe, hearDrags, hoverNow, releasing, holds, endHover, keeping, recent, forget, permission,
+  mint, run, files, copyFile, image, observe, hearDrags, hoverNow, releasing, holds, endHover, keeping, recent, forget, permission,
   /** `listen` hears the kept list change (`storage.fs.watch('doc:/')`, D5). */
   onList(listen) { listeners.add(listen); },
   /** A paste's files (`clipboardData.files`), each a read-only copy minted

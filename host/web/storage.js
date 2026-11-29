@@ -172,12 +172,17 @@ export function createStorage(win, admitted, scope, key = storageKey(admitted.ap
   // The prelude hands `compressImage` its options as two numbers (`maxBytes`
   // undefined when unsaid), the media type and the JSON of its edit and
   // `quality` (LLP 1069.002 A1, A1.11, A1.12; LLP 1133.019 D15), and
-  // `transformImage` its options' JSON (D14); app files only, so never the
-  // documents' backend.
+  // `transformImage` its options' JSON (D14). A document as the source is read
+  // in the page, as `copyFile` copies one (documents-glue.js `image`, A1.13).
+  const image = (method, from, to, options) => enqueue(async active => {
+    const fromDocument = typeof from === 'string' && from.startsWith('doc:/');
+    if (fromDocument) await documentFiles();
+    const backend = await fileSystem(); active();
+    return fromDocument ? globalThis.exact.documents.image(method, from, to, options, admitted.grantSet, backend) : backend[method](from, to, options);
+  }, clone, () => {}, true, method);
   files.compressImage = (from, to, maxDimension, maxBytes, type, edit) =>
-    enqueue(async active => { const backend = await fileSystem(); active(); return backend.compressImage(from, to, {...(edit ? JSON.parse(edit) : {}), maxDimension, maxBytes, type}); }, clone, () => {}, true, 'compressImage');
-  files.transformImage = (from, to, options) =>
-    enqueue(async active => { const backend = await fileSystem(); active(); return backend.transformImage(from, to, JSON.parse(options)); }, clone, () => {}, true, 'transformImage');
+    image('compressImage', from, to, {...(edit ? JSON.parse(edit) : {}), maxDimension, maxBytes, type});
+  files.transformImage = (from, to, options) => image('transformImage', from, to, JSON.parse(options));
   return {
     reserve, abandon,
     capability: Object.freeze({fs:Object.freeze(files),sqlite:Object.freeze({open:path => enqueue(async active => {
