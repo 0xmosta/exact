@@ -15,7 +15,7 @@ mod tags;
 mod write;
 
 pub use css::Roles;
-pub use css::{css_value, resolve_roles};
+pub use css::{css_value, num as css_number, resolve_roles};
 use css::{read_style, Prop};
 use tags::{article, holds_text, misplaced, Attr, Tag};
 

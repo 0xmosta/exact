@@ -1,6 +1,9 @@
 //! OLE drags from other apps over the window: Explorer's files in one drop
-//! (LLP 1069.010), and any app's plain text and link (LLP 1094.001 D3).
+//! (LLP 1069.010), and any app's plain text and link (LLP 1094.001 D3); and
+//! the window's own drags out (`drag_out`, LLP 1094.000 D20).
 #![allow(unsafe_code)]
+
+mod drag_out;
 
 use super::{App, DataSource};
 use crate::accessibility::Event;
@@ -415,6 +418,12 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for Window<D> 
         };
         let hwnd = HWND(raw.hwnd.get() as _);
         super::session_end::install(hwnd.0, Rc::downgrade(&self.app), app.proxy.clone());
+        drag_out::install(hwnd.0 as isize, Rc::downgrade(&self.app));
+        drop(app);
+        // The presenter, booted as the window resumed, lifts into the window's drags
+        if let Some(p) = self.app.borrow_mut().presenter.as_mut() {
+            p.set_lifter(Some(drag_out::lifter(hwnd)));
+        }
         if self.registration.as_ref().is_some_and(|r| r.0 == hwnd) {
             return;
         }

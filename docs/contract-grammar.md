@@ -2863,7 +2863,15 @@ reads. The copies are temporaries the receiver may keep: in the system's
 folder for large temporary files (as `systemd-path temporary-large` names
 it), aged as the system's configuration ages that folder, or in a Flatpak
 app's own cache, which the app empties of copies unused for 30 days as it
-starts and as each drag makes its folder.
+starts and as each drag makes its folder. Linux gives formatted text as
+`text/html`. In a Windows window a mouse drags the node through OLE, as a
+Win32 app drags: its `text` as `CF_UNICODETEXT` and `CF_TEXT`, its `url` as
+the shell's `UniformResourceLocator`, its formatted text as `CF_HTML` and
+Rich Text Format, and its files as `FileGroupDescriptorW` and
+`FileContents`, then as `CF_HDROP` once their copies are made; an `app:/`
+file goes as a copy, never as the app's own file. A touch or a pen does not
+lift there yet, and the drag shows the system's cursor without the node's
+picture (LLP 1094.000 D20).
 
 `beforeunload` is DOM's: the window is about to close or the app to quit
 (macOS: its close button, File ▸ Close Window, ⌘Q; the web: leaving the page).

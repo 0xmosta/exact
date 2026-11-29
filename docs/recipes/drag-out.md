@@ -3,7 +3,7 @@
 A node a person will lift and drop into another app (Notes, Photos, Files)
 says so with HTML's `draggable` attribute and declares what the drag
 carries (LLP 1094.000). A held press lifts it on iOS and Android, a mouse
-on the Mac and in Linux's Wayland window; on the web the browser drags it.
+on the Mac, Windows and Linux's Wayland; on the web the browser drags it.
 `tree` and `expect drag` work on all hosts.
 
 ```text

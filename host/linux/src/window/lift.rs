@@ -125,7 +125,8 @@ impl Lifts {
             Vec::new()
         };
         if let Some(html) = html.as_ref().filter(|_| copied.is_empty()) {
-            offers.push((HTML, ascii(html).into_bytes().into()));
+            let page = exact_painted::drag_formats::page_lengths(html);
+            offers.push((HTML, ascii(&page).into_bytes().into()));
         }
         let files = (!copied.is_empty()).then(|| Files {
             staging: Staging::new(copied, lift.assets, lift.app),
@@ -226,31 +227,12 @@ pub(super) fn uri_list(files: &[impl AsRef<Path>], url: &str) -> String {
 /// ASCII a numeric character reference, so no target's guess of a charset
 /// matters (D19). The canonical form quotes and escapes each `src`.
 pub(super) fn linked_html(html: &str, copies: &super::staging::Copies) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(at) = rest.find("<img src=\"") {
-        out.push_str(&rest[..at]);
-        let src_at = at + "<img src=\"".len();
-        let src_end = rest[src_at..].find('"').map_or(rest.len(), |e| src_at + e);
-        let tag_end = rest[src_end..]
-            .find('>')
-            .map_or(rest.len(), |e| src_end + e + 1);
-        let entry = rest[src_at..src_end]
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&");
-        if let Some(path) = copies.path_of(&entry) {
-            let uri = uri_list(&[path], "");
-            out.push_str("<img src=\"");
-            out.push_str(uri.trim_end());
-            out.push_str(&rest[src_end..tag_end]);
-        }
-        rest = &rest[tag_end..];
-    }
-    out.push_str(rest);
-    ascii(&out)
+    let linked = exact_painted::drag_formats::link_pictures(html, &mut |entry| {
+        copies
+            .path_of(entry)
+            .map(|path| uri_list(&[path], "").trim_end().to_string())
+    });
+    ascii(&exact_painted::drag_formats::page_lengths(&linked))
 }
 
 /// `html` with every character outside ASCII a numeric character reference.
