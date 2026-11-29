@@ -8,6 +8,29 @@ mod gpu_tests;
 mod data_crate_tests;
 
 #[test]
+fn default_media_artwork_only_identifies_phone_binaries() {
+    let dir = app("default-artwork");
+    let manifest = Manifest::read(&dir).unwrap();
+    let mut covered = manifest.clone();
+    covered.json["media_session"] = serde_json::json!({"default_artwork":"assets/cover.png"});
+    for (platform, target, packages_cover) in [
+        ("ios", "aarch64-apple-ios", true),
+        ("android", "aarch64-linux-android", true),
+        ("ios", "aarch64-apple-tvos", false),
+        ("ios", "aarch64-apple-watchos", false),
+    ] {
+        let build = |m| {
+            compatibility_with_trust(&dir, platform, target, m, Some(""), "development").unwrap()
+        };
+        assert_eq!(
+            build(&manifest).id != build(&covered).id,
+            packages_cover,
+            "{target}"
+        );
+    }
+}
+
+#[test]
 fn the_baked_painter_round_trips_per_host_without_changing_bundle_compatibility() {
     let dir = app("painter-config");
     let mut manifest = Manifest::read(&dir).unwrap();

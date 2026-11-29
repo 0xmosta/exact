@@ -15,6 +15,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.Futures
@@ -26,6 +27,10 @@ import dev.exact.canvas.ForegroundServices
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private val notifications get() = getSystemService(NotificationManager::class.java)
+    private val smallIcon by lazy {
+        resources.getIdentifier("exact_playback_icon", "drawable", packageName).takeIf { it != 0 }
+            ?: androidx.media3.ui.R.drawable.exo_notification_small_icon
+    }
     private val appName by lazy { applicationInfo.loadLabel(packageManager).toString() }
     private var selected: Playback? = null
     private var session: MediaSession? = null
@@ -93,7 +98,7 @@ class PlaybackService : MediaSessionService() {
     private fun notification(): Notification {
         val current = session
         val builder = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(MediaResources.drawable.exo_notification_small_icon)
+            .setSmallIcon(smallIcon)
             .setContentTitle(current?.player?.mediaMetadata?.title ?: appName)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -165,7 +170,10 @@ class PlaybackService : MediaSessionService() {
         private var starting = false
 
         fun claim(context: Context, player: Player, artwork: BitmapLoader, lost: () -> Unit): Playback? {
-            val claim = Playback(player, artwork, lost)
+            val loader = if (player is CoverPlayer) {
+                FallbackArtwork(player, artwork, CacheBitmapLoader(PlaybackArtwork(context)))
+            } else artwork
+            val claim = Playback(player, loader, lost)
             claims.add(claim)
             val live = service
             if (live == null && !starting) {

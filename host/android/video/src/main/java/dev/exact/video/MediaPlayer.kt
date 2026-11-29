@@ -36,6 +36,8 @@ import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
+import dev.exact.canvas.AssetRoot
 import dev.exact.canvas.AudioClaim
 import dev.exact.canvas.AudioFocus
 import dev.exact.canvas.MediaRecord
@@ -117,6 +119,11 @@ class MediaPlayer(
     private var pendingSeek: Double? = null
     private var seekLanded = false
     private var claim: AudioClaim? = null
+    private val defaultCover by lazy {
+        context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
+            .metaData?.getString("dev.exact.defaultMediaArtwork")?.takeIf { it.startsWith("assets/") }
+    }
+    private var coveredPlayer: CoverPlayer? = null
     private val focusType: String? = audioSession(context).takeIf { it == "playback" }
     private var playback: AutoCloseable? = null
     private var wakeMode = C.WAKE_MODE_NONE
@@ -165,6 +172,11 @@ class MediaPlayer(
     }
 
     override fun update(props: JSONObject, width: Int, height: Int, from: MediaRecord.Resume?) {
+        if (claimPlayback != null) defaultCover?.let { path ->
+            val cover = Uri.fromFile(File(AssetRoot.of(context), path))
+            val existing = coveredPlayer
+            if (existing == null) coveredPlayer = CoverPlayer(exo, cover) else existing.cover = cover
+        }
         val before = if (from != null) runCatching { JSONObject(from.applied) }.getOrNull() else applied
         generation = props.optInt("generation")
         // Full screen holds the player on the controller it was entered with.
@@ -805,7 +817,7 @@ class MediaPlayer(
             }
         }
         if (playback == null) {
-            playback = claimPlayback.invoke(exo) {
+            playback = claimPlayback.invoke(coveredPlayer ?: exo) {
                 pause(author = false)
                 closePlayback()
                 pushState()

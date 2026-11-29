@@ -51,6 +51,7 @@ public struct ExactGeneration {
 /// The one Exact app this process links (LLP 1031 D1, D11).
 public final class ExactApp {
     public static let shared = ExactApp()
+    package internal(set) var defaultMediaArtwork = Bundle.main.object(forInfoDictionaryKey: "ExactDefaultMediaArtwork") as? String
     /// Where an image source, a declared font, or a deck page resolves:
     /// `EXACT_ASSETS`, else the bundle (iOS) or the working directory
     /// (macOS) — the way a page resolves against its URL.

@@ -1,9 +1,10 @@
 // App icons (LLP 1163): the manifest's `icons` and `color_scheme_dark.icons`,
 // what each file is, which file a host's slot takes, and the web's head.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { decodePng, encodePng, shrink } from './png.mjs';
+import { within } from './paths.mjs';
 import { schemeColours } from './scheme-colours.mjs';
 
 const TYPES = { png: 'image/png', svg: 'image/svg+xml', ico: 'image/x-icon' };
@@ -69,6 +70,38 @@ function readFacts(path) {
  * own, and a dark entry is `any` only; the same of each alternate (`alternateProblems`). */
 export function appIconProblems(manifest, dir) {
   return [...iconListProblems(manifest, dir), ...alternateProblems(manifest, dir)];
+}
+
+/** An installed phone binary keeps its declared path across signed updates. */
+export function missingMediaArtwork(inputs, assets) {
+  const cover = inputs.capabilities?.defaultMediaArtwork;
+  return cover && !assets.some(asset => asset.name === cover)
+    ? [`media_session.default_artwork: this binary requires ${cover}`] : [];
+}
+
+export function mediaArtworkProblems(manifest, dir) {
+  const cover = manifest.media_session?.default_artwork;
+  if (!cover) return [];
+  const file = resolve(dir, cover);
+  if (!cover.startsWith('assets/') || cover.split('/').some(part => !part || part === '.' || part === '..') ||
+      !existsSync(file) || !statSync(file).isFile() || !within(resolve(realpathSync(dir), 'assets'), realpathSync(file))) {
+    return ['media_session.default_artwork must name a bundled file under assets/'];
+  }
+  const name = cover.slice('assets/'.length);
+  const parts = name.split('/');
+  if (Buffer.byteLength(name) > 128 || /[^ -~]|\\/.test(name)) {
+    return ['media_session.default_artwork must use a printable ASCII path of at most 128 bytes after assets/, with forward slashes'];
+  }
+  // AAPT omits underscored directories, hidden files and common source-control and backup entries.
+  const excluded = parts.find((part, i) => part.startsWith('.') || /^(?:cvs|thumbs\.db|picasa\.ini)$/i.test(part) ||
+    part.endsWith('~') || (i < parts.length - 1 ? part.startsWith('_') : /\.scc$/i.test(part)));
+  if (excluded) return [`media_session.default_artwork: Android omits ${excluded} from packaged assets`];
+  let parent = dir;
+  for (const part of cover.split('/')) {
+    if (!readdirSync(parent).includes(part)) return ['media_session.default_artwork must match the case of the bundled path'];
+    parent = resolve(parent, part);
+  }
+  return [];
 }
 
 /** The name Apple gives an Icon Composer project: its directory's stem. */
