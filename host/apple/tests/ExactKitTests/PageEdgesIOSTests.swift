@@ -532,6 +532,34 @@ final class PageEdgesIOSTests: XCTestCase {
                        "the newest message ends at the composer's margin")
     }
 
+    /// The same transcript shows its end in every frame Core Animation commits once it is in the window, while its
+    /// route's bar inset, its reach and its composer's band come, each of which moves its offset: judged from the offset
+    /// each found, a reopened conversation's transcript showed its end a band low for a frame (Chat, 2026-11-28).
+    func testAPushedTranscriptShowsItsEndInEveryCommittedFrame() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the bars and the safe area are a scene window's") }
+        guard #available(iOS 26.0, *) else { throw XCTSkip("control bars are iOS 26's, where UIKit draws the edge effect over them") }
+        let (session, _) = try fixture("CONTROL_BARS")
+        var frames = 0, worst: (gap: CGFloat, at: String) = (0, "")
+        // After Core Animation's commit (its observer's order is 2,000,000): the frame just committed
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in
+            guard let list = session.presenter.views.values.first(where: { $0.props["testId"] == "transcript" }), list.window != nil,
+                  let sv = list.scroll as? ScrollView, sv.contentSize.height > sv.bounds.height else { return }
+            frames += 1
+            let end = sv.end(under: sv.adjustedContentInset), gap = abs(sv.contentOffset.y - end)
+            if gap > worst.gap { worst = (gap, "frame \(frames): offset \(sv.contentOffset.y), end \(end), insets \(sv.adjustedContentInset), size \(sv.bounds.size)") }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        session.presenter.press(try node(session, "pick-thread").id)
+        until("the push lands, the transcript under the bar and its composer") {
+            guard let list = session.presenter.views.values.first(where: { $0.props["testId"] == "transcript" }), list.window != nil else { return false }
+            return list.pageBand.top == 0 && list.pageBand.bottom > 0
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertGreaterThan(frames, 0, "frames were committed with the transcript in the window")
+        XCTAssertLessThanOrEqual(worst.gap, 1, "every committed frame shows the end: \(worst.at)")
+    }
+
     func testScrollTopIsKeptWhenTheBandGoes() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the status bar and the safe area are a scene window's") }
         let (session, view) = try fixture()
