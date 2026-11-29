@@ -49,6 +49,8 @@ extension NavigationHost {
     }
     #endif
 
+    var columnsLayoutHeld: Bool { split?.laysOutItself == true || tabSplits.values.contains { $0.laysOutItself } }
+
     /// Whether `nav` is a column of a split UIKit is moving, which lays its bars out itself.
     func columnLayoutHeld(_ nav: UINavigationController) -> Bool {
         if let split, split.holds(nav), split.laysOutItself { return true }

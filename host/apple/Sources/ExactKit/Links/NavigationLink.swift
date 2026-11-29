@@ -489,6 +489,10 @@ package protocol NavigationHosting: AnyObject {
     func coversChanged()
     func reportCovers()
     func fitOwner()
+    /// Whether UIKit is moving a split's columns, handing navigation items from one column's bar to the other's: it
+    /// lays those bars out itself, in its animation, and a layout forced meanwhile can find a bar showing an item
+    /// another bar holds, which UIKit asserts against (`SplitController.laysOutItself`).
+    var columnsLayoutHeld: Bool { get }
     func insetByUIKit(_ node: NodeView) -> Bool
     func clearanceInset(of scroll: UIScrollView) -> UIEdgeInsets
     /// Whether the kernel pads `route`'s top by its cover: a route whose title's scroller goes under the bar does not.
@@ -828,6 +832,7 @@ package final class NoNavigation: NavigationHosting {
     }
     /// The document stays in the scrolling viewport: no native container takes the whole view.
     package func fitOwner() { presenter.hostDocument(fixed: false) }
+    package var columnsLayoutHeld: Bool { false }
     package func clearanceInset(of scroll: UIScrollView) -> UIEdgeInsets { .zero }
     /// An arrangement's scroller is inset by UIKit, as with navigation.
     package func insetByUIKit(_ node: NodeView) -> Bool {

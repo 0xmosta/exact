@@ -654,10 +654,12 @@ public final class ExactView: UIView {
             regions = LayoutRegionsIOS.insets(of: self, viewport: cover ? frame : frame.intersection(bounds.inset(by: safe)))
         }
         presenter.placeDocumentMount()
-        // Establish UIKit's containing bounds before sampling route blocks.
+        // Establish UIKit's containing bounds before sampling route blocks, except while UIKit moves a split's columns
+        // (a fold collapsing it, in UIKit's rotation): it lays them out itself, and laying their bars out here can
+        // assert. The routes report their blocks as that layout runs (`viewDidLayoutSubviews`).
         if let owner = presenter.navigation.primaryOwner ?? presenter.navigation.bootHolder {
             presenter.navigation.fitOwner()
-            owner.view.layoutIfNeeded()
+            if !presenter.navigation.columnsLayoutHeld { owner.view.layoutIfNeeded() }
         }
         guard size.width > 0, size.height > 0 else { return }
         // The fold (LLP 1078 D5): the container's active division regions,
