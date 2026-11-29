@@ -762,7 +762,7 @@ package final class Presenter {
     /// host), and never while a batch is being applied — it waits for the
     /// batch to finish, then goes if its view survived it.
     private(set) package var applying = false
-    private var waiting: [(UInt32?, () -> Void)] = []
+    private var waiting: [(UInt32?, () -> Void, dropped: () -> Void)] = []
     /// Paragraphs whose presented colour a batch changed, painted as it ends.
     var presentedText: Set<UInt32> = []
     /// Each painted popover's region not yet told the kernel, the latest, with the view it is for (`tellRegion`).
@@ -775,7 +775,10 @@ package final class Presenter {
     var changedText: Set<UInt32> = []
     func send(_ id: UInt32, _ f: @escaping () -> Void) {
         guard textHost(id) != nil else { return }
-        if applying { waiting.append((id, f)) } else { navigation.finishBootOwner(); f() }
+        guard applying else { navigation.finishBootOwner(); return f() }
+        // The person's act it is sent in, which it lands as part of, or which its dropping releases
+        let act = session?.carryAct()
+        waiting.append((id, { [weak self] in self?.session?.resumeAct(act, f) ?? f() }, { [weak self] in self?.session?.releaseAct(act) }))
     }
     package func hover(_ view: NodeView, _ over: Bool) {
         if over { hoverInline(nil) }
@@ -832,7 +835,7 @@ package final class Presenter {
     private(set) var resetting = false
     /// Work for after the batch being applied, or now: a hatch's act on an
     /// authored element never lands inside a batch (LLP 1075.003 §3.4).
-    package func afterBatch(_ work: @escaping () -> Void) { if applying { waiting.append((nil, work)) } else { work() } }
+    package func afterBatch(_ work: @escaping () -> Void) { if applying { waiting.append((nil, work, {})) } else { work() } }
     /// Symbols and projected controls report after the batch that creates
     /// them: all sizes from a turn reach the runner under one layout.
     private struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
@@ -957,7 +960,7 @@ package final class Presenter {
                 videoVisibility?.changed()
                 let q = waiting
                 waiting = []
-                for (id, f) in q where id.map({ textHost($0) != nil }) ?? true { f() }
+                for (id, f, dropped) in q { if id.map({ textHost($0) != nil }) ?? true { f() } else { dropped() } }
                 scrollPump.batchApplied()
                 ApplyProfile.time("pass.leaves") { leaves?.batchApplied(moved: moved) }
                 #if os(iOS)

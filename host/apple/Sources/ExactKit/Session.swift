@@ -292,6 +292,8 @@ package struct WeakSession {
 /// One runner, one plan, one clock (LLP 1031 D1).
 public final class ExactSession {
     var budgetWarning: String?
+    /// The person's act whose dispatches are being made (`PersonActs.swift`).
+    var currentAct: PersonAct?
     public enum State: Equatable {
         case created
         case ready
@@ -545,6 +547,7 @@ public final class ExactSession {
         webviews = MediaLink.makeWeb?() ?? NoWebViews()
         frames = Frames()
         presenter.session = self; RowReuse.adopt(self)
+        runtime.marksAct = { [unowned self] in marksAct }
         #if os(iOS)
         let flatNodes = ProcessInfo.processInfo.environment["EXACT_FLAT_NODES"] != "0"
         #else

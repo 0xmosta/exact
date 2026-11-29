@@ -65,7 +65,7 @@ extension Runtime {
     func change(_ view: UInt32, _ value: String, selection: FieldSelection? = nil, now: Double) -> Batch {
         return on {
             let n = write(selection?.payload(value) ?? value)
-            return read(exact_dispatch(rt, view, selection == nil ? 1 : 41, n, now))
+            return read(exact_dispatch(rt, view, (selection == nil ? 1 : 41) | actMark, n, now))
         }
     }
     /// A text field's value as it moves: HTML's `input` (LLP 1069.001 D4),
@@ -73,17 +73,17 @@ extension Runtime {
     func input(_ view: UInt32, _ value: String, selection: FieldSelection? = nil, now: Double) -> Batch {
         return on {
             let n = write(selection?.payload(value) ?? value)
-            return read(exact_dispatch(rt, view, selection == nil ? 23 : 40, n, now))
+            return read(exact_dispatch(rt, view, (selection == nil ? 23 : 40) | actMark, n, now))
         }
     }
     /// The scripted replacement's one input, with its DOM inputType (kind 48).
     func replacementInput(_ view: UInt32, _ value: String, _ selection: FieldSelection, now: Double) -> Batch {
-        on { read(exact_dispatch(rt, view, 48, write(selection.payload(value)), now)) }
+        on { read(exact_dispatch(rt, view, 48 | actMark, write(selection.payload(value)), now)) }
     }
     /// A text field's `select` (kind 42, x2apps codeedit #2): its value and
     /// the selection it now has.
     func fieldSelect(_ view: UInt32, _ value: String, _ selection: FieldSelection, now: Double) -> Batch {
-        on { read(exact_dispatch(rt, view, 42, write(selection.payload(value)), now)) }
+        on { read(exact_dispatch(rt, view, 42 | actMark, write(selection.payload(value)), now)) }
     }
     /// The wall clock owns time, or the agent's clock does (the timers RFC, D1).
     func liveClock(_ yes: Bool) { setLiveClock(yes ? { ExactEnv.wall() } : nil) }

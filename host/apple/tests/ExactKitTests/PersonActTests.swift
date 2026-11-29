@@ -1,0 +1,128 @@
+import XCTest
+@testable import ExactKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// The person's acts and the budget of geometry corrections (LLP 1123 D6, `PersonActs.swift`). The fixture's box is
+/// one point wider than its own fact reads, so each delivery corrects it again until the budget is spent; only an act
+/// the host marks renews it.
+final class PersonActTests: XCTestCase {
+    /// Under the marked budget a press no act carries, a script's, leaves the spent budget spent, and the same press as
+    /// the person's act renews it once.
+    func testOnlyThePersonsActRenewsTheBudget() throws {
+        try withFixture(marked: true) { session, settled, tap in
+            let held = settled()
+            session.presenter.press(tap)
+            XCTAssertEqual(settled(), held, "an unmarked press renews nothing")
+            session.personAct { session.presenter.press(tap) }
+            let renewed = settled()
+            XCTAssertGreaterThan(renewed, held, "the act renews the budget")
+            session.presenter.press(tap)
+            XCTAssertEqual(settled(), renewed)
+        }
+    }
+
+    /// Without the mode the host marks nothing and each press starts a chain of its own, as before the budget.
+    func testUnmarkedSessionsKeepTheChain() throws {
+        try withFixture(marked: false) { session, settled, tap in
+            let held = settled()
+            session.presenter.press(tap)
+            XCTAssertGreaterThan(settled(), held)
+        }
+    }
+
+    private func withFixture(marked: Bool, _ body: (ExactSession, () -> Double, UInt32) throws -> Void) throws {
+        let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_GEOMETRY_ACTS_PLAN"])))
+        #if os(macOS)
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        #else
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        defer { window.isHidden = true }
+        #endif
+        let session = ExactApp.shared.makeSession(label: "person-acts")
+        defer { session.destroy() }
+        #if os(macOS)
+        window.contentView = session.presenter.viewport
+        #else
+        session.presenter.viewport.frame = window.bounds
+        window.addSubview(session.presenter.viewport)
+        window.makeKeyAndVisible()
+        #endif
+        session.runtime.setLaunchModes(flatNodes: false, ownerLayout: false, markInputs: marked)
+        XCTAssertNil(session.boot(plan: plan, size: CGSize(width: 400, height: 400)).error)
+        func node(_ id: String) -> NodeView? { session.presenter.views.values.first { $0.props["testId"] == id } }
+        // The box's width once the corrections stop: the same for a quarter of a second
+        func settled() -> Double {
+            var last = node("w")?.props["text"], since = Date()
+            let end = Date().addingTimeInterval(10)
+            while Date() < end, Date().timeIntervalSince(since) < 0.25 {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                let now = node("w")?.props["text"]
+                if now != last { (last, since) = (now, Date()) }
+            }
+            return Double(last ?? "") ?? -1
+        }
+        try body(session, settled, try XCTUnwrap(node("tap")?.id))
+    }
+}
+
+#if os(iOS)
+/// The window's dispatch of a real touch is the person's act (`WindowActs`): a tap on a button and a tap on nothing in
+/// the session's view each renew the budget once.
+final class PersonActTouchIOSTests: XCTestCase {
+    func testARealTapInTheSessionsViewRenewsTheBudget() throws {
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "the window dispatches a real touch")
+        }
+        let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_GEOMETRY_ACTS_PLAN"])))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = ExactWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let session = ExactApp.shared.makeSession(label: "person-acts-touch")
+        defer { session.destroy() }
+        let view = ExactView(session: session)
+        host.view.addSubview(view)
+        view.frame = host.view.bounds
+        session.runtime.setLaunchModes(flatNodes: false, ownerLayout: false, markInputs: true)
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        view.layoutIfNeeded()
+        func node(_ id: String) -> NodeView? { session.presenter.views.values.first { $0.props["testId"] == id } }
+        func settled() -> Double {
+            var last = node("w")?.props["text"], since = Date()
+            let end = Date().addingTimeInterval(10)
+            while Date() < end, Date().timeIntervalSince(since) < 0.25 {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                let now = node("w")?.props["text"]
+                if now != last { (last, since) = (now, Date()) }
+            }
+            return Double(last ?? "") ?? -1
+        }
+        let touch = try TouchRunner(self)
+        defer { touch.connection.cancel() }
+        func tap(_ point: CGPoint) throws {
+            var request = try TouchRunner.aim(window.convert(point, to: scene.coordinateSpace), in: window)
+            request["op"] = "tap"
+            XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
+        }
+        let held = settled()
+        let button = try XCTUnwrap(node("tap"))
+        try tap(button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: window))
+        let pressed = settled()
+        XCTAssertGreaterThan(pressed, held, "a tap on the button renews the budget")
+        XCTAssertEqual(node("taps")?.props["text"], "1")
+        // Below the column, in the session's view, where nothing hears it
+        try tap(view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.maxY - 40), to: window))
+        XCTAssertGreaterThan(settled(), pressed, "a tap on nothing renews it too")
+    }
+}
+#endif
