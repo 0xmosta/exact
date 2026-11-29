@@ -95,7 +95,7 @@ class HostedTouchTest {
                         ((Float.fromBits(reply[i + 3]) + moved.sumOf { it.second.toDouble() }.toFloat()) / scale).toBits(),
                         ((Float.fromBits(reply[i + 4]) + moved.sumOf { it.third.toDouble() }.toFloat()) / scale).toBits(),
                         0, 0, (Float.fromBits(reply[i + 5]) / scale).toBits(),
-                        (Float.fromBits(reply[i + 6]) / scale).toBits())
+                        (Float.fromBits(reply[i + 6]) / scale).toBits(), 0)
                 }.toIntArray()
             }
             @Implementation @JvmStatic fun sheetDrag(index: Int, generation: Int, top: Float, ended: Boolean, velocity: Float) {}
@@ -1007,7 +1007,7 @@ class HostedTouchTest {
         val shown = requireNotNull(indicator.parent)
         assertNotSame("the indicator is in the root's overlay, not among its children", f.parent, shown)
         assertTrue(indicator.spinning)
-        scrolling.told(intArrayOf(1f.toBits(), 9, 2 or 16 or 32, 0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits()))
+        scrolling.told(intArrayOf(1f.toBits(), 9, 2 or 16 or 32, 0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0))
         Engine.reply[4] = 2 or 16 or 32
         Engine.reply[Engine.reply.lastIndex] = 7
         Engine.takesLongPress = true

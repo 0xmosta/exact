@@ -157,6 +157,9 @@ class ScrollTouchTest {
             field("feedCount").setInt(view, 1)
             (field("feedIds").get(view) as IntArray)[0] = 21
             (field("feedTops").get(view) as FloatArray)[0] = 1220f
+            (field("feedGroups").get(view) as IntArray)[0] = 7
+            // The rows' group node, which the last stream drew and the reader's move translates
+            ReflectionHelpers.getField<HashMap<Int, RenderNode>>(view, "groups")[7] = RenderNode("group")
             val scrolling = field("scrolling").get(view) as Scrolling
             scrolling.told(intArrayOf(1f.toBits(), 7, 14, 0, 0, 0, 0, 0, 0, 800f.toBits(), 0))
             natives.lazy = true
