@@ -375,12 +375,15 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             owner.setNeedsDisplay()
         }
         adopt(owner, tabs)
-        // A bar new under its owner is made and placed with no animation inside one UIKit has open; one that showed moves with its owner
-        owner.moveOrPlace(new: bars[owner.id]?.superview !== owner) { placeBar(owner, tabs, faces) }
+        // A bar new under its owner is made and placed at once; one that showed moves with its owner in an animation
+        // UIKit has open. A new selection on a bar that showed is UIKit's to animate, so it is set after the placement.
+        let new = bars[owner.id]?.superview !== owner, shown = !new && presenter.showed(owner)
+        owner.moveOrPlace(new: new) { placeBar(owner, tabs, faces, choosing: !shown) }
+        if shown, let bar = bars[owner.id] { choose(bar, tabs, faces) }
     }
 
     /// `owner`'s tab bar, made if it has none, for `tabs` and their faces: its items and its place.
-    private func placeBar(_ owner: NodeView, _ tabs: [NodeView], _ faces: [TabBarFace]) {
+    private func placeBar(_ owner: NodeView, _ tabs: [NodeView], _ faces: [TabBarFace], choosing: Bool) {
         let bar = bars[owner.id] ?? {
             let value = ExactTabBar(ownerID: owner.id)
             value.delegate = self
@@ -424,15 +427,19 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             // Its name is the tab's, as the hidden tab's was (astra's code review).
             if item.accessibilityLabel != face.label { item.accessibilityLabel = face.label }
         }
+        if choosing { choose(bar, tabs, faces) }
+        owner.bringSubviewToFront(bar)
+        measure(owner, bar)
+    }
+
+    /// `bar`'s selected item, the selected tab's. It takes the authored accent, else UIKit's tint; the rest keep the
+    /// bar's own face. (Title attributes through a UITabBarAppearance replace the bar's own rendering of every title;
+    /// not used.)
+    private func choose(_ bar: UITabBar, _ tabs: [NodeView], _ faces: [TabBarFace]) {
         let selected = tabs.firstIndex { $0.props["accessibilitySelected"] == "true" }
         let item = selected.flatMap { bar.items?[$0] }
         if bar.selectedItem !== item { bar.selectedItem = item }
-        // The selected item takes the authored accent, else UIKit's tint;
-        // the rest keep the bar's own face. (Title attributes through a UITabBarAppearance
-        // replace the bar's own rendering of every title; not used.)
         if let selected, bar.tintColor != faces[selected].tint { bar.tintColor = faces[selected].tint }
-        owner.bringSubviewToFront(bar)
-        measure(owner, bar)
     }
 
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
@@ -495,18 +502,22 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             decide(owner, "projected to UISegmentedControl (\(tabs.count) segments)")
             for tab in tabs { tab.rejectNativeActiveProperties(on: "UISegmentedControl") }
             adopt(owner, tabs)
-            // Content and choice are set unanimated; UIKit moves its selection to a new choice in its own animation
-            // at its next layout. The control's box and its segments' layout follow the tablist's (`moveOrPlace`): a
-            // control new under it takes its place at once, and one that showed moves and lays its segments out in
-            // the animation UIKit has open, as UIKit's own control resized in one does.
-            let new = controls[owner.id]?.superview !== owner
-            UIView.performWithoutAnimation { segment(owner, tabs) }
+            // The control's content, box and segments' layout follow the tablist's (`moveOrPlace`): a control new
+            // under it takes its place at once, one that showed moves and lays its segments out in an animation UIKit
+            // has open, as UIKit's own control resized in one does, and with none open it is laid out at once, as
+            // its parts would otherwise slide from where an earlier layout put them. A new choice on a control that
+            // showed is UIKit's to animate, at its next layout, so it is set after the control is laid out; any
+            // other choice is set with its content.
+            let new = controls[owner.id]?.superview !== owner, shown = !new && presenter.showed(owner)
+            UIView.performWithoutAnimation { segment(owner, tabs, choosing: !shown) }
             owner.moveOrPlace(new: new) { place(owner) }
+            if shown, let control = controls[owner.id] { choose(control, tabs) }
         }
     }
 
-    /// `owner`'s segmented control, made if it has none, for `tabs`: its segments and its state (`place` puts it in its box).
-    private func segment(_ owner: NodeView, _ tabs: [NodeView]) {
+    /// `owner`'s segmented control, made if it has none, for `tabs`: its segments and its state, its choice too where
+    /// `choosing` (`place` puts it in its box).
+    private func segment(_ owner: NodeView, _ tabs: [NodeView], choosing: Bool) {
         let control = controls[owner.id] ?? {
             let value = ExactSegmentedControl(ownerID: owner.id)
             value.addTarget(self, action: #selector(changed(_:)), for: .valueChanged)
@@ -542,6 +553,14 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         control.segmentIDs = tabs.map { $0.props["testId"] }
         control.segmentOwners = tabs.map(\.id)
         control.segmentUnavailable = tabs.map { $0.disabled || $0.ariaUnavailable }
+        if choosing { choose(control, tabs) }
+        // Joins its owner holding its segments and choice: UIKit animates a choice made in a window, so a control
+        // given its first choice there would slide to it as it first shows
+        if control.superview !== owner { owner.addSubview(control) }
+    }
+
+    /// `control`'s choice, the chosen tab's.
+    private func choose(_ control: ExactSegmentedControl, _ tabs: [NodeView]) {
         let selected = tabs.firstIndex(where: Self.chosen) ?? UISegmentedControl.noSegment
         // A choice the finger made and the control has not reported yet
         // stays; resetting it would make the report name the old segment.
@@ -549,9 +568,6 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             control.selectedSegmentIndex = selected
         }
         if control.selectedSegmentIndex == selected { control.settled = selected }
-        // Joins its owner holding its segments and choice: UIKit animates a choice made in a window, so a control
-        // given its first choice there would slide to it as it first shows
-        if control.superview !== owner { owner.addSubview(control) }
     }
 
     /// `owner`'s control in its box, and its segments laid out there.
