@@ -1202,9 +1202,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         if adaptingSplit(holding: navigationController) != nil {
             if let transition = pushOrPop(on: navigationController), transition.viewController(forKey: .to) === viewController {
                 let swipe: Swipe? = transition.initiallyInteractive ? popSource(transition, on: navigationController) : nil
-                transition.animate(alongsideTransition: nil) { [weak self, weak navigationController] context in
+                endingSwipe(transition, on: navigationController) { [weak self, weak navigationController] cancelled in
                     guard let self, let navigationController else { return }
-                    transitionEnded(navigationController, swipe: swipe, cancelled: context.isCancelled)
+                    transitionEnded(navigationController, swipe: swipe, cancelled: cancelled)
                 }
             }
             return
@@ -1242,9 +1242,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             NavigationRules.poppedTop(selected: key, inspecting: key, shownKeys: shownKeys) {
             split.closeInspector(along: transition)
         }
-        transition.animate(alongsideTransition: nil) { [weak self, weak navigationController] context in
+        endingSwipe(transition, on: navigationController) { [weak self, weak navigationController] cancelled in
             guard let self, let navigationController else { return }
-            transitionEnded(navigationController, swipe: swipe, cancelled: context.isCancelled)
+            transitionEnded(navigationController, swipe: swipe, cancelled: cancelled)
         }
         #if os(iOS)
         crossFlights(transition, to: viewController, in: navigationController)
@@ -1323,10 +1323,11 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // Finish the departed search field while its authored handlers still exist
         if !cancelled, follows(navigationController) {
             for route in poppedByUIKit() where pops(route, on: navigationController) {
-                // Its edit can end during a later move of the split: the end is tested again then
+                // Its edit can end during a later move of the split: the end is tested again then, in the swipe's act
+                let carried = CarriedAct(in: presenter.session)
                 if route.search?.endEditing(completion: { [weak self, weak navigationController] in
                     guard let self, let navigationController else { return }
-                    transitionEnded(navigationController, swipe: swipe, cancelled: cancelled)
+                    carried.run { self.transitionEnded(navigationController, swipe: swipe, cancelled: cancelled) }
                 }) == true { return }
             }
         }
@@ -1338,8 +1339,12 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         guard follows(navigationController), let viewController = navigationController.topViewController else { return }
         if nativeMove != .ownerRemoved { nativeMove = .transition }
         stopRevealing()
-        // The route a pop took away keeps its block until it leaves the stack (LLP 1123 D2)
-        defer { presenter.owners.publish() }
+        // The route a pop took away keeps its block until it leaves the stack (LLP 1123 D2); a swipe's act ends once
+        // this sample is told
+        defer {
+            presenter.owners.awaitSample(presenter.session?.carryAct())
+            presenter.owners.publish()
+        }
         defer {
             // Tree updates during UIKit's transition retain their latest
             // intent. Apply it once the native stack is available again.

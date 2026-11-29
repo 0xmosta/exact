@@ -109,6 +109,34 @@ extension ExactSession {
     }
 }
 
+/// Work queued as part of the person's act (`ExactSession.carryAct`), held by what will run it: `run` runs it in the
+/// act, and once nothing holds it any more unrun (a completion its source drops), the act lets it go on the next turn
+/// and still ends.
+package final class CarriedAct {
+    private weak var session: ExactSession?
+    private var act: PersonAct?
+
+    /// The current act's, carried; none outside an act.
+    package init(in session: ExactSession?) {
+        self.session = session
+        act = session?.carryAct()
+    }
+
+    /// Run `work` as part of the act; once it has run, later work runs with no act.
+    package func run(_ work: () -> Void) {
+        let act = self.act
+        self.act = nil
+        guard let session else { return work() }
+        session.resumeAct(act, work)
+    }
+
+    // Release on a fresh turn: whatever drops the work may be inside a runtime call or a batch being applied
+    deinit {
+        guard let act, let session else { return }
+        DispatchQueue.main.async { session.releaseAct(act) }
+    }
+}
+
 extension Presenter {
     /// `work` as the person's act in this presenter's session (`ExactSession.personAct`), or alone without one: a
     /// menu's, an alert's or a select's choice, which UIKit runs after the touch that made it.

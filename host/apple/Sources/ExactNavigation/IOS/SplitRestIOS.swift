@@ -13,8 +13,8 @@ final class SplitRest {
         /// r1's Back, which leaves N1's routes in N1; once UIKit expands they show beside the list again, so the pass
         /// follows the record whatever N1 then holds.
         case pops([RouteController], withDetail: Bool)
-        /// A column's push or pop that ended, with its swipe and result.
-        case ended(nav: Weak<UINavigationController>, swipe: NavigationHost.Swipe?, cancelled: Bool)
+        /// A column's push or pop that ended, with its swipe and result, and the swipe's act (LLP 1123 D6).
+        case ended(nav: Weak<UINavigationController>, swipe: NavigationHost.Swipe?, cancelled: Bool, act: CarriedAct)
     }
     var records: [Record] = []
     /// A move began and its pass has not run.
@@ -65,7 +65,7 @@ extension NavigationHost {
 
     /// Record a column's push or pop that ended while its split moved: its Back, if any, comes in the pass.
     func recordTransitionEnd(_ nav: UINavigationController, swipe: Swipe?, cancelled: Bool) {
-        splitRest.records.append(.ended(nav: .init(nav), swipe: swipe, cancelled: cancelled))
+        splitRest.records.append(.ended(nav: .init(nav), swipe: swipe, cancelled: cancelled, act: CarriedAct(in: presenter.session)))
         requestSplitReconcile()
     }
 
@@ -127,7 +127,8 @@ extension NavigationHost {
             }
             switch splitRest.records.removeFirst() {
             case let .pops(routes, withDetail): followPops(recorded: routes, withDetail: withDetail)
-            case let .ended(nav, swipe, cancelled): if let nav = nav.value { transitionEnded(nav, swipe: swipe, cancelled: cancelled) }
+            case let .ended(nav, swipe, cancelled, act):
+                act.run { if let nav = nav.value { transitionEnded(nav, swipe: swipe, cancelled: cancelled) } }
             }
         }
         splitRest.replaying = false

@@ -34,6 +34,22 @@ final class PersonActTests: XCTestCase {
         }
     }
 
+    /// Work an act carries (`CarriedAct`) holds the act open until it has run, or until nothing holds it any more
+    /// unrun; either way the act renews once.
+    func testACarriedActEndsWhetherItsWorkRunsOrIsDropped() throws {
+        try withFixture(marked: true) { session, settled, _ in
+            let held = settled()
+            var carried: CarriedAct? = session.personAct { CarriedAct(in: session) }
+            XCTAssertEqual(settled(), held, "the act waits for its carried work")
+            carried?.run {}
+            let ran = settled()
+            XCTAssertGreaterThan(ran, held, "it ends once the work has run")
+            carried = session.personAct { CarriedAct(in: session) }
+            XCTAssertEqual(settled(), ran, "the act waits for its carried work")
+            carried = nil
+            XCTAssertGreaterThan(settled(), ran, "it ends once nothing holds the work")
+        }
+    }
 }
 
 extension XCTestCase {
