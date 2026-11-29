@@ -509,16 +509,21 @@ final class DragOutIOSTests: XCTestCase {
 
     /// LLP 1094.000 D17: an `app:/` file's load returns its progress at once,
     /// which counts the copy to the file's size; a cancel before the copy,
-    /// during it and as it ends each answers the user's cancel once and
-    /// removes that load's folder alone, and the lift's other loads go on.
+    /// during it and as it ends each answers the user's cancel once, journals
+    /// it to the session, and removes that load's folder alone, and the
+    /// lift's other loads go on.
     func testAnAppFilesLoadCountsItsCopyAndItsCancelStopsIt() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drag-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("big.bin"), size = 48 << 20
         try Data(count: size).write(to: file)
+        let session = ExactApp.shared.makeSession(label: "drag-out-cancel")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(size: CGSize(width: 390, height: 844)).error)
+        let cancels = { session.agent(#"{"op":"logs","since":0}"#).components(separatedBy: "drag: app:/data/big.bin could not be read: the destination cancelled its copy").count - 1 }
         let scratch = DragItems.Scratch()
-        let load = DragItems.appFile("app:/data/big.bin", "big.bin", scratch, DragFiles.Journal(), open: { _, _ in .success(Darwin.open(file.path, O_RDONLY)) })
+        let load = DragItems.appFile("app:/data/big.bin", "big.bin", scratch, DragFiles.Journal(session: session), open: { _, _ in .success(Darwin.open(file.path, O_RDONLY)) })
         let loads = { (scratch: DragItems.Scratch) in Set((try? FileManager.default.contentsOfDirectory(atPath: scratch.directory.path)) ?? []) }
         /// One load: the progress it returned, then what it answered, and how often.
         func run(_ before: (Progress) -> Void = { _ in }, cancelAt: Int64? = nil) -> (Progress, URL?, Error?, Int) {
@@ -549,6 +554,7 @@ final class DragOutIOSTests: XCTestCase {
             XCTAssertEqual(answered, 1, name)
             XCTAssertEqual(loads(scratch), kept, "\(name): that load's folder alone goes")
         }
+        waitFor("each cancel is journaled") { cancels() == 2 }
         XCTAssertNil(run().2, "the lift's next load goes on")
         let delivered = loads(scratch)
         // An empty file's copy calls back for no block: a cancel once its total is set is read after the copy is closed
