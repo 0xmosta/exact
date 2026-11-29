@@ -61,9 +61,20 @@ struct Written {
 struct Slot {
     agent: ureq::Agent,
     context: Context,
+    /// Pool generation when this agent was created: slots from an older
+    /// generation are retired instead of reused after a foreground or network change.
+    network_generation: u64,
     /// The origins its agent's last requests went to, newest first: where
     /// it may hold a kept-alive connection (Exact patch 49).
     origins: Vec<String>,
+}
+
+static NETWORK_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Retire idle keep-alive pools opened before a foreground or default-network change.
+/// In-flight leases finish on their current agent and drop it instead of returning it.
+pub fn retire_idle_http_pools() {
+    NETWORK_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
 /// The origins a slot remembers.
@@ -71,6 +82,8 @@ const SLOT_ORIGINS: usize = 8;
 struct Pool {
     plain_idle: Mutex<Vec<Slot>>,
     tls_idle: Mutex<Vec<Slot>>,
+    #[cfg(test)]
+    generation: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 impl Pool {
     fn idle(&self, tls: bool) -> &Mutex<Vec<Slot>> {
@@ -79,6 +92,13 @@ impl Pool {
         } else {
             &self.plain_idle
         }
+    }
+    fn network_generation(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(generation) = &self.generation {
+            return generation.load(std::sync::atomic::Ordering::Acquire);
+        }
+        NETWORK_GENERATION.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 /// Idle agents retain their connection pools. Each in-flight response exclusively
@@ -96,6 +116,19 @@ impl RustlsHttpTransport {
             pool: Arc::new(Pool {
                 plain_idle: Mutex::new(Vec::new()),
                 tls_idle: Mutex::new(Vec::new()),
+                #[cfg(test)]
+                generation: None,
+            }),
+            proxy: ureq::Proxy::try_from_env(),
+        }
+    }
+    #[cfg(test)]
+    fn new_with_generation(generation: Arc<std::sync::atomic::AtomicU64>) -> Self {
+        Self {
+            pool: Arc::new(Pool {
+                plain_idle: Mutex::new(Vec::new()),
+                tls_idle: Mutex::new(Vec::new()),
+                generation: Some(generation),
             }),
             proxy: ureq::Proxy::try_from_env(),
         }
@@ -103,46 +136,50 @@ impl RustlsHttpTransport {
     pub fn roots(&self) -> Roots {
         tls_config().1
     }
+    fn make_slot(&self, tls: bool, network_generation: u64) -> Slot {
+        let context = Arc::new(Mutex::new(Current::default()));
+        let connector = ureq::unversioned::transport::ConnectProxyConnector::default()
+            .chain(CancellableConnector(context.clone()))
+            .chain(ureq::unversioned::transport::RustlsConnector::default())
+            .chain(Observe {
+                context: context.clone(),
+                proxied: self.proxy.is_some(),
+            });
+        let agent = ureq::Agent::with_parts(
+            agent_config(tls, self.proxy.clone()),
+            connector,
+            Resolver(context.clone()),
+        );
+        Slot {
+            agent,
+            context,
+            network_generation,
+            origins: Vec::new(),
+        }
+    }
     /// An idle agent: of those that went to `origin`, the one that went
     /// there most recently among its requests, the newest on a tie, so a
     /// request finds a connection another request left open to it whichever
     /// agent holds it (Exact patch 49); else the newest; or, when none is
     /// idle or `pooled` is false, a new one, whose pool is empty.
     fn lease(&self, signal: &AbortSignal, tls: bool, pooled: bool, origin: &str) -> Lease {
-        let idle = pooled
-            .then(|| {
-                let mut idle = self.pool.idle(tls).lock().unwrap();
-                let at = (idle.iter().enumerate())
-                    .filter_map(|(at, slot)| {
-                        let recent = slot.origins.iter().position(|o| o == origin)?;
-                        Some((recent, std::cmp::Reverse(at), at))
-                    })
-                    .min()
-                    .map(|(_, _, at)| at)
-                    .or(idle.len().checked_sub(1))?;
-                Some(idle.remove(at))
-            })
-            .flatten();
-        let slot = idle.unwrap_or_else(|| {
-            let context = Arc::new(Mutex::new(Current::default()));
-            let connector = ureq::unversioned::transport::ConnectProxyConnector::default()
-                .chain(CancellableConnector(context.clone()))
-                .chain(ureq::unversioned::transport::RustlsConnector::default())
-                .chain(Observe {
-                    context: context.clone(),
-                    proxied: self.proxy.is_some(),
-                });
-            let agent = ureq::Agent::with_parts(
-                agent_config(tls, self.proxy.clone()),
-                connector,
-                Resolver(context.clone()),
-            );
-            Slot {
-                agent,
-                context,
-                origins: Vec::new(),
-            }
-        });
+        let (idle, network_generation) = if pooled {
+            let mut idle = self.pool.idle(tls).lock().unwrap();
+            let network_generation = self.pool.network_generation();
+            idle.retain(|slot| slot.network_generation == network_generation);
+            let at = (idle.iter().enumerate())
+                .filter_map(|(at, slot)| {
+                    let recent = slot.origins.iter().position(|o| o == origin)?;
+                    Some((recent, std::cmp::Reverse(at), at))
+                })
+                .min()
+                .map(|(_, _, at)| at)
+                .or(idle.len().checked_sub(1));
+            (at.map(|at| idle.remove(at)), network_generation)
+        } else {
+            (None, self.pool.network_generation())
+        };
+        let slot = idle.unwrap_or_else(|| self.make_slot(tls, network_generation));
         {
             let mut current = slot.context.lock().unwrap();
             current.generation = current.generation.wrapping_add(1);
@@ -253,6 +290,9 @@ impl Drop for Lease {
             slot.origins.truncate(SLOT_ORIGINS);
         }
         let mut idle = self.pool.idle(self.tls).lock().unwrap();
+        if slot.network_generation != self.pool.network_generation() {
+            return;
+        }
         if idle.len() < 8 {
             idle.push(slot);
         }
@@ -1799,6 +1839,113 @@ mod tests {
         assert_eq!(transport.send(&Request::get(&b)).unwrap().body, b"ok");
         assert_eq!(transport.send(&Request::get(&a)).unwrap().body, b"ok");
         assert_eq!(at_a.load(Ordering::SeqCst), 1);
+    }
+
+    /// Bumping the pool generation retires idle keep-alive agents on the next
+    /// lease, preserves newer-generation slots even when a waiting lease was
+    /// blocked on the idle mutex across the bump, and lets an in-flight HTTP
+    /// exchange complete before dropping its stale slot instead of pooling it.
+    #[test]
+    fn network_generation_bump_retires_idle_and_inflight_keep_alive_slots() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://{addr}/");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (hold_enter_tx, hold_enter_rx) = std::sync::mpsc::channel();
+        let (hold_release_tx, hold_release_rx) = std::sync::mpsc::channel();
+        let hold_release = Arc::new(Mutex::new(Some(hold_release_rx)));
+        let hold_enter = Arc::new(Mutex::new(Some(hold_enter_tx)));
+        let counted = accepted.clone();
+        let stopping = stop.clone();
+        let server = std::thread::spawn(move || {
+            let mut workers = Vec::new();
+            for stream in listener.incoming() {
+                if stopping.load(Ordering::Acquire) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { break };
+                counted.fetch_add(1, Ordering::SeqCst);
+                let hold_enter = hold_enter.clone();
+                let hold_release = hold_release.clone();
+                workers.push(std::thread::spawn(move || {
+                    let (mut head, mut byte) = (Vec::new(), [0]);
+                    while stream.read_exact(&mut byte).is_ok() {
+                        head.push(byte[0]);
+                        if head.ends_with(b"\r\n\r\n") {
+                            let is_hold = head.starts_with(b"GET /hold ");
+                            head.clear();
+                            if is_hold {
+                                if let Some(tx) = hold_enter.lock().unwrap().take() {
+                                    let _ = tx.send(());
+                                }
+                                if let Some(rx) = hold_release.lock().unwrap().take() {
+                                    let _ = rx.recv();
+                                }
+                            }
+                            let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+                            if stream.write_all(reply).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }));
+            }
+            for worker in workers {
+                let _ = worker.join();
+            }
+        });
+
+        let generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let transport = Arc::new(RustlsHttpTransport::new_with_generation(generation.clone()));
+        assert_eq!(transport.send(&Request::get(&url)).unwrap().body, b"ok");
+        assert_eq!(transport.send(&Request::get(&url)).unwrap().body, b"ok");
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+
+        // Idle slot is retired on the next lease after a network change.
+        generation.fetch_add(1, Ordering::AcqRel);
+        assert_eq!(transport.send(&Request::get(&url)).unwrap().body, b"ok");
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
+        assert_eq!(transport.pool.plain_idle.lock().unwrap().len(), 1);
+
+        // An in-flight HTTP response held open across a generation bump finishes
+        // cleanly and drops its stale slot instead of returning it to the pool.
+        let held_transport = transport.clone();
+        let hold_url = format!("{url}hold");
+        let inflight = std::thread::spawn(move || held_transport.send(&Request::get(&hold_url)));
+        hold_enter_rx.recv().unwrap();
+        generation.fetch_add(1, Ordering::AcqRel);
+        hold_release_tx.send(()).unwrap();
+        assert_eq!(inflight.join().unwrap().unwrap().body, b"ok");
+        assert_eq!(transport.pool.plain_idle.lock().unwrap().len(), 0);
+        assert_eq!(transport.send(&Request::get(&url)).unwrap().body, b"ok");
+        assert_eq!(accepted.load(Ordering::SeqCst), 3);
+
+        // A waiting lease blocked on the idle mutex while generation bumps and a
+        // fresh-generation slot lands must preserve and reuse the fresh slot.
+        let waiting_transport = transport.clone();
+        let waiting_url = url.clone();
+        let mut guard = transport.pool.plain_idle.lock().unwrap();
+        let waiter =
+            std::thread::spawn(move || waiting_transport.send(&Request::get(&waiting_url)));
+        // Wait until `waiter` is inside `lease()` contending on the idle mutex.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // Bump generation while holding the idle mutex, mark the existing pooled
+        // slot as the new generation, and place a stale gen-0 slot ahead of it.
+        let fresh_gen = generation.fetch_add(1, Ordering::AcqRel) + 1;
+        guard[0].network_generation = fresh_gen;
+        guard.insert(0, transport.make_slot(false, 0));
+        drop(guard);
+        assert_eq!(waiter.join().unwrap().unwrap().body, b"ok");
+        // Waiter reused the fresh-gen slot (still 3 connections total) and dropped the stale gen-0 slot.
+        assert_eq!(accepted.load(Ordering::SeqCst), 3);
+        assert_eq!(transport.pool.plain_idle.lock().unwrap().len(), 1);
+
+        // Drop the transport first so idle keep-alive sockets close and server workers exit cleanly.
+        drop(transport);
+        stop.store(true, Ordering::Release);
+        let _ = std::net::TcpStream::connect(addr);
+        server.join().unwrap();
     }
 
     /// RFC 9110 §8.6: bodiless methods omit `Content-Length`, while methods

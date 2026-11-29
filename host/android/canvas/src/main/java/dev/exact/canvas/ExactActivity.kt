@@ -191,6 +191,7 @@ open class ExactActivity : Activity() {
         // exact2's thread, made before the assets are checked: it loads exact2's library meanwhile.
         owner()
         Native.trust(applicationContext)
+        HttpNetworkWatch.start(applicationContext)
         // The modules' implementations the APK carries answer their names (LLP 1133.001 D5).
         Extensions.bind(this)
         Setup.assets(applicationContext)
@@ -816,8 +817,9 @@ open class ExactActivity : Activity() {
         // What changed while the activity was stopped and is no configuration change.
         configure()
         natives?.lifecycle?.event(ViewLifecycle.START)
-        view.running(true)
+        // Retire stale HTTP pools and unhide before `view.running(true)` pumps the first resumed frame.
         Exact.hidden(false)
+        view.running(true)
         requests.foreground(true)
         if (measured) Exact.owner?.windowFrames?.attach(window)
         Extensions.started()

@@ -378,6 +378,8 @@ object Native {
     @JvmStatic external fun pictureChanged(source: String, revoked: Boolean)
     /** Activity visibility and the process's execution eligibility. On the host's thread. */
     @JvmStatic external fun hidden(hidden: Boolean, eligible: Boolean)
+    /** Retire idle HTTP keep-alive pools after Android replaces the default network. Any thread. */
+    @JvmStatic external fun resetHttpPool()
     /** The reader drew a frame of the running generation, which makes its boot good (LLP 1030.006 D5); whether to say
      * so again after the next. On the exact thread. */
     @JvmStatic external fun drew(): Boolean

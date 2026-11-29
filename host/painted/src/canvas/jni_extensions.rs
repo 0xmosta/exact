@@ -23,6 +23,11 @@ pub fn agent() -> bool {
     exact_runner::agent::carried()
 }
 
+/// Retire idle HTTP keep-alive pools after Android replaces the default network.
+pub fn reset_http_pool() {
+    ibex2::transport::retire_idle_http_pools();
+}
+
 /// The frame and input clock, ms, without waiting for the owner's thread
 /// (LLP 1133.009 D10 item 2). A capture lease shares the display's live time.
 pub fn now() -> f64 {
@@ -332,6 +337,15 @@ macro_rules! canvas_jni_extensions {
             eligible: jboolean,
         ) {
             with(|h| h.page_hidden(hidden == JNI_TRUE, eligible == JNI_TRUE));
+        }
+
+        /// Retire idle HTTP keep-alive pools after Android replaces the default network.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_resetHttpPool(
+            _env: *mut JNIEnv,
+            _class: jclass,
+        ) {
+            $crate::canvas::jni::jni_extensions::reset_http_pool();
         }
 
         /// The reader drew a frame of the running generation, on the exact

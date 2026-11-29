@@ -47,6 +47,7 @@ internal object Headless {
         // Stopped from the start: no reader takes a frame.
         owner.running(false)
         Native.trust(app)
+        HttpNetworkWatch.start(app)
         Extensions.bind(app)
         Setup.assets(app)
         owner.configure(Device.read(app))

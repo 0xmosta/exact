@@ -41,6 +41,7 @@ android {
             "../../../packages/fixtures/camera-calibration/android", "../../../packages/fixtures/camera-calibration/test",
             "../../../packages/clipboard/android", "../../../packages/clipboard/test",
             "../../../packages/contacts/android", "../../../packages/contacts/test",
+            "../../../packages/device/android", "../../../packages/device/test",
             "../../../packages/gamepad/android", "../../../packages/gamepad/test",
             "../../../packages/face-detection/android", "../../../packages/face-detection/test",
             "../../../packages/geofencing/android", "../../../packages/geofencing/test",

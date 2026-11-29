@@ -202,9 +202,10 @@ export function helperClassifications(group) {
     ["painted:host/painted/src/canvas/requests.rs", "CanvasHost::journal"],
   ]),
   group("session lifecycle", ["one-shot"], "host/session startup and platform configuration", "UI-owned",
-    "canvas/jni_start.rs starts or adopts the process's canvas session; canvas/tls.rs installs its Android trust provider.", [
+    "canvas/jni_start.rs starts or adopts the process's canvas session; canvas/tls.rs installs its Android trust provider; canvas/jni_extensions.rs retires idle HTTP pools on Android network changes.", [
     ["painted:host/painted/src/canvas/jni_start.rs", "Java_dev_exact_canvas_Native_adopt Java_dev_exact_canvas_Native_start Java_dev_exact_canvas_Native_startAsync"],
     ["painted:host/painted/src/canvas/tls.rs", "initialize Java_dev_exact_canvas_Native_trust"],
+    ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_resetHttpPool reset_http_pool"],
     ["runner:runner/src/launch_env.rs", "value"],
   ]),
   group("delivery", ["durable operation"], "installed app/update stream and its current reader", "durable",

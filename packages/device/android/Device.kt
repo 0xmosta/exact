@@ -40,7 +40,11 @@ class DeviceModule(context: ExtensionContext) : ExactExtension(context) {
     private var powerReceiver: BroadcastReceiver? = null
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    /** The default network's capabilities, from the callback; null until it first answers or when there is none. */
+    /** The current default network observed by callbacks or sampling; null when offline or unknown. */
+    private var defaultNetwork: Network? = null
+    /** Whether Android reports the current default network blocked for this app (e.g. Data Saver). */
+    private var networkBlocked = false
+    /** The current default network's capabilities; null until sampled or when there is none. */
     private var capabilities: NetworkCapabilities? = null
     private var networkKnown = false
 
@@ -48,7 +52,7 @@ class DeviceModule(context: ExtensionContext) : ExactExtension(context) {
         main.post {
             when (name) {
                 "getBattery" -> { startBattery(); reply(remember(name, battery(null))) }
-                "connection" -> { startNetwork(); reply(remember(name, network())) }
+                "connection" -> { startNetwork(); sampleNetwork(); reply(remember(name, network())) }
                 "powerState" -> { startPower(); reply(remember(name, powerState())) }
                 else -> reply(JSONObject().put("error", "NotSupportedError"))
             }
@@ -74,7 +78,7 @@ class DeviceModule(context: ExtensionContext) : ExactExtension(context) {
             when (name) {
                 "getBattery" -> batteryReceiver?.let { app.unregisterReceiver(it) }.also { batteryReceiver = null }
                 "connection" -> networkCallback?.let { connectivity.unregisterNetworkCallback(it) }.also {
-                    networkCallback = null; capabilities = null; networkKnown = false
+                    networkCallback = null; defaultNetwork = null; networkBlocked = false; capabilities = null; networkKnown = false
                 }
                 "powerState" -> {
                     powerReceiver?.let { app.unregisterReceiver(it) }
@@ -90,7 +94,7 @@ class DeviceModule(context: ExtensionContext) : ExactExtension(context) {
         if (!shown) return
         main.post {
             if (batteryReceiver != null) heard("getBattery", battery(null))
-            if (networkCallback != null) heard("connection", network())
+            if (networkCallback != null) reportNetwork()
             if (powerReceiver != null) heard("powerState", powerState())
         }
     }
@@ -146,21 +150,125 @@ class DeviceModule(context: ExtensionContext) : ExactExtension(context) {
     private fun startNetwork() {
         if (networkCallback != null) return
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(changed: Network, caps: NetworkCapabilities) {
-                main.post { capabilities = caps; networkKnown = true; heard("connection", network()) }
+            override fun onAvailable(network: Network) {
+                main.post {
+                    if (networkCallback !== this) return@post
+                    val active = connectivity.activeNetwork
+                    if (active != null && active != network) {
+                        sampleNetwork()
+                    } else {
+                        val caps = connectivity.getNetworkCapabilities(network)
+                        if (caps != null && (connectivity.activeNetwork == null || connectivity.activeNetwork == network)) {
+                            adoptNetwork(network, caps)
+                        } else {
+                            sampleNetwork()
+                        }
+                    }
+                    heard("connection", network())
+                }
+            }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                main.post {
+                    if (networkCallback !== this) return@post
+                    val active = connectivity.activeNetwork
+                    if (active != null && active != network) sampleNetwork()
+                    else if (defaultNetwork == null || defaultNetwork == network || active == network) adoptNetwork(network, caps)
+                    heard("connection", network())
+                }
             }
             override fun onLost(lost: Network) {
-                main.post { capabilities = null; networkKnown = true; heard("connection", network()) }
+                main.post {
+                    if (networkCallback !== this) return@post
+                    // Any live activeNetwork (a replacement, or `lost` returning as default) wins over a queued loss.
+                    if (connectivity.activeNetwork != null) sampleNetwork()
+                    else if (defaultNetwork == null || defaultNetwork == lost) loseNetwork()
+                    heard("connection", network())
+                }
             }
-            override fun onBlockedStatusChanged(blockedNetwork: Network, blocked: Boolean) {
-                main.post { heard("connection", network()) }
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                if (networkCallback === this && (defaultNetwork == null || defaultNetwork == network)) {
+                    networkBlocked = blocked
+                }
+                main.post {
+                    if (networkCallback !== this) return@post
+                    val active = connectivity.activeNetwork
+                    if (active != null && active != network) {
+                        sampleNetwork()
+                    } else if (defaultNetwork == null || defaultNetwork == network || active == network) {
+                        if (defaultNetwork == null) adoptNetwork(network, connectivity.getNetworkCapabilities(network))
+                        networkBlocked = blocked
+                        if (!blocked) sampleNetwork()
+                    }
+                    heard("connection", network())
+                }
             }
         }
         networkCallback = callback
         connectivity.registerDefaultNetworkCallback(callback, main)
-        // The answer now, before the callback's first: the active network, or none.
-        val active = connectivity.activeNetwork
-        capabilities = active?.let { connectivity.getNetworkCapabilities(it) }
+    }
+
+    private fun reportNetwork() {
+        sampleNetwork()
+        heard("connection", network())
+    }
+
+    private fun sampleNetwork() {
+        repeat(2) {
+            val active = connectivity.activeNetwork
+            if (active == null) {
+                // `activeNetwork` returns null when Data Saver blocks this app; keep the default network's
+                // capabilities while it still exists so `saveData` stays accurate even before `onBlockedStatusChanged`.
+                val known = defaultNetwork
+                val saver = connectivity.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+                if (known != null && (networkBlocked || saver)) {
+                    val knownCaps = connectivity.getNetworkCapabilities(known)
+                    if (knownCaps != null) {
+                        capabilities = knownCaps
+                        networkBlocked = true
+                        networkKnown = true
+                        return
+                    }
+                }
+                loseNetwork()
+                return
+            }
+            networkBlocked = false
+            val caps = connectivity.getNetworkCapabilities(active)
+            // Recheck `activeNetwork` after the lookup so a handoff during `getNetworkCapabilities` does not
+            // adopt a superseded network or flash offline.
+            if (connectivity.activeNetwork == active) {
+                adoptNetwork(active, caps)
+                return
+            }
+        }
+        if (connectivity.activeNetwork == null) {
+            val known = defaultNetwork
+            val saver = connectivity.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+            if (known != null && (networkBlocked || saver)) {
+                val knownCaps = connectivity.getNetworkCapabilities(known)
+                if (knownCaps != null) {
+                    capabilities = knownCaps
+                    networkBlocked = true
+                    networkKnown = true
+                    return
+                }
+            }
+            loseNetwork()
+        }
+    }
+
+    private fun adoptNetwork(network: Network, caps: NetworkCapabilities?) {
+        val switched = networkKnown && network != defaultNetwork
+        if (switched) networkBlocked = false
+        defaultNetwork = network
+        if (caps != null || switched) capabilities = caps
+        networkKnown = true
+    }
+
+    private fun loseNetwork() {
+        defaultNetwork = null
+        networkBlocked = false
+        capabilities = null
         networkKnown = true
     }
 

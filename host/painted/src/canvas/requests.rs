@@ -216,6 +216,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// Android's visibility and execution eligibility, composed by `Exact.executionEligible`
     /// from Activity and promoted service ownership. Release gated streams before returning.
     pub fn page_hidden(&mut self, hidden: bool, eligible: bool) {
+        if !hidden && self.p.host().runner().page().hidden {
+            ibex2::transport::retire_idle_http_pools();
+        }
         self.force |= self
             .p
             .page_execution(hidden, eligible, super::agent::seekable());

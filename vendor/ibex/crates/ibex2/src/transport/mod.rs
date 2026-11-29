@@ -43,7 +43,7 @@ pub use tls::initialize_android;
 ))]
 pub(crate) mod lookup;
 #[cfg(any(not(target_vendor = "apple"), feature = "portable-http"))]
-pub use rustls_http::RustlsHttpTransport;
+pub use rustls_http::{retire_idle_http_pools, RustlsHttpTransport};
 // A listening WebSocket (LLP 0059.000 §3.12): the platform's own on Apple,
 // TCP and rustls elsewhere (and in tests everywhere).
 #[cfg(all(feature = "websocket", target_vendor = "apple"))]
