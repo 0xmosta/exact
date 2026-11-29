@@ -111,8 +111,8 @@ private final class Fixture {
 }
 
 /// The display links Exact's code resumes, wherever in Exact they are made: while installed, a hook on `CADisplayLink`
-/// reads who resumed each link and keeps those Exact's code resumed. A development session's frame sampler, which
-/// release builds leave out, keeps a link of its own to measure the display's cadence (`FrameClock`); it is not counted.
+/// reads who resumed each link and keeps those Exact's code resumed. A frame sampler counts too: no build the agent did
+/// not launch runs one unasked (LLP 1079 D3).
 private final class ExactLinks {
     private let links = NSHashTable<CADisplayLink>.weakObjects()
     /// Each resume by Exact's code, with its first callers
@@ -161,8 +161,7 @@ private final class ExactLinks {
         let callers = Thread.callStackReturnAddresses.dropFirst().compactMap(Self.symbol).filter {
             !$0.hasPrefix(Self.testModule) && !$0.hasPrefix("$sSo") && !$0.contains("objc")
         }
-        guard let caller = callers.first, caller.range(of: #"^\$s\d+Exact"#, options: .regularExpression) != nil,
-              !caller.contains("FrameSampler") else { return }
+        guard let caller = callers.first, caller.range(of: #"^\$s\d+Exact"#, options: .regularExpression) != nil else { return }
         links.add(link)
         resumed?(callers.prefix(3).joined(separator: " ← "))
     }

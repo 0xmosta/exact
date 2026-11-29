@@ -326,8 +326,11 @@ public final class Agent {
             emit(["error": "canvas creation is still in flight"])
             return
         }
-        // A release build measures for `perf` from the agent's first request.
-        if !session.frameHealth.liveCapture, ExactEnv.agentFreezes || !ExactEnv.agentMode || op == "perf" { session.measurePerf(frameSampler: ExactEnv.agentFreezes || !ExactEnv.agentMode) }
+        // A release build counts work for `perf` from the agent's first request. No request starts a frame
+        // sampler, so a `--live` or attached session's reads stay passive (LLP 1079 D3).
+        if !session.frameHealth.liveCapture, ExactEnv.agentFreezes || !ExactEnv.agentMode || op == "perf" {
+            session.measurePerf()
+        }
         if Agent.worldRequest(req) { emit(tagged(world(req))); return }
         // `tap @t` / `type @t` answer a held device request in the library,
         // before any view is looked up (LLP 1069.007 D4).

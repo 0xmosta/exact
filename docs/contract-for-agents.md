@@ -1076,9 +1076,16 @@ writes and mutations keep their order; `exactIndependentHttp` remains the opt-ou
 requests that leave the ordered sequence altogether (including bypassing send barriers and
 using the independent lane's budget). [Native HTTP scheduling](reference.md#what-a-data-module-can-use)
 
-To capture a slow return in your own development app on a connected iPhone, tap
-with four fingers and choose **Save Trace**. On the Mac run
-`bun scripts/agent.mjs trace --phone <phone-UDID> --app <app-directory>` from the Exact repo.
+To capture a slow return in your own development app on a connected iPhone, tap with
+four fingers and choose **Save Trace**: it has the session's journal and work. On the
+Mac run `bun scripts/agent.mjs trace --phone <phone-UDID> --app <app-directory>` from
+the Exact repo to copy that trace. For its frames, choose **Record Frames** first,
+reproduce it, then choose **Record Frames** again to stop: the recording's trace is
+saved and put on the clipboard as compact JSON, and the alert's **Share…** sends the
+saved file to the Mac, where `bun scripts/agent.mjs trace <file> --json` reads it whole
+(the default rendering skips a recording's segments and late frames); `trace --phone`
+copies only Save Trace's. A build samples frames only while it records, as a production
+bake does, unless the agent launched it under its clock.
 The simulator can reach the Mac’s fixture at `127.0.0.1`. On a phone that address
 reaches the phone itself.
 

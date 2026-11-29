@@ -369,8 +369,14 @@ public final class ExactSession {
     lazy var midi: any AudioOutputting = MediaLink.makeMIDI?(self) ?? NoAudioOutput()
     var activityOutput: (any ActivityOutputting)?
     package let frames: Frames
-    /// A session's presented frames (LLP 1079 D3); a production bake has one only while an app records.
+    /// A session's presented frames (LLP 1079 D3); a session the agent did not launch under its clock has one only
+    /// while it records.
     package var sampler: FrameSampler?
+    /// The agent holds the sampler's ring, from a launch under its clock: a recording's sampler is let go when the
+    /// recording ends unless this holds it (`releaseSampler`).
+    package var samplerHeld = false
+    /// Where the last recording's trace was saved (`stopTrace`), for the developer menu's Record Frames.
+    package var lastRecordedTrace: URL?
     package let frameHealth = FrameHealth()
     var clockTimer: Timer?
     /// The runner deadline `clockTimer` fires for.
@@ -548,6 +554,7 @@ public final class ExactSession {
         natives.session = self
         frames.session = self
         sampler = FrameSampler.fromBoot(self)
+        samplerHeld = sampler != nil
         frameHealth.attach(self)
         core.measure(with: text)
         installControlText()

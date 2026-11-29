@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import ExactKit
 
 /// A prerequisite this run lacks (a built module, a font, Metal, a scene):
 /// thrown, a skip that names it, and under EXACT_REQUIRED=1, which the async
@@ -34,6 +35,16 @@ func fixturePlan(_ key: String) throws -> Data {
         throw missing("fixture", "no EXACT_\(key)_PLAN: build.mjs --test compiles the fixtures in scripts/fixtures")
     }
     return try Data(contentsOf: URL(fileURLWithPath: path))
+}
+
+extension XCTestCase {
+    /// Sessions made until this test ends sample their frames from boot, as one the agent launched under its clock
+    /// does (`FrameSampler.atBoot`); any other samples only while a recording runs (LLP 1079 D3).
+    func sampleFramesFromBoot() {
+        let atBoot = FrameSampler.atBoot
+        FrameSampler.atBoot = true
+        addTeardownBlock { FrameSampler.atBoot = atBoot }
+    }
 }
 
 #if os(iOS)

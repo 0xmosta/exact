@@ -10,6 +10,7 @@ import XCTest
 /// makes, observed passively and timed by its phases, with the presentation
 /// probe hearing when its frames reached the screen.
 final class UpdateRecorderIOSTests: XCTestCase {
+    override func setUp() { super.setUp(); sampleFramesFromBoot() }
     /// A recording keeps each UI update as a frame, timed by its phases,
     /// with the recorder's own time and a probe drawable presented in each,
     /// and asks for no update or rate of its own; the simulator's Metal
@@ -66,6 +67,43 @@ final class UpdateRecorderIOSTests: XCTestCase {
         XCTAssertNotNil(sampler.recorder)
         sampler.batch((1, 2), ms: 0.5)
         XCTAssertTrue(sampler.turnObservers.isEmpty, "a batch opens no segment")
+    }
+
+    /// Record Frames records through the developer menu's own path in a session the agent did not launch (LLP 1079
+    /// D3): no sampler before it, a passive recording with the view in a window scene, a saved trace when it stops and
+    /// no sampler after; an app's stop ends the menu's recording, which is the same one.
+    func testRecordFramesRecordsPassivelySavesItsTraceAndLeavesNoSampler() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("n/a: UIUpdateLink is iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "a UI update link observes a window scene's updates") }
+        FrameSampler.atBoot = false
+        let command = TraceLink.command
+        if command == nil { ExactTraces.install() }
+        defer { TraceLink.command = command }
+        let (session, window) = try windowed()
+        defer { session.destroy(); window.isHidden = true }
+        XCTAssertNil(session.sampler, "no sampler from boot")
+        session.recordFrames(true)
+        XCTAssertTrue(session.recordsFrames)
+        let sampler = try XCTUnwrap(session.sampler)
+        XCTAssertNotNil(sampler.recorder, "a passive recording")
+        sampler.batch((1, 2), ms: 0.5)
+        XCTAssertTrue(sampler.turnObservers.isEmpty, "a batch opens no display-link segment")
+        // Save Trace meanwhile says where the frames are rather than showing the empty display-link ring as measured
+        let snapshot = try session.saveTrace().get()
+        defer { try? FileManager.default.removeItem(at: snapshot) }
+        let trace = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: snapshot)) as? [String: Any])
+        XCTAssertEqual((trace["frames"] as? [String: Any])?["unmeasured"] as? String, FrameSampler.ringlessReason)
+        session.recordFrames(false)
+        let url = try XCTUnwrap(session.lastRecordedTrace)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "stopping saved the trace")
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(saved["source"] as? String, "ui-updates", "the trace names what it read")
+        XCTAssertNil(session.sampler, "the recording's sampler goes with it")
+        session.recordFrames(true)
+        _ = session.stopTrace()
+        XCTAssertFalse(session.recordsFrames, "the app's stop ends the menu's recording")
+        if let last = session.lastRecordedTrace { try? FileManager.default.removeItem(at: last) }
     }
 
     /// An update whose display-link callbacks run past its completion

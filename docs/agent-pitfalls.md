@@ -1975,7 +1975,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   Cause: the agent applies a batch for each of its own clock steps (`Agent.clockStep`)
   and position reports (`tellAgentOffset`): 1,533 of the 1,573 empty batches in that
   drive, against 13 from the app itself. A real session makes none of them. Fix:
-  measure scrolling from a Save Trace (⌥⌘T) of a real session; in an agent drive's
+  measure scrolling from a recording of a real session (Record Frames in the developer
+  menu, on before it scrolls and off after, which saves its trace; on tvOS, ⌘D on a
+  keyboard opens the menu); in an agent drive's
   profile, discount every stack under `Agent`. (Excord, the Mac transcript, 2026-10-27.)
 - **`axe` stops delivering taps.** Use `axe` only as a last resort, for native
   chrome only a normal launch presents (bars, `UIMenu`s); drive everything else
