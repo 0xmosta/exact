@@ -121,7 +121,7 @@ export function hostModuleSources(root, entries = HOST_ENTRIES.map(name => 'host
  * build admits agent mode, so a drive keeps its seed and its scratch store (LLP 1069.007 D2). */
 export async function bundleModuleGlue(root, file, { production, minify = true }) {
   const { rolldown } = await import('rolldown'), { gateAgent } = production ? await import('./agent-gate.mjs') : {};
-  const bundle = await rolldown({ input: resolve(root, 'host/web/module-glue.js'), platform: 'browser',
+  const bundle = await rolldown({ input: resolve(root, 'host/web/module-glue.js'), platform: 'browser', tsconfig: false,
     external: ['./storage-fs.js', './storage-sqlite.js', './documents-glue.js'],
     plugins: production ? [{ name: 'agent-gate', transform: (code, id) => ({ code: gateAgent(code, id) }) }] : [] });
   try { await bundle.write({ file, format: 'es', minify }); }
@@ -136,6 +136,7 @@ export async function bundleHostModule(root, name, { grants = false, production 
   const { rolldown } = await import('rolldown'), { gateAgent } = production ? await import('./agent-gate.mjs') : {};
   const bundle = await rolldown({
     input: resolve(web, name),
+    tsconfig: false,
     transform: { define: { HAS_PACKAGE_VIEWS: String(Boolean(packageViews)), PACKAGE_VIEW_OWNERS: JSON.stringify(packageViews || {}) } },
     treeshake: name === 'gpu-glue.js' || name === 'gpu-modules.js',
     optimization: { inlineConst: false },

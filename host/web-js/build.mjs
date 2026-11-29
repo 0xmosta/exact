@@ -293,8 +293,8 @@ if (mixed) {
 // same configuration and check (js/bake/src/typescript.mjs) over the same
 // capture and entry, against this plan's declarations, so an app.ts the web
 // builds is one every host builds, refused with the same diagnostics (calc
-// F2, calendar F9/F11). The type check runs while the page bundles; the
-// build waits for it at the end. The capture is the module's one graph: its
+// F2, calendar F9/F11). The type check drains before Rolldown bundles
+// the capture, then both errors report together. The capture is the module's one graph: its
 // syntax answers appId and grants (`staticFacts`), its bundle the exports, and the page
 // and server bundles replay its resolutions (`replayCaptured`): no app or
 // package code runs in this process. Under `--data` (a conformance fixture's synthetic plan over
@@ -480,6 +480,7 @@ async function typecheck(checking) {
   let streams = false;
   const streamNames = { name: 'stream-names', transform(code, id) { streams ||= namesStream(code, id); return null; } };
   const typed = checking ? check(real, resolve(libraries, 'tsc'), libraries).then(() => null, error => error) : Promise.resolve(null);
+  await typed;
   let failed;
   rmSync(resolve(real, CODE_WARNINGS), { force: true });
   try {
@@ -1178,7 +1179,7 @@ function cutSheet(chunks) {
   return contentFiles['style.css'] = contentName('style.css', sheet);
 }
 if (how !== 'none' || markdownReaders) {
-  const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main-server.js'), ...(ts ? { tsconfig: resolve(tsStage, '__exact_tsconfig.json') } : {}),
+  const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main-server.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false,
     transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'globalThis.__exactRender': 'true', 'import.meta.exactPageAdmits': 'globalThis.fetch.admitsPageOrigin', 'import.meta.url': JSON.stringify(pathToFileURL(resolve(out, 'app.js')).href) } },
     plugins: [...scopedPlugins(), contentNames(contentFiles, exactModule)], logLevel: 'warn', onLog });
   try { shipped.push(...(await b.write({ file: resolve(gen, 'server.js'), format: 'iife', codeSplitting: false })).output.filter(file => file.type === 'chunk')); }
@@ -1222,7 +1223,7 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   return sizes ? { code: edits.toString(), map: edits.generateMap({ source: chunk.fileName, hires: 'boundary', includeContent: false }).toString() } : edits.toString();
 } };
 {
-  const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main.js'), ...(ts ? { tsconfig: resolve(tsStage, '__exact_tsconfig.json') } : {}), transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'import.meta.exactPageAdmits': 'undefined', 'globalThis.__exactRender': 'false' } },
+  const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false, transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'import.meta.exactPageAdmits': 'undefined', 'globalThis.__exactRender': 'false' } },
     plugins: [...scopedPlugins(), contentNames(contentFiles, exactModule), prepareChunks, ...(args.includes('--inline') ? [inlineScript()] : [])], logLevel: 'warn', onLog });
   // In a development reload build, put the TypeScript data module and every
   // helper it imports in one chunk the page really loads. Its emitted bytes,
