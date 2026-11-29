@@ -308,6 +308,51 @@ let Selection;
 let Controller = null, Published = "";
 const Deferred = []; // [collection, targets]: an end edge waits for the first edge's requests (runner/collection.rs)
 
+/** Reconcile `el`'s non-exiting children in `[start, limit)` to match `kids` with minimal DOM moves,
+ * leaving surviving in-order rows and `data-exiting` nodes untouched. */
+function reconcileChildren(el, kids, start, limit) {
+  const wanted = new Set(kids), pos = new Map();
+  let n = start, count = 0;
+  while (n && n !== limit) {
+    const next = n.nextSibling;
+    if (!n.hasAttribute?.("data-exiting")) {
+      if (wanted.has(n)) pos.set(n, count++);
+      else n.remove();
+    }
+    n = next;
+  }
+  const keep = new Uint8Array(kids.length);
+  if (count > 0) {
+    let ordered = true, prev = -1;
+    for (let i = 0; i < kids.length; i++) {
+      const p = pos.get(kids[i]);
+      if (p === undefined) continue;
+      if (p > prev) prev = p;
+      else { ordered = false; break; }
+    }
+    if (ordered) {
+      for (let i = 0; i < kids.length; i++) if (pos.has(kids[i])) keep[i] = 1;
+    } else {
+      const tails = [], prevIdx = new Int32Array(kids.length).fill(-1);
+      for (let i = 0; i < kids.length; i++) {
+        const p = pos.get(kids[i]);
+        if (p === undefined) continue;
+        let lo = 0, hi = tails.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (pos.get(kids[tails[mid]]) < p) lo = mid + 1; else hi = mid; }
+        if (lo > 0) prevIdx[i] = tails[lo - 1];
+        tails[lo] = i;
+      }
+      for (let i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prevIdx[i]) keep[i] = 1;
+    }
+  }
+  let anchor = limit;
+  for (let i = kids.length - 1; i >= 0; i--) {
+    const k = kids[i];
+    if (!keep[i] && (k.parentNode !== el || k.nextSibling !== anchor)) el.insertBefore(k, anchor);
+    anchor = k;
+  }
+}
+
 const Held = new Set(); // collections whose edge waits for their covered route to show (runner/collection.rs `held_edges`)
 class Collection {
   constructor(el, o, own) {
@@ -322,7 +367,7 @@ class Collection {
     const sizes = (o.x ? o.pw : o.ph).filter(n => typeof n === "number" && isFinite(n) && n > 0);
     this.port = sizes.length ? Math.min(...sizes) : null;
     this.bootstrap = o.init ?? Math.max(1, Math.min(BOOTSTRAP_ROWS, Math.min(Math.ceil(BOOTSTRAP_ROWS * ESTIMATED / this.est), o.inRow && this.port ? Math.ceil(this.port / this.est) + 1 : Infinity)));
-    Object.assign(this, { items: [], idents: [], dups: new Map(), positionDependentKeys: new Set(), bodyDirty: false, mounted: [], spacers: [], children: [], revision: 0, nextEpoch: 0,
+    Object.assign(this, { items: [], idents: [], dups: new Map(), positionDependentKeys: new Set(), bodyDirty: false, mounted: [], leadSpacer: null, trailSpacer: null, spacers: [], children: [], revision: 0, nextEpoch: 0,
       zeros: new Set(), geometry: null, correction: null, endSent: NaN, followEnd: false, edgeArmed: [true, true], edgeFired: [null, null], startOwed: false, startAsked: false, pending: false, parent: null,
       kept: new Map(), manual: !!o.manual, restored: false, restoredAt: null, startOffset: 0, inner: [], target: null, scrolling: false, animating: false, portUnknown: false, request: 0, status: null, preview: null, atEnd: !!o.atEnd, opensAtEnd: !!o.atEnd, endTravel: 0, keepKeys: [] });
     this.edges = [o.start, o.end]; this.reach = reachMargin(o.reach);
@@ -732,33 +777,42 @@ class Collection {
     }
     return true;
   }
+  makeSpacer() {
+    const el = document.createElement("div");
+    el.$exactTree = true;
+    el.setAttribute("aria-hidden", "true");
+    el.setAttribute("data-exact-list-spacer", "");
+    el.style.cssText = SPACER[this.axis];
+    return { el, size: null };
+  }
   emit() {
     this.syncFixedAX();
     const kids = [];
-    let cursor = 0, n = 0;
+    let cursor = 0, n = 0, usedLead = false, usedTrail = false;
     for (let i = 0; i <= this.mounted.length; i++) {
       const p = i < this.mounted.length ? this.mounted[i].position : this.index.len;
       const skipped = this.index.prefix(p) - this.index.prefix(cursor);
       if (skipped > 0) {
         // The rows' extents count a gap after each; the list lays its own out after the spacer (views.rs).
         const gap = Math.max(0, skipped - this.gap);
-        let s = this.spacers[n];
-        if (!s) { const el = document.createElement("div"); el.$exactTree = true; el.setAttribute("aria-hidden", "true"); el.setAttribute("data-exact-list-spacer", ""); el.style.cssText = SPACER[this.axis]; s = this.spacers[n] = { el, size: null }; }
+        // Key spacers by role (leading, between, trailing) so dropping one never moves the other across all rows.
+        let s;
+        if (i === 0) { s = this.leadSpacer ??= this.makeSpacer(); usedLead = true; }
+        else if (i === this.mounted.length) { s = this.trailSpacer ??= this.makeSpacer(); usedTrail = true; }
+        else { s = this.spacers[n] ??= this.makeSpacer(); n++; }
         if (s.size !== gap) { s.el.style.setProperty(MAIN[this.axis], num(gap) + "px"); s.size = gap; }
-        kids.push(s.el); n++;
+        kids.push(s.el);
       }
       if (i < this.mounted.length) { kids.push(this.mounted[i].wrapper); cursor = p + 1; }
     }
+    if (!usedLead && this.leadSpacer) { this.leadSpacer.el.remove(); this.leadSpacer = null; }
+    if (!usedTrail && this.trailSpacer) { this.trailSpacer.el.remove(); this.trailSpacer = null; }
     for (const s of this.spacers.splice(n)) s.el.remove();
     if (kids.length === this.children.length && kids.every((k, i) => k === this.children[i])) return;
-    // In place, as glue.js's `children` op: kept rows keep their elements.
+    // In place, keeping surviving rows stationary (LIS) and leaving `data-exiting` nodes untouched.
     const el = this.el;
-    // A leaving row stays where it was until its animation ends (moving it would cancel it).
-    const limit = this.fixed?.b ?? null;
-    const past = n => { while (n && n !== limit && n.hasAttribute?.("data-exiting")) n = n.nextSibling; return n; };
-    let at = past(this.fixed ? this.fixed.a.nextSibling : el.firstChild);
-    for (const k of kids) { if (k === at) { at = past(at.nextSibling); continue; } el.insertBefore(k, at); }
-    while (at && at !== limit) { const next = past(at.nextSibling); at.remove(); at = next; }
+    const start = this.fixed ? this.fixed.a.nextSibling : el.firstChild;
+    reconcileChildren(el, kids, start, this.fixed?.b ?? null);
     this.children = kids;
   }
   // ------------------------------------------------ nesting (nest.rs)
