@@ -1,13 +1,16 @@
 package dev.exact.video
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.ui.PlayerView
+import com.google.common.util.concurrent.SettableFuture
 import dev.exact.canvas.MediaSink
 import org.json.JSONArray
 import org.json.JSONObject
@@ -47,6 +50,55 @@ class MediaPlayerTest {
         .apply { for ((k, v) in pairs) put(k, v ?: JSONObject.NULL) }
 
     @After fun release() { made.forEach { it.release() }; shadowOf(Looper.getMainLooper()).idle() }
+
+    @Test fun changingStationsClearsTheCoverAndIgnoresLateArtwork() {
+        val loads = mutableMapOf<Uri, SettableFuture<Bitmap>>()
+        val loader = object : BitmapLoader {
+            override fun supportsMimeType(mimeType: String) = true
+            override fun decodeBitmap(data: ByteArray) = error("unexpected embedded artwork")
+            override fun loadBitmap(uri: Uri) = loads.getOrPut(uri) { SettableFuture.create() }
+        }
+        fun row() = MediaPlayer(RuntimeEnvironment.getApplication(), loader) { AutoCloseable {} }.also {
+            made += it
+            it.bind(Events())
+        }
+        val p = row()
+        val other = row()
+        val audio = java.io.File("../../../apps/metronome/assets/kick.wav").canonicalFile
+        assertTrue(audio.isFile)
+        val native = ReflectionHelpers.getField<Player>(p, "exo")
+        fun station(name: String, art: String, paused: Boolean = false, row: MediaPlayer = p) =
+            row.update(props("audio" to true, "src" to name, "uri" to Uri.fromFile(audio).toString(),
+                "loop" to true, "paused" to paused, "mediaTitle" to name, "mediaArtwork" to art), 0, 0, null)
+        val first = Uri.parse("https://example.com/first.png")
+        val second = Uri.parse("https://example.com/second.png")
+        val image = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        station("First", first.toString(), paused = true)
+        station("Other", second.toString(), paused = true, row = other)
+        assertTrue(loads.isEmpty())
+        station("First", first.toString())
+        station("Second", second.toString())
+        assertTrue(loads.getValue(first).isCancelled)
+        loads.getValue(second).set(image)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(second, native.currentMediaItem!!.mediaMetadata.artworkUri)
+        station("Third", "")
+        loads.getValue(first).set(image)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Third", native.currentMediaItem!!.mediaMetadata.title)
+        assertEquals(null, native.currentMediaItem!!.mediaMetadata.artworkUri)
+        val retry = Uri.parse("https://example.com/retry.png")
+        station("Offline", retry.toString())
+        loads.remove(retry)!!.setException(java.io.IOException("offline"))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(loads.containsKey(retry))
+        station("Offline", retry.toString(), paused = true)
+        station("Other", "", row = other)
+        station("Offline", retry.toString())
+        loads.getValue(retry).set(image)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(retry, native.currentMediaItem!!.mediaMetadata.artworkUri)
+    }
 
     @Test fun streamingPlaybackKeepsWifiAwake() {
         assertEquals(C.WAKE_MODE_NETWORK, playbackWakeMode(Uri.parse("https://example.com/radio.mp3")))

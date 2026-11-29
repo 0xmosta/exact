@@ -75,6 +75,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "37.0.0"
     defaultConfig {
+        if (backgroundPlayback) testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         applicationId = packageId
         minSdk = minimumApi
         targetSdk = 36
@@ -126,6 +127,7 @@ android {
     // (agent-android.mjs `androidNotificationResources`, LLP 1133.004.000 D1, D3).
     sourceSets["main"].res.directories.add(out.resolve("notify/res").path)
     sourceSets["main"].kotlin.directories.add(if (compose) "src/compose/java" else "src/nocompose/java")
+    if (backgroundPlayback) sourceSets["androidTest"].kotlin.directories.add("src/playbackAndroidTest/java")
     sourceSets["main"].kotlin.directories.add(when {
         backgroundPlayback -> "src/playback/java"
         video -> "src/video/java"
@@ -533,6 +535,8 @@ dependencies {
     implementation(project(":canvas"))
     if (video) implementation(project(":video"))
     if (backgroundPlayback) {
+        androidTestImplementation("androidx.test:runner:1.5.0")
+        androidTestImplementation(libs.junit)
         implementation(libs.media3.session)
         implementation(libs.media3.ui)
     }
