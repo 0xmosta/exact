@@ -44,6 +44,10 @@ test('the drag carries the text, the url then the files as URIs, an image as HTM
     uris: ['https://example.com/1016', 'https://example.com/app/assets/apple/1016&1017.jpg', 'https://example.com/app/assets/notes%20%22a%22.pdf'],
     html: '<img src="https://example.com/app/assets/apple/1016&amp;1017.jpg">',
     download: 'image/jpeg:1016&1017.jpg:https://example.com/app/assets/apple/1016&1017.jpg',
+    files: [
+      { href: 'https://example.com/app/assets/apple/1016&1017.jpg', name: '1016&1017.jpg', type: 'image/jpeg' },
+      { href: 'https://example.com/app/assets/notes%20%22a%22.pdf', name: 'notes "a".pdf', type: 'application/pdf' },
+    ],
   });
   expect(carried(node({ draggable: 'true' }), BASE)).toBeNull();
   // A name's trailing space is the file's, which the URL parser would strip.

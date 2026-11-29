@@ -6,6 +6,7 @@
 // receiver reads the URL. A node that carries nothing begins no drag. The node hears the drag's start and end (D16,
 // `follow`). The JS target loads it from `drag.js`; the wasm target's glue loads it when a node first turns draggable.
 
+import { began as pageDragBegan, ended as pageDragEnded } from './page-drag.js';
 import { DRAG_FIELDS, downForDrag, dragPathFrom, observeDragInput, pressedAt } from './drag-input.js';
 
 /** Whether `el` is a drag's source by its own `draggable`, HTML's enumerated attribute, read in any case. Firefox ignores
@@ -36,7 +37,7 @@ const KEEPS_A_MOUSE = `${DRAG_FIELDS},button,a[href],[data-exact-on~="press"]`;
 const absolute = (entry, base) => new URL(entry.replace(/ +$/, (spaces) => '%20'.repeat(spaces.length)), base).href;
 const UNESCAPES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 
-/** What `node`'s drag carries, `{ text, uris, html, download }`, or null when it carries nothing. Its files are
+/** What `node`'s drag carries, `{ text, uris, html, download, files }`, or null when it carries nothing. Its files are
  * shipped `assets/` paths (the page admits nothing else), made absolute against `base`. Its `text/html` is its
  * formatted text (LLP 1094.000 D19), each picture's `src` its shipped file's URL, each colour role resolved as the
  * app shows it now and each `rem` written as `px` at 16, else an image file's `<img>`. `roles` maps an Exact role's
@@ -63,6 +64,7 @@ export function carried(node, base, roles = {}, resolve = computed(node)) {
     uris: [url, ...files.map((f) => f.href)].filter(Boolean),
     html: formatted ? linked : image ? `<img src="${escaped(image.href)}">` : '',
     download: first ? `${first.type}:${first.name}:${first.href}` : '',
+    files,
   };
 }
 
@@ -272,6 +274,8 @@ export function listen(root = globalThis.document, owns = () => true, { signal, 
     const node = decide(event, owns, downForDrag(presses, event), inPage, presses);
     const data = readPayload(event, node, root.baseURI ?? globalThis.document?.baseURI, roles);
     give(event, node, data);
+    // A drop of it in this page takes its files (page-drag.js); a drag that began nothing of the app's carries none
+    pageDragBegan(data && !event.defaultPrevented ? data.files : null);
     if (!data) return;
     given.set(event, { node, data });
     // Followed from here, as a listener at the node may stop the event's propagation; a node whose target binds
@@ -292,6 +296,7 @@ export function listen(root = globalThis.document, owns = () => true, { signal, 
     const source = event.composedPath?.()[0] ?? event.target;
     if (inPage(payload.node) && inPage(source) && owns(payload.node)) give(event, payload.node, payload.data);
     else event.preventDefault();
+    if (event.defaultPrevented) pageDragEnded();
   }, { signal });
   // The page's own hover and drop of the drag come after its source's `dragstart`, so the start goes first if its timer
   // has not run: the window's capture listeners run before any in the document.
@@ -299,7 +304,10 @@ export function listen(root = globalThis.document, owns = () => true, { signal, 
   for (const type of ['dragenter', 'drop']) {
     view.addEventListener(type, (event) => { if (session && event.isTrusted !== false) begun(session); }, { capture: true, signal });
   }
-  root.addEventListener('dragend', (event) => { if (session) ended(session, event); }, { capture: true, signal });
+  root.addEventListener('dragend', (event) => {
+    if (event.isTrusted !== false) pageDragEnded();
+    if (session) ended(session, event);
+  }, { capture: true, signal });
 }
 
 /** The drag a node of the app began (D16), `{ node, start, source, at, live, started }`: the node, the browser's

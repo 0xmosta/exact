@@ -163,8 +163,10 @@ export const answer: Answer = ((source: string, args: unknown[], _secrets: unkno
     return pairs;
   }
   if (source === 'nativeFeatures') {
+    // A browser plays the videos itself; it has no native reference to compare with
+    if (web) return { reference: false, video: true };
     const unavailable = { reference: false, video: false };
-    if (web || !native?.available) return unavailable;
+    if (!native?.available) return unavailable;
     // Web modules have no synchronous call, even when a module is available.
     try { return { reference: (native.call({ op: 'colorReference' }) as { available: boolean }).available, video: true }; }
     catch { return unavailable; }
