@@ -962,7 +962,7 @@ test('a resident design reader restarts when its executable is replaced at the s
   try {
     writeFileSync(path, 'old');
     const ask = runInNewContext(source.slice(start, end) + source.slice(askStart, askEnd) + '\npatcherAsk', {
-      stopping: false, toolFresh: () => true, statSync, tool: { path, built: null }, resolve,
+      stopping: false, process, toolFresh: () => true, statSync, tool: { path, built: null }, resolve,
       root: dir, app: { dir }, toolEnv: () => ({}), stopGroup: child => { if (child) stopped.push(child); },
       spawn(executable) {
         const child = new EventEmitter();
