@@ -212,8 +212,21 @@ fn carry(arena: &NodeArena, slot: u32, space: &Space, sides: &mut [[f32; 2]; 4],
 /// (`Observations::ranges`).
 pub(super) fn carried(arena: &NodeArena, slot: u32, space: &Space) -> [[f32; 2]; 4] {
     let edges = space.port_edges(arena, slot);
-    let range = (arena.observations.ranges.get(&slot).copied())
-        .unwrap_or_else(|| crate::scroll_extent::scroll_ranges(arena, slot));
+    // The ranges the solve measured on this layout; measured now where it has not, which no read
+    // within a solve or after one should need
+    let observations = &arena.observations;
+    let range = match observations.ranges.get(&slot) {
+        Some(range) if observations.ranges_pass == arena.last_pass() => *range,
+        held => {
+            debug_assert!(
+                held.is_none(),
+                "scroller {} read its ranges from an earlier layout: a layout published without \
+                 its solve's `check_scrollers` measuring them",
+                arena.local_id(slot),
+            );
+            crate::scroll_extent::scroll_ranges(arena, slot)
+        }
+    };
     std::array::from_fn(|e| [edges[e], edges[e] - range[e]])
 }
 
@@ -275,6 +288,16 @@ impl Space {
         let Some(port) = arena.scrollport(slot) else {
             return self.padding_edges(arena, slot);
         };
+        // The scrollport is in the same space as the frame, inside it
+        let f = arena.frame(slot);
+        debug_assert!(
+            port.x >= f.x - 0.5
+                && port.y >= f.y - 0.5
+                && port.x + port.width <= f.x + f.width + 0.5
+                && port.y + port.height <= f.y + f.height + 0.5,
+            "scroller {}'s scrollport {port:?} lies outside its frame {f:?}",
+            arena.local_id(slot),
+        );
         let ((width, height), (x, y)) =
             (self.size, (port.x + self.origin.0, port.y + self.origin.1));
         [y, width - x - port.width, height - y - port.height, x]

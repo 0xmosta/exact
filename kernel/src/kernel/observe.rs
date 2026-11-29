@@ -115,8 +115,10 @@ pub(crate) struct Observations {
     /// (`scroll_extent::scroll_ranges`), which every box inside it that
     /// measures the area reads: measured once per layout, by
     /// `check_scrollers` before anything measures the area, since every
-    /// layout's solve runs it first.
+    /// layout's solve runs it first, on the publication `ranges_pass` names
+    /// (`NodeArena::last_pass`), so that a read after a later one measures anew.
     pub(super) ranges: IdMap<u32, [f32; 4]>,
+    pub(super) ranges_pass: u64,
     /// The scrollers that ignore and passed a docked keyboard to their
     /// content when its readers were last measured (D7).
     passing_keyboard: IdSet<u32>,
@@ -607,7 +609,39 @@ impl Kernel {
         off.sort_unstable();
         off.dedup();
         self.arena.observations.unsettled.extend(off);
+        #[cfg(debug_assertions)]
+        self.check_settled(slot, skip);
         Ok(())
+    }
+
+    /// Check, in a debug build, that each reader under `slot` the solve left settled holds an
+    /// input within tolerance of what it measures on the final layout: one that measures
+    /// otherwise observes a change the solve did not see, as a scroller's content's edge moving
+    /// with the reader's frame held, so it was never measured again. The readers in `skip` and
+    /// those with no box keep what they hold.
+    #[cfg(debug_assertions)]
+    fn check_settled(&self, slot: u32, skip: &[u32]) {
+        let (arena, observations) = (&self.arena, &self.arena.observations);
+        let readers = (arena.readers.observers.iter()).filter(|&s| {
+            within(arena, s, slot)
+                && !skip.contains(&s)
+                && !observations.unsettled.contains(&s)
+                && !arena.flags(s).has(crate::id::NodeFlags::HIDDEN)
+        });
+        for s in readers {
+            let space = band_at(self, s);
+            let measured = super::observed_max::tracked(arena, s, &space)
+                .map_or_else(|| measure(arena, s, &space), |t| measure(arena, s, &t));
+            let input = observations.input(s);
+            let components = arena.readers.observed[&s];
+            assert!(
+                settled(input, measured.observed, observations.tolerance, components),
+                "reader {} holds {input:?} but measures {:?} on the solve's last layout: a change \
+                 moved what it observes without the solve measuring it again",
+                arena.local_id(s),
+                measured.observed,
+            );
+        }
     }
 
     /// The readers under `slot` to measure after `receipt`'s layout, in
@@ -848,6 +882,7 @@ impl Kernel {
             .filter(|&s| container(s).contains(&true) && scroll_view(arena, s));
         let ranges = scrollers.map(|s| (s, crate::scroll_extent::scroll_ranges(arena, s)));
         self.arena.observations.ranges = ranges.collect();
+        self.arena.observations.ranges_pass = self.arena.last_pass();
         let arena = &self.arena;
         let observations = &arena.observations;
         if arena.ignoring.is_empty()
