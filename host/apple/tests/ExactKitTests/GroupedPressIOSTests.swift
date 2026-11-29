@@ -272,6 +272,45 @@ final class GroupedPressIOSTests: GroupedListFixture {
 
     /// A plain list's cell under a side safe area UIKit does not give the list (the folded iPhone Duo's strip) paints
     /// its pressed ground across that band to the screen's edge, and nothing there at rest (LLP 1123 D13, D15).
+    /// A strip made inside the animation that narrows its cell, as a fold brings a list's side band in while UIKit
+    /// resizes its column, starts where the last frame showed the cell's edge and moves with it, so it meets the cell's
+    /// ground at every frame the display draws. Placed at the cell's new edge at once, it stood over the cell by as much
+    /// as the cell narrowed until the animation ended.
+    func testAStripMadeInAnAnimationMeetsItsCellAtEveryFrame() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the presentation tree is the render server's, which needs a scene's window") }
+        window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 100)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let cell = GroupedCell(frame: CGRect(x: 0, y: 0, width: 300, height: 60))
+        window.addSubview(cell)
+        defer { cell.removeFromSuperview() }
+        var ground = UIBackgroundConfiguration.listPlainCell()
+        ground.backgroundColor = .red
+        cell.ground = ground
+        waitFor("a frame shows the cell") { cell.layer.presentation()?.bounds.width == 300 }
+        UIView.animate(withDuration: 0.6, delay: 0, options: [.curveEaseInOut]) {
+            cell.frame = CGRect(x: 0, y: 0, width: 250, height: 60)
+            cell.sideReach = (0, 100)
+            cell.layoutIfNeeded()
+        }
+        let strip = try XCTUnwrap(cell.subviews.first { type(of: $0) == UIView.self && $0.frame.minX >= cell.bounds.maxX - 0.5 }, "a strip past the cell's right edge")
+        func shown(_ view: UIView) -> CGRect { let pres = view.layer.presentation() ?? view.layer; return pres.convert(pres.bounds, to: nil) }
+        // Each frame the display draws, from the animation's first
+        final class Frames: NSObject { var each: () -> Void = {}; @objc func tick() { each() } }
+        let frames = Frames(), link = CADisplayLink(target: frames, selector: #selector(Frames.tick))
+        var seen: [CGFloat] = []
+        frames.each = {
+            let edge = shown(cell).maxX
+            seen.append(edge)
+            XCTAssertEqual(shown(strip).minX, edge, accuracy: 0.5, "the strip meets the cell's edge at \(edge)")
+        }
+        link.add(to: .main, forMode: .common)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.7))
+        link.invalidate()
+        XCTAssertTrue(seen.contains { $0 > 251 && $0 < 299 }, "the cell was seen between its two widths: \(seen)")
+    }
+
     func testAPlainCellPaintsItsPressedGroundAcrossTheSideBand() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a window draws only in a scene") }
         window = UIWindow(windowScene: scene)
