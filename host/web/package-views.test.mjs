@@ -64,7 +64,7 @@ test.each([false, true])('two placed views share the configured implementation, 
       window.instances = [];
       await import('/packages/views.js');
       const host = { incarnation: 1, packageViewOwners: { 'swatch-box': '@fixture/swatch' },
-        grantSet: { entries: [[1, 'fs.write app:/tmp', ['fs-write', 'app:', 'tmp'], null]], error: null, keepsNoAnswers: false, seal: '130293dc1db0c4d5', version: 1 } };
+        grantSet: { entries: [[1, 'fs.write app:/tmp', ['fs-write', 'app:', 'tmp'], null]], error: null, seal: '130293dc1db0c4d5', version: 1 } };
       const topics = [], options = { log() {}, dispatch() {} };
       let clock = 10;
       const session = { host, generation: 1, agentMode: true, now: () => clock, foreground: () => true, changed: key => topics.push(key) };

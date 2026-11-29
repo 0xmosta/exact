@@ -5,6 +5,8 @@ use super::*;
 mod identity;
 #[path = "kept_presence_tests.rs"]
 mod presence;
+#[path = "kept_private_tests.rs"]
+mod private;
 #[path = "kept_secrets_tests.rs"]
 mod secrets;
 #[path = "kept_time_tests.rs"]
@@ -24,6 +26,9 @@ struct Source {
     /// A device line whose app keeps no answers: Health's (LLP 1069.008.000
     /// D7), the contacts' or a calendar's (LLP 1133.018 D8).
     private: Option<&'static str>,
+    /// Each ask calls native code: `native.call` when it answers now, a
+    /// request to `exact-native:` when later.
+    native: bool,
 }
 
 impl Default for Source {
@@ -37,6 +42,7 @@ impl Default for Source {
             asks: Vec::new(),
             parses: Vec::new(),
             private: None,
+            native: false,
         }
     }
 }
@@ -61,7 +67,12 @@ impl DataSource for Source {
         );
         store.get("token");
         self.asks.push(args.to_vec());
-        Ok(if self.later {
+        if self.native && !self.later {
+            store.observe_native_call();
+        }
+        Ok(if self.native && self.later {
+            Answer::Later(Request::native(b"{}".to_vec()))
+        } else if self.later {
             let suffix = if self.same_request {
                 "same"
             } else {
@@ -852,42 +863,6 @@ fn a_cold_boot_forgets_the_kept_entries_the_host_did_not_read() {
     let mut r = boot(plan(2, false), source, Vec::new());
     r.forget_unread_kept(std::slice::from_ref(&answer));
     assert_eq!(removed(&r), [answer], "an app that keeps no answers");
-}
-
-#[test]
-fn an_app_granting_a_private_store_neither_seeds_nor_keeps_answers() {
-    // A reader's answer kept before the grant (or by an older build) is
-    // forgotten on disk and does not paint the first frame; the fresh answer
-    // is never kept: Health's rule (LLP 1069.008.000 D7), and the contacts'
-    // and calendars' (LLP 1133.018 D8). The source loads after first pixel,
-    // as an app's TypeScript does.
-    for line in ["health-read", "contacts", "calendar", "calendar-write-only"] {
-        let source = Source {
-            private: Some(line),
-            ..Source::default()
-        };
-        let mut r = boot(
-            plan(2, false),
-            source,
-            entry(&[Value::str("A")], &Value::str("kept")),
-        );
-        shows(&r, "loading");
-        assert!(!state(&r).kept_seed, "{line}");
-        assert_eq!(r.store.kept(&kept::kept_name("answer")), None, "{line}");
-        let removed: Vec<_> = r
-            .store
-            .writes()
-            .iter()
-            .filter(|w| w.value.is_none())
-            .map(|w| w.name.clone())
-            .collect();
-        assert_eq!(removed, [kept::kept_name("answer")], "{line}");
-        r.data.ready = true;
-        assert!(r.data_ready().unwrap().is_some());
-        shows(&r, "fresh");
-        assert_eq!(r.store.kept(&kept::kept_name("answer")), None, "{line}");
-        assert_eq!(answer_writes(&r), 1, "{line}: only the removal");
-    }
 }
 
 /// The sources this runner answers are the plan's list, the one the web

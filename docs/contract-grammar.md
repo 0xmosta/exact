@@ -698,7 +698,13 @@ with `field=constant` overrides for a record. `else source(values…)` names a s
 whose arguments are plain values, not state; it is answered once at build.
 `transient`, last on the line, keeps the answer out of the device's storage: no
 launch shows it before the source answers, and an answer kept before is
-forgotten (LLP 1156.005 D4).
+forgotten (LLP 1156.005 D4). `keep`, in the same place, marks an answer to keep:
+an `exactSurface` reader's record (LLP 1156.005 D5) and, in an app whose grants
+otherwise keep no answers (Health, contacts, a calendar, the photo library), a
+data source's answer or that of a module source declared `kept` (LLP
+1069.008.000 D7). It is refused beside `transient`, over a list, and on a source
+declared in Contract, a runner fact or any other native module source
+(`lower-resource-keep`).
 A mutation's `then` names a parameterless action and follows `refreshes` when
 both are present. `queue`, right after the shape, makes every send of the
 mutation wait its turn (LLP 1092): one request in flight, later sends asked in

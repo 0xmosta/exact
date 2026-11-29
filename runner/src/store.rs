@@ -60,6 +60,9 @@ pub struct Store {
     /// separately from `reads` and `entropy` so a clock read never makes a
     /// resource a store-contents reader.
     clock_reads: std::cell::Cell<usize>,
+    /// Calls of native code from data code (`native.call`), which may answer
+    /// from a store the platform protects (LLP 1069.008.000 D7).
+    native_calls: std::cell::Cell<usize>,
     /// Device topics the answer being made watches (`native.watch`, LLP
     /// 1016.002): taken by the runner after each answer.
     topics: std::cell::RefCell<Vec<String>>,
@@ -322,6 +325,7 @@ impl Store {
             reads: std::cell::Cell::new(0),
             entropy: std::cell::Cell::new(0),
             clock_reads: std::cell::Cell::new(0),
+            native_calls: std::cell::Cell::new(0),
             topics: Default::default(),
             announced: Default::default(),
             sockets: Vec::new(),
@@ -753,9 +757,21 @@ impl Store {
         self.clock_reads.get()
     }
 
-    /// Snapshot of `(reads, entropy_draws, clock_reads)` before an ask.
-    pub fn observations(&self) -> (usize, usize, usize) {
-        (self.reads.get(), self.entropy.get(), self.clock_reads.get())
+    /// The answer being made called native code (`native.call`): a device
+    /// read, whose reply may hold a private store's data.
+    pub fn observe_native_call(&self) {
+        self.observe_external_read();
+        self.native_calls.set(self.native_calls.get() + 1);
+    }
+
+    /// Snapshot of `(reads, entropy_draws, clock_reads, native_calls)` before an ask.
+    pub fn observations(&self) -> (usize, usize, usize, usize) {
+        (
+            self.reads.get(),
+            self.entropy.get(),
+            self.clock_reads.get(),
+            self.native_calls.get(),
+        )
     }
 
     /// The answer being made watches `topic`: the device announces when it

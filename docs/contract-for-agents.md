@@ -869,8 +869,15 @@ state or resource it reads, never an identifying value.
 An answer that must never reach the device's storage (a one-time code, a message
 shown once) ends its line with `transient`: `resource code = otp(request) as shape
 Code transient`. It is never kept, a launch starts from its placeholder, and an
-answer an earlier build kept is forgotten at the next launch. To keep no answers at
-all, an app's grants decide (a Health grant keeps none).
+answer an earlier build kept is forgotten at the next launch. An app with a Health,
+contacts, calendar or photo-library grant keeps only the answers of resources marked
+`keep`, the same last clause: `resource summary = readSummary() as shape Summary
+keep`. The mark says the answer, and its identifying arguments, hold no data from
+those stores; a resource read from a native module cannot take it. In such an app
+the boot forgets every other kept answer, and one kept before the mark was added,
+and `logs` names each resource whose kept answer the first frame shows. Where a
+marked resource's ask calls native code, nothing is kept for it and `logs` says
+`not kept` once, naming it. Without such a grant, `keep` changes nothing.
 Keep a first screen's resources small and move their bulk into a resource the first
 frame does not need. A write the resource does not hear about (a file or database save from
 a mutation without `refreshes saved`, not a `store` write it reads) leaves that
@@ -6776,8 +6783,7 @@ replace it. The saved value stands until the first live publication. A changed
 surface name or incompatible declared shape discards it. Removing `keep` starts
 from the shape's defaults again. Each kept answer has the data-resource limit
 of 256 KiB, including its identity and shape, and shares the bounded launch
-cache. An app whose device grants forbid kept answers stores none. Other host
-facts, including canvas performance, cannot opt in.
+cache. Other host facts, including canvas performance, cannot opt in.
 
 `exactSurface(name)` is the host's channel for read-only facts about where
 the app is running, not only for a GPU surface's published record. The

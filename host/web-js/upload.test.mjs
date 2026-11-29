@@ -250,7 +250,7 @@ export const tools = { async probe() { const before = await ask(); await Promise
     writeFileSync(resolve(dir, 'names.js'), 'export const sourceTypes={};');
     stageAdmission(root, dir);
     // The compiler's normalized net.fetch grants for this fixture's two destinations.
-    const grants = { version: 1, error: null, keepsNoAnswers: false, seal: '38c94661bb456606', entries: [
+    const grants = { version: 1, error: null, seal: '38c94661bb456606', entries: [
       [1, 'net.fetch https://public.example', ['fetch', 'https', 'public.example', 443], null],
       [2, 'net.fetch https://127.0.0.1', ['fetch', 'https', '127.0.0.1', 443], null],
     ] };

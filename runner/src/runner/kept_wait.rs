@@ -341,10 +341,12 @@ impl<D: DataSource> Runner<D> {
     /// A reload keeps a waiting entry for a store reader or a kept module
     /// whose name, source and logic (`carried`, given only for the same data
     /// module) are unchanged and that is not `transient`; admission still
-    /// checks the entry's identity length and shape. A private session or a
-    /// launch with a presence secret locked keeps none (LLP 1027.005 D3).
-    pub(super) fn carry_waiting_in(&mut self, carried: Option<&super::Carried>, private: bool) {
-        let Some(carried) = carried.filter(|_| !private && !self.store.opened_locked()) else {
+    /// checks the entry's identity length and shape. A launch with a
+    /// presence secret locked keeps none (LLP 1027.005 D3), and an app whose
+    /// grants keep no answers keeps only those of resources marked `keep`
+    /// (LLP 1069.008.000 D7).
+    pub(super) fn carry_waiting_in(&mut self, carried: Option<&super::Carried>) {
+        let Some(carried) = carried.filter(|_| !self.store.opened_locked()) else {
             return;
         };
         for i in 0..self.plan.resources.len() {
@@ -352,7 +354,7 @@ impl<D: DataSource> Runner<D> {
             let eligible = row.reader
                 && super::kept::waits_for_module(&self.plan, self.plan.str(row.source))
                 || super::kept::kept_module(&self.plan, i);
-            if !eligible || row.transient {
+            if !eligible || row.transient || self.keeping.private && !row.keep {
                 continue;
             }
             let (name, source) = (self.plan.str(row.name), self.plan.str(row.source));

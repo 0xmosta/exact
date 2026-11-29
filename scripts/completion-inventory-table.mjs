@@ -787,7 +787,7 @@ export const classifications = [
     ["runner:runner/src/runner/resources.rs", "Runner::resource_reads_store Runner::store Runner::store_names"],
     ["runner:runner/src/runner/kept.rs", "Runner::adopt_store Runner::data_ready Runner::data_ready_after_store Runner::forget_unread_kept Runner::store_changed"],
     ["runner:runner/src/runner/persist.rs", "Runner::persisted Runner::read_only_store Runner::window_state"],
-    ["runner:runner/src/store.rs", "Store::clock_reads Store::epoch_at_zero Store::observations Store::observe_clock Store::read_only Store::set_epoch_at_zero"],
+    ["runner:runner/src/store.rs", "Store::clock_reads Store::epoch_at_zero Store::observations Store::observe_clock Store::observe_native_call Store::read_only Store::set_epoch_at_zero"],
     ["web:host/web/src/abi.rs", "exact_store"],
   ]),
   group("timer fires", ["subscription"], "session timer generation/deadline or one frame task", "UI-owned",

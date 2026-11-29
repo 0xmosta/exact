@@ -5105,9 +5105,16 @@ or both, each with its own strings key (LLP 1069.008.000):
   HealthKit turned on. A team wildcard never allows it, and the build
   refuses (`grant-device-profile`) rather than sign one that fails at its
   first request.
-- An app with a Health grant keeps no answers across launches: its first
-  frame never shows last launch's data from the store, and any kept answer
-  on disk is forgotten at boot.
+- An app with a Health grant keeps across launches only the answers of
+  resources its author marks `keep` (`resource summary = readSummary() as
+  shape Summary keep`), the author's word that they hold no Health data.
+  The compiler refuses the mark on a resource read from a native module.
+  At every boot, before the first frame, the app forgets every other kept
+  answer and one kept before the mark was added, and the log names each
+  resource whose kept answer the first frame shows. A marked resource whose
+  ask calls native code (`native.call`, `native.later`) keeps nothing, and
+  the log says `not kept` once, naming it. Contacts, calendar and
+  photo-library grants do the same.
 
 ### Recording other apps' sound (macOS)
 

@@ -29,6 +29,10 @@ pub(crate) struct ResourceRow {
     /// Once the ambient clock was read, bake/carry cannot freeze the answer and
     /// `set_time` re-asks it (LLP 1195.000 D2.2).
     pub(super) clock_reader: bool,
+    /// Its ask called native code in this run (`native.call`, or a request
+    /// to `exact-native:`), so an app whose grants keep no answers keeps
+    /// none for it (LLP 1069.008.000 D7).
+    pub(super) native_caller: bool,
     /// Its own ask read what the store holds (a secret, a file, a
     /// database), not only randomness.
     pub(super) contents_reader: bool,
@@ -124,16 +128,17 @@ impl<D: DataSource> Runner<D> {
     /// reader of what the store holds, and an ambient clock read sets
     /// `clock_reader` without making it a store-contents reader (LLP 1195.000 D2.2).
     /// Returns whether this ask read what the store holds.
-    pub(super) fn note_reads(&mut self, i: usize, before: (usize, usize, usize)) -> bool {
-        let (reads_before, draws_before, clocks_before) = before;
-        let reads = self.store.reads() - reads_before;
-        let draws = self.store.entropy_draws() - draws_before;
-        let clocks = self.store.clock_reads() - clocks_before;
+    pub(super) fn note_reads(&mut self, i: usize, before: (usize, usize, usize, usize)) -> bool {
+        let (reads, draws, clocks, natives) = self.store.observations();
+        let reads = reads - before.0;
+        let draws = draws - before.1;
+        let clocks = clocks - before.2;
         let first_clock = clocks > 0 && !self.resources[i].clock_reader;
         let row = &mut self.resources[i];
         row.store_reader |= reads > 0;
         row.entropy_reader |= draws > 0;
         row.clock_reader |= clocks > 0;
+        row.native_caller |= natives > before.3;
         row.contents_reader |= reads > draws;
         row.reads_known = true;
         if first_clock {

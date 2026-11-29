@@ -97,10 +97,21 @@ fn kept_surface_publications_seed_until_live_and_disposal_does_not_replace_them(
             Some(&Value::record(vec![Value::Number(0.)]))
         );
     }
+    // The mark keeps it in an app whose grants keep no answers too (LLP
+    // 1069.008.000 D7).
+    let private = Source {
+        private: Some("health-read"),
+        ..Source::default()
+    };
+    let next = boot(make(true, "count", "world"), private, saved.clone());
+    assert_eq!(
+        next.resource("hud"),
+        Some(&Value::record(vec![Value::Number(7.)]))
+    );
     for (keep, field, surface, private) in [
         (false, "count", "world", None),
         (true, "renamed", "world", None),
-        (true, "count", "world", Some("health-read")),
+        (false, "count", "world", Some("health-read")),
         (true, "count", "other", None),
     ] {
         let next = boot(

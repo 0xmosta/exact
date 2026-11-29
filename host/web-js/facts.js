@@ -329,12 +329,8 @@ function surfaceKeeps(readers) {
     if (size > limit) throw Error('too large');
     return {value, size:size + 5};
   };
-  let cleared = false;
   const available = () => {
-    try { if (globalThis.__exactRender || typeof localStorage === 'undefined') return false; } catch { return false; }
-    if (data.keepSurfaceAnswers !== false) return true;
-    if (!cleared) { cleared = true; try { for (const key of entries()) localStorage.removeItem(key); } catch {} }
-    return false;
+    try { return !globalThis.__exactRender && typeof localStorage !== 'undefined'; } catch { return false; }
   };
   const entries = () => Array.from({length: localStorage.length}, (_, i) => localStorage.key(i)).filter(k => k?.startsWith(prefix));
   const remove = name => { try { if (available()) localStorage.removeItem(prefix + name); } catch {} };

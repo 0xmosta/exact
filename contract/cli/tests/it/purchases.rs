@@ -360,3 +360,26 @@ fn the_web_has_no_store() {
     assert!(!format!("{:?}", r.resource("bought")).contains("plus.yearly"));
     assert!(logs(&r).contains("NotSupportedError"), "{}", logs(&r));
 }
+
+/// `keep` takes a module source its declaration marks `"kept": true`, and
+/// refuses any other a native module answers (LLP 1069.008.000 D7).
+#[test]
+fn keep_takes_a_kept_module_source_and_refuses_another() {
+    let app = App::new("keep");
+    let path = app.0.join("app.contract");
+    let marked = |line: &str| APP.replace(line, &format!("{line} keep"));
+    std::fs::write(&path, marked("listPurchases() as shape PurchaseDetails[]")).unwrap();
+    let (plan, _) = contract::compile_path_all(&path, false).unwrap_or_else(|e| panic!("{e:?}"));
+    let owned = plan.resources.iter().find(|r| plan.str(r.name) == "owned");
+    assert!(owned.is_some_and(|r| r.keep));
+    std::fs::write(&path, marked("purchasesStatus() as shape PurchasesStatus")).unwrap();
+    let Err(errors) = contract::compile_path_all(&path, false) else {
+        panic!("`keep` on purchasesStatus compiled");
+    };
+    assert!(
+        errors.iter().any(|e| e.id == "lower-resource-keep"
+            && e.message
+                .contains("`purchasesStatus` is read from a native module")),
+        "{errors:?}"
+    );
+}

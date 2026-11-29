@@ -353,7 +353,7 @@ tests.chromium('empty files and Blob images import, and removing a staged source
 const fileGrants = {
   entries: [[1, 'fs.read app:/data', ['fs-read', 'app:', 'data'], null],
     [2, 'fs.write app:/data', ['fs-write', 'app:', 'data'], null]],
-  error: null, keepsNoAnswers: false, seal: '855d78ac7052db66', version: 1,
+  error: null, seal: '855d78ac7052db66', version: 1,
 };
 
 // The filesystem in a second page uses only its file grants, including for a live snapshot.

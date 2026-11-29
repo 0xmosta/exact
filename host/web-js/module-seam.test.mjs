@@ -339,7 +339,7 @@ test('a directory path option admits an app root and one trailing slash', async 
     const result = await page.evaluate(async () => {
       const { setAppGrantSet } = await import('/host/web-js/admission.js');
       const { modules } = await import('/host/web-js/modules.js');
-      setAppGrantSet({ version: 1, entries: [[1, 'fs.write app:/tmp', ['fs-write', 'app:', 'tmp'], null]], error: null, keepsNoAnswers: false, seal: '130293dc1db0c4d5' });
+      setAppGrantSet({ version: 1, entries: [[1, 'fs.write app:/tmp', ['fs-write', 'app:', 'tmp'], null]], error: null, seal: '130293dc1db0c4d5' });
       const paths = { directory: { type: 'path', access: 'write', directory: true } };
       modules({ still: ['capture.still', true, { implementation: true, paths }, 'b'] },
         { capture: async () => ({ implementation: () => ({ still: () => true }) }) });

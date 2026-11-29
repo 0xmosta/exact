@@ -172,10 +172,12 @@ impl<D: DataSource> Runner<D> {
                 let kept = self.restore_store_refused(c.store);
                 self.slots = c.slots;
                 let mut resources = c.resources;
-                // A refused call still drew randomness or read the clock; bake must not keep its answer.
+                // A refused call still drew randomness, read the clock or called native code;
+                // its answer must not be kept.
                 for (old, attempted) in resources.iter_mut().zip(&self.resources) {
                     old.entropy_reader |= attempted.entropy_reader;
                     old.clock_reader |= attempted.clock_reader;
+                    old.native_caller |= attempted.native_caller;
                 }
                 self.resources = resources;
                 self.readers_restore(c.module_readers);
@@ -1318,6 +1320,7 @@ impl<D: DataSource> Runner<D> {
         // Watch a data-code module read before it leaves: binding can announce
         // while it is in flight, and a failed reply rolls back its parse's topics.
         if let Target::Resource(i) = target {
+            self.resources[i].native_caller |= requests.iter().any(|r| r.is_native());
             for request in requests.iter().filter(|r| r.is_native()) {
                 if let Some(topic) = self.module_topic(&request.body) {
                     if !self.resources[i].watching.contains(&topic) {

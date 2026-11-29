@@ -43,9 +43,13 @@ pub(super) struct Keeping {
     /// line that one shows carries the identity it was kept for, and is
     /// journaled only if the resource still shows that kept answer then.
     pub(super) refused: Vec<(usize, String, Option<Vec<Value>>)>,
-    /// Whether a module source declared `kept` keeps its answers (LLP
-    /// 1133.015 D4): always, but in a private session.
-    pub(super) modules: bool,
+    /// The app's grants keep no answers (LLP 1069.008.000 D7): only a
+    /// resource marked `keep` keeps one, and only an entry written under the
+    /// mark seeds.
+    pub(super) private: bool,
+    /// The marked resources said not kept because their ask called native
+    /// code, once each.
+    pub(super) native: Vec<usize>,
 }
 
 /// Whether a reload keeps resource `resource`'s kept entry: the runner it
@@ -137,8 +141,34 @@ pub(super) fn transient<'n>(
         .collect()
 }
 
-/// Every kept entry in `names`: what an app that keeps no answers
-/// forgets (LLP 1069.008.000 D7).
+/// Whether an app whose grants keep no answers keeps resource `i`'s: the
+/// author marked it `keep`, and the plan keeps its answers (LLP 1069.008.000
+/// D7).
+pub(super) fn marked(plan: &exact_plan::Plan, i: usize) -> bool {
+    let row = &plan.resources[i];
+    row.keep && !row.transient && keeps_answers(plan, i)
+}
+
+/// The kept entries in `snapshot` that an app whose grants keep no answers
+/// forgets at boot (LLP 1069.008.000 D7): each not written under the mark
+/// for a resource [`marked`] in this plan. An entry kept before the grant,
+/// by an older build or before the mark was added carries no mark.
+pub(super) fn unmarked(plan: &exact_plan::Plan, snapshot: &[(String, Vec<u8>)]) -> Vec<String> {
+    snapshot
+        .iter()
+        .filter(|(name, bytes)| {
+            name.strip_prefix(Store::KEPT).is_some_and(|resource| {
+                !(0..plan.resources.len())
+                    .any(|i| marked(plan, i) && plan.str(plan.resources[i].name) == resource)
+                    || !decode(bytes).is_some_and(|(.., under_mark)| under_mark)
+            })
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// Every kept entry in `names`: what an app that keeps no answers forgets
+/// of the entries the boot did not read, whose mark it cannot see.
 pub(super) fn all<'n>(names: impl Iterator<Item = &'n String>) -> Vec<String> {
     names
         .filter(|name| name.starts_with(Store::KEPT))
@@ -158,6 +188,23 @@ pub(super) fn encode(args: &[Value], value: &Value) -> Vec<u8> {
     Value::list(args.to_vec()).encode(&mut w);
     value.encode(&mut w);
     w.into_vec()
+}
+
+/// What follows the answer in the entry of a resource marked `keep`: that it
+/// was written under the mark (LLP 1069.008.000 D7). An unmarked entry ends
+/// with its answer, so no unmarked entry reads as a marked one. Counted in
+/// the budget as one more identifying argument ([`fits`]).
+fn mark() -> Value {
+    Value::str("keep")
+}
+
+/// [`encode`], with the [`mark`] when `keep`.
+pub(super) fn encode_marked(args: &[Value], value: &Value, keep: bool) -> Vec<u8> {
+    let mut entry = encode(args, value);
+    if keep {
+        entry.extend(mark().to_bytes());
+    }
+    entry
 }
 
 // Count canonical bytes only as far as the budget permits. Iterators
@@ -198,7 +245,9 @@ fn fits(args: &[Value], value: &Value) -> bool {
     true
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Option<(Vec<Value>, Value)> {
+/// An entry's identifying arguments and answer, and whether it was written
+/// under the [`mark`].
+pub(super) fn decode(bytes: &[u8]) -> Option<(Vec<Value>, Value, bool)> {
     if bytes.len() > MAX_KEPT_BYTES {
         return None;
     }
@@ -208,7 +257,11 @@ pub(super) fn decode(bytes: &[u8]) -> Option<(Vec<Value>, Value)> {
         return None;
     };
     let value = Value::decode(&mut r).ok()?;
-    r.is_empty().then(|| (args.to_vec(), value))
+    let marked = !r.is_empty();
+    if marked && Value::decode(&mut r).ok()? != mark() {
+        return None;
+    }
+    r.is_empty().then(|| (args.to_vec(), value, marked))
 }
 
 impl<D: DataSource> Runner<D> {
@@ -341,7 +394,12 @@ impl<D: DataSource> Runner<D> {
         let name = self.plan.str(row.name);
         let entry = self.store.kept(&kept_name(name))?;
         let identity = self.identity_len(i);
-        let seed = decode(entry).and_then(|(mut args, value)| {
+        let private = self.keeping.private;
+        let seed = decode(entry).and_then(|(mut args, value, marked)| {
+            // @ref LLP 1069.008.000 D7 — boot forgot an unmarked entry.
+            if private && !marked {
+                return None;
+            }
             if kept_surface(&self.plan, i) {
                 let surface = crate::surface_record::surface_name(&self.plan, &row)?;
                 if args.pop() != Some(crate::surface_record::keep_signature(&self.plan, row.ty)?)
@@ -404,12 +462,12 @@ impl<D: DataSource> Runner<D> {
 
     /// The first frame's kept answers: a store reader's while the data
     /// source is not ready, and a kept module source's always.
-    pub(super) fn seed_at_boot(&mut self, seeded: &[bool], ready: bool, private: bool) {
+    pub(super) fn seed_at_boot(&mut self, seeded: &[bool], ready: bool) {
         if !ready {
             self.seed_kept(seeded);
         }
-        self.seed_kept_modules(private);
-        if !private && !self.store.opened_locked() {
+        self.seed_kept_modules();
+        if !self.store.opened_locked() {
             for i in 0..self.plan.resources.len() {
                 if !kept_surface(&self.plan, i) || self.resources[i].state.is_some() {
                     continue;
@@ -436,10 +494,9 @@ impl<D: DataSource> Runner<D> {
     /// Each resource reading a kept module source (LLP 1133.015 D4) shows
     /// the answer kept from the last launch where it still fits, and is
     /// asked again ([`Runner::ask_at_launch`]). The seed is provisional, as
-    /// any kept answer is. A private session keeps none.
-    pub(super) fn seed_kept_modules(&mut self, private: bool) {
-        self.keeping.modules = !private;
-        if private || self.store.opened_locked() {
+    /// any kept answer is.
+    pub(super) fn seed_kept_modules(&mut self) {
+        if self.store.opened_locked() {
             return;
         }
         for i in 0..self.plan.resources.len() {
@@ -475,14 +532,20 @@ impl<D: DataSource> Runner<D> {
             return;
         }
         self.answered_waiting(i, args, false);
-        let surface = self.keeping.modules
-            && kept_surface(&self.plan, i)
+        let surface = kept_surface(&self.plan, i)
             && crate::surface_record::surface_name(&self.plan, self.resource_row(i))
                 .is_some_and(|name| self.surface_records.contains_key(name));
-        let module = surface || self.keeping.modules && kept_module(&self.plan, i);
+        let module = surface || kept_module(&self.plan, i);
         if !module && (!self.keeping.on || !self.resources[i].store_reader)
             || self.resource_row(i).transient
+            || self.keeping.private && !self.resource_row(i).keep
         {
+            return;
+        }
+        // @ref LLP 1069.008.000 D7 — a module source or a surface is the
+        // host's to answer; data code's native call can reach a private store.
+        if self.keeping.private && !module && self.resources[i].native_caller {
+            self.not_kept_native(i, args);
             return;
         }
         // @ref LLP 1039 D3 / LLP 1030 D7 — a runner fact's answer is never
@@ -532,7 +595,14 @@ impl<D: DataSource> Runner<D> {
             args
         };
         let name = kept_name(self.plan.str(row.name));
-        if !fits(args, value) {
+        let marked_args;
+        let counted = if row.keep {
+            marked_args = [args, &[mark()]].concat();
+            marked_args.as_slice()
+        } else {
+            args
+        };
+        if !fits(counted, value) {
             // An older answer kept for it would show stale at the next launch: forget it (with the commit), and
             // say so once
             self.answered_waiting(i, args, true);
@@ -550,9 +620,24 @@ impl<D: DataSource> Runner<D> {
         }
         self.say_of_launch(i, args);
         self.answered_waiting(i, args, true);
-        let entry = encode(args, value);
+        let entry = encode_marked(args, value, row.keep);
         self.make_room(&name, entry.len());
         self.store.keep(&name, entry);
+    }
+
+    /// Resource `i` is marked `keep` and its ask called native code in an
+    /// app whose grants keep no answers (LLP 1069.008.000 D7): nothing is
+    /// kept for it, and the journal says so once.
+    fn not_kept_native(&mut self, i: usize, args: &[Value]) {
+        self.answered_waiting(i, args, true);
+        let name = self.plan.str(self.resource_row(i).name).to_string();
+        self.store.forget_kept(&kept_name(&name));
+        if !self.keeping.native.contains(&i) {
+            self.keeping.native.push(i);
+            self.log(format!(
+                "not kept: resource `{name}` is marked `keep`, but its ask called native code in an app whose grants keep no answers (Health, contacts, a calendar, the photo library), so its answer may hold data from a private store; the next launch starts it from its placeholder. Leave `keep` off a resource whose answer native code gives (LLP 1069.008.000 D7)"
+            ));
+        }
     }
 
     /// Forget other kept answers, the longest first, until `len` more bytes
@@ -710,7 +795,7 @@ impl<D: DataSource> Runner<D> {
     /// value. A name the store holds was read, and the boot judged it.
     pub fn forget_unread_kept(&mut self, names: &[String]) {
         let unread = names.iter().filter(|name| self.store.kept(name).is_none());
-        let forgotten = match crate::device::keeps_no_answers(self.data.grants()) {
+        let forgotten = match self.keeping.private {
             true => all(unread),
             false => obsolete(&self.plan, unread),
         };
@@ -1011,9 +1096,19 @@ mod tests {
         let args = vec![Value::str("mv"), Value::Number(3.0)];
         let value = Value::record(vec![Value::Bool(true), Value::str("ada")]);
         let bytes = encode(&args, &value);
-        let (a, v) = decode(&bytes).unwrap();
+        let (a, v, marked) = decode(&bytes).unwrap();
         assert_eq!(a, args);
         assert_eq!(v.to_bytes(), value.to_bytes());
+        assert!(!marked);
+        let (a, v, marked) = decode(&encode_marked(&args, &value, true)).unwrap();
+        assert_eq!(
+            (a, v.to_bytes(), marked),
+            (args.clone(), value.to_bytes(), true)
+        );
+        // After the answer, only the mark
+        let mut other = bytes.clone();
+        other.extend(Value::str("kept").to_bytes());
+        assert!(decode(&other).is_none());
         assert!(decode(b"").is_none());
         assert!(decode(&bytes[..bytes.len() - 1]).is_none());
         // An entry kept as hex text, or bytes that are not an arguments list then one answer, is not used
@@ -1104,6 +1199,15 @@ mod tests {
                     encode(args, value).len() <= MAX_KEPT_BYTES
                 );
             }
+        }
+        // The mark counts as one more identifying argument.
+        let edge = KEPT_DATA_BYTES - 5 - mark().to_bytes().len();
+        for size in [edge, edge + 1] {
+            let value = Value::str(&"x".repeat(size));
+            assert_eq!(
+                fits(&[mark()], &value),
+                encode_marked(&[], &value, true).len() <= MAX_KEPT_BYTES
+            );
         }
         // The data budget's edge: with no arguments, a string of the budget less its 5-byte header fits, one more does not.
         let edge = KEPT_DATA_BYTES - 5;

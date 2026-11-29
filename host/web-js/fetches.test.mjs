@@ -12,7 +12,7 @@ import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 // `net.fetch http://127.0.0.1:9`, as the compiler normalizes it (exact-web-js `normalize-grants`).
-const GRANT = { entries: [[1, 'net.fetch http://127.0.0.1:9', ['fetch', 'http', '127.0.0.1', 9], null]], error: null, keepsNoAnswers: false, seal: 'e1b17172201a49fa', version: 1 };
+const GRANT = { entries: [[1, 'net.fetch http://127.0.0.1:9', ['fetch', 'http', '127.0.0.1', 9], null]], error: null, seal: 'e1b17172201a49fa', version: 1 };
 const ROW = ['GET', 'http://127.0.0.1:9/forecast?q={q}', 'http://127.0.0.1:9', ['q'], [], '', '', '/current', ['s'], { temperature_2m: 'n' }, GRANT];
 const browserFetch = globalThis.fetch;
 let dir, data, sent = [], answers = [];
