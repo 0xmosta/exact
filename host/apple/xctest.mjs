@@ -400,7 +400,9 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
  *  always all run; reports their failures together. Most run bare in the xctest agent.
  *  Those that need what only an app gives (a window scene to present in, UIKit's accessibility
  *  runtime; `hostedTests`) run hosted in an app with one scene (`hostSource`, built here) with the
- *  accessibility runtime on for that run alone. The Canvas 2D GPU module's own run apart with it
+ *  accessibility runtime on for that run alone. Tests needing real touches share one hosted process,
+ *  one after another, except a test that says `missing("process", …)`: it runs before them, in a process
+ *  of its own, on a touch runner no drive has used. The Canvas 2D GPU module's own run apart with it
  *  loaded (`canvasGpu`): loaded, every canvas draws on the GPU, and the others read the Core
  *  Graphics path a runner without it draws. `runApple` and `run` are build.mjs's: they throw on
  *  failure, and `runApple` refuses a mixed deployment target. `only`, when
@@ -430,6 +432,10 @@ export async function iosTestRuns({ pkg, derived, destination, udid, env, canvas
   const selected = t => !classes || classes.some(c => t.startsWith(`${c}/`));
   const touchOnly = hostedTests(testDir, 'touch').filter(selected);
   const hostedOnly = hostedTests(testDir).filter(selected).filter(t => !touchOnly.includes(t));
+  // A touch test that says missing("process", …) runs in a hosted process of its own, before the touch tests that share one
+  const ownProcess = hostedTests(testDir, 'process').filter(selected);
+  const untouched = ownProcess.filter(t => !touchOnly.includes(t));
+  if (untouched.length) throw new Error(`${untouched.join(', ')}: missing("process", …) without missing("touch", …); only the touch run gives a test a process of its own, so say both in the test`);
   const failures = [];
   // A test still running at its allowance fails, and the run goes on with the next test in a new
   // process: a test that hangs (as a share sheet waiting on a simulator's `sharingd` can) costs its
@@ -485,10 +491,22 @@ export async function iosTestRuns({ pkg, derived, destination, udid, env, canvas
       run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
       const { openTouches } = await import('./touches.mjs');
       touches = await openTouches({ udid, appId: 'com.exact.testhost' });
+      // A test of its own takes a runner no drive has used: what an earlier keyboard leaves may be the runner's
+      if (ownProcess.length && touches.kept) {
+        const failed = await touches.end();
+        if (failed) throw failed;
+        touches = await openTouches({ udid, appId: 'com.exact.testhost' });
+      }
+      // One runner takes each process's connections in turn, with the port and token handed off once
       const { port, token } = await touches.handoff();
-      testRun(hosted, touchOnly.map(t => `-only-testing:${t}`), {
-        ...env, TEST_RUNNER_EXACT_TOUCH_PORT: String(port), TEST_RUNNER_EXACT_TOUCH_TOKEN: token,
-      }, false);
+      const touchEnv = { ...env, TEST_RUNNER_EXACT_TOUCH_PORT: String(port), TEST_RUNNER_EXACT_TOUCH_TOKEN: token };
+      // Each test of its own first: after the shared process's keyboard tests the card's tap failed in a process of its
+      // own too, on the same simulator and touch runner, so what they leave outlives the process. The simulator is a
+      // fresh boot here when the hosted run went before, since xcodebuild shuts it down while it tests on clones. Run
+      // the shared process only when it has tests: xcodebuild with no -only-testing runs every test
+      for (const test of ownProcess) testRun(hosted, [`-only-testing:${test}`], touchEnv, false);
+      const shared = touchOnly.filter(t => !ownProcess.includes(t));
+      if (shared.length) testRun(hosted, shared.map(t => `-only-testing:${t}`), touchEnv, false);
     } catch (error) { failures.push(error); }
     finally {
       try {
@@ -747,7 +765,9 @@ function declarations(dir, platform) {
 /** The tests in `dir` that need what only an app gives them, `ExactKitTests/<Class>/<test>`:
  *  those that throw `missing("scene", …)` (a presentation completes only in a scene's
  *  window) or `missing("accessibility", …)` (UIKit's accessibility runtime), which run
- *  hosted. `missing("touch", …)` selects tests that need the XCTest touch runner too.
+ *  hosted. `missing("touch", …)` selects tests that need the XCTest touch runner too, and
+ *  `missing("process", …)` those of them that need a hosted process of their own, before any other
+ *  touch test.
  *  Each must say so in the test method itself, so a helper's need is not missed. A test method in
  *  an extension of a test class, in any file, is that class's. */
 export function hostedTests(dir, prerequisite = 'scene|accessibility') {

@@ -45,6 +45,20 @@ func requireFront(_ window: UIWindow?) throws {
     if let refusal = Agent.frontRefusal(window) { throw missing("foreground", refusal) }
 }
 
+/// The keys in a test process. An app makes its window and its first `ExactView` before its keys first show; a test
+/// process makes a window for each test, so a test's window can come after another test's keys.
+enum TestKeys {
+    /// Whether the keys have shown in this process
+    nonisolated(unsafe) static var shown = false
+
+    /// From `installTestComposition`, as the bundle loads: the watch an app's first `ExactView` starts, and the note
+    /// that the keys have shown
+    static func install() {
+        KeyboardWindow.watch()
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: nil) { _ in shown = true }
+    }
+}
+
 extension XCTestCase {
     /// Wait for the hosted test app's scene to connect before checking its prerequisites.
     func hostedWindowScene() -> UIWindowScene? {
