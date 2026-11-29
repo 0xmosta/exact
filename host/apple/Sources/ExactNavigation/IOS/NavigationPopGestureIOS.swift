@@ -136,10 +136,11 @@ extension NavigationHost {
     /// stack's) and moves the stack's top controller in or out. The top is
     /// the destination until a cancelled swipe's rollback ends, then the
     /// source again in its `didShow`.
-    func pushOrPop(on nav: UINavigationController) -> UIViewControllerTransitionCoordinator? {
+    static func pushOrPop(on nav: UINavigationController) -> UIViewControllerTransitionCoordinator? {
         guard let transition = nav.transitionCoordinator, transition.presentationStyle == .none else { return nil }
         let top = nav.topViewController
         return transition.viewController(forKey: .to) === top || transition.viewController(forKey: .from) === top ? transition : nil
     }
+    func pushOrPop(on nav: UINavigationController) -> UIViewControllerTransitionCoordinator? { Self.pushOrPop(on: nav) }
 }
 #endif

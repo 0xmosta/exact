@@ -108,6 +108,23 @@ extension NavigationHost {
         }
     }
 
+    /// A history jump uses navigation; the authored Back control handles the adjacent intent.
+    func goBack(from source: String, to destination: String) {
+        projectionHeld = true
+        guard let session = presenter.session, let root = container,
+              let location = session.runtime.visitLocation(destination) else {
+            presenter.session?.log("Back history refused: the destination has no router visit; the declared stack is restored")
+            return
+        }
+        if root.handlers.contains("navigate") {
+            session.navigate(location, at: root)
+            if selectedKey == source { session.log("Back history: the navigation handler has not changed the selected visit; the declared stack is restored") }
+        } else {
+            session.hostBack(from: source, to: destination)
+            if selectedKey != destination { session.log("Back history: the requested destination is not selected; the declared stack is restored") }
+        }
+    }
+
     /// How dismissing the sheet of `route` (a swipe down, a tap behind it,
     /// the agent's `back`) goes back: the whole sheet goes, with the routes
     /// pushed inside it (LLP 1008 "Presented routes"). With the sheet's own
