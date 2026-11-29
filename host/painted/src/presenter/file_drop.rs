@@ -880,9 +880,31 @@ impl<D: DataSource> Presenter<D> {
     /// that carries a file goes to the `drop` above it (LLP 1094.001 D5).
     fn field_keeps(&mut self, point: (f32, f32), dropped: &Dropped) -> bool {
         dropped.paths.is_empty()
-            && self.drag_hit(point).is_some_and(|hit| {
-                self.hosts_field(hit) && !self.field_inert(hit) && self.drop_owner(hit) != 1
-            })
+            && self
+                .drag_hit(point)
+                .is_some_and(|hit| self.field_keeps_at(hit, point))
+    }
+
+    /// Whether `hit`, under `point`, is a hosted field that keeps a drag of
+    /// text or a link: it takes touches, its own node takes no drop, and
+    /// `point` is in its content box. Android gives the field's view that
+    /// box alone, of a drag as of a touch, so in the field's padding the
+    /// root takes the drop and delivers it to the node that takes it there
+    /// (LLP 1094.001 D5).
+    fn field_keeps_at(&mut self, hit: ViewId, point: (f32, f32)) -> bool {
+        if !self.hosts_field(hit) || self.field_inert(hit) || self.drop_owner(hit) == 1 {
+            return false;
+        }
+        let Some(within) = self.brush.field_content.get(&hit).copied() else {
+            return false;
+        };
+        self.box_of(hit).is_some_and(|b| {
+            let (x, y) = (
+                point.0 - b.rect.0 - within[0],
+                point.1 - b.rect.1 - within[1],
+            );
+            x >= 0. && y >= 0. && x < within[2] && y < within[3]
+        })
     }
 
     fn drag_hit(&mut self, point: (f32, f32)) -> Option<ViewId> {
@@ -1063,9 +1085,7 @@ impl<D: DataSource> Presenter<D> {
         // An Android field keeps a drag that carries no file, unless its own node takes drops (LLP 1094.001 D5)
         let kept = !self.drag_in.offer.files
             && cfg!(target_os = "android")
-            && hit.is_some_and(|hit| {
-                self.hosts_field(hit) && !self.field_inert(hit) && self.drop_owner(hit) != 1
-            });
+            && hit.is_some_and(|hit| self.field_keeps_at(hit, point));
         let members: Vec<NodeKey> = self
             .drag_in
             .chain

@@ -442,7 +442,7 @@ export function attach(el, id, handlers) {
       if (kind === "drop") {
         // The tracker answers a `dragover` from the node that takes the drop there (LLP 1094.000 D18)
         el.exactDrop = { allowed: () => !el.matches(":disabled") && !inertAncestor(el), capture: (e) => host.inputHandlers?.dragLine(el, e) };
-        on("dragover", (e) => go("dragover", e));
+        for (const type of ["dragenter", "dragover"]) on(type, (e) => go("ask", e));
       }
     } else if (kind === "dragstart" || kind === "dragend") {
       // A drag of the node itself, which drag-out.js tells a node so marked (LLP 1094.000 D16): the point it began at,

@@ -112,7 +112,7 @@ fn zone() -> (Presenter<()>, (f32, f32), ViewId) {
     leaves = leaves + 1
   view
     column width=300 height=200 testId="zone" drop=received dragenter=entered dragleave=left
-      textarea testId="editor" value="original text" width=180 height=80
+      textarea testId="editor" value="original text" width=180 height=80 padding=10
       textarea testId="off" value="off" disabled=true width=180 height=40
 "#;
     let p = booted(source);
@@ -307,6 +307,14 @@ fn a_field_keeps_text_and_links_and_gives_files_away() {
     assert!(
         !p.field_keeps((250., 150.), &text("Fuji")),
         "no field there"
+    );
+    // Its padding is the zone's: Android gives the field's view its content box alone
+    let within = p.brush.field_content[&field];
+    let padding = (rect.0 + within[0] / 2., rect.1 + rect.3 / 2.);
+    assert_eq!(p.drag_hit(padding), Some(field));
+    assert!(
+        !p.field_keeps(padding, &text("Fuji")),
+        "the field's padding keeps no drag"
     );
     let kernel = p.host.kernel();
     let off = kernel

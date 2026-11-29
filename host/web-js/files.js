@@ -227,8 +227,11 @@ const docs = () => loadOnce(loads, "Docs", () => import(new URL('./documents-glu
 // (drag-in.js), all heard with the `DragEvent` record. The innermost element
 // with the handler takes it, over a text field too when it carries files
 // (the field's own drop is the default this prevents); a field inserts a
-// drag of plain text itself. A `dragover` it takes is accepted, or the
-// browser would open dropped files itself.
+// drag of plain text itself. A drag it takes is accepted at the `dragenter`
+// that reaches it and at each `dragover`, or the browser would open dropped
+// files itself: HTML's drag-and-drop processing model takes the drag's
+// operation from that enter, and WebKit fires no `dragover` in that step, so
+// a release right after it would drop nothing.
 const allowed = e => () => !inertAncestor(e) && !e.matches(':disabled'); // a disabled control, never a box (review b5-b 4)
 // The glue fetched after the first paint, so a drag's enter and a paste find it loaded; the agent waits for it (rt.js `pieces`).
 const warm = (then = () => {}) => { const p = painted().then(docs).then(then); OnHooks.loading = Promise.all([OnHooks.loading, p]); return p; };
@@ -236,7 +239,9 @@ OnHooks.drop = (e, f) => {
   warm();
   // The hover answers a `dragover` from the node that takes the drop there (documents-glue.js, LLP 1094.000 D18)
   e.exactDrop = { allowed: allowed(e), capture: ev => record(e, ev).slice(0, 2) };
-  e.addEventListener('dragover', ev => { if (allowed(e)() && takes(e, ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } });
+  const accept = ev => { if (allowed(e)() && takes(e, ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } };
+  e.addEventListener('dragenter', accept);
+  e.addEventListener('dragover', accept);
   e.addEventListener('drop', ev => {
     // The tracker found the drop's target at the release, before any crossing ran (`exactDropAt`, LLP 1094.000 D18):
     // no other node takes it

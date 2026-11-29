@@ -56,13 +56,13 @@ export function receive(event, glue, deliver, say) {
 }
 
 /** A drag's event at `el`, a node of the wasm target (input-glue.js `mouse`), which `fire(kind, line)` dispatches: the
- * browser's `dragover` asks whether `el` takes the drag; `dragenter` (55), `dragleave` (56) and the hover's `dragover` at
- * a display frame with the host's answer for the node (71, LLP 1094.000 D18) carry the record documents-glue.js took
- * before any handler of their step ran (`exactLine`), else `line(el, e)`; `drop` (38) goes only to the target the
- * tracker found at the release, before any crossing ran (`exactDropAt`), and delivers what it carries while `live()`.
- * Whether `kind` is a drag's. */
+ * browser asks whether `el` takes the drag (`ask`) at the `dragenter` that reaches it and at each `dragover`, as files.js
+ * says for the JS target; `dragenter` (55), `dragleave` (56) and the hover's `dragover` at a display frame with the
+ * host's answer for the node (71, LLP 1094.000 D18) carry the record documents-glue.js took before any handler of their
+ * step ran (`exactLine`), else `line(el, e)`; `drop` (38) goes only to the target the tracker found at the release,
+ * before any crossing ran (`exactDropAt`), and delivers what it carries while `live()`. Whether `kind` is a drag's. */
 export function dragEvent(kind, el, e, { fire, line, live, track, glue, say }) {
-  if (kind === 'dragover') {
+  if (kind === 'ask') {
     if (takes(el, e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }
   } else if (kind === 'dragenter' || kind === 'dragleave') fire(kind === 'dragenter' ? 55 : 56, e.exactLine ?? line(el, e));
   else if (kind === 'dragover-heard') fire(71, `${e.exactLine ?? line(el, e)}\n${e.exactAnswer}`);
