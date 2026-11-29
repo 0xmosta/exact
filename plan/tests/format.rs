@@ -1202,11 +1202,13 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
 /// source (LLP 1094.000 D16): every plan-reading host rebuilds for them.
 /// `Stdlib::ShareId` reads an acknowledged inbox share's identifier (LLP 1133.024 D3):
 /// every plan-reading host rebuilds for it.
+/// The `escapeHtml` and `cssValue` roster entries write data into a drag's
+/// `html=` (LLP 1094.000 D19): every plan-reading host rebuilds for them.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x19dc_cbd3_4a0f_4ac0,
+        FORMAT_DIGEST, 0x5051_0751_0e4e_e32a,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

@@ -104,7 +104,7 @@ fn fixture(field: u16, context: ActionContext) -> Runner<Schedule> {
     b.node(
         NodeType::Text as u8,
         Some(button),
-        None,
+        Some(arms[0]),
         0,
         &[prop("text", label)],
         &[],

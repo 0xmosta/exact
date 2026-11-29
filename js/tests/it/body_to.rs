@@ -154,12 +154,25 @@ fn a_2xx_body_goes_to_the_file_and_a_reply_that_is_not_2xx_to_the_module() {
         "404 null no such thing connection,content-length"
     );
     assert_eq!(std::fs::read(root.0.join("data/kept.bin")).unwrap(), b"old");
-    let names: Vec<_> = std::fs::read_dir(root.0.join("data"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .filter(|n| n.to_string_lossy().starts_with(".exact-"))
+    // A root keeps `.exact-staging`, a directory per launch; no file is left
+    // in a launch's, nor staged beside the target.
+    let names = |dir: std::path::PathBuf| -> Vec<String> {
+        let entries = std::fs::read_dir(dir).into_iter().flatten();
+        entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
+    };
+    let staging = root.0.join("data/.exact-staging");
+    let left: Vec<_> = (names(root.0.join("data")).into_iter())
+        .filter(|n| n.starts_with(".exact-") && n != ".exact-staging")
+        .chain(
+            (names(staging.clone()).into_iter())
+                .filter(|launch| !launch.starts_with('.'))
+                .flat_map(|launch| names(staging.join(launch)))
+                .filter(|n| n != ".lock"),
+        )
         .collect();
-    assert!(names.is_empty(), "a staging file was left: {names:?}");
+    assert!(left.is_empty(), "a staging file was left: {left:?}");
 }
 
 /// What `fetch` refuses itself, before any request: each a TypeError.
