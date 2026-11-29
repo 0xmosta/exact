@@ -54,9 +54,10 @@ final class SplitIOSTests: XCTestCase {
     }
 
     /// `fixture` booted in a window of `size` at the size class `width`
-    /// (compact collapses the split, regular expands it).
+    /// (compact collapses the split, regular expands it); `link` starts the
+    /// launch.
     func boot(_ fixture: String = "SPLIT_BACK", size: CGSize = CGSize(width: 402, height: 874),
-                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true) throws -> ExactSession {
+                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil) throws -> ExactSession {
         if ExactEnv.authoredChrome { throw XCTSkip("under the agent's chrome the stack is not split") }
         let plan = try fixturePlan(fixture)
         ExactGroupedLists.install() // split-back's list is a grouped list
@@ -71,6 +72,7 @@ final class SplitIOSTests: XCTestCase {
         window.makeKeyAndVisible()
         if mounted { host.view.addSubview(view) } else { unmounted = view }
         self.window = window
+        if let link { XCTAssertTrue(session.openLocation(link), "a link starts the launch") }
         XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
         view.frame = host.view.bounds
         view.layoutIfNeeded()
@@ -979,6 +981,47 @@ final class SplitIOSTests: XCTestCase {
 
     /// The book, collapsed: UIKit's Back from it pops N1 off N0, which the
     /// person may also swipe (`InteractivePop`).
+    /// @ref LLP 1127 D4 — a launch no link started opens at the manifest's
+    /// start location, here a book. On a folded phone the list shows first,
+    /// the book kept behind it; the unfold shows the book beside the list,
+    /// and a fold after that keeps it on top. The answer to UIKit's proposal
+    /// of the detail, as a folded iPhone Duo's launch makes it, is the list
+    /// once for a start detail no act chose, and UIKit's proposal after that.
+    func testALaunchAtTheStartLocationShowsTheListWhenFolded() throws {
+        let was = ExactSession.startLocation
+        ExactSession.startLocation = "/book/a"
+        defer { ExactSession.startLocation = was }
+        let session = try boot()
+        XCTAssertTrue(session.openedAtStartLocation)
+        let split = try split(session), agent = Agent(session: session), window = try XCTUnwrap(self.window)
+        until("collapsed") { split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertFalse(split.nested, "the list on top")
+        XCTAssertEqual(split.kept.compactMap { $0.node.props["testId"] }, ["book-a"], "the book kept behind the list")
+        window.traitOverrides.horizontalSizeClass = .regular
+        until("the book beside the list") {
+            !split.controller.isCollapsed && split.detailRoutes.compactMap { $0.node.props["testId"] } == ["book-a"]
+                && split.detail.viewIfLoaded?.window != nil && !agent.nativeInFlight()
+        }
+        window.traitOverrides.horizontalSizeClass = .compact
+        until("folded with the book on top") { split.controller.isCollapsed && split.nested && !agent.nativeInFlight() }
+        split.startDetailUnchosen = true
+        XCTAssertEqual(split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .secondary), .primary)
+        XCTAssertEqual(split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .secondary), .secondary)
+    }
+
+    /// A launch a link started opens where the link goes, which is no start
+    /// location, whatever the manifest's start location is.
+    func testALaunchALinkStartedIsNotTheStartLocations() throws {
+        let was = ExactSession.startLocation
+        ExactSession.startLocation = "/book/b"
+        defer { ExactSession.startLocation = was }
+        let session = try boot(link: "/book/a")
+        XCTAssertFalse(session.openedAtStartLocation)
+        let split = try split(session)
+        XCTAssertFalse(split.startDetailUnchosen)
+        XCTAssertTrue(has(session, "book-a") && !has(session, "book-b"))
+    }
+
     func collapsedBook(_ session: ExactSession) throws -> SplitIOS {
         let split = try split(session), agent = Agent(session: session)
         try tap(session, "row-a")

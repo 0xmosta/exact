@@ -243,6 +243,9 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         // The list column's ground follows the style, which an embedder may change in place (LLP 1127 D3)
         let material: Bool
     }
+    /// Whether the detail is the launch's start location, which no act or link chose, and N1 has not shown yet: the
+    /// split's first collapse then keeps it behind the list (LLP 1127 D4). Set by the host at the launch's install.
+    var startDetailUnchosen = false
     /// The questions UIKit is asking the delegate before it collapses or expands, nested ones included (`adapting`).
     private var questionDepth = 0
     /// The split's transition coordinator when UIKit last asked a question: UIKit moves N1 between the columns after
@@ -786,6 +789,8 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     private func laidOut() {
         _ = listPop()
         mayRest()
+        // N1 has shown beside the list, so the next fold follows UIKit's proposal
+        if startDetailUnchosen, !adapting, !controller.isCollapsed, detail.viewIfLoaded?.window != nil { startDetailUnchosen = false }
         let now = Showing(collapsed: controller.isCollapsed, mode: controller.displayMode, nested: nested, material: material)
         guard now != told else { return }
         told = now
@@ -890,7 +895,11 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         #else
         let resultsInFront = false
         #endif
-        let top: UISplitViewController.Column = projectedDetailTop == nil || resultsInFront ? .primary : proposedTopColumn
+        // The start location's detail stays behind the list at the launch's first collapse, as after a fold UIKit
+        // answered with the list (D12): no act or link chose it, so it shows once the split expands
+        let startsOnList = startDetailUnchosen
+        startDetailUnchosen = false
+        let top: UISplitViewController.Column = projectedDetailTop == nil || resultsInFront || startsOnList ? .primary : proposedTopColumn
         #if os(iOS)
         if paired {
             pairedSearch?.preparePostureMove()

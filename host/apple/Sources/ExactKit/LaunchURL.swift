@@ -110,7 +110,7 @@ extension ExactSession {
     /// boot. A session already booted is not navigated: a restart (the dev
     /// menu's) boots again at the launch location the bridge keeps.
     func openStartLocation() {
-        if !booted, launchLocation == nil, let start = Self.startLocation { _ = openIncoming(start) }
+        if !booted, launchLocation == nil, let start = Self.startLocation { openedAtStartLocation = openIncoming(start) }
     }
 
     /// Strips `_exact_share` from non-claim incoming URLs so external links
