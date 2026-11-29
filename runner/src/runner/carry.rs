@@ -234,15 +234,14 @@ impl<D: super::DataSource> super::Runner<D> {
                     s.as_ref()
                         .is_none_or(|s| !s.placeholder && !self.holds_kept(*i, s))
                 })
-                .filter_map(|(_, (r, s))| {
-                    s.as_ref().map(|s| {
-                        (
-                            self.plan.str(r.name).to_string(),
-                            self.plan.str(r.source).to_string(),
-                            s.args.clone(),
-                            s.value.get(&self.plan).clone(),
-                        )
-                    })
+                .filter_map(|(i, (r, s))| {
+                    let (args, value) = self.saved_answer(i, s.as_ref()?)?;
+                    Some((
+                        self.plan.str(r.name).to_string(),
+                        self.plan.str(r.source).to_string(),
+                        args,
+                        value,
+                    ))
                 })
                 .collect(),
             waiting: self.carry_waiting(),

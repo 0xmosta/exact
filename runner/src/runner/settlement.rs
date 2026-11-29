@@ -443,7 +443,8 @@ impl<D: DataSource> Runner<D> {
                             });
                             settled_res[i] = true;
                             // A family is current when every listed member is (LLP 1161.001).
-                            current_res[i] = order.iter().all(|&m| current_res[m]);
+                            let all = order.iter().all(|&m| current_res[m]);
+                            current_res[i] = self.settle_list_current(i, &order, all);
                             progress = true;
                             continue;
                         }
@@ -911,7 +912,7 @@ impl<D: DataSource> Runner<D> {
                         None if valid_args
                             && (launch || !ready && self.owned_row(i).is_none())
                             && !(hold && ready && states[i].is_some())
-                            && !exact_plan::runner_owned_source(self.plan.str(row.source))
+                            && !self.answers_unready(self.plan.str(row.source))
                             && row.initial.len > 0
                             && !self.secrets_unseen(i, &row, &resources)
                             && (!ready
@@ -964,7 +965,7 @@ impl<D: DataSource> Runner<D> {
                         // `data_ready` asks.
                         None if valid_args
                             && !ready
-                            && !exact_plan::runner_owned_source(self.plan.str(row.source))
+                            && !self.answers_unready(self.plan.str(row.source))
                             && self.placeholder(i, &row, &resources).is_some() =>
                         {
                             self.resources[i].stale = true;
@@ -1431,35 +1432,6 @@ impl<D: DataSource> Runner<D> {
                 &args,
                 state.value.get(&self.plan),
             );
-        }
-    }
-}
-
-impl<D: DataSource> Runner<D> {
-    /// Release each compiled resource value that nothing outside the
-    /// runner holds any more (`crate::held`): a live answer replaced it on
-    /// screen, or a source adopted it and answers its edits another way.
-    /// The plan's bytes stay; a later read decodes them again. After an
-    /// update, when what the tree shows is what it last saw.
-    pub(super) fn release_compiled(&mut self) {
-        for i in 0..self.resources.len() {
-            let row = &mut self.resources[i];
-            let (Some(state), Some(read)) = (row.state.as_mut(), row.value.as_mut()) else {
-                continue;
-            };
-            let Some(released) = state.value.released() else {
-                continue;
-            };
-            // Every copy must go, or the value stays: the settled state and
-            // what expressions read share one cell (settle_pass).
-            if !Held::same(read, &state.value) {
-                continue;
-            }
-            state.value = released.clone();
-            *read = released.clone();
-            if let Some(tree) = self.tree.as_mut() {
-                tree.release_resource(i, &released);
-            }
         }
     }
 }

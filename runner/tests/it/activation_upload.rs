@@ -11,6 +11,7 @@ struct Data {
     ready: bool,
     activating: bool,
     retargets: bool,
+    negative: bool,
     armed_at: Vec<Value>,
     reply_args: Vec<Value>,
     checked_contexts: Vec<Value>,
@@ -27,6 +28,7 @@ impl DataSource for Data {
         assert!(self.ready);
         Ok(match source {
             "load" if !self.activating => Answer::Later(Request::get("https://example.test/load")),
+            "load" if self.negative => Answer::Now(Value::Number(-0.)),
             "load" => Answer::Now(Value::Number(if self.retargets { 40. } else { 0. })),
             "save" => Answer::Now(Value::Number(40.)),
             "sentinel" => {
@@ -88,11 +90,13 @@ component App
       button "Arm" press=arm testId="arm"
 "#;
     let mut results = Vec::new();
-    for (retargets, refuses, finish_before_delivery) in [
-        (false, false, false),
-        (true, true, false),
-        (false, false, true),
-        (true, false, false),
+    // A context moved from 0 to -0 is moved: arguments compare by their bits.
+    for (retargets, refuses, finish_before_delivery, negative) in [
+        (false, false, false, false),
+        (true, true, false, false),
+        (false, false, true, false),
+        (true, false, false, false),
+        (false, false, false, true),
     ] {
         let standing_retarget = retargets && !refuses;
         let plan = contract::compile(source).unwrap();
@@ -102,6 +106,7 @@ component App
                 ready: false,
                 activating: false,
                 retargets: standing_retarget,
+                negative,
                 armed_at: Vec::new(),
                 reply_args: Vec::new(),
                 checked_contexts: Vec::new(),
@@ -184,5 +189,5 @@ component App
         let actual = deliver(&mut r);
         results.push(actual);
     }
-    assert_eq!(results, [true, true, true, false]);
+    assert_eq!(results, [true, true, true, false, false]);
 }

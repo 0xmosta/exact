@@ -1189,6 +1189,7 @@ impl<D: DataSource> Runner<D> {
         o.boot_asked.remove(&i);
         o.untraced.remove(&i);
         o.waiting_at_activation.remove(&i);
+        self.forget_geometry_row(i);
         self.forget_refused_row(i);
         self.forget_module_row(i);
     }
