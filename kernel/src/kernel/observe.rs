@@ -11,7 +11,9 @@
 //! and what its ancestors reserve (D11); inside a scroller, which takes
 //! the band it overlaps into its content inset on each edge it does not
 //! ignore (D14, D4), it is there only what is reserved at or below the
-//! scroller. A box outside every owner, a
+//! scroller, and on an edge the scroller passes, the area lies against its
+//! content's edge (`area.rs`), as UIKit gives the views inside a scroll
+//! view's one content view. A box outside every owner, a
 //! document top-layer box's content included, observes the session view's
 //! band on the viewport. A box's readings of the keyboard are what UIKit
 //! gives a view as its keyboard guide (D7, `keyboard.rs`), and its layout
@@ -103,8 +105,18 @@ pub(crate) struct Observations {
     /// (D4).
     pub(super) takings: ignore::Takings,
     /// The edges on which each scroller that ignores passed the area to its
-    /// content when its readers were last measured.
-    passing: IdMap<u32, [bool; 4]>,
+    /// content when its readers were last measured, and where it carried the
+    /// area on each edge it ignores the container region on (`area::carried`),
+    /// whether the band reaches it there or not, as a reader's `observed-max`
+    /// input measures against a band the live one may stop short of.
+    passing: IdMap<u32, ([bool; 4], [[f32; 2]; 4])>,
+    /// How far each scroller that ignores the container region has its
+    /// scrollable overflow reach past its port on each edge on the last layout
+    /// (`scroll_extent::scroll_ranges`), which every box inside it that
+    /// measures the area reads: measured once per layout, by
+    /// `check_scrollers` before anything measures the area, since every
+    /// layout's solve runs it first.
+    pub(super) ranges: IdMap<u32, [f32; 4]>,
     /// The scrollers that ignore and passed a docked keyboard to their
     /// content when its readers were last measured (D7).
     passing_keyboard: IdSet<u32>,
@@ -260,6 +272,7 @@ impl Observations {
         self.spaces.remove(&slot);
         self.forget_taken(slot);
         self.passing.remove(&slot);
+        self.ranges.remove(&slot);
         self.passing_keyboard.remove(&slot);
         self.bars.forget(slot);
         self.keyboards.forget(slot);
@@ -483,11 +496,12 @@ impl Kernel {
         let quiet = arena.readers.observers.is_empty() && arena.ignoring.is_empty();
         if quiet && !super::bar::slotted(arena) {
             // Nothing under `slot` reads, ignores or has slots past what it observes, so
-            // nothing there is unsettled
+            // nothing there is unsettled, and no scroller passes the area
             let unsettled = &arena.observations.unsettled;
             let others = (unsettled.iter().copied()).filter(|&s| !within(arena, s, slot));
             let others: Vec<u32> = others.collect();
             self.arena.observations.unsettled = others;
+            self.arena.observations.ranges.clear();
             return Ok(());
         }
         let tolerance = 0.5 / self.arena.display_scale.unwrap_or(1.0);
@@ -822,8 +836,18 @@ impl Kernel {
 impl Kernel {
     /// Measure again the readers under each scroller that ignores whose
     /// passing of the area, or of a docked keyboard, to its content changed,
-    /// which moves what they observe though their own frames need not move.
+    /// or where it carries the area on an edge it passes, which moves what
+    /// they observe though their own frames need not move: a row appended
+    /// after the last leaves the last's frame where it was, and a scroller
+    /// that comes to take the band leaves its content's frames where they were.
     fn check_scrollers(&mut self) {
+        let arena = &self.arena;
+        let container =
+            |s: u32| ignore::edges(arena, s, crate::generated::SafeAreaIgnore::Container);
+        let scrollers = (arena.ignoring.iter())
+            .filter(|&s| container(s).contains(&true) && scroll_view(arena, s));
+        let ranges = scrollers.map(|s| (s, crate::scroll_extent::scroll_ranges(arena, s)));
+        self.arena.observations.ranges = ranges.collect();
         let arena = &self.arena;
         let observations = &arena.observations;
         if arena.ignoring.is_empty()
@@ -835,10 +859,21 @@ impl Kernel {
         let (mut moved, mut keyboard) = (Vec::new(), Vec::new());
         for s in arena.ignoring.iter().filter(|&s| scroll_view(arena, s)) {
             let space = band_at(self, s);
-            let now = space
+            let passes = space
                 .band
                 .map_or([false; 4], |b| passed(arena, s, &space, b));
-            if observations.passing.get(&s).map_or([false; 4], |p| *p) != now {
+            // Every edge it can pass, compared exactly, as small moves on several edges add up
+            // in what a reader observes, which the solve's tolerance then governs
+            let named = ignore::edges(arena, s, crate::generated::SafeAreaIgnore::Container);
+            let carried = match named.contains(&true) {
+                true => super::area::carried(arena, s, &space),
+                false => [[0.0; 2]; 4],
+            };
+            let now = (
+                passes,
+                std::array::from_fn(|e| if named[e] { carried[e] } else { [0.0; 2] }),
+            );
+            if observations.passing.get(&s).copied().unwrap_or_default() != now {
                 moved.push((s, now));
             }
             let passes = super::keyboard::passing(arena, s, &space);
@@ -849,7 +884,7 @@ impl Kernel {
         // A scroller that stopped ignoring or scrolling passes nothing
         let gone = |s: &u32| !arena.ignoring.contains(*s) || !scroll_view(arena, *s);
         let stopped = (observations.passing.keys()).filter(|s| gone(s));
-        moved.extend(stopped.map(|&s| (s, [false; 4])));
+        moved.extend(stopped.map(|&s| (s, Default::default())));
         let stopped = (observations.passing_keyboard.iter()).filter(|s| gone(s));
         keyboard.extend(stopped.map(|&s| (s, false)));
         if moved.is_empty() && keyboard.is_empty() {
@@ -860,9 +895,9 @@ impl Kernel {
             .collect();
         let observations = &mut self.arena.observations;
         for (s, now) in moved {
-            match now.contains(&true) {
-                true => observations.passing.insert(s, now),
-                false => observations.passing.remove(&s),
+            match now == Default::default() {
+                true => observations.passing.remove(&s),
+                false => observations.passing.insert(s, now),
             };
         }
         for (s, passes) in keyboard {

@@ -9,6 +9,13 @@ use crate::layout::{LayoutMirror, LayoutTree};
 use crate::style::taffy_style;
 
 impl crate::arena::NodeArena {
+    /// Whether the last layout flowed the content from the end of each axis, x then y, so that it
+    /// overflows past the start, where its scroll origin lies (right to left, `row-reverse`,
+    /// `column-reverse`, `wrap-reverse`; Taffy's `ScrollableOverflow::is_reversed`).
+    pub(crate) fn content_reversed(&self, slot: u32) -> [bool; 2] {
+        self.contents[slot as usize].1
+    }
+
     /// The last layout's scrollport in root coordinates, inside the borders and classic scrollbars.
     pub(crate) fn scrollport(&self, slot: u32) -> Option<Frame> {
         let inset = self.inset(slot)?;
