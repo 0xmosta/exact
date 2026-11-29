@@ -22,11 +22,13 @@ extension ExactSession {
     /// Run `work`, a source's handling of the person's input, as their act: each dispatch it makes
     /// carries the act's mark, and the act ends once they have landed. Inside an act already
     /// current, `work` is part of that one.
-    package func personAct(_ work: () -> Void) {
+    @discardableResult package func personAct<T>(_ work: () -> T) -> T {
         if currentAct != nil { return work() }
         let act = PersonAct()
-        within(act, work)
+        var result: T?
+        within(act) { result = work() }
         close(act)
+        return result!
     }
 
     /// The act current now, which a dispatch queued now is part of: it is counted until the
@@ -94,8 +96,26 @@ extension ExactSession {
     }
 }
 
+extension Presenter {
+    /// `work` as the person's act in this presenter's session (`ExactSession.personAct`), or alone without one: a
+    /// menu's, an alert's or a select's choice, which UIKit runs after the touch that made it.
+    @discardableResult package func personAct<T>(_ work: () -> T) -> T { session.map { $0.personAct(work) } ?? work() }
+}
+
+/// `Presenter.personAct`, or `work` alone without a presenter.
+@discardableResult package func personAct<T>(in presenter: Presenter?, _ work: () -> T) -> T { presenter.map { $0.personAct(work) } ?? work() }
+
 #if os(iOS)
 import UIKit
+
+extension ExactSession {
+    /// `personAct` in the session that shows `view`, for a source that knows only its view: VoiceOver's
+    /// activation or adjustment of it, or a custom action on it; `work` alone where no session shows it.
+    package static func personAct<T>(at view: UIView?, _ work: () -> T) -> T {
+        guard let view, let session = ExactApp.shared.sessions.first(where: { $0.presenter.mounts(view) }) else { return work() }
+        return session.personAct(work)
+    }
+}
 
 /// The acts the window's dispatch of one of the person's events opens (`ExactWindow.sendEvent`):
 /// a touch's, at once, for each session whose view it lands in, so a tap that dispatches nothing

@@ -241,12 +241,14 @@ final class GroupedCell: UICollectionViewListCell {
         set { super.accessibilityActivationPoint = newValue }
     }
     override func accessibilityActivate() -> Bool {
-        guard let toggle = accessibleToggle else { return checkRadio?() ?? super.accessibilityActivate() }
-        if toggle.isEnabled {
-            toggle.setOn(!toggle.isOn, animated: true)
-            toggle.sendActions(for: .valueChanged)
+        ExactSession.personAct(at: self) {
+            guard let toggle = accessibleToggle else { return checkRadio?() ?? super.accessibilityActivate() }
+            if toggle.isEnabled {
+                toggle.setOn(!toggle.isOn, animated: true)
+                toggle.sendActions(for: .valueChanged)
+            }
+            return true
         }
-        return true
     }
     private var switchTraits: UIAccessibilityTraits { accessibleToggle?.accessibilityTraits ?? [] }
     #else

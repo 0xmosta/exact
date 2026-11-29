@@ -36,8 +36,8 @@ extension NodeView {
     }
     /// VoiceOver's swipe up and down on a drawn `slider` or `spinbutton`,
     /// which has the adjustable trait (`stepRange`).
-    package override func accessibilityIncrement() { stepRange(up: true) }
-    package override func accessibilityDecrement() { stepRange(up: false) }
+    package override func accessibilityIncrement() { ExactSession.personAct(at: self) { stepRange(up: true) } }
+    package override func accessibilityDecrement() { ExactSession.personAct(at: self) { stepRange(up: false) } }
 }
 #endif
 

@@ -17,3 +17,4 @@ component Acts
       text `${taps}` testId="taps"
       box id="grower" width=(w + 1) height=10
       button "Tap" press=tap testId="tap"
+      input testId="field" aria-label="Note"

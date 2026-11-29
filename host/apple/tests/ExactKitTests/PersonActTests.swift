@@ -34,7 +34,12 @@ final class PersonActTests: XCTestCase {
         }
     }
 
-    private func withFixture(marked: Bool, _ body: (ExactSession, () -> Double, UInt32) throws -> Void) throws {
+}
+
+extension XCTestCase {
+    /// The fixture booted in a window under the budget (`marked`) or not, with what settles its box's width and the
+    /// tap button's id.
+    func withFixture(marked: Bool, _ body: (ExactSession, () -> Double, UInt32) throws -> Void) throws {
         let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_GEOMETRY_ACTS_PLAN"])))
         #if os(macOS)
         _ = NSApplication.shared
@@ -73,6 +78,43 @@ final class PersonActTests: XCTestCase {
 }
 
 #if os(iOS)
+/// The person's acts UIKit makes without a touch in the session's view (LLP 1123 D6): an edit, where the on-screen
+/// keyboard inserts its text (`UIKeyInput`) or UIKit asks its text-change delegate (an autocorrection, dictation),
+/// and VoiceOver's activation.
+final class PersonActSourcesIOSTests: XCTestCase {
+    func testAKeyboardsInsertionRenewsTheBudget() throws {
+        try withFixture(marked: true) { session, settled, _ in
+            let held = settled()
+            let field = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "field" }?.selectionField)
+            XCTAssertTrue(field.becomeFirstResponder())
+            field.insertText("a")
+            XCTAssertGreaterThan(settled(), held)
+        }
+    }
+
+    /// UIKit's order for a replacement it asks the delegate about: the question, the change, then `editingChanged`.
+    func testAnEditTheDelegateIsAskedForRenewsTheBudget() throws {
+        try withFixture(marked: true) { session, settled, _ in
+            let held = settled()
+            let field = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "field" }?.selectionField)
+            XCTAssertTrue(field.becomeFirstResponder())
+            let asks = try XCTUnwrap(field.delegate?.textField?(field, shouldChangeCharactersIn: NSRange(location: 0, length: 0), replacementString: "b"))
+            XCTAssertTrue(asks)
+            field.text = "b"
+            field.sendActions(for: .editingChanged)
+            XCTAssertGreaterThan(settled(), held)
+        }
+    }
+
+    func testVoiceOversActivationRenewsTheBudget() throws {
+        try withFixture(marked: true) { session, settled, tap in
+            let held = settled()
+            XCTAssertTrue(try XCTUnwrap(session.presenter.views[tap]).accessibilityActivate())
+            XCTAssertGreaterThan(settled(), held)
+        }
+    }
+}
+
 /// The window's dispatch of a real touch is the person's act (`WindowActs`): a tap on a button and a tap on nothing in
 /// the session's view each renew the budget once.
 final class PersonActTouchIOSTests: XCTestCase {

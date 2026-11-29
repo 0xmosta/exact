@@ -734,7 +734,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     private func linkMenu(_ owner: Open, url: URL) -> UIMenu {
         var items: [UIMenuElement] = [
             UIAction(title: "Open Link", image: UIImage(systemName: "safari")) { [weak self, owner] _ in
-                self?.follow(owner)
+                personAct(in: self?.presenter) { self?.follow(owner) }
             },
             UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
                 guard let session = self?.presenter?.session else { return }

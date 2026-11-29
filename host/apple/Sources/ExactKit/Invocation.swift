@@ -175,7 +175,7 @@ extension ExactSession {
             #endif
             apply(batch)
         } }
-        presenter.onInput = { [unowned self] id, value in admit(id) {
+        presenter.onInput = { [unowned self] id, value in admit(id) { resumeAct(presenter.fieldSelections.takeEditAct(id)) {
             if let edit = presenter.fieldSelections.input(id), let selection = presenter.fieldSelections.reported(id, value) {
                 #if os(macOS)
                 let unlessEmpty = clock == nil && !ExactEnv.agentFreezes && stage == nil
@@ -185,7 +185,7 @@ extension ExactSession {
                 #endif
                 applyInput(runtime.fieldEvent(id, 54, edit.payload(value, selection), now: now()), unlessEmpty: unlessEmpty)
             } else { applyInput(runtime.input(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
-        } }
+        } } }
         presenter.fieldSelections.onBeforeInput = { [unowned self] id, value, selection, edit in
             applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
         }
