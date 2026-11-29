@@ -104,7 +104,8 @@ export function admitUrl(url, refuse) {
   return '';
 }
 
-export function install({ PropHooks, say, document = globalThis.document, signal }) {
+export function install({ PropHooks, say, document = globalThis.document, signal, roles = {} }) {
+  const isRole = (name) => Object.hasOwn(roles, name);
   const last = new WeakMap(), standing = new WeakMap();
   const write = (e, name, kept) => (kept ? e.setAttribute(name, kept) : e.removeAttribute(name));
   // Each element's refusals by attribute, journaled once while they stand: matched one for one by what was refused
@@ -135,7 +136,7 @@ export function install({ PropHooks, say, document = globalThis.document, signal
     const f = Object.assign(formatted.get(e) ?? formatted.set(e, { markup: '', files: [], pictures: [], bound: false, set: false }).get(e), change);
     if (!f.markup && !f.set) return;
     journaled(e, HTML, (refuse) => {
-      const { html, refused } = f.markup ? canonicalHtml(f.markup, f.files, f.pictures, !f.bound) : { html: '', refused: [] };
+      const { html, refused } = f.markup ? canonicalHtml(f.markup, f.files, f.pictures, !f.bound, isRole) : { html: '', refused: [] };
       for (const line of refused) refuse(line, line);
       write(e, HTML, html);
       f.set = !!html;
@@ -163,5 +164,5 @@ export function install({ PropHooks, say, document = globalThis.document, signal
   if (!document) return;
   // The listener keeps the app's `draggable` on the node, which a field's contact turns off for a time (drag-out.js).
   PropHooks.draggable = (e, v) => (writeDraggable(e, v), true);
-  listen(document, (e) => e.$exactTree === true, { signal });
+  listen(document, (e) => e.$exactTree === true, { signal, roles });
 }

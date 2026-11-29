@@ -138,16 +138,25 @@ test('the markup hook writes the formatted text and reads it again as the files 
   const entries = (files) => files.map((f) => `${encodeURIComponent(f)}\n`).join('');
   PropHooks['data-datatransferentries'](el, entries(['assets/fuji.jpg']));
   PropHooks['data-datatransfermarkup'](el, '<p>Fuji &amp; co</p><img src="assets/fuji.jpg">');
-  expect(attrs.get('data-datatransferhtml')).toBe('<p>Fuji &amp; co</p><p><img src="assets/fuji.jpg"></p>');
+  expect(attrs.get('data-datatransferhtml')).toBe('<p>Fuji &amp; co</p><div><img src="assets/fuji.jpg"></div>');
   expect(attrs.has('data-datatransfermarkup')).toBe(false);
   // With no files the picture shows none of the drag's, journaled once; a picture of `pictures` counts then
   PropHooks['data-datatransferentries'](el, null);
   expect(attrs.get('data-datatransferhtml')).toBe('<p>Fuji &amp; co</p>');
   expect(journal).toEqual(['drag: refused: html: the picture "assets/fuji.jpg" is none of the drag\'s files or pictures, so it is left out']);
   PropHooks['data-datatransferpictures'](el, entries(['assets/fuji.jpg', 'app:/data/card.jpg']));
-  expect([attrs.get('data-datatransferhtml'), attrs.get('data-datatransferpictures')]).toEqual(['<p>Fuji &amp; co</p><p><img src="assets/fuji.jpg"></p>', 'assets/fuji.jpg']);
+  expect([attrs.get('data-datatransferhtml'), attrs.get('data-datatransferpictures')]).toEqual(['<p>Fuji &amp; co</p><div><img src="assets/fuji.jpg"></div>', 'assets/fuji.jpg']);
   PropHooks['data-datatransfermarkup'](el, null);
   expect(attrs.has('data-datatransferhtml')).toBe(false);
+});
+
+test("the markup hook reads the app's colour roles the build gives it", () => {
+  const PropHooks = {}, journal = [];
+  install({ PropHooks, say: (line) => journal.push(line), document: null, roles: { label: 'var(--exact-label, #000000)' } });
+  const attrs = new Map(), el = { setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k) };
+  PropHooks['data-datatransfermarkup'](el, '<p style="color: -exact-label; background-color: -exact-labl">a</p>');
+  expect(attrs.get('data-datatransferhtml')).toBe('<p style="color: -exact-label;">a</p>');
+  expect(journal).toEqual(["drag: refused: html: `background-color: -exact-labl` names none of Exact's colour roles, so it is left out"]);
 });
 
 test('a render on the server admits the data and hears no drag', () => {

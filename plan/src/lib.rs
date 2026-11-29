@@ -28,7 +28,8 @@ mod drag_html;
 mod drag_name;
 mod http_url;
 pub use drag_html::{
-    canonical_html, escape_html, read_piece, Around, Canonical, Hole as HtmlHole, Part as HtmlPart,
+    canonical_html, css_value, escape_html, read_piece, resolve_roles as resolve_html_roles,
+    Around, Canonical, Hole as HtmlHole, Part as HtmlPart, Roles as HtmlRoles,
 };
 pub use drag_name::{decode_drag_entries, drag_name_refusal, offered_drag_name, DRAG_NAMES_MARK};
 pub use http_url::{has_http_scheme, http_url_refusal};

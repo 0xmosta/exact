@@ -1,5 +1,5 @@
 //! A drag's formatted text (LLP 1094.000 D19): the compiler admits only the
-//! author's markup, with data as escaped text, and the runner hands each host
+//! author's markup, with data as escaped text and CSS values, and the runner hands each host
 //! its canonical form, its pictures admitted against the drag's files or
 //! pictures, read again when they change.
 
@@ -93,13 +93,14 @@ fn refusals(r: &Runner<Source>) -> Vec<String> {
 }
 
 #[test]
-fn the_markup_is_the_authors_and_data_only_escaped_text() {
+fn the_markup_is_the_authors_and_data_only_escaped_text_or_css_values() {
     for admitted in [
         r#"DataTransfer(text="Peaks", html="<p><b>Peaks</b> &amp; more</p>")"#,
         r#"DataTransfer(text="Peaks", html=`<p>${count} of ${escapeHtml(name)}</p>`)"#,
         r#"DataTransfer(text="Peaks", html=`${title}${places.map(p => `<p>${escapeHtml(p.name)}</p><img src="${escapeHtml(p.photo)}" alt="${escapeHtml(p.name)}">`).join("")}`, files=places.map(p => p.photo))"#,
         r#"DataTransfer(text="Peaks", html=`${bold ? "<b>a</b>" : "a"}${places.map(p => caption(p)).join("")}`)"#,
         r#"DataTransfer(text="Peaks", html=`<a href="https://example.com/${escapeHtml(name)}">a</a>`)"#,
+        r#"DataTransfer(text="Peaks", html=`<p style="color: ${cssValue(name)}; margin-left: ${count}px">a</p>`)"#,
     ] {
         assert_eq!(compiled(admitted), Ok(()), "{admitted}");
     }
@@ -119,7 +120,7 @@ fn the_markup_is_the_authors_and_data_only_escaped_text() {
         ),
         (
             r#"DataTransfer(text="Peaks", html=`<b>${bold ? "<p>a</p>" : ""}</b>`)"#,
-            "a `p` stands only at the top",
+            "puts a `p` inside a `b`",
         ),
         (
             r#"DataTransfer(text="Peaks", html=`${bold ? "<b>" : ""}a`)"#,
@@ -134,12 +135,20 @@ fn the_markup_is_the_authors_and_data_only_escaped_text() {
             "in `fn raw`",
         ),
         (
-            r#"DataTransfer(text="Peaks", html="<div>a</div>")"#,
-            "has a `div`",
+            r#"DataTransfer(text="Peaks", html="<font>a</font>")"#,
+            "has a `font`",
         ),
         (
-            r#"DataTransfer(text="Peaks", html="<p style=\"x\">a</p>")"#,
-            "gives a `p` a `style`",
+            r#"DataTransfer(text="Peaks", html="<p style=\"display: none\">a</p>")"#,
+            "`display` is a property a drag's formatted text does not carry",
+        ),
+        (
+            r#"DataTransfer(text="Peaks", html=`<p style="color: ${escapeHtml(name)}">a</p>`)"#,
+            "puts `escapeHtml(…)` in `style`",
+        ),
+        (
+            r#"DataTransfer(text="Peaks", html=`<p>${cssValue(name)}</p>`)"#,
+            "puts `cssValue(…)` in text",
         ),
         (
             r#"DataTransfer(html="<p>a</p>")"#,
@@ -172,7 +181,7 @@ fn the_commit_hands_hosts_the_canonical_form_and_reads_it_again_as_the_files_cha
     assert_eq!(
         held(&r, PropId::DataTransferHtml).as_deref(),
         Some(
-            r#"<p><b>Peaks</b></p><p>Fuji &amp; &lt;Rainier&gt;</p><p><img src="app:/data/fuji.jpg" alt="Fuji &amp; &lt;Rainier&gt;"></p><p>Hood</p><p><img src="app:/data/hood.jpg" alt="Hood"></p>"#
+            r#"<div><b>Peaks</b></div><p>Fuji &amp; &lt;Rainier&gt;</p><div><img src="app:/data/fuji.jpg" alt="Fuji &amp; &lt;Rainier&gt;"></div><p>Hood</p><div><img src="app:/data/hood.jpg" alt="Hood"></div>"#
         )
     );
     assert_eq!(
@@ -185,7 +194,7 @@ fn the_commit_hands_hosts_the_canonical_form_and_reads_it_again_as_the_files_cha
     r.dispatch(view(&r, "toggle"), Event::Press).unwrap();
     assert_eq!(
         held(&r, PropId::DataTransferHtml).as_deref(),
-        Some("<p><b>Peaks</b></p><p>Fuji &amp; &lt;Rainier&gt;</p><p>Hood</p>")
+        Some("<div><b>Peaks</b></div><p>Fuji &amp; &lt;Rainier&gt;</p><p>Hood</p>")
     );
     let refused = refusals(&r);
     assert_eq!(refused.len(), 2, "{refused:?}");
@@ -209,10 +218,32 @@ fn pictures_count_while_the_drag_has_no_files() {
     );
     assert_eq!(
         held(&r, PropId::DataTransferHtml).as_deref(),
-        Some(r#"<p>Fuji</p><p><img src="app:/data/fuji.jpg"></p>"#)
+        Some(r#"<p>Fuji</p><div><img src="app:/data/fuji.jpg"></div>"#)
     );
     assert_eq!(
         held(&r, PropId::DataTransferPictures).as_deref(),
         Some("app:/data/fuji.jpg")
+    );
+}
+
+#[test]
+fn the_commit_reads_each_declaration_and_the_kernels_roles() {
+    let r = boot(
+        r#"DataTransfer(text="Peaks", html=`<p style="color: -exact-label; background-color: -exact-labl">a</p><p style="color: ${cssValue(name)}; font-weight: 700">b</p>`)"#,
+    );
+    assert_eq!(
+        held(&r, PropId::DataTransferHtml).as_deref(),
+        Some(r#"<p style="color: -exact-label;">a</p><p style="font-weight: 700;">b</p>"#)
+    );
+    let refused = refusals(&r);
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert!(
+        refused[0].contains("`background-color: -exact-labl` names none of Exact's colour roles"),
+        "{refused:?}"
+    );
+    // Data stays inside its declaration's value, which is then no colour
+    assert!(
+        refused[1].contains("`color: Fuji  Rainier` is outside the property's values"),
+        "{refused:?}"
     );
 }

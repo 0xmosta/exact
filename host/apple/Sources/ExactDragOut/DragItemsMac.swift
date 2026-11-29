@@ -21,9 +21,11 @@ enum DragItemsMac {
         let url = node.props["dataTransferUrl"].flatMap { $0.isEmpty ? nil : $0 }
         let text = node.props["dataTransferText"].flatMap { $0.isEmpty ? nil : $0 }
         let journal = DragFiles.Journal(session: session)
+        // The roles the text names, as the app shows them now, in the node's appearance
+        let dark = node.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let formatted = node.props["dataTransferHtml"].flatMap { html in
-            html.isEmpty ? nil : Formatted(DragHtml.parts(DragHtml.pieces(html), files: files.map(\.entry)), pictured: files.isEmpty,
-                                           resolver: session?.app.resolver, journal: journal, open: open)
+            html.isEmpty ? nil : Formatted(DragHtml.parts(html, files: files.map(\.entry)), look: .of(html, dark: dark, role: SystemColor.role),
+                                           pictured: files.isEmpty, resolver: session?.app.resolver, journal: journal, open: open)
         }
         var writers: [NSPasteboardWriting] = files.enumerated().map { at, file in
             let (entry, name) = file
@@ -199,19 +201,21 @@ final class FormattedItem: NSObject, NSPasteboardWriting {
 /// releases it, at the app's next drag or its exit (D5). A file's item
 /// carries no picture, so its forms wait for nothing.
 final class Formatted {
-    let parts: [[DragHtml.Piece]]
+    let parts: [DragHtml.Part]
+    let look: DragHtml.Look
     let pictured: Bool
     private var pictures: [String: Data] = [:]
     private var made: [Int: [(UTType, Data)]] = [:]
     private let read = DispatchGroup()
     private let lock = NSLock()
 
-    init(_ parts: [[DragHtml.Piece]], pictured: Bool, resolver: AssetResolver?, journal: DragFiles.Journal, open: DragFiles.Opener) {
+    init(_ parts: [DragHtml.Part], look: DragHtml.Look, pictured: Bool, resolver: AssetResolver?, journal: DragFiles.Journal, open: DragFiles.Opener) {
         self.parts = parts
+        self.look = look
         self.pictured = pictured
         guard pictured else { return }
         var entries: [String] = []
-        for entry in parts.flatMap(DragHtml.sources) where !entries.contains(entry) { entries.append(entry) }
+        for entry in parts.flatMap(\.sources) where !entries.contains(entry) { entries.append(entry) }
         var opened: [String: Int32] = [:]
         for entry in entries.filter({ $0.hasPrefix("app:/") }) {
             if opened.count == 32 {
@@ -243,7 +247,7 @@ final class Formatted {
     /// Part `at`'s forms' pasteboard types, in order: RTFD only where the
     /// pictures are read.
     func types(_ at: Int) -> [NSPasteboard.PasteboardType] {
-        ((pictured && DragHtml.hasPicture(parts[at]) ? [UTType.flatRTFD] : []) + [.rtf, .html]).map { NSPasteboard.PasteboardType($0.identifier) }
+        ((pictured && parts[at].hasPicture ? [UTType.flatRTFD] : []) + [.rtf, .html]).map { NSPasteboard.PasteboardType($0.identifier) }
     }
 
     /// Part `at`'s form of `type`, once the pictures are read; nil for a type
@@ -253,7 +257,7 @@ final class Formatted {
         if pictured { read.wait() }
         lock.lock()
         defer { lock.unlock() }
-        let forms = made[at] ?? DragHtml.forms(parts[at], pictures: pictures)
+        let forms = made[at] ?? DragHtml.forms(parts[at], pictures: pictures, look: look)
         made[at] = forms
         return forms.first { NSPasteboard.PasteboardType($0.0.identifier) == type }?.1
     }

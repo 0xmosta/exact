@@ -48,6 +48,7 @@ fn a_drag_reads_shipped_files_as_the_selected_update_has_them() {
             text: true,
             url: true,
             files: true,
+            html: true,
         },
         lift: Box::new(move |lift| {
             heard.borrow_mut().push(lift);

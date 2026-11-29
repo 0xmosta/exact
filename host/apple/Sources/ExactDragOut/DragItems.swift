@@ -48,9 +48,12 @@ enum DragItems {
         let text = node.props["dataTransferText"].flatMap { $0.isEmpty ? nil : $0 }
         let journal = DragFiles.Journal(session: session)
         let scratch = Scratch()
-        let parts = node.props["dataTransferHtml"].flatMap { $0.isEmpty ? nil : DragHtml.parts(DragHtml.pieces($0), files: files.map(\.entry)) }
+        let html = node.props["dataTransferHtml"].flatMap { $0.isEmpty ? nil : $0 }
+        let parts = html.map { DragHtml.parts($0, files: files.map(\.entry)) }
+        // The roles the text names, as the app shows them now, in the node's appearance
+        let look = html.map { DragHtml.Look.of($0, dark: node.traitCollection.userInterfaceStyle == .dark, role: SystemColor.role) } ?? DragHtml.Look()
         let formatted = { (provider: NSItemProvider, at: Int) in
-            if let part = parts?[at], !part.isEmpty { formats(part, on: provider, session?.app.resolver, journal, open: open) }
+            if let part = parts?[at], !part.isEmpty { formats(part, look: look, on: provider, session?.app.resolver, journal, open: open) }
         }
         let type = { (entry: String) in UTType(filenameExtension: (entry as NSString).pathExtension) ?? .data }
         var providers = files.enumerated().map { at, file in
@@ -89,9 +92,9 @@ enum DragItems {
     /// destination first asks for one, on the copy queue, which reads its
     /// pictures: a shipped one through the resolver found at the lift, an
     /// `app:/` one through `open`.
-    static func formats(_ part: [DragHtml.Piece], on provider: NSItemProvider, _ resolver: AssetResolver?, _ journal: DragFiles.Journal, open: @escaping DragFiles.Opener) {
+    static func formats(_ part: DragHtml.Part, look: DragHtml.Look, on provider: NSItemProvider, _ resolver: AssetResolver?, _ journal: DragFiles.Journal, open: @escaping DragFiles.Opener) {
         let made = Made {
-            let pictures = DragHtml.pictures(DragHtml.sources(part), read: { entry in
+            let pictures = DragHtml.pictures(part.sources, read: { entry in
                 if entry.hasPrefix("app:/") {
                     guard case .success(let fd) = open(entry, journal) else { return nil }
                     defer { Darwin.close(fd) }
@@ -100,9 +103,9 @@ enum DragItems {
                 guard let url = DragFiles.shipped(entry, in: resolver) else { return nil }
                 return try? Data(contentsOf: url, options: .alwaysMapped).prefix(DragHtml.pictureBytes + 1)
             }, left: journal.leftOut)
-            return DragHtml.forms(part, pictures: pictures)
+            return DragHtml.forms(part, pictures: pictures, look: look)
         }
-        let types: [UTType] = (DragHtml.hasPicture(part) ? [.flatRTFD] : []) + [.rtf, .html]
+        let types: [UTType] = (part.hasPicture ? [.flatRTFD] : []) + [.rtf, .html]
         for type in types {
             provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { done in
                 DragFiles.copies.addOperation { done(made.forms().first { $0.0 == type }?.1, nil) }

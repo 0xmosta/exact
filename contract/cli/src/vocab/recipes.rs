@@ -45,6 +45,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("displays"),
     recipe!("drag-in"),
     recipe!("drag-out"),
+    recipe!("drag-formatted-text"),
     recipe!("eas-android"),
     recipe!("eas-ios"),
     recipe!("edit-sheet"),

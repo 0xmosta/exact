@@ -780,10 +780,12 @@ fn main() -> ExitCode {
                 let flag = serde_json::json!({ "extensions": plan.package_extensions(), "sources": sources });
                 let _ = std::fs::write(dir.join("modules.flag"), flag.to_string());
             }
-            // A node with `draggable` (drag.js, LLP 1094.000 D2, D3).
+            // A node with `draggable` (drag.js, LLP 1094.000 D2, D3), and the kernel's colour roles as the page
+            // writes each, which a drag's formatted text names and the drag resolves (D19)
             let _ = std::fs::remove_file(dir.join("drag.flag"));
             if exact_runner::uses(&plan).has(exact_runner::uses::Capability::DragOut) {
-                let _ = std::fs::write(dir.join("drag.flag"), "");
+                let flag = serde_json::json!({ "roles": drag_roles(&plan) });
+                let _ = std::fs::write(dir.join("drag.flag"), flag.to_string());
             }
             // `wakelock` (wakelock.js, LLP 1125 D11).
             let _ = std::fs::remove_file(dir.join("wakelock.flag"));
@@ -1024,4 +1026,22 @@ component App
     let field = &bound.fields[ty.fields.start as usize];
     assert_eq!(bound.str(field.name), "text");
     assert!(bound.strings.iter().all(|s| s.len() < 1024));
+}
+
+/// Each of the kernel's colour roles but CSS's system colours, by its name as
+/// `-exact-<name>` writes it, as the page's CSS writes the role under the
+/// app's theme (LLP 1094.000 D19, LLP 1095).
+fn drag_roles(plan: &exact_plan::Plan) -> serde_json::Map<String, serde_json::Value> {
+    let _theme = exact_kernel::style::theme::bind(&exact_runner::bridge::theme_table(plan));
+    let mut roles = serde_json::Map::new();
+    for (id, role) in exact_kernel::COLOR_ROLES.iter().enumerate() {
+        let Ok(id) = u8::try_from(id) else { break };
+        if exact_kernel::style::roles::is_css_system(role) {
+            continue;
+        }
+        let mut css = String::new();
+        exact_kernel::gradient::color_css(&mut css, exact_kernel::ColorValue::Role(id));
+        roles.insert(role.name.to_ascii_lowercase(), css.into());
+    }
+    roles
 }

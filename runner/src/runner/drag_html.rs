@@ -76,8 +76,13 @@ pub(super) fn admitted_html(state: &DragHtml) -> (String, Vec<Refusal>) {
     }
     let files: Vec<&str> = state.files.iter().map(String::as_str).collect();
     let pictures: Vec<&str> = state.pictures.iter().map(String::as_str).collect();
-    let canonical =
-        exact_plan::canonical_html(&state.markup, &files, &pictures, !state.bound_files);
+    let canonical = exact_plan::canonical_html(
+        &state.markup,
+        &files,
+        &pictures,
+        !state.bound_files,
+        &is_role,
+    );
     let refused = (canonical.refused.into_iter())
         .map(|line| Refusal {
             what: line.clone(),
@@ -103,6 +108,12 @@ pub(super) fn detached_html(
         ..DragHtml::default()
     };
     admitted_html(&state).0
+}
+
+/// Whether `name` is one of the kernel's colour roles, as `-exact-<name>`
+/// names it (LLP 1095).
+fn is_role(name: &str) -> bool {
+    exact_kernel::style::roles::role(&format!("-exact-{name}")).is_some()
 }
 
 fn lines(joined: &str) -> Vec<String> {

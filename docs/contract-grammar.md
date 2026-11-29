@@ -1579,7 +1579,8 @@ says. Every roster function has a row and an example, and each example written
 | `xs.join(separator)` | String; `xs` a list of strings, numbers or bools, each printed | `["a", "b"].join(", ")` is `"a, b"` |
 | `sortBy(xs, x => key)`, `sortBy(xs, x => key, "desc")` | `T[]`; the items in a stable order of one key, a number or a string, computed once an item (the callback is `map`'s, item and index). Numbers ascend by `<` with `NaN` counted as `0` (so `NaN`, `-0` and `0` tie); strings by UTF-16 code units as `<` compares them, no locale. `"desc"` (a literal, as is `"asc"`, the default) reverses the order of the keys, not of ties: equal keys keep their input order in both directions, so a second key is an earlier sort (`sortBy(sortBy(xs, x => x.created), x => x.bpm)` is by bpm, ties oldest first). Exact's own function, not TypeScript's `toSorted`, whose comparator is refused; a locale's collation, a stored order and rows the view has not loaded are the data module's (LLP 1116.016 §5) | `sortBy([3, 1, 2], x => x)` is `[1, 2, 3]` |
 | `encodeURIComponent(text)` | String | `encodeURIComponent("a b&c")` is `"a%20b%26c"` |
-| `escapeHtml(text)` | String; `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`, the only way data enters a drag's `html=` | `escapeHtml("Fuji & <Rainier>")` is `"Fuji &amp; &lt;Rainier&gt;"` |
+| `escapeHtml(text)` | String; `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`, the way data enters a drag's `html=` in text and attributes | `escapeHtml("Fuji & <Rainier>")` is `"Fuji &amp; &lt;Rainier&gt;"` |
+| `cssValue(text)` | String; only ASCII letters and digits, spaces, `# . , % - / ( )` and characters from U+00A0 up kept, the way data enters a `style` declaration's value in a drag's `html=` | `cssValue("red; display: none")` is `"red display none"` |
 | `encodeRouteSegment(text)` | String; routing's checked segment encoding | `encodeRouteSegment("a b")` is `"a%20b"` |
 | `open(router, location)` | Router | `top(open(nav, "/item/7")).name` is `"item"` |
 | `push(router, location)` | Router; same top URL does not add a visit | `depth(push(nav, "/item/7"))` is `2` |
@@ -2780,16 +2781,39 @@ declares what the drag carries, by `DataTransfer`'s names: `text` as
 each file as itself, a shipped `assets/` file or an `app:/` path behind
 `fs.read`. `html`, which needs `text` beside it, is the drag's formatted
 text, which Notes, Mail and a document take where a plain field takes
-`text`: `p`, `br`, `b`, `strong`, `i`, `em`, `a href` and `img src alt`, any
-other element or attribute refused when compiled. Its markup is the
-author's: a literal or a template whose interpolations are markup,
-`escapeHtml(…)`, a number or a boolean, each in text or a quoted `href`,
-`src` or `alt`; a choice of markup; `xs.map(x => …).join("")`; a derived
-name or a `fn` whose body is markup. Each piece closes what it opens, and a
-`p` stands only at the top. A picture's `src` is one of `files`, each once
-and in their order, and each file's item carries the text through its
-picture, so a collection of places is one item a place; with no `files`,
-`pictures` lists the pictures, and the drag is one item (LLP 1094.000 D19). `names`, which needs `files`, gives the name a destination is
+`text` ([recipe](recipes/drag-formatted-text.md)). It is HTML with CSS, the
+elements and properties at least one platform's rich text keeps: blocks
+`p`, `div`, `h1` to `h6`, `blockquote`, `pre`, `ul`, `ol`, `li`, `dl`,
+`dt`, `dd`, `hr`, `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`
+and `td`; runs `b`, `strong`, `i`, `em`, `u`, `s`, `del`, `ins`, `mark`,
+`small`, `sup`, `sub`, `code`, `kbd`, `span`, `br`, `a` and `img`;
+attributes `href` on `a` (`http:`, `https:`, `mailto:` or `tel:`), `src`,
+`alt`, `width` and `height` on `img`, `colspan` and `rowspan` on cells,
+`start` on `ol`, and `dir` and `style` on any; in `style`, `font-family`,
+`font-size`, `font-weight`, `font-style`, `font-variant-caps`,
+`font-stretch`, `font-variant-ligatures`, `color`, `background-color`,
+`text-decoration` and its longhands, `vertical-align`, `letter-spacing`,
+`text-shadow`, `-webkit-text-stroke`, `text-align`, `direction`,
+`text-indent`, `margin`, `line-height`, `tab-size`, `hyphens`,
+`white-space`, `list-style-type`, and on cells `border`, `padding` and
+`width`. A colour is hex, named, `rgb()`, `hsl()`, `color(display-p3 …)`,
+one of CSS's system colours or an `-exact-` role, the colour the app shows
+as the drag begins. Any other element, attribute or property is refused by
+name when compiled, and a value outside its grammar or bounds is left out,
+journaled. Its markup is the author's: a literal or a template whose
+interpolations are markup, `escapeHtml(…)` in text or a quoted attribute,
+`cssValue(…)` in a `style` declaration's value, a number or a boolean; a
+choice of markup; `xs.map(x => …).join("")`; a derived name or a `fn` whose
+body is markup. Each piece closes what it opens, and a block stands at the
+top or in `div`, `blockquote`, `li`, `dd`, `th` or `td`. What the author
+leaves unsaid, a run's font or colour, is the destination's own. A
+picture's `src` is one of `files`, each once and in their order, and each
+file's item carries the text through the block that holds its picture, so
+a collection of places is one item a place; with no `files`, `pictures`
+lists the pictures, and the drag is one item (LLP 1094.000 D19). **On
+Android a destination that takes plain text gets the words of `html`, not
+`text`**: Android reads a drag item's plain text from its formatted text,
+so write `html` whose words read well alone. `names`, which needs `files`, gives the name a destination is
 offered for the file at the same place; a missing or empty name keeps the
 file's own. A name whose suffix is the file's, or another spelling of its
 type (`.jpeg` for a `.jpg` file), is offered as written; any other gets the

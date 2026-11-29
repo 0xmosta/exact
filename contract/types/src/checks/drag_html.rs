@@ -1,13 +1,14 @@
 //! `DataTransfer(html=…)`'s markup is the author's (LLP 1094.000 D19): a
 //! string literal; a template whose every interpolation is markup,
-//! `escapeHtml(e)`, a number or a boolean; `c ? m1 : m2` of markup;
+//! `escapeHtml(e)`, `cssValue(e)`, a number or a boolean; `c ? m1 : m2` of
+//! markup;
 //! `xs.map(x => m).join(s)` by the roster's own `map` and `join`; a name a
 //! `derive` binds to markup; or a call of a `fn` whose body is markup, its
 //! parameters data. The expression is read as each component is inlined, so
 //! a prop is what its caller binds. Each piece is read alone by
 //! `exact_plan::read_piece`, which places each interpolation and keeps the
-//! nesting rule across pieces, so data reaches the drag's formatted text
-//! only as escaped text or an attribute's value.
+//! nesting rules across pieces, so data reaches the drag's formatted text
+//! only as escaped text, an attribute's value or a declaration's value.
 
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span, TemplatePart};
@@ -139,7 +140,9 @@ impl<'a> Reader<'a> {
         for part in parts {
             pieces.push(match part {
                 TemplatePart::Text(text) => HtmlPart::Text(text),
-                TemplatePart::Expr(e) if self.is_text(e) => HtmlPart::Hole(HtmlHole::Text),
+                TemplatePart::Expr(e) if self.data(e).is_some() => {
+                    HtmlPart::Hole(self.data(e).expect("matched"))
+                }
                 TemplatePart::Expr(e) => {
                     nested.push(e);
                     HtmlPart::Hole(HtmlHole::Markup(nested.len() - 1))
@@ -152,20 +155,26 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// Whether an interpolation gives escaped text: `escapeHtml(e)` by the
-    /// roster's own, or a number or a boolean.
-    fn is_text(&self, e: &Expr) -> bool {
+    /// What data an interpolation gives: `escapeHtml(e)` or `cssValue(e)`
+    /// by the roster's own, or a number or a boolean; `None` when it is not
+    /// data the markup takes.
+    fn data(&self, e: &Expr) -> Option<HtmlHole> {
         if let Expr::Call(name, args, _) = e {
-            if name == "escapeHtml" && args.len() == 1 && !self.shapes.fns.contains_key(name) {
-                return true;
+            if args.len() == 1 && !self.shapes.fns.contains_key(name) {
+                match name.as_str() {
+                    "escapeHtml" => return Some(HtmlHole::Text),
+                    "cssValue" => return Some(HtmlHole::Css),
+                    _ => {}
+                }
             }
         }
         // A name the markup binds is typed by no scope here: it is markup or data, never a number
         let bound =
             |e: &Expr| matches!(e, Expr::Ident(n, _) if self.names.iter().any(|(m, _)| m == n));
-        !bound(e)
+        let scalar = !bound(e)
             && infer(e, self.scope, self.shapes)
-                .is_ok_and(|t| Ty::Number.unify(&t).is_some() || Ty::Bool.unify(&t).is_some())
+                .is_ok_and(|t| Ty::Number.unify(&t).is_some() || Ty::Bool.unify(&t).is_some());
+        scalar.then_some(HtmlHole::Scalar)
     }
 }
 
@@ -187,7 +196,7 @@ fn piece(
 fn data(what: &str, span: Span) -> Result<(), TypeError> {
     err(
         "type-data-transfer",
-        format!("`html=` interpolates {what}, which is data, so it could add markup of its own. Write `escapeHtml(…)` around it, which gives it as text; markup is a literal, a template, a choice of markup, `xs.map(x => …).join(\"\")`, a derived name or a `fn` whose body is markup"),
+        format!("`html=` interpolates {what}, which is data, so it could add markup of its own. Write `escapeHtml(…)` around it, which gives it as text, or `cssValue(…)` in a `style` declaration's value; markup is a literal, a template, a choice of markup, `xs.map(x => …).join(\"\")`, a derived name or a `fn` whose body is markup"),
         span,
     )
 }

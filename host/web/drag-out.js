@@ -38,8 +38,10 @@ const UNESCAPES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39
 
 /** What `node`'s drag carries, `{ text, uris, html, download }`, or null when it carries nothing. Its files are
  * shipped `assets/` paths (the page admits nothing else), made absolute against `base`. Its `text/html` is its
- * formatted text (LLP 1094.000 D19), each picture's `src` its shipped file's URL, else an image file's `<img>`. */
-export function carried(node, base) {
+ * formatted text (LLP 1094.000 D19), each picture's `src` its shipped file's URL, each colour role resolved as the
+ * app shows it now and each `rem` written as `px` at 16, else an image file's `<img>`. `roles` maps an Exact role's
+ * name to the CSS the page writes it with; `resolve(css)` is the colour the page computes for a CSS colour. */
+export function carried(node, base, roles = {}, resolve = computed(node)) {
   const names = (node.getAttribute('data-datatransfernames') ?? '').split('\n');
   const files = (node.getAttribute('data-datatransferfiles') ?? '').split('\n').filter(Boolean).map((entry, at) => {
     const href = absolute(entry, base);
@@ -53,12 +55,55 @@ export function carried(node, base) {
   const first = files[0], formatted = node.getAttribute('data-datatransferhtml') || '';
   const escaped = (href) => href.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   // The canonical form writes each `src` escaped and quoted (exact_plan::canonical_html)
-  const linked = formatted.replace(/<img src="([^"]*)"/g, (_, src) => `<img src="${escaped(absolute(src.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNESCAPES[e]), base))}"`);
+  const unescape = (v) => v.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNESCAPES[e]);
+  const linked = formatted.replace(/<img src="([^"]*)"/g, (_, src) => `<img src="${escaped(absolute(unescape(src), base))}"`)
+    .replace(/ style="([^"]*)"/g, (_, style) => ` style="${escaped(pageStyle(unescape(style), roles, resolve))}"`);
   return {
     text,
     uris: [url, ...files.map((f) => f.href)].filter(Boolean),
     html: formatted ? linked : image ? `<img src="${escaped(image.href)}">` : '',
     download: first ? `${first.type}:${first.name}:${first.href}` : '',
+  };
+}
+
+const SYSTEM = new Set(['accentcolor', 'accentcolortext', 'activetext', 'buttonborder', 'buttonface', 'buttontext', 'canvas',
+  'canvastext', 'field', 'fieldtext', 'graytext', 'highlight', 'highlighttext', 'linktext', 'mark', 'marktext',
+  'selecteditem', 'selecteditemtext', 'visitedtext']);
+/** A canonical `style` as a page that drops it reads it (D19, "The web"): each colour role as the colour the app shows
+ * now, so a dark app's text lands as its light colour, and each `rem` as `px` at 16, since a `rem` there is that page's
+ * root size. A canonical `style` splits at each `;`, and only a family's name holds a quote. A role the page cannot
+ * resolve leaves its declaration out, so the destination's own colour shows: the wasm target's glue passes no table of
+ * roles, so there an Exact role's declaration goes, and CSS's system colours resolve. */
+function pageStyle(style, roles, resolve) {
+  return style.split(';').map((d) => d.trim()).filter(Boolean).flatMap((decl) => {
+    const colon = decl.indexOf(':'), name = decl.slice(0, colon), value = decl.slice(colon + 2);
+    if (name === 'font-family') return [`${decl};`];
+    let lost = false;
+    const words = value.split(' ').map((word) => {
+      if (/^-?(?:\d+(?:\.\d+)?|\.\d+)rem$/.test(word)) return `${Number((parseFloat(word) * 16).toFixed(3))}px`;
+      const exact = word.startsWith('-exact-');
+      if (!exact && !SYSTEM.has(word.toLowerCase())) return word;
+      const css = exact ? (Object.hasOwn(roles, word.slice(7)) ? roles[word.slice(7)] : null) : word;
+      const colour = css == null ? null : resolve(css);
+      if (colour == null) lost = true;
+      return colour;
+    });
+    return lost ? [] : [`${name}: ${words.join(' ')};`];
+  }).join(' ');
+}
+
+/** The colour `node`'s page computes for a CSS colour, in its scheme and with its custom properties, or null. */
+function computed(node) {
+  return (css) => {
+    const doc = node?.ownerDocument, at = doc?.body ?? doc?.documentElement;
+    if (!at || !css) return null;
+    const probe = doc.createElement('span');
+    probe.style.color = css;
+    if (!probe.style.color) return null;
+    at.append(probe);
+    const colour = doc.defaultView.getComputedStyle(probe).color;
+    probe.remove();
+    return colour || null;
   };
 }
 
@@ -125,8 +170,8 @@ function decide(event, owns, down, inPage, input) {
 /** A drag that begins nothing. */
 const CANCEL = Symbol('cancel');
 
-function readPayload(event, node, base) {
-  return node && node !== CANCEL && !event.defaultPrevented ? carried(node, base) : null;
+function readPayload(event, node, base, roles) {
+  return node && node !== CANCEL && !event.defaultPrevented ? carried(node, base, roles) : null;
 }
 
 /** Does what `decide` said: gives the drag the node's data, pictured as the node when the browser began it at another
@@ -197,7 +242,7 @@ function turnOff(now, waiting) {
  * and the one the last primary down went down in until the next, turns off the drag of every draggable node around it,
  * since Firefox selects no text by a mouse in a field inside a node it may drag. `input` and `waiting` are the wasm
  * wait's (views.js): the presses it followed, and the nodes it wrote `false`. */
-export function listen(root = globalThis.document, owns = () => true, { signal, input, waiting } = {}) {
+export function listen(root = globalThis.document, owns = () => true, { signal, input, waiting, roles = {} } = {}) {
   owned = owns;
   signal?.addEventListener('abort', () => {
     fields.clear();
@@ -225,7 +270,7 @@ export function listen(root = globalThis.document, owns = () => true, { signal, 
     // The browser runs one drag at a time, so a new one ends the following of any whose end never came
     if (session) end(session);
     const node = decide(event, owns, downForDrag(presses, event), inPage, presses);
-    const data = readPayload(event, node, root.baseURI ?? globalThis.document?.baseURI);
+    const data = readPayload(event, node, root.baseURI ?? globalThis.document?.baseURI, roles);
     give(event, node, data);
     if (!data) return;
     given.set(event, { node, data });

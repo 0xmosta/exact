@@ -1756,13 +1756,13 @@
       "id": 357,
       "name": "dataTransferMarkup",
       "kind": "str",
-      "_comment": "@ref LLP 1094.000 D19: `DataTransfer(html=)` as the compiler binds it, markup the author wrote with escaped data. The runner reads it, admits its pictures and links and writes `dataTransferHtml`; it reaches no host. The compiler's, never authored."
+      "_comment": "@ref LLP 1094.000 D19: `DataTransfer(html=)` as the compiler binds it, markup the author wrote with data as `escapeHtml` and `cssValue` give it. The runner reads it, admits its pictures, links, attributes and declarations and writes `dataTransferHtml`; it reaches no host. The compiler's, never authored."
     },
     {
       "id": 358,
       "name": "dataTransferHtml",
       "kind": "str",
-      "_comment": "@ref LLP 1094.000 D19: the drag's formatted text in its canonical form: only `p`, `br`, `b`, `i`, `a href` and `img src alt`, attributes quoted, text escaped, UTF-8; each picture's `src` an admitted file or picture. The runner's, never authored."
+      "_comment": "@ref LLP 1094.000 D19: the drag's formatted text in its canonical form (plan/src/drag_html): D19's elements, each `style` its longhands in the property table's order, attributes quoted, text escaped, UTF-8; each picture's `src` an admitted file or picture. Its colour roles are names, which each host resolves as the drag begins. The runner's, never authored."
     },
     {
       "id": 359,

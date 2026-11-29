@@ -57,6 +57,18 @@ test('a drag with formatted text gives it as HTML, its pictures at their shipped
   expect(carried(card, BASE).html).toBe('<p><b>Fuji</b> &amp; more</p><p><img src="https://example.com/app/assets/apple/1016&amp;1017.jpg" alt="Fuji"></p>');
 });
 
+// D19, "The web": a role is the colour the app shows as the drag begins, and a `rem` that page's root size, so each is
+// resolved; a role the page cannot resolve leaves its declaration out.
+test("a drag's formatted text gives each role as the app shows it and each rem as px", () => {
+  const card = node({ draggable: 'true', 'data-datatransfertext': 'Fuji',
+    'data-datatransferhtml': '<p style="font-family: &quot;Mark Pro&quot;; font-size: 1.5rem; color: -exact-label; background-color: Canvas;">a</p>'
+      + '<p style="margin-left: 2em; color: -exact-tint; text-shadow: 1px 2px 0px CanvasText;">b</p>' });
+  const shown = { 'var(--exact-label, #000000)': 'rgb(255, 255, 255)', Canvas: 'rgb(30, 30, 30)', CanvasText: 'rgb(250, 250, 250)' };
+  const html = carried(card, BASE, { label: 'var(--exact-label, #000000)' }, (css) => shown[css] ?? null).html;
+  expect(html).toBe('<p style="font-family: &quot;Mark Pro&quot;; font-size: 24px; color: rgb(255, 255, 255); background-color: rgb(30, 30, 30);">a</p>'
+    + '<p style="margin-left: 2em; text-shadow: 1px 2px 0px rgb(250, 250, 250);">b</p>');
+});
+
 // A small element tree: what the listener reads of the page, by the selectors it asks.
 class El {
   constructor(localName, attrs = {}, parent = null) { Object.assign(this, { localName, attrs, parent, nodeType: 1, isConnected: true }); }

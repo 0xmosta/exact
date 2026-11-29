@@ -2064,7 +2064,13 @@
       "name": "escapeHtml",
       "params": ["string"],
       "returns": "string",
-      "_comment": "@ref LLP 1094.000 D19: the text as HTML text and attribute values take it, `&`, `<`, `>`, `\"` and `'` written as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`; the only way data enters a drag's `html=`."
+      "_comment": "@ref LLP 1094.000 D19: the text as HTML text and attribute values take it, `&`, `<`, `>`, `\"` and `'` written as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`; the way data enters a drag's `html=` but its `style`."
+    },
+    {
+      "name": "cssValue",
+      "params": ["string"],
+      "returns": "string",
+      "_comment": "@ref LLP 1094.000 D19: the text with only ASCII letters and digits, U+0020, `# . , % - / ( )` and the characters from U+00A0 up kept, so it stays inside one declaration's value; the way data enters a `style` of a drag's `html=`."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

@@ -110,8 +110,13 @@ extension Runtime {
             let json = Data(bytes: exact_out(rt), count: Int(len))
             let refs = (try? JSONSerialization.jsonObject(with: json)) as? [[Any]] ?? []
             var bytes = Data(capacity: refs.count * 16)
+            var roles: [String: String] = [:]
             for r in refs {
-                guard r.count == 3, let kind = r[0] as? Int, let id = r[1] as? Int, let name = r[2] as? String,
+                if r.count == 4, r[0] as? Int == 0, let name = r[2] as? String, let role = r[3] as? String, !role.isEmpty { roles[role] = name }
+            }
+            SystemColor.noteRoles(roles)
+            for r in refs {
+                guard r.count == 4, let kind = r[0] as? Int, let id = r[1] as? Int, let name = r[2] as? String,
                       tint != nil || !name.hasPrefix("@tint") else { continue }
                 for dark in [false, true] {
                     guard let c = SystemColor.channels(name, dark: dark, tint: tint?[dark ? 1 : 0], fallback: nil), c.count == 4 else { continue }

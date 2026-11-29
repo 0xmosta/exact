@@ -156,6 +156,7 @@ fn call_value(
             Value::str(&exact_route::encode_uri_component(args.first()?.as_str()?))
         }
         Stdlib::EscapeHtml => Value::str(&exact_plan::escape_html(args.first()?.as_str()?)),
+        Stdlib::CssValue => Value::str(&exact_plan::css_value(args.first()?.as_str()?)),
         Stdlib::EncodeRouteSegment => {
             match exact_route::encode_route_segment(args.first()?.as_str()?) {
                 Ok(encoded) => Value::str(&encoded),

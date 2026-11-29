@@ -298,7 +298,7 @@ function encodedBytes(v, pc, route) {
 }
 export function x_encodeURIComponent(v, pc) { if (9 * v.length > MAX) encodedBytes(v, pc, false); return encodeURIComponent(v); }
 const HTML = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-/** `escapeHtml` (LLP 1094.000 D19; plan/src/drag_html.rs), its result bounded before it is built, as each escape
+/** `escapeHtml` (LLP 1094.000 D19; plan/src/drag_html/mod.rs), its result bounded before it is built, as each escape
  * grows its character by at most 5 bytes. */
 export function x_escapeHtml(v, pc) {
   if (6 * v.length > MAX) {

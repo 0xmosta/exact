@@ -1,154 +1,235 @@
 // A drag's formatted text on iOS and the Mac (LLP 1094.000 D19): the
 // canonical form the runner admitted (`dataTransferHtml`), split among the
-// items at each file's picture, and each part's forms, RTFD when a picture
-// shows, then RTF, then HTML with no `img`. The attributed string is built
-// here from the canonical form, never through `NSAttributedString`'s HTML
-// importer, which loads WebKit on the main thread. Pictures are read off the
-// main thread, within D19's bounds.
+// items after the top-level block that holds each file's picture, and each
+// part's forms, RTFD when a picture shows, then RTF, then HTML with no `img`.
+// The attributed string is built here from the canonical form
+// (`DragRich`), never through `NSAttributedString`'s HTML importer, which
+// loads WebKit on the main thread. Pictures are read off the main thread,
+// within D19's bounds.
 #if os(iOS) || os(macOS)
 import Foundation
 import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 typealias DragFont = UIFont
+typealias DragColor = UIColor
 #else
 import AppKit
 typealias DragFont = NSFont
+typealias DragColor = NSColor
 #endif
 
 enum DragHtml {
-    /// One piece of the canonical form.
-    enum Piece: Equatable {
-        case text(String, bold: Bool, italic: Bool, link: String?)
-        case picture(String, alt: String)
-        case lineBreak
-        /// A paragraph's end.
-        case paragraph
+    /// A node of the canonical form.
+    indirect enum Node: Equatable {
+        case text(String)
+        case element(String, [String: String], [Node])
+    }
+
+    /// An item's part of the formatted text: its top-level blocks, and its
+    /// canonical form as written.
+    struct Part: Equatable {
+        var nodes: [Node] = []
+        var source = ""
+
+        /// The pictures it shows, in order.
+        var sources: [String] { nodes.flatMap(DragHtml.sources) }
+        /// Whether it shows a picture, so its RTFD differs from its RTF.
+        var hasPicture: Bool { !sources.isEmpty }
+        var isEmpty: Bool { nodes.isEmpty }
+    }
+
+    /// How the app looks as the drag begins, read on main: each colour role
+    /// the text names as the app shows it now, and the platform's body size,
+    /// which a `rem` is.
+    struct Look {
+        /// A role's channels (0–255) by its token, `-exact-label` or
+        /// `CanvasText`; a role missing here leaves its declaration out.
+        var roles: [String: [Double]] = [:]
+        var body: CGFloat = DragFont.systemFontSize
+
+        /// The roles `html` names, resolved by `role` (`SystemColor.role`).
+        static func of(_ html: String, dark: Bool, role: (String, Bool) -> [Double]?) -> Look {
+            var look = Look()
+            for token in roleTokens(html) where look.roles[token] == nil {
+                let name = token.hasPrefix("-exact-") ? String(token.dropFirst(7)) : token
+                if let channels = role(name, dark) { look.roles[token] = channels }
+            }
+            return look
+        }
     }
 
     /// A picture's bound, and a drag's pictures' together (D19).
     static let pictureBytes = 32 << 20, dragBytes = 64 << 20
 
-    /// `html`'s pieces. The canonical form holds only `p`, `br`, `b`, `i`,
-    /// `a href` and `img src alt`, attributes in double quotes and text
-    /// escaped as `escapeHtml` escapes it (`exact_plan::canonical_html`), so
-    /// this reads nothing else.
-    static func pieces(_ html: String) -> [Piece] {
-        var out: [Piece] = []
-        var (bold, italic, link) = (0, 0, [String]())
-        var rest = Substring(html)
-        func attribute(_ name: String, in tag: Substring) -> String {
-            guard let start = tag.range(of: " \(name)=\"") else { return "" }
-            let value = tag[start.upperBound...].prefix { $0 != "\"" }
-            return unescaped(value)
+    /// CSS's system colours, which a canonical `style` writes as these.
+    static let systemColours: Set<String> = [
+        "AccentColor", "AccentColorText", "ActiveText", "ButtonBorder", "ButtonFace", "ButtonText", "Canvas",
+        "CanvasText", "Field", "FieldText", "GrayText", "Highlight", "HighlightText", "LinkText", "Mark", "MarkText",
+        "SelectedItem", "SelectedItemText", "VisitedText",
+    ]
+
+    /// The items' parts, one a file (D19, "Items"): a file's part is the
+    /// top-level blocks after the previous file's picture through the block
+    /// that holds its own, the first also what comes before and the last
+    /// also what comes after; a block that holds several files' pictures goes
+    /// to the last of them, and a file whose picture the text does not show
+    /// carries none. With no files, or none shown, the first part carries it
+    /// all.
+    static func parts(_ html: String, files: [String]) -> [Part] {
+        var parts = [Part](repeating: Part(), count: max(files.count, 1))
+        var current = Part(), last: Int?
+        for (node, source) in blocks(html) {
+            current.nodes.append(node)
+            current.source += source
+            let shown = sources(node).compactMap { files.firstIndex(of: $0) }.filter { $0 > (last ?? -1) }
+            if let at = shown.max() {
+                parts[at] = current
+                current = Part()
+                last = at
+            }
         }
+        parts[last ?? 0].nodes += current.nodes
+        parts[last ?? 0].source += current.source
+        return parts
+    }
+
+    /// The canonical form's top-level blocks, each with its own text. The
+    /// canonical form puts every run at the top in a `div`, quotes each
+    /// attribute and escapes text as `escapeHtml` does
+    /// (`exact_plan::canonical_html`), so this reads nothing else.
+    static func blocks(_ html: String) -> [(Node, String)] {
+        var out: [(Node, String)] = []
+        var stack: [(String, [String: String], [Node])] = [("", [:], [])]
+        var rest = Substring(html), start = rest.startIndex
         while !rest.isEmpty {
             if rest.first == "<", let close = rest.firstIndex(of: ">") {
                 let tag = rest[rest.index(after: rest.startIndex)..<close]
+                let at = rest.startIndex
                 rest = rest[rest.index(after: close)...]
-                switch tag.prefix(while: { $0 != " " }) {
-                case "b": bold += 1
-                case "/b": bold -= 1
-                case "i": italic += 1
-                case "/i": italic -= 1
-                case "a": link.append(attribute("href", in: tag))
-                case "/a": _ = link.popLast()
-                case "br": out.append(.lineBreak)
-                case "/p": out.append(.paragraph)
-                case "img": out.append(.picture(attribute("src", in: tag), alt: attribute("alt", in: tag)))
-                default: break
+                if stack.count == 1 { start = at }
+                if tag.hasPrefix("/") {
+                    let (name, attrs, kids) = stack.removeLast()
+                    stack[stack.count - 1].2.append(.element(name, attrs, kids))
+                } else {
+                    let name = String(tag.prefix { $0 != " " })
+                    let element = (name, attributes(tag), [Node]())
+                    if ["br", "img", "hr"].contains(name) {
+                        stack[stack.count - 1].2.append(.element(element.0, element.1, []))
+                    } else {
+                        stack.append(element)
+                        continue
+                    }
+                }
+                if stack.count == 1, let node = stack[0].2.last {
+                    out.append((node, String(html[start..<rest.startIndex])))
                 }
                 continue
             }
             let text = rest.prefix { $0 != "<" }
             rest = rest[text.endIndex...]
-            out.append(.text(unescaped(text), bold: bold > 0, italic: italic > 0, link: link.last))
+            stack[stack.count - 1].2.append(.text(unescaped(text)))
         }
         return out
     }
 
-    /// The pieces each item carries, one part a file: the text after the
-    /// previous file's picture through its own, the first part with a
-    /// picture also what comes before and the last also what comes after; a
-    /// file whose picture the text does not show carries none. With no
-    /// files, or none shown, the first part carries it all.
-    static func parts(_ pieces: [Piece], files: [String]) -> [[Piece]] {
-        var parts = [[Piece]](repeating: [], count: max(files.count, 1))
-        var current: [Piece] = [], last: Int?
-        for piece in pieces {
-            current.append(piece)
-            if case .picture(let src, _) = piece, let at = files.firstIndex(of: src), at > (last ?? -1) {
-                parts[at] = current
-                current = []
-                last = at
-            }
+    /// A start tag's attributes, each `name="value"`.
+    private static func attributes(_ tag: Substring) -> [String: String] {
+        var out: [String: String] = [:]
+        var rest = tag.drop { $0 != " " }
+        while let eq = rest.range(of: "=\"") {
+            let name = rest[..<eq.lowerBound].trimmingCharacters(in: .whitespaces)
+            let value = rest[eq.upperBound...].prefix { $0 != "\"" }
+            out[name] = unescaped(value)
+            rest = rest[value.endIndex...].dropFirst()
         }
-        parts[last ?? 0] += current
-        return parts.map(trimmed)
+        return out
     }
 
-    /// Whether a part shows a picture, so its RTFD differs from its RTF.
-    static func hasPicture(_ part: [Piece]) -> Bool {
-        part.contains { if case .picture = $0 { return true } else { return false } }
-    }
-
-    /// The part as HTML with no `img`: its pictures are RTFD's attachments
-    /// and the items' files, and an Exact entry means nothing to a page.
-    static func html(_ part: [Piece]) -> String {
-        var out = "<p>"
-        for piece in part {
-            switch piece {
-            case .text(let text, let bold, let italic, let link):
-                var run = escaped(text)
-                if italic { run = "<i>\(run)</i>" }
-                if bold { run = "<b>\(run)</b>" }
-                if let link { run = "<a href=\"\(escaped(link))\">\(run)</a>" }
-                out += run
-            case .lineBreak: out += "<br>"
-            case .paragraph: out += "</p><p>"
-            case .picture: break
-            }
+    /// The pictures `node` shows, in order.
+    static func sources(_ node: Node) -> [String] {
+        switch node {
+        case .text: []
+        case .element("img", let attrs, _): attrs["src"].map { [$0] } ?? []
+        case .element(_, _, let kids): kids.flatMap(sources)
         }
-        return out + "</p>"
     }
 
-    /// The part as an attributed string: each picture whose bytes `pictures`
-    /// holds an attachment of its file, named as the file is.
-    static func attributed(_ part: [Piece], pictures: [String: Data]) -> NSAttributedString {
-        let out = NSMutableAttributedString()
-        let size = DragFont.systemFontSize
-        for piece in part {
-            switch piece {
-            case .text(let text, let bold, let italic, let link):
-                var attributes: [NSAttributedString.Key: Any] = [.font: font(size: size, bold: bold, italic: italic)]
-                if let link, let url = URL(string: link) { attributes[.link] = url }
-                out.append(NSAttributedString(string: text, attributes: attributes))
-            case .picture(let src, _):
-                guard let bytes = pictures[src] else { continue }
-                let wrapper = FileWrapper(regularFileWithContents: bytes)
-                wrapper.preferredFilename = (src as NSString).lastPathComponent
-                let attachment = NSTextAttachment()
-                attachment.fileWrapper = wrapper
-                out.append(NSAttributedString(attachment: attachment))
-            case .lineBreak: out.append(NSAttributedString(string: "\u{2028}"))
-            case .paragraph: out.append(NSAttributedString(string: "\n"))
+    /// The part as HTML for a destination that reads it: no `img`, since its
+    /// pictures are RTFD's attachments and the items' files and an Exact
+    /// entry means nothing to a page; each role as the app shows it now and
+    /// each `rem` in `px` at the platform's body size, as that page would
+    /// read them otherwise as its own.
+    static func html(_ part: Part, look: Look) -> String {
+        let source = part.source.replacingOccurrences(of: #"<img [^>]*>"#, with: "", options: .regularExpression)
+        var out = "", rest = Substring(source)
+        while let open = rest.range(of: " style=\"") {
+            out += rest[..<open.upperBound]
+            let value = rest[open.upperBound...].prefix { $0 != "\"" }
+            out += escaped(pageStyle(unescaped(value), look: look))
+            rest = rest[value.endIndex...]
+        }
+        return out + rest
+    }
+
+    /// A canonical `style` as a page reads it: roles resolved, a role the
+    /// app has no colour for leaving its declaration out, and `rem` as `px`.
+    /// A canonical `style` splits at each `;`; a family's name holds none.
+    static func pageStyle(_ style: String, look: Look) -> String {
+        declarations(style).compactMap { name, value -> String? in
+            if name == "font-family" { return "\(name): \(value);" }
+            var words: [String] = []
+            for word in value.split(separator: " ").map(String.init) {
+                if isRole(word) {
+                    guard let c = look.roles[word] else { return nil }
+                    words.append(hex(c))
+                } else if word.hasSuffix("rem"), let n = Double(word.dropLast(3)) {
+                    words.append("\(number(n * look.body))px")
+                } else {
+                    words.append(word)
+                }
             }
+            return "\(name): \(words.joined(separator: " "));"
+        }.joined(separator: " ")
+    }
+
+    /// A canonical `style`'s declarations, in order.
+    static func declarations(_ style: String) -> [(String, String)] {
+        style.split(separator: ";").compactMap { decl in
+            let decl = decl.trimmingCharacters(in: .whitespaces)
+            guard let colon = decl.range(of: ": ") else { return nil }
+            return (String(decl[..<colon.lowerBound]), String(decl[colon.upperBound...]))
+        }
+    }
+
+    static func isRole(_ word: String) -> Bool { word.hasPrefix("-exact-") || systemColours.contains(word) }
+
+    /// The role tokens a canonical form's styles name.
+    static func roleTokens(_ html: String) -> [String] {
+        var out: [String] = [], rest = Substring(html)
+        while let open = rest.range(of: " style=\"") {
+            let value = rest[open.upperBound...].prefix { $0 != "\"" }
+            for (name, decl) in declarations(unescaped(value)) where name != "font-family" {
+                out += decl.split(separator: " ").map(String.init).filter(isRole)
+            }
+            rest = rest[value.endIndex...]
         }
         return out
     }
 
     /// The part's forms in order: RTFD when it shows a picture, then RTF and
     /// HTML (D19). Off the main thread: the pictures are read.
-    static func forms(_ part: [Piece], pictures: [String: Data]) -> [(UTType, Data)] {
-        let string = attributed(part, pictures: pictures), range = NSRange(location: 0, length: string.length)
+    static func forms(_ part: Part, pictures: [String: Data], look: Look) -> [(UTType, Data)] {
+        let string = DragRich.attributed(part.nodes, pictures: pictures, look: look)
+        let range = NSRange(location: 0, length: string.length)
         var out: [(UTType, Data)] = []
-        if hasPicture(part), let rtfd = try? string.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd]) {
+        if part.hasPicture, let rtfd = try? string.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd]) {
             out.append((.flatRTFD, rtfd))
         }
         if let rtf = try? string.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
             out.append((.rtf, rtf))
         }
-        out.append((.html, Data(html(part).utf8)))
+        out.append((.html, Data(html(part, look: look).utf8)))
         return out
     }
 
@@ -186,37 +267,26 @@ enum DragHtml {
         return data
     }
 
-    /// The pictures a part shows.
-    static func sources(_ part: [Piece]) -> [String] {
-        part.compactMap { if case .picture(let src, _) = $0 { return src } else { return nil } }
+    /// Channels (0–255) as `#rrggbbaa`.
+    static func hex(_ c: [Double]) -> String {
+        "#" + c.prefix(4).map { String(format: "%02x", Int(max(0, min(255, $0.rounded())))) }.joined()
     }
 
-    private static func trimmed(_ part: [Piece]) -> [Piece] {
-        let breaks: (Piece) -> Bool = { $0 == .paragraph }
-        return Array(part.drop(while: breaks).reversed().drop(while: breaks).reversed())
+    /// A number in its shortest spelling to three places.
+    static func number(_ n: Double) -> String {
+        var s = String(format: "%.3f", n)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s == "-0" ? "0" : s
     }
 
-    private static func font(size: CGFloat, bold: Bool, italic: Bool) -> DragFont {
-        let base = DragFont.systemFont(ofSize: size)
-        #if os(iOS)
-        var traits: UIFontDescriptor.SymbolicTraits = []
-        if bold { traits.insert(.traitBold) }
-        if italic { traits.insert(.traitItalic) }
-        return base.fontDescriptor.withSymbolicTraits(traits).map { UIFont(descriptor: $0, size: size) } ?? base
-        #else
-        var traits: NSFontDescriptor.SymbolicTraits = []
-        if bold { traits.insert(.bold) }
-        if italic { traits.insert(.italic) }
-        return NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(traits), size: size) ?? base
-        #endif
-    }
-
-    private static func escaped(_ text: String) -> String {
+    static func escaped(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
     }
 
-    private static func unescaped(_ text: Substring) -> String {
+    static func unescaped(_ text: Substring) -> String {
         var out = String(text)
         for (entity, c) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
             out = out.replacingOccurrences(of: entity, with: c)
