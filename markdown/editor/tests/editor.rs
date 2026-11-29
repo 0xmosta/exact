@@ -474,6 +474,52 @@ fn return_in_formatted_items_preserves_text_formats_and_caret() {
 }
 
 #[test]
+fn a_command_on_a_range_in_a_list_marker_never_reverses_the_selection() {
+    // `setSelectionRange` keeps a range on the marker as given; a command
+    // keeps its start there rather than snapping it past its end.
+    for (source, from, to, command, after, selection) in [
+        ("- ab", 0, 1, "indent", "  - ab", (2, 3)),
+        ("- ab", 0, 1, "quote", "> - ab", (2, 3)),
+        ("- [ ] ab", 0, 2, "bold", "- [ ] ab", (0, 2)),
+    ] {
+        let mut p = Page::open(source);
+        p.e.set_selection(from, to);
+        p.tool(command);
+        assert_eq!(p.source(), after, "{source} {command}");
+        assert_eq!(p.e.selection(), selection, "{source} {command}");
+    }
+}
+
+#[test]
+fn a_command_whose_range_enters_an_atom_selects_the_atom_whole() {
+    // Linking `Quote` as a citation makes it a chip: the range's start would
+    // sit inside it, so the range takes the atom whole (LLP 1045.000 D5).
+    let mut e = Editor::new();
+    e.load(&u("Quote"));
+    e.set_atoms(exact_markdown::Atoms::parse(
+        r#"[{"name":"citation","link":"t3-citation:"}]"#,
+        "[]",
+    ));
+    e.set_selection(0, 5);
+    e.command("link", "t3-citation:1", 0.0);
+    assert_eq!(e.source(), u("[Quote](t3-citation:1)"));
+    assert_eq!(e.selection(), (0, 22));
+}
+
+#[test]
+fn a_command_on_a_whole_list_marker_keeps_a_range() {
+    // Bold on all of `- ` changes nothing; the range stays, so the app's
+    // next `setRangeText` replaces the marker rather than inserting after it.
+    let mut p = Page::open("- ab");
+    p.e.set_selection(0, 2);
+    p.tool("bold");
+    assert_eq!(p.source(), "- ab");
+    let (from, to) = p.e.selection();
+    p.e.replace(from, to, &u("1. "), SelectionMode::End, 0.0);
+    assert_eq!(p.source(), "1. ab");
+}
+
+#[test]
 fn return_on_a_range_set_inside_a_delimiter_keeps_the_delimiter_whole() {
     // `setSelectionRange` keeps a range as given, here part of a closer.
     let mut p = Page::open("- **bold**");

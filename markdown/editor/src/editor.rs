@@ -843,8 +843,7 @@ impl Editor {
         };
         let sim = self.simulate(&edit.reps, false);
         let change = self.commit(sim.result, edit.sel, false, Kind::Edit);
-        let (s, e) = self.sel;
-        self.sel = (self.snap(s), if s == e { self.snap(e) } else { e });
+        self.sel = self.proj.settle(self.sel);
         change
     }
 
