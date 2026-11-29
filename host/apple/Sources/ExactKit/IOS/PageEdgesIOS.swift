@@ -258,7 +258,7 @@ extension NodeView {
     /// The scroll view's move, its `contentInset` with it where that holds the reach (`sideInset`).
     func reachScroll(_ reach: UIEdgeInsets) {
         guard let sv = scrollView, reach != self.reach else { return }
-        let top = sv.contentOffset.y + scrollTopInset(sv), left = sv.contentOffset.x + scrollLeftInset(sv), height = sv.bounds.height, held = sideInset
+        let top = sv.contentOffset.y + scrollTopInset(sv), left = sv.contentOffset.x + scrollLeftInset(sv), held = sideInset
         let mark = presenter?.collections.portMark(id)
         defer { if let mark { presenter?.collections.portMoved(id, since: mark) } }
         more.reach = reach
@@ -272,8 +272,6 @@ extension NodeView {
         if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
         sv.frame = scrollFrame
         syncScrollCorner()
-        // A list that keeps its end judges it, for the writer next, as it did before reach moved the frame
-        (sv as? ScrollView)?.boundsGrew(by: sv.bounds.height - height)
         fitScroll()
         sv.contentOffset = PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
     }
@@ -288,7 +286,10 @@ extension NodeView {
         // scrollTop would only move the offset, which reads as the reader leaving
         // the end.
         let follows = props["scrollFollowEnd"] == "true" || presenter?.collections.owns(id) == true
-        let atEnd = follows && sv.contentOffset.y >= end() - 1 && !authorOwnsScroll(sv)
+        // A list that keeps its end judges by its held end (`ScrollView.endContent`), which no writer before this one
+        // moved; another follower, from the offset it finds
+        let held = (sv as? ScrollView).flatMap { $0.keepsEnd ? $0 : nil }
+        let atEnd = follows && (held.map { $0.restsAtEnd } ?? (sv.contentOffset.y >= end() - 1 && !authorOwnsScroll(sv)))
         let oldOwn = bandInset, top = sv.contentOffset.y + scrollTopInset(sv), mark = presenter?.collections.portMark(id)
         more.pageBand = band; more.bandInset = own
         // A layout transition's surface that took the clip over keeps it until it ends (`endSurface`)
@@ -307,7 +308,8 @@ extension NodeView {
         }
         fitScroll()
         if atEnd { sv.layoutIfNeeded() }
-        sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: atEnd ? end() : top - scrollTopInset(sv)), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
+        let kept = atEnd ? (held?.heldEnd(under: sv.adjustedContentInset) ?? end()) : top - scrollTopInset(sv)
+        sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: kept), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
         // Offsets a layout in flight saved to restore are native: they move with the inset.
         let moved = own.top - oldOwn.top
         if var saved = beforeLayoutScroll { saved.offset.y -= moved; saved.topInset += moved; beforeLayoutScroll = saved }

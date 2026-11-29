@@ -522,6 +522,16 @@ final class CollectionHost: ListHosting {
         // clamp against this coherent extent and suppress correction notifications.
         for (view, entry) in entries {
             guard let port = geometry(view) else { continue }
+            #if os(iOS) || os(tvOS)
+            // The port's new geometry keeps a list's end before any correction lands (`ScrollView.settlePort`)
+            let held = presenter?.views[view]?.scroll as? ScrollView
+            correcting = true
+            held?.settlePort()
+            correcting = false
+            let keptEnd = held?.restsAtEnd == true
+            #else
+            let keptEnd = false
+            #endif
             // The rows move once, after the outermost batch has placed them all
             #if os(iOS) || os(tvOS)
             // (A row's exit rides only a list that has settled, as a commit's does, and either only from a row
@@ -538,8 +548,8 @@ final class CollectionHost: ListHosting {
             // compensation for the new inset are not the reader moving, and
             // together they put an opened transcript's end an inset short.
             // Where the port starts stays (CSS's scrollTop), before any
-            // correction lands.
-            if let start = entry.batchStart, let insets = entry.batchInsets, insets != portInsets(view) {
+            // correction lands; a list resting at its end keeps its end.
+            if !keptEnd, let start = entry.batchStart, let insets = entry.batchInsets, insets != portInsets(view) {
                 correcting = true
                 keepStart(view, at: start)
                 correcting = false
@@ -576,6 +586,8 @@ final class CollectionHost: ListHosting {
             }
             #if os(iOS) || os(tvOS)
             if batchDepth == 1, riding.remove(view) != nil { rideBatch(view) }
+            // The corrections landed under the geometry just kept: where the port rests now says whether it is at its end
+            if !animating.contains(view) { held?.judgeEnd(settledNow: true) }
             #endif
             entry.batchStart = nil
             dirty.insert(view)

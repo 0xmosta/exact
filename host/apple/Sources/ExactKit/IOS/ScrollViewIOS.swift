@@ -101,6 +101,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package internal(set) var snapPages = false
     package override func layoutSubviews() {
         super.layoutSubviews()
+        settlePort()
         syncIndicators()
         keepPlatformViewsOver()
         holdPaddingClip()
@@ -181,7 +182,16 @@ package class ScrollView: UIScrollView, SafeIndicators {
         if super.showsHorizontalScrollIndicator != x { super.showsHorizontalScrollIndicator = x }
         if super.showsVerticalScrollIndicator != y { super.showsVerticalScrollIndicator = y }
     }
-    package override var contentSize: CGSize { didSet { if contentSize != oldValue { setNeedsLayout() } } }
+    package override var contentSize: CGSize {
+        didSet {
+            guard contentSize != oldValue else { return }
+            setNeedsLayout()
+            // Judge a list that holds no end under geometry it has kept, which content that shrinks to its offset puts at
+            // its end with no scroll; a held end stays, since only the runner's corrections follow growth (`heldEnd`), and
+            // a port never kept waits for its first scroll or batch to take its geometry
+            if endContent == nil, settled.size != .zero { judgeEnd() }
+        }
+    }
     package override var isScrollEnabled: Bool { didSet { if isScrollEnabled != oldValue { setNeedsLayout() } } }
     /// VoiceOver's scroll is the reader's, as a drag is, and supersedes a position Exact carries (`dropCarriedScroll`)
     package override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
@@ -220,16 +230,73 @@ package class ScrollView: UIScrollView, SafeIndicators {
         let clamp = (abs(new - high) < 0.001 && old > high) || (abs(new - low) < 0.001 && old < low)
         if !clamp { clampedLeft = nil } else if clampedLeft == nil { clampedLeft = old + i.left - contentInset.left }
     }
-    /// The insets the offset was last kept under (`insetsSettled`, or D14's writer through `kept(under:)`).
-    private var keptInset = UIEdgeInsets.zero
+    /// The content height whose end the port rests at, while a list that keeps its end rests there (`judgeEnd`), else
+    /// nil: the one fact every change of the port's geometry keeps (`settlePort`), where each writer judging from the
+    /// offset it found would judge wrong once another writer had moved it (LLP 1010 §6.13).
+    private(set) var endContent: CGFloat?
+    /// The port's insets and size when its end was last kept, or its geometry recorded (`settlePort`, `kept(under:)`)
+    private var settled = (inset: UIEdgeInsets.zero, size: CGSize.zero)
+    /// The insets the start-keeping reaction last read (`insetsSettled`, `kept(under:)`), apart from `settled`, which
+    /// a layout moves before a deferred reaction runs
+    private var reacted = UIEdgeInsets.zero
+
+    /// The offset at which the held content's end rests under `inset`, or nil where no end is held: the end of the
+    /// content it rested at the end of, clamped to the content's height, so the port follows no growth of its content
+    /// itself; the runner's corrections do.
+    package func heldEnd(under inset: UIEdgeInsets) -> CGFloat? {
+        endContent.map { max(-inset.top, min($0, contentSize.height) + inset.bottom - bounds.height) }
+    }
+
+    /// Forgets the end and the kept geometry, as a pooled scroll view goes to another node (`recycleScroll`)
+    package func forgetEnd() {
+        endContent = nil
+        settled = (.zero, .zero)
+        reacted = .zero
+    }
+
+    /// Judges whether the port rests at its content's end, only while its geometry is as last kept or the scroll view
+    /// moves itself (the reader's drag, a fling, an animation): an offset moved as the insets or the bounds change
+    /// (UIKit's adjustment for a bar's inset, a keeper's write) says nothing of where the reader is. `settledNow`
+    /// judges after the caller kept the geometry (a batch's corrections).
+    package func judgeEnd(settledNow: Bool = false) {
+        // A port never kept takes the geometry its first judge sees
+        if settled.size == .zero { settled = (adjustedContentInset, bounds.size) }
+        guard settledNow || scrollsItself || (adjustedContentInset == settled.inset && bounds.size == settled.size) else { return }
+        guard endKeepingNode != nil else { return endContent = nil }
+        endContent = !bounds.isEmpty && contentSize.height > 0 && contentOffset.y >= end(under: adjustedContentInset) - 1 ? contentSize.height : nil
+    }
+
+    /// Keeps the end across a change of the port's geometry (its insets or its bounds' size), before the frame is
+    /// committed: a list resting at its end rests at the end of the content it rested at the end of, clamped to the
+    /// content's height, so the port follows no growth of its content itself; the runner's corrections do. Each
+    /// layout, inset reaction and batch calls it, so no change waits for the writer that made it.
+    package func settlePort() {
+        let now = (inset: adjustedContentInset, size: bounds.size)
+        guard now.inset != settled.inset || now.size != settled.size else { return }
+        // A held end rises to grown content the port already rests at the end of under the geometry last kept: a follow
+        // that moved it there while the geometry was changing judged nothing. It only raises an end already held, so a
+        // reader away from the end is never taken for one at it
+        if let held = endContent, contentSize.height > held, endKeepingNode != nil, !bounds.isEmpty,
+           contentOffset.y >= max(-settled.inset.top, contentSize.height + settled.inset.bottom - settled.size.height) - 1 {
+            endContent = contentSize.height
+        }
+        settled = now
+        // Drop the fact for a list that stopped keeping its end, what it held being of geometry it no longer keeps; not for
+        // one detached from its node as it moves between parents
+        if scrollingNode != nil, endKeepingNode == nil { return endContent = nil }
+        guard keepsEnd, !scrollsItself, let end = heldEnd(under: now.inset) else { return }
+        let target = PixelGrid.offset(CGPoint(x: contentOffset.x, y: end), in: self)
+        if !PixelGrid.same(contentOffset, target, in: self) { contentOffset = target }
+    }
+
     /// A list that opens at its end (`scroll-start: end`) or follows it, at
     /// its end, stays there as its insets change, as SwiftUI's
     /// `defaultScrollAnchor(.bottom)` keeps it; UIKit keeps the offset. A
     /// tab bar's inset reaches a grid after it opened at its newest row
     /// (r25's photos, at launch and as a viewer closes), and kept, the
     /// offset left that row under the bar.
-    /// The kept insets move once Exact's own writes to a controller above settle (LLP 1123 D11), so
-    /// the list compares the insets from before the writes with the settled ones, not a step's.
+    /// The end is kept once Exact's own writes to a controller above settle (LLP 1123 D11), so the
+    /// list compares the insets from before the writes with the settled ones, not a step's.
     package override func adjustedContentInsetDidChange() {
         super.adjustedContentInsetDidChange()
         setNeedsLayout()
@@ -238,22 +305,21 @@ package class ScrollView: UIScrollView, SafeIndicators {
     }
 
     private func insetsSettled() {
-        let atEnd = restsAtEnd, was = keptInset
-        keptInset = adjustedContentInset
+        let atEnd = restsAtEnd, was = reacted
+        reacted = adjustedContentInset
+        settlePort()
         // the port is a `scroll` event's (`clientHeight`): one that changes without moving
         // the offset gets no `scrollViewDidScroll`, so its event is sent from here.
         let owner = superview as? NodeView
         owner?.queueScrollEvent()
-        guard !isTracking, !isDecelerating else { return }
-        if atEnd {
-            guard was.bottom != keptInset.bottom else { return }
-            contentOffset = PixelGrid.offset(CGPoint(x: contentOffset.x, y: end(under: keptInset)), in: self)
-        } else if #available(iOS 17.4, tvOS 17.4, *), was.top > 0, was.top != keptInset.top, contentOffset.y <= 0.5 - was.top, !scrollsItself,
+        guard !atEnd, !isTracking, !isDecelerating else { return }
+        let now = adjustedContentInset
+        if #available(iOS 17.4, tvOS 17.4, *), was.top > 0, was.top != now.top, contentOffset.y <= 0.5 - was.top, !scrollsItself,
                   owner?.scrollUnderWay(self) != true {
             // At rest at its start it stays there as the bar above it grows or shrinks (a fold, a filter moved into
             // the bar), as UIKit's table and collection views keep theirs; left alone, its content ended that far
             // under the bar. Before iOS 17.4 nothing tells UIKit's scroll animation from rest (`scrollsItself`).
-            contentOffset = PixelGrid.offset(CGPoint(x: contentOffset.x, y: -keptInset.top), in: self)
+            contentOffset = PixelGrid.offset(CGPoint(x: contentOffset.x, y: -now.top), in: self)
         }
     }
     /// Whether it keeps its end as its insets change (`adjustedContentInsetDidChange`, and D14's writer, which moves
@@ -264,21 +330,27 @@ package class ScrollView: UIScrollView, SafeIndicators {
     /// then only the list's own scroll owns its position (`listOwnsScroll`), whatever records a reveal or a smooth write
     /// left behind.
     package func keepsEnd(atRest: Bool) -> Bool {
-        guard let node = superview as? NodeView, node.props["scrollStart"] == "end" || node.props["scrollFollowEnd"] == "true" else { return false }
+        guard let node = endKeepingNode else { return false }
         let owned = atRest ? node.listOwnsScroll : node.authorOwnsScroll(self)
-        return node.presenter?.collections.snapshot(node.id)?.horizontal != true && contentSize.height > 0 && !owned
+        return contentSize.height > 0 && !owned
+    }
+    /// The node of a list that keeps its end: one that opens at its end or follows it, not a horizontal collection
+    private var endKeepingNode: NodeView? {
+        guard let node = superview as? NodeView, node.props["scrollStart"] == "end" || node.props["scrollFollowEnd"] == "true",
+              node.presenter?.collections.snapshot(node.id)?.horizontal != true else { return nil }
+        return node
     }
     /// The offset at which its content's end rests under `inset`.
     package func end(under inset: UIEdgeInsets) -> CGFloat { max(-inset.top, contentSize.height + inset.bottom - bounds.height) }
-    /// Whether it keeps its end and rests there under the insets its offset was last kept under.
+    /// Whether it keeps its end and rests there (`endContent`).
     package var restsAtEnd: Bool { restsAtEnd(atRest: false) }
-    package func restsAtEnd(atRest: Bool) -> Bool { keepsEnd(atRest: atRest) && contentOffset.y >= end(under: keptInset) - 1 }
-    /// Records that its offset is kept under `inset`, as D14's writer keeps it, so the reaction to
-    /// the writer's insets keeps nothing again.
-    package func kept(under inset: UIEdgeInsets) { keptInset = inset }
-    /// Keeps `restsAtEnd` as it was across a change of its bounds' height by `growth` that moves no
-    /// inset, as reach makes (`setReach`), until D14's writer keeps the offset under its insets.
-    package func boundsGrew(by growth: CGFloat) { keptInset.bottom += growth }
+    package func restsAtEnd(atRest: Bool) -> Bool { keepsEnd(atRest: atRest) && endContent != nil }
+    /// Records that its offset is kept under `inset` at its present size, as D14's writer keeps it, so the reaction
+    /// to the writer's insets keeps nothing again.
+    package func kept(under inset: UIEdgeInsets) {
+        settled = (inset, bounds.size)
+        reacted = inset
+    }
     package override var accessibilityElements: [Any]? {
         get {
             super.accessibilityElements ?? scrollingNode?.presenter?.navigation.lifted?.accessibilityElements(of: self)

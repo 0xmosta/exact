@@ -609,6 +609,7 @@ extension NodeView {
         sv.delegate = nil
         sv.setContentOffset(.zero, animated: false)
         (sv as? ScrollView)?.clampedLeft = nil // the reset is the new list's place, whatever UIKit clamped before
+        (sv as? ScrollView)?.forgetEnd() // and its end is none, until the new list's is judged
         presenter?.elementScrolls.forget(sv)
         sv.contentSize = .zero
         sv.delegate = delegate

@@ -713,6 +713,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if (heightRecognizer as? SheetScrollGesture)?.correctOffset(in: scrollView) == true { return }
         #endif
         if scrollView.scrollsItself { dropCarriedScroll() }
+        (scrollView as? ScrollView)?.judgeEnd()
         let post = Presenter.signpostLog.signpostsEnabled ? Presenter.beginScrollSignpost() : nil
         #if DEBUG
         if post != nil { presenter.scrollSignpostIntervals += 1 }
