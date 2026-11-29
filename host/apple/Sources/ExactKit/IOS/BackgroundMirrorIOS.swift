@@ -81,10 +81,11 @@ final class ExtensionView: UIView {
         box.frame = inner
         picture.frame = drawn
         show(pixels, tint: tint, look: look, blurred: false, in: picture, owner: content)
-        // A side the box comes to has a mirror placed first where the box was, to move from there; one it leaves
-        // keeps its mirror while the box still moves, as what it fills narrows to nothing (`prune`).
+        // A side the box comes to has a mirror placed first where the last frame showed the box, to move from there with
+        // the layers that drew there; one it leaves keeps its mirror while the box still moves, as what it fills narrows
+        // to nothing (`prune`).
         let sides = Mirror.Side.all.filter { side in side.extends(shown, in: bounds) || mirrors.contains { $0.side == side } }
-        let now = Placement(shown: shown, inner: inner, drawn: drawn, bounds: bounds), before = placed
+        let now = Placement(shown: shown, inner: inner, drawn: drawn, bounds: bounds), before = shownPlacement ?? placed
         placed = now
         defer { prune() }
         let masks = Self.levels.map(\.full)
@@ -104,6 +105,16 @@ final class ExtensionView: UIView {
         let images = store.images(MirrorBlurs.Key(source: pixels, load: load, sigmas: Self.levels.map { $0.sigma * perPoint }))
         for mirror in mirrors { mirror.place(now, from: before, masks: masks, corners: corners) }
         showLevels(images)
+    }
+
+    /// Where Core Animation shows the box, its content box and its picture now: what a layer made inside an animation
+    /// starts from, so that it moves with the layers already drawn there. The last placement can be one no frame showed:
+    /// set earlier in the turn (a batch places the box at its new size with the reach it had, then the edge pass gives
+    /// it the new reach), or the end of an animation still under way. Nil before a commit has shown the view.
+    private var shownPlacement: Placement? {
+        guard let view = layer.presentation(), let content = content.layer.presentation(), let box = box.presentation(),
+              let picture = picture.presentation() else { return nil }
+        return Placement(shown: content.frame, inner: box.frame, drawn: picture.frame, bounds: view.bounds)
     }
 
     /// Each mirror's levels draw the picture, the sharp one, or its blurs
@@ -337,7 +348,8 @@ private final class Mirror {
     }
 
     /// The mirror placed for `now`. The first time it is stretched across an axis, each level is cut into ten pieces
-    /// across it, placed first for `before` without animation to move from there. The mirror keeps them for its
+    /// across it, placed first for `before`, where the last frame showed the box, without animation to move from there
+    /// in the copy, which moves from where it shows with the animation that places it now. The mirror keeps them for its
     /// life, so a placement while an animation still moves them never replaces them.
     func place(_ now: Placement, from before: Placement?, masks: [CGFloat], corners: CGPath?) {
         let counts = (x: max(self.counts.x, Self.excess(side.x, now, horizontal: true) > 0 ? Self.pieces : 1),
@@ -354,7 +366,7 @@ private final class Mirror {
                     return piece
                 }
             }
-            if let before { UIView.performWithoutAnimation { layout(before, masks: masks, corners: corners) } }
+            if let before { UIView.performWithoutAnimation { layoutPieces(before, corners: corners) } }
         }
         layout(now, masks: masks, corners: corners)
     }
@@ -406,24 +418,11 @@ private final class Mirror {
         let y = side.y < 0 ? 2 * shown.minY - shown.midY : side.y > 0 ? 2 * shown.maxY - shown.midY : shown.midY
         container.bounds = CGRect(origin: .zero, size: shown.size)
         container.position = CGPoint(x: x, y: y)
-        let xs = Self.spans(side.x, p, horizontal: true, count: counts.x), ys = Self.spans(side.y, p, horizontal: false, count: counts.y)
-        let inner = p.inner, drawn = p.drawn.offsetBy(dx: p.inner.minX, dy: p.inner.minY)
-        let whole = counts == (1, 1)
-        corner(container, whole ? corners : nil, shown.size)
+        corner(container, counts == (1, 1) ? corners : nil, shown.size)
+        layoutPieces(p, corners: corners)
         let r = Self.reach
         for level in levels {
             level.holder.frame = container.bounds
-            for (i, piece) in level.pieces.enumerated() {
-                let a = xs[i % xs.count], b = ys[i / xs.count]
-                let left = max(a.low, inner.minX), right = max(left, min(a.high, inner.maxX))
-                let top = max(b.low, inner.minY), bottom = max(top, min(b.high, inner.maxY))
-                let clip = CGRect(x: a.scale * left + a.offset, y: b.scale * top + b.offset, width: a.scale * (right - left), height: b.scale * (bottom - top))
-                piece.clip.frame = clip
-                piece.picture.frame = CGRect(x: a.scale * drawn.minX + a.offset - clip.minX, y: b.scale * drawn.minY + b.offset - clip.minY,
-                                             width: a.scale * drawn.width, height: b.scale * drawn.height)
-                var map = CGAffineTransform(a: a.scale, b: 0, c: 0, d: b.scale, tx: a.offset - clip.minX, ty: b.offset - clip.minY)
-                corner(piece.clip, whole ? nil : corners?.copy(using: &map), clip.size)
-            }
             guard let mask = level.mask else { continue }
             let i = level.index
             // The edge is the copy's side the box meets: its left (0) for a left mirror, as the flip turns it, else
@@ -438,6 +437,26 @@ private final class Mirror {
             }
             let from = i > 1 ? masks[i - 2] : ExtensionView.sharp
             mask.locations = [NSNumber(value: Double(from / l)), NSNumber(value: Double(masks[i - 1] / l))]
+        }
+    }
+
+    /// Each level's pieces for `p`, in the copy's coordinates.
+    private func layoutPieces(_ p: Placement, corners: CGPath?) {
+        let xs = Self.spans(side.x, p, horizontal: true, count: counts.x), ys = Self.spans(side.y, p, horizontal: false, count: counts.y)
+        let inner = p.inner, drawn = p.drawn.offsetBy(dx: p.inner.minX, dy: p.inner.minY)
+        let whole = counts == (1, 1)
+        for level in levels {
+            for (i, piece) in level.pieces.enumerated() {
+                let a = xs[i % xs.count], b = ys[i / xs.count]
+                let left = max(a.low, inner.minX), right = max(left, min(a.high, inner.maxX))
+                let top = max(b.low, inner.minY), bottom = max(top, min(b.high, inner.maxY))
+                let clip = CGRect(x: a.scale * left + a.offset, y: b.scale * top + b.offset, width: a.scale * (right - left), height: b.scale * (bottom - top))
+                piece.clip.frame = clip
+                piece.picture.frame = CGRect(x: a.scale * drawn.minX + a.offset - clip.minX, y: b.scale * drawn.minY + b.offset - clip.minY,
+                                             width: a.scale * drawn.width, height: b.scale * drawn.height)
+                var map = CGAffineTransform(a: a.scale, b: 0, c: 0, d: b.scale, tx: a.offset - clip.minX, ty: b.offset - clip.minY)
+                corner(piece.clip, whole ? nil : corners?.copy(using: &map), clip.size)
+            }
         }
     }
 

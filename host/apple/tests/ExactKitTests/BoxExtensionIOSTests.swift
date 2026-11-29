@@ -465,6 +465,62 @@ final class BoxExtensionIOSTests: XCTestCase {
         XCTAssertEqual(image.imageLayer?.isHidden, false, "the image draws its own picture again")
     }
 
+    /// A mirror that comes to reach further than its picture is wide is cut into strips (`Mirror.stretch`), made inside
+    /// the animation that narrows the picture, as when UIKit widens Info's column to the iPhone Duo's fold. The turn
+    /// places the image twice: at its new width with the reach it had (the batch's frame), then with its new reach (the
+    /// edge pass). The strips start where the last frame showed the mirror, so they meet the picture's edge at every
+    /// frame. Started from the first of the two placements, which no frame showed, they began as far out from the
+    /// picture's edge as it narrowed (91 points on the phone) and closed that gap over the animation.
+    func testAMirrorsStripsMadeInAnAnimationMeetItsPictureAtEveryFrame() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the presentation tree is the render server's, which needs a scene's window") }
+        guard #available(iOS 26, *) else { throw XCTSkip("the image's mirror is iOS 26's") }
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 80, height: 40), format: format).image { context in
+            UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 80, height: 40))
+        }.pngData())
+        let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: URL(fileURLWithPath: NSTemporaryDirectory()))
+        defer { loader.shutdown() }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
+        self.window = window
+        let image = NodeView(id: 1, kind: "image", presenter: p)
+        p.views[1] = image; p.viewport.addSubview(image)
+        image.frame = CGRect(x: 0, y: 100, width: 300, height: 100)
+        image.applyStyle(["object_fit": .string("cover")])
+        image.loadGeneration = 1
+        loader.load(image, source: "data:image/png;base64," + png.base64EncodedString(), resolver: resolver)
+        waitFor("the image's raster") { image.raster != nil }
+        image.layer.displayIfNeeded()
+        // Reaching no further than the picture's width: one strip
+        image.setExtension(UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 200))
+        let view = try XCTUnwrap(image.boxExtension?.view as? ExtensionView, "an image's mirror is Exact's own view")
+        waitFor("a frame shows the mirror") { view.content.layer.presentation()?.frame.width == 300 }
+        UIView.animate(withDuration: 0.6, delay: 0, options: [.curveEaseInOut]) {
+            image.frame = CGRect(x: 0, y: 100, width: 250, height: 100)
+            image.placeExtension()
+            image.setExtension(UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 350))
+        }
+        // The right mirror's sharp strips as the render server draws them, against the picture's edge and the extension's
+        func edges() -> (box: CGRect, near: CGFloat, far: CGFloat, end: CGFloat, strips: Int) {
+            let shown = { (layer: CALayer) -> CGRect in let pres = layer.presentation() ?? layer; return pres.convert(pres.bounds, to: nil) }
+            let mirror = (view.layer.sublayers ?? []).first { $0.transform.m11 < 0 }
+            let strips = (mirror?.sublayers?.first?.sublayers ?? []).map(shown)
+            return (shown(view.content.layer), strips.map(\.minX).min() ?? .infinity, strips.map(\.maxX).max() ?? 0, shown(view.layer).maxX, strips.count)
+        }
+        var seen: [CGFloat] = []
+        let end = Date(timeIntervalSinceNow: 0.7)
+        while Date() < end {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+            let (box, near, far, edge, strips) = edges()
+            seen.append(box.maxX)
+            XCTAssertEqual(strips, 10, "the mirror is cut into strips to reach further than the picture is wide")
+            XCTAssertEqual(near, box.maxX, accuracy: 0.5, "the strips meet the picture's edge, the picture ending at \(box.maxX)")
+            XCTAssertGreaterThanOrEqual(far, edge - 0.5, "and reach the extension's edge")
+        }
+        XCTAssertTrue(seen.contains { $0 > 251 && $0 < 299 }, "the picture was seen between its two widths: \(seen)")
+    }
+
     /// A presenter's edge pass sizes the extensions of the boxes it presents, never another session's: two sessions
     /// can share a window, as the sample host's do.
     func testAnEdgePassLeavesAnotherPresentersExtensions() throws {
