@@ -636,7 +636,8 @@ impl<D: DataSource> Bridge<D> {
     /// A grouped list's sections and rows (`exact_grouped_list`, LLP 1084
     /// D4), as JSON in the output buffer: `{"style","sections":[{"view",
     /// "header",("headerView": a custom header's node, whose views the host carries,
-    /// "headerParts": whether it holds a control or a press, each its own element),
+    /// "headerParts": whether it holds a control or a press, each its own element),("headerSticky": true where its author
+    /// wrote `position: sticky` on the header),
     /// "footer","headerLook","footerLook","card","spaceAbove","rows":[{"view","custom","symbol",("symbolPath","symbolViewBox": an
     /// svg-only icon's, `icon_path::push_json`),"title",
     /// "secondary","subtitle","accessory","accessoryView","target","pressable","action",
@@ -716,6 +717,9 @@ impl<D: DataSource> Bridge<D> {
                             ",\"headerView\":{view},\"headerParts\":{}",
                             s.header_parts
                         ));
+                    }
+                    if s.header_sticky {
+                        json.push_str(",\"headerSticky\":true");
                     }
                     json.push_str(",\"footer\":");
                     opt(&s.footer, &mut json);

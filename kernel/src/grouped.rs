@@ -8,8 +8,8 @@
 use crate::arena::NodeArena;
 use crate::control::ControlKind;
 use crate::generated::{
-    Display, FlexDirection, FontStyle, NodeType, Overflow, PropId, StyleId, StyleMask,
-    TextOverflow, WhiteSpace,
+    Display, FlexDirection, FontStyle, NodeType, Overflow, PositionType, PropId, StyleId,
+    StyleMask, TextOverflow, WhiteSpace,
 };
 use crate::id::ViewId;
 use crate::kernel::{Kernel, NodeRef};
@@ -74,6 +74,9 @@ pub struct GroupedSection {
     /// part then stays its own element, where a header of texts and images
     /// is one heading named by `header`.
     pub header_parts: bool,
+    /// Whether its `header` stays at the list's top while its rows scroll under it: its author's
+    /// `position: sticky`, as a pinned section header does on a host whose list pins them.
+    pub header_sticky: bool,
     /// Its `footer`'s text.
     pub footer: Option<String>,
     /// How its header's text is set where its author said so.
@@ -410,6 +413,8 @@ impl Kernel {
                 for part in nodes(section) {
                     match part.props.str(PropId::SemanticTag) {
                         Some("header") => {
+                            out.header_sticky = part.style.position_type == PositionType::Sticky
+                                && part.style.written.has(StyleId::PositionType);
                             let parts = nodes(&part);
                             let custom = !parts.is_empty()
                                 && !matches!(&parts[..], [t] if t.node_type == NodeType::Text);

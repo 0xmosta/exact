@@ -150,6 +150,8 @@ struct GroupedListModel: Equatable {
         var headerView: UInt32?
         /// It holds a control or a press, each its own element; else it is one heading.
         var headerParts = false
+        /// Its author wrote `position: sticky` on its header: UIKit pins it to the list's top as its rows scroll under it.
+        var headerSticky = false
     }
     var style = "inset-grouped"
     var sections: [Section] = []
@@ -192,7 +194,8 @@ struct GroupedListModel: Equatable {
             return Section(view: view, header: s["header"] as? String, footer: s["footer"] as? String,
                            headerLook: Look(json: s["headerLook"]), footerLook: Look(json: s["footerLook"]), rows: rows,
                            card: s["card"] as? Bool ?? true, cardView: id(s["cardView"]),
-                           spaceAbove: (s["spaceAbove"] as? NSNumber).map { CGFloat($0.doubleValue) }, headerView: id(s["headerView"]), headerParts: s["headerParts"] as? Bool ?? false)
+                           spaceAbove: (s["spaceAbove"] as? NSNumber).map { CGFloat($0.doubleValue) }, headerView: id(s["headerView"]), headerParts: s["headerParts"] as? Bool ?? false,
+                           headerSticky: s["headerSticky"] as? Bool ?? false)
         }
         spaceBelow = (o["spaceBelow"] as? NSNumber).map { CGFloat($0.doubleValue) }
         animates = o["animates"] as? Bool ?? false
@@ -746,6 +749,13 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             // stays at their top: UIKit pins both by default.
             for item in section.boundarySupplementaryItems where item.elementKind == UICollectionView.elementKindSectionFooter {
                 item.pinToVisibleBounds = false
+            }
+            // A header its author made sticky stays at the list's top while its section scrolls under it, as UIKit
+            // pins a hand-built list's header; unsaid, UIKit's own choice for the list's style
+            if s?.headerSticky == true {
+                for item in section.boundarySupplementaryItems where item.elementKind == UICollectionView.elementKindSectionHeader {
+                    item.pinToVisibleBounds = true
+                }
             }
             // A plain list's header and footer ignore the section's insets
             // unless told; the fold's band and the padding are the list's, so
