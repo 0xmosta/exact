@@ -210,8 +210,8 @@ internal object DragHtml {
                 val first = paragraphs[before]
                 when (own) {
                     "none" -> {}
-                    "disc", "circle", "square" ->
-                        first.text.setSpan(BulletSpan(px(8f)), 0, first.text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    // A paragraph span, so `finish` sets it over its line's end too
+                    "disc", "circle", "square" -> paragraphs[before] = Paragraph(first.text, first.spans + BulletSpan(px(8f)), first.blankAfter)
                     else -> first.text.insert(0, "${marker(own, number)}. ")
                 }
                 number++

@@ -7,6 +7,7 @@
 // loads WebKit on the main thread. Pictures are read off the main thread,
 // within D19's bounds.
 #if os(iOS) || os(macOS)
+import ExactCore
 import Foundation
 import UniformTypeIdentifiers
 #if os(iOS)
@@ -46,7 +47,11 @@ enum DragHtml {
         /// A role's channels (0–255) by its token, `-exact-label` or
         /// `CanvasText`; a role missing here leaves its declaration out.
         var roles: [String: [Double]] = [:]
-        var body: CGFloat = DragFont.systemFontSize
+        /// The size of a run that names none: the platform's body size at its
+        /// default settings, 17 points on iOS and 13 on the Mac, as the painted
+        /// hosts take CSS's 16 px. `UIFont.systemFontSize` is 14 points, which
+        /// is not iOS's body.
+        var body: CGFloat = SessionFacts.defaultRootFontSize
 
         /// The roles `html` names, resolved by `role` (`SystemColor.role`).
         static func of(_ html: String, dark: Bool, role: (String, Bool) -> [Double]?) -> Look {

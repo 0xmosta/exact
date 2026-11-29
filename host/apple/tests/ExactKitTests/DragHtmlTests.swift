@@ -131,6 +131,12 @@ final class DragHtmlTests: XCTestCase {
         let body = DragHtml.Look().body
         let s = rich("<h1>Head</h1><p>A <b>bold</b> <i>slant</i> <u>under</u> <s>struck</s> <mark>marked</mark> <small>small</small> x<sup>2</sup> <code>code</code> <a href=\"https://example.com\">link</a></p>"
             + "<blockquote>Quoted</blockquote><pre>one\ntwo</pre><ul><li><div>Bullet</div><ol start=\"3\"><li>Three</li></ol></li></ul><hr><p>Line<br>break</p>")
+        #if os(iOS)
+        let platformBody: CGFloat = 17
+        #else
+        let platformBody: CGFloat = 13
+        #endif
+        XCTAssertEqual(try font(at(s, "bold")).pointSize, platformBody, "a run that names no size is the platform's body text size")
         let head = try font(at(s, "Head"))
         XCTAssertEqual(head.pointSize, body * 2, accuracy: 0.01)
         XCTAssertTrue(bold(head))
