@@ -8,6 +8,9 @@ final class SearchClearance {
         var keyboard: CGRect = .null
         var docked = false
         var bar: CGRect = .null
+        /// The bottom band UIKit reports as the safe area of a view that runs under it: the search field it moves to the
+        /// bottom, the keys under it and the home indicator.
+        var band: CGRect = .null
 
         func contentBlock(_ allocation: CGRect, policy: String, ignoringKeyboard: Bool) -> CGRect {
             guard policy == "resizes-content", !ignoringKeyboard, docked, keyboard.intersects(allocation) else { return allocation }
@@ -22,7 +25,7 @@ final class SearchClearance {
             let search = bar.intersection(port)
             let reachesBottom = !search.isNull && search.maxY >= port.maxY - 1
             let aboveKeys = !search.isNull && !keys.isNull && bar.maxY <= keyboard.maxY && bar.maxY >= keyboard.minY - bar.height
-            let obstruction = reachesBottom || aboveKeys ? keys.union(search) : keys
+            let obstruction = (reachesBottom || aboveKeys ? keys.union(search) : keys).union(band.intersection(port))
             return obstruction.isNull ? 0 : max(0, port.maxY - obstruction.minY)
         }
 
@@ -66,7 +69,7 @@ final class SearchClearance {
             clear(); return 0
         }
         var residual = occupancy
-        if root.props["keyboardAvoidance"] == "none" { residual.bar = .null }
+        if root.props["keyboardAvoidance"] == "none" { residual.bar = .null; residual.band = .null }
         if Self.ignoresKeyboard(root), policy == "resizes-content" {
             clear(); return 0
         }

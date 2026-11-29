@@ -312,6 +312,40 @@ final class SearchLevelsIOSTests: XCTestCase {
         try nestedResultsClearKeyboard(regular: true)
     }
 
+    /// With the keys put away and the search still open, UIKit keeps its field at the results' foot, over the home
+    /// indicator, and reports the two as the results' bottom safe area: the results' scroller takes that band as its
+    /// inset, as a UIKit results controller's list does, so its last row ends above the field. The host's own reading of
+    /// the keys and of a floating search bar sees neither, as UIKit draws that field in its toolbar.
+    func testLastResultClearsTheBottomBandUIKitKeepsWithTheKeysDown() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(fullScreen: true)
+        let window = try XCTUnwrap(window)
+        try fixture.navigate("/cover-search")
+        try fixture.navigate("/clearance")
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keyboard and search bar are in place")
+        let hidden = expectation(forNotification: UIResponder.keyboardDidHideNotification, object: nil)
+        XCTAssertTrue(fixture.search.bindEditor().resignFirstResponder())
+        wait(for: [hidden], timeout: 15)
+        fixture.settle("the keys are down")
+        XCTAssertTrue(fixture.search.controller.isActive, "the search stays open")
+        let view = try XCTUnwrap(fixture.search.results?.view)
+        let band = view.safeAreaInsets.bottom, foot = view.convert(view.bounds, to: window).maxY
+        XCTAssertGreaterThan(band, 0, "UIKit reports a band at the results' foot")
+        let outer = try XCTUnwrap(try fixture.node("clearance-outer").scrollView)
+        let inner = try XCTUnwrap(try fixture.node("clearance-inner").scrollView)
+        for scroll in [inner, outer] {
+            let insets = scroll.adjustedContentInset
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: max(-insets.top, scroll.contentSize.height + insets.bottom - scroll.bounds.height)), animated: false)
+        }
+        fixture.settle("the last row settles")
+        let last = try fixture.node("clearance-row-23")
+        let row = last.convert(last.bounds, to: window)
+        XCTAssertLessThanOrEqual(row.maxY, foot - band + 1, "last row \(row) above the band of \(band) at the foot \(foot). \(fixture.searchFacts)")
+    }
+
     private func nestedResultsClearKeyboard(regular: Bool) throws {
         let fixture = try boot(regular: regular, fullScreen: !regular, detailSearch: regular)
         let window = try XCTUnwrap(window)
