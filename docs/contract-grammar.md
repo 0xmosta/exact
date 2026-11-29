@@ -1579,6 +1579,7 @@ says. Every roster function has a row and an example, and each example written
 | `xs.join(separator)` | String; `xs` a list of strings, numbers or bools, each printed | `["a", "b"].join(", ")` is `"a, b"` |
 | `sortBy(xs, x => key)`, `sortBy(xs, x => key, "desc")` | `T[]`; the items in a stable order of one key, a number or a string, computed once an item (the callback is `map`'s, item and index). Numbers ascend by `<` with `NaN` counted as `0` (so `NaN`, `-0` and `0` tie); strings by UTF-16 code units as `<` compares them, no locale. `"desc"` (a literal, as is `"asc"`, the default) reverses the order of the keys, not of ties: equal keys keep their input order in both directions, so a second key is an earlier sort (`sortBy(sortBy(xs, x => x.created), x => x.bpm)` is by bpm, ties oldest first). Exact's own function, not TypeScript's `toSorted`, whose comparator is refused; a locale's collation, a stored order and rows the view has not loaded are the data module's (LLP 1116.016 §5) | `sortBy([3, 1, 2], x => x)` is `[1, 2, 3]` |
 | `encodeURIComponent(text)` | String | `encodeURIComponent("a b&c")` is `"a%20b%26c"` |
+| `escapeHtml(text)` | String; `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`, the only way data enters a drag's `html=` | `escapeHtml("Fuji & <Rainier>")` is `"Fuji &amp; &lt;Rainier&gt;"` |
 | `encodeRouteSegment(text)` | String; routing's checked segment encoding | `encodeRouteSegment("a b")` is `"a%20b"` |
 | `open(router, location)` | Router | `top(open(nav, "/item/7")).name` is `"item"` |
 | `push(router, location)` | Router; same top URL does not add a visit | `depth(push(nav, "/item/7"))` is `2` |
@@ -2773,11 +2774,22 @@ frame(r).height / 2 <= e.clientY).length`. Every host that takes a drag supports
 
 `draggable` is HTML's attribute: a node a person can lift and drop into
 another app, a boolean that may be bound, on a box, a `link`, a `button` or
-an `image` (LLP 1094.000). `dataTransfer=DataTransfer(text=, url=, files=[…], names=[…])`
+an `image` (LLP 1094.000). `dataTransfer=DataTransfer(text=, url=, files=[…], names=[…], html=, pictures=[…])`
 declares what the drag carries, by `DataTransfer`'s names: `text` as
 `text/plain`, `url` (absolute `http:` or `https:`) as `text/uri-list`, and
 each file as itself, a shipped `assets/` file or an `app:/` path behind
-`fs.read`. `names`, which needs `files`, gives the name a destination is
+`fs.read`. `html`, which needs `text` beside it, is the drag's formatted
+text, which Notes, Mail and a document take where a plain field takes
+`text`: `p`, `br`, `b`, `strong`, `i`, `em`, `a href` and `img src alt`, any
+other element or attribute refused when compiled. Its markup is the
+author's: a literal or a template whose interpolations are markup,
+`escapeHtml(…)`, a number or a boolean, each in text or a quoted `href`,
+`src` or `alt`; a choice of markup; `xs.map(x => …).join("")`; a derived
+name or a `fn` whose body is markup. Each piece closes what it opens, and a
+`p` stands only at the top. A picture's `src` is one of `files`, each once
+and in their order, and each file's item carries the text through its
+picture, so a collection of places is one item a place; with no `files`,
+`pictures` lists the pictures, and the drag is one item (LLP 1094.000 D19). `names`, which needs `files`, gives the name a destination is
 offered for the file at the same place; a missing or empty name keeps the
 file's own. A name whose suffix is the file's, or another spelling of its
 type (`.jpeg` for a `.jpg` file), is offered as written; any other gets the

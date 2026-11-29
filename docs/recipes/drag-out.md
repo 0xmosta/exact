@@ -25,6 +25,7 @@ link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l
   - a shipped file is written as an `image` names one, `assets/photos/7.jpg`;
   - an `app:/` path needs its `fs.read` grant, and the web cannot carry one;
   - not an element's `"#id"`: name the file the element shows.
+- **`html`**, with `text`, is formatted text; data only via `escapeHtml(…)`.
 - **`names`**, with `files`, names each file at its place, so Finder or
   Files saves `Mount Fuji.jpg`, not `1016-thumb.jpg`. A name without the
   file's suffix gets it; an empty one keeps the file's own. The rule a name

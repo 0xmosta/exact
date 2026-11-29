@@ -24,8 +24,12 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod drag_html;
 mod drag_name;
 mod http_url;
+pub use drag_html::{
+    canonical_html, escape_html, read_piece, Around, Canonical, Hole as HtmlHole, Part as HtmlPart,
+};
 pub use drag_name::{decode_drag_entries, drag_name_refusal, offered_drag_name, DRAG_NAMES_MARK};
 pub use http_url::{has_http_scheme, http_url_refusal};
 pub mod asm;

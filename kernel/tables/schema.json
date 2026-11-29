@@ -1753,6 +1753,24 @@
       "_comment": "@ref LLP 1094.000 D14: the name a destination is offered for each admitted file, newline-joined beside `dataTransferFiles`, empty for a file's own. The runner's, never authored."
     },
     {
+      "id": 357,
+      "name": "dataTransferMarkup",
+      "kind": "str",
+      "_comment": "@ref LLP 1094.000 D19: `DataTransfer(html=)` as the compiler binds it, markup the author wrote with escaped data. The runner reads it, admits its pictures and links and writes `dataTransferHtml`; it reaches no host. The compiler's, never authored."
+    },
+    {
+      "id": 358,
+      "name": "dataTransferHtml",
+      "kind": "str",
+      "_comment": "@ref LLP 1094.000 D19: the drag's formatted text in its canonical form: only `p`, `br`, `b`, `i`, `a href` and `img src alt`, attributes quoted, text escaped, UTF-8; each picture's `src` an admitted file or picture. The runner's, never authored."
+    },
+    {
+      "id": 359,
+      "name": "dataTransferPictures",
+      "kind": "str",
+      "_comment": "@ref LLP 1094.000 D19: `DataTransfer(pictures=)`, the pictures of a drag whose `files` are empty as bound, newline-joined; the runner admits them in place, as D2 admits a file. The compiler's, never authored."
+    },
+    {
       "id": 255,
       "name": "statusBarAnimation",
       "kind": "str",

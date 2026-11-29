@@ -20,9 +20,9 @@ pub(super) fn of(a: &AttrTarget) -> Option<Hoisted> {
             does: "claims the media session (LLP 1098 D1)",
         }),
         AttrTarget::DataTransfer => Some(Hoisted {
-            construct: "DataTransfer(text=, url=, files=[…], names=[…]), each optional, one of text, url and files required: text a string, url an absolute http: or https: URL, files shipped assets/ files or app:/ paths, names, only with files, the name each file at the same place is offered under (empty keeps the file's own; a name whose suffix is not the file's or another spelling of its type gets the file's suffix added)",
-            props: &["dataTransferText", "dataTransferUrl", "dataTransferEntries"],
-            does: "what a `draggable=true` node's drag into another app carries (LLP 1094.000 D1, D14)",
+            construct: "DataTransfer(text=, url=, files=[…], names=[…], html=, pictures=[…]), each optional, one of text, url and files required: text a string, url an absolute http: or https: URL, files shipped assets/ files or app:/ paths, names, only with files, the name each file at the same place is offered under (empty keeps the file's own; a name whose suffix is not the file's or another spelling of its type gets the file's suffix added), html, only with text, formatted text of p, br, b, strong, i, em, a href and img src alt whose data goes through escapeHtml(…), each picture one of files, or of pictures when there are no files",
+            props: &["dataTransferText", "dataTransferUrl", "dataTransferEntries", "dataTransferMarkup", "dataTransferPictures"],
+            does: "what a `draggable=true` node's drag into another app carries (LLP 1094.000 D1, D14, D19)",
         }),
         _ => None,
     }

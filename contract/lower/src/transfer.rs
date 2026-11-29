@@ -1,6 +1,6 @@
 //! @ref LLP 1094.000 D1, D2, D8, D11, D14 — a drag out of the app:
 //! `draggable`, HTML's attribute, and `dataTransfer=DataTransfer(text=, url=,
-//! files=, names=)`, what the drag carries, bound to props the host holds
+//! files=, names=, html=, pictures=)`, what the drag carries, bound to props the host holds
 //! before the gesture.
 //! The type checker reads the arguments; this binds them and refuses what a
 //! node cannot be: a draggable with nothing to carry, data with no drag, a
@@ -75,6 +75,23 @@ impl Lowerer<'_> {
                     let code = self.drag_entries(value, named("names"), scope, locals)?;
                     bindings.push(crate::prop_row(
                         PropId::DataTransferEntries,
+                        code,
+                        a.written,
+                    ));
+                }
+                "html" => self.data_transfer_row(
+                    PropId::DataTransferMarkup,
+                    value,
+                    scope,
+                    locals,
+                    a.written,
+                    bindings,
+                )?,
+                // Encoded as D14 encodes the files, so no line break in a bound picture shifts another
+                "pictures" => {
+                    let code = self.drag_entries(value, None, scope, locals)?;
+                    bindings.push(crate::prop_row(
+                        PropId::DataTransferPictures,
                         code,
                         a.written,
                     ));
