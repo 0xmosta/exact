@@ -370,8 +370,9 @@ extension FrameSampler {
                 "full": file.map { "\($0) in the app's temporary directory, \(bytes) bytes" } ?? "not saved",
             ]
             if let render {
-                out["render"] = ["layers": render["layers"] ?? 0, "columns": renderColumns, "rows": Array(renderRows.prefix(k)),
-                                 "shown": "\(min(k, renderRows.count)) of \(renderRows.count)"] as [String: Any]
+                var kept: [String: Any] = ["columns": renderColumns, "rows": Array(renderRows.prefix(k)), "shown": "\(min(k, renderRows.count)) of \(renderRows.count)"]
+                for key in ["mounted", "layers", "bounds", "features", "private"] { kept[key] = render[key] }
+                out["render"] = kept
             }
             return traceJSON(out) ?? Data()
         }

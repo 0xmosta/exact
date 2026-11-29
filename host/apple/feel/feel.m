@@ -28,9 +28,13 @@
 //
 // The display link asks for the screen's maximum rate, so every frame the
 // app draws is seen; an app that asked for less is raised to it.
+//
+// FEEL_RENDER=rest|moving|churn takes render inventories instead (render.m) and turns off the display link, the
+// stack sampler and blank sampling, so the recorder drives no update of its own.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#import "feel.h"
 #include <sys/time.h>
 #include <unistd.h>
 #include <dlfcn.h>
@@ -41,6 +45,7 @@
 #include <mach-o/loader.h>
 
 static FILE *gOut;
+static BOOL gRender;  // FEEL_RENDER: render inventories (render.m), nothing timed
 static NSMutableData *gBuf;
 static dispatch_queue_t gWriteQ;
 static NSInteger gSample = 4;
@@ -54,10 +59,13 @@ static NSMutableArray *gBands;  // sampled frames with a blank band, for the che
 static BOOL gChecking;          // the check is moving the list
 static const char *gCheckSwitch;
 
+static void flush(void);
 static void emit(NSString *line) {
   if (!gOut) return;
   [gBuf appendData:[line dataUsingEncoding:NSUTF8StringEncoding]];
   [gBuf appendBytes:"\n" length:1];
+  // A render run writes each line at once: it has few, and no timer of its own on the main run loop to flush them
+  if (gRender) flush();
 }
 
 static void flush(void) {
@@ -72,12 +80,17 @@ static NSString *json(id obj) {
   return d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : @"{}";
 }
 
+void FeelEmit(NSString *line) { emit(line); }
+NSString *FeelJSON(id obj) { return json(obj); }
+
 // ---- main run loop busy time (wake → sleep, as bench/heavy-list/probe) ----------------
 static double gBusy, gAwakeAt;
 static BOOL gAwake;
+static uint64_t gWakes;  // the main run loop's wakes, for render.m's idle check
+uint64_t FeelWakes(void) { return gWakes; }
 static void busyObserver(CFRunLoopObserverRef o, CFRunLoopActivity a, void *info) {
   double t = CACurrentMediaTime();
-  if (a == kCFRunLoopAfterWaiting) { gAwake = YES; gAwakeAt = t; }
+  if (a == kCFRunLoopAfterWaiting) { gAwake = YES; gAwakeAt = t; gWakes++; }
   else if (a == kCFRunLoopBeforeWaiting) { if (gAwake) gBusy += t - gAwakeAt; gAwake = NO; }
 }
 static double busyNow(void) { return gBusy + (gAwake ? CACurrentMediaTime() - gAwakeAt : 0); }
@@ -408,7 +421,7 @@ static CALayer *anchorIn(UIScrollView *s) {
   return nil;
 }
 
-static NSArray<UIWindow *> *visibleWindows(void) {
+NSArray<UIWindow *> *FeelWindows(void) {
   NSMutableArray *out = [NSMutableArray array];
   for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
     if (![s isKindOfClass:UIWindowScene.class] || s.activationState == UISceneActivationStateBackground) continue;
@@ -491,7 +504,7 @@ static void collect(UIView *v, NSInteger depth, NSMutableArray *out) {
 /// Every visible scroll view, registered; a `scan` line when the set or a geometry changed.
 - (void)rescan:(double)now {
   NSMutableArray *found = [NSMutableArray array];
-  for (UIWindow *w in visibleWindows()) collect(w, 0, found);
+  for (UIWindow *w in FeelWindows()) collect(w, 0, found);
   NSMutableArray *rows = [NSMutableArray array];
   NSMutableString *key = [NSMutableString string];
   for (NSArray *pair in found) {
@@ -518,7 +531,7 @@ static void collect(UIView *v, NSInteger depth, NSMutableArray *out) {
   if (![key isEqualToString:self.scanKey ?: @""] && now - self.lastScanT > 0.2) {
     self.scanKey = key; self.lastScanT = now;
     UIWindow *keyWin = nil;
-    for (UIWindow *w in visibleWindows()) if (w.isKeyWindow) keyWin = w;
+    for (UIWindow *w in FeelWindows()) if (w.isKeyWindow) keyWin = w;
     emit(json(@{@"k": @"scan", @"t": @(now), @"views": rows, @"safeTop": @(keyWin.safeAreaInsets.top)}));
   }
 }
@@ -821,6 +834,29 @@ static const NSUInteger kChecks = 10;
 @end
 
 static FeelProbe *gProbe;
+static dispatch_source_t gRenderPoll;
+
+/// A render run's switches, read every 100 ms off the main thread so the recorder wakes the app's run loop only to
+/// do what a request asks: `$FEEL_OUT.render`, a request it takes and removes, and `$FEEL_OUT.mark`, a gesture's mark.
+static void pollRender(NSString *out) {
+  const char *request = strdup([out stringByAppendingString:@".render"].fileSystemRepresentation);
+  const char *markFile = strdup([out stringByAppendingString:@".mark"].fileSystemRepresentation);
+  dispatch_queue_t q = dispatch_queue_create("feel.render", DISPATCH_QUEUE_SERIAL);
+  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), 100 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
+  __block BOOL marked = NO;
+  dispatch_source_set_event_handler(timer, ^{
+    if (access(request, F_OK) == 0) {
+      NSString *text = [NSString stringWithContentsOfFile:@(request) encoding:NSUTF8StringEncoding error:nil];
+      unlink(request);
+      dispatch_async(dispatch_get_main_queue(), ^{ FeelRenderRequest(text ?: @""); });
+    }
+    BOOL on = access(markFile, F_OK) == 0;
+    if (on != marked) { marked = on; dispatch_async(dispatch_get_main_queue(), ^{ FeelRenderMark(on); }); }
+  });
+  dispatch_resume(timer);
+  gRenderPoll = timer;
+}
 
 // After Core Animation's commit (a BeforeWaiting observer at order 2,000,000), before the busy observer's sleep.
 static void sampleObserver(CFRunLoopObserverRef o, CFRunLoopActivity a, void *info) {
@@ -839,6 +875,9 @@ __attribute__((constructor)) static void feel_init(void) {
   if ([env[@"FEEL_STACKS"] isEqual:@"0"]) gStacks = NO;
   if (env[@"FEEL_HOLD"]) gHold = [env[@"FEEL_HOLD"] doubleValue];
   if ([env[@"FEEL_DUMP"] length]) gDump = env[@"FEEL_DUMP"];
+  NSString *render = env[@"FEEL_RENDER"];
+  if (render.length && !FeelRenderStart(render)) { NSLog(@"[feel] FEEL_RENDER=%@ is not rest, moving or churn", render); return; }
+  gRender = render.length > 0;
   gOut = fopen(path.fileSystemRepresentation, "w");
   gSwitch = strdup([path stringByAppendingString:@".sample"].fileSystemRepresentation);
   gCheckSwitch = strdup([path stringByAppendingString:@".check"].fileSystemRepresentation);
@@ -859,7 +898,9 @@ __attribute__((constructor)) static void feel_init(void) {
     UIScreen *sc = UIScreen.mainScreen;
     emit(json(@{@"k": @"hello", @"wall": @(tv.tv_sec * 1000.0 + tv.tv_usec / 1000.0), @"media": @(CACurrentMediaTime()),
                 @"maxFps": @(sc.maximumFramesPerSecond), @"screen": @[@(sc.bounds.size.width), @(sc.bounds.size.height)],
-                @"scale": @(sc.scale), @"bundle": NSBundle.mainBundle.bundleIdentifier ?: @"", @"pid": @(getpid()), @"sample": @(gSample)}));
+                @"scale": @(sc.scale), @"bundle": NSBundle.mainBundle.bundleIdentifier ?: @"", @"pid": @(getpid()), @"sample": @(gSample),
+                @"render": render ?: @""}));
+    if (gRender) { pollRender(path); return; }
     startSampler();
     gProbe = [FeelProbe new];
     [gProbe start];

@@ -26,24 +26,26 @@ const ROOT = resolve(HERE, '../../..');
 const USAGE = 'usage: bun host/apple/feel/probe.mjs --udid <simulator udid> --app <bundle id> [--steps \'tap "label";tap x,y;wait 1;drag x1,y1,x2,y2[,v]\' (a newline: another list)] [--at x,y] [--out DIR] [--sample N] [--dump DIR] [--short]';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The recorder for the simulator, built when missing or older than feel.m. */
+/** The recorder for the simulator, built when missing or older than its sources (feel.m, render.m, feel.h). */
 export function recorder() {
-  const dylib = resolve(ROOT, 'target/feel/recorder-sim.dylib'), source = resolve(HERE, 'feel.m');
-  if (existsSync(dylib) && statSync(dylib).mtimeMs >= statSync(source).mtimeMs) return dylib;
+  const dylib = resolve(ROOT, 'target/feel/recorder-sim.dylib'), sources = ['feel.m', 'render.m'].map((name) => resolve(HERE, name));
+  const fresh = (input) => statSync(dylib).mtimeMs >= statSync(input).mtimeMs;
+  if (existsSync(dylib) && [...sources, resolve(HERE, 'feel.h')].every(fresh)) return dylib;
   mkdirSync(dirname(dylib), { recursive: true });
   // Built beside it and renamed over it: an app another probe launched keeps the one it loaded.
   const built = `${dylib}.${process.pid}`;
   const b = spawnSync('xcrun', ['-sdk', 'iphonesimulator', 'clang', '-dynamiclib', '-fobjc-arc', '-O2', '-Wall', '-target', 'arm64-apple-ios17.0-simulator',
-    '-framework', 'UIKit', '-framework', 'QuartzCore', '-framework', 'CoreGraphics', '-framework', 'Foundation',
-    source, '-o', built, '-install_name', '@rpath/feel.dylib'], { encoding: 'utf8' });
+    '-framework', 'UIKit', '-framework', 'QuartzCore', '-framework', 'CoreGraphics', '-framework', 'Foundation', '-framework', 'IOSurface',
+    ...sources, '-o', built, '-install_name', '@rpath/feel.dylib'], { encoding: 'utf8' });
   if (b.status !== 0) { rmSync(built, { force: true }); throw new Error(`building the recorder failed: ${(b.stderr || b.stdout || b.error?.message || '').trim().split('\n').slice(-3).join(' ')}`); }
   renameSync(built, dylib);
   return dylib;
 }
 
 /** The environment that inserts the recorder into an app, writing to `tracePath`; simctl passes each as SIMCTL_CHILD_<name>. */
-export const recorderEnv = (tracePath, { sample, dump, hold } = {}) => ({ DYLD_INSERT_LIBRARIES: recorder(), FEEL_OUT: tracePath,
-  ...(sample != null ? { FEEL_SAMPLE: String(sample) } : {}), ...(dump ? { FEEL_DUMP: resolve(dump) } : {}), ...(hold ? { FEEL_HOLD: String(hold) } : {}) });
+export const recorderEnv = (tracePath, { sample, dump, hold, render } = {}) => ({ DYLD_INSERT_LIBRARIES: recorder(), FEEL_OUT: tracePath,
+  ...(sample != null ? { FEEL_SAMPLE: String(sample) } : {}), ...(dump ? { FEEL_DUMP: resolve(dump) } : {}), ...(hold ? { FEEL_HOLD: String(hold) } : {}),
+  ...(render ? { FEEL_RENDER: render } : {}) });
 /** How long a measured step's window lasts after its touch (`measure <step>`), and the recorder records */
 export const MEASURE_HOLD_S = 1.8;
 
