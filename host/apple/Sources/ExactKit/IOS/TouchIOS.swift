@@ -46,8 +46,12 @@ public final class ExactWindow: UIWindow {
         let marks = NavigationMarks.shared, outer = marks.dispatching
         if event.type == .touches || event.type == .presses { marks.dispatching = event.timestamp }
         defer { marks.dispatching = outer }
-        // The person's acts the event's dispatch makes (LLP 1123 D6)
+        // The person's acts the event's dispatch makes (LLP 1123 D6), which tvOS has none of yet
+        #if os(iOS)
         WindowActs.dispatching(event) { super.sendEvent(event) }
+        #else
+        super.sendEvent(event)
+        #endif
         #if EXACT_AGENT
         if TouchLog.recording, event.type == .touches { TouchLog.record(event, in: self, gone: gone, dispatched: dispatched) }
         #endif
