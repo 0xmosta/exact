@@ -79,7 +79,16 @@ do not qualify the window's composition path.
 A direct `EXACT_SMOKE=1` development launch uses the app's painter choice.
 `bun exact.mjs windows --release` packages a production binary and omits the
 headless driver. To measure an optimized build under the driver, set
-`EXACT_UPDATE_TRUST=development` when running the same command.
+`EXACT_UPDATE_TRUST=development` when running the same command. When the
+target's dependency graph does not link Hermes (`exact-js`, `ibex2/bindings`,
+or `hermes-lean-sys` with `link`/`link-lean`), a Windows release builds with
+`-Ctarget-feature=+crt-static` so its binaries link the MSVC runtime statically
+and run without Visual C++ Redistributable DLLs beside them (an app with no
+runtime `assets/`, `deck/`, `shaders/`, or GPU surface `.dll` runs as one
+standalone executable; any of those files the app declares still ship beside
+it). Apps that link Hermes keep the dynamic runtime, refuse conflicting
+`+crt-static` flags, and copy the target architecture's Visual C++
+Redistributable DLLs beside the executable.
 A generated Windows shell links the data module's network transports when its grant
 ceiling includes `net.fetch` or `net.websocket`. Development builds keep both so
 a plan can add source origins on reload. Image downloads are independent of data grants. A production
