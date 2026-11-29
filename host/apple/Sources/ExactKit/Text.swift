@@ -10,8 +10,16 @@ import AppKit
 final class PresentedText: TextPresentation {
     #if os(macOS)
     var readerParagraphs: [UInt32: RegionReaderParagraph] = [:] {
-        didSet { readerLock.lock(); readerViews = Set(readerParagraphs.keys); readerLock.unlock() }
+        didSet {
+            PresentedText.readersHeld += readerParagraphs.count - oldValue.count
+            readerLock.lock(); readerViews = Set(readerParagraphs.keys); readerLock.unlock()
+        }
     }
+    /// How many reader paragraphs every session holds (main thread). With none, a node is no reader's paragraph
+    /// without the walk to its session's text (`NodeView.readerParagraph`): every refresh of the visible text asks it
+    /// of each paragraph near the scrollport, and that walk's weak loads were the pass's largest cost in a scrolled grid.
+    nonisolated(unsafe) static var readersHeld = 0
+    deinit { PresentedText.readersHeld -= readerParagraphs.count }
     private let readerLock = NSLock()
     private var readerViews = Set<UInt32>()
     /// Whether a reader paragraph is held for `view`: readable off main.

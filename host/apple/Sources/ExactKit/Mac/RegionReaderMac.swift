@@ -522,7 +522,7 @@ extension TextEngine {
 
 extension NodeView {
     var readerParagraph: RegionReaderParagraph? {
-        guard flowShapes.isEmpty, columnRecord == nil else { return nil }
+        guard PresentedText.readersHeld > 0, flowShapes.isEmpty, columnRecord == nil else { return nil }
         return text?.readerParagraphs[id]
     }
 }
