@@ -443,6 +443,46 @@ final class ListRowsIOSTests: XCTestCase {
         XCTAssertEqual(syncs, 0)
     }
 
+    /// Duo Lab's Images in small: a route's header over the list it names as
+    /// its scroller, of padded rows holding a picture and a caption. Every batch
+    /// the list's travel makes is rows-only, so the scroll runs no navigation
+    /// sync. The batches are layout's own, not listed ops, so an op layout comes
+    /// to send such rows (a padded box's `fieldContent` was one) shows here.
+    func testImageRowsUnderARouteHeaderDoNotSyncNavigationWhileScrolling() throws {
+        let session = ExactApp.shared.makeSession(label: "image-rows-navigation")
+        session.clock = 0
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 700))
+        let host = UIViewController(), view = ExactView(session: session)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        view.frame = window.bounds
+        defer { session.destroy(); window.isHidden = true }
+        XCTAssertNil(session.boot(plan: try fixturePlan("IMAGE_ROWS_ROUTE"), size: window.bounds.size).error)
+        view.layoutIfNeeded()
+        let p = session.presenter
+        p.listHost.settle()
+        session.drainFill()
+        let list = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "image-rows" })
+        let scroll = try XCTUnwrap(list.scroll)
+        let entry = try XCTUnwrap(p.listHost.entries[list.id])
+        XCTAssertNotNil(p.navigationHost.primaryNavigation, "the route is UIKit's")
+        XCTAssertTrue(p.navigationHost.scrollsToTopSelection === scroll, "the route names the list as its scroller")
+        let syncs = p.navigationHost.syncCalls, rows = entry.rowsAdded
+        var kinds = Set<String>()
+        session.onApplyForTests = { batch in kinds.formUnion(batch.ops.map { "\($0.op)" }) }
+        for y in stride(from: 300, through: 6000, by: 300) {
+            scroll.contentOffset.y = CGFloat(y)
+            p.listHost.settle()
+            session.drainFill()
+        }
+        session.onApplyForTests = nil
+        XCTAssertGreaterThan(entry.rowsAdded - rows, 10, "the scroll built the rows it passed")
+        XCTAssertTrue(kinds.contains("fieldContent"), "padded rows carry their content boxes")
+        XCTAssertEqual(p.navigationHost.syncCalls - syncs, 0, "the scroll's batches carried \(kinds.sorted())")
+        XCTAssertFalse(p.navigationHost.syncScheduled, "nor is one left for a later turn")
+    }
+
     /// A batch that changes a list's rows configures the controls of the
     /// rows it builds, and leaves those of the rows it keeps as they were;
     /// a row it moves under a box that says it is unavailable takes that.

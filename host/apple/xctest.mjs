@@ -101,6 +101,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/shop-scroll.contract'), '-o', env[`${prefix}_SHOP_SCROLL_PLAN`] = resolve(dir, 'shop-scroll.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/quiet-scroll.contract'), '-o', env[`${prefix}_QUIET_SCROLL_PLAN`] = resolve(dir, 'quiet-scroll.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/padded-rows.contract'), '-o', env[`${prefix}_PADDED_ROWS_PLAN`] = resolve(dir, 'padded-rows.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/image-rows-route.contract'), '-o', env[`${prefix}_IMAGE_ROWS_ROUTE_PLAN`] = resolve(dir, 'image-rows-route.plan')]);
   const filteredFeed = resolve(dir, 'filtered-feed.contract');
   writeFileSync(filteredFeed, readFileSync(resolve(root, 'host/apple/tests/fixtures/quiet-scroll.contract'), 'utf8')
     .replace('for n in items ', 'for n in items.filter(n => n % 2 != 0) '));

@@ -221,7 +221,11 @@ extension Presenter {
                 return true
             case .destroy, .style, .paragraph, .flow, .animations, .layoutHits, .layoutHitsWithdrawn, .layoutPromote:
                 return inRows(op.id)
-            default:
+            // Not taken as a list's rows: the projection reads some (`roots`, `router`, `command`), and the rest are
+            // undecided (`QUEUE.md`). Each kind is named, so a new one does not compile until it is placed.
+            case .roots, .renew, .roles, .surface, .surfaceWork, .command, .hold, .region, .router, .title, .language,
+                 .activity, .auth, .presence, .shareAck, .svg, .canvas2d, .heightDrag, .transformDrag, .retireMotion,
+                 .reorder, .exit, .flight, .land, .sticky, .fragments, .table, .sound, .midi, .unknown:
                 return false
             }
         }
