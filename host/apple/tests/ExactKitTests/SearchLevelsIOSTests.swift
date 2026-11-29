@@ -264,20 +264,26 @@ final class SearchLevelsIOSTests: XCTestCase {
         if #available(iOS 26.0, *) { XCTAssertTrue(fixture.list.navigationItem.searchBarPlacementAllowsExternalIntegration) }
         XCTAssertFalse(fixture.split.paired)
 
-        _ = fixture.split.splitViewController(fixture.split.controller, topColumnForCollapsingToProposedTopColumn: .secondary)
-        XCTAssertTrue(fixture.split.moving)
-        XCTAssertNil(fixture.split.list.transitionCoordinator)
-        XCTAssertNil(fixture.split.detail.transitionCoordinator)
-        XCTAssertTrue(fixture.session.navigate("/book/a"))
-        XCTAssertTrue(fixture.session.navigate("/chapter/c"))
-        let latest = try XCTUnwrap(fixture.host.selectedKey)
-        XCTAssertTrue(fixture.host.pendingSync, "the committed route owes a projection when the fold ends")
-        XCTAssertTrue(fixture.split.detail.topViewController === fixture.split.empty)
-
+        // Two routes committed inside UIKit's collapse question, where nothing is written
+        var latest: String?
+        let asked = fixture.split.columnsWillChange
+        fixture.split.columnsWillChange = {
+            asked()
+            XCTAssertTrue(fixture.split.adapting)
+            XCTAssertNil(fixture.split.list.transitionCoordinator)
+            XCTAssertNil(fixture.split.detail.transitionCoordinator)
+            XCTAssertTrue(fixture.session.navigate("/book/a"))
+            XCTAssertTrue(fixture.session.navigate("/chapter/c"))
+            latest = fixture.host.selectedKey
+            XCTAssertTrue(fixture.host.pendingSync, "the committed route owes a projection when the fold ends")
+            XCTAssertTrue(fixture.split.detail.topViewController === fixture.split.empty)
+        }
         resize(regular: false)
+        fixture.split.columnsWillChange = asked
+        let committed = try XCTUnwrap(latest, "UIKit asked its collapse question")
         waitFor("UIKit finishes the fold") { fixture.split.settledCollapsed }
         fixture.settle("the latest route projects after the fold")
-        XCTAssertEqual((fixture.split.detail.topViewController as? RouteController)?.key, latest)
+        XCTAssertEqual((fixture.split.detail.topViewController as? RouteController)?.key, committed)
         XCTAssertTrue(fixture.split.nested)
         XCTAssertEqual(fixture.count("backs"), 0)
     }
@@ -304,6 +310,40 @@ final class SearchLevelsIOSTests: XCTestCase {
     func testDetailResultsClearTheNativeKeyboardInTheirOwnColumn() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
         try nestedResultsClearKeyboard(regular: true)
+    }
+
+    /// With the keys put away and the search still open, UIKit keeps its field at the results' foot, over the home
+    /// indicator, and reports the two as the results' bottom safe area: the results' scroller takes that band as its
+    /// inset, as a UIKit results controller's list does, so its last row ends above the field. The host's own reading of
+    /// the keys and of a floating search bar sees neither, as UIKit draws that field in its toolbar.
+    func testLastResultClearsTheBottomBandUIKitKeepsWithTheKeysDown() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(fullScreen: true)
+        let window = try XCTUnwrap(window)
+        try fixture.navigate("/cover-search")
+        try fixture.navigate("/clearance")
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keyboard and search bar are in place")
+        let hidden = expectation(forNotification: UIResponder.keyboardDidHideNotification, object: nil)
+        XCTAssertTrue(fixture.search.bindEditor().resignFirstResponder())
+        wait(for: [hidden], timeout: 15)
+        fixture.settle("the keys are down")
+        XCTAssertTrue(fixture.search.controller.isActive, "the search stays open")
+        let view = try XCTUnwrap(fixture.search.results?.view)
+        let band = view.safeAreaInsets.bottom, foot = view.convert(view.bounds, to: window).maxY
+        XCTAssertGreaterThan(band, 0, "UIKit reports a band at the results' foot")
+        let outer = try XCTUnwrap(try fixture.node("clearance-outer").scrollView)
+        let inner = try XCTUnwrap(try fixture.node("clearance-inner").scrollView)
+        for scroll in [inner, outer] {
+            let insets = scroll.adjustedContentInset
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: max(-insets.top, scroll.contentSize.height + insets.bottom - scroll.bounds.height)), animated: false)
+        }
+        fixture.settle("the last row settles")
+        let last = try fixture.node("clearance-row-23")
+        let row = last.convert(last.bounds, to: window)
+        XCTAssertLessThanOrEqual(row.maxY, foot - band + 1, "last row \(row) above the band of \(band) at the foot \(foot). \(fixture.searchFacts)")
     }
 
     private func nestedResultsClearKeyboard(regular: Bool) throws {
@@ -759,8 +799,8 @@ final class SearchLevelsIOSTests: XCTestCase {
         XCTAssertEqual(fixture.host.shownKeys, [fixture.list.key])
         XCTAssertTrue(fixture.split.detail.topViewController === departing)
         _ = fixture.split.splitViewController(fixture.split.controller, displayModeForExpandingToProposedDisplayMode: .oneBesideSecondary)
-        XCTAssertTrue(fixture.split.detail.topViewController === fixture.split.empty || fixture.split.searchState.detailConcealed,
-                      "the departed controller is covered or replaced before UIKit exposes N1")
+        XCTAssertTrue(fixture.split.detail.topViewController === departing && fixture.split.searchState.detailConcealed,
+                      "the departed controller is covered, not replaced, before UIKit exposes N1: only D23's calls write while the split adapts")
         resize(regular: true)
         waitFor("UIKit expands the split") { fixture.split.settledExpanded }
         fixture.settle("the empty detail remains after expansion")
@@ -1285,7 +1325,7 @@ final class SearchLevelsIOSTests: XCTestCase {
         let agent: Agent
         var host: NavigationHost { session.presenter.navigationHost }
         var splitFacts: String {
-            "router \(host.shownKeys) selected \(host.selectedKey ?? "none"), paired \(split.paired), moving \(split.moving), writing \(split.writing), "
+            "router \(host.shownKeys) selected \(host.selectedKey ?? "none"), paired \(split.paired), adapting \(split.adapting), writing \(split.writing), "
                 + "collapsed \(split.controller.isCollapsed), nested \(split.nested), chose primary \(split.searchState.collapseToPrimary), "
                 + "display mode \(split.controller.displayMode.rawValue), foreground primary \(split.searchState.primaryForeground), "
                 + "primary exposed \(split.searchState.primaryExposed), detail exposed \(split.searchState.detailExposed), "

@@ -18,10 +18,16 @@ final class NavigationDelegateProxy: ForwardingDelegate, UINavigationControllerD
 
     func navigationController(_ nav: UINavigationController, willShow controller: UIViewController, animated: Bool) {
         let app = self.app
-        // The bar as the route coming into view wants it, alongside UIKit's
-        // transition: a cancelled pop calls this again for the source (§9.10).
-        host?.showBar(nav, for: controller as? RouteController, animated: animated)
-        host?.followTabBarWish(nav, for: controller, animated: animated)
+        // A column of a split UIKit is moving shows its routes as a step of the move, and the host only records the
+        // call (LLP 1127 D23): the pass after the move shows the columns' bars (`splitChanged`), and the size-class
+        // change that moves an iPad's tab split follows the tab bar's wish once its transition ends (`refollowTabBarWish`)
+        let moving = host?.adaptingSplit(holding: nav) != nil
+        if !moving {
+            // The bar as the route coming into view wants it, alongside UIKit's
+            // transition: a cancelled pop calls this again for the source (§9.10).
+            host?.showBar(nav, for: controller as? RouteController, animated: animated)
+            host?.followTabBarWish(nav, for: controller, animated: animated)
+        }
         host?.navigationController(nav, willShow: controller, animated: animated)
         app?.navigationController?(nav, willShow: controller, animated: animated)
     }
@@ -45,7 +51,8 @@ final class NavigationDelegateProxy: ForwardingDelegate, UINavigationControllerD
             nav.view.layoutIfNeeded()
             if touches, !bar.isUserInteractionEnabled { bar.isUserInteractionEnabled = true }
         }
-        host?.followTabBarWish(nav, for: controller, animated: false) // (where it settled: a cancelled pop's source included)
+        let moving = host?.adaptingSplit(holding: nav) != nil
+        if !moving { host?.followTabBarWish(nav, for: controller, animated: false) } // (where it settled: a cancelled pop's source included)
         host?.navigationController(nav, didShow: controller, animated: animated)
         app?.navigationController?(nav, didShow: controller, animated: animated)
     }
