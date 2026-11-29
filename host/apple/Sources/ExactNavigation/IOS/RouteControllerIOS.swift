@@ -455,6 +455,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// Where the person's drag of the page viewport began, until it comes to rest.
     private var dragOrigin: CGPoint?
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        host?.presenter.scrollPump.dragBegan(scrollView)
         if scrollView === contentViewport { dragOrigin = scrollView.contentOffset }
         #if os(iOS)
         host?.presenter.textSelection.scrollWillBeginDragging(scrollView)
@@ -463,11 +464,12 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         if let session = host?.presenter.session { session.frameHealth.beginScroll(scrollView, session: session) }
     }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { dragOrigin = nil; host?.presenter.session?.frameHealth.endScroll(scrollView) }
+        if !decelerate { dragOrigin = nil; host?.presenter.session?.frameHealth.endScroll(scrollView); host?.presenter.scrollPump.scrollEnded() }
     }
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         dragOrigin = nil
         host?.presenter.session?.frameHealth.endScroll(scrollView)
+        host?.presenter.scrollPump.scrollEnded()
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
