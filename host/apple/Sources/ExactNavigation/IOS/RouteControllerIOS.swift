@@ -223,11 +223,12 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         SafeAreaSteps.react(self) { [weak self] in
             guard let self else { return }
             // Laid out now, so the covers go out as the change ends (LLP 1123 D11), with the safe area UIKit gives the
-            // route's views in that layout (`viewDidLayoutSubviews`)
+            // route's views in that layout (`viewDidLayoutSubviews`); while UIKit presents the route, in UIKit's own
+            // next layout pass, as it takes the safe area (`viewSafeAreaInsetsDidChange`)
             safeAreaNeedsLayout = true
             rideBars()
             view.setNeedsLayout()
-            view.layoutIfNeeded()
+            if !inPresentation { view.layoutIfNeeded() }
         }
     }
     // Back on a screen whose list pushed the one leaving: the row that was
