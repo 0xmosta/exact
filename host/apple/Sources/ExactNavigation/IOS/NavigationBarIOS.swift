@@ -192,6 +192,8 @@ final class NavigationStack {
     let faceTint = BarFaceTintView()
     var showingRouteToolbar = false
     var showsBar: Bool
+    /// Exact hid this stack's bar for a bar-less route or opt-out (distinct from UIKit's search presentation hiding).
+    var hidBar = false
     let order: Int
     let label: String
     var observesHeaderFonts = false
@@ -375,6 +377,7 @@ extension NavigationHost {
         // `showBar` follows every route from `willShow` on.
         let shows = barShows(nav) && first.map { bar(of: $0, pushed: false) != .hidden } ?? false
         nav.setNavigationBarHidden(!shows, animated: false)
+        stack.hidBar = !shows
         return nav
     }
 

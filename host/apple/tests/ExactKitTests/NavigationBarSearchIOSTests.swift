@@ -31,5 +31,33 @@ extension NavigationBarIOSTests {
         session.presenter.focusElement(["action-search"])
         XCTAssertTrue(field.isFirstResponder, "the field focuses again")
     }
+
+    /// Pushing a bar-less route (`navigationBar="none"`) over an active header search hides the
+    /// navigation bar for that route; popping back must restore the bar even though the returning
+    /// route's search is still active (#2285).
+    func testPoppingABarlessRouteOverActiveSearchRestoresTheNavigationBar() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "a search controller presents only in a scene's window") }
+        let session = try fixture("search-under-barless", module: false)
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let home = try XCTUnwrap(nav.topViewController as? RouteController)
+        let search = try XCTUnwrap(home.navigationItem.searchController)
+        search.isActive = true
+        waitFor("the header search is active") { search.isActive && search.transitionCoordinator == nil }
+        XCTAssertFalse(nav.isNavigationBarHidden, "active search leaves Exact's bar unhidden")
+        XCTAssertTrue(session.navigate("/photo"))
+        waitFor("the bar-less photo route is on top") {
+            (nav.topViewController as? RouteController)?.node.props["testId"] == "route-photo" && nav.transitionCoordinator == nil
+        }
+        XCTAssertTrue(nav.isNavigationBarHidden, "the bar-less route hides the navigation bar")
+        session.presenter.press(try node(session, "photo-back").id)
+        waitFor("popped back to home") { nav.topViewController === home && nav.transitionCoordinator == nil }
+        XCTAssertFalse(nav.isNavigationBarHidden, "returning to the route with active search restores the navigation bar")
+        XCTAssertFalse(nav.navigationBar.isHidden, "the restored navigation bar is visible")
+        XCTAssertTrue(search.isActive, "the search stayed active under the bar-less route")
+        XCTAssertNotNil(search.searchBar.window, "the active search bar returns with the navigation bar")
+        search.isActive = false
+        waitFor("the search dismisses cleanly") { !search.isActive && search.transitionCoordinator == nil }
+        XCTAssertFalse(nav.isNavigationBarHidden)
+    }
 }
 #endif

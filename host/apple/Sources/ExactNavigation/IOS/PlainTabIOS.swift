@@ -189,7 +189,9 @@ extension NavigationHost {
     func setRoutes(_ routes: [RouteController], in stack: UIViewController) {
         let nav = stack as? UINavigationController
         if let nav, nav.stackRoutes.isEmpty, let first = routes.first {
-            nav.setNavigationBarHidden(!(barShows(nav) && bar(of: first.node, pushed: false) != .hidden), animated: false)
+            let hidden = !(barShows(nav) && bar(of: first.node, pushed: false) != .hidden)
+            nav.setNavigationBarHidden(hidden, animated: false)
+            stacks[ObjectIdentifier(nav)]?.hidBar = hidden
         }
         prepareRoutes(routes, in: stack)
         if let plain = stack as? PlainTab { return plain.show(routes.first) }
