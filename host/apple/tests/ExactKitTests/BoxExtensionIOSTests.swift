@@ -508,16 +508,20 @@ final class BoxExtensionIOSTests: XCTestCase {
             let strips = (mirror?.sublayers?.first?.sublayers ?? []).map(shown)
             return (shown(view.content.layer), strips.map(\.minX).min() ?? .infinity, strips.map(\.maxX).max() ?? 0, shown(view.layer).maxX, strips.count)
         }
+        // Each frame the display draws, from the animation's first
+        final class Frames: NSObject { var each: () -> Void = {}; @objc func tick() { each() } }
+        let frames = Frames(), link = CADisplayLink(target: frames, selector: #selector(Frames.tick))
         var seen: [CGFloat] = []
-        let end = Date(timeIntervalSinceNow: 0.7)
-        while Date() < end {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        frames.each = {
             let (box, near, far, edge, strips) = edges()
             seen.append(box.maxX)
             XCTAssertEqual(strips, 10, "the mirror is cut into strips to reach further than the picture is wide")
             XCTAssertEqual(near, box.maxX, accuracy: 0.5, "the strips meet the picture's edge, the picture ending at \(box.maxX)")
             XCTAssertGreaterThanOrEqual(far, edge - 0.5, "and reach the extension's edge")
         }
+        link.add(to: .main, forMode: .common)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.7))
+        link.invalidate()
         XCTAssertTrue(seen.contains { $0 > 251 && $0 < 299 }, "the picture was seen between its two widths: \(seen)")
     }
 
