@@ -38,6 +38,26 @@ extension Presenter {
     /// keyboard's overlap is measured.
     package var pageFrame: CGRect { viewport.frame.inset(by: pageMargins) }
 
+    /// Whether `route`'s side reach and mirrors can be read from one layout: every covers report answered, so the
+    /// kernel's boxes are laid out for the covers Exact holds, and the route's own safe area reported. Otherwise the
+    /// three readings `sideReach` and `sideExtension` compare (the covers, UIKit's safe area, the boxes) come from two
+    /// layouts, and a side they disagree on reads as none: a mirror goes and comes back, or reaches only part of the
+    /// way. A pass that finds a route unsettled keeps what is placed, and `releaseHeldSides` runs it again.
+    private func sidesSettled(in route: any RouteSurface) -> Bool {
+        guard navigation.coversAnswerOwed || route.safeAreaPending else { return true }
+        sidesHeld = true
+        return false
+    }
+
+    /// Runs the edge pass again where one kept a route's sides as they were: called where a covers answer is counted
+    /// and where a route's layout has reported its covers, the two moments its readings come to agree. What is still
+    /// unsettled then is kept, and held again.
+    package func releaseHeldSides() {
+        guard sidesHeld else { return }
+        sidesHeld = false
+        reachPageEdges()
+    }
+
     /// Each scroller's bands (LLP 1130 D3, LLP 1131 D2): at the page's area's
     /// edges, through the status bar's and the home indicator's; through the
     /// control bars between it and its page's or route's edge; none for every
@@ -58,7 +78,10 @@ extension Presenter {
             var found = Bands(), own = UIEdgeInsets.zero, sides = UIEdgeInsets.zero
             if let sv = v.scrollView, (sv as? ScrollView)?.scrollsY ?? true, v.window != nil {
                 if let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) }) {
-                    if let judge { found = routeBands(of: v, sv, in: route, judge) }
+                    // Read from one layout, or kept as last read so, with the bars it lifts (`sidesSettled`)
+                    let settled = sidesSettled(in: route)
+                    if !settled, let read = routeBandsRead[v.id] { found = read } else if let judge { found = routeBands(of: v, sv, in: route, judge) }
+                    if settled { routeBandsRead[v.id] = found }
                     #if os(iOS)
                     if route.edgeScroll === v, let top = keyboardTop,
                        abs(route.node.convert(route.node.bounds, to: nil).maxY - top) < 1 {
@@ -75,12 +98,12 @@ extension Presenter {
                     if !found.top.isEmpty || found.band.top > 0.5, navigation.automaticContentScroller(of: route) === v { r.top = sv }
                     if !found.bottom.isEmpty || found.band.bottom > 0.5 { r.bottom = sv }
                     routes[ObjectIdentifier(route)] = r
-                    sides = sideReach(of: v, in: route.node)
+                    sides = settled ? sideReach(of: v, in: route.node) : v.sideInset
                 } else { found = pageBands(of: v, sv, margins: m, area: area, judge); own = found.band }
             } else if v.scrollView != nil, v.window != nil,
                       let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) }) {
                 // A row that scrolls sideways inside the route's scroller runs under the sides that scroller reaches
-                sides = nestedSideReach(of: v, in: route.node)
+                sides = sidesSettled(in: route) ? nestedSideReach(of: v, in: route.node) : v.sideInset
             }
             if v.pageBand != found.band || v.bandInset != own { v.setPageBand(found.band, inset: own) }
             v.setSideReach(sides)
@@ -91,6 +114,7 @@ extension Presenter {
         for v in NodeView.namesExtension.allObjects where v.presenter === self && v.props["boxExtension"] == nil && v.window != nil {
             let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface })
                 .first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) })
+            if let route, !sidesSettled(in: route) { continue }
             let out = route.map { sideExtension(of: v, in: $0.node) } ?? .zero
             if out != v.extras?.extensionAsked ?? .zero { v.setExtension(out) }
         }
@@ -101,6 +125,7 @@ extension Presenter {
         }
         #endif
         ControlBars.sync(bars, in: self)
+        routeBandsRead = routeBandsRead.filter { views[$0.key] != nil }
     }
 
     /// A scroller's bands, and the control bars it is drawn through on each

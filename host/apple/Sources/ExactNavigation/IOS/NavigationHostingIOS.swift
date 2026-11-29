@@ -14,6 +14,7 @@ extension HeaderSearch: BarSearchOwner {
 #endif
 
 extension RouteController: RouteSurface {
+    var safeAreaPending: Bool { safeAreaOwed || safeAreaNeedsLayout }
     var headerSearchEditor: UIView? {
         #if os(iOS)
         search?.field?.headerField

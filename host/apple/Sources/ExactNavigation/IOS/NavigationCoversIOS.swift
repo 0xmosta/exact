@@ -614,6 +614,8 @@ extension NavigationHost {
         let answered = { [weak self] in
             guard let self, let report else { return }
             coversAnswered = max(coversAnswered, report)
+            // The boxes now come from the covers held: a side kept while they did not is read again
+            if !coversAnswerOwed { presenter.releaseHeldSides() }
         }
         let write = { [weak self] in
             answered()

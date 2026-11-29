@@ -195,6 +195,30 @@ final class SideReachIOSTests: XCTestCase {
         }
     }
 
+    /// A mirror and a scroller's reach read the route's covers, UIKit's safe area and the kernel's boxes together. While
+    /// those come from two layouts (a covers report the runtime has not answered, its boxes not yet moved for it), the
+    /// edge pass keeps what it placed instead of reading a side as none, which made a picture's mirror go and come back
+    /// as UIKit moved a column; once they agree it reads them again, and a side the picture no longer meets has none.
+    func testSidesStandWhileTheirReadingsComeFromTwoLayouts() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a route's side clearance is a scene window's safe area") }
+        _ = try booted(scene)
+        let session = try XCTUnwrap(session), navigation = session.presenter.navigationHost
+        let picture = try node("picture"), scroller = try node("scroll")
+        waitFor("the picture mirrors") { picture.boxExtension != nil }
+        let mirror = try XCTUnwrap(picture.boxExtension?.view), outsets = picture.extras?.extensionAsked, reach = scroller.reach
+        // A report the runtime has not answered, and the picture off the edge, as a box the kernel has yet to move is
+        navigation.coversReported += 1
+        picture.frame = picture.frame.offsetBy(dx: -8, dy: 0)
+        session.presenter.reachPageEdges()
+        XCTAssertTrue(picture.boxExtension?.view === mirror, "the mirror stands")
+        XCTAssertEqual(picture.extras?.extensionAsked, outsets, "with its reach")
+        XCTAssertEqual(scroller.reach, reach, "and so does the scroller's")
+        // The answer counted, the readings agree: the picture no longer meets the route's edge, so it mirrors nothing
+        navigation.coversAnswered = navigation.coversReported
+        session.presenter.reachPageEdges()
+        XCTAssertNil(picture.boxExtension, "a side the picture does not meet")
+    }
+
     func testTheReachGoesWithItsScrollView() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a route's side clearance is a scene window's safe area") }
         _ = try booted(scene)

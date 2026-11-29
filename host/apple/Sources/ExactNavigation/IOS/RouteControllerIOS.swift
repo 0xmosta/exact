@@ -275,6 +275,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             safeAreaNeedsLayout = false
             host?.coversChanged()
         }
+        // The route's covers are reported for its safe area: a side kept while they were not is read again
+        host?.presenter.releaseHeldSides()
         host?.presenter.owners.publish()
         if scrollEdgesOwed { host?.settleScrollEdges() }
         #if os(iOS)

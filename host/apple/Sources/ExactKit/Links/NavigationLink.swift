@@ -33,6 +33,8 @@ package protocol BarSearch: AnyObject {
 /// A route's controller as the core sees it: its node and the views it draws in.
 package protocol RouteSurface: UIViewController {
     var node: NodeView { get }
+    /// UIKit changed the route's safe area and its covers are not yet reported for it (`RouteController.takeSafeArea`)
+    var safeAreaPending: Bool { get }
     /// Where the route draws: its boot surface while it has one, else its view.
     var surface: UIView { get }
     var bootSurface: UIView? { get }
