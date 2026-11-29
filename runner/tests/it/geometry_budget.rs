@@ -434,3 +434,25 @@ impl DataSource for Seeded {
         Ok(exact_runner::Answer::Now(Value::Number(40.)))
     }
 }
+
+#[test]
+fn a_window_resize_the_host_identifies_renews_and_one_it_does_not_spends() {
+    // `hero` is half the window, so each new width owes one correction: twenty resizes that
+    // each end an act, as a host's own window resize does, each publish, while the layouts at
+    // new widths that follow, which no input identifies, hold once the last renewal is spent;
+    // that renewal also paid for the last resize's own correction
+    let mut r = boot("\"50%\"", "", "");
+    for width in (0..20).map(|i| 300.0 + 10.0 * i as f32) {
+        lay_out(&mut r, width);
+        end_act(&mut r);
+        assert!(r.refresh_geometry().unwrap().is_some(), "at {width}");
+    }
+    let published = (0..20)
+        .map(|i| 600.0 + 10.0 * i as f32)
+        .take_while(|&width| {
+            lay_out(&mut r, width);
+            r.refresh_geometry().unwrap().is_some()
+        })
+        .count();
+    assert_eq!(published, 7);
+}

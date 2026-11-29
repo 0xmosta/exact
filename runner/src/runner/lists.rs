@@ -66,9 +66,10 @@ impl<D: DataSource> Lists<D> for LinkedLists {
         r: &mut Runner<D>,
         view: ViewId,
         edges: CollectionEdges,
+        act: bool,
         result: &mut Advanced,
     ) {
-        r.collection_edges_linked(view, edges, result)
+        r.collection_edges_linked(view, edges, act, result)
     }
     fn show_collection(&self, tree: &mut Tree, u: &mut Update<'_>, view: ViewId, offset: f64) {
         tree.show_collection(u, view, offset)

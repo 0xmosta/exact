@@ -73,12 +73,14 @@ pub trait Lists<D: DataSource> {
         tree.last_work = u.work;
         Ok((false, None))
     }
-    /// The edges a report reached, offered to list `view`'s handlers.
+    /// The edges a report reached, offered to list `view`'s handlers, as a person's act's
+    /// dispatches where `act` says the report is one.
     fn collection_edges(
         &self,
         _: &mut Runner<D>,
         _view: ViewId,
         _: CollectionEdges,
+        _act: bool,
         _: &mut Advanced,
     ) {
     }
@@ -616,7 +618,7 @@ impl<D: DataSource> Runner<D> {
         }
         if let Some(edges) = edge {
             let lists = self.seams.lists;
-            lists.collection_edges(self, view, edges, &mut result);
+            lists.collection_edges(self, view, edges, fill.act, &mut result);
         }
         result.now_ms = self.now_ms;
         Ok(result)
