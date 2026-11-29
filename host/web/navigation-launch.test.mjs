@@ -102,6 +102,18 @@ test('a reload\'s launch has the visits Back returns to without loading a page, 
   expect(launchVisits(navigation([entry('/'), entry('/next?agent=1&locale=fr'), entry('/end')], 2))).toEqual(['/', '/next?agent=1&locale=fr']);
   expect(launchVisits(navigation([entry('/')], 0))).toEqual([]);
   expect(launchVisits({})).toEqual([]);
+  // HTML Navigation API allows `NavigationHistoryEntry.url === null` (as WebKit reports after a reload).
+  // Stop at the first unreadable entry so remaining visits stay contiguous with the current entry's index.
+  expect(launchVisits(navigation([{ url: null, sameDocument: true }, { url: null, sameDocument: true }], 1))).toEqual([]);
+  expect(launchVisits(navigation([entry('/a'), { url: null, sameDocument: true }, entry('/b'), entry('/c')], 3))).toEqual(['/b']);
+  expect(launchVisits(navigation([entry('/a'), { url: null, sameDocument: true }, entry('/c')], 2))).toEqual([]);
+  expect(launchVisits(navigation([entry('/a'), { url: 'not a url', sameDocument: true }, entry('/c')], 2))).toEqual([]);
+  // If currentEntry.url is null (fallback to location.href for launchURL) while prior entries have URLs:
+  expect(launchVisits({
+    navigation: { entries: () => [entry('/'), { url: null, sameDocument: true }], currentEntry: { index: 1 } },
+    performance: launchedAt(''),
+    location: new URL('http://127.0.0.1:9/next')
+  })).toEqual(['/']);
 });
 
 // #527: after a reload on a deep route, the browser's Back pops to the visit beneath, as before the reload, through the
