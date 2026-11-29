@@ -637,7 +637,7 @@ function shortcutParts(chord) {
   else if (chord.endsWith("++")) { parts.splice(-2); key = "Plus"; }
   else key = parts.pop();
   if (!parts.every(m => ["Control", "Alt", "Shift", "Meta"].includes(m))) return null;
-  if ((key.length === 1 && !/[\s\p{Cc}]/u.test(key)) || /^(Arrow(?:Up|Down|Left|Right)|Enter|Escape|Space|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Insert|Plus|F(?:[1-9]|[12]\d|3[0-5]))$/.test(key)) return { key, parts };
+  if ((key.length === 1 && !/[\s\p{Cc}]/u.test(key)) || /^(Arrow(?:Up|Down|Left|Right)|Enter|Escape|Space|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Insert|PrintScreen|Plus|F(?:[1-9]|[12]\d|3[0-5]))$/.test(key)) return { key, parts };
   return null;
 }
 /** The cap for one aria-keyshortcuts chord, in the reader's keyboard notation (LLP 1021 §5.3). */
@@ -657,7 +657,7 @@ export function formatShortcut(chord, nav = globalThis.navigator) {
     Enter: ["↩", "Enter", "Enter"], Escape: ["⎋", "Esc", "Esc"], Space: ["Space", "Spacebar", "Space"],
     Tab: ["⇥", "Tab", "Tab"], Backspace: ["⌫", "Backspace", "Backspace"], Delete: ["⌦", "Delete", "Delete"],
     Home: ["↖", "Home", "Home"], End: ["↘", "End", "End"], PageUp: ["⇞", "Page up", "Page Up"],
-    PageDown: ["⇟", "Page down", "Page Down"], Insert: ["Insert", "Insert", "Insert"], Plus: ["+", "Plus sign", "+"],
+    PageDown: ["⇟", "Page down", "Page Down"], Insert: ["Insert", "Insert", "Insert"], PrintScreen: ["Print Screen", "Print Screen", "Print"], Plus: ["+", "Plus sign", "+"],
     ",": [",", "Comma", ","], ".": [".", "Period", "."], "-": ["-", "Minus sign", "-"]
   };
   if (Object.hasOwn(named, key)) key = named[key][apple ? 0 : windows ? 1 : 2];

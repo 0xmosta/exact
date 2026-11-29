@@ -51,6 +51,7 @@ pub(super) fn label(chord: &str, keyboard: Keyboard) -> String {
         "PageUp" => ("⇞", "Page up", "Page Up"),
         "PageDown" => ("⇟", "Page down", "Page Down"),
         "Insert" => ("Insert", "Insert", "Insert"),
+        "PrintScreen" => ("Print Screen", "Print Screen", "Print"),
         "Plus" => ("+", "Plus sign", "+"),
         "," => (",", "Comma", ","),
         "." => (".", "Period", "."),
@@ -117,6 +118,12 @@ mod tests {
                 "Windows logo key+Ctrl+Alt+Shift+Up arrow",
             ),
             ("Mod+Insert", "⌘Insert", "Ctrl+Insert"),
+            ("PrintScreen", "Print Screen", "Print Screen"),
+            (
+                "Mod+Shift+PrintScreen",
+                "⇧⌘Print Screen",
+                "Ctrl+Shift+Print Screen",
+            ),
             ("Mod+ß", "⌘ß", "Ctrl+ß"),
             ("Mod+𐐀", "", ""),
             ("Mod+Enter", "⌘↩", "Ctrl+Enter"),
@@ -136,6 +143,11 @@ mod tests {
             assert_eq!(label(chord, Keyboard::Unknown), "", "{chord}");
         }
         assert_eq!(label("Meta+O", Keyboard::Linux), "Super+O");
+        assert_eq!(label("PrintScreen", Keyboard::Linux), "Print");
+        assert_eq!(
+            label("Mod+Shift+PrintScreen", Keyboard::Linux),
+            "Ctrl+Shift+Print"
+        );
         assert_eq!(label("Meta+O", Keyboard::Android), "Meta+O");
     }
 }
