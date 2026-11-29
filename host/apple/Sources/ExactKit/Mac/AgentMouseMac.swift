@@ -124,3 +124,99 @@ extension Agent {
     }
 }
 #endif
+
+#if os(macOS)
+/// `tap … wheel <dx> <dy> paced`: a trackpad's fling played inside the app,
+/// one event a frame at the screen's rate, with `fling`'s deltas
+/// (`host/apple/wheel.swift`) but needing no Accessibility grant: the
+/// finger's travel over 100 ms, then momentum from its speed, decaying by
+/// 0.95 a frame until under half a point or 2 s. Each event goes on the application's queue
+/// (`postEvent`), where a scroll view tracking the gesture reads it as it
+/// would the window server's; AppKit runs it on the main thread, without
+/// responsive scrolling's own thread. The request answers at once with the
+/// gesture's length; the drive waits it out in real time (`perf frames live`).
+final class PacedWheel: NSObject {
+    private static var playing: PacedWheel?
+    /// Events posted by every fling so far, and the display ticks that posted them (a drive reads them on its next fling).
+    static var posted = 0, ticks = 0
+    private let events: [NSEvent?]
+    private var next = 0
+    private var timer: Timer?
+
+    private init(events: [NSEvent?]) { self.events = events }
+
+    /// The fling's events at `p` of `win`; nil without a window point. With
+    /// `plan`, several: each `[dx, dy, ms]` is a fling and the time until the
+    /// next touches down, which stops what still coasts, as a finger on the
+    /// pad does. One request plays them all, so nothing of the drive's runs on
+    /// the main thread while they play.
+    static func play(_ wheel: [Double], plan: [[Double]]? = nil, at p: NSPoint, in win: NSWindow, view: NSView) -> (events: Int, ms: Double)? {
+        guard Agent.privateEvents else { return nil }
+        let fps = Double(max(1, win.screen?.maximumFramesPerSecond ?? 60))
+        // The deltas a finger and its momentum make, each a continuous wheel
+        // event without a phase: AppKit applies one event of a phased
+        // gesture that did not come through the window server and drops the
+        // rest (as `gesture` notes, `AgentMac`), but scrolls by every
+        // phaseless one. A scroll view's rubber band and its own momentum are
+        // the phases', so neither runs here; the frames a fling costs do.
+        func fling(_ dx: Double, _ dy: Double) -> [(Double, Double)] {
+            var steps: [(Double, Double)] = []
+            let travel = max(2, Int((0.1 * fps).rounded()))
+            for _ in 0..<travel { steps.append((dx / Double(travel), dy / Double(travel))) }
+            var (vx, vy) = (dx / Double(travel), dy / Double(travel))
+            for _ in 0..<Int(2 * fps) {
+                vx *= 0.95; vy *= 0.95
+                guard max(abs(vx), abs(vy)) >= 0.5 else { break }
+                steps.append((vx, vy))
+            }
+            return steps
+        }
+        // Each frame's delta; a frame between flings that nothing moves is zero, and sends nothing.
+        var frames: [(Double, Double)?] = []
+        let flings = plan ?? [[wheel[0], wheel[1], .infinity]]
+        for (i, f) in flings.enumerated() where f.count >= 2 {
+            var steps = fling(f[0], f[1]).map(Optional.some)
+            if i < flings.count - 1, f.count >= 3, f[2].isFinite {
+                let until = max(1, Int((f[2] / 1000 * fps).rounded()))
+                steps = Array(steps.prefix(until)) + Array(repeating: nil, count: max(0, until - steps.count))
+            }
+            frames += steps
+        }
+        var events: [NSEvent?] = []
+        for frame in frames {
+            guard let (dx, dy) = frame else { events.append(nil); continue }
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32((-dy).rounded()), wheel2: Int32((-dx).rounded()), wheel3: 0) else { return nil }
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: -dy)
+            cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: -dx)
+            cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: -dy)
+            cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: -dx)
+            guard let e = Agent.windowEvent(cg, at: p, in: win, flags: []) else { return nil }
+            events.append(e)
+        }
+        playing?.stop()
+        let player = PacedWheel(events: events)
+        // A timer at the screen's rate, in every run-loop mode (a scroll view
+        // tracking the gesture runs the loop in its own): a trackpad's events
+        // arrive at the HID's rate, not on the display's frames, and a view's
+        // display link here never ticked under a drive.
+        let timer = Timer(timeInterval: 1 / fps, repeats: true) { [weak player] _ in player?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        player.timer = timer
+        playing = player
+        return (events.count, Double(events.count) * 1000 / fps)
+    }
+
+    private func tick() {
+        PacedWheel.ticks += 1
+        guard next < events.count else { stop(); return }
+        if let event = events[next] { NSApp.postEvent(event, atStart: false); PacedWheel.posted += 1 }
+        next += 1
+    }
+
+    private func stop() {
+        timer?.invalidate(); timer = nil
+        if PacedWheel.playing === self { PacedWheel.playing = nil }
+    }
+}
+#endif

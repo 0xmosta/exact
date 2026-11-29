@@ -816,6 +816,12 @@ extension Agent {
             // A wheel is the mouse's, where it then rests (CDP's `mouseWheel` moves it there too):
             // the target's middle, or `at` in it.
             presenter.agentPointer = p
+            if req["paced"] as? Bool == true {
+                // A fling played in the app, a frame at a time (`PacedWheel`).
+                let plan = (req["plan"] as? [[Any]])?.map { $0.compactMap { ($0 as? NSNumber)?.doubleValue } }
+                guard let played = PacedWheel.play(wheel, plan: plan, at: p, in: win, view: v) else { return ["error": "no wheel event at a window point"] }
+                return ["tapped": Int(v.id), "wheel": wheel, "paced": true, "events": played.events, "ms": played.ms, "postedBefore": PacedWheel.posted, "ticksBefore": PacedWheel.ticks, "at": at, "delivery": "synthetic", "inputPath": "NSApplication.postEvent"]
+            }
             let gesture = req["gesture"] as? Bool == true
             let halfX: Double = wheel[0] / 2
             let halfY: Double = wheel[1] / 2

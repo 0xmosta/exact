@@ -7581,6 +7581,21 @@ open lifts it too. These need the terminal's Accessibility grant (System
 Settings › Privacy & Security) and a window that is on screen; without either
 the operation fails and says why. A pull that starts at a scroller's end goes to
 the scroller around it, so one from the end of the outermost moves nothing.
+
+`tap <scroller> wheel 0 600 paced` plays a fling inside the app instead, one
+continuous wheel event per frame at the screen's rate: the finger's travel over
+100 ms, then its momentum, slowing by 0.95 a frame. It needs no grant and no
+window on screen, and the reply comes at once with the gesture's `events` and
+`ms`, so wait it out in real time (`perf frames live <ms>`) under `--timing
+platform`. `wheel 0 0 paced plan 0,300,1300;0,-250,700;…` plays several flings
+from one request, each `<dx>,<dy>,<ms>` with the time until the next touches
+down, which stops whatever still coasts, as a finger on the pad does. One
+request keeps the drive off the main thread while the flings play, where a
+`tap` per step resolves its target each time. The events carry no gesture
+phases: AppKit applies only the first event of a phased gesture that did not
+come through the window server, so its own momentum, rubber band and scrolling
+thread do not run. What a paced fling measures is the app's work per frame of
+a scroll, not AppKit's scroll physics.
 During a reorder `state.reorder` reads `{ item, from, to, before, phase,
 ending }`; a grouped grip also takes `type <grip> key Space` and the arrows. `clock +N` moves the virtual clock without
 waiting for a store's or the network's reply on real time (unless a timer fires

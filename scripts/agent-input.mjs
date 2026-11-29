@@ -229,6 +229,8 @@ export function sessionInput(s, { carrier, host, timing, touch, app }) {
       // AppKit phases the gesture. Linux's completion fixture supplies a reader
       // sample only to a scroller that handles scrollend; other carriers refuse.
       const readerSample = host === 'linux' && node.handlers?.includes('scrollend');
+      if (opts.paced && !(host === 'macos' || host === 'mac'))
+        throw new Error(`${host} cannot pace a wheel; \`paced\` is the AppKit carrier's`);
       if (opts.gesture && !(host === 'macos' || host === 'mac' || readerSample))
         throw new Error(`${host} cannot phase a wheel; \`gesture\` is the AppKit carrier's`);
       if ((opts.fling || opts.hold || opts.release) && !(host === 'macos' || host === 'mac'))

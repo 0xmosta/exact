@@ -169,6 +169,13 @@ test('a wheel takes one of gesture, fling, hold and release, and release is 0 0 
   expect(() => tapWords(['list', 'wheel', '0', '10', 'release'])).toThrow(MalformedOperation);
 });
 
+test('a paced wheel takes a plan of flings, each with the time until the next', () => {
+  expect(tapWords(['list', 'wheel', '0', '600', 'paced'])).toEqual(['list', { wheel: [0, 600], paced: true }]);
+  expect(tapWords(['list', 'wheel', '0', '0', 'paced', 'plan', '0,300,1300;0,-250,700'])).toEqual(['list', { wheel: [0, 0], paced: true, plan: [[0, 300, 1300], [0, -250, 700]] }]);
+  for (const words of [['plan', '0,300,1300'], ['paced', 'plan', '0,300'], ['paced', 'plan', '0,x,10'], ['paced', 'fling'], ['paced', 'modifiers', 'Control']])
+    expect(() => tapWords(['list', 'wheel', '0', '10', ...words])).toThrow(MalformedOperation);
+});
+
 test('ContextMenu is a named physical key with no typed text', () => {
   expect(cdpKey('ContextMenu')).toEqual({ code: 'ContextMenu', key: 'ContextMenu', vk: 93, modifiers: 0, text: undefined, location: 0 });
   const event = { type: 'keyDown', code: 'ContextMenu', key: 'ContextMenu', windowsVirtualKeyCode: 93 };
