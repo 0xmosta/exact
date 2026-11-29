@@ -41,6 +41,49 @@ final class CollectionPageBandIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset.y + node.scrollTopInset(scroll), 100, accuracy: 0.5)
     }
 
+    /// A batch that moves a list out from under a safe area, and one that moves it back, read its new insets as they
+    /// end (`portInsets` lays the list out to read them; nothing else lays it out before the asserts), and the list keeps
+    /// its `scrollTop` through both.
+    func testABatchThatMovesAListOutFromUnderASafeAreaReadsItsNewInsets() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.additionalSafeAreaInsets.top = 100
+        let p = Presenter()
+        host.view.addSubview(p.viewport)
+        p.viewport.frame = host.view.bounds
+        defer { p.reset(); window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 20,
+                "totalExtent": 1000, "rows": [["view": 2, "root": 2, "epoch": 1]], "correction": NSNull()]]],
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 400],
+            ["op": "frame", "id": 2, "x": 0, "y": 0, "w": 300, "h": 50],
+            ["op": "content", "id": 1, "w": 300, "h": 1000]
+        ]))
+        let node = try XCTUnwrap(p.views[1]), scroll = try XCTUnwrap(node.scroll)
+        scroll.contentInsetAdjustmentBehavior = .always
+        window.layoutIfNeeded()
+        XCTAssertEqual(scroll.adjustedContentInset.top, 100, "the list starts under the safe area")
+        scroll.contentOffset.y = 200
+        window.layoutIfNeeded()
+        func scrollTop() -> CGFloat { scroll.contentOffset.y + node.scrollTopInset(scroll) }
+        let top = scrollTop()
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 150, "w": 300, "h": 250]]))
+        XCTAssertEqual(scroll.adjustedContentInset.top, 0, "out from under the safe area as the batch ends")
+        XCTAssertEqual(scrollTop(), top, accuracy: 0.5)
+        window.layoutIfNeeded()
+        XCTAssertEqual(scrollTop(), top, accuracy: 0.5, "and through the frame's layout")
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 400]]))
+        XCTAssertEqual(scroll.adjustedContentInset.top, 100, "back under it as the batch ends")
+        XCTAssertEqual(scrollTop(), top, accuracy: 0.5)
+        window.layoutIfNeeded()
+        XCTAssertEqual(scrollTop(), top, accuracy: 0.5)
+    }
+
     func testThePhysicalPortAndEveryOffsetConversionIncludeThePageBands() throws {
         let p = Presenter()
         p.viewport.frame = CGRect(x: 0, y: 0, width: 300, height: 200)

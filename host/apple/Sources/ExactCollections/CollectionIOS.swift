@@ -148,10 +148,9 @@ extension CollectionHost {
     /// The insets UIKit adjusts the list's port by, at its start edges. A
     /// safe area its frame changed reaches the scroll view in a layout
     /// pass, which is taken now, inside the batch that moved it. After a
-    /// fill's batch the same pass lays out the rows the batch built, in the
-    /// fill's turn. Taking it only when a view above the scroll view waits
-    /// to lay out would leave those rows to UIKit's next frame update, which
-    /// would do the same work inside the frame.
+    /// fill's batch the pass is chiefly the scroll view's own, which adding
+    /// rows marks it for: the Core Animation commit that ends the fill's
+    /// turn would take that pass anyway.
     func portInsets(_ id: UInt32) -> [Double]? {
         guard let node = presenter?.views[id], let scroll = node.scroll else { return nil }
         node.layoutIfNeeded()
