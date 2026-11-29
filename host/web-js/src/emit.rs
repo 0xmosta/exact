@@ -197,6 +197,8 @@ struct Em<'a> {
     panels: Vec<exact_plan::NodesId>,
     /// Arms on the instance path of a child resource or task (LLP 1035.005.004 D8).
     path_arms: Vec<bool>,
+    /// Per-node and per-arm `sharedElement` arrival summaries (`motion.rs`).
+    shared: motion::SharedPlan,
 }
 
 /// The runner's reserved sources the JS runtime answers itself: the page's
@@ -258,6 +260,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     let iframes = commands::iframes(&parts);
     let lists = commands::lists(plan);
     let button_fills = commands::button_fills(plan, &parts);
+    let shared = motion::SharedPlan::new(plan, &sites, &parts);
     let mut em = Em {
         plan,
         sites: &sites,
@@ -299,6 +302,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         dev_reload,
         panels: exact_runner::instance::tabs::panel_sites(plan),
         path_arms: sites::instance_paths(plan),
+        shared,
     };
     em.heights = em.drag_targets(PropId::HeightDragFor);
     em.transforms = em.drag_targets(PropId::TransformDragFor);
@@ -1469,7 +1473,11 @@ impl Em<'_> {
         )?;
         self.live_time(i, element, &e, scope)?;
         if panel {
-            self.out.push_str("});");
+            if let Some(sh) = self.shared_node_js(i, scope) {
+                let _ = write!(self.out, "}},{sh});");
+            } else {
+                self.out.push_str("});");
+            }
         }
         Ok(slot)
     }
