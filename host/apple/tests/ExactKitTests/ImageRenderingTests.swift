@@ -250,6 +250,45 @@ final class ImageRenderingTests: XCTestCase {
         }
     }
 
+    /// A rounded `object-fit: cover` image narrower than its box fills it, so
+    /// its pixels ride a layer: `cover` scales a 225×360 picture to a 119×179
+    /// box's width through a division that leaves it 1e-14 short of the box
+    /// (118.99999999999999 wide at x 7e-15), which an exact comparison sent
+    /// to `draw(_:)`, resampled on the CPU each time it came into view.
+    @MainActor func testACoverNarrowerThanItsRoundedBoxRidesItsLayer() throws {
+        #if os(macOS)
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200), styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        window.contentView = p.viewport
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "image", "props": [:], "handlers": []],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 119, "h": 179],
+            ["op": "roots", "ids": [1]]
+        ]))
+        let node = try XCTUnwrap(p.views[1]), loader = RasterLoader()
+        let resolver = AssetResolver(root: URL(fileURLWithPath: "/"))
+        defer { loader.shutdown(); node.raster = nil; window.close() }
+        let ctx = try context(225, 360)
+        ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 225, height: 360))
+        let encoded = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(encoded, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(ctx.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        XCTAssertTrue(loader.load(node, source: "data:image/png;base64," + (encoded as Data).base64EncodedString(), resolver: resolver))
+        waitFor("cover decoded") { loader.reconcile(); return node.raster != nil }
+        node.applyStyle(["object_fit": .string("cover"), "border_radius": 7])
+        node.applyImageLayer()
+        let layer = try XCTUnwrap(node.imageLayer, "the cover rides a layer")
+        XCTAssertTrue(node.wantsUpdateLayer, "and draw(_:) paints nothing")
+        XCTAssertEqual(layer.frame, node.bounds)
+        XCTAssertEqual(layer.cornerRadius, 7)
+        #endif
+    }
+
     @MainActor func testPixelatedTilesFollowAGrowingClippingAncestor() throws {
         #if os(macOS)
         _ = NSApplication.shared

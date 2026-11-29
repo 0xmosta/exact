@@ -407,8 +407,16 @@ extension NodeView {
             && radius <= min(bounds.width, bounds.height) / 2 + 0.01
         // A shape the layer's radius cannot say draws (LLP 1077 D1).
         let shape = CornerShape(style["corner_shape"])
-        let fits = radius == 0 || (oneRadius && content == bounds && crop.shown == content && (shape == nil || shape?.isAppleContinuous == true))
-        return fits ? (crop.shown, crop.unit, radius, cornerMask(radii)) : nil
+        // The picture fills the content box to within a hundredth of a point:
+        // `object-fit: cover` scales the axis it fits to the box's length
+        // through a division, which can leave it 1e-14 short (a 225×360
+        // cover in a 119×179 box was 118.99999999999999 wide at x 7e-15),
+        // and an exact comparison sent every cover narrower than its box to
+        // `draw(_:)`, resampled on the CPU each time it came into view.
+        let filled = abs(crop.shown.minX - content.minX) < 0.01 && abs(crop.shown.minY - content.minY) < 0.01
+            && abs(crop.shown.maxX - content.maxX) < 0.01 && abs(crop.shown.maxY - content.maxY) < 0.01
+        let fits = radius == 0 || (oneRadius && content == bounds && filled && (shape == nil || shape?.isAppleContinuous == true))
+        return fits ? (filled ? content : crop.shown, crop.unit, radius, cornerMask(radii)) : nil
     }
 
     /// An image whose pixels normally come from a sublayer.
