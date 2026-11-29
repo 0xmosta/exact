@@ -64,7 +64,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = id => clearTimeout(id) }) {
   const states = new Map(), dirty = new Set(), waiting = new Set(), rowOwners = new WeakMap(), doc = root.ownerDocument;
   let scrollsFired = 0; // scroll events the lists' ports have delivered (fireOwedScrolls)
-  let early = { frame: undefined, left: 0, lists: new Map() }, settling = false, frame = null, delivering = false, interaction = null, reportsLeft = 4, notification=false, reported = 0;
+  let early = { frame: undefined, left: 0, measures: 0, lists: new Map() }, settling = false, frame = null, delivering = false, interaction = null, reportsLeft = 4, notification=false, reported = 0;
   // LLP 1050.000 stage 1. The browser scrolls on its own thread and never
   // waits for rows (the declared deviation), so each frame's reports share a
   // slice of time: every row a report owes (what shows, the pins), then as
@@ -360,7 +360,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
     return old && ((old.focus_view != null && old.focus_view !== next[0])
       || (old.interaction_view != null && old.interaction_view !== next[1]));
   }
-  function flush(beforePaint = false, only = null, beforeFrame = false) {
+  function flush(beforePaint = false, only = null, beforeFrame = false, measureOnly = false) {
     if (!beforePaint) {
       frame = null; reportsLeft = 4; early.frame = undefined;
       const time = now();
@@ -451,7 +451,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
       const outer = s.snapshot.parent == null ? null : states.get(s.snapshot.parent);
       // The agent's settle ends motion and builds all a report owes at once,
       // as the native pumps do.
-      const fill = { viewOffset, velocity: v, scrolling: reader, gesture, animating: s.animating != null, ancestorMoving: !settling && !agent && !!outer && velocity(outer) !== 0, limit: settling || agent ? null : jump != null ? 2
+      const fill = { viewOffset, velocity: v, scrolling: reader, gesture, animating: s.animating != null, ancestorMoving: !settling && !agent && !!outer && velocity(outer) !== 0, limit: settling || agent ? null : measureOnly ? 0 : jump != null ? 2
         : Math.max(1, fits(s, deadline - now()), rowsToCover(s, rects, g, v * interval * 2 / 1000)) };
       let bytes;
       try { bytes = collectionBytes(facts, fill); } catch { continue; }
@@ -787,23 +787,33 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
         if (freshRows) fresh.add(s);
       }
       // Measure new rows before paint, including during scrolling, so scroll
-      // events read measured geometry. Allow two early reports per list
-      // per frame to measure size changes and check their corrections.
-      // Use a separate allowance of four reports plus two per list with new
-      // rows in an app commit. Apply these limits to feedback replies so
-      // repeated corrections cannot postpone painting indefinitely.
+      // events read measured geometry and rows mounted above the anchor never
+      // paint unmeasured. Allow one fill-capable early report per list when
+      // the frame's time slice permits, then finish with measure-only
+      // (`limit: 0`) reports so the final pass measures what was mounted
+      // without mounting another unmeasured optional row. Bound total
+      // measure-only follow-ups so feedback cannot postpone paint forever.
       if (fresh.size) {
         // The last frame's time names the frame these reports come before;
         // a frame's flush renews them too, where there is no timeline.
         const at = doc.timeline?.currentTime ?? null;
-        if (early.frame !== at) early = { frame: at, left: 4, lists: new Map() };
-        if (!delivering) early.left += 2 * fresh.size;
+        if (early.frame !== at) early = { frame: at, left: 4, measures: 24, lists: new Map() };
+        if (!delivering) { early.left += 2 * fresh.size; early.measures += 4 * fresh.size; }
         queueMicrotask(() => {
           for (const s of fresh) {
             const n = early.lists.get(s) ?? 0;
-            if (delivering || states.get(s.snapshot.view) !== s || n >= 2 || early.left <= 0) continue;
-            early.lists.set(s, n + 1); early.left--;
-            flush(true, s, true);
+            if (delivering || states.get(s.snapshot.view) !== s) continue;
+            const measureOnly = n >= 1 || early.left <= 1 || (lastFrame !== null && deadline - now() <= 0);
+            if (measureOnly) {
+              if (n >= 6 || early.measures <= 0) continue;
+              early.lists.set(s, n + 1);
+              early.measures--;
+              if (early.left > 0) early.left--;
+              flush(true, s, true, true);
+            } else {
+              early.lists.set(s, n + 1); early.left--;
+              flush(true, s, true, false);
+            }
           }
         });
       }
