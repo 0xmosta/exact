@@ -295,6 +295,25 @@ check('a list whose rows push is beside its detail on a wide window, and pushes 
   expect(await evaluate(`[shown('r2'), document.getElementById('r1-ada').hasAttribute('data-exact-split-row'), document.getElementById('r1-bo').hasAttribute('data-exact-split-row')]`)).toEqual([true, true, false]);
 }), 60000);
 
+// LLP 1127 D17 on the web: a split's list and detail bars are level, each as tall as the taller, again when one's own
+// content grows; pushed on a phone, each keeps its own height.
+check("a split's list and detail bars are level, each as tall as the taller", () => inChrome(page(tabs(BAR)), async (evaluate, size) => {
+  const bar = (id) => `document.querySelector('#${id} > header').getBoundingClientRect()`;
+  const frames = `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`;
+  await evaluate(`select('1')`);
+  const own = await evaluate(`${bar('r1')}.height`);
+  await evaluate(`push('2', '/people/bo')`);
+  // The list's h1 bar is the taller: it keeps its height, and the detail's h2 bar ends level with it
+  expect(await evaluate(`[${bar('r1')}.height, ${bar('r1')}.bottom === ${bar('r2')}.bottom]`)).toEqual([own, true]);
+  // The detail's bar grows taller of its own (a second row in it): the list's grows to it
+  await evaluate(`document.querySelector('#r2 > header').append(Object.assign(document.createElement('div'), { style: 'height:120px;width:10px' }))`);
+  await evaluate(frames);
+  expect(await evaluate(`[${bar('r1')}.height > ${own}, ${bar('r1')}.bottom === ${bar('r2')}.bottom]`)).toEqual([true, true]);
+  // A phone pushes the stack: the detail's bar is its own height
+  await size(390);
+  expect(await evaluate(`[document.querySelector('#r2 > header').hasAttribute('data-exact-split-bar'), document.querySelector('#r1 > header').hasAttribute('data-exact-split-bar')]`)).toEqual([false, false]);
+}), 60000);
+
 check('the author\'s placeholder in the root route takes the detail pane while nothing is selected, and shows nowhere else', () => {
   // As the lowerer writes it: `display: none` but where the split shows it (LLP 1116.006 D2).
   const own = '<div navigationSplit="placeholder" id="own" style="display:none;gap:8px"><span id="own-text">Pick a person</span><button id="own-add">Add</button></div>';
