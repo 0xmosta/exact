@@ -63,6 +63,36 @@ extension SplitIOSTests {
         XCTAssertEqual(notes.frame.width, wide.width, accuracy: 0.5)
     }
 
+    /// The owner still answers a reply as UIKit lays the columns out for the inspector, as a press's own reply can be:
+    /// the detail's report of its new safe area is answered inside UIKit's animation all the same, and its content moves
+    /// with the column (`ExactSession.landInsideAnimation`). Answered a turn later, the content jumps to its new width.
+    func testTheDetailMovesWithTheInspectorsColumnWhileTheOwnerAnswersAReply() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("the inspector's column is iOS 26's") }
+        let session = try boot(size: CGSize(width: 951, height: 669))
+        let navigation = session.presenter.navigationHost, agent = Agent(session: session)
+        until("a split") { navigation.split != nil && !agent.nativeInFlight() }
+        let split = try XCTUnwrap(navigation.split)
+        split.controller.traitOverrides.horizontalSizeClass = .regular
+        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertNil(agent.tap(["id": Int(try node(session, "row-a").id)])["error"])
+        until("the book is in the detail") { split.shown.count == 2 && !agent.nativeInFlight() }
+        let notes = try node(session, "notes-a"), wide = notes.frame
+        // The reply is in flight from the first report a route makes inside an animation UIKit has open
+        let tell = session.presenter.onCovers
+        var replying = false
+        session.presenter.onCovers = { covers in
+            if !replying, UIView.inheritedAnimationDuration > 0 {
+                replying = true
+                session.publishCancelledReplyForTests()
+            }
+            tell?(covers)
+        }
+        XCTAssertNil(agent.tap(["id": Int(try node(session, "info-a").id)])["error"])
+        until("the detail's content is laid out beside the inspector") { notes.frame.width != wide.width }
+        XCTAssertTrue(replying, "the detail reported its safe area inside UIKit's animation")
+        XCTAssertNotNil(Self.longest(notes.layer), "the detail's content moves inside the column's animation")
+    }
+
     /// LLP 1127 D7: a route UIKit shows in the inspector's column, its author having written no ground, is on the
     /// column's glass, as a hand-built inspector whose views paint nothing is: its controller and its box paint
     /// nothing, nor does its grouped list's box, and the list's collection view keeps the clear ground UIKit gives a
