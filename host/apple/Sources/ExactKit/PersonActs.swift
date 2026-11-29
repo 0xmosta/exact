@@ -55,6 +55,12 @@ extension ExactSession {
     /// The input gate refused the current act's dispatch: the act renews nothing.
     func refuseAct() { currentAct?.refused = true }
 
+    /// Work `carryAct` counted for `act` is dropped with its source's lease (a reset): the act renews nothing.
+    package func cancelAct(_ act: PersonAct?) {
+        act?.refused = true
+        releaseAct(act)
+    }
+
     /// A batch the current act's dispatch made, counted until it lands or is dropped
     /// (`ExactSession.order`): `landed` and `dropped`, each releasing the act after it runs.
     func actLanding(_ landed: (() -> Void)?, _ dropped: (() -> Void)?) -> (landed: (() -> Void)?, dropped: (() -> Void)?) {
@@ -109,11 +115,29 @@ extension Presenter {
 import UIKit
 
 extension ExactSession {
+    /// A native change the person makes, which the host observes where it starts (LLP 1123 D6): a rotation or a
+    /// resize of the scene, a sheet's detent the person picks, a hinge. Its act ends once the owner sample it brings
+    /// has been told, an unchanged one included (`OwnersIOS.awaitSample`), never at a later idle turn.
+    package func nativeChange(_ change: (PersonAct?) -> Void) {
+        personAct { change(carryAct()) }
+    }
+
     /// `personAct` in the session that shows `view`, for a source that knows only its view: VoiceOver's
     /// activation or adjustment of it, or a custom action on it; `work` alone where no session shows it.
     package static func personAct<T>(at view: UIView?, _ work: () -> T) -> T {
         guard let view, let session = ExactApp.shared.sessions.first(where: { $0.presenter.mounts(view) }) else { return work() }
         return session.personAct(work)
+    }
+}
+
+extension ExactApp {
+    /// The person rotated or resized `scene` (LLP 1123 D6): a native change in each session it shows, which ends
+    /// once its owners have told what the new geometry brought. A change of the scene's traits alone is none.
+    package func sceneGeometryChanged(_ scene: UIWindowScene, from size: CGSize, _ orientation: UIInterfaceOrientation) {
+        guard size != scene.coordinateSpace.bounds.size || orientation != scene.effectiveGeometry.interfaceOrientation else { return }
+        for session in sessions where session.presenter.viewport.window?.windowScene === scene {
+            session.nativeChange { session.presenter.owners.awaitSample($0) }
+        }
     }
 }
 

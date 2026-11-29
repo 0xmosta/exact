@@ -72,6 +72,8 @@ public final class ExactView: UIView {
     private(set) var simulatorHingeAngle: CGFloat?
     #endif
     private var regionRereads = 0
+    /// The hinge change whose regions the fit has yet to settle, which the owners' telling then ends.
+    private var hingeAct: PersonAct?
     private static let regionRereadLimit = 5
     private var lastDisplayScale: CGFloat = 0
     private var keyboardProbe: UIView?
@@ -181,7 +183,12 @@ public final class ExactView: UIView {
             #endif
             session.presenter.hingeReported = true
             if status != nil { session.presenter.hasFold = true }
-            if status != hingeStatus { hingeStatus = status; regionRereads = 0 }
+            if status != hingeStatus {
+                // The person's hinge moving (LLP 1123 D6), not its first reading, whose sample is the fit that
+                // settles the regions
+                if hingeStatus != nil { session.nativeChange { act in session.releaseAct(self.hingeAct); self.hingeAct = act } }
+                hingeStatus = status; regionRereads = 0
+            }
             setNeedsLayout()
         }
     }
@@ -683,6 +690,10 @@ public final class ExactView: UIView {
         if ReservedRegions.available, hingeStatus != nil, bent != (fold.activeDivisions > 0), regionRereads < Self.regionRereadLimit {
             regionRereads += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.setNeedsLayout() }
+        } else if let act = hingeAct {
+            // The regions agree with the hinge, or the rereads have run out and the hinge's posture stands
+            hingeAct = nil
+            presenter.owners.awaitSample(act)
         }
         if !session.booted {
             fitDisplay()

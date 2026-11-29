@@ -245,6 +245,8 @@ package final class OwnerBlocks {
     private var toldBarItems: Set<UInt32> = []
     private var toldSideBars: [UInt32: UIEdgeInsets] = [:]
     private var resetting = false, revealOwed = false
+    /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
+    private var awaiting: [PersonAct] = []
     private var viewChanges = 0
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
@@ -350,6 +352,15 @@ package final class OwnerBlocks {
         return boxes
     }
 
+    /// `act`, a native change's (`ExactSession.nativeChange`), ends once the next telling after UIKit's layout has
+    /// told what the change brought, or found it unchanged; a newer change's act takes over from an older one's.
+    package func awaitSample(_ act: PersonAct?) {
+        guard let act, let session = presenter.session else { return }
+        for older in awaiting { session.releaseAct(older) }
+        awaiting = [act]
+        DispatchQueue.main.async { [weak self] in self?.publish() }
+    }
+
     /// UIKit may report several routes while a viewport change lays out its containers.
     package func beginViewChange() { viewChanges += 1 }
     package func endViewChange() {
@@ -385,9 +396,13 @@ package final class OwnerBlocks {
             DispatchQueue.main.async { [weak self] in self?.publish() }
             return
         }
-        let records = takeChanges(shown: true)
-        if !records.isEmpty {
-            session.applyUnlessEmpty(session.runtime.blocks(records), scrolled: true)
+        // The native change awaiting this sample ends once what it brought has landed
+        let act = awaiting.popLast()
+        session.resumeAct(act) {
+            let records = takeChanges(shown: true)
+            if !records.isEmpty {
+                session.applyUnlessEmpty(session.runtime.blocks(records), scrolled: true)
+            }
         }
         revealIfOwed()
     }
@@ -552,6 +567,8 @@ package final class OwnerBlocks {
     /// The runtime is being replaced: the routes `teardown` takes down were
     /// the old runtime's, which is not told, and the new one knows no block.
     func reset(_ teardown: () -> Void) {
+        for act in awaiting { presenter.session?.cancelAct(act) }
+        awaiting = []
         resetting = true
         teardown()
         resetting = false

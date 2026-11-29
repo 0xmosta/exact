@@ -62,11 +62,11 @@ extension XCTestCase {
         session.runtime.setLaunchModes(flatNodes: false, ownerLayout: false, markInputs: marked)
         XCTAssertNil(session.boot(plan: plan, size: CGSize(width: 400, height: 400)).error)
         func node(_ id: String) -> NodeView? { session.presenter.views.values.first { $0.props["testId"] == id } }
-        // The box's width once the corrections stop: the same for a quarter of a second
+        // The box's width once the corrections stop: the same for half a second
         func settled() -> Double {
             var last = node("w")?.props["text"], since = Date()
             let end = Date().addingTimeInterval(10)
-            while Date() < end, Date().timeIntervalSince(since) < 0.25 {
+            while Date() < end, Date().timeIntervalSince(since) < 0.5 {
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
                 let now = node("w")?.props["text"]
                 if now != last { (last, since) = (now, Date()) }
@@ -142,7 +142,7 @@ final class PersonActTouchIOSTests: XCTestCase {
         func settled() -> Double {
             var last = node("w")?.props["text"], since = Date()
             let end = Date().addingTimeInterval(10)
-            while Date() < end, Date().timeIntervalSince(since) < 0.25 {
+            while Date() < end, Date().timeIntervalSince(since) < 0.5 {
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
                 let now = node("w")?.props["text"]
                 if now != last { (last, since) = (now, Date()) }
@@ -165,6 +165,64 @@ final class PersonActTouchIOSTests: XCTestCase {
         // Below the column, in the session's view, where nothing hears it
         try tap(view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.maxY - 40), to: window))
         XCTAssertGreaterThan(settled(), pressed, "a tap on nothing renews it too")
+    }
+}
+#endif
+
+#if os(iOS)
+/// A native change the person makes is their act, which ends once the sample it brings is told (LLP 1123 D6,
+/// `ExactSession.nativeChange`): a rotation or a resize of the scene, and the scene becoming active, which brings none.
+final class PersonActNativeIOSTests: XCTestCase {
+    func testASceneResizeRenewsTheBudget() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "a scene's change finds the sessions its windows show") }
+        try inScene { session, scene, settled in
+            let held = settled()
+            XCTAssertEqual(held, 8, "the boot's budget is spent at the bound")
+            ExactApp.shared.sceneGeometryChanged(scene, from: .zero, scene.effectiveGeometry.interfaceOrientation)
+            XCTAssertGreaterThan(settled(), held)
+        }
+    }
+
+    func testTheSceneBecomingActiveRenewsTheBudget() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "the session's window is in the test host's scene") }
+        try inScene { session, _, settled in
+            let held = settled()
+            XCTAssertEqual(held, 8, "the boot's budget is spent at the bound")
+            session.becameActive()
+            XCTAssertGreaterThan(settled(), held)
+        }
+    }
+
+    /// The fixture under the budget in a window of the test host's scene, where a scene's change finds its sessions.
+    private func inScene(_ body: (ExactSession, UIWindowScene, () -> Double) throws -> Void) throws {
+        let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_GEOMETRY_ACTS_PLAN"])))
+        let scene = try XCTUnwrap(hostedWindowScene())
+        let window = ExactWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let session = ExactApp.shared.makeSession(label: "person-acts-native")
+        defer { session.destroy() }
+        let view = ExactView(session: session)
+        host.view.addSubview(view)
+        view.frame = host.view.bounds
+        session.runtime.setLaunchModes(flatNodes: false, ownerLayout: false, markInputs: true)
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        view.layoutIfNeeded()
+        func settled() -> Double {
+            let node = { session.presenter.views.values.first { $0.props["testId"] == "w" } }
+            var last = node()?.props["text"], since = Date()
+            let end = Date().addingTimeInterval(10)
+            while Date() < end, Date().timeIntervalSince(since) < 0.5 {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                let now = node()?.props["text"]
+                if now != last { (last, since) = (now, Date()) }
+            }
+            return Double(last ?? "") ?? -1
+        }
+        try body(session, scene, settled)
     }
 }
 #endif
