@@ -39,21 +39,30 @@ extension SplitIOSTests {
     /// While UIKit moves a split's columns (a fold collapses it, inside UIKit's rotation), a fit leaves the split's
     /// layout to UIKit, which hands navigation items between the columns' bars as it lays them out: a bar laid out
     /// meanwhile can show an item another bar holds, which UIKit asserts against (a fold crashed so on the iPhone Duo).
-    /// Once the move ends, a fit lays the split out again.
+    /// Here the fit comes as UIKit asks which column to show, in the fold. Once the move ends, a fit lays the split out
+    /// again.
     func testAFitLeavesTheSplitsLayoutToUIKitWhileItMovesTheColumns() throws {
         let session = try boot(size: CGSize(width: 951, height: 669), width: .regular)
         let split = try split(session), agent = Agent(session: session)
-        let view = try XCTUnwrap(session.view)
+        let view = try XCTUnwrap(session.view), window = try XCTUnwrap(window)
         until("the split rests expanded") { split.settledExpanded && !agent.nativeInFlight() }
         let owner = try XCTUnwrap(session.presenter.navigation.primaryOwner?.viewIfLoaded)
-        // As UIKit asks which column to show as it begins to collapse the split
-        _ = split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .secondary)
-        XCTAssertTrue(session.presenter.navigation.columnsLayoutHeld)
+        var held: Bool?
+        let asked = split.columnsWillChange
+        split.columnsWillChange = {
+            asked()
+            guard held == nil else { return }
+            owner.setNeedsLayout()
+            view.fit()
+            held = owner.layer.needsLayout()
+        }
+        defer { split.columnsWillChange = asked }
+        window.traitOverrides.horizontalSizeClass = .compact
+        window.updateTraitsIfNeeded()
+        window.layoutIfNeeded()
+        XCTAssertEqual(held, true, "the split's layout is UIKit's while it moves the columns")
+        until("the split rests collapsed") { split.settledCollapsed && !agent.nativeInFlight() }
         owner.setNeedsLayout()
-        view.fit()
-        XCTAssertTrue(owner.layer.needsLayout(), "the split's layout is UIKit's while it moves the columns")
-        split.splitViewControllerDidCollapse(split.controller)
-        XCTAssertFalse(session.presenter.navigation.columnsLayoutHeld)
         view.fit()
         XCTAssertFalse(owner.layer.needsLayout(), "a fit lays the split out once the move ends")
     }

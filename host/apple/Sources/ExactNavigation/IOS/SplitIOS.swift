@@ -302,6 +302,11 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     }
     /// UIKit is transferring navigation items between columns. Laying out their bars here can assert.
     var laysOutItself: Bool { adapting || aboutToMove != nil }
+    /// UIKit is moving the columns now, handing navigation items between their bars as it lays them out itself: it is
+    /// answering one of the questions, or running the transition the last one was asked in (a fold's rotation), or a
+    /// display mode change. Before UIKit asks, the split can read as adapting by its size class alone, and a layout
+    /// then is what lets UIKit collapse or expand it (`NavigationHost.columnsLayoutHeld`).
+    var movesColumns: Bool { questionDepth > 0 || questionRuns || aboutToMove != nil }
     private weak var aboutToMove: UIViewControllerTransitionCoordinator?
     private weak var along: UIViewControllerTransitionCoordinator?
 
