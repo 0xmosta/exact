@@ -76,22 +76,12 @@ extension NavigationHost {
     /// the app pushed meanwhile, or on a tab the router has left and UIKit
     /// does not select) is not followed, and the router's stack is written
     /// back.
-    /// While UIKit moves a split, the pops are recorded instead, and the pass
-    /// after the move follows them in order, each record on its own
-    /// (`recorded`, LLP 1127 D23).
     @discardableResult
-    func followPops(recorded: [RouteController]? = nil, withDetail: Bool = false) -> Bool {
+    func followPops() -> Bool {
         guard !syncing else { return false }
-        if splitsAdapting || recorded == nil && splitRecordsPending {
-            recordPops()
-            return false
-        }
-        // Inside the pass a transition's end follows none of UIKit's pops: the records after it hold theirs, and the
-        // pass follows what is left once they are done (`reconcileSplits`)
-        if recorded == nil, splitRest.replaying { return false }
-        let popped = recorded?.filter { $0.held && (withDetail || !$0.inStack) } ?? poppedByUIKit()
+        let popped = poppedByUIKit()
         guard !popped.isEmpty else { return false }
-        for route in popped where route.search?.endEditing(completion: { [weak self] in self?.followPops(recorded: recorded, withDetail: withDetail) }) == true { return false }
+        for route in popped where route.search?.endEditing(completion: { [weak self] in self?.followPops() }) == true { return false }
         for shown in popped.compactMap({ $0.lastStack?.topViewController }) { followSelection(showing: shown) }
         for route in popped { route.held = false }
         guard let top = selectedKey,
@@ -248,8 +238,7 @@ extension NavigationHost {
         // Leave each hold for its own release while a projection is running, or for the sync owed in the next turn: UIKit
         // reports its own move of a tab's routes as a transition's end, from within the move, where a layout of the tab
         // container can leave it a More that UIKit let go, as a tab
-        // While UIKit moves a split, the pass after the move runs it (`reconcileSplits`)
-        guard !syncing, !resyncOwed, !splitsAdapting else { return }
+        guard !syncing, !resyncOwed else { return }
         guard pendingSync || tabsHeld || stackWritesOwed else {
             settleScrollEdges()
             return

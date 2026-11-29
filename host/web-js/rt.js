@@ -841,6 +841,9 @@ export function recommit(f, what, reader) {
 }
 /** What runs after each commit's tree update (a loaded piece's publication), before it (the text flow piece puts
  * flowed paragraphs back), and as the clock moves: before each timer or `then` fires, and where an advance lands. */
+/** Whether an element's resize report is being delivered (`observers.js`), which a geometry fact's chain reads
+ * (`facts.js`). */
+export const Reporting = { now: null, watched: new Set(), own: new Set() };
 export const After = [],
   Before = [],
   Clocked = [];

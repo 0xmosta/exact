@@ -128,7 +128,7 @@ extension NavigationHost {
 
     func searchInteracted(_ search: HeaderSearch, editing: Bool = false) {
         guard let split, split.pairedSearch === search, splitPrimaryExposed,
-              !split.searchState.ownerMoving, !split.adapting, !split.writing,
+              !split.searchState.ownerMoving, !split.moving, !split.writing,
               split.list.transitionCoordinator == nil, split.detail.transitionCoordinator == nil else { return }
         split.searchState.primaryForeground = true
         let state = split.searchState
@@ -221,7 +221,7 @@ extension NavigationHost {
             trackSplitPop(pop, in: split)
             return
         }
-        guard !split.adapting, !split.writing, let origin = selectedKey else { return }
+        guard !split.moving, !split.writing, let origin = selectedKey else { return }
         let toResults = landing === split.pairedSearch?.results
             || (nav === split.list && landing === split.searchOwner && state.resultBase != nil)
         let landingKey: String
@@ -341,7 +341,7 @@ extension NavigationHost {
         defer { state.draining = false }
         if let pop = state.pop { trackSplitPop(pop, in: split) }
         split.reconcileMoveAfterLayout()
-        guard !split.adapting, !split.writing else { return }
+        guard !split.moving, !split.writing else { return }
         split.reconcileInspectorClose()
         split.pairedSearch?.reconcilePresentation()
         split.pairedSearch?.settlePairedClose()

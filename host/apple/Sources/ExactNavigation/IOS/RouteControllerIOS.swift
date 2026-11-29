@@ -206,9 +206,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         // runs UIKit's layout of the sheet early, inside that animation: it holds the route's scroller at the size it
         // had then until the animation ends, over Exact's layout from the sheet's own size and safe area. A native view
         // only invalidates its layout here; the route takes its safe area in UIKit's next layout pass.
-        // So too while UIKit moves the route's split between its columns: laid out inside D23's call at the expansion's
-        // question, the route runs UIKit's scheduled expansion early, which traps (LLP 1127 D23)
-        if inPresentation || navigationController.flatMap({ host?.adaptingSplit(holding: $0) }) != nil {
+        if inPresentation {
             safeAreaOwed = true
             viewIfLoaded?.setNeedsLayout()
             return

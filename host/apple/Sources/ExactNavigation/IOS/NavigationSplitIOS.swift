@@ -73,12 +73,8 @@ extension NavigationHost {
         split.keepsOnPop = { [weak self, weak split] in split.map { self?.popOnlyShowsList($0) ?? true } ?? true }
         split.changed = { [weak self, weak split] in
             guard let self, let split else { return }
-            // What UIKit's move shows is projected by the pass after it
-            if split.adapting { return requestSplitReconcile() }
             if self.split === split { splitChanged() } else { paintSidebar(split); runHeldSync() }
         }
-        split.readPops = { [weak self] in self?.recordPops() }
-        split.mayRest = { [weak self] in self?.splitMayRest() }
         split.inspectorClosed = { [weak self, weak split] in
             guard let self, let split, self.split === split,
                   split.inspecting?.key == selectedKey else { return }
@@ -177,8 +173,8 @@ extension NavigationHost {
                 return true
             }
             #endif
-            // A move that still holds the columns shows the router's stack in the pass after it (`reconcileSplits`)
-            return split.adapting
+            // A move that still holds the columns shows this stack as it settles (`SplitIOS.settle`)
+            return split.moving
         }
         split.paintSidebar()
         syncSplitBack(split)
@@ -227,7 +223,7 @@ extension NavigationHost {
             columns.rule = nil
             columns.listNode = nil
         }
-        creditPresses(columns, batch: sequence, stack: routes.map(\.node))
+        creditPresses(columns, batch: sequence, stack: routes)
         if changed && (columns.inTransition || routesInFlight(routes)) {
             tabsHeld = true
             for owner in [columns.controller, columns.list, columns.detail] {
@@ -507,16 +503,15 @@ extension NavigationHost {
         endPress(split)
     }
 
-    /// Each batch's sync, after its projection and before any hold, or a
-    /// batch a split's move holds, at the hold (`holdForSplitMove`): a base
+    /// Each batch's sync, after its projection and before any hold: a base
     /// the batch brought or moved, against the base the batch before it
     /// left, which no row links to, is the row's whose press made the batch
     /// (the latest press's, when several did). So a press that changed
     /// nothing credits nothing, and a sync UIKit's transition holds is
     /// judged all the same. A press whose batch the router took owes the
     /// detail a reveal from here, whenever its sync runs (`revealOwed`).
-    func creditPresses(_ split: SplitIOS, batch sequence: UInt64, stack: [NodeView]) {
-        let base = stack.dropFirst().first.map { (id: $0.id, at: split.rule?.locations[$0.id]) }
+    func creditPresses(_ split: SplitIOS, batch sequence: UInt64, stack: [RouteController]) {
+        let base = stack.dropFirst().first.map { (id: $0.node.id, at: split.rule?.locations[$0.node.id]) }
         let before = split.lastBase
         split.lastBase = base
         let made = split.presses.indices.filter { split.presses[$0].after < sequence && sequence <= split.presses[$0].through }

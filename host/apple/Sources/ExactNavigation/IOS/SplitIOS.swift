@@ -37,12 +37,6 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     var columnsWillChange: () -> Void = {}
     var listWillBeCovered: () -> Void = {}
     var columnsDidChange: () -> Void = {}
-    /// Read the pops UIKit committed, at each question before and after D23's call, while UIKit still tells them apart
-    /// from its move (`NavigationHost.recordPops`).
-    var readPops: () -> Void = {}
-    /// UIKit's move may have come to rest: after a question, at its reports and at each layout. The host checks on a
-    /// fresh turn (`NavigationHost.reconcileSplits`).
-    var mayRest: () -> Void = {}
     /// The inspector's column (iOS 26), made when a route first goes there.
     private(set) var inspector: UINavigationController?
     /// The person closed the inspector's column; the router has yet to hear it.
@@ -61,7 +55,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
 
     var searchInTransition: Bool {
         guard let search = pairedSearch else { return false }
-        return adapting || writing || columnsAboutToMove || holdsResultsTransfer(search)
+        return moving || writing || columnsAboutToMove || holdsResultsTransfer(search)
     }
 
     private func holdsResultsTransfer(_ search: HeaderSearch) -> Bool {
@@ -99,7 +93,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// columns leaves the change to the projection. Returns the snapshot, if it changed what N1 shows.
     func swapResultsWithSearch() -> UIView? {
         guard let search = pairedSearch, search.placesResultsInDetail, let results = search.results, resultsInDetail,
-              !adapting, !writing, !columnsAboutToMove, controller.transitionCoordinator == nil, list.transitionCoordinator == nil,
+              !moving, !writing, !columnsAboutToMove, controller.transitionCoordinator == nil, list.transitionCoordinator == nil,
               detail.transitionCoordinator == nil, let view = detail.viewIfLoaded, view.window != nil else { return nil }
         let next = detailProjection(stack, expanded: true)
         guard !Self.same(detail.viewControllers, next) else { return nil }
@@ -243,20 +237,10 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         // The list column's ground follows the style, which an embedder may change in place (LLP 1127 D3)
         let material: Bool
     }
-    /// The questions UIKit is asking the delegate before it collapses or expands, nested ones included (`adapting`).
-    private var questionDepth = 0
-    /// The split's transition coordinator when UIKit last asked a question: UIKit moves N1 between the columns after
-    /// the question returns, inside the same trait change, before `isCollapsed` or the split's size class tells
-    /// (`adapting`).
-    private weak var questionCoordinator: UIViewControllerTransitionCoordinator?
-    /// The question's first read is under way (`asked`): the move it asks about has not begun, though the split's size
-    /// class already names where it goes.
-    private var beforeMove = false
-    /// Whether the transition the last question was asked in still runs: its coordinator is still the split's.
-    private var questionRuns: Bool {
-        guard let questionCoordinator, let current = controller.transitionCoordinator else { return false }
-        return current === questionCoordinator
-    }
+    /// UIKit's expansion or collapse, from the question it asks the delegate
+    /// until it says it is done (`moving`).
+    private var move: Move?
+    private enum Move { case expanding, collapsing }
 
     init(list: UINavigationController, detail: UINavigationController,
          write: @escaping ([UIViewController], UINavigationController, Bool) -> Bool) {
@@ -283,41 +267,39 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         controller.setViewController(detail, for: .secondary)
     }
 
-    /// Whether UIKit is moving N1 between the columns, read from UIKit's state, not stored (LLP 1127 D23): a question is
-    /// being answered, or the transition a question was asked in has not completed; N1 is still nested in N0 in an
-    /// expanded split; `isCollapsed` disagrees with the size class, which UIKit settles only after the move's last
-    /// delegate call ([`isCollapsed`](https://developer.apple.com/documentation/uikit/uisplitviewcontroller/iscollapsed));
-    /// or the split reads expanded with N1's view out of the window, which UIKit's calls inside an expansion show
-    /// before it reports it done (an expanded split always shows its detail). A move of N1 meanwhile is no Back.
-    var adapting: Bool {
-        if questionDepth > 0 || questionRuns || !controller.isCollapsed && nested { return true }
-        guard !beforeMove, controller.viewIfLoaded?.window != nil else { return false }
-        if controller.isCollapsed != (controller.traitCollection.horizontalSizeClass == .compact) { return true }
-        return !controller.isCollapsed && detail.viewIfLoaded?.window == nil
-    }
-    /// Whether neither UIKit's move nor a transition of the split or its columns runs: the split may be written.
-    var atRest: Bool {
-        !adapting && controller.transitionCoordinator == nil
-            && NavigationHost.pushOrPop(on: list) == nil && NavigationHost.pushOrPop(on: detail) == nil
+    /// Whether UIKit is moving N1 between the columns: expanding, from asking
+    /// which display mode to expand to until it has, while the split still
+    /// reads collapsed (an iPhone Duo unfolding); collapsing, from asking
+    /// which column to put on top until it says it collapsed, while it still
+    /// reads expanded. A move of N1 meanwhile is no Back.
+    var moving: Bool {
+        switch move {
+        case .expanding?: controller.isCollapsed
+        case .collapsing?: true
+        case nil: false
+        }
     }
     /// UIKit is transferring navigation items between columns. Laying out their bars here can assert.
-    var laysOutItself: Bool { adapting || aboutToMove != nil }
+    var laysOutItself: Bool { move != nil || aboutToMove != nil }
     private weak var aboutToMove: UIViewControllerTransitionCoordinator?
     private weak var along: UIViewControllerTransitionCoordinator?
 
     /// Whether UIKit nests N1 in N0 now (collapsed, or collapsing).
-    var settledExpanded: Bool { !controller.isCollapsed && !adapting }
-    /// Whether the split is expanded once UIKit's move ends, from the moment UIKit asks about it: in a window, the size
-    /// class it moves to, since `isCollapsed` reads both ways in turn while UIKit moves N1 between the columns.
+    var settledExpanded: Bool { !controller.isCollapsed && !moving }
+    /// Whether the split is expanded once UIKit's move ends, from the moment UIKit asks about it: while UIKit moves N1
+    /// between the columns, `isCollapsed` reads both ways in turn.
     var settlesExpanded: Bool {
-        guard controller.viewIfLoaded?.window != nil else { return !controller.isCollapsed }
-        return controller.traitCollection.horizontalSizeClass != .compact
+        switch move {
+        case .expanding?: true
+        case .collapsing?: false
+        case nil: !controller.isCollapsed
+        }
     }
-    var settledCollapsed: Bool { controller.isCollapsed && !adapting }
+    var settledCollapsed: Bool { controller.isCollapsed && !moving }
     var nested: Bool { list.viewControllers.contains { $0 === detail } }
     /// Whether N1's routes are in the stack UIKit shows: in their column, or
     /// nested in N0. Collapsed, a pop of N1 off N0 leaves its routes in it.
-    var showsDetail: Bool { adapting || !controller.isCollapsed || nested }
+    var showsDetail: Bool { moving || !controller.isCollapsed || nested }
     /// Whether N0's pop of N1 keeps N1's routes or is r1's Back, asked once for each pop (LLP 1127 D12)
     var keepsOnPop: () -> Bool = { true }
     enum ListPop { case keeps, closes }
@@ -343,7 +325,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         } else {
             detaching = false
         }
-        guard controller.isCollapsed, !nested, !adapting else { return nil }
+        guard controller.isCollapsed, !nested, !moving else { return nil }
         if armed { decided = keepsOnPop() ? .keeps : .closes; armed = false }
         return decided
     }
@@ -393,16 +375,30 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         stageDetail(stack, expanded: true, awaitingCommit: awaitingCommit)
     }
 
-    /// Cover N1 at one of the split's questions where what it holds is not what the move should show: D23's calls are
-    /// the only stack writes while the split adapts (LLP 1127 D15), and the pass after the move writes N1, which ends
-    /// the cover.
     private func stageDetail(_ stack: [RouteController], expanded: Bool, awaitingCommit: Bool) {
         let next = detailProjection(stack, expanded: expanded)
-        let stale = pairedSearch?.placesResultsInDetail == true ? detail.topViewController !== next.last : !Self.same(detail.viewControllers, next)
-        if awaitingCommit || stale { searchState.concealDetail(in: detail.view) }
+        if pairedSearch?.placesResultsInDetail == true {
+            if awaitingCommit || detail.topViewController !== next.last { searchState.concealDetail(in: detail.view) }
+            return
+        }
+        if awaitingCommit || writing || list.transitionCoordinator != nil || detail.transitionCoordinator != nil {
+            searchState.concealDetail(in: detail.view)
+            return
+        }
+        writing = true
+        defer { writing = false }
+        if !Self.same(detail.viewControllers, next) {
+            keepTransition(next.compactMap { $0 as? RouteController })
+            if !write(next, detail, false) { searchState.concealDetail(in: detail.view); return }
+        }
     }
 
-    func reconcileMoveAfterLayout() { mayRest() }
+    func reconcileMoveAfterLayout() {
+        if move != nil, controller.viewIfLoaded?.window != nil,
+           controller.transitionCoordinator == nil, list.transitionCoordinator == nil, detail.transitionCoordinator == nil {
+            settle()
+        }
+    }
     #endif
 
     /// The route the inspector's column shows, while the split is expanded.
@@ -433,7 +429,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         // A split that collapsed, or is collapsing, since its route was
         // chosen (a fold during the sync) has no column to show it in: its
         // route goes to its sheet.
-        if let route, let nav = made, !controller.isCollapsed, settlesExpanded {
+        if let route, let nav = made, !controller.isCollapsed, move != .collapsing {
             // A close still in its transition is superseded: its end must not empty the column.
             closing = nil
             carried = nil
@@ -458,7 +454,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         }
         guard let nav = inspector, !nav.viewControllers.isEmpty else { return endSlide() }
         // Collapsing, the column goes with the split (`topColumnForCollapsing`).
-        if controller.isCollapsed || !settlesExpanded || controller.viewController(for: .inspector) !== nav {
+        if controller.isCollapsed || move == .collapsing || controller.viewController(for: .inspector) !== nav {
             empty(nav)
             return endSlide()
         }
@@ -585,7 +581,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// either, the split's own transition (`show(_:)`, a rotation), or an
     /// expansion or a collapse (LLP 1127 D15).
     var inTransition: Bool {
-        adapting || controller.transitionCoordinator != nil
+        moving || controller.transitionCoordinator != nil
             || [list, detail].contains { $0.transitionCoordinator?.presentationStyle == UIModalPresentationStyle.none }
     }
 
@@ -604,7 +600,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// routes that Back goes through: collapsed, N0's over the whole stack;
     /// expanded, N1's over its own routes.
     var backBar: (nav: UINavigationController, depth: Int) {
-        controller.isCollapsed && !adapting ? (list, shown.count) : (detail, detail.viewControllers.count)
+        controller.isCollapsed && !moving ? (list, shown.count) : (detail, detail.viewControllers.count)
     }
 
     /// How UIKit shows the columns against the stack's top while nothing is
@@ -636,7 +632,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     var kept: [RouteController] {
         // Every read takes the decision's step, while N1 is nested too, so a nest is seen in the turn it happens
         let pop = listPop()
-        return controller.isCollapsed && !adapting && !nested && pop != .closes ? detailRoutes : []
+        return controller.isCollapsed && !moving && !nested && pop != .closes ? detailRoutes : []
     }
 
     /// The stack, root first, in the two columns; what UIKit shows of it is
@@ -650,10 +646,10 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     @discardableResult
     func show(_ stack: [RouteController], animated: Bool, relocated: Bool = false, revealsDetail: Bool? = nil) -> Bool {
         self.stack = stack
-        // UIKit is moving N1 between the columns: the router's stack shows once
-        // the move rests (`NavigationHost.reconcileSplits`). Written now, the
-        // columns would be set from the split's state before the move, and
-        // UIKit, finding them changed, pushed the detail twice and asserted.
+        // UIKit is moving N1 between the columns: the stack shows once it has
+        // expanded or collapsed (`settle`). Written now, the columns would be
+        // set from the split's state before the move, and UIKit, finding
+        // them changed, pushed the detail twice and asserted.
         if laysOutItself { return false }
         #if os(iOS)
         if pairedSearch?.placesResultsInDetail == true, searchInTransition { return false }
@@ -737,9 +733,6 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         #if os(iOS)
         guard placeCompactResults(collapsed) else { return false }
         #endif
-        // A write that made UIKit collapse or expand the split leaves the reveal to the pass after that move, which
-        // projects again with the reveal still owed (`NavigationHost.reconcileSplits`)
-        guard controller.isCollapsed == collapsed, !laysOutItself else { return false }
         if collapsed {
             // UIKit animates the push of N1 itself when it is outside N0
             if !rest.isEmpty, !nested, revealDetail { reveal(.secondary, animated: animated) }
@@ -777,106 +770,36 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     private static func same(_ held: [UIViewController], _ next: [UIViewController]) -> Bool { held.elementsEqual(next, by: ===) }
 
     /// After each layout: what shows is reported when it changed, and a move
-    /// UIKit ended without a report may have come to rest.
+    /// UIKit ended without saying so ends here, its stack shown.
     private func laidOut() {
         _ = listPop()
-        mayRest()
+        if move != nil, !moving || (move == .collapsing && controller.isCollapsed && controller.transitionCoordinator == nil) { settle() }
         let now = Showing(collapsed: controller.isCollapsed, mode: controller.displayMode, nested: nested, material: material)
         guard now != told else { return }
         told = now
         DispatchQueue.main.async { [weak self] in self?.changed() }
     }
 
-    /// UIKit crashes ("Layout requested for visible navigation bar") when a
-    /// column's own push or pop runs as the split collapses or expands, in a
-    /// plain app too. D23's call ends it at the question
-    /// (`setViewControllers` with the column's own stack, unanimated). At a
-    /// collapse a transition asked for but not begun would begin at UIKit's
-    /// next layout with N1 nested, which crashes as well: it begins here,
-    /// unanimated, so that the call ends it. That layout can run app
-    /// delegates, which can end the transition and begin another: a
-    /// replacement is tested afresh. At an expansion nothing is laid out: the
-    /// layout runs UIKit's scheduled expansion inside its own question, which
-    /// then traps ("expected scheduled transition"). A call can also start a
-    /// transition in a column already tested, through the app's `didShow`
-    /// (N1's end popping N1 off N0), so the columns are tested again until a
-    /// round calls for none; each transition is called for once, as one the
-    /// call does not end (an app's own interactive one) stays. A question
-    /// asked meanwhile owns the move, and its own calls finish the columns
-    /// (LLP 1127 D23).
-    private func finishOwnTransitions(_ columns: [UINavigationController], beginUnbegun: Bool) {
-        let question = questions
-        let begun = NSHashTable<AnyObject>.weakObjects(), called = NSHashTable<AnyObject>.weakObjects()
-        var calling = true
-        while calling {
-            calling = false
-            for nav in columns {
-                while questions == question, let transition = NavigationHost.pushOrPop(on: nav), !called.contains(transition) {
-                    if beginUnbegun, transition.viewController(forKey: .to)?.viewIfLoaded?.window == nil, !begun.contains(transition) {
-                        begun.add(transition)
-                        UIView.performWithoutAnimation { nav.view.layoutIfNeeded() }
-                        continue
-                    }
-                    called.add(transition)
-                    calling = true
-                    UIView.performWithoutAnimation { nav.setViewControllers(nav.viewControllers, animated: false) }
-                }
-                guard questions == question else { return }
-            }
+    /// UIKit expanded or collapsed: the stack shows as the columns now are.
+    private func settle() {
+        move = nil
+        if !paired { show(stack, animated: false) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            changed()
+            columnsDidChange()
         }
-    }
-    /// Questions asked since the split was made, so that a question asked inside another's work owns the move.
-    private var questions = 0
-
-    /// One question's work, around its answer: the pops read, the columns' own transitions finished (a not-yet-begun
-    /// one begun first only at a collapse), the pops read again for a swipe the call completed, and the answer. Once
-    /// it returns, the move may rest. The first read is of the state before the move UIKit asks about, which UIKit's
-    /// size class already announces (`beforeMove`): N0's begun pop of N1 that no call has reported yet is the
-    /// person's, where once the split adapts N1's routes count as shown (`showsDetail`). It is not made while N0's own
-    /// transition has not begun: N0's
-    /// pop of N1 asked for in the question's turn is no pop, since UIKit cancels it as the split expands (LLP 1127
-    /// D23), and the read after the call reads N1's own pops.
-    private func asked<Answer>(finishing columns: [UINavigationController], beginUnbegun: Bool, _ answer: () -> Answer) -> Answer {
-        questions &+= 1
-        let listTransition = NavigationHost.pushOrPop(on: list)
-        if listTransition == nil || listTransition?.viewController(forKey: .to)?.viewIfLoaded?.window != nil {
-            beforeMove = true
-            readPops()
-            beforeMove = false
-        }
-        questionDepth += 1
-        holdAdapting(until: controller.transitionCoordinator)
-        defer {
-            questionDepth -= 1
-            mayRest()
-        }
-        finishOwnTransitions(columns, beginUnbegun: beginUnbegun)
-        readPops()
-        return answer()
-    }
-
-    /// The split reads adapting while `coordinator` is still its transition coordinator, which UIKit reports only
-    /// while that transition runs (`questionRuns`). Its completion, where it queued one, tests rest again; where none
-    /// is queued (`animate(alongsideTransition:completion:)` answers false), the pass after the move tests it on
-    /// each turn it waits (`NavigationHost.waitForRest`).
-    private func holdAdapting(until coordinator: UIViewControllerTransitionCoordinator?) {
-        guard let coordinator, coordinator !== questionCoordinator else { return }
-        questionCoordinator = coordinator
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.mayRest() }
     }
 
     // Collapsed, the detail is on top while N1 holds a route (LLP 1127 D3's
     // answer), wherever a presentation over the split was opened from.
     func splitViewController(_ svc: UISplitViewController,
                              topColumnForCollapsingToProposedTopColumn proposedTopColumn: UISplitViewController.Column) -> UISplitViewController.Column {
-        // Collapsing, N0's own transition ends and then N1's
-        asked(finishing: [list, detail], beginUnbegun: true) { collapseAnswer(proposedTopColumn) }
-    }
-    private func collapseAnswer(_ proposedTopColumn: UISplitViewController.Column) -> UISplitViewController.Column {
+        move = .collapsing
         columnsWillChange()
         #if os(iOS)
-        if #available(iOS 26.0, *), let inspector, controller.viewController(for: .inspector) === inspector {
-            controller.setViewController(nil, for: .inspector)
+        if #available(iOS 26.0, *), let inspector, svc.viewController(for: .inspector) === inspector {
+            svc.setViewController(nil, for: .inspector)
         }
         // UIKit's proposal stands (LLP 1127 D4), but for two answers of the app's: nothing selected, the list; the
         // search's results in front, the list they then cover, so that a fold keeps the search in front, the selected
@@ -904,12 +827,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     }
     func splitViewController(_ svc: UISplitViewController,
                              displayModeForExpandingToProposedDisplayMode proposedDisplayMode: UISplitViewController.DisplayMode) -> UISplitViewController.DisplayMode {
-        // Expanding, N0's own transition ends and then N1's, neither laid out: N0's pop of N1 asked for in the
-        // question's turn leaves N1 N0's child as UIKit moves it to its column, which crashes plain UIKit
-        // (`UIViewControllerHierarchyInconsistency`) unless the call has ended it (LLP 1127 D23)
-        asked(finishing: [list, detail], beginUnbegun: false) { expandAnswer(proposedDisplayMode) }
-    }
-    private func expandAnswer(_ proposedDisplayMode: UISplitViewController.DisplayMode) -> UISplitViewController.DisplayMode {
+        move = .expanding
         columnsWillChange()
         #if os(iOS)
         if paired {
@@ -930,8 +848,10 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         #endif
     }
 
-    func splitViewControllerDidCollapse(_ svc: UISplitViewController) { mayRest() }
-    func splitViewControllerDidExpand(_ svc: UISplitViewController) { mayRest() }
+    func splitViewControllerDidCollapse(_ svc: UISplitViewController) {
+        settle()
+    }
+    func splitViewControllerDidExpand(_ svc: UISplitViewController) { settle() }
     func splitViewController(_ svc: UISplitViewController, willChangeTo displayMode: UISplitViewController.DisplayMode) {
         #if os(iOS)
         if paired {

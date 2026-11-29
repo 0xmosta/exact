@@ -225,14 +225,11 @@ final class HeaderSearchResults: UIViewController {
         guard let host, let root, let view = viewIfLoaded, exposed else { return }
         // With the list hidden the search's bar and keys take nothing from the results (`searchOccupancy`), which
         // still fit the detail as it is now
-        var occupancy = host.searchOccupancy(in: view) ?? SearchClearance.Occupancy()
+        let occupancy = host.searchOccupancy(in: view) ?? SearchClearance.Occupancy()
         let policy = host.presenter.keyboardPolicy
         // The results run under the bottom band (the search bar, the keys, the home indicator), which their scroller
-        // takes as its inset (`SearchClearance.fit`), as a UIKit results controller's list runs under the bar. UIKit
-        // reports that band as the results' bottom safe area, the search field it moves into the toolbar included,
-        // which `searchOccupancy` cannot read; the keys' own reading follows them as a drag moves them.
+        // takes as its inset (`SearchClearance.fit`), as a UIKit results controller's list runs under the bar
         var insets = view.safeAreaInsets
-        if insets.bottom > 0 { occupancy.band = CGRect(x: view.bounds.minX, y: view.bounds.maxY - insets.bottom, width: view.bounds.width, height: insets.bottom) }
         insets.bottom = 0
         var safe = view.bounds.inset(by: insets)
         if let split = host.split, parent === split.detail, split.overlaysDetail, let sidebar = split.list.viewIfLoaded {

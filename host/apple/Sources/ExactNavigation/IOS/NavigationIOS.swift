@@ -54,8 +54,6 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     private var syncYieldReported = false
     /// A pop UIKit committed with no call Exact heard is followed in the next turn (`followPopsNextTurn`).
     var followOwed = false
-    /// What UIKit reported while it moved a split, for the pass after the move (LLP 1127 D23).
-    let splitRest = SplitRest()
     /// A navigation-bar Back tap queued via `UINavigationItem.backAction` awaits its deferred turn.
     var backActionPending = false
     private var mounting = false
@@ -373,7 +371,10 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         }
         // The lists of the nodes that hold panels, whose children ops ran before they were known to (LLP 1083.000 D4)
         if tabs != nil { siblings.record(batch, holders: panelHolders) }
-        let stacks = declaredStacks(tabs?.panels ?? [root])
+        let owners = tabs?.panels ?? [root]
+        let stacks = owners.map { owner in
+            (logicalChildren[owner.id] ?? []).compactMap { presenter.views[$0] }.filter { $0.props["navigationKey"] != nil }
+        }
         routeIDs = stacks.flatMap { $0.map(\.id) }
         // Every route left the tree (the root shows something else now): the
         // containers go with them, or their views — a removed route's frozen
@@ -383,37 +384,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             reset(clearFocus: false)
             return nil
         }
-        guard let (at, range) = select(in: stacks, root: root) else { return nil }
-        let wanted = stacks.enumerated().map { index, routes in
-            let panel = tabs?.panels[index].id
-            var presented = false
-            return (index == at ? Array(routes[range]) : routes).map { node -> RouteController in
-                presented = presented || NavigationRules.presents(node.props["navigationPresentation"])
-                let c = controllers[node.id] ?? RouteController(node)
-                // The projected route keeps the page's scrolling when its root owns overflow.
-                c.pageScrollAxes = root.scroll.map { ($0.scrollsX, $0.scrollsY) }
-                c.usesPageViewport = !presented && (root.scrollView != nil || (!ExactEnv.authoredChrome && presenter.keyboardPolicy == "resizes-visual"))
-                c.host = self
-                c.panel = panel
-                controllers[node.id] = c
-                c.mount()
-                return c
-            }
-        }
-        return Projection(root: root, tabs: tabs, stacks: stacks, at: at, selected: range.upperBound - 1, wanted: wanted)
-    }
-
-    /// The routes each of `owners` holds in the tree, in order: a tab panel's, or the root's without tabs.
-    private func declaredStacks(_ owners: [NodeView]) -> [[NodeView]] {
-        owners.map { owner in
-            (logicalChildren[owner.id] ?? []).compactMap { presenter.views[$0] }.filter { $0.props["navigationKey"] != nil }
-        }
-    }
-
-    /// D1: the stack is the prefix through the route the root names; a key that names none leaves the stack alone,
-    /// less the routes that left the tree (a closed sheet's), and says so once. Returns the selected stack's index
-    /// among `stacks` and its routes' range, and keeps its keys and depth for Back (`shownKeys`).
-    private func select(in stacks: [[NodeView]], root: NodeView) -> (at: Int, range: Range<Int>)? {
+        // D1: the stack is the prefix through the route the root names; a
+        // key that names none leaves the stack alone, less the routes that
+        // left the tree (a closed sheet's), and says so once.
         let rootKey = root.props["navigationKey"] ?? ""
         let keys = { (routes: [NodeView]) in routes.map { $0.props["navigationKey"] ?? "" } }
         var selecting = rootKey
@@ -432,22 +405,23 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
               let range = NavigationRules.stack(routeKeys: keys(stacks[at]), selected: selecting) else { return nil }
         shownKeys = Array(keys(stacks[at])[range])
         selectedRouteCount = stacks[at].count
-        return (at, range)
-    }
-
-    /// The router's selected stack as a held batch left it, before any presentation, read from the tree without
-    /// mounting a route or writing UIKit; it keeps the route IDs, keys and depth that a Back the pass replays resolves
-    /// its control and target by, as a projection does. Nil where the batch changed the root, which only its
-    /// projection reads.
-    func readRouterWhileHeld() -> [NodeView]? {
-        guard let root = container, presenter.root.subviews.first === root, root.props["navigationBack"] != nil else { return nil }
-        let stacks = declaredStacks(NavigationTabs.of(root, presenter)?.panels ?? [root])
-        guard stacks.contains(where: { !$0.isEmpty }) else { return nil }
-        routeIDs = stacks.flatMap { $0.map(\.id) }
-        guard let (at, range) = select(in: stacks, root: root) else { return nil }
-        let chosen = Array(stacks[at][range])
-        let segments = NavigationRules.segments(presentations: chosen.map { $0.props["navigationPresentation"] })
-        return segments.first.map { Array(chosen[$0]) } ?? chosen
+        let wanted = stacks.enumerated().map { index, routes in
+            let panel = tabs?.panels[index].id
+            var presented = false
+            return (index == at ? Array(routes[range]) : routes).map { node -> RouteController in
+                presented = presented || NavigationRules.presents(node.props["navigationPresentation"])
+                let c = controllers[node.id] ?? RouteController(node)
+                // The projected route keeps the page's scrolling when its root owns overflow.
+                c.pageScrollAxes = root.scroll.map { ($0.scrollsX, $0.scrollsY) }
+                c.usesPageViewport = !presented && (root.scrollView != nil || (!ExactEnv.authoredChrome && presenter.keyboardPolicy == "resizes-visual"))
+                c.host = self
+                c.panel = panel
+                controllers[node.id] = c
+                c.mount()
+                return c
+            }
+        }
+        return Projection(root: root, tabs: tabs, stacks: stacks, at: at, selected: range.upperBound - 1, wanted: wanted)
     }
 
     // A background window stays mounted. UIKit can leave a push begun there unfinished through the next
@@ -641,11 +615,6 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         if presenter.session == nil { settled = true }
         guard window != nil else { return }
         nativeMove = .none; settled = false
-        // While UIKit moves a split in the window, a batch writes nothing before the move rests, its teardown included
-        if holdForSplitMove(batch) {
-            owePress()
-            return
-        }
         guard let p = projection(batch) else {
             if bootOwner != nil || transferringBootOwner != nil { reset(clearFocus: false) }
             settled = true; return
@@ -699,8 +668,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         #endif
         let inspecting = inspectorRoute(parts, wanted)
         if inspecting != nil { parts = Array(parts.prefix(1)) }
-        // Before any hold: the press whose batch opened the detail selects its row
-        if let split { creditPresses(split, batch: batch.sequence, stack: wanted[parts[0]].map(\.node)) }
+        // Before any hold: the press whose batch opened the detail selects its row.
+        if let split { creditPresses(split, batch: batch.sequence, stack: Array(wanted[parts[0]])) }
         // The other tabs' stacks, the selected tab and its items (LLP 1075.003 §3.7).
         if p.tabs != nil { syncTabs(p, sequence: batch.sequence) }
         // Initial content draws before a presentation covers it.
@@ -1144,6 +1113,23 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             .contains { ($0 as? NodeView)?.style["display"]?.string == "none" }
     }
 
+    /// A history jump uses navigation; the authored Back control handles the adjacent intent.
+    func goBack(from source: String, to destination: String) {
+        projectionHeld = true
+        guard let session = presenter.session, let root = container,
+              let location = session.runtime.visitLocation(destination) else {
+            presenter.session?.log("Back history refused: the destination has no router visit; the declared stack is restored")
+            return
+        }
+        if root.handlers.contains("navigate") {
+            session.navigate(location, at: root)
+            if selectedKey == source { session.log("Back history: the navigation handler has not changed the selected visit; the declared stack is restored") }
+        } else {
+            session.hostBack(from: source, to: destination)
+            if selectedKey != destination { session.log("Back history: the requested destination is not selected; the declared stack is restored") }
+        }
+    }
+
     /// The key of the route a view is mounted under, for `layout <node>`
     /// (LLP 1035.002 D1) — an observation of UIKit's containment.
     func routeKey(containing view: UIView, layout: Bool = false) -> String? {
@@ -1188,7 +1174,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                 transition.animate(alongsideTransition: { [weak self] _ in self?.presenter.paintVisibleText() })
                 startRevealing()
             }
-            if !split.writing && !split.adapting { scheduleSplitProjection() }
+            if !split.writing && !split.moving { scheduleSplitProjection() }
             return
         }
         #endif
@@ -1196,19 +1182,6 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // begins, before the call's other work; a swipe commits only at its end
         if navigationController.transitionCoordinator?.initiallyInteractive != true { followPops() }
         if navigationController === more { followMore(viewController, animated: animated) }
-        // A column's call while UIKit moves its split records its transition's end for the pass after the move, and
-        // does nothing else: what follows here paints, lays out and writes, which inside D23's call runs UIKit's
-        // scheduled expansion early (LLP 1127 D23)
-        if adaptingSplit(holding: navigationController) != nil {
-            if let transition = pushOrPop(on: navigationController), transition.viewController(forKey: .to) === viewController {
-                let swipe: Swipe? = transition.initiallyInteractive ? popSource(transition, on: navigationController) : nil
-                transition.animate(alongsideTransition: nil) { [weak self, weak navigationController] context in
-                    guard let self, let navigationController else { return }
-                    transitionEnded(navigationController, swipe: swipe, cancelled: context.isCancelled)
-                }
-            }
-            return
-        }
         // Run a sync this stack's transition held at its end, whichever stack navigation follows by then, after the
         // end of a swipe this call follows (below), whose Back comes first: a nested stack (a collapsed split's detail
         // column) has no coordinator left in its transition's completion, so the held sync would write the stack first
@@ -1281,11 +1254,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // Leave a column of a split UIKit is moving or about to move: its routes show as a step of that move, and laying
         // its bars out now can assert (`SplitIOS.laysOutItself`). A pop in it is not lost: one UIKit committed was
         // followed as it began (`willShow`), and a swipe is followed at its own end
-        if columnLayoutHeld(navigationController) {
-            // Inside the move, the pops it showed are read for the pass that follows it (`reconcileSplits`)
-            if adaptingSplit(holding: navigationController) != nil { recordPops() }
-            return
-        }
+        if columnLayoutHeld(navigationController) { return }
         followPops()
         if navigationController === more {
             followSelection(showing: viewController)
@@ -1314,19 +1283,14 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// completed reaches the router (LLP 1035.001 D2), and the deferred work
     /// runs. One on a stack navigation stopped following (another tab was
     /// selected, or the stacks were reset) is not navigation's.
-    func transitionEnded(_ navigationController: UINavigationController, swipe: Swipe?, cancelled: Bool) {
-        // Ended while UIKit moves its split, inside D23's call included, or before the pass after a move has replayed
-        // what it recorded: the pass completes it
-        if adaptingSplit(holding: navigationController) != nil || splitRecordsPending {
-            return recordTransitionEnd(navigationController, swipe: swipe, cancelled: cancelled)
-        }
+    private func transitionEnded(_ navigationController: UINavigationController,
+                                 swipe: Swipe?, cancelled: Bool) {
         // Finish the departed search field while its authored handlers still exist
         if !cancelled, follows(navigationController) {
             for route in poppedByUIKit() where pops(route, on: navigationController) {
-                // Its edit can end during a later move of the split: the end is tested again then
                 if route.search?.endEditing(completion: { [weak self, weak navigationController] in
                     guard let self, let navigationController else { return }
-                    transitionEnded(navigationController, swipe: swipe, cancelled: cancelled)
+                    completeTransition(navigationController, swipe: swipe, cancelled: cancelled)
                 }) == true { return }
             }
         }
