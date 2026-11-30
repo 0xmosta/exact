@@ -58,6 +58,7 @@ impl Known {
                 metadata: header.metadata,
                 cost: plan.cost,
                 priority: Priority::Visible,
+                rank: 0,
             });
             sources.push(source);
         }

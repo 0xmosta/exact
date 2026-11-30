@@ -197,6 +197,8 @@ pub(super) struct Load {
     /// When it fails for want of a byte: set once a thread takes it, moved
     /// on by each response and read.
     idle: Mutex<Option<Instant>>,
+    /// Packed `(Priority, rank)` (`image::order::pack`), updated as views scroll.
+    order: AtomicU64,
 }
 impl Load {
     /// The body, or why there is none; `None` while it downloads.
@@ -205,6 +207,17 @@ impl Load {
     }
     pub fn settled(&self) -> bool {
         self.outcome.lock().unwrap().is_some()
+    }
+    pub(super) fn order(&self) -> u64 {
+        self.order.load(Ordering::Relaxed)
+    }
+    pub(super) fn set_order(&self, order: u64) {
+        if self.order.load(Ordering::Relaxed) != order {
+            self.order.store(order, Ordering::Relaxed);
+        }
+    }
+    pub(super) fn min_order(&self, order: u64) {
+        self.order.fetch_min(order, Ordering::Relaxed);
     }
     /// Let go of a body no decode can use, keeping `failure` as the outcome;
     /// the body, if there was one to let go of.
@@ -337,14 +350,43 @@ impl Downloads {
     /// An `urgent` one (a picture that fills the screen) goes ahead of the
     /// ordinary ones waiting, behind any urgent one, and has the longer whole-load
     /// bound ([`Policy`]).
+    #[cfg(test)]
     pub fn load(
         self: &Arc<Self>,
         url: &str,
         urgent: bool,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Arc<Load>, Refusal> {
+        let default_order = if urgent {
+            super::order::pack(
+                exact_raster::Priority::Visible,
+                super::order::RANK_FILLS_SCREEN,
+            )
+        } else {
+            super::order::pack(exact_raster::Priority::Visible, 1)
+        };
+        self.load_ranked(url, urgent, default_order, wake)
+    }
+    /// [`Downloads::load`] with an initial packed viewport order
+    /// (`image::order::pack`). Ordinary queued downloads are popped in lowest
+    /// order first, breaking ties by FIFO arrival order.
+    pub(super) fn load_ranked(
+        self: &Arc<Self>,
+        url: &str,
+        urgent: bool,
+        order: u64,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Arc<Load>, Refusal> {
         let cached = self.cache.lock().unwrap().get(url);
         let asked = Instant::now();
+        let initial_order = if urgent {
+            super::order::pack(
+                exact_raster::Priority::Visible,
+                super::order::RANK_FILLS_SCREEN,
+            )
+        } else {
+            order
+        };
         let load = |outcome| {
             Arc::new(Load {
                 controller: AbortController::new(),
@@ -360,6 +402,7 @@ impl Downloads {
                         },
                 ),
                 idle: Mutex::new(None),
+                order: AtomicU64::new(initial_order),
             })
         };
         if let Some(body) = cached {
@@ -409,6 +452,10 @@ impl Downloads {
         };
         let mut job = queue.remove(at).expect("found");
         job.urgent = true;
+        load.set_order(super::order::pack(
+            exact_raster::Priority::Visible,
+            super::order::RANK_FILLS_SCREEN,
+        ));
         queue_urgent(&mut queue, job);
         let mut whole = load.whole.lock().unwrap();
         *whole = (*whole).max(load.asked + self.policy.urgent);
@@ -496,14 +543,7 @@ impl Downloads {
             let job = {
                 let mut queue = self.queue.lock().unwrap();
                 loop {
-                    // After URGENT_STREAK urgent ones, the oldest ordinary one, if any waits.
-                    let ordinary = (self.streak.load(Ordering::SeqCst) >= URGENT_STREAK)
-                        .then(|| queue.iter().position(|job| !job.urgent))
-                        .flatten();
-                    let mut taken = match ordinary {
-                        Some(at) => queue.remove(at),
-                        None => queue.pop_front(),
-                    };
+                    let mut taken = take_next(&mut queue, self.streak.load(Ordering::SeqCst));
                     // Nothing waits: a picture shown stale is refreshed.
                     if taken.is_none() && self.running.load(Ordering::SeqCst) < REFRESHING {
                         taken = self.refreshes.lock().unwrap().pop().map(|url| Job {
@@ -833,6 +873,32 @@ fn spooled(entry: &mut disk::Entry) -> Result<Arc<Body>, Failure> {
 fn queue_urgent(queue: &mut VecDeque<Job>, job: Job) {
     let at = queue.iter().position(|j| !j.urgent).unwrap_or(queue.len());
     queue.insert(at, job);
+}
+
+/// Pop the next queued download: urgent jobs go first in FIFO order up to
+/// [`URGENT_STREAK`] in a row while an ordinary job waits; among ordinary jobs,
+/// pick the lowest packed viewport order (`Load::order`), breaking ties by FIFO
+/// queue position. Expired or settled jobs are dropped first.
+fn take_next(queue: &mut VecDeque<Job>, streak: usize) -> Option<Job> {
+    queue.retain(|job| job.load.upgrade().is_some_and(|load| !load.settled()));
+    let best_ordinary = queue
+        .iter()
+        .enumerate()
+        .filter(|(_, job)| !job.urgent)
+        .min_by_key(|(idx, job)| {
+            let order = job.load.upgrade().map_or(u64::MAX, |load| load.order());
+            (order, *idx)
+        })
+        .map(|(idx, _)| idx);
+    if streak >= URGENT_STREAK {
+        if let Some(at) = best_ordinary {
+            return queue.remove(at);
+        }
+    }
+    if queue.front().is_some_and(|job| job.urgent) {
+        return queue.pop_front();
+    }
+    best_ordinary.and_then(|at| queue.remove(at))
 }
 
 /// The longest a picture on screen waits to ask again (its retries take about

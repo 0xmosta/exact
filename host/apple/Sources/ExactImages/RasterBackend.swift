@@ -24,8 +24,20 @@ struct RasterWantSnapshot: Equatable, Sendable {
     let objectFit: String
     let imageRendering: String?
     let isButtonRaster: Bool
-    let mayShow: Bool
+    var mayShow: Bool
+    var rank: UInt32
     let allowsHDR: Bool
+
+    /// Whether decode geometry or variant inputs differ from `other` (ignoring scroll rank jitter).
+    func planDiffers(from other: RasterWantSnapshot) -> Bool {
+        boundsSize != other.boundsSize
+            || displayScale != other.displayScale
+            || objectFit != other.objectFit
+            || imageRendering != other.imageRendering
+            || isButtonRaster != other.isButtonRaster
+            || mayShow != other.mayShow
+            || allowsHDR != other.allowsHDR
+    }
 
     /// For an SVG under `object-fit: fill` (CSS's initial value), the box's
     /// pixel size, which is the concrete object size the picture is drawn at
@@ -66,6 +78,7 @@ struct RasterWantSnapshot: Equatable, Sendable {
 
 struct RasterWantOutcome: Sendable {
     let request: UInt64
+    let demand: ExactRasterDemand
     let requestedPixel: Int
     let offeredPixel: Int
     let variant: UInt32
@@ -84,10 +97,10 @@ enum RasterWantPoll: Sendable {
 /// (LLP 1178 D3). Strict leaf lock: never acquires `RasterBackend.lock` or
 /// calls into `exact_raster_*` while held.
 final class RasterWant: @unchecked Sendable {
-    enum Finish { case accepted, stale, dropped }
+    enum Finish { case accepted, acceptedRefresh, stale, dropped }
     private enum State {
         case pending(RasterWantSnapshot)
-        case submitting(RasterWantSnapshot, stale: Bool)
+        case submitting(RasterWantSnapshot, stale: Bool, orderChanged: Bool)
         case completed(RasterWantOutcome)
         case deferred
         case killed
@@ -114,8 +127,33 @@ final class RasterWant: @unchecked Sendable {
         switch state {
         case .pending:
             state = .pending(snapshot)
-        case .submitting(let original, let stale):
-            if !stale && snapshot != original { state = .submitting(original, stale: true) }
+        case .submitting(let original, let stale, let orderChanged):
+            let nextStale = stale || snapshot.planDiffers(from: original)
+            let nextOrderChanged = orderChanged
+                || original.mayShow != snapshot.mayShow
+                || RasterOrder.rankChanged(original.rank, snapshot.rank)
+            if nextStale != stale || nextOrderChanged != orderChanged {
+                state = .submitting(original, stale: nextStale, orderChanged: nextOrderChanged)
+            }
+        case .completed, .deferred, .killed:
+            break
+        }
+    }
+
+    /// Update viewport priority and rank while waiting on a header without
+    /// cancelling an in-flight worker submission.
+    func updateOrder(_ order: RasterOrder) {
+        lock.lock(); defer { lock.unlock() }
+        switch state {
+        case .pending(var snapshot):
+            snapshot.mayShow = order.onScreen
+            snapshot.rank = order.rank
+            state = .pending(snapshot)
+        case .submitting(let original, let stale, let orderChanged):
+            if !orderChanged,
+               original.mayShow != order.onScreen || RasterOrder.rankChanged(original.rank, order.rank) {
+                state = .submitting(original, stale: stale, orderChanged: true)
+            }
         case .completed, .deferred, .killed:
             break
         }
@@ -133,15 +171,18 @@ final class RasterWant: @unchecked Sendable {
     func beginSubmit() -> RasterWantSnapshot? {
         lock.lock(); defer { lock.unlock() }
         guard case .pending(let snapshot) = state else { return nil }
-        state = .submitting(snapshot, stale: false)
+        state = .submitting(snapshot, stale: false, orderChanged: false)
         return snapshot
     }
 
     func finishSubmit(_ outcome: RasterWantOutcome?) -> Finish {
         lock.lock(); defer { lock.unlock() }
-        guard case .submitting(_, let stale) = state else { return .dropped }
+        guard case .submitting(_, let stale, let orderChanged) = state else { return .dropped }
         if stale { state = .deferred; return .stale }
-        if let outcome { state = .completed(outcome); return .accepted }
+        if let outcome {
+            state = .completed(outcome)
+            return orderChanged ? .acceptedRefresh : .accepted
+        }
         state = .deferred
         return .dropped
     }
@@ -192,8 +233,8 @@ final class RasterSource: RasterSourceOwner, @unchecked Sendable {
     /// Its download failed in a way asking again may mend: not before this
     /// (its server's `Retry-After`, or the failure's time) (`RasterRetry`).
     var transient: DispatchTime?
-    /// A view that fills the screen shows it: its download goes first.
-    var urgent = false
+    /// Best active viewport order across live views referencing this source.
+    var order: RasterOrder = .unplaced
     /// The decodes whose last attempt failed in ImageIO or Core Graphics over
     /// bytes whose size it read (`RasterFailure.decode`): a busy system does
     /// that, so their views ask again before the `error`
@@ -256,10 +297,17 @@ final class RasterBackend: @unchecked Sendable {
     func setBudget(_ bytes: UInt64) { lock.lock(); budget = bytes; lock.unlock() }
     func setHasDeferred(_ value: Bool) { lock.lock(); hasDeferred = value; lock.unlock() }
 
-    func acquire(_ name: String, resolver: AssetResolver, want: RasterWant? = nil) -> RasterAcquire {
+    func acquire(_ name: String, resolver: AssetResolver, order: RasterOrder = .unplaced, want: RasterWant? = nil) -> RasterAcquire {
         RasterWorkers.shared.start()
         var evicted: [RasterSource] = []
-        lock.lock(); defer { lock.unlock(); retire(evicted) }
+        var priorityUpdate: (String, RasterOrder)?
+        lock.lock(); defer {
+            lock.unlock()
+            if let (urlName, nextOrder) = priorityUpdate, let url = RasterInput.remote(urlName) {
+                RasterInput.setPriority(url, taskPriority: nextOrder.taskPriority, urgent: nextOrder.urgent)
+            }
+            retire(evicted)
+        }
         guard !stopped, name.utf8.count <= (name.hasPrefix("data:") ? RasterInput.dataLimit : 4096) else { return .refused }
         pruneLocked()
         let key = RasterSourceKey(name: name, resolver: ObjectIdentifier(resolver))
@@ -271,6 +319,12 @@ final class RasterBackend: @unchecked Sendable {
             // https://html.spec.whatwg.org/multipage/images.html#list-of-available-images
             cold.removeAll { $0 === source }
             source.users += 1
+            let previousOrder = source.order
+            if source.users == 1 || order < source.order { source.order = order }
+            if source.inspecting,
+               source.order.taskPriority != previousOrder.taskPriority || (source.order.urgent && !previousOrder.urgent) {
+                priorityUpdate = (source.name, source.order)
+            }
             var registered = false
             if let want, source.metadata == nil, source.failure == nil {
                 source.wants.removeAll { !$0.isAlive }
@@ -296,7 +350,7 @@ final class RasterBackend: @unchecked Sendable {
         }
         serial += 1
         let source = RasterSource(id: serial, name: name, resolver: resolver)
-        source.users = 1
+        source.users = 1; source.order = order
         let registered = want != nil
         if let want { source.wants.append(want) }
         sources[serial] = WeakRasterSource(source); byName[key] = serial
@@ -321,6 +375,7 @@ final class RasterBackend: @unchecked Sendable {
             source.users = max(0, source.users - 1)
             source.wants.removeAll { !$0.isAlive }
             if source.users == 0 && source.inspecting { cancellation = source.cancellation }
+            if source.users == 0 && !source.inspecting { source.order = .unplaced }
             if source.users == 0 && source.metadata != nil && !cold.contains(where: { $0 === source }) { cold.append(source) }
         }
         // Detach strong cold owners and their cache identities under lock;
@@ -387,23 +442,46 @@ final class RasterBackend: @unchecked Sendable {
         guard pending < metadataLimit else { lock.unlock(); return false }
         source.failure = nil; source.transient = nil; source.fetched = nil; source.metadata = nil; source.input = nil
         source.wants.removeAll()
-        // Asked again as its views are now (`urge`), not as they were.
-        source.urgent = false
+        // Asked again as its views are now (`updateOrders`), not as they were.
+        source.order = .unplaced
         lock.unlock()
         exact_raster_session_control(id, 5); wake()
         return true
     }
+    /// Update each source's best viewport order under one lock and push changed
+    /// priorities to active `URLSessionDataTask`s outside the lock.
+    func updateOrders(_ updates: [(RasterSource, RasterOrder)]) {
+        guard !updates.isEmpty else { return }
+        var remoteChanges: [(String, RasterOrder)] = []
+        lock.lock()
+        for (source, order) in updates {
+            let previous = source.order
+            source.order = order
+            if source.inspecting,
+               order.taskPriority != previous.taskPriority || (order.urgent && !previous.urgent) {
+                remoteChanges.append((source.name, order))
+            }
+        }
+        lock.unlock()
+        for (name, order) in remoteChanges {
+            if let url = RasterInput.remote(name) {
+                RasterInput.setPriority(url, taskPriority: order.taskPriority, urgent: order.urgent)
+            }
+        }
+    }
     /// A view that fills the screen shows `source`: its download goes first,
     /// one under way too.
     func urge(_ source: RasterSource) {
-        lock.lock(); let was = source.urgent; source.urgent = true; let running = source.inspecting; lock.unlock()
-        if !was, running, let url = RasterInput.remote(source.name) { RasterInput.promote(url) }
+        updateOrders([(source, RasterOrder(priority: 0, rank: RasterOrder.fillsScreenRank, urgent: true))])
     }
     func inspectOne() -> Bool {
         lock.lock()
         let source = stopped || paused ? nil : sources.values.compactMap(\.value).filter {
             $0.users > 0 && !$0.inspecting && $0.metadata == nil && $0.failure == nil
-        }.min { $0.id < $1.id }
+        }.min { lhs, rhs in
+            if lhs.order != rhs.order { return lhs.order < rhs.order }
+            return lhs.id < rhs.id
+        }
         source?.inspecting = true
         let cancellation = source?.cancellation
         let fetched = source?.fetched
@@ -414,12 +492,12 @@ final class RasterBackend: @unchecked Sendable {
         // and stays `inspecting` (so its release cancels it) until its body
         // is here: the workers go on reading headers and decoding meanwhile.
         if fetched == nil, let url = RasterInput.remote(source.name) {
-            // Asked as the download starts, so a view that came to fill the screen meanwhile counts.
-            let urgent = { [weak self, weak source] () -> Bool in
-                guard let self, let source else { return false }
-                self.lock.lock(); defer { self.lock.unlock() }; return source.urgent
+            // Read live viewport order as the download starts, so a scroll meanwhile counts.
+            let currentOrder = { [weak self, weak source] () -> RasterOrder in
+                guard let self, let source else { return .unplaced }
+                self.lock.lock(); defer { self.lock.unlock() }; return source.order
             }
-            RasterInput.fetch(url, urgent: urgent, cancellation: cancellation) { [weak self] result in self?.downloaded(source, cancellation, result) }
+            RasterInput.fetch(url, order: currentOrder, cancellation: cancellation) { [weak self] result in self?.downloaded(source, cancellation, result) }
             return true
         }
         // A package's picture is asked of its implementation, on the main thread.
@@ -521,6 +599,7 @@ final class RasterBackend: @unchecked Sendable {
             demand.source = source.id; demand.generation = source.id
             demand.width = UInt32(plan.width); demand.height = UInt32(plan.height)
             demand.priority = snap.mayShow ? 0 : 1
+            demand.rank = snap.rank
             demand.natural_width = UInt32(metadata.naturalSize.width); demand.natural_height = UInt32(metadata.naturalSize.height)
             demand.encoded_bytes = UInt64(metadata.encodedBytes); demand.header_bytes = UInt64(metadata.headerBytes)
             demand.stride = UInt64(plan.stride); demand.scratch_bytes = UInt64(plan.scratchBytes)
@@ -538,6 +617,7 @@ final class RasterBackend: @unchecked Sendable {
             guard request != 0 else { _ = want.finishSubmit(nil); needsWake = true; continue }
             let outcome = RasterWantOutcome(
                 request: request,
+                demand: demand,
                 requestedPixel: pixel,
                 offeredPixel: offered,
                 variant: plan.variant,
@@ -548,6 +628,8 @@ final class RasterBackend: @unchecked Sendable {
             switch want.finishSubmit(outcome) {
             case .accepted:
                 break
+            case .acceptedRefresh:
+                needsWake = true
             case .stale:
                 exact_raster_cancel(id, request)
                 needsWake = true
@@ -677,10 +759,10 @@ final class RasterBackend: @unchecked Sendable {
     func setPaused(_ paused: Bool) {
         lock.lock(); self.paused = paused
         var wants: [RasterWant] = []
-        // Asked again on resume as its views are then (`urge`).
+        // Asked again on resume as its views are then (`updateOrders`).
         if paused {
             for source in sources.values.compactMap(\.value) {
-                source.urgent = false
+                source.order = .unplaced
                 wants += source.wants
                 source.wants.removeAll()
             }

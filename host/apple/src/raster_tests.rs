@@ -26,6 +26,7 @@ fn provider_charge_outlives_session_and_duplicate_stale_delivery() {
         scratch_bytes: 65536,
         priority: 0,
         variant: variant::OWN8,
+        rank: 0,
     };
     let first = request(session, demand);
     let second = request(session, RasterDemand { view: 8, ..demand });
@@ -76,6 +77,7 @@ fn accepted_same_view_replacement_bounds_ffi_ids_and_refused_keeps_old() {
         scratch_bytes: 4,
         priority: 1,
         variant: variant::OWN8,
+        rank: 0,
     };
     let mut current = 0;
     for _ in 0..4000 {
@@ -121,6 +123,7 @@ fn native_destructor_reenters_charge_release_after_session_shutdown() {
         scratch_bytes: 4,
         priority: 0,
         variant: variant::OWN8,
+        rank: 0,
     };
     let request = request(session, d);
     let work = next_decode(0, 0);
@@ -164,6 +167,7 @@ fn session_control_op_6_updates_process_decode_concurrency() {
         scratch_bytes: 4,
         priority: 0,
         variant: variant::OWN8,
+        rank: 0,
     };
     for i in 1..=5 {
         assert_ne!(request(session, make(i)), 0);
@@ -184,5 +188,64 @@ fn session_control_op_6_updates_process_decode_concurrency() {
         fail(w.permit);
         charge_release(w.charge);
     }
+    session_control(session, 3);
+}
+
+#[test]
+fn rank_orders_queued_decodes_and_updates_in_place_through_abi() {
+    let _serial = SERIAL.lock().unwrap();
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            Gate::process().set_running_limit(self.0);
+        }
+    }
+    let _restore = Restore(Gate::process().running_limit());
+    session_control(1, 6);
+    let session = session_create(0);
+    let make = |id: u64, priority: u32, rank: u32| RasterDemand {
+        view: id,
+        view_generation: 1,
+        source: id,
+        generation: 1,
+        width: 1,
+        height: 1,
+        natural_width: 1,
+        natural_height: 1,
+        encoded_bytes: 20,
+        header_bytes: 20,
+        stride: 4,
+        scratch_bytes: 4,
+        priority,
+        variant: variant::OWN8,
+        rank,
+    };
+    let r1 = request(session, make(1, 1, 10));
+    let r2 = request(session, make(2, 0, 500));
+    let r3 = request(session, make(3, 0, 50));
+    assert!(r1 != 0 && r2 != 0 && r3 != 0);
+
+    // Source 3 (Visible, rank 50) admits first despite being created last.
+    let w1 = next_decode(0, 0);
+    assert_eq!(w1.source, 3);
+
+    // Promoting queued source 1 to Visible rank 1 keeps its request id and beats source 2.
+    let r1_updated = request(session, make(1, 0, 1));
+    assert_eq!(r1_updated, r1);
+    // Updating in-flight source 3 does not cancel it.
+    let r3_updated = request(session, make(3, 1, 900));
+    assert_eq!(r3_updated, r3);
+    assert_eq!(is_cancelled(w1.permit), 0);
+
+    fail(w1.permit);
+    charge_release(w1.charge);
+    let w2 = next_decode(0, 0);
+    assert_eq!(w2.source, 1);
+    fail(w2.permit);
+    charge_release(w2.charge);
+    let w3 = next_decode(0, 0);
+    assert_eq!(w3.source, 2);
+    fail(w3.permit);
+    charge_release(w3.charge);
     session_control(session, 3);
 }

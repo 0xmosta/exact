@@ -79,6 +79,7 @@ fn demand(
         metadata: header.metadata,
         cost: decode.cost,
         priority: Priority::Visible,
+        rank: 1,
     })
 }
 
@@ -161,6 +162,7 @@ impl Read {
                 let demand = Demand {
                     view,
                     priority: Priority::Visible,
+                    rank: 1,
                     ..published
                 };
                 if let Ok(request) = backend.session.request_cached(demand) {

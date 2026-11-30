@@ -202,14 +202,37 @@ package final class RasterInput: @unchecked Sendable {
     /// asked as it starts) goes first, with the longer whole-load bound
     /// (`RasterRetry`).
     package static func fetch(_ url: URL, urgent: (() -> Bool)? = nil, cancellation: RasterCancellation, done: @escaping (Result<RasterInput, Error>) -> Void) {
-        RasterDownload(url: url, urgency: urgent).start(cancellation) { result in
+        let priority: (() -> (Float, Bool))? = urgent.map { check in
+            { let u = check(); return (u ? URLSessionTask.highPriority : URLSessionTask.defaultPriority, u) }
+        }
+        fetch(url, priority: priority, cancellation: cancellation, done: done)
+    }
+    /// Internal overload reading live `(taskPriority, urgent)` from the loader's viewport rank.
+    static func fetch(_ url: URL, order: @escaping () -> RasterOrder, cancellation: RasterCancellation, done: @escaping (Result<RasterInput, Error>) -> Void) {
+        fetch(url, priority: { let o = order(); return (o.taskPriority, o.urgent) }, cancellation: cancellation, done: done)
+    }
+    private static func fetch(_ url: URL, priority: (() -> (Float, Bool))?, cancellation: RasterCancellation, done: @escaping (Result<RasterInput, Error>) -> Void) {
+        RasterDownload(url: url, priorityProvider: priority).start(cancellation) { result in
             done(result.map { Self.fromDownload($0.0, url: url, status: $0.1) })
         }
     }
     /// Every download of `url` under way now fills the screen: it goes first,
     /// with the longer whole-load bound from its ask (one about to start asks
     /// its `urgent` as it does).
-    static func promote(_ url: URL) { RasterDownloads.shared.promote(url) }
+    static func promote(_ url: URL) {
+        setPriority(url, taskPriority: URLSessionTask.highPriority, urgent: true)
+    }
+    /// Dynamically update `URLSessionTask.priority` for active downloads of `url`
+    /// as its viewport rank changes; promotes to the urgent timeout when `urgent` is true.
+    static func setPriority(_ url: URL, taskPriority: Float, urgent: Bool) {
+        RasterDownloads.shared.setPriority(url, taskPriority: taskPriority, urgent: urgent)
+    }
+    #if DEBUG
+    /// Read the active `URLSessionTask.priority` for `url` after pending priority updates settle.
+    static func testTaskPriority(for url: URL) -> Float? {
+        RasterDownloads.shared.testTaskPriority(for: url)
+    }
+    #endif
     /// A `data:` URL's bytes: base64 after `;base64`, else percent-decoded;
     /// whitespace and percent escapes in base64 forgiven, as browsers do.
     static func dataURL(_ name: String) -> Data? {
@@ -317,17 +340,17 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
     /// load has the longer bound, from when it was asked for (`promote`).
     /// Set before the download is published, then only on the sessions' queue.
     fileprivate var urgent = false
-    private let urgency: (() -> Bool)?
+    private let priorityProvider: (() -> (Float, Bool))?
     /// When it was asked for, on the monotonic clock; the bound's timer and
     /// its generation, so a superseded timer's cancel does nothing.
     fileprivate var asked = DispatchTime.now()
     fileprivate var task: URLSessionDataTask?
     private var bound: DispatchSourceTimer?
     private var armed = 0
-    init(url: URL, policy: URLRequest.CachePolicy = .useProtocolCachePolicy, urgency: (() -> Bool)? = nil) {
+    init(url: URL, policy: URLRequest.CachePolicy = .useProtocolCachePolicy, priorityProvider: (() -> (Float, Bool))? = nil) {
         self.url = url
         self.policy = policy
-        self.urgency = urgency
+        self.priorityProvider = priorityProvider
         self.threshold = RasterInput.spoolThreshold
         super.init()
     }
@@ -367,12 +390,15 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
         }
         self.done = done; self.cancellation = cancellation
         requested = Date()
-        // Published with its task, its ask and its urgency set (`RasterDownloads.task`).
-        let task = RasterDownloads.shared.task(url, policy: policy, urgent: urgency?() == true, for: self)
+        let initial = priorityProvider?() ?? (URLSessionTask.defaultPriority, false)
+        // Published with its task, its ask and its priority set (`RasterDownloads.task`).
+        let task = RasterDownloads.shared.task(url, policy: policy, taskPriority: initial.0, urgent: initial.1, for: self)
         cancellation.install { task.cancel() }
         RasterDownloads.shared.queue.addOperation { [self] in
-            // One whose picture came to fill the screen since it was asked.
-            if !urgent, urgency?() == true { urgent = true; task.priority = URLSessionTask.highPriority }
+            // Re-read viewport priority on the session queue in case the view scrolled since ask.
+            if let current = priorityProvider?() {
+                setPriority(current.0, urgent: current.1)
+            }
             arm()
         }
         task.resume()
@@ -416,11 +442,16 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
         }
         bound = timer; timer.resume()
     }
-    /// Its picture now fills the screen: its task goes first, and its whole
-    /// load has the longer bound from when it was asked for. On the sessions' queue.
-    fileprivate func promote() {
-        guard !urgent, done != nil else { return }
-        urgent = true; task?.priority = URLSessionTask.highPriority; arm()
+    /// Dynamically update `URLSessionTask.priority`; promoting to `urgent` also
+    /// extends the whole-load bound counted from when it was asked for. On the sessions' queue.
+    fileprivate func setPriority(_ taskPriority: Float, urgent: Bool) {
+        guard done != nil else { return }
+        let target = urgent ? URLSessionTask.highPriority : taskPriority
+        if task?.priority != target { task?.priority = target }
+        if urgent, !self.urgent {
+            self.urgent = true
+            arm()
+        }
     }
     private func finish() {
         cancellation?.clear()
@@ -589,22 +620,29 @@ private final class RasterDownloads: NSObject, URLSessionDataDelegate, @unchecke
     /// URLs whose server said when to ask again (`Retry-After`), until then,
     /// with its answer: at most 256, the others ending soonest first to go.
     private var coolingURLs: [URL: (until: DispatchTime, status: RasterHTTPStatus)] = [:]
-    func task(_ url: URL, policy: URLRequest.CachePolicy, urgent: Bool, for download: RasterDownload) -> URLSessionDataTask {
+    func task(_ url: URL, policy: URLRequest.CachePolicy, taskPriority: Float, urgent: Bool, for download: RasterDownload) -> URLSessionDataTask {
         lock.lock(); defer { lock.unlock() }
         let session = sessions[policy.rawValue] ?? URLSession(configuration: Self.configuration(policy), delegate: self, delegateQueue: queue)
         sessions[policy.rawValue] = session
         let task = session.dataTask(with: url)
-        // A hint: URLSession serves the others as well.
-        if urgent { task.priority = URLSessionTask.highPriority }
+        task.priority = urgent ? URLSessionTask.highPriority : taskPriority
         download.urgent = urgent; download.task = task; download.asked = .now()
         downloads[ObjectIdentifier(task)] = download
         return task
     }
-    /// Every download of `url` under way now fills the screen (`RasterDownload.promote`).
-    func promote(_ url: URL) {
+    /// Dynamically update `URLSessionTask.priority` for active downloads of `url`.
+    func setPriority(_ url: URL, taskPriority: Float, urgent: Bool) {
         lock.lock(); let matching = downloads.values.filter { $0.url == url }; lock.unlock()
-        queue.addOperation { matching.forEach { $0.promote() } }
+        guard !matching.isEmpty else { return }
+        queue.addOperation { matching.forEach { $0.setPriority(taskPriority, urgent: urgent) } }
     }
+    #if DEBUG
+    func testTaskPriority(for url: URL) -> Float? {
+        queue.waitUntilAllOperationsAreFinished()
+        lock.lock(); defer { lock.unlock() }
+        return downloads.values.first { $0.url == url }?.task?.priority
+    }
+    #endif
     func cooling(_ url: URL) -> RasterHTTPStatus? {
         lock.lock(); defer { lock.unlock() }
         guard let entry = coolingURLs[url], entry.until > .now() else { return nil }

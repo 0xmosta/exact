@@ -27,6 +27,7 @@ pub struct RasterDemand {
     pub header_bytes: u64,
     pub stride: u64,
     pub scratch_bytes: u64,
+    pub rank: u32,
 }
 
 /// A reserved decode and its preallocation charge. Zero permit means no work.
@@ -247,6 +248,7 @@ pub fn request(id: u64, d: RasterDemand) -> u64 {
         } else {
             Priority::Overscan
         },
+        rank: d.rank,
     };
     let request = match core.request(demand) {
         Ok(request) => request,

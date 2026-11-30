@@ -128,6 +128,7 @@ typedef struct ExactRasterDemand {
     uint32_t priority; /* 0 visible, 1 overscan */
     uint32_t variant;  /* storage (LLP 1100 D7): 1 sRGB8, 2 own-space 8, 3 deep 16F, 4 HDR 16F, 5 reduced 8 */
     uint64_t encoded_bytes, header_bytes, stride, scratch_bytes;
+    uint32_t rank;     /* viewport order within priority (smaller = closer / more urgent) */
 } ExactRasterDemand;
 typedef struct ExactRasterWork {
     uint64_t permit, session, source, generation, charge;

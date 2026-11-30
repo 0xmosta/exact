@@ -33,6 +33,7 @@ fn demand(view: u64, source: u64, output_mib: u64, scratch_mib: u64) -> Demand {
         },
         cost: DecodeCost::checked(1024, pixels.height, scratch_mib * MIB, 0).unwrap(),
         priority: Priority::Visible,
+        rank: 0,
     }
 }
 

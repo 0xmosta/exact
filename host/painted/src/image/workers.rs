@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek, Write};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, RawFd};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 #[cfg(test)]
 use std::time::Duration;
@@ -40,8 +40,30 @@ pub(super) struct SourceOwner {
     transient: Mutex<Option<std::time::Instant>>,
     /// Why it failed, its image's `error` (no link's query: `remote::without_queries`).
     message: Mutex<Option<String>>,
+    /// Packed `(Priority, rank)` (`image::order::pack`), updated as views scroll.
+    order: AtomicU64,
 }
 impl SourceOwner {
+    pub(super) fn order(&self) -> u64 {
+        self.order.load(Ordering::Relaxed)
+    }
+    pub(super) fn set_order(&self, order: u64) {
+        if self.order.load(Ordering::Relaxed) != order {
+            self.order.store(order, Ordering::Relaxed);
+        }
+        if let Some(load) = &self.remote {
+            load.set_order(order);
+        }
+    }
+    pub(super) fn min_order(&self, order: u64) {
+        self.order.fetch_min(order, Ordering::Relaxed);
+        if let Some(load) = &self.remote {
+            load.min_order(order);
+        }
+    }
+    pub(super) fn in_flight_remote(&self) -> bool {
+        self.remote.as_ref().is_some_and(|load| !load.settled())
+    }
     /// The file it reads, when it is one (not an update's bytes): a URL's
     /// is its spool file.
     pub(super) fn file(&self) -> Option<std::path::PathBuf> {
@@ -141,6 +163,10 @@ impl Backend {
     fn for_workers(workers: &Workers) -> Arc<Self> {
         Self::with_downloads(workers, Some(remote::Downloads::process().clone()))
     }
+    #[cfg(test)]
+    pub(super) fn for_workers_local(workers: &Workers) -> Arc<Self> {
+        Self::with_downloads(workers, None)
+    }
     pub fn local() -> Arc<Self> {
         Self::with_downloads(Workers::process(), None)
     }
@@ -192,6 +218,26 @@ impl Backend {
         assets: &Arc<Assets>,
         urgent: bool,
     ) -> Result<Arc<SourceOwner>, Refusal> {
+        let order = if urgent {
+            super::order::pack(
+                exact_raster::Priority::Visible,
+                super::order::RANK_FILLS_SCREEN,
+            )
+        } else {
+            super::order::pack(exact_raster::Priority::Visible, 1)
+        };
+        self.source_ranked(generation, name, assets, urgent, order)
+    }
+    /// [`Backend::source`] with an initial packed viewport order
+    /// (`image::order::pack`) for header inspection and remote downloads.
+    pub(super) fn source_ranked(
+        self: &Arc<Self>,
+        generation: u64,
+        name: &str,
+        assets: &Arc<Assets>,
+        urgent: bool,
+        order: u64,
+    ) -> Result<Arc<SourceOwner>, Refusal> {
         Workers::process().start();
         let mut state = self.state.lock().unwrap();
         let mut queued = false;
@@ -203,6 +249,7 @@ impl Backend {
             .iter()
             .find(|s| s.generation == generation && s.name == name)
         {
+            source.min_order(order);
             // Now one that fills the screen: its download, still waiting, goes first.
             if urgent {
                 self.promote(source);
@@ -232,7 +279,7 @@ impl Backend {
                     .as_ref()
                     .ok_or(Refusal::DecodeFailed)
                     .and_then(|downloads| {
-                        downloads.load(name, urgent, move || {
+                        downloads.load_ranked(name, urgent, order, move || {
                             if let Some(backend) = me.upgrade() {
                                 backend.session.wake();
                             }
@@ -254,6 +301,7 @@ impl Backend {
                     remote,
                     transient: Default::default(),
                     message: Default::default(),
+                    order: AtomicU64::new(order),
                 });
                 state.next_source = next;
                 state.sources.insert(source.id, Arc::downgrade(&source));
@@ -366,6 +414,7 @@ impl Backend {
                 .request_cached(exact_raster::Demand {
                     view: demand.view,
                     priority: demand.priority,
+                    rank: demand.rank,
                     ..p
                 })
                 .ok()
@@ -432,8 +481,9 @@ impl Backend {
             }
         }
     }
-    fn prepare(&self) -> bool {
-        let owners = self.owners();
+    pub(super) fn prepare(&self) -> bool {
+        let mut owners = self.owners();
+        owners.sort_unstable_by_key(|source| (source.order(), source.id));
         let source = owners.iter().find(|source| {
             if source.remote.as_ref().is_some_and(|load| !load.settled()) {
                 return false;
@@ -690,12 +740,20 @@ fn bounded(file: std::fs::File) -> Result<(Box<dyn Input>, u64), Refusal> {
     Ok((Box::new(file), metadata.len()))
 }
 
-struct Workers {
+pub(super) struct Workers {
     gate: Gate,
     backends: Mutex<Vec<Weak<Backend>>>,
     cursor: Mutex<usize>,
 }
 impl Workers {
+    #[cfg(test)]
+    pub(super) fn isolated(gate: Gate) -> Self {
+        Self {
+            gate,
+            backends: Mutex::new(Vec::new()),
+            cursor: Mutex::new(0),
+        }
+    }
     fn worker_count() -> usize {
         exact_raster::default_running_decodes()
     }

@@ -181,6 +181,8 @@ pub struct Demand {
     pub metadata: Metadata,
     pub cost: DecodeCost,
     pub priority: Priority,
+    /// Ordering within [`Priority`]; smaller values are admitted first.
+    pub rank: u32,
 }
 
 /// Opaque, process-unique ID; native FFI preserves all 64 bits.

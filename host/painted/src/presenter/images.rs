@@ -264,6 +264,30 @@ impl<D: DataSource> Presenter<D> {
                 Some((*a, *b, *d, boxes(g).map(|(_, s)| s.rect)))
             })
             .collect();
+        self.images.scroll_tracker.update(&self.scroll, moved);
+        let tracker = std::mem::take(&mut self.images.scroll_tracker);
+        let page_travel = tracker.get(PAGE).unwrap_or((0., 0.));
+        let non_page_travel = tracker.has_non_page();
+        let row_groups = self.brush.row_groups();
+        let travel_for = |id: ViewId, box_index: usize| -> (f32, f32) {
+            for (g, a, b) in row_groups.iter().rev() {
+                if (*a..*b).contains(&box_index) {
+                    if let Some(v) = tracker.get(*g) {
+                        return v;
+                    }
+                }
+            }
+            if non_page_travel {
+                let mut cur = host.kernel().node(id).and_then(|n| n.parent);
+                while let Some(parent) = cur {
+                    if let Some(v) = tracker.get(parent) {
+                        return v;
+                    }
+                    cur = host.kernel().node(parent).and_then(|n| n.parent);
+                }
+            }
+            page_travel
+        };
         let viewport = self.viewport;
         self.images.screen = (viewport.0 * self.brush.scale, viewport.1 * self.brush.scale);
         self.images.paint_with(self.brush.text.clone());
@@ -272,25 +296,53 @@ impl<D: DataSource> Presenter<D> {
         let boot_visible_only = self.images.boot_visible_only;
         let status_sizes = self.images.status_sizes.clone();
         let bar_sizes = self.images.bar_sizes.clone();
-        let placed = |id: ViewId| -> Option<bool> {
+        let placed = |id: ViewId| -> crate::image::order::Placement {
+            use crate::image::order::{score_rect, Placement, RANK_UNPLACED};
             if status_sizes.contains_key(&id) || bar_sizes.contains_key(&id) {
-                return Some(true);
+                return Placement {
+                    visible: true,
+                    on_screen: true,
+                    rank: 1,
+                };
             }
             if hidden(id) {
-                return Some(false);
+                return Placement {
+                    visible: false,
+                    on_screen: false,
+                    rank: RANK_UNPLACED,
+                };
             }
             let Some((i, b)) = boxes(&id) else {
-                return boot_visible_only.then(|| {
-                    host.kernel().node(id).is_some_and(|n| {
-                        let f = n.frame;
-                        f.x < viewport.0
-                            && f.y < viewport.1
-                            && f.x + f.width.max(1.) > 0.
-                            && f.y + f.height.max(1.) > 0.
-                    })
-                });
+                if boot_visible_only {
+                    return host.kernel().node(id).map_or(
+                        Placement {
+                            visible: false,
+                            on_screen: false,
+                            rank: RANK_UNPLACED,
+                        },
+                        |n| {
+                            let f = n.frame;
+                            let (on_screen, rank) = score_rect(
+                                (f.x, f.y, f.width, f.height),
+                                None,
+                                viewport,
+                                page_travel,
+                            );
+                            Placement {
+                                visible: on_screen,
+                                on_screen,
+                                rank,
+                            }
+                        },
+                    );
+                }
+                return Placement {
+                    visible: true,
+                    on_screen: false,
+                    rank: RANK_UNPLACED,
+                };
             };
-            let (mut x, mut y, mut w, mut h) = b.rect;
+            let (mut x, mut y, w, h) = b.rect;
             let mut clip = b.clip;
             let mut moved_any = false;
             for (_, _, d, port) in shifts
@@ -309,32 +361,21 @@ impl<D: DataSource> Presenter<D> {
                 };
                 moved_any = true;
             }
-            // An auto-sized first load has no natural dimensions yet. Permit
-            // that point to load; its accepted backing will supply geometry.
-            w = w.max(1.);
-            h = h.max(1.);
-            if let Some((cx, cy, cw, ch)) = clip {
-                let right = (x + w).min(cx + cw);
-                let bottom = (y + h).min(cy + ch);
-                x = x.max(cx);
-                y = y.max(cy);
-                w = right - x;
-                h = bottom - y;
+            let travel = travel_for(id, i);
+            let (on_screen, rank) = score_rect((x, y, w, h), clip, viewport, travel);
+            let visible = if initial_mounts || *AT_MOUNT {
+                true
+            } else {
+                on_screen
+            };
+            Placement {
+                visible,
+                on_screen,
+                rank,
             }
-            Some(w > 0. && h > 0. && x < viewport.0 && y < viewport.1 && x + w > 0. && y + h > 0.)
         };
-        // In the viewport, its box painted there: what a retry and a download's urgency go by.
-        let on_screen = |id: ViewId| placed(id) == Some(true);
-        // Asked for: in the viewport or with no box yet (a first load), or
-        // mounted where pictures are asked at mount.
-        let visible = |id: ViewId| {
-            if initial_mounts || *AT_MOUNT {
-                return !hidden(id);
-            }
-            placed(id).unwrap_or(true)
-        };
-        let reports =
-            (self.images).sync_shown(host.kernel(), &live, self.brush.scale, &visible, &on_screen);
+        let reports = (self.images).sync_placed(host.kernel(), &live, self.brush.scale, &placed);
+        self.images.scroll_tracker = tracker;
         self.images.box_index = index
             .into_inner()
             .map(|index| (self.boxes_serial, order_epoch, index));

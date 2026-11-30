@@ -112,6 +112,7 @@ impl Publisher {
             metadata,
             cost,
             priority: Priority::Visible,
+            rank: 0,
         };
         let mut weak = Weak::new();
         let stored = backend.session.publish(demand, |charge| {

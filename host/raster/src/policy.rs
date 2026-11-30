@@ -356,8 +356,9 @@ impl Gate {
             }),
         }
     }
-    /// Round-robin sessions, visible before overscan within each. Reservations
-    /// and a session delivery cell are acquired atomically before returning.
+    /// Round-robin sessions, visible before overscan and lower rank before
+    /// higher within each. Reservations and a session delivery cell are
+    /// acquired atomically before returning.
     pub fn next_decode(&self) -> Option<DecodePermit> {
         loop {
             let mut garbage = Vec::new();
@@ -379,18 +380,18 @@ impl Gate {
                     .iter()
                     .filter(|(_, e)| matches!(e.phase, Phase::Queued { .. }))
                     .map(|(key, e)| {
-                        let priority = e
+                        let (priority, rank) = e
                             .requests
                             .iter()
                             .filter_map(|r| session.requests.get(r))
-                            .map(|b| b.demand.priority)
+                            .map(|b| (b.demand.priority, b.demand.rank))
                             .min()
-                            .unwrap_or(Priority::Overscan);
-                        (priority, e.id, *key)
+                            .unwrap_or((Priority::Overscan, u32::MAX));
+                        (priority, rank, e.id, *key)
                     })
                     .collect();
                 candidates.sort_unstable();
-                for (_, _, key) in candidates {
+                for (_, _, _, key) in candidates {
                     let cost = session.entries[&key].demand.cost;
                     let available = session.account.available();
                     if cost.peak().unwrap() > available {
