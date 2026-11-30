@@ -14,105 +14,373 @@
 import CryptoKit
 import Foundation
 
-/// One bounded HTTP rung. URLSession's completion-handler API buffers an
-/// entire response before the caller can inspect it; the loader instead owns
-/// a data delegate so every chunk is stopped at the rung's limit. Redirects
-/// stay on the app origin before another request is issued.
-private final class BoundedFetch: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
-    struct Failure: Error { let message: String }
+/// Shared bounded HTTP pool for a dev connection and its live generation's
+/// deferred assets (LLP 1023 D2–D3, LLP 1023.001 §2). One ephemeral URLSession
+/// runs on a serial background OperationQueue so chunks stop at each task's
+/// ceiling, redirects and final responses stay same-origin, and SHA-256
+/// verification runs off the main thread.
+final class BoundedFetchPool: @unchecked Sendable {
+    struct Failure: Error, LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
     typealias Completion = (Result<(Data, HTTPURLResponse), Failure>) -> Void
 
-    let origin: URL
-    let limit: Int
-    let completion: Completion
-    private var bytes = Data()
-    private var response: HTTPURLResponse?
-    private var finished = false
-    private var task: URLSessionDataTask?
-    private lazy var session: URLSession = {
+    final class Handle {
+        private let cancelBody: () -> Void
+        init(_ cancelBody: @escaping () -> Void) { self.cancelBody = cancelBody }
+        func cancel() { cancelBody() }
+    }
+
+    private final class Box<T>: @unchecked Sendable {
+        var value: T
+        init(_ value: T) { self.value = value }
+    }
+
+    private final class TaskState {
+        let limit: Int
+        let expectedCount: Int?
+        let expectedSHA256: String?
+        let completion: Completion
+        var task: URLSessionDataTask?
+        // Accessed exclusively on the serial delegateQueue.
+        var bytes = Data()
+        var response: HTTPURLResponse?
+        var hasher: SHA256?
+
+        init(limit: Int, expectedCount: Int?, expectedSHA256: String?, completion: @escaping Completion) {
+            self.limit = limit
+            self.expectedCount = expectedCount
+            self.expectedSHA256 = expectedSHA256
+            self.completion = completion
+            self.hasher = expectedSHA256 != nil ? SHA256() : nil
+        }
+    }
+
+    private final class Delegate: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+        let origin: URL
+        private let lock = NSLock()
+        private var states: [Int: TaskState] = [:]
+        #if DEBUG
+        private var offMainVerifications = 0
+        private var onMainVerifications = 0
+        var verifiedOffMain: Int { lock.withLock { offMainVerifications } }
+        var verifiedOnMain: Int { lock.withLock { onMainVerifications } }
+        #endif
+
+        init(origin: URL) { self.origin = origin }
+
+        func register(_ id: Int, state: TaskState) { lock.withLock { states[id] = state } }
+        private func lookup(_ id: Int) -> TaskState? { lock.withLock { states[id] } }
+        private func take(_ id: Int) -> TaskState? { lock.withLock { states.removeValue(forKey: id) } }
+        private func drainAll() -> [TaskState] {
+            lock.withLock { let all = Array(states.values); states.removeAll(); return all }
+        }
+
+        func cancel(_ id: Int) {
+            guard let state = take(id) else { return }
+            state.task?.cancel()
+            state.completion(.failure(Failure(message: "cancelled")))
+        }
+
+        private func fail(_ task: URLSessionTask, message: String) {
+            guard let state = take(task.taskIdentifier) else { return }
+            task.cancel()
+            state.completion(.failure(Failure(message: message)))
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard lookup(task.taskIdentifier) != nil else {
+                completionHandler(nil)
+                return
+            }
+            guard let next = request.url, PlanURL.sameOrigin(next, origin) else {
+                completionHandler(nil)
+                fail(task, message: "refused cross-origin redirect to \(request.url?.absoluteString ?? "an invalid URL")")
+                return
+            }
+            completionHandler(request)
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let state = lookup(dataTask.taskIdentifier) else {
+                completionHandler(.cancel)
+                return
+            }
+            guard let http = response as? HTTPURLResponse,
+                  let final = http.url,
+                  PlanURL.sameOrigin(final, origin) else {
+                completionHandler(.cancel)
+                fail(dataTask, message: "refused a response outside the app origin")
+                return
+            }
+            if state.expectedSHA256 != nil && http.statusCode != 200 {
+                completionHandler(.cancel)
+                fail(dataTask, message: "HTTP \(http.statusCode)")
+                return
+            }
+            if response.expectedContentLength > Int64(state.limit) {
+                completionHandler(.cancel)
+                fail(dataTask, message: "response exceeded the \(state.limit)-byte limit")
+                return
+            }
+            state.bytes.removeAll(keepingCapacity: false)
+            if response.expectedContentLength > 0 {
+                state.bytes.reserveCapacity(min(Int(response.expectedContentLength), 16 * 1024 * 1024))
+            }
+            state.hasher = state.expectedSHA256 != nil ? SHA256() : nil
+            state.response = http
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard let state = lookup(dataTask.taskIdentifier) else { return }
+            guard data.count <= state.limit - state.bytes.count else {
+                fail(dataTask, message: "response exceeded the \(state.limit)-byte limit")
+                return
+            }
+            state.bytes.append(data)
+            state.hasher?.update(data: data)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            guard let state = take(task.taskIdentifier) else { return }
+            if let error {
+                state.completion(.failure(Failure(message: error.localizedDescription)))
+                return
+            }
+            guard let response = state.response else {
+                state.completion(.failure(Failure(message: "response had no HTTP status")))
+                return
+            }
+            if let expectedCount = state.expectedCount, state.bytes.count != expectedCount {
+                state.completion(.failure(Failure(message: "response length \(state.bytes.count) did not match expected \(expectedCount)")))
+                return
+            }
+            if let expectedSHA256 = state.expectedSHA256 {
+                #if DEBUG
+                let onMain = Thread.isMainThread
+                lock.lock()
+                if onMain { onMainVerifications += 1 } else { offMainVerifications += 1 }
+                lock.unlock()
+                #endif
+                let digest = PlanURL.hex((state.hasher ?? SHA256()).finalize())
+                guard digest == expectedSHA256 else {
+                    state.completion(.failure(Failure(message: "SHA-256 mismatch")))
+                    return
+                }
+            }
+            state.completion(.success((state.bytes, response)))
+        }
+
+        func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+            let message = error?.localizedDescription ?? "session invalidated"
+            for state in drainAll() {
+                state.completion(.failure(Failure(message: message)))
+            }
+        }
+    }
+
+    private let delegate: Delegate
+    let session: URLSession
+    let delegateQueue: OperationQueue
+    #if DEBUG
+    var verifiedOffMain: Int { delegate.verifiedOffMain }
+    var verifiedOnMain: Int { delegate.verifiedOnMain }
+    #endif
+
+    init(origin: URL) {
+        let queue = OperationQueue()
+        queue.name = "dev.exact.plan-url.fetch"
+        queue.maxConcurrentOperationCount = 1
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 30
-        return URLSession(configuration: config, delegate: self, delegateQueue: .main)
-    }()
-
-    init(origin: URL, limit: Int, completion: @escaping Completion) {
-        self.origin = origin
-        self.limit = limit
-        self.completion = completion
+        let delegate = Delegate(origin: origin)
+        self.delegateQueue = queue
+        self.delegate = delegate
+        self.session = URLSession(configuration: config, delegate: delegate, delegateQueue: queue)
     }
 
-    func start(_ request: URLRequest) {
-        let task = session.dataTask(with: request)
-        self.task = task
-        task.resume()
-    }
-
-    func cancel() {
-        finish(.failure(Failure(message: "cancelled")))
-    }
-
-    private func finish(_ result: Result<(Data, HTTPURLResponse), Failure>) {
-        guard !finished else { return }
-        finished = true
-        task?.cancel()
+    deinit {
         session.invalidateAndCancel()
-        completion(result)
     }
 
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        guard let next = request.url, PlanURL.sameOrigin(next, origin) else {
-            finish(.failure(Failure(message: "refused cross-origin redirect to \(request.url?.absoluteString ?? "an invalid URL")")))
-            completionHandler(nil)
-            return
-        }
-        completionHandler(request)
+    @discardableResult
+    func start(
+        _ request: URLRequest,
+        limit: Int,
+        expectedCount: Int? = nil,
+        expectedSHA256: String? = nil,
+        completion: @escaping Completion
+    ) -> Handle {
+        let task = session.dataTask(with: request)
+        let id = task.taskIdentifier
+        let state = TaskState(limit: limit, expectedCount: expectedCount, expectedSHA256: expectedSHA256, completion: completion)
+        state.task = task
+        delegate.register(id, state: state)
+        task.resume()
+        return Handle { [weak delegate] in delegate?.cancel(id) }
     }
 
-    func urlSession(
-        _ session: URLSession,
-        dataTask: URLSessionDataTask,
-        didReceive response: URLResponse,
-        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
-    ) {
-        guard let http = response as? HTTPURLResponse,
-              let final = http.url,
-              PlanURL.sameOrigin(final, origin) else {
-            finish(.failure(Failure(message: "refused a response outside the app origin")))
-            completionHandler(.cancel)
-            return
+    /// Synchronous verified fetch for an on-demand deferred asset. Safe on any
+    /// thread including main because URLSession delegates and SHA-256 run on
+    /// `delegateQueue`, never on main.
+    func fetchVerifiedSync(_ url: URL, count: Int, sha256: String) throws -> Data {
+        precondition(OperationQueue.current !== delegateQueue, "cannot block the fetch pool's delegate queue")
+        var request = URLRequest(url: url)
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        let done = DispatchSemaphore(value: 0)
+        let outcome = Box<Result<Data, Error>>(.failure(Failure(message: "no response")))
+        _ = start(request, limit: count, expectedCount: count, expectedSHA256: sha256) { result in
+            outcome.value = result.map(\.0).mapError { $0 as Error }
+            done.signal()
         }
-        if response.expectedContentLength > Int64(limit) {
-            finish(.failure(Failure(message: "response exceeded the \(limit)-byte limit")))
-            completionHandler(.cancel)
-            return
-        }
-        self.response = http
-        completionHandler(.allow)
+        done.wait()
+        return try outcome.value.get()
+    }
+}
+
+/// Private read-only temp file for a verified deferred asset that should not
+/// stay in heap memory (such as `.tex` GPU textures). Owned by the shared asset
+/// holder rather than a single resolver's temp directory, so releasing an older
+/// generation never deletes a file still referenced by its successor.
+private final class DeferredSpoolFile: @unchecked Sendable {
+    let url: URL
+
+    init(_ bytes: Data) throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("exact-dev-asset-\(UUID().uuidString)")
+        try bytes.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: url.path)
+        self.url = url
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard data.count <= limit - bytes.count else {
-            finish(.failure(Failure(message: "response exceeded the \(limit)-byte limit")))
-            return
-        }
-        bytes.append(data)
+    deinit {
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+/// Shared on-demand payload holder for one `(name, sha256, count)` card.
+/// Reused across generations with the exact same digest to coalesce concurrent
+/// reads and avoid re-downloading unchanged assets without retaining old pools.
+private final class SharedDeferredAsset: @unchecked Sendable {
+    private final class Attempt {
+        var result: Result<Data, Error>?
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error {
-            finish(.failure(Failure(message: error.localizedDescription)))
-        } else if let response {
-            finish(.success((bytes, response)))
-        } else {
-            finish(.failure(Failure(message: "response had no HTTP status")))
+    let sha256: String
+    let count: Int
+    let isTexture: Bool
+    private let condition = NSCondition()
+    private var cachedData: Data?
+    private var spooled: DeferredSpoolFile?
+    private var activeAttempt: Attempt?
+
+    init(sha256: String, count: Int, isTexture: Bool, preloaded: Data? = nil) {
+        self.sha256 = sha256
+        self.count = count
+        self.isTexture = isTexture
+        if let preloaded {
+            if isTexture, let file = try? DeferredSpoolFile(preloaded) { spooled = file }
+            else { cachedData = preloaded }
+        }
+    }
+
+    func loadedBytes() -> Data? {
+        condition.lock()
+        let data = cachedData
+        let file = spooled
+        condition.unlock()
+        if let data { return data }
+        if let file { return try? Data(contentsOf: file.url) }
+        return nil
+    }
+
+    func load(cacheBytes: Bool, fetch: () throws -> Data) throws -> Data {
+        condition.lock()
+        if let data = cachedData {
+            condition.unlock()
+            return data
+        }
+        if let file = spooled {
+            condition.unlock()
+            return try Data(contentsOf: file.url)
+        }
+        if let attempt = activeAttempt {
+            while attempt.result == nil { condition.wait() }
+            let result = attempt.result!
+            condition.unlock()
+            return try result.get()
+        }
+        let attempt = Attempt()
+        activeAttempt = attempt
+        condition.unlock()
+
+        let result = Result { try fetch() }
+        var newSpool: DeferredSpoolFile?
+        if case let .success(data) = result, isTexture || !cacheBytes {
+            newSpool = try? DeferredSpoolFile(data)
+        }
+
+        condition.lock()
+        if case let .success(data) = result {
+            if let newSpool { spooled = newSpool }
+            else { cachedData = data }
+        }
+        attempt.result = result
+        if activeAttempt === attempt { activeAttempt = nil }
+        condition.broadcast()
+        condition.unlock()
+
+        return try result.get()
+    }
+}
+
+/// One generation's deferred asset table (`assets/*` except
+/// `assets/exact-tables.json`, plus `deck/*`). Retained by the generation's
+/// `AssetResolver`, keeping `pool` alive for as long as that resolver lives.
+private final class DeferredAssetStore: @unchecked Sendable {
+    struct Entry {
+        let url: URL
+        let shared: SharedDeferredAsset
+    }
+
+    let pool: BoundedFetchPool
+    private let entries: [String: Entry]
+
+    init(pool: BoundedFetchPool, entries: [String: Entry]) {
+        self.pool = pool
+        self.entries = entries
+    }
+
+    func reusable(for name: String, sha256: String, count: Int) -> SharedDeferredAsset? {
+        guard let entry = entries[name], entry.shared.sha256 == sha256, entry.shared.count == count else { return nil }
+        return entry.shared
+    }
+
+    func loadedBytes(for name: String, sha256: String, count: Int) -> Data? {
+        reusable(for: name, sha256: sha256, count: count)?.loadedBytes()
+    }
+
+    func read(_ name: String, cacheBytes: Bool) throws -> Data? {
+        guard let entry = entries[name] else { return nil }
+        let shared = entry.shared
+        return try shared.load(cacheBytes: cacheBytes) {
+            try pool.fetchVerifiedSync(entry.url, count: shared.count, sha256: shared.sha256)
         }
     }
 }
@@ -173,12 +441,12 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
 
     /// The app owns the identity: replacing a connection must not restart an
     /// already current app, while another kind of apply invalidates the identity.
-    static func open(_ page: String, program: String? = nil, acceptProgram: @escaping (String?) -> Bool, current: @escaping () -> String?, plan: @escaping () -> String? = { nil }, design: @escaping (String) -> String = { _ in "unsupported" }, channel: @escaping ([String: Any]) -> Void = { _ in }, apply: @escaping (Generation, String, Bool, @escaping (ReplacementCompletion) -> Void) -> ExactApplyResult) -> PlanURL? {
+    static func open(_ page: String, program: String? = nil, acceptProgram: @escaping (String?) -> Bool, current: @escaping () -> String?, plan: @escaping () -> String? = { nil }, assets: @escaping () -> AssetResolver? = { nil }, design: @escaping (String) -> String = { _ in "unsupported" }, channel: @escaping ([String: Any]) -> Void = { _ in }, apply: @escaping (Generation, String, Bool, @escaping (ReplacementCompletion) -> Void) -> ExactApplyResult) -> PlanURL? {
         guard let u = URL(string: page), u.host != nil, sameOrigin(u, u) else {
             fputs("exact url: not an HTTP app URL: \(page)\n", stderr)
             return nil
         }
-        let connection = PlanURL(u, acceptProgram: acceptProgram, current: current, plan: plan, design: design, channel: channel, apply: apply)
+        let connection = PlanURL(u, acceptProgram: acceptProgram, current: current, plan: plan, assets: assets, design: design, channel: channel, apply: apply)
         // The program the app already runs (a connection replaced): the one
         // this connection takes.
         connection.adopted = program
@@ -195,7 +463,7 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
             if let old = app.devProgram { return old == program }
             app.devProgram = program
             return true
-        }, current: { [weak app] in app?.devGeneration }, plan: { [weak app] in app?.sessions.first { $0.booted && $0.state != .destroyed }?.runtime.planDigest() }, design: { [weak app] in app?.design($0) ?? "closed" }, channel: { [weak app] in app?.channel($0) }, apply: { [weak app] candidate, label, now, finished in
+        }, current: { [weak app] in app?.devGeneration }, plan: { [weak app] in app?.sessions.first { $0.booted && $0.state != .destroyed }?.runtime.planDigest() }, assets: { [weak app] in app?.resolver }, design: { [weak app] in app?.design($0) ?? "closed" }, channel: { [weak app] in app?.channel($0) }, apply: { [weak app] candidate, label, now, finished in
             guard let app else { return .refused("app closed") }
             // A closed connection applies nothing, so the one asking is the open one.
             return app.applyTogether(candidate.plan, label: label, resolver: candidate.assets, token: 0, identity: candidate.identity, module: candidate.module, development: true, now: now, producer: app.connection, commit: { true }, finished: finished)
@@ -207,6 +475,7 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
     let page: URL
     private let currentGeneration: () -> String?
     private let runningPlan: () -> String?
+    private let liveAssets: () -> AssetResolver?
     /// The candidate, its label, whether Reload asked for it, and its later outcome.
     private let applyGeneration: (Generation, String, Bool, @escaping (ReplacementCompletion) -> Void) -> ExactApplyResult
     /// A live design batch or snapshot (LLP 1121 stage 4) applied to the
@@ -249,20 +518,35 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
     private var resolution: UInt64 = 0
     private var applyNow = false
     private var resolutionStarted = ProcessInfo.processInfo.systemUptime
-    private var fetches: [UUID: BoundedFetch] = [:]
-    private lazy var session: URLSession = {
+    private var fetches: [UUID: BoundedFetchPool.Handle] = [:]
+    /// Shared payload fetch pool; kept alive by live deferred resolvers until they release it.
+    private(set) var fetchPool: BoundedFetchPool?
+    private var streamSession: URLSession?
+
+    private func activeFetchPool() -> BoundedFetchPool {
+        if let fetchPool { return fetchPool }
+        let pool = BoundedFetchPool(origin: page)
+        fetchPool = pool
+        return pool
+    }
+
+    private func activeStreamSession() -> URLSession {
+        if let streamSession { return streamSession }
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.waitsForConnectivity = true
         config.timeoutIntervalForResource = 3600 * 24
-        return URLSession(configuration: config, delegate: self, delegateQueue: .main)
-    }()
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: .main)
+        streamSession = session
+        return session
+    }
 
-    private init(_ page: URL, acceptProgram: @escaping (String?) -> Bool, current: @escaping () -> String?, plan: @escaping () -> String?, design: @escaping (String) -> String, channel: @escaping ([String: Any]) -> Void, apply: @escaping (Generation, String, Bool, @escaping (ReplacementCompletion) -> Void) -> ExactApplyResult) {
+    private init(_ page: URL, acceptProgram: @escaping (String?) -> Bool, current: @escaping () -> String?, plan: @escaping () -> String?, assets: @escaping () -> AssetResolver?, design: @escaping (String) -> String, channel: @escaping ([String: Any]) -> Void, apply: @escaping (Generation, String, Bool, @escaping (ReplacementCompletion) -> Void) -> ExactApplyResult) {
         self.page = page
         self.acceptProgram = acceptProgram
         currentGeneration = current
         runningPlan = plan
+        liveAssets = assets
         applyGeneration = apply
         applyDesign = design
         self.channel = channel
@@ -290,8 +574,11 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
         stream?.cancel()
         stream = nil
         reports.removeAll()
-        reporting?.cancel()
-        session.invalidateAndCancel()
+        reporting?.handle.cancel()
+        reporting = nil
+        fetchPool = nil
+        streamSession?.invalidateAndCancel()
+        streamSession = nil
     }
 
     func reload() {
@@ -301,7 +588,7 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
 
     // MARK: discovery and immutable generation fetches (LLP 1023 D1–D3)
 
-    private static func failureDetail(_ result: Result<(Data, HTTPURLResponse), BoundedFetch.Failure>) -> String {
+    private static func failureDetail(_ result: Result<(Data, HTTPURLResponse), BoundedFetchPool.Failure>) -> String {
         switch result {
         case let .success((_, http)): return "HTTP \(http.statusCode)"
         case let .failure(failure): return failure.message
@@ -359,16 +646,18 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
     }
 
     private func fetch(_ request: URLRequest, limit: Int, generation: UInt64,
-                       completion: @escaping (Result<(Data, HTTPURLResponse), BoundedFetch.Failure>) -> Void) {
+                       expectedCount: Int? = nil, expectedSHA256: String? = nil,
+                       completion: @escaping (Result<(Data, HTTPURLResponse), BoundedFetchPool.Failure>) -> Void) {
         let id = UUID()
-        let fetch = BoundedFetch(origin: page, limit: limit) { [weak self] result in
-            guard let self else { return }
-            self.fetches.removeValue(forKey: id)
-            guard !self.closed, generation == self.resolution else { return }
-            completion(result)
+        let handle = activeFetchPool().start(request, limit: limit, expectedCount: expectedCount, expectedSHA256: expectedSHA256) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.fetches.removeValue(forKey: id)
+                guard !self.closed, generation == self.resolution else { return }
+                completion(result)
+            }
         }
-        fetches[id] = fetch
-        fetch.start(request)
+        fetches[id] = handle
     }
 
     static func envelopeLink(in html: Data) -> String? {
@@ -541,10 +830,9 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
         }
         var request = URLRequest(url: index.url)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        fetch(request, limit: index.count, generation: generation) { [weak self] result in
+        fetch(request, limit: index.count, generation: generation, expectedCount: index.count, expectedSHA256: index.sha) { [weak self] result in
             guard let self else { return }
-            guard case let .success((body, response)) = result, response.statusCode == 200,
-                  body.count == index.count, PlanURL.hash(body) == index.sha,
+            guard case let .success((body, _)) = result,
                   let list = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["assets"] as? [[String: Any]],
                   list.count == count else {
                 self.failed("cannot verify the asset index \(index.url)", generation: generation)
@@ -552,6 +840,10 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
             }
             self.takeRoster(list, base: index.url, head: head, subscribe: shouldSubscribe, generation: generation, expected: expected)
         }
+    }
+
+    private static func isDeferredAsset(_ name: String) -> Bool {
+        (name.hasPrefix("assets/") || name.hasPrefix("deck/")) && name != "assets/exact-tables.json"
     }
 
     private func takeRoster(_ rows: [[String: Any]], base: URL, head: Head, subscribe shouldSubscribe: Bool, generation: UInt64, expected: Revision?) {
@@ -604,12 +896,30 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
         fetchGeneration(plan: plan, assets: assets, module: head.module, rust: head.rust, identity: identity, generation: generation)
     }
 
-    /// At most four payloads are in flight. Every card still has its own byte
-    /// bound, and all plan, assets and module bytes verify before one apply.
+    /// At most four eager payloads are in flight over the shared pool. Every
+    /// card keeps its own byte bound and off-main SHA-256 verification.
+    /// `assets/` (except `assets/exact-tables.json`) and `deck/` defer until
+    /// read, reusing unchanged `(name, sha256, count)` entries from the live
+    /// generation (matching `host/web/dev.js`).
     private func fetchGeneration(plan: FileCard, assets: [FileCard], module: [String: FileCard], rust: [String: FileCard], identity: String, generation: UInt64) {
         let payloadStarted = ProcessInfo.processInfo.systemUptime
         let envelopeMs = (payloadStarted - resolutionStarted) * 1000
-        let cards = [plan] + assets + [module, rust].flatMap { files in ["receipt", "native"].compactMap { files[$0] } }
+        let live = liveAssets()
+        let liveStore = live?.retained as? DeferredAssetStore
+        var eagerBytes: [String: Data] = [:]
+        var eagerToFetch: [FileCard] = []
+        var deferredAssets: [FileCard] = []
+        for asset in assets {
+            if PlanURL.isDeferredAsset(asset.name) {
+                deferredAssets.append(asset)
+            } else if let reused = live?.verifiedBytes(asset.name, digest: asset.sha, count: asset.count)
+                        ?? liveStore?.loadedBytes(for: asset.name, sha256: asset.sha, count: asset.count) {
+                eagerBytes[asset.name] = reused
+            } else {
+                eagerToFetch.append(asset)
+            }
+        }
+        let cards = [plan] + eagerToFetch + [module, rust].flatMap { files in ["receipt", "native"].compactMap { files[$0] } }
         var payloads = [Data](repeating: Data(), count: cards.count)
         var nextIndex = 0, active = 0, completed = 0
         var stopped = false
@@ -617,6 +927,7 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
             guard !stopped else { return }
             stopped = true
             Array(fetches.values).forEach { $0.cancel() }
+            fetches.removeAll()
             failed(message, generation: generation)
         }
         func pump() {
@@ -625,15 +936,26 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
                 stopped = true
                 pending = nil
                 if currentGeneration() != identity {
-                    let javascriptIndex = 1 + assets.count
+                    let javascriptIndex = 1 + eagerToFetch.count
                     let rustIndex = javascriptIndex + (module.isEmpty ? 0 : 2)
                     let javascript = module.isEmpty ? nil : ExactModule(receipt: payloads[javascriptIndex], bytecode: payloads[javascriptIndex + 1])
                     let rustModule = rust.isEmpty ? nil : ExactModule(receipt: payloads[rustIndex], bytecode: payloads[rustIndex + 1])
                     do {
                         let logic = try DevelopmentModules.combine(javascript: javascript, rust: rustModule)
-                        let assetBytes = Dictionary(uniqueKeysWithValues: assets.enumerated().map { ($0.element.name, payloads[$0.offset + 1]) })
+                        for (offset, card) in eagerToFetch.enumerated() {
+                            eagerBytes[card.name] = payloads[offset + 1]
+                        }
+                        let deferredStore = buildDeferredStore(deferredAssets, live: liveAssets() ?? live)
+                        let allNames = assets.map(\.name)
                         let digests = Dictionary(uniqueKeysWithValues: assets.map { ($0.name, $0.sha) })
-                        let resolver = try AssetResolver(root: FileManager.default.temporaryDirectory, verified: assetBytes, digests: digests)
+                        let resolver = try AssetResolver(
+                            root: FileManager.default.temporaryDirectory,
+                            names: allNames,
+                            verified: eagerBytes,
+                            digests: digests,
+                            retained: deferredStore,
+                            read: deferredStore.map { store in { name, cacheBytes in try store.read(name, cacheBytes: cacheBytes) } }
+                        )
                         let candidate = Generation(identity: identity, plan: payloads[0], assets: resolver, module: logic)
                         payloads.removeAll()
                         let fetched = ProcessInfo.processInfo.systemUptime
@@ -662,7 +984,7 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
                             }
                         }
                     } catch {
-                        failed("cannot combine JavaScript and Rust modules: \(error.localizedDescription); keeping the running app", generation: generation)
+                        failed("cannot prepare generation payloads: \(error.localizedDescription); keeping the running app", generation: generation)
                     }
                 }
                 return
@@ -673,11 +995,10 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
                 active += 1
                 var request = URLRequest(url: card.url)
                 request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-                fetch(request, limit: card.count, generation: generation) { result in
+                fetch(request, limit: card.count, generation: generation, expectedCount: card.count, expectedSHA256: card.sha) { result in
                     guard !stopped else { return }
                     active -= 1
-                    guard case let .success((data, response)) = result, response.statusCode == 200,
-                          data.count == card.count, PlanURL.hash(data) == card.sha else {
+                    guard case let .success((data, _)) = result else {
                         refuse("cannot verify \(card.url); keeping the running app")
                         return
                     }
@@ -690,6 +1011,25 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
         pump()
     }
 
+    private func buildDeferredStore(_ cards: [FileCard], live: AssetResolver?) -> DeferredAssetStore? {
+        guard !cards.isEmpty else { return nil }
+        let liveStore = live?.retained as? DeferredAssetStore
+        var entries: [String: DeferredAssetStore.Entry] = [:]
+        entries.reserveCapacity(cards.count)
+        for card in cards {
+            let shared: SharedDeferredAsset
+            if let reused = liveStore?.reusable(for: card.name, sha256: card.sha, count: card.count) {
+                shared = reused
+            } else if let bytes = live?.verifiedBytes(card.name, digest: card.sha, count: card.count) {
+                shared = SharedDeferredAsset(sha256: card.sha, count: card.count, isTexture: card.name.hasSuffix(".tex"), preloaded: bytes)
+            } else {
+                shared = SharedDeferredAsset(sha256: card.sha, count: card.count, isTexture: card.name.hasSuffix(".tex"))
+            }
+            entries[card.name] = DeferredAssetStore.Entry(url: card.url, shared: shared)
+        }
+        return DeferredAssetStore(pool: activeFetchPool(), entries: entries)
+    }
+
     /// An error's first line as the pill has room for it: a leading file's
     /// directory dropped, so the line and what is wrong there are what show.
     static func brief(_ error: String) -> String {
@@ -698,7 +1038,8 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
         return String(line[line.index(after: slash)...])
     }
 
-    private static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    fileprivate static func hex(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
+    private static func hash(_ data: Data) -> String { hex(SHA256.hash(data: data)) }
     /// JSON.stringify escaping, without Foundation's optional slash escaping.
     /// Names sort by UTF-8 bytes, matching the server's canonical manifest.
     private static func quote(_ value: String) -> String {
@@ -729,7 +1070,7 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
         reports.removeAll()
         var request = URLRequest(url: url)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        let task = session.dataTask(with: request)
+        let task = activeStreamSession().dataTask(with: request)
         stream = task
         task.resume()
     }
@@ -923,7 +1264,7 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
 
     /// The design the server's builds run, when it is not the plan's own.
     func syncDesign() {
-        guard !syncing, let url = URL(string: "/__dev/design", relativeTo: page)?.absoluteURL else { return }
+        guard !closed, !syncing, let url = URL(string: "/__dev/design", relativeTo: page)?.absoluteURL else { return }
         syncing = true
         var request = URLRequest(url: url)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
@@ -951,7 +1292,7 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
     /// The nonce a register succeeded on: no other report goes before it.
     private var registered: String?
     private var reports: [(nonce: String, body: [String: Any])] = []
-    private var reporting: BoundedFetch?
+    private var reporting: (id: UUID, handle: BoundedFetchPool.Handle)?
     /// Before a dev generation commits, report the embedded or cached plan
     /// that actually booted. Its digest must not deduplicate a whole generation.
     var plan: String? { currentGeneration() ?? runningPlan() }
@@ -982,21 +1323,23 @@ final class PlanURL: NSObject, URLSessionDataDelegate, PlanConnection {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
         let register = body["kind"] as? String == "register"
+        let id = UUID()
         // Its own rung: a new generation's `beginResolution` does not cancel it.
-        let fetch = BoundedFetch(origin: page, limit: 4096) { [weak self] result in
-            guard let self else { return }
-            self.reporting = nil
-            switch result {
-            case let .success((_, response)) where response.statusCode < 300:
-                if register { self.registered = sent }
-            case let .success((data, response)):
-                self.status("build channel: report refused (\(response.statusCode)): \(String(decoding: data, as: UTF8.self))")
-            case let .failure(failure): self.status("build channel: report failed: \(failure.message)")
+        let handle = activeFetchPool().start(request, limit: 4096) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, !self.closed, self.reporting?.id == id else { return }
+                self.reporting = nil
+                switch result {
+                case let .success((_, response)) where response.statusCode < 300:
+                    if register { self.registered = sent }
+                case let .success((data, response)):
+                    self.status("build channel: report refused (\(response.statusCode)): \(String(decoding: data, as: UTF8.self))")
+                case let .failure(failure): self.status("build channel: report failed: \(failure.message)")
+                }
+                self.sendReport()
             }
-            self.sendReport()
         }
-        reporting = fetch
-        fetch.start(request)
+        reporting = (id, handle)
     }
 
     private func status(_ message: String) { log(message) }

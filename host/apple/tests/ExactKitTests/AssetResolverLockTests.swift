@@ -38,4 +38,26 @@ final class AssetResolverLockTests: XCTestCase {
     func testABlockedMaterializationHoldsUpNoOtherLookup() {
         assertOthersAnswer(while: { _ = $0.url("assets/slow.bin") })
     }
+
+    func testABlockedDeferredDigestReadHoldsUpNoOtherLookup() throws {
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), held = DispatchSemaphore(value: 0)
+        let resolver = try AssetResolver(
+            root: FileManager.default.temporaryDirectory,
+            names: ["assets/slow.bin", "assets/fast.bin"],
+            verified: [:],
+            digests: ["assets/slow.bin": String(repeating: "a", count: 64), "assets/fast.bin": String(repeating: "b", count: 64)]
+        ) { name, _ in
+            if name == "assets/slow.bin" { entered.signal(); release.wait() }
+            return Data(name.utf8)
+        }
+        DispatchQueue.global().async { _ = resolver.bytes("assets/slow.bin"); held.signal() }
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success, "the read never started")
+        let box = Box(), answered = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { box.data = resolver.bytes("assets/fast.bin"); _ = resolver.refusal; answered.signal() }
+        let result = answered.wait(timeout: .now() + 2)
+        release.signal()
+        XCTAssertEqual(held.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(result, .success, "a blocked deferred read held the resolver's lock")
+        if result == .success { XCTAssertEqual(box.data, Data("assets/fast.bin".utf8)) }
+    }
 }

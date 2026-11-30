@@ -34,8 +34,10 @@ extension ExactSession {
         var displacedCompositions: Set<ObjectIdentifier> = []
     }
 
-    /// A reused view can name new bytes without changing any props. Validate
-    /// those names before committing, alongside the names in the batch.
+    /// A reused view can name new bytes without changing any props. Generations
+    /// carrying manifest digests compare those digests without reading deferred
+    /// bytes on main; digest-free generations (OTA updates) validate referenced
+    /// bytes before committing so corrupt files refuse early.
     func prepareAssets(_ batch: Batch, resolver: AssetResolver) -> [UInt32: Set<String>] {
         let properties: Set<String> = ["src", "imageSource", "poster", "mediaArtwork"]
         func asset(_ source: String) -> String? {
@@ -44,6 +46,7 @@ extension ExactSession {
             let name = path.hasPrefix("/") ? String(path.dropFirst()) : path
             return name.isEmpty ? nil : name
         }
+        let verifyBytes = !resolver.hasDigests
         var inherited: [UInt32: [String: String]] = [:]
         if batch.replacesTree && !resolver.hasSameAssets(as: app.resolver) {
             let cover = app.defaultMediaArtwork
@@ -63,15 +66,17 @@ extension ExactSession {
             }
             for (key, source) in op.props where properties.contains(key) {
                 inherited[op.id]?[key] = nil
-                if let name = asset(source) { _ = resolver.bytes(name) }
+                if verifyBytes, let name = asset(source) { _ = resolver.bytes(name) }
             }
         }
         var changed: [UInt32: Set<String>] = [:]
         for (id, sources) in inherited {
             for (key, name) in sources {
-                let bytes = resolver.bytes(name)
+                let same = verifyBytes
+                    ? app.resolver.hasSameAsset(name, as: resolver, bytes: resolver.bytes(name))
+                    : app.resolver.hasSameAsset(name, as: resolver)
                 // Documents may refer to other files in the new publication.
-                if presenter.views[id]?.kind == "iframe" || !app.resolver.hasSameAsset(name, as: resolver, bytes: bytes) {
+                if presenter.views[id]?.kind == "iframe" || !same {
                     changed[id, default: []].insert(key)
                 }
             }

@@ -268,23 +268,182 @@ final class PlanURLReconnectTests: XCTestCase {
         XCTAssertEqual(PlanURL.brief(""), "the save did not build")
     }
 
-    /// An app with hundreds of assets loads: the envelope names its asset
-    /// index by digest and stays a small pointer card, the index's cards
-    /// resolve against the index's own URL, and every asset is fetched and
-    /// verified before the one apply (issue #91: 537 cards overran 64 KiB).
+    /// An app with hundreds of assets loads without downloading every file up
+    /// front: the envelope stays a small pointer card, eager assets fetch once
+    /// over the shared background URLSession with off-main SHA-256 checks,
+    /// `assets/` (except `assets/exact-tables.json`) and `deck/` defer until
+    /// read, and unchanged assets reuse across reloads (issues #91, #2328).
     func testAGenerationWhoseIndexNamesSixHundredAssetsIsTakenWhole() throws {
         let server = try DevServerStub()
         defer { server.stop() }
-        let assets = (0..<600).map { ("assets/textures/die-\($0).png", Data("texture \($0)".utf8)) }
+        let textures = (0..<600).map { ("assets/textures/die-\($0).png", Data("texture \($0)".utf8)) }
+        let eager: [(String, Data)] = [
+            ("assets/exact-tables.json", Data(#"{"speed":1}"#.utf8)),
+            ("shaders/board.wgsl", Data("@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }".utf8)),
+        ]
+        let deck: [(String, Data)] = [("deck/rules.html", Data("<h1>Rules</h1>".utf8))]
+        let assets = textures + eager + deck
         try server.start(program: Self.program, plan: Data("plan one".utf8), assets: assets)
         let host = Host.open(server.page)
         defer { host.close() }
         settle { host.applied.count == 1 }
         XCTAssertEqual(host.applied, [server.identity(seq: 1)])
-        let asked = server.requests(in: server.epoch)
-        XCTAssertTrue(asked.contains { $0.hasSuffix("/1/assets.json") }, "\(asked.prefix(8))")
-        XCTAssertEqual(asked.filter { $0.contains("/1/assets/textures/") }.count, 600)
+        let asked1 = server.requests(in: server.epoch)
+        XCTAssertTrue(asked1.contains { $0.hasSuffix("/1/assets.json") }, "\(asked1.prefix(8))")
+        XCTAssertEqual(asked1.filter { $0.hasSuffix("/1/assets/exact-tables.json") }.count, 1)
+        XCTAssertEqual(asked1.filter { $0.hasSuffix("/1/shaders/board.wgsl") }.count, 1)
+        XCTAssertEqual(asked1.filter { $0.contains("/1/assets/textures/") }.count, 0)
+        XCTAssertEqual(asked1.filter { $0.contains("/1/deck/") }.count, 0)
         XCTAssertLessThan(server.envelope(seq: 1).count, 1024)
+
+        let pool = try XCTUnwrap(host.connection?.fetchPool)
+        let firstSession = pool.session
+        XCTAssertFalse(pool.delegateQueue === OperationQueue.main, "fetch delegates must run off main")
+        #if DEBUG
+        XCTAssertGreaterThan(pool.verifiedOffMain, 0)
+        XCTAssertEqual(pool.verifiedOnMain, 0)
+        #endif
+
+        // Synchronous on-demand reads on main succeed without deadlocking and fetch only what is asked.
+        XCTAssertTrue(Thread.isMainThread)
+        let resolver1 = try XCTUnwrap(host.resolver)
+        XCTAssertEqual(resolver1.bytes("assets/textures/die-7.png"), Data("texture 7".utf8))
+        XCTAssertEqual(resolver1.bytes("assets/textures/die-7.png"), Data("texture 7".utf8))
+        XCTAssertEqual(resolver1.bytes("deck/rules.html"), Data("<h1>Rules</h1>".utf8))
+        let afterRead1 = server.requests(in: server.epoch)
+        XCTAssertEqual(afterRead1.filter { $0.hasSuffix("/1/assets/textures/die-7.png") }.count, 1)
+        XCTAssertEqual(afterRead1.filter { $0.hasSuffix("/1/deck/rules.html") }.count, 1)
+        XCTAssertEqual(afterRead1.filter { $0.contains("/1/assets/textures/") }.count, 1)
+
+        // Reload with only a new plan: shared URLSession stays, unchanged eager and loaded
+        // deferred assets reuse without re-fetching, and unread deferred assets stay deferred.
+        let seq2 = server.publish(program: Self.program, plan: Data("plan two".utf8), assets: assets)
+        settle { host.applied.count == 2 }
+        XCTAssertEqual(host.applied.last, server.identity(seq: seq2))
+        XCTAssertTrue(host.connection?.fetchPool === pool)
+        XCTAssertTrue(host.connection?.fetchPool?.session === firstSession)
+        let asked2 = server.requests(in: server.epoch)
+        XCTAssertEqual(asked2.filter { $0.contains("/\(seq2)/assets/textures/") }.count, 0)
+        XCTAssertEqual(asked2.filter { $0.contains("/\(seq2)/deck/") }.count, 0)
+        XCTAssertEqual(asked2.filter { $0.contains("/\(seq2)/assets/exact-tables.json") }.count, 0)
+        XCTAssertEqual(asked2.filter { $0.contains("/\(seq2)/shaders/board.wgsl") }.count, 0)
+
+        let resolver2 = try XCTUnwrap(host.resolver)
+        XCTAssertEqual(resolver2.bytes("assets/exact-tables.json"), Data(#"{"speed":1}"#.utf8))
+        XCTAssertEqual(resolver2.bytes("shaders/board.wgsl"), Data("@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }".utf8))
+        XCTAssertEqual(resolver2.bytes("assets/textures/die-7.png"), Data("texture 7".utf8))
+        XCTAssertEqual(resolver2.bytes("deck/rules.html"), Data("<h1>Rules</h1>".utf8))
+        XCTAssertEqual(server.requests(in: server.epoch).filter { $0.contains("/\(seq2)/assets/") || $0.contains("/\(seq2)/deck/") || $0.contains("/\(seq2)/shaders/") }.count, 0)
+
+        // An unread deferred asset fetches on demand from generation 2's URL.
+        XCTAssertEqual(resolver2.bytes("assets/textures/die-42.png"), Data("texture 42".utf8))
+        XCTAssertEqual(server.requests(in: server.epoch).filter { $0.hasSuffix("/\(seq2)/assets/textures/die-42.png") }.count, 1)
+        #if DEBUG
+        XCTAssertEqual(pool.verifiedOnMain, 0)
+        #endif
+    }
+
+    /// Deferred assets enforce closed-roster isolation (changed/removed names
+    /// never fall back), coalesce concurrent reads without blocking other
+    /// assets, verify integrity/limits/origin on demand, and decouple temp-file
+    /// lifetime from previous resolvers.
+    func testDeferredAssetsEnforceClosedRosterIntegrityCoalescingAndTempLifetime() throws {
+        let server = try DevServerStub()
+        defer { server.stop() }
+        let gen1Assets: [(String, Data)] = [
+            ("assets/keep.png", Data("keep-v1".utf8)),
+            ("assets/change.png", Data("change-v1".utf8)),
+            ("assets/remove.png", Data("remove-v1".utf8)),
+            ("assets/model.tex", Data(repeating: 0x5A, count: 4096)),
+            ("assets/corrupt.png", Data("good-bytes".utf8)),
+            ("assets/oversize.png", Data("small".utf8)),
+            ("assets/redirect.png", Data("redir".utf8)),
+            ("assets/slow.png", Data("slow-payload".utf8)),
+            ("assets/fast.png", Data("fast-payload".utf8)),
+        ]
+        try server.start(program: Self.program, plan: Data("plan one".utf8), assets: gen1Assets)
+        let host = Host.open(server.page)
+        defer { host.close() }
+        settle { host.applied.count == 1 }
+        // Exercise generation 1 in a nested scope so it deallocates once generation 2 replaces it.
+        weak var weakResolver1: AssetResolver?
+        let url1: URL = try {
+            let resolver1 = try XCTUnwrap(host.resolver)
+            weakResolver1 = resolver1
+
+            // Concurrent reads of one deferred asset coalesce to one HTTP request without stalling other assets.
+            let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+            server.slowAsset = ("assets/slow.png", entered, release)
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var slowResults: [Data?] = []
+            for _ in 0..<3 {
+                group.enter()
+                DispatchQueue.global().async {
+                    let data = resolver1.bytes("assets/slow.png")
+                    lock.lock(); slowResults.append(data); lock.unlock()
+                    group.leave()
+                }
+            }
+            XCTAssertEqual(entered.wait(timeout: .now() + 5), .success, "slow request never reached server")
+            let fastBox = DispatchSemaphore(value: 0)
+            var fastData: Data?
+            DispatchQueue.global().async {
+                fastData = resolver1.bytes("assets/fast.png")
+                fastBox.signal()
+            }
+            let fastWait = fastBox.wait(timeout: .now() + 2)
+            release.signal()
+            XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
+            server.slowAsset = nil
+            XCTAssertEqual(fastWait, .success, "a blocked deferred fetch must not stall other assets")
+            XCTAssertEqual(fastData, Data("fast-payload".utf8))
+            XCTAssertEqual(slowResults, Array(repeating: Data("slow-payload".utf8), count: 3))
+            XCTAssertEqual(server.requests(in: server.epoch).filter { $0.hasSuffix("/1/assets/slow.png") }.count, 1)
+
+            // Materialize keep.png and spool model.tex on generation 1.
+            let file = try XCTUnwrap(resolver1.url("assets/keep.png"))
+            XCTAssertEqual(try Data(contentsOf: file), Data("keep-v1".utf8))
+            let cacheBeforeTex = resolver1.encodedCacheBytes
+            XCTAssertEqual(try resolver1.delivery("assets/model.tex"), Data(repeating: 0x5A, count: 4096))
+            XCTAssertEqual(resolver1.encodedCacheBytes, cacheBeforeTex, "spooled .tex must not stay in encodedCacheBytes")
+
+            // Corrupt bytes, oversized bodies, and cross-origin redirects are refused on demand.
+            server.corruptAssets = ["assets/corrupt.png"]
+            server.oversizeAssets = ["assets/oversize.png"]
+            server.redirectAssets = ["assets/redirect.png": "http://example.invalid/outside"]
+            for bad in ["assets/corrupt.png", "assets/oversize.png", "assets/redirect.png"] {
+                XCTAssertNil(resolver1.bytes(bad), bad)
+            }
+            XCTAssertNotNil(resolver1.refusal)
+            return file
+        }()
+
+        // Generation 2 keeps keep.png & model.tex, changes change.png, and removes remove.png.
+        let gen2Assets: [(String, Data)] = [
+            ("assets/keep.png", Data("keep-v1".utf8)),
+            ("assets/change.png", Data("change-v2".utf8)),
+            ("assets/model.tex", Data(repeating: 0x5A, count: 4096)),
+        ]
+        let seq2 = server.publish(program: Self.program, plan: Data("plan two".utf8), assets: gen2Assets)
+        settle { host.applied.count == 2 }
+        // Generation 1's resolver deallocated and removed its temp file; generation 2's reused assets survive.
+        XCTAssertNil(weakResolver1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url1.path))
+        let resolver2 = try XCTUnwrap(host.resolver)
+        let url2 = try XCTUnwrap(resolver2.url("assets/keep.png"))
+        XCTAssertNotEqual(url1, url2)
+        XCTAssertEqual(try Data(contentsOf: url2), Data("keep-v1".utf8))
+        XCTAssertEqual(try resolver2.delivery("assets/model.tex"), Data(repeating: 0x5A, count: 4096))
+        XCTAssertEqual(server.requests(in: server.epoch).filter { $0.hasSuffix("/\(seq2)/assets/keep.png") }.count, 0)
+        XCTAssertEqual(server.requests(in: server.epoch).filter { $0.hasSuffix("/\(seq2)/assets/model.tex") }.count, 0)
+
+        // Changed asset fetches fresh bytes; removed asset returns nil without fallback or refusal.
+        XCTAssertEqual(resolver2.bytes("assets/change.png"), Data("change-v2".utf8))
+        XCTAssertEqual(server.requests(in: server.epoch).filter { $0.hasSuffix("/\(seq2)/assets/change.png") }.count, 1)
+        XCTAssertNil(resolver2.bytes("assets/remove.png"))
+        XCTAssertNil(resolver2.refusal)
+        XCTAssertEqual(server.requests(in: server.epoch).filter { $0.hasSuffix("/\(seq2)/assets/remove.png") }.count, 0)
     }
 
     /// The pin `revision` replayed on stream `nonce`: a pin frame the host
@@ -316,6 +475,7 @@ private final class Host {
     var connection: PlanURL?
     private(set) var program: String?
     private var running: String?
+    private(set) var resolver: AssetResolver?
     private(set) var applied: [String] = []
     /// Each pin frame taken, with the nonce of the stream it came on.
     private var pins: [(nonce: String?, frame: [String: Any])] = []
@@ -337,8 +497,9 @@ private final class Host {
             if let old = host.program { return old == program }
             host.program = program
             return true
-        }, current: { [weak host] in host?.running }, plan: { [weak host] in host?.running }, channel: { [weak host] in host?.channel($0) }, apply: { [weak host] candidate, _, _, _ in
+        }, current: { [weak host] in host?.running }, plan: { [weak host] in host?.running }, assets: { [weak host] in host?.resolver }, channel: { [weak host] in host?.channel($0) }, apply: { [weak host] candidate, _, _, _ in
             host?.running = candidate.identity
+            host?.resolver = candidate.assets
             host?.applied.append(candidate.identity)
             return .applied
         })
@@ -413,6 +574,26 @@ final class DevServerStub: @unchecked Sendable {
         set { lock.lock(); statusAnswer = newValue; lock.unlock() }
     }
     private var statusAnswer: (line: String, body: String)?
+    var corruptAssets: Set<String> {
+        get { lock.lock(); defer { lock.unlock() }; return corruptAssetSet }
+        set { lock.lock(); corruptAssetSet = newValue; lock.unlock() }
+    }
+    private var corruptAssetSet: Set<String> = []
+    var oversizeAssets: Set<String> {
+        get { lock.lock(); defer { lock.unlock() }; return oversizeAssetSet }
+        set { lock.lock(); oversizeAssetSet = newValue; lock.unlock() }
+    }
+    private var oversizeAssetSet: Set<String> = []
+    var redirectAssets: [String: String] {
+        get { lock.lock(); defer { lock.unlock() }; return redirectAssetMap }
+        set { lock.lock(); redirectAssetMap = newValue; lock.unlock() }
+    }
+    private var redirectAssetMap: [String: String] = [:]
+    var slowAsset: (name: String, entered: DispatchSemaphore, release: DispatchSemaphore)? {
+        get { lock.lock(); defer { lock.unlock() }; return slowAssetGate }
+        set { lock.lock(); slowAssetGate = newValue; lock.unlock() }
+    }
+    private var slowAssetGate: (name: String, entered: DispatchSemaphore, release: DispatchSemaphore)?
     var epoch: String { lock.lock(); defer { lock.unlock() }; return currentEpoch }
     var reports: [Report] { lock.lock(); defer { lock.unlock() }; return reported }
     func registers(in epoch: String) -> [Report] { reports.filter { $0.epoch == epoch && $0.kind == "register" && $0.status == 200 } }
@@ -541,8 +722,8 @@ final class DevServerStub: @unchecked Sendable {
     }
 
     /// A new generation, announced on every stream. Its sequence.
-    func publish(program: String, plan: Data, webProgram: String? = nil) -> Int {
-        let seq = add(program: program, plan: plan, webProgram: webProgram)
+    func publish(program: String, plan: Data, assets: [(String, Data)] = [], webProgram: String? = nil) -> Int {
+        let seq = add(program: program, plan: plan, assets: assets, webProgram: webProgram)
         lock.lock()
         let frame = announcement(seq)
         lock.unlock()
@@ -635,7 +816,24 @@ final class DevServerStub: @unchecked Sendable {
             } else if name == "assets.json", let index = g.index {
                 respond(client, "200 OK", "application/json", index)
             } else if let asset = g.assets[name] {
-                respond(client, "200 OK", "application/octet-stream", asset)
+                if let gate = slowAsset, gate.name == name {
+                    gate.entered.signal()
+                    gate.release.wait()
+                }
+                if let location = redirectAssets[name] {
+                    let head = "HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    _ = send(Data(head.utf8), to: client)
+                } else if oversizeAssets.contains(name) {
+                    // Omit Content-Length to exercise streaming byte-ceiling enforcement.
+                    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                    _ = send(Data(head.utf8) + asset + Data(repeating: 0xFF, count: 64), to: client)
+                } else if corruptAssets.contains(name) {
+                    var tampered = asset
+                    if !tampered.isEmpty { tampered[0] ^= 0xFF }
+                    respond(client, "200 OK", "application/octet-stream", tampered)
+                } else {
+                    respond(client, "200 OK", "application/octet-stream", asset)
+                }
             } else {
                 respond(client, "404 Not Found", "text/plain", Data())
             }

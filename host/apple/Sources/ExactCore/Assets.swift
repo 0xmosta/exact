@@ -7,8 +7,12 @@ public final class AssetResolver {
     package let publicationID: String
     private let digests: [String: String]?
     private let names: [String]?
-    private let read: ((String) throws -> Data?)?
+    private let nameSet: Set<String>?
+    private let read: ((String, Bool) throws -> Data?)?
+    /// Loader state tied to this generation's lifetime (such as PlanURL's deferred asset table).
+    package let retained: AnyObject?
     package var isComplete: Bool { names != nil }
+    package var hasDigests: Bool { digests != nil }
     private var cache: [String: Data] = [:]
     private var files: [String: URL] = [:]
     private var directory: URL?
@@ -23,24 +27,50 @@ public final class AssetResolver {
         publicationID == other.publicationID || (digests != nil && digests == other.digests)
     }
 
+    /// Compare by manifest digests without reading payload bytes.
+    package func hasSameAsset(_ name: String, as other: AssetResolver) -> Bool {
+        guard let before = digests, let after = other.digests else { return false }
+        return before[name] == after[name]
+    }
+
     /// Compare with verified contents without reopening an old publication.
     package func hasSameAsset(_ name: String, as other: AssetResolver, bytes: Data?) -> Bool {
-        if let before = digests?[name], let after = other.digests?[name] { return before == after }
+        if hasDigests && other.hasDigests { return hasSameAsset(name, as: other) }
         guard let bytes else { return false }
         lock.lock(); let saved = cache[name]; lock.unlock()
         return saved == bytes
     }
 
+    /// Verified bytes already in memory for `name`, only when this generation's
+    /// manifest digest and byte count match. Performs no I/O.
+    package func verifiedBytes(_ name: String, digest: String, count: Int) -> Data? {
+        guard digests?[name] == digest else { return nil }
+        lock.lock(); let bytes = cache[name]; lock.unlock()
+        guard let bytes, bytes.count == count else { return nil }
+        return bytes
+    }
+
     /// A complete provider never falls through to the embedded directory.
     public init(root: URL, names: [String], generation: String = UUID().uuidString, read: @escaping (String) throws -> Data?) {
-        self.root = root; self.names = names; self.read = read; publicationID = generation; digests = nil
+        self.root = root; self.names = names; nameSet = Set(names); self.read = { name, _ in try read(name) }
+        publicationID = generation; digests = nil; retained = nil
     }
 
     /// Own verified payloads without retaining texture heap buffers. The private
     /// files live exactly as long as this generation and can be read after loss.
-    package init(root: URL, verified: [String: Data], digests: [String: String]? = nil) throws {
-        self.root = root; names = Array(verified.keys); read = nil; publicationID = UUID().uuidString
-        self.digests = digests
+    package convenience init(root: URL, verified: [String: Data], digests: [String: String]? = nil) throws {
+        try self.init(root: root, names: Array(verified.keys), verified: verified, digests: digests, retained: nil, read: nil)
+    }
+
+    /// A complete generation with eager verified payloads, manifest digests for
+    /// the whole roster, and an optional on-demand reader for deferred names.
+    package init(root: URL, names: [String], verified: [String: Data], digests: [String: String]? = nil,
+                 retained: AnyObject? = nil, read: ((String, Bool) throws -> Data?)? = nil) throws {
+        self.root = root; self.names = names; nameSet = Set(names); self.read = read
+        publicationID = UUID().uuidString; self.digests = digests; self.retained = retained
+        for name in names {
+            guard Self.validPath(name) else { throw CocoaError(.fileReadInvalidFileName) }
+        }
         for (name, bytes) in verified {
             guard Self.validPath(name) else { throw CocoaError(.fileReadInvalidFileName) }
             if name.hasSuffix(".tex") { _ = try materialize(name, bytes) }
@@ -63,7 +93,7 @@ public final class AssetResolver {
     }
 
     package init(root: URL) {
-        self.root = root; names = nil; read = nil; digests = nil
+        self.root = root; names = nil; nameSet = nil; read = nil; digests = nil; retained = nil
         publicationID = "embedded:" + (Bundle.main.object(forInfoDictionaryKey: "ExactWidgetGeneration") as? String ?? root.path)
     }
 
@@ -83,7 +113,7 @@ public final class AssetResolver {
 
     private enum Source {
         case file(URL, embedded: Bool)
-        case provider((String) throws -> Data?)
+        case provider((String, Bool) throws -> Data?)
     }
 
     /// Safe on any thread. The bytes are read outside the lock, from a file or
@@ -97,7 +127,7 @@ public final class AssetResolver {
             if let bytes = cache[name] { return bytes }
             if let url = files[name] { source = .file(url, embedded: false) }
             else if let read {
-                guard names?.contains(name) == true else { return nil }
+                guard nameSet?.contains(name) == true else { return nil }
                 source = .provider(read)
             } else {
                 guard !isComplete, let url = embeddedURL(name) else { return nil }
@@ -107,7 +137,7 @@ public final class AssetResolver {
         switch source {
         case .provider(let read):
             let bytes: Data?
-            do { bytes = try read(name) } catch { refuse(error.localizedDescription); return nil }
+            do { bytes = try read(name, cacheBytes) } catch { refuse(error.localizedDescription); return nil }
             if let bytes, cacheBytes, !name.hasSuffix(".tex") { lock.lock(); cache[name] = bytes; lock.unlock() }
             return bytes
         case .file(let file, let embedded):
