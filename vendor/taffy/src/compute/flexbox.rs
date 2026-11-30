@@ -154,6 +154,9 @@ impl FlexItem {
     }
 }
 
+/// EXACT PATCH 90: a container's lines, its first kept inline: most hold one.
+type FlexLines<'a> = smallvec::SmallVec<[FlexLine<'a>; 1]>;
+
 /// A line of [`FlexItem`] used for intermediate computation
 struct FlexLine<'a> {
     /// The slice of items to iterate over during computation of this line

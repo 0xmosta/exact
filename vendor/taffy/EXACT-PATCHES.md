@@ -2665,3 +2665,16 @@ about the same.
 `kernel/src/layout/differential_tests.rs`'s
 `unpublished_layout_writes_are_bounded_by_live_nodes` checks the changes a
 layout reports, and `bench/layout`'s digests are equal before and after.
+
+## Patch 90: a container's one flex line is not allocated — to upstream
+
+`collect_flex_lines` returned a `Vec` even for the one line of a single-line
+container: an allocation and a free for each flex container a layout
+visits, and in `bench/layout`'s feed the only allocations a layout made.
+The lines are a `SmallVec` that holds the first line inline (`FlexLines`),
+so the flexbox feature takes `smallvec`, as grid does. Computed values are
+unchanged. In `bench/layout` the feed's ops take 0.89 to 0.97 of the time
+they did, the grid's 0.89 to 1.0 and those of `block` 0.91 to 0.99.
+
+**Held by** the flexbox suites, unchanged, and `bench/layout`'s digests,
+equal before and after.

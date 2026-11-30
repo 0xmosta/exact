@@ -74,7 +74,7 @@ default = [
     "detailed_layout_info",
 ]
 detailed_layout_info = []
-flexbox = []
+flexbox = ["dep:smallvec"]
 flexbox_balance = ["flexbox"]
 float_layout = []
 grid = ["dep:smallvec"]
