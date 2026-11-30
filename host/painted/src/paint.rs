@@ -89,6 +89,8 @@ pub(crate) mod tape;
 #[cfg(test)]
 pub(crate) use svg::fitted;
 pub(crate) use svg::paint_symbol;
+mod motion;
+pub(crate) mod symbol_effect;
 mod text_clip;
 mod text_decoration;
 mod text_shadow;
@@ -440,6 +442,8 @@ pub struct Painter {
     pub(crate) focus_presses: bool,
     /// Material's ripples, each from its press's touch (`ripple.rs`).
     pub(crate) ripples: ripple::Ripples,
+    /// Each symbol's `-exact-symbol-effect` (`symbol_effect.rs`).
+    pub(crate) symbol_effects: symbol_effect::SymbolEffects,
     /// `startViewTransition()`'s kept drawing and fade (`window_fade.rs`).
     pub(crate) window: window_fade::WindowFade,
     /// The background the last box painted shows, its states' over its own,
@@ -562,6 +566,7 @@ impl Painter {
             held_press: None,
             focus_presses: false,
             ripples: Default::default(),
+            symbol_effects: Default::default(),
             window: Default::default(),
             clipped: None,
             field_content: HashMap::new(),
@@ -610,26 +615,6 @@ impl Painter {
     #[cfg(windows)]
     pub(crate) fn take_window_underlay(&mut self) -> Option<WindowLayer> {
         self.backend.take_window_underlay()
-    }
-
-    /// Something the painter animates owes a frame: a number rolling, a
-    /// field's label floating, a ripple spreading or fading, the window fading.
-    pub(crate) fn moving(&self) -> bool {
-        let (now, still) = (self.numerals.now, self.numerals.still);
-        self.numerals.rolling()
-            || self.labels.moving()
-            || self.ripples.moving(now, still)
-            || self.window.fading()
-    }
-
-    /// When the last of them comes to rest, ms.
-    pub(crate) fn settles_at(&self) -> Option<f64> {
-        let now = self.numerals.now;
-        (self.numerals.settles_at().into_iter())
-            .chain(self.labels.settles_at())
-            .chain(self.ripples.settles_at(now))
-            .chain(self.window.ends())
-            .reduce(f64::max)
     }
 
     #[cfg(windows)]
@@ -860,9 +845,7 @@ impl Painter {
         }
         // Publication is the ownership boundary. On Err the previous accepted
         // set remains intact; candidate leases simply unwind with `walk`.
-        self.numerals.painted();
-        self.labels.painted();
-        self.ripples.painted(self.numerals.now, self.numerals.still);
+        self.motion_painted(scene.kernel);
         if finished.is_ok() {
             self.accepted_text = Rc::new(walk.text);
             self.field_text = walk.fields;
@@ -931,7 +914,8 @@ impl Painter {
         }
         // The roles drawn in the accent read the nearest authored accent color.
         let _accent = accent_scope(&node);
-        let p = (walk.scene.presented)(id);
+        let mut p = (walk.scene.presented)(id);
+        self.symbol_effect(&node, &mut p);
         self.row_node(walk, &node, &p);
         // @ref LLP 1077 D8 — turned or moved in space: painted apart, warped.
         if self.spatial(walk, &node, &p, ts, offset, clip_rect) {

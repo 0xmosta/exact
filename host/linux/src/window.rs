@@ -160,6 +160,9 @@ impl<D: DataSource + Default> App<'_, D> {
                 .get_or_insert_with(Default::default)
                 .dark = dark;
         }
+        if self.settings.reduced_motion {
+            (self.config.preferences.get_or_insert_with(Default::default)).reduced_motion = true;
+        }
         exact_runner::page::set_awaits_present(true);
         self.config.mark_the_persons_acts();
         let boot = boot_presenter::<D>(
@@ -343,13 +346,17 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     .restart(self.started.elapsed().as_secs_f64() * 1000.);
             }
             let dark = settings.dark;
-            if previous.dark == dark {
+            let motion = settings.reduced_motion != previous.reduced_motion;
+            if previous.dark == dark && !motion {
                 return;
             }
             live.window.set_theme(dark.map(theme));
             let mut preferences = live.presenter.host().runner().viewport().preferences;
             preferences.dark =
                 dark.unwrap_or_else(|| self.config.preferences.unwrap_or_default().dark);
+            if motion {
+                preferences.reduced_motion = settings.reduced_motion;
+            }
             live.presenter.set_system_scheme(preferences.dark);
             warn(live.presenter.set_preferences(preferences));
             live.window.request_redraw();

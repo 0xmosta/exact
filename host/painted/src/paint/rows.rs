@@ -409,6 +409,7 @@ impl Painter {
                 .retain(|view, _| kernel.node(*view).is_some());
         }
         self.numerals.committed = dirty.committed;
+        (self.symbol_effects).committed(kernel, &dirty.renewed, &dirty.hard, dirty.committed);
         self.invalidate_rows(kernel, dirty);
     }
 

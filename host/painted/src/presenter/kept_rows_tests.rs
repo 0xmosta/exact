@@ -142,10 +142,10 @@ component App
 /// have been, each row freed, each kept row drawn, and each drawn through a
 /// transform.
 #[derive(Default)]
-struct Heard {
+pub(super) struct Heard {
     geometry_without_drawing: bool,
     viewport_row_coordinates: bool,
-    begun: Vec<(u32, Option<u32>)>,
+    pub(super) begun: Vec<(u32, Option<u32>)>,
     freed: Vec<u32>,
     drawn: Vec<u32>,
     through: Vec<(u32, Transform)>,
@@ -170,9 +170,9 @@ fn ink() -> Option<crate::ink::Ink> {
 }
 
 /// Keeps rows and draws nothing.
-struct Keeps {
-    heard: Rc<RefCell<Heard>>,
-    row: u32,
+pub(super) struct Keeps {
+    pub(super) heard: Rc<RefCell<Heard>>,
+    pub(super) row: u32,
 }
 impl Backend for Keeps {
     crate::paints_nothing!();

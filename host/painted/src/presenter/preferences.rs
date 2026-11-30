@@ -131,11 +131,14 @@ impl<D: DataSource> Presenter<D> {
     /// `-color-scheme`, as `exactViewport()` answers them: re-answered in
     /// one commit.
     pub fn set_preferences(&mut self, preferences: exact_runner::Preferences) -> Option<String> {
+        let was = self.host.runner().viewport().preferences.reduced_motion;
         let error = self.host.set_preferences(preferences);
         if error.is_some() {
             return error;
         }
         self.dirty |= self.surfaces.reduced_motion(preferences.reduced_motion);
+        // A symbol's effect that moves is stilled or played (`paint/symbol_effect.rs`).
+        self.dirty |= was != preferences.reduced_motion;
         self.after_commit()
     }
 
@@ -635,3 +638,7 @@ mod tests {
 #[cfg(test)]
 #[path = "scheme_tests.rs"]
 mod scheme_tests;
+
+#[cfg(test)]
+#[path = "symbol_effect_tests.rs"]
+mod symbol_effect_tests;

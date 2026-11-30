@@ -230,6 +230,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         } else {
             crate::appearance::screen_reader()
         },
+        reduced_motion: !config.agent && crate::appearance::reduced_motion(),
         ..Default::default()
     });
     // The presenter makes the hatches' value after its first frame is shown.

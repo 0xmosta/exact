@@ -53,6 +53,8 @@ pub struct WindowSettings {
     pub dark: Option<bool>,
     /// Desktop insertion caret preferences.
     pub cursor: CursorSettings,
+    /// The desktop's animations are off (GNOME's `enable-animations`).
+    pub reduced_motion: bool,
 }
 
 /// Keeps the settings subscription alive until the window closes.

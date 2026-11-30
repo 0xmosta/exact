@@ -579,6 +579,7 @@ fn bus(name: &str, portal: Portal) -> (String, std::thread::JoinHandle<Vec<Messa
                                         ("cursor-blink", Value::Bool(false)),
                                         ("cursor-blink-time", Value::U32(640)),
                                         ("cursor-blink-timeout", Value::U32(3)),
+                                        ("enable-animations", Value::Bool(false)),
                                     ],
                                 ),
                             ],
@@ -715,17 +716,27 @@ fn desktop_appearance_follows_the_settings_portal() {
         } else {
             CursorSettings::default()
         };
+        // Only `ReadAll` reads GNOME's keys, its animations off among them.
+        let reduced_motion = method == "ReadAll";
         for dark in [Some(true), Some(false), None] {
             assert_eq!(
                 updates.recv_timeout(Duration::from_secs(3)).unwrap(),
-                WindowSettings { dark, cursor }
+                WindowSettings {
+                    dark,
+                    cursor,
+                    reduced_motion
+                }
             );
         }
         if method == "ReadAll" {
             cursor.blink = true;
             assert_eq!(
                 updates.recv_timeout(Duration::from_secs(3)).unwrap(),
-                WindowSettings { dark: None, cursor }
+                WindowSettings {
+                    dark: None,
+                    cursor,
+                    reduced_motion
+                }
             );
         }
         drop(watch);

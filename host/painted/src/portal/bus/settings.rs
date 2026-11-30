@@ -6,7 +6,12 @@ use std::time::Duration;
 const INTERFACE: &str = "org.freedesktop.portal.Settings";
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const GNOME: &str = "org.gnome.desktop.interface";
-const CURSOR: [&str; 3] = ["cursor-blink", "cursor-blink-time", "cursor-blink-timeout"];
+const INTERFACE_KEYS: [&str; 4] = [
+    "cursor-blink",
+    "cursor-blink-time",
+    "cursor-blink-timeout",
+    "enable-animations",
+];
 
 fn setting(settings: &mut WindowSettings, ns: &str, key: &str, value: &Value) {
     // Read and SettingChanged can wrap a variant around the setting.
@@ -42,6 +47,11 @@ fn setting(settings: &mut WindowSettings, ns: &str, key: &str, value: &Value) {
                     settings.cursor.timeout = Duration::from_secs(s);
                 }
             }
+            "enable-animations" => {
+                if let Value::Bool(on) = value {
+                    settings.reduced_motion = !*on;
+                }
+            }
             _ => {}
         }
     }
@@ -52,7 +62,10 @@ fn read(bus: &mut Bus) -> WindowSettings {
     let groups = Value::Array("s".into(), vec![Value::str(APPEARANCE), Value::str(GNOME)]);
     if let Ok(reply) = bus.call(PORTAL, PORTAL_PATH, INTERFACE, "ReadAll", &[groups]) {
         if let [values @ Value::Array(_, _)] = reply.as_slice() {
-            for (ns, keys) in [(APPEARANCE, &["color-scheme"][..]), (GNOME, &CURSOR[..])] {
+            for (ns, keys) in [
+                (APPEARANCE, &["color-scheme"][..]),
+                (GNOME, &INTERFACE_KEYS[..]),
+            ] {
                 for key in keys {
                     if let Some(value) = values.get(ns).and_then(|group| group.get(key)) {
                         setting(&mut settings, ns, key, value);

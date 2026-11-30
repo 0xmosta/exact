@@ -110,6 +110,8 @@ impl Painter {
         if changes.full
             || self.alert.is_some()
             || self.damage.unsupported
+            // A symbol's effect moves outside any flow damage.
+            || self.symbol_effects.moving(self.numerals.now, self.numerals.still)
             // A drawing fading over the window changes every pixel.
             || self.window.fading()
             || !self.overlays.is_empty()
