@@ -5,7 +5,8 @@
 // named `-cell` or `-cell-visible`, which lay each changed cell out alone from the input Taffy kept for it, as the
 // kernel replays a boundary, and `dot-placed`, which runs only each changed cell's absolute pass
 // (`TaffyTree::place_with_measure`). Prints µs per frame (median, p90), text measure calls per frame, and a digest of
-// the layout the op leaves. `MEASURE_NS=<ns>` makes each text measure take that long, standing in for shaping.
+// the layout the op leaves. `MEASURE_NS=<ns>` makes each host measure take that long, standing in for shaping: a text
+// measure whose width offer the text was measured at since it last changed is answered from the kernel's cache.
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use taffy::prelude::*;
@@ -13,26 +14,46 @@ use taffy::style_helpers::FromLength;
 use taffy::{LayoutInput, LayoutOutput, Overflow, Point};
 
 static MEASURES: AtomicUsize = AtomicUsize::new(0);
+static HOST_MEASURES: AtomicUsize = AtomicUsize::new(0);
 static MEASURE_NS: AtomicU64 = AtomicU64::new(0);
 const WARM: usize = 10;
 const CHAR: f32 = 7.0;
 const LINE: f32 = 16.0;
 
-/// A text: its length and its longest word, in characters of `CHAR` px.
-#[derive(Clone, Copy)]
+/// A text: its length and its longest word, in characters of `CHAR` px, and the width offers measured since it was
+/// made, as the kernel keeps them (`MeasureContext::measurements`: at most 16, the oldest dropped; by width alone, as
+/// the hosts' measurers answer). A width offer is its definite width, or -1 for min-content and -2 for max-content.
+#[derive(Clone, Copy, Default)]
 struct Text {
     chars: u32,
     word: u32,
+    offers: [f32; 16],
+    measured: usize,
+}
+
+impl Text {
+    /// Whether the host measures the text at `width`: the kernel's cache does not hold it.
+    fn host_measures(&mut self, width: AvailableSpace) -> bool {
+        let key = match width {
+            AvailableSpace::Definite(w) => w,
+            AvailableSpace::MinContent => -1.0,
+            AvailableSpace::MaxContent => -2.0,
+        };
+        if self.offers[..self.measured].contains(&key) {
+            return false;
+        }
+        if self.measured == self.offers.len() {
+            self.offers.rotate_left(1);
+            self.measured -= 1;
+        }
+        self.offers[self.measured] = key;
+        self.measured += 1;
+        true
+    }
 }
 
 /// The text measure: a width the box must take (`known`), one to wrap within (`wrap`), or its min-content size.
 fn text_size(t: Text, known: Option<f32>, wrap: Option<f32>, min: bool) -> (f32, f32) {
-    MEASURES.fetch_add(1, Relaxed);
-    let cost = MEASURE_NS.load(Relaxed);
-    if cost > 0 {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_nanos(cost) {}
-    }
     let natural = t.chars as f32 * CHAR;
     let word = t.word as f32 * CHAR;
     let at = if min {
@@ -45,20 +66,32 @@ fn text_size(t: Text, known: Option<f32>, wrap: Option<f32>, min: bool) -> (f32,
 }
 
 // As the kernel lays a leaf out: Taffy's leaf algorithm (sizes, padding, bounds), which asks the text for its content.
-fn measure(input: LayoutInput, _: NodeId, text: Option<&mut Text>, style: &Style) -> LayoutOutput {
-    let text = text.map(|t| *t);
+fn measure(
+    input: LayoutInput,
+    _: NodeId,
+    mut text: Option<&mut Text>,
+    style: &Style,
+) -> LayoutOutput {
     taffy::compute_leaf_layout(
         input,
         style,
         |_, _| 0.0,
         |known, space| {
-            let Some(t) = text else { return Size::ZERO };
+            let Some(t) = text.as_deref_mut() else {
+                return Size::ZERO;
+            };
+            MEASURES.fetch_add(1, Relaxed);
+            if t.host_measures(space.width) {
+                HOST_MEASURES.fetch_add(1, Relaxed);
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_nanos(MEASURE_NS.load(Relaxed)) {}
+            }
             let (wrap, min) = match space.width {
                 AvailableSpace::Definite(w) => (Some(w), false),
                 AvailableSpace::MinContent => (None, true),
                 _ => (None, false),
             };
-            let (w, h) = text_size(t, known.width, wrap, min && known.width.is_none());
+            let (w, h) = text_size(*t, known.width, wrap, min && known.width.is_none());
             Size {
                 width: w,
                 height: known.height.unwrap_or(h),
@@ -72,10 +105,12 @@ fn wanted(tree: &str, op: &str) -> bool {
     std::env::var("ONLY").map_or(true, |o| o == format!("{tree}/{op}"))
 }
 
-/// Median and p90 µs over `frames` frames, after `WARM` unmeasured, and measure calls per frame.
-fn time(frames: usize, mut frame: impl FnMut(usize) -> Duration) -> (f64, f64, f64) {
+/// Median and p90 µs over `frames` frames, after `WARM` unmeasured, and Taffy's measure calls and the host's measures
+/// per frame.
+fn time(frames: usize, mut frame: impl FnMut(usize) -> Duration) -> (f64, f64, f64, f64) {
     (0..WARM).for_each(|f| _ = frame(f));
     MEASURES.store(0, Relaxed);
+    HOST_MEASURES.store(0, Relaxed);
     let mut us: Vec<f64> = (WARM..WARM + frames)
         .map(|f| frame(f).as_nanos() as f64 / 1000.0)
         .collect();
@@ -84,6 +119,7 @@ fn time(frames: usize, mut frame: impl FnMut(usize) -> Duration) -> (f64, f64, f
         us[frames / 2],
         us[frames * 9 / 10],
         MEASURES.load(Relaxed) as f64 / frames as f64,
+        HOST_MEASURES.load(Relaxed) as f64 / frames as f64,
     )
 }
 
@@ -151,8 +187,8 @@ fn digest(t: &TaffyTree<Text>, root: NodeId) -> u64 {
     h
 }
 
-/// An op, its median, p90 and measures per frame, the digest of the layout it leaves, and a note.
-type Row = (String, (f64, f64, f64), u64, String);
+/// An op, its median, p90, measure calls and host measures per frame, the digest of the layout it leaves, and a note.
+type Row = (String, (f64, f64, f64, f64), u64, String);
 
 // ---- grid ----
 
@@ -169,7 +205,11 @@ fn label(i: usize, f: usize) -> Text {
     } else {
         3
     };
-    Text { chars: c, word: c }
+    Text {
+        chars: c,
+        word: c,
+        ..Default::default()
+    }
 }
 
 struct Grid {
@@ -432,6 +472,7 @@ fn title(i: usize, f: usize) -> Text {
     Text {
         chars: 20 + ((i + f) % 20) as u32,
         word: 8,
+        ..Default::default()
     }
 }
 
@@ -439,12 +480,17 @@ fn body(i: usize, f: usize) -> Text {
     Text {
         chars: 60 + ((i * 37 + f * 11) % 180) as u32,
         word: 9,
+        ..Default::default()
     }
 }
 
 fn button(i: usize, k: usize) -> Text {
     let c = 4 + ((i + k) % 5) as u32;
-    Text { chars: c, word: c }
+    Text {
+        chars: c,
+        word: c,
+        ..Default::default()
+    }
 }
 
 // A new width each frame, as a drag makes, so no frame finds its answer in a cache.
@@ -603,13 +649,13 @@ fn main() {
     let cost = std::env::var("MEASURE_NS").map_or(0, |s| s.parse().unwrap());
     MEASURE_NS.store(cost, Relaxed);
     println!(
-        "{:5} {:>5} {:18} | {:>9} {:>9} | {:>8} | layout",
-        "tree", "n", "op", "median µs", "p90 µs", "measures"
+        "{:5} {:>5} {:18} | {:>9} {:>9} | {:>8} {:>5} | layout",
+        "tree", "n", "op", "median µs", "p90 µs", "measures", "host"
     );
     let report = |tree: &str, n: usize, rows: Vec<Row>| {
-        for (op, (median, p90, measures), digest, note) in rows {
+        for (op, (median, p90, measures, host), digest, note) in rows {
             let line = format!(
-                "{tree:5} {n:5} {op:18} | {median:9.1} {p90:9.1} | {measures:8.0} | {digest:016x} {note}"
+                "{tree:5} {n:5} {op:18} | {median:9.1} {p90:9.1} | {measures:8.0} {host:5.0} | {digest:016x} {note}"
             );
             println!("{}", line.trim_end());
         }
