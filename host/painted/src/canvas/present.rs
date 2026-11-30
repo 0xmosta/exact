@@ -35,6 +35,12 @@ impl Pictures {
         self.painted = Some(self.next);
     }
 
+    /// Whether the last turn painted a picture whose present is wanted and
+    /// whose token the reader has not taken.
+    pub(crate) fn pending(&self) -> bool {
+        self.painted.is_some()
+    }
+
     /// The token of the picture the last turn painted, once; 0 for none.
     pub(crate) fn take(&mut self) -> u64 {
         self.painted.take().unwrap_or(0)
@@ -93,14 +99,19 @@ impl StreamDedup {
     }
 
     /// The ops to deliver for this frame, or `None` when the reader already shows them.
-    pub fn emit(&mut self, ops: Vec<u32>) -> Option<&mut [u32]> {
+    /// `keep`: the frame's picture carries a present that is wanted (a held motion
+    /// starts at it), so it goes to the reader even when it draws what the reader
+    /// shows: its token comes with the stream, and a dropped stream drops it. A
+    /// spring a release starts from where the drag left its node paints that same
+    /// picture first, and waited for a present that never came.
+    pub fn emit(&mut self, ops: Vec<u32>, keep: bool) -> Option<&mut [u32]> {
         if ops.first() == Some(&22) {
             self.reset_moved();
             self.moved = ops;
             return Some(&mut self.moved);
         }
         // The same stream draws the same pixels: no new frame for Android.
-        if self.last == ops {
+        if self.last == ops && !keep {
             return None;
         }
         // What the reader draws already, with nothing to define (a touch down
@@ -108,7 +119,7 @@ impl StreamDedup {
         let now = super::drawing(&ops);
         let same = matches!((&now, &self.drawn), (Some((n, false)), Some(o)) if n == o);
         self.drawn = now.map(|(n, _)| n);
-        if same {
+        if same && !keep {
             return None;
         }
         self.last = ops;
@@ -134,6 +145,12 @@ pub(crate) fn await_present() {
 
 #[cfg(target_os = "android")]
 impl<D: exact_runner::DataSource + Default> super::CanvasHost<D> {
+    /// Whether the last turn's picture carries a present the reader must report
+    /// ([`StreamDedup::emit`]'s `keep`).
+    pub fn picture_pending(&self) -> bool {
+        self.presents.pending()
+    }
+
     /// The token of the picture the last turn painted, for the reader to
     /// report when its frame is presented; 0 when no present is wanted.
     pub fn picture(&mut self) -> u64 {
@@ -335,32 +352,50 @@ mod tests {
         let shift = vec![22, 1, 0, (-100f32).to_bits()];
 
         let mut dedup = super::StreamDedup::new();
-        assert_eq!(dedup.emit(full.clone()).as_deref(), Some(full.as_slice()));
         assert_eq!(
-            dedup.emit(full.clone()),
+            dedup.emit(full.clone(), false).as_deref(),
+            Some(full.as_slice())
+        );
+        assert_eq!(
+            dedup.emit(full.clone(), false),
             None,
             "identical full frame is deduped"
         );
 
         // After a SHIFT frame, returning to the same full stream must emit.
-        assert_eq!(dedup.emit(shift.clone()).as_deref(), Some(shift.as_slice()));
         assert_eq!(
-            dedup.emit(full.clone()).as_deref(),
+            dedup.emit(shift.clone(), false).as_deref(),
+            Some(shift.as_slice())
+        );
+        assert_eq!(
+            dedup.emit(full.clone(), false).as_deref(),
             Some(full.as_slice()),
             "full paint after SHIFT must not be suppressed by stale LAST"
         );
-        assert_eq!(dedup.emit(full.clone()), None);
+        assert_eq!(dedup.emit(full.clone(), false), None);
 
         // After Native_moved, returning to the same full stream must emit.
         dedup.reset_moved();
         assert_eq!(
-            dedup.emit(full.clone()).as_deref(),
+            dedup.emit(full.clone(), false).as_deref(),
             Some(full.as_slice()),
             "full paint after Native_moved must not be suppressed by stale LAST"
         );
 
         // Adoption clears all cached streams.
         dedup.clear();
-        assert_eq!(dedup.emit(full.clone()).as_deref(), Some(full.as_slice()));
+        assert_eq!(
+            dedup.emit(full.clone(), false).as_deref(),
+            Some(full.as_slice())
+        );
+
+        // A picture whose present is wanted goes out even when it draws what
+        // the reader shows: its token comes with it.
+        assert_eq!(dedup.emit(full.clone(), false), None);
+        assert_eq!(
+            dedup.emit(full.clone(), true).as_deref(),
+            Some(full.as_slice()),
+            "a frame carrying a wanted present must reach the reader"
+        );
     }
 }
