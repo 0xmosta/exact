@@ -228,6 +228,8 @@ pub struct TaffyTree<NodeContext = ()> {
     // EXACT PATCH 72: one count per engine entry, independent of the caller's passes.
     layout_pass: u16,
     size_cache_policy: SizeCachePolicy,
+    // EXACT PATCH 85: the measure function never reads the height offered to a leaf `item_measured_by_width`.
+    heights_free: bool,
     size_counts_enabled: bool,
     size_counts: core::cell::RefCell<SizeCounts>,
 }
@@ -439,6 +441,15 @@ where
         inputs: LayoutInput,
         #[cfg(feature = "block_layout")] block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
+        // EXACT PATCH 85: a leaf measured by its width alone is asked under no height constraint, so
+        // the heights its parent offers it (min-content, max-content, a line's) share one answer.
+        let inputs = match self.taffy.heights_free
+            && inputs.available_space.height != AvailableSpace::MaxContent
+            && self.taffy.nodes[node_id.into()].style.item_measured_by_width
+        {
+            true => LayoutInput { available_space: Size { height: AvailableSpace::MaxContent, ..inputs.available_space }, ..inputs },
+            false => inputs,
+        };
         #[cfg(all(feature = "flexbox", feature = "grid", feature = "block_layout"))]
         if self.rec.is_some() {
             return self.recorded_child_layout(node_id, inputs, block_ctx);
@@ -1408,6 +1419,15 @@ impl<NodeContext> TaffyTree<NodeContext> {
         }
     }
 
+    /// EXACT PATCH 85: whether the measure function never reads the height offered to a leaf
+    /// `item_measured_by_width`; clear existing answers when it changes.
+    pub fn set_heights_free(&mut self, on: bool) {
+        if self.heights_free != on {
+            for node in self.nodes.values_mut() { node.cache.clear(); }
+            self.heights_free = on;
+        }
+    }
+
     /// Enable work counts for tests. Disabled layouts do not collect questions or counts.
     pub fn track_size_computations(&mut self, enabled: bool) {
         self.size_counts_enabled = enabled;
@@ -1510,6 +1530,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
             config: TaffyConfig::default(),
             layout_pass: 0,
             size_cache_policy: SizeCachePolicy::default(),
+            heights_free: false,
             size_counts_enabled: false,
             size_counts: core::cell::RefCell::new(SizeCounts::default()),
             changed_layouts: Vec::new(),
@@ -2382,6 +2403,50 @@ mod tests {
         // The root no longer has any children, so its height should shrink back to zero
         taffy.compute_layout(root, Size::MIN_CONTENT).unwrap();
         assert_eq!(taffy.layout(root).unwrap().size.height, 0f32);
+    }
+
+    /// EXACT PATCH 85: a text that wraps at the width offered, asked by a row's `flex: 1` column at
+    /// several heights, is measured once per width, and laid out as when each height was its own key.
+    #[test]
+    fn a_leaf_measured_by_width_answers_every_height_from_one_entry() {
+        let lay_out = |heights_free: bool| {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            taffy.set_heights_free(heights_free);
+            let text = taffy.new_leaf_with_context(Style { item_measured_by_width: true, ..Default::default() }, ()).unwrap();
+            let column = Style {
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.0,
+                flex_basis: length(0.0),
+                ..Default::default()
+            };
+            let column = taffy.new_with_children(column, &[text]).unwrap();
+            let row = Style { size: Size { width: length(60.0), height: auto() }, ..Default::default() };
+            let row = taffy.new_with_children(row, &[column]).unwrap();
+            // 100 px of text whose longest word is 30 px, in lines 10 px tall.
+            let calls = Cell::new(0);
+            taffy
+                .compute_layout_with_measure(row, Size::MAX_CONTENT, |inputs, _, context, style| {
+                    compute_leaf_layout(inputs, style, |_, _| 0.0, |known, space| {
+                        if context.is_none() {
+                            return Size::ZERO;
+                        }
+                        calls.set(calls.get() + 1);
+                        let wrap = known.width.or(match space.width {
+                            AvailableSpace::Definite(width) => Some(width),
+                            AvailableSpace::MinContent => Some(30.0),
+                            AvailableSpace::MaxContent => None,
+                        });
+                        let at = wrap.map_or(100.0, |width| width.max(30.0));
+                        let lines = (100.0f32 / at).ceil();
+                        Size { width: known.width.unwrap_or(at.min(100.0)), height: known.height.unwrap_or(lines * 10.0) }
+                    })
+                })
+                .unwrap();
+            (calls.get(), *taffy.layout(text).unwrap())
+        };
+        let ((keyed, exact), (shared, by_width)) = (lay_out(false), lay_out(true));
+        assert_eq!(by_width, exact);
+        assert!(shared < keyed, "{shared} measures by width, {keyed} by every height");
     }
 
     #[test]

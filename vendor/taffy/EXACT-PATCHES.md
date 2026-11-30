@@ -2626,3 +2626,31 @@ against the column laid out at both constraints) and the "flex column in a
 squeezed row" cases of `kernel/tests/it/fixtures/browser_intrinsic.tsv`
 against Chrome 159: a percentage height under the column's height that
 reaches a ratio, a nested wrapping column, and the two trees above.
+
+## Patch 85: a text that wraps at its width answers every height offered once — Exact only
+
+`Style::item_measured_by_width` says that the measure function answers a
+leaf by the width offered alone, whatever height is offered, as a text
+whose lines wrap at that width does. Under `TaffyTree::set_heights_free`,
+which says that the measure function never reads the height offered to such
+a leaf, `compute_child_layout` asks it under no height constraint, so the
+min-content, max-content and definite heights a flex algorithm offers it
+share one cache entry. Only the available height changes: the requested
+axis and the known sizes stay in the key. A change of the switch clears
+every cache, as a change of the size policy does (patch 72).
+
+The kernel marks each text but one laid out as a grid, whose anonymous grid
+sizes its rows from the height offered (`kernel/src/layout/text_item.rs`),
+and sets the switch from `TextMeasurer::height_free` for each layout. A
+fitted text (`-exact-fit`) is marked: its scale reads only the width.
+
+In `bench/layout`, a grid's label is measured seven times a layout, not
+eight, and a feed's text six times at mount, not ten, and once less after
+an edit or a width change. With each measure taking 1 µs
+(`MEASURE_NS=1000`), a feed's mount takes 0.75 of the time it did and its
+width change 0.85; with the bench's free measure, a grid's text edit takes
+0.84 to 0.94.
+
+**Held by** `tree::taffy_tree::tests::a_leaf_measured_by_width_answers_every_height_from_one_entry`:
+a text in a row's `flex: 1` column is measured fewer times with the switch
+than without, and laid out the same.

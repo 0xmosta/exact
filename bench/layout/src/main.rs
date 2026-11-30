@@ -3,14 +3,16 @@
 // rows of an avatar beside a growing column of a title and a body that wrap and a row of three buttons. Each op is a
 // frame's edit then a layout from the root, except `width-cell`, which lays each changed cell out alone from the input
 // Taffy kept for it, as the kernel replays a boundary. Prints µs per frame (median, p90), text measure calls per frame,
-// and a digest of the layout the op leaves.
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+// and a digest of the layout the op leaves. `MEASURE_NS=<ns>` makes each text measure take that long, standing in for
+// shaping.
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use taffy::prelude::*;
 use taffy::style_helpers::FromLength;
 use taffy::{LayoutInput, LayoutOutput, Overflow, Point};
 
 static MEASURES: AtomicUsize = AtomicUsize::new(0);
+static MEASURE_NS: AtomicU64 = AtomicU64::new(0);
 const WARM: usize = 10;
 const CHAR: f32 = 7.0;
 const LINE: f32 = 16.0;
@@ -25,6 +27,11 @@ struct Text {
 /// The text measure: a width the box must take (`known`), one to wrap within (`wrap`), or its min-content size.
 fn text_size(t: Text, known: Option<f32>, wrap: Option<f32>, min: bool) -> (f32, f32) {
     MEASURES.fetch_add(1, Relaxed);
+    let cost = MEASURE_NS.load(Relaxed);
+    if cost > 0 {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_nanos(cost) {}
+    }
     let natural = t.chars as f32 * CHAR;
     let word = t.word as f32 * CHAR;
     let at = if min {
@@ -106,11 +113,16 @@ fn all<T: FromLength>(v: f32) -> Rect<T> {
 fn tree() -> TaffyTree<Text> {
     let mut t = TaffyTree::new();
     t.disable_rounding();
+    t.set_heights_free(true);
     t
 }
 
 fn text_leaf(t: &mut TaffyTree<Text>, text: Text) -> NodeId {
-    t.new_leaf_with_context(base(), text).unwrap()
+    let style = Style {
+        item_measured_by_width: true,
+        ..base()
+    };
+    t.new_leaf_with_context(style, text).unwrap()
 }
 
 fn layout(t: &mut TaffyTree<Text>, root: NodeId) {
@@ -537,6 +549,8 @@ fn feed(n: usize, frames: usize) -> Vec<Row> {
 
 fn main() {
     let frames: usize = std::env::args().nth(1).map_or(200, |s| s.parse().unwrap());
+    let cost = std::env::var("MEASURE_NS").map_or(0, |s| s.parse().unwrap());
+    MEASURE_NS.store(cost, Relaxed);
     println!(
         "{:4} {:>5} {:10} | {:>9} {:>9} | {:>8} | layout",
         "tree", "n", "op", "median µs", "p90 µs", "measures"
