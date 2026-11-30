@@ -73,6 +73,7 @@ routes nav
   recipeDeclaredSource "/recipes/declared-source" render=build activate=idle
   recipeDevice "/recipes/device" render=build activate=idle
   recipeDisplays "/recipes/displays" render=build activate=idle
+  recipeDragFormattedText "/recipes/drag-formatted-text" render=build activate=idle
   recipeDragIn "/recipes/drag-in" render=build activate=idle
   recipeDragOut "/recipes/drag-out" render=build activate=idle
   recipeEasAndroid "/recipes/eas-android" render=build activate=idle
@@ -115,6 +116,7 @@ routes nav
   recipeNumericReadout "/recipes/numeric-readout" render=build activate=idle
   recipeOauth "/recipes/oauth" render=build activate=idle
   recipeOverTheAirUpdates "/recipes/over-the-air-updates" render=build activate=idle
+  recipePerformance "/recipes/performance" render=build activate=idle
   recipePermissions "/recipes/permissions" render=build activate=idle
   recipePersistedSetting "/recipes/persisted-setting" render=build activate=idle
   recipePhoneManifest "/recipes/phone-manifest" render=build activate=idle
