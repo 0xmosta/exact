@@ -92,7 +92,7 @@ enum ResetGate {
         "blocks(_:)": "an old sheet's block or placement as it goes; the new tree's owners publish their own",
         "checked(_:_:commit:now:)": "a toggle's state from the old tree",
         "fieldSelect(_:_:_:now:)": "a field's selection from the old tree",
-        "press(_:held:at:now:)": "a press on a view going away",
+        "press(_:held:at:splitRow:now:)": "a press on a view going away",
         "hover(_:over:now:)": "a pointer leaving views going away",
         "lookMotion(_:states:now:)": "hover or focus state of an old view; the new views report their own states",
         "key(_:_:up:capture:now:)": "a key down on the old tree",
