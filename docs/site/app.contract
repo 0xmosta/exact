@@ -260,6 +260,7 @@ component App
   state linked = false
   state copiedId = ""
   state copies = 0
+  state awaitedCopy = ""
   state voted = ""
   state active = ""
   state visible: string[] = []
@@ -334,6 +335,7 @@ component App
       copied = false
       linked = false
       copiedId = ""
+      awaitedCopy = ""
       voted = ""
       visible = []
       active = ""
@@ -354,6 +356,7 @@ component App
     copiedId = ""
   // One control shows its tick at a time: a copy clears the others' and restarts the clearing.
   action copyBlock(id: string, text: string)
+    awaitedCopy = ""
     copyText(text)
     copiedId = id
     copied = false
@@ -368,19 +371,23 @@ component App
   action pick(set: string, id: string)
     opened = opened.filter(x => not x.startsWith(`${set}|`)).concat([id])
   action copyMarkdown
+    awaitedCopy = "markdown"
     send markdown = fetchMarkdown(top(nav).name)
   action copyLink
+    awaitedCopy = "link"
     send address = pageAddress(page.path)
   action copyAddress
-    match address
-      case some(a)
-        copyText(a.url)
-        linked = true
-        copied = false
-        copiedId = ""
-        copies = copies + 1
-      case none
-        linked = false
+    if awaitedCopy == "link"
+      awaitedCopy = ""
+      match address
+        case some(a)
+          copyText(a.url)
+          linked = true
+          copied = false
+          copiedId = ""
+          copies = copies + 1
+        case none
+          linked = false
   action seen(id: string, entry: IntersectionObserverEntry)
     let now = entry.isIntersecting ? (visible.includes(id) ? visible : visible.concat([id])) : visible.filter(x => x != id)
     visible = now
@@ -390,15 +397,17 @@ component App
       case none
         visible = now
   action copyFetched
-    match markdown
-      case some(m)
-        copyText(m.text)
-        copied = true
-        linked = false
-        copiedId = ""
-        copies = copies + 1
-      case none
-        copied = false
+    if awaitedCopy == "markdown"
+      awaitedCopy = ""
+      match markdown
+        case some(m)
+          copyText(m.text)
+          copied = true
+          linked = false
+          copiedId = ""
+          copies = copies + 1
+        case none
+          copied = false
   action chooseTheme(value: string)
     theme = value
     setScheme(value)

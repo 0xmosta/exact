@@ -133,6 +133,45 @@ test('copying delivers the onboarding prompt and the current article after navig
   expect(markdown).not.toContain('# Start here: building an app with Exact');
 }));
 
+test('a late Copy markdown answer copies nothing after a later copy or a page change', () => withPage({}, async page => {
+  await page.addInitScript(() => {
+    window.clipboardWrites = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: text => { window.clipboardWrites.push(text); return Promise.resolve(); } },
+    });
+  });
+  let held = Promise.withResolvers();
+  await page.route('**/assets/markdown/*.md', route => held.resolve(route));
+  const askMarkdown = async () => {
+    held = Promise.withResolvers();
+    await page.getByTestId('actions').click();
+    await page.getByTestId('copy-markdown').click();
+    return held.promise;
+  };
+  const release = async route => {
+    const answered = page.waitForResponse(response => response.request() === route.request());
+    await route.continue();
+    await (await answered).finished();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  };
+  await visit(page, '/start');
+
+  const beforeCopy = await askMarkdown();
+  await page.getByTestId('agent-prompt-copy').click();
+  await page.waitForFunction(() => window.clipboardWrites.length === 1);
+  await release(beforeCopy);
+  expect(await page.evaluate(() => window.clipboardWrites.length)).toBe(1);
+  expect(await page.getByTestId('copy-markdown').textContent()).toBe('Copy markdown');
+
+  const beforeNavigation = await askMarkdown();
+  await page.getByTestId('nav-recipeWebsite').click();
+  await page.getByTestId('h-a-deep-link').waitFor();
+  await release(beforeNavigation);
+  expect(await page.evaluate(() => window.clipboardWrites.length)).toBe(1);
+  expect(await page.getByTestId('copy-markdown').textContent()).toBe('Copy markdown');
+}));
+
 for (const kind of ['table of contents', 'permalink']) {
   test(`${kind} URLs retain their article without JavaScript`, () => withPage({ javaScriptEnabled: false }, async page => {
     await visit(page, '/recipes/website', false);
