@@ -37,6 +37,10 @@ pub struct Baked {
     /// Whether this binary links an update store at all (`inputs.store.L`
     /// of `A`; LLP 1030 D4). A stripped binary (`0`) opens none.
     pub store_linked: bool,
+    /// Whether this binary runs Hermes without Rust module replacement
+    /// (`executors` contains `"hermes"` and `rustMode` is `"off"`): every
+    /// signed generation must carry its `typescript/` module pair.
+    pub requires_typescript_pair: bool,
 }
 
 impl Baked {
@@ -193,6 +197,15 @@ impl Baked {
         } else {
             return Err("production compat.json needs complete embedded release metadata".into());
         };
+        let requires_typescript_pair = inputs
+            .and_then(|i| i.get("executors"))
+            .and_then(|e| e.as_array())
+            .is_some_and(|e| e.iter().any(|x| x == "hermes"))
+            && inputs
+                .and_then(|i| i.get("rustMode"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("off")
+                == "off";
         Ok(Baked {
             embedded: Embedded {
                 app_id,
@@ -208,6 +221,7 @@ impl Baked {
             origin,
             activate,
             store_linked,
+            requires_typescript_pair,
         })
     }
 

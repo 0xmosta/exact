@@ -220,7 +220,14 @@ impl Client {
     /// a corrupt plan returns refreshed fallback status instead of booting or
     /// counting that selection.
     pub fn prepare_selected(&mut self) -> Result<Option<PreparedSelection>, SelectionRefusal> {
-        let prepared = self.store.prepare_selected();
+        let prepared = self.store.prepare_selected().and_then(|candidate| {
+            if let Some(selection) = &candidate {
+                if let Err(reason) = self.require_module_pair(selection) {
+                    return Err(self.store.refuse_prepared(&selection.generation, reason));
+                }
+            }
+            Ok(candidate)
+        });
         self.booted_selection = matches!(prepared, Ok(Some(_)));
         prepared
     }
@@ -354,7 +361,29 @@ impl Client {
 
     /// The staged generation, pinned but not applied.
     pub fn prepare_activation(&mut self) -> Result<Option<PreparedSelection>, String> {
-        self.store.prepare_activation()
+        let selection = self.store.prepare_activation()?;
+        if let Some(candidate) = &selection {
+            self.require_module_pair(candidate)?;
+        }
+        Ok(selection)
+    }
+
+    fn require_module_pair(&self, selection: &PreparedSelection) -> Result<(), String> {
+        if !self.baked.requires_typescript_pair {
+            return Ok(());
+        }
+        let names = selection.assets.names();
+        let typescript: Vec<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| name.starts_with("typescript/"))
+            .collect();
+        if typescript != ["typescript/app.hbc", "typescript/app.module.json"]
+            || names.iter().any(|name| name.starts_with("rust/"))
+        {
+            return Err("signed generation requires its TypeScript module pair".into());
+        }
+        Ok(())
     }
 
     /// Commit the exact candidate accepted by the host. A new generation
@@ -789,6 +818,132 @@ mod tests {
         ));
         let prepared = client.prepare_activation().unwrap().unwrap();
         assert_eq!(&*prepared.plan, b"plan one");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows durable store is not qualified (LLP 1026 D11a)"
+    )]
+    fn hermes_binary_with_rust_off_requires_signed_typescript_module_pair() {
+        let compat = r#"{"id":"abc","inputs":{"app":"com.exact.t","keys":null,"trust":"development","store":{"L":"A"},"executors":["hermes","native"],"rustMode":"off"},"delivery":{"activate":"next-launch","channel":"prod","origin":"https://o.example"}}"#;
+        let head_with_assets = |seq: u64, plan: &[u8], assets: &[(&str, &[u8])]| {
+            let mut blobs = std::collections::HashMap::<String, Vec<u8>>::new();
+            blobs.insert(sha256_hex(plan), plan.to_vec());
+            let mut cards = Vec::new();
+            for (name, bytes) in assets {
+                let sha = sha256_hex(bytes);
+                blobs.insert(sha.clone(), bytes.to_vec());
+                cards.push(serde_json::json!({
+                    "name": name,
+                    "sha256": sha,
+                    "bytes": bytes.len(),
+                    "url": format!("../../blobs/{sha}")
+                }));
+            }
+            let index = serde_json::to_vec(&serde_json::json!({ "assets": cards })).unwrap();
+            let index_sha = sha256_hex(&index);
+            blobs.insert(index_sha.clone(), index.clone());
+            let envelope = serde_json::json!({
+                "exact": 1,
+                "app": { "id": "com.exact.t" },
+                "stream": { "channel": "prod", "compatibilityId": "abc", "seq": seq },
+                "plan": {
+                    "sha256": sha256_hex(plan),
+                    "bytes": plan.len(),
+                    "url": format!("../../blobs/{}", sha256_hex(plan))
+                },
+                "assets": {
+                    "sha256": index_sha,
+                    "bytes": index.len(),
+                    "count": assets.len(),
+                    "url": format!("../../blobs/{index_sha}")
+                }
+            });
+            (serde_json::to_vec(&envelope).unwrap(), blobs)
+        };
+
+        // Plan-only, incomplete TS pair, and rust/-bearing bundles are refused on both activation and launch.
+        for (label, assets) in [
+            ("plan-only", vec![]),
+            ("incomplete-ts", vec![("typescript/app.hbc", &b"hbc"[..])]),
+            (
+                "rust-pair",
+                vec![
+                    ("rust/app.module.json", &b"{}"[..]),
+                    ("rust/app.module.wasm", &b"wasm"[..]),
+                ],
+            ),
+            (
+                "both-pairs",
+                vec![
+                    ("typescript/app.hbc", &b"hbc"[..]),
+                    ("typescript/app.module.json", &b"{}"[..]),
+                    ("rust/app.module.json", &b"{}"[..]),
+                ],
+            ),
+        ] {
+            let base = temp(&format!("ts-pair-refuse-{label}"));
+            let mut client =
+                Client::open_at(&base, &base, compat, b"embedded", Some(ORIGIN)).unwrap();
+            let (env_bytes, blobs) = head_with_assets(1, b"plan v1", &assets);
+            let outcome = client.check(&mut |url| {
+                if url.ends_with("exact.json") {
+                    Ok(env_bytes.clone())
+                } else {
+                    let sha = url.rsplit('/').next().unwrap();
+                    Ok(blobs.get(sha).unwrap().clone())
+                }
+            });
+            assert!(
+                matches!(outcome, Outcome::Staged { seq: 1, .. }),
+                "{label}: {outcome:?}"
+            );
+            assert!(
+                client.prepare_activation().is_err(),
+                "{label}: prepare_activation must refuse"
+            );
+            let mut relaunch =
+                Client::open_at(&base, &base, compat, b"embedded", Some(ORIGIN)).unwrap();
+            assert!(
+                relaunch.prepare_selected().is_err(),
+                "{label}: prepare_selected must refuse and fall back to entry zero"
+            );
+            assert_eq!(relaunch.status().entry, None, "{label}");
+            let _ = std::fs::remove_dir_all(&base);
+        }
+
+        // Complete signed TypeScript module pair succeeds on both activation and launch.
+        let base = temp("ts-pair-admit");
+        let mut client = Client::open_at(&base, &base, compat, b"embedded", Some(ORIGIN)).unwrap();
+        let (env_bytes, blobs) = head_with_assets(
+            1,
+            b"plan v2",
+            &[
+                ("typescript/app.hbc", b"hbc"),
+                ("typescript/app.module.json", b"{}"),
+            ],
+        );
+        let outcome = client.check(&mut |url| {
+            if url.ends_with("exact.json") {
+                Ok(env_bytes.clone())
+            } else {
+                let sha = url.rsplit('/').next().unwrap();
+                Ok(blobs.get(sha).unwrap().clone())
+            }
+        });
+        assert!(matches!(outcome, Outcome::Staged { seq: 1, .. }));
+        assert_eq!(
+            &*client.prepare_activation().unwrap().unwrap().plan,
+            b"plan v2"
+        );
+        let mut relaunch =
+            Client::open_at(&base, &base, compat, b"embedded", Some(ORIGIN)).unwrap();
+        assert_eq!(
+            &*relaunch.prepare_selected().unwrap().unwrap().plan,
+            b"plan v2"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -4,6 +4,7 @@
 //! `secret.keep` name with a worker child takes its turns one at a time,
 //! each against the store as committed at dispatch.
 
+mod replacement;
 mod turns;
 
 use crate::envelope;
@@ -1455,6 +1456,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         }
         // Placement is carried, never changed by a replacement (LLP
         // 1027.002 §6): the children's placements decide the sets again.
-        Self::construct(javascript, rust, self.sources.clone(), self.retain_rust)
+        let sources = self.replacement_sources(plan, &metadata)?;
+        Self::construct(javascript, rust, sources, self.retain_rust)
     }
 }

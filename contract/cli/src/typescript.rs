@@ -384,12 +384,9 @@ fn typescript_rows<'a>(
     plan: &'a Plan,
     rust_sources: &'a [String],
 ) -> impl Iterator<Item = &'a exact_plan::SourcesRow> {
-    plan.sources.iter().filter(|row| {
+    plan.application_source_rows().filter(|row| {
         let name = plan.str(row.name);
-        !exact_plan::runner_owned_source(name)
-            && plan.module_named(name).is_none()
-            && plan.fetch_named(name).is_none()
-            && !rust_sources.iter().any(|source| source == name)
+        !rust_sources.iter().any(|source| source == name)
     })
 }
 

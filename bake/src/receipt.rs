@@ -107,7 +107,7 @@ pub(crate) fn emit(
     let pictures = asset_islands(app, &assets);
     let (widget_assets, plans) = crate::widgets::emit(
         out,
-        matches!(platform, "ios" | "macos") && app.join("app.ts").is_file(),
+        matches!(platform, "ios" | "macos" | "android" | "linux") && app.join("app.ts").is_file(),
         entries,
     )?;
     assets.extend(widget_assets);

@@ -33,11 +33,8 @@ pub(crate) fn check_watch_sources(
     };
     let rust = metadata["rustSources"].as_array();
     let refused: Vec<_> = plan
-        .sources
-        .iter()
+        .application_source_rows()
         .map(|row| plan.str(row.name))
-        .filter(|name| !exact_plan::runner_owned_source(name))
-        .filter(|name| plan.module_named(name).is_none() && plan.fetch_named(name).is_none())
         .filter(|name| !rust.is_some_and(|sources| sources.iter().any(|s| s == name)))
         .map(|name| format!("watch-typescript: watch entry `{}` reaches TypeScript source `{name}` in app.ts; use a Rust source until LLP 1126.001 §5 Q3's watch Hermes gate passes", watch.source))
         .collect();
@@ -549,46 +546,53 @@ mod tests {
         let plan_bytes = plan.encode();
         std::fs::write(out.join("app.plan"), &plan_bytes).unwrap();
 
-        let mut compat = crate::Compat {
-            id: "b".repeat(64),
-            inputs: json!({"trust":"development","store":{"L":"A"}}),
-            channel: "prod".into(),
-            origin: None,
-            activate: "next-launch".into(),
-            check_interval: None,
-            target: "aarch64-apple-ios".into(),
-            embedded: Value::Null,
-            reach: Value::Null,
-            painter: None,
-            game: false,
-            host_work: false,
-        };
-        crate::receipt::emit(
-            &mut compat,
-            "development",
-            &dir.0,
+        for (platform, target) in [
             ("ios", "aarch64-apple-ios"),
-            &manifest,
-            &out,
-            &entries,
-            None,
-        )
-        .unwrap();
-        let assets = compat.embedded["assets"].as_array().unwrap();
-        let names: Vec<_> = assets.iter().filter_map(|c| c["name"].as_str()).collect();
-        assert_eq!(
-            names,
-            vec!["typescript/app.hbc", "typescript/app.module.json"]
-        );
-        let copied = dir.0.join("copy");
-        copy(&out, &copied, assets).unwrap();
-        assert_eq!(
-            std::fs::read(copied.join("typescript/app.hbc")).unwrap(),
-            b"hermes bytecode"
-        );
-        assert_eq!(
-            std::fs::read(copied.join("typescript/app.module.json")).unwrap(),
-            br#"{"grants":""}"#
-        );
+            ("android", "aarch64-linux-android"),
+            ("linux", "x86_64-unknown-linux-gnu"),
+        ] {
+            let mut compat = crate::Compat {
+                id: "b".repeat(64),
+                inputs: json!({"trust":"development","store":{"L":"A"}}),
+                channel: "prod".into(),
+                origin: None,
+                activate: "next-launch".into(),
+                check_interval: None,
+                target: target.into(),
+                embedded: Value::Null,
+                reach: Value::Null,
+                painter: None,
+                game: false,
+                host_work: false,
+            };
+            crate::receipt::emit(
+                &mut compat,
+                "development",
+                &dir.0,
+                (platform, target),
+                &manifest,
+                &out,
+                &entries,
+                None,
+            )
+            .unwrap();
+            let assets = compat.embedded["assets"].as_array().unwrap();
+            let names: Vec<_> = assets.iter().filter_map(|c| c["name"].as_str()).collect();
+            assert_eq!(
+                names,
+                vec!["typescript/app.hbc", "typescript/app.module.json"],
+                "{platform}"
+            );
+            let copied = dir.0.join(format!("copy-{platform}"));
+            copy(&out, &copied, assets).unwrap();
+            assert_eq!(
+                std::fs::read(copied.join("typescript/app.hbc")).unwrap(),
+                b"hermes bytecode"
+            );
+            assert_eq!(
+                std::fs::read(copied.join("typescript/app.module.json")).unwrap(),
+                br#"{"grants":""}"#
+            );
+        }
     }
 }

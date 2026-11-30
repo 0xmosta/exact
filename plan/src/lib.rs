@@ -1357,6 +1357,16 @@ impl Plan {
         Some((each.next()?, each.next()?))
     }
 
+    /// Data sources owned by application executors, excluding runner, native-module and HTTP fetch rows.
+    pub fn application_source_rows(&self) -> impl Iterator<Item = &SourcesRow> {
+        self.sources.iter().filter(|row| {
+            let name = self.str(row.name);
+            !runner_owned_source(name)
+                && self.module_named(name).is_none()
+                && self.fetch_named(name).is_none()
+        })
+    }
+
     /// The declared row of source `name`, when the runner answers it with
     /// one HTTP request (LLP 1162.001).
     pub fn fetch_named(&self, name: &str) -> Option<&FetchesRow> {

@@ -234,6 +234,7 @@ fn build_sources(
     }
     snapback_glue(app)?;
     let stage = Scratch::new(&std::env::temp_dir())?;
+    let declared_rust_roster = composer.is_some();
     let baked = bake_in(
         app,
         &Tools::default(),
@@ -295,10 +296,21 @@ fn build_sources(
         // A native slot's `native.later()` is work the executor runs.
         native.slot.is_some() || rust.is_some_and(|(_, work)| work),
     )?;
-    // A TypeScript app's update carries its module pair (`typescript/`); a
-    // mixed app's two modules travel as one generation, which no host takes yet.
+    let rust_sources: Vec<String> = meta["rustSources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect();
+    // A TypeScript app's update carries its module pair (`typescript/`). A
+    // mixed app with an embedded Rust crate (`rustMode == "off"`) that owns no
+    // Contract sources takes signed TypeScript updates automatically (LLP
+    // 1030.007, amended 2026-11-30); paired two-module delivery is not yet
+    // implemented.
     let updating = compat.inputs["store"]["L"] != "0";
-    if updating && rust.is_some() {
+    let embedded_rust_only =
+        declared_rust_roster && compat.inputs["rustMode"] == "off" && rust_sources.is_empty();
+    if updating && rust.is_some() && !embedded_rust_only {
         return Err("a TypeScript and Rust app currently requires deploy.store.<platform> = 0; signed delivery of both modules is not implemented".into());
     }
     // The Apple entry's host: the update composition when the binary has a store.
@@ -361,12 +373,6 @@ fn build_sources(
     // (`exact_data::Mixed::new`, LLP 1153.003 D2).
     if rust.is_some() {
         let plan = exact_plan::Plan::decode(&baked.plan).map_err(|e| format!("{e:?}"))?;
-        let rust_sources: Vec<String> = meta["rustSources"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|name| name.as_str().map(str::to_owned))
-            .collect();
         metadata.push_str(&format!(
             "#[allow(dead_code)]\npub const TYPESCRIPT_SOURCES: &[&str] = &{:?};\n",
             contract::typescript_sources(&plan, &rust_sources)
