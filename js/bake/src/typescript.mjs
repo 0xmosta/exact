@@ -1239,6 +1239,11 @@ export function usedPackages(app) {
   };
   visit(join(app,'app.contract'), true);
   visit(tsFile(join(app,'app')), false);
+  try {
+    const resolved = join(app, '.shells/app.json'), file = statSync(resolved, { throwIfNoEntry: false })?.isFile() ? resolved : join(app, 'app.json');
+    const pkgs = JSON.parse(readFileSync(file, 'utf8'))?.rust?.data?.packages;
+    if (Array.isArray(pkgs)) for (const spec of pkgs) if (typeof spec === 'string' && spec && !spec.startsWith('.') && !spec.startsWith('exact:') && !spec.startsWith('node:')) names.add(packageName(spec));
+  } catch {}
   return { names, text: texts.join('\n') };
 }
 

@@ -145,15 +145,19 @@ export function rustDataOf(manifest) {
   if (data === undefined) return null;
   const at = 'app.json rust.data';
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${at} is an object: { "crate": "<name>-data", "type": "<name>_data::<Type>" }`);
-  const extra = Object.keys(data).find(key => !['crate', 'type', 'source'].includes(key));
-  if (extra) throw new Error(`${at} takes crate, type and source, not ${extra}`);
+  const extra = Object.keys(data).find(key => !['crate', 'type', 'source', 'packages'].includes(key));
+  if (extra) throw new Error(`${at} takes crate, type, source and packages, not ${extra}`);
   if (typeof data.crate !== 'string' || !/^[A-Za-z0-9_-]+$/.test(data.crate)) throw new Error(`${at}.crate is the data crate's Cargo package name`);
   if (typeof data.type !== 'string' || !/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(data.type)) throw new Error(`${at}.type is a path from the data crate's library, as \`pinapp_data::Pins\``);
   const ty = data.type, source = data.source ?? `${ty}::default()`;
   const rest = typeof source === 'string' && source.startsWith(ty) ? source.slice(ty.length) : null;
   const constructs = rest === '' || rest === '::default()' || (rest?.startsWith('::new(') && rest.endsWith(')') && literalArguments(rest.slice(6, -1)));
   if (!constructs) throw new Error(`${at}.source is \`${ty}\`, \`${ty}::default()\` or \`${ty}::new(…)\` with literal arguments, not ${JSON.stringify(source)}; a source built from anything else is a module of its own (rust.module.package)`);
-  return { krate: data.crate, ty, lib: ty.split('::')[0], source };
+  const packages = data.packages ?? [];
+  if (!Array.isArray(packages) || packages.some(p => typeof p !== 'string' || !/^(@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+|[A-Za-z0-9_-][A-Za-z0-9._-]*)$/.test(p) || p.split('/').some(s => s === '.' || s === '..' || s === '@.' || s === '@..'))) {
+    throw new Error(`${at}.packages must be an array of package names, as ["@exact/clipboard"]`);
+  }
+  return { krate: data.crate, ty, lib: ty.split('::')[0], source, ...(data.packages !== undefined ? { packages } : {}) };
 }
 
 /** The refusal of an app with a Rust data crate that app.json's `rust.data` does not name (LLP 1153.003 D2). `found`

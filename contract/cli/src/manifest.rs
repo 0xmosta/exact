@@ -455,16 +455,20 @@ pub struct RustData {
     pub ty: String,
     /// The constructor: `source`, or `<type>::default()` when the manifest names none.
     pub source: String,
+    /// Native module packages the Rust data crate calls directly (`@exact/clipboard`, …).
+    pub packages: Vec<String>,
 }
 
 impl RustData {
-    fn from_json(value: &serde_json::Value) -> Result<RustData, String> {
+    pub(crate) fn from_json(value: &serde_json::Value) -> Result<RustData, String> {
         let object = value.as_object().ok_or("rust.data must be an object")?;
         if let Some(key) = object
             .keys()
-            .find(|k| !matches!(k.as_str(), "crate" | "type" | "source"))
+            .find(|k| !matches!(k.as_str(), "crate" | "type" | "source" | "packages"))
         {
-            return Err(format!("rust.data takes crate, type and source, not {key}"));
+            return Err(format!(
+                "rust.data takes crate, type, source and packages, not {key}"
+            ));
         }
         let text = |key: &str| {
             object.get(key).map(|v| {
@@ -499,11 +503,48 @@ impl RustData {
                 ))
             }
         };
+        let packages = match object.get("packages") {
+            None => Vec::new(),
+            Some(value) => {
+                let items = value
+                    .as_array()
+                    .ok_or("rust.data.packages must be an array of package names")?;
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    let name = item
+                        .as_str()
+                        .ok_or("rust.data.packages entries must be strings")?;
+                    if !valid_package_name(name) {
+                        return Err(format!(
+                            "rust.data.packages entry is not a package name: {name}"
+                        ));
+                    }
+                    out.push(name.to_string());
+                }
+                out
+            }
+        };
         Ok(RustData {
             krate: krate.to_string(),
             ty: ty.to_string(),
             source,
+            packages,
         })
+    }
+}
+
+fn valid_package_name(name: &str) -> bool {
+    let seg = |s: &str| {
+        !s.is_empty()
+            && !matches!(s, "." | "..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if let Some(rest) = name.strip_prefix('@') {
+        let mut parts = rest.split('/');
+        matches!((parts.next(), parts.next(), parts.next()), (Some(scope), Some(pkg), None) if seg(scope) && seg(pkg))
+    } else {
+        !name.starts_with('.') && seg(name)
     }
 }
 
@@ -1034,7 +1075,19 @@ mod rust_data_tests {
                 krate: "pins-data".into(),
                 ty: "pins_data::Pins".into(),
                 source: "pins_data::Pins::default()".into(),
+                packages: Vec::new(),
             })
+        );
+        assert_eq!(
+            data(serde_json::json!({
+                "crate": "pins-data",
+                "type": "pins_data::Pins",
+                "packages": ["@exact/clipboard", "local-mod"]
+            }))
+            .unwrap()
+            .unwrap()
+            .packages,
+            vec!["@exact/clipboard", "local-mod"]
         );
         for source in [
             "pins_data::Pins",
@@ -1063,6 +1116,18 @@ mod rust_data_tests {
             (
                 serde_json::json!({"crate": "pins-data", "type": "pins_data::Pins", "mode": "off"}),
                 "not mode",
+            ),
+            (
+                serde_json::json!({"crate": "pins-data", "type": "pins_data::Pins", "packages": "@exact/clipboard"}),
+                "rust.data.packages",
+            ),
+            (
+                serde_json::json!({"crate": "pins-data", "type": "pins_data::Pins", "packages": ["./local"]}),
+                "rust.data.packages",
+            ),
+            (
+                serde_json::json!({"crate": "pins-data", "type": "pins_data::Pins", "packages": ["@exact/a/b"]}),
+                "rust.data.packages",
             ),
         ] {
             let refused = data(json).unwrap_err();

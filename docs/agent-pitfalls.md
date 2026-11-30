@@ -1821,10 +1821,9 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `traverseHistory`, `reload(id)`, `stopLoading`) move only a frame with
   `partition=` on Apple; without one they fire `navigateerror` with
   `NotSupportedError`. `clearSiteData` from Rust data code answers
-  `NotSupportedError` unless the Contract also names the send (`use clearSiteData
-  from "@exact/browser"` and a `send` of it): a module call is admitted only by a
-  row of the plan (LLP 1133.002 D14), and a package enters the plan when the
-  Contract reads one of its names or TypeScript that `app.ts` reaches imports it.
+  `NotSupportedError` unless `@exact/browser` is in the plan (via `app.json`'s
+  `rust.data.packages`, a Contract `use`, or an `app.ts` import): a module call
+  is admitted only by a row of the plan (LLP 1133.002 D14).
   (LLP 1020.002, stage 1, 2026-10-23.)
 
 - **A frame without `newwindow=` opens nothing.** On Apple a guest's
@@ -1836,19 +1835,21 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   `tap @<ticket> ok` (or `cancel`, or `type @<ticket> <text>` for a prompt).
   (LLP 1020.002, stage 2, 2026-10-25.)
 
-- **Driving a browser tab from Rust data code needs a Contract send.** The calls
-  of `@exact/browser-automation` (`evaluate`, `performActions`, …) are data
-  code's. TypeScript that `app.ts` reaches and that imports the package puts it in
-  the plan; Rust data code does not, so without `use handleUserPrompt from
-  "@exact/browser-automation"` and a send of it (or of `releaseActions`), every
-  call answers `NotSupportedError` and the journal says `not a module this app's
-  plan names`. Without `browser.automation` in the
-  grants each answers `NotAllowedError`; a frame without `partition=` answers
-  `NotSupportedError`. An `evaluate` that opens `alert`, `confirm` or `prompt`
-  answers only once the dialog is answered, so call `handleUserPrompt` (after
-  `userpromptopened=`) without awaiting it first. `expression` is one expression;
-  statements go in `callFunction`'s body. `result` is typed as a record;
-  narrow it (`as unknown as string`). (LLP 1020.002, stage 4, 2026-10-25.)
+- **Calling a native module package from Rust data code needs it in the plan.**
+  TypeScript that `app.ts` reaches and that imports a package puts it in the
+  plan; a Rust data crate cannot be scanned before `modules.rs` is generated, so
+  list any package that only Rust data code calls in `app.json`'s
+  `rust.data.packages` (for example `"packages": ["@exact/browser-automation"]`).
+  Without that entry (or a `use` in Contract or import in `app.ts`), every call
+  answers `NotSupportedError` and the journal says `not a module this app's
+  plan names`. For `@exact/browser-automation` specifically: without
+  `browser.automation` in the grants each call answers `NotAllowedError`, a
+  frame without `partition=` answers `NotSupportedError`, an `evaluate` that
+  opens `alert`, `confirm` or `prompt` answers only once the dialog is answered
+  (so call `handleUserPrompt` after `userpromptopened=` without awaiting it
+  first), `expression` is one expression (`callFunction` takes statements), and
+  `result` is typed as a record (`as unknown as string`).
+  (LLP 1020.002, stage 4, 2026-10-25; updated for `rust.data.packages` in #2291.)
 
 - **A local PDF in an `iframe` is no web page on Apple.** An unsandboxed,
   unpartitioned frame of an `app:/` or `assets/` PDF shows PDFKit's view: `tree`

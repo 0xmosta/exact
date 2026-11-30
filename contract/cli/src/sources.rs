@@ -596,7 +596,9 @@ pub(crate) fn graph_base(
 ) -> GraphBase {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut loader = Loader::new(app_root, path, root_key.clone(), src, &root_key);
-    let loaded = loader.load_entries(&root_key, src, frame);
+    let loaded = loader
+        .load_entries(&root_key, src, frame)
+        .and_then(|()| loader.load_rust_data_packages());
     // The components' params (LLP 1121 D15), named as the build names them
     // (an icon param naming another): an icon param's SVG is read too.
     for unit in &mut loader.units {

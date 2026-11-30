@@ -349,6 +349,14 @@ test('a Rust app\'s source type never takes a name its starter or Rust already u
     // app.json's rust.data names it: every name the scaffold gives it must be one the manifest admits.
     assert.ok(rustDataOf({ rust: { data: { crate: 'x-data', type: `x_data::${type}` } } }), type);
   }
+  assert.deepEqual(
+    rustDataOf({ rust: { data: { crate: 'x-data', type: 'x_data::App', packages: ['@exact/clipboard'] } } }).packages,
+    ['@exact/clipboard'],
+  );
+  assert.throws(
+    () => rustDataOf({ rust: { data: { crate: 'x-data', type: 'x_data::App', packages: ['./local'] } } }),
+    /rust\.data\.packages/,
+  );
   const listing = rustListing('Created /a\n  bun exact.mjs pattern      start\n  bun exact.mjs web          the web dev loop\n  bun exact.mjs linux        build\n  bun exact.mjs windows --run  on');
   assert.equal(listing, 'Created /a (its data is Rust: data/src/lib.rs)\n  bun exact.mjs web          the web dev loop\n  bun exact.mjs linux        build\n  bun exact.mjs windows --run  on');
 });

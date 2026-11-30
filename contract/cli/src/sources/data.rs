@@ -39,10 +39,12 @@ impl Loader<'_> {
                 })
     }
 
-    /// Load the declaration of each package `app.ts` reaches an import of,
-    /// when the program's root is the app's `app.contract`, and mark its
-    /// names `imported`. A package that is not a module declaration (a
-    /// library, a component package) is left to the bake.
+    /// Load the declaration of each package `app.ts` reaches an import of or
+    /// `app.json`'s `rust.data.packages` declares, when the program's root is
+    /// the app's `app.contract`, and mark its names `imported`. An `app.ts`
+    /// import that is not a module declaration (a library, a component package)
+    /// is left to the bake; an entry in `rust.data.packages` must resolve to a
+    /// module package.
     pub(super) fn load_data_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
         if self
             .root_given
@@ -51,7 +53,72 @@ impl Loader<'_> {
         {
             return Ok(());
         }
-        self.load_packages(imported(self.app_root), true)
+        self.load_packages(imported(self.app_root), true, None)?;
+        self.load_rust_data_packages()
+    }
+
+    /// Load packages declared in `app.json`'s `rust.data.packages` and record
+    /// `app.json` in `consulted` so `source_graph` and Cargo rebuild triggers
+    /// notice edits to the list.
+    pub(super) fn load_rust_data_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
+        if self
+            .root_given
+            .file_name()
+            .is_none_or(|n| n != "app.contract")
+        {
+            return Ok(());
+        }
+        let resolved_manifest = self.app_root.join(".shells/app.json");
+        let manifest_path = if resolved_manifest.is_file() {
+            Some(resolved_manifest)
+        } else {
+            let direct = self.app_root.join("app.json");
+            direct.is_file().then_some(direct)
+        };
+        let Some(manifest_path) = manifest_path else {
+            return Ok(());
+        };
+        if !self.sources.consulted.contains(&manifest_path) {
+            self.sources.consulted.push(manifest_path.clone());
+        }
+        let text = std::fs::read_to_string(&manifest_path).map_err(|e| {
+            vec![crate::CompileError {
+                pass: "app",
+                id: "app-manifest".into(),
+                message: format!("{}: {e}", manifest_path.display()),
+                span: Span::default(),
+                file: Some(manifest_path.as_path().into()),
+                related: Box::new([]),
+            }]
+        })?;
+        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+            vec![crate::CompileError {
+                pass: "app",
+                id: "app-manifest".into(),
+                message: format!("{}: {e}", manifest_path.display()),
+                span: Span::default(),
+                file: Some(manifest_path.as_path().into()),
+                related: Box::new([]),
+            }]
+        })?;
+        let Some(rust_data_val) = json.pointer("/rust/data") else {
+            return Ok(());
+        };
+        let data = crate::RustData::from_json(rust_data_val).map_err(|message| {
+            vec![crate::CompileError {
+                pass: "app",
+                id: "app-manifest".into(),
+                message: format!("{}: {message}", manifest_path.display()),
+                span: Span::default(),
+                file: Some(manifest_path.as_path().into()),
+                related: Box::new([]),
+            }]
+        })?;
+        if !data.packages.is_empty() {
+            let names: BTreeSet<String> = data.packages.into_iter().collect();
+            self.load_packages(names, true, Some(&manifest_path))?;
+        }
+        Ok(())
     }
 
     /// Read view packages' declarations without marking their names used:
@@ -73,20 +140,42 @@ impl Loader<'_> {
             .filter(|v| tags.contains(&v.tag))
             .map(|v| v.package.clone())
             .collect();
-        self.load_packages(packages, false)
+        self.load_packages(packages, false, None)
     }
 
     fn load_packages(
         &mut self,
         names: BTreeSet<String>,
         imported: bool,
+        required_by: Option<&Path>,
     ) -> Result<(), Vec<crate::CompileError>> {
         let app_root = self.app_root;
+        let require_err = |manifest: &Path, message: String| {
+            vec![crate::CompileError {
+                pass: "app",
+                id: "app-rust-data-package".into(),
+                message,
+                span: Span::default(),
+                file: Some(manifest.into()),
+                related: Box::new([]),
+            }]
+        };
         for name in names {
             let mut consulted = Vec::new();
-            let Ok(resolved) = resolve(&name, app_root, &Origin::App, app_root, &mut consulted)
-            else {
-                continue;
+            let resolved = match resolve(&name, app_root, &Origin::App, app_root, &mut consulted) {
+                Ok(resolved) => resolved,
+                Err((_, message)) => {
+                    if let Some(manifest) = required_by {
+                        self.sources.consulted.extend(consulted);
+                        return Err(require_err(
+                            manifest,
+                            format!(
+                                "app.json rust.data.packages names `{name}`, which could not be resolved: {message}"
+                            ),
+                        ));
+                    }
+                    continue;
+                }
             };
             let Origin::Package {
                 version,
@@ -95,9 +184,27 @@ impl Loader<'_> {
                 ..
             } = &resolved.origin
             else {
+                if let Some(app_manifest) = required_by {
+                    self.sources.consulted.extend(consulted);
+                    return Err(require_err(
+                        app_manifest,
+                        format!(
+                            "app.json rust.data.packages names `{name}`, which does not resolve to an Exact module package"
+                        ),
+                    ));
+                }
                 continue;
             };
             if resolved.key.file_name().is_none_or(|f| f != "exact.json") {
+                if let Some(app_manifest) = required_by {
+                    self.sources.consulted.extend(consulted);
+                    return Err(require_err(
+                        app_manifest,
+                        format!(
+                            "app.json rust.data.packages names `{name}`, which is not an Exact module package (missing exact.json)"
+                        ),
+                    ));
+                }
                 continue;
             }
             let package = Package {

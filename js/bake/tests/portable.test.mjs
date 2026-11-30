@@ -327,3 +327,15 @@ test('an import spelled in a string or a comment is none', () => {
     ].join('\n'))).toEqual(['@exact/notifications', 'after-url', 'lazy-pkg', 'named-type', 'string-name', 'zod']);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
+
+test('usedPackages includes app.json rust.data.packages even without app.ts', () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-rust-data-packages-'));
+  try {
+    writeFileSync(join(app, 'app.contract'), 'component App\n  view\n    text "hi"\n');
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: { id: 'com.example.rustonly', name: 'RustOnly' },
+      rust: { data: { crate: 'rustonly-data', type: 'rustonly_data::Data', packages: ['@exact/clipboard', '@exact/notifications'] } },
+    }));
+    expect([...usedPackages(app).names].sort()).toEqual(['@exact/clipboard', '@exact/notifications']);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});

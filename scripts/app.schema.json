@@ -1214,7 +1214,12 @@
               "properties": {
                 "crate": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "description": "The Cargo package of the data crate, a crate beside app.json."},
                 "type": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$", "description": "The DataSource type, by its path from the crate's library: `pinapp_data::Pins`."},
-                "source": {"type": "string", "description": "The constructor when it is not `<type>::default()`: the type itself (a unit struct), or `<type>::new(…)` with literal arguments."}
+                "source": {"type": "string", "description": "The constructor when it is not `<type>::default()`: the type itself (a unit struct), or `<type>::new(…)` with literal arguments."},
+                "packages": {
+                  "type": "array",
+                  "items": {"type": "string", "pattern": "^(@[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|[A-Za-z0-9._-]+)$"},
+                  "description": "Native module packages the Rust data crate calls directly when neither Contract nor app.ts imports them (e.g. `[\"@exact/clipboard\"]`)."
+                }
               },
               "required": ["crate", "type"],
               "additionalProperties": false,

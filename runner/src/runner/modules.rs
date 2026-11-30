@@ -1111,7 +1111,7 @@ impl<D: DataSource> Runner<D> {
             .find(|m| self.key(m) == key)
             .cloned()
         else {
-            self.log(format!("{key}: not a module this app's plan names"));
+            self.log(format!("{key}: not a module this app's plan names (add its package to app.json rust.data.packages, or use it in Contract / app.ts)"));
             return Some(super::module_seam::unsupported_call());
         };
         if row.send != send {

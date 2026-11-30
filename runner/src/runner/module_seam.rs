@@ -491,7 +491,7 @@ pub trait Modules<D: DataSource> {
             .map(|s| format!("#{s}"))
             .unwrap_or_default();
         let key = format!("{extension}.{declared}{owner}");
-        r.log(format!("{key}: not a module this app's plan names"));
+        r.log(format!("{key}: not a module this app's plan names (add its package to app.json rust.data.packages, or use it in Contract / app.ts)"));
         Some(unsupported_call())
     }
 
@@ -924,7 +924,10 @@ mod tests {
         };
         assert_eq!(response.status, 500);
         assert!(String::from_utf8_lossy(&response.body).contains("NotSupportedError"));
-        assert!(said(&r, "geo.where: not a module this app's plan names"));
+        assert!(said(
+            &r,
+            "geo.where: not a module this app's plan names (add its package to app.json rust.data.packages, or use it in Contract / app.ts)"
+        ));
         // Announced topics pass through untouched.
         assert_eq!(r.declaration_topics(vec!["a.b".into()]), ["a.b"]);
         // The agent's operations.

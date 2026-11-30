@@ -202,3 +202,104 @@ fn both_rust_printers_use_camel_case_for_scoped_shape_names() {
         "{error}"
     );
 }
+
+#[test]
+fn rust_data_packages_in_app_json_expose_module_without_contract_use_or_app_ts() {
+    let dir = std::env::temp_dir().join(format!("exact-rust-data-packages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let pkg = dir.join("node_modules/@scratch/clip");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"@scratch/clip","version":"1.0.0","exports":{".":"./exact.json"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg.join("exact.json"),
+        r#"{
+  "kind": "interface",
+  "name": "@scratch/clip",
+  "version": "1.0.0",
+  "shapes": {"Clip": {"text": "string"}},
+  "names": [{"send": "readText", "request": true, "answers": "Clip"}]
+}"#,
+    )
+    .unwrap();
+    let entry = dir.join("app.contract");
+    std::fs::write(&entry, "component App\n  view\n    text \"hi\"\n").unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{
+  "app": {"id": "com.example.clipper", "name": "Clipper"},
+  "rust": {"data": {"crate": "clipper-data", "type": "clipper_data::Clipper", "packages": ["@scratch/clip"]}}
+}"#,
+    )
+    .unwrap();
+
+    let plan = contract::compile_path(&entry).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        plan.modules
+            .iter()
+            .any(|m| plan.str(m.extension) == "clip" && plan.str(m.declared) == "readText"),
+        "expected clip.readText in plan.modules"
+    );
+    let rust = contract::module_rust(&plan).unwrap();
+    assert!(rust.contains("pub mod clip {"), "{rust}");
+    assert!(rust.contains("pub fn read_text("), "{rust}");
+
+    let graph = contract::source_graph(&entry);
+    assert!(
+        graph
+            .consulted
+            .iter()
+            .any(|p| p.file_name().is_some_and(|n| n == "app.json")),
+        "app.json must be recorded in consulted inputs: {:?}",
+        graph.consulted
+    );
+    assert!(
+        graph.packages.iter().any(|p| p.name == "@scratch/clip"),
+        "expected @scratch/clip in graph.packages"
+    );
+
+    // Unknown package fails clearly naming app.json.
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{
+  "app": {"id": "com.example.clipper", "name": "Clipper"},
+  "rust": {"data": {"crate": "clipper-data", "type": "clipper_data::Clipper", "packages": ["@scratch/missing"]}}
+}"#,
+    )
+    .unwrap();
+    let err = contract::compile_path(&entry).unwrap_err();
+    assert_eq!(err.id, "app-rust-data-package", "{err}");
+    assert!(
+        err.message.contains("rust.data.packages") && err.message.contains("@scratch/missing"),
+        "{err}"
+    );
+
+    // A non-module package (no exact.json) also fails clearly.
+    let plain = dir.join("node_modules/plain-lib");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(
+        plain.join("package.json"),
+        r#"{"name":"plain-lib","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+    )
+    .unwrap();
+    std::fs::write(plain.join("index.contract"), "fn one(): number = 1\n").unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{
+  "app": {"id": "com.example.clipper", "name": "Clipper"},
+  "rust": {"data": {"crate": "clipper-data", "type": "clipper_data::Clipper", "packages": ["plain-lib"]}}
+}"#,
+    )
+    .unwrap();
+    let err = contract::compile_path(&entry).unwrap_err();
+    assert_eq!(err.id, "app-rust-data-package", "{err}");
+    assert!(
+        err.message.contains("plain-lib") && err.message.contains("exact.json"),
+        "{err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
