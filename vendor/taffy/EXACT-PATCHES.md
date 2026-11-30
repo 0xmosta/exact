@@ -2798,3 +2798,35 @@ column of a squeezed row. It leaves to the flex algorithm a basis the item may
 not shrink or grow from, a maximum width, a maximum below the minimum, a
 ratio, a `content` basis, and a definite height that stretches a wrapping
 column.
+
+## Patch 92: a flex container whose absolutely positioned children alone changed keeps its flow — Exact only
+
+No step of the flex algorithm before the absolute pass reads an absolutely
+positioned child (CSS Flexbox §4.1). Where the kernel shows that only such
+children of a flex container came, went or moved (`kernel/src/layout/
+absolute.rs` `absolute_boundary`), `TaffyTree::place_with_measure` keeps the
+container's flow as its final layout left it: it runs the absolute pass alone,
+lays hidden children out as `compute_preliminary` does, gives each in-flow item
+the order its index gives it, and sets the container's scrollable overflow to
+the union of the flow's (each in-flow item's contribution as
+`calculate_flex_item` adds it, with a scroll container's end padding past the
+item's margin box before its relative offset, patch 67) and the absolute
+pass's, in its layout, its cached final layout and its replay record
+(`compute/flexbox/placed.rs`). Patch 83's `fixed` children are out of flow
+too, and the pass places those the container contains. It answers None, and
+the caller lays the container out, for another box, a dirty one, a
+right-to-left one, a replaced, outset (patch 80) or barred (patch 81) one, a
+marked root, one holding nothing in flow and one holding boxes it is not the
+parent of. The kernel keeps a containing block's flow also where the block
+is the box that clips and holds the change. In `bench/layout`'s grid, where
+a dot is made in or dropped from every cell each frame, the cells' absolute
+passes alone (`dot-placed`) take 0.28 of the time each cell's replay took
+(`dot-cell`), and 0.20 of a layout from the root (`dot`).
+
+**Held by** `kernel/src/layout/absolute_tests.rs` (frames and scroll extents
+bit for bit against a fresh engine; `a_dot_in_a_fixed_cell_keeps_its_flow`,
+a dot made at the top right of a fixed cell that does not clip) and, in
+debug, by `kernel/src/layout/replay.rs`, which lays such a container out the
+general way on a copy of the tree (each in a tree of up to 512 boxes, the
+first in a larger one) and compares its output and every shown child's
+layout.

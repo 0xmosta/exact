@@ -2080,6 +2080,14 @@ impl<NodeContext> TaffyTree<NodeContext> {
         self.layout_inputs.get(node.into()).and_then(|r| r.saved)
     }
 
+    /// EXACT PATCH 92: whether `node` holds out-of-flow boxes that are not its children
+    /// ([`Self::set_hoisted_absolutes`], [`Self::set_hoisted_fixed`]).
+    fn holds_hoisted(&self, node: NodeId) -> bool {
+        let key = node.into();
+        self.hoisted_absolutes.get(key).is_some_and(|nodes| !nodes.is_empty())
+            || self.hoisted_fixed.get(key).is_some_and(|nodes| !nodes.is_empty())
+    }
+
     /// Clear caches through `boundary`, inclusive. The caller must either replay
     /// that boundary with its saved inputs or invalidate its ancestors too.
     pub fn mark_dirty_to(&mut self, node: NodeId, boundary: NodeId) {
@@ -2112,6 +2120,48 @@ impl<NodeContext> TaffyTree<NodeContext> {
         { layout.scrollable_overflow_rect = output.scrollable_overflow_rect; }
         view.set_unrounded_layout(node, &layout);
         output
+    }
+
+    /// EXACT PATCH 92: lay out the absolutely positioned children of `node`, a flex container
+    /// whose flow is as its last final layout (`inputs`, `previous`) left it, and give `node` the
+    /// scrollable overflow that layout would (`compute/flexbox/placed.rs`): its new output. None,
+    /// and the caller lays `node` out, for another box, a dirty one, a right-to-left one, a
+    /// replaced, outset or barred one, a marked root, and one holding nothing in flow or boxes it
+    /// is not the parent of.
+    #[cfg(all(feature = "flexbox", feature = "content_size"))]
+    pub fn place_with_measure<MeasureFunction>(
+        &mut self,
+        node: NodeId,
+        inputs: LayoutInput,
+        previous: LayoutOutput,
+        measure_function: MeasureFunction,
+    ) -> Option<LayoutOutput>
+    where
+        MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
+    {
+        // As `compute_child_layout` dispatches: the flex algorithm laid it out.
+        let data = &self.nodes[node.into()];
+        let children = &self.children[node.into()];
+        let in_flow = children.iter().any(|&c| !self.nodes[c.into()].style.position.is_out_of_flow());
+        if data.style.display != Display::Flex
+            || data.style.item_is_replaced
+            || data.style.rare.outset != Rect::ZERO
+            || data.style.rare.bars
+            || data.memo_root
+            || data.cache.is_empty()
+            || !in_flow
+            || self.holds_hoisted(node)
+        {
+            return None;
+        }
+        self.begin_layout_pass();
+        let mut view = TaffyView::over(self, measure_function);
+        let output = crate::compute::flexbox::place_children(&mut view, node, inputs, previous)?;
+        CacheTree::cache_store(view.taffy, node, &inputs, output);
+        let mut layout = view.taffy.nodes[node.into()].unrounded_layout;
+        layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
+        view.set_unrounded_layout(node, &layout);
+        Some(output)
     }
 
     /// Indicates whether the layout of this node needs to be recomputed

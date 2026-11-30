@@ -1,10 +1,11 @@
 // Taffy as the kernel configures it (the kernel's features, no rounding) on three trees: `grid`, N fixed 34x34 cells in
 // a wrapping row (a bar and a one-line label in each, an absolutely positioned dot on some), `feed`, N rows of an
 // avatar beside a growing column of a title and a body that wrap and a row of three buttons, and `block`, the feed
-// with its root and columns `display: block`. Each op is a frame's edit then a layout from the root, except
-// `width-cell` and `width-cell-visible`, which lay each changed cell out alone from the input Taffy kept for it, as the
-// kernel replays a boundary. Prints µs per frame (median, p90), text measure calls per frame, and a digest of the
-// layout the op leaves. `MEASURE_NS=<ns>` makes each text measure take that long, standing in for shaping.
+// with its root and columns `display: block`. Each op is a frame's edit then a layout from the root, except those
+// named `-cell` or `-cell-visible`, which lay each changed cell out alone from the input Taffy kept for it, as the
+// kernel replays a boundary, and `dot-placed`, which runs only each changed cell's absolute pass
+// (`TaffyTree::place_with_measure`). Prints µs per frame (median, p90), text measure calls per frame, and a digest of
+// the layout the op leaves. `MEASURE_NS=<ns>` makes each text measure take that long, standing in for shaping.
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use taffy::prelude::*;
@@ -379,6 +380,48 @@ fn grid(n: usize, frames: usize) -> Vec<Row> {
             from_root / frames
         );
         rows.push((name.into(), us, digest(&g.t, g.root), note));
+    }
+
+    // `dot`, each changed cell laid out alone from the final layout Taffy saved for it, as the kernel replays a
+    // containing block (kernel/src/layout/absolute.rs), or, with `-placed`, only its absolute pass run.
+    for name in ["dot-cell", "dot-placed"] {
+        if !wanted("grid", name) {
+            continue;
+        }
+        let mut g = Grid::new(n, false);
+        g.cells
+            .iter()
+            .for_each(|&cell| g.t.track_layout_input(cell, true));
+        layout(&mut g.t, g.root);
+        let us = time(frames, |f| {
+            timed(|| {
+                for i in 0..n {
+                    let want = (i + f) % 2 == 0;
+                    let (cell, (dot, shown)) = (g.cells[i], &mut g.dots[i]);
+                    if want == *shown {
+                        continue;
+                    }
+                    let children: &[NodeId] = if want {
+                        &[g.bars[i], g.labels[i], *dot]
+                    } else {
+                        &[g.bars[i], g.labels[i]]
+                    };
+                    g.t.set_children_unmarked(cell, children);
+                    *shown = want;
+                    let (input, previous) = g.t.saved_layout(cell).unwrap();
+                    let placed = (name == "dot-placed")
+                        .then(|| g.t.place_with_measure(cell, input, previous, measure))
+                        .flatten();
+                    let output = placed.unwrap_or_else(|| {
+                        g.t.mark_dirty_to(cell, cell);
+                        g.t.compute_boundary_with_measure(cell, input, measure)
+                    });
+                    // The dot lies inside the cell: its row reads nothing that changed.
+                    assert_eq!(output.size, previous.size);
+                }
+            })
+        });
+        rows.push((name.into(), us, digest(&g.t, g.root), String::new()));
     }
     rows
 }

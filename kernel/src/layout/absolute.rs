@@ -21,6 +21,12 @@ pub(super) struct Changes {
     repositioned: IdSet<NodeId>,
     /// Boxes marked dirty for their own content (a text, an intrinsic size).
     dirtied: IdSet<NodeId>,
+    /// The containing blocks this layout's changes replay at, which keep
+    /// their flow's layout (`mark_contained`).
+    pub(super) placing: IdSet<NodeId>,
+    /// The boundaries the last layout replayed that kept their flow.
+    #[cfg(test)]
+    pub(super) placed_alone: usize,
 }
 
 /// Whether two layouts of one box reach as far in its parent's scrollable
@@ -75,6 +81,24 @@ impl LayoutTree {
         match block {
             true => self.taffy.saved_layout(node),
             false => self.taffy.last_layout_input(node),
+        }
+    }
+
+    /// Clear caches from `node` up to `boundary`, inclusive, or, where
+    /// `boundary` is the containing block `node`'s change is confined to
+    /// (`absolute_boundary`), up to the box it holds absolutely alone: the
+    /// block's flow keeps its layout, and its replay lays out only what it
+    /// holds so (`replay`).
+    pub(super) fn mark_contained(&mut self, node: NodeId, boundary: NodeId, block: bool) {
+        if !block {
+            return self.taffy.mark_dirty_to(node, boundary);
+        }
+        let mut below = node;
+        while let Some(parent) = self.taffy.parent(below).filter(|&p| p != boundary) {
+            below = parent;
+        }
+        if node != boundary {
+            self.taffy.mark_dirty_to(node, below);
         }
     }
 

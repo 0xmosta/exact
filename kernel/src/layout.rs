@@ -31,6 +31,7 @@ use measurement::{MeasureContext, Measurement};
 pub(crate) mod order;
 mod publication;
 mod rebuild;
+mod replay;
 pub mod size_cache;
 mod table;
 pub(crate) mod text_item;
@@ -788,13 +789,16 @@ impl LayoutTree {
             let held = local
                 .then(|| self.boundary_for(node, root, &deferred, &mut walks))
                 .flatten();
-            let block = (local && held.is_none())
+            // The block keeps its flow where it is the box that holds the
+            // change anyway.
+            let block = local
                 .then(|| self.absolute_boundary(node, root, &deferred))
-                .flatten();
+                .flatten()
+                .filter(|&b| held.is_none_or(|h| h == b));
             blocks.extend(block);
-            match held.or(block) {
+            match block.or(held) {
                 Some(boundary) => {
-                    contained.push((node, boundary));
+                    contained.push((node, boundary, block.is_some()));
                     boundaries.insert(boundary);
                 }
                 None => {
@@ -803,8 +807,8 @@ impl LayoutTree {
                 }
             }
         }
-        for (node, boundary) in contained {
-            self.taffy.mark_dirty_to(node, boundary);
+        for (node, boundary, block) in contained {
+            self.mark_contained(node, boundary, block);
         }
         deferred.clear();
         walks.clear();
@@ -845,6 +849,7 @@ impl LayoutTree {
             })
             .collect();
         replays.sort_by(|a, b| b.0.cmp(&a.0).then(u64::from(a.1).cmp(&u64::from(b.1))));
+        self.absolute.placing = blocks;
         replays
             .into_iter()
             .map(|(_, node, input, output)| (node, input, output))
@@ -1310,38 +1315,16 @@ impl LayoutTree {
                 Baselines::from_first(first_baseline.map(|b| b + inset.top + offset));
             output
         };
+        let _held = replay::replay(
+            &mut self.taffy,
+            &baselines_unread,
+            &mut self.absolute,
+            boundaries,
+            &mut measure,
+        )?;
         #[cfg(test)]
         {
-            self.boundary_replays = 0;
-        }
-        for (node, input, previous) in boundaries {
-            let mut output = self
-                .taffy
-                .compute_boundary_with_measure(node, input, &mut measure);
-            // Both axes clip here; the changed internal extent is published on
-            // this box but cannot contribute to an ancestor's scrollable extent.
-            // A containing block that does not clip (`absolute.rs`) contributes
-            // only where its overflow passes its border box.
-            if self.taffy.style(node).is_ok_and(boundary_style)
-                || absolute::same_reach(&output, &previous)
-            {
-                output.scrollable_overflow_rect = previous.scrollable_overflow_rect;
-            }
-            if baselines_unread.contains(&node) {
-                output.baselines = previous.baselines;
-            }
-            if output != previous {
-                if let Some(parent) = self.taffy.parent(node) {
-                    self.taffy
-                        .mark_dirty(parent)
-                        .map_err(|e| LayoutError::Engine(format!("boundary: {e:?}")))?;
-                }
-            } else {
-                #[cfg(test)]
-                {
-                    self.boundary_replays += 1;
-                }
-            }
+            self.boundary_replays = _held;
         }
         // `&mut measure`, as the boundaries take it: one measure type, so the
         // engine's algorithms compile once (by value, every app carried two

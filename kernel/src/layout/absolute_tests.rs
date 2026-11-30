@@ -154,6 +154,11 @@ impl Strip {
     fn held(&self) -> usize {
         self.k.tree().boundary_replays
     }
+
+    /// The replays that kept their flow and placed what changed alone.
+    fn placed(&self) -> usize {
+        self.k.tree().absolute.placed_alone
+    }
 }
 
 #[test]
@@ -162,6 +167,7 @@ fn a_dot_made_moved_and_dropped_lays_out_only_its_cells() {
     let ops = strip.dot(100, 12, 3.0);
     strip.apply(&ops);
     assert_eq!(strip.held(), 1, "made in one cell");
+    assert_eq!(strip.placed(), 1, "its flow kept");
     // Moved: dropped from one cell, made in the next.
     let mut ops = vec![
         Op::SetChildren {
@@ -173,9 +179,10 @@ fn a_dot_made_moved_and_dropped_lays_out_only_its_cells() {
     ops.extend(strip.dot(101, 13, 3.0));
     strip.apply(&ops);
     assert_eq!(strip.held(), 2, "one replay per cell");
+    assert_eq!(strip.placed(), 2);
     // Its own inset moves.
     strip.apply(&[style(101, &[(StyleId::Left, StyleValue::Number(6.0))])]);
-    assert_eq!(strip.held(), 1);
+    assert_eq!((strip.held(), strip.placed()), (1, 1));
 }
 
 /// A change under the second of two roots waits for that root's layout.
@@ -230,4 +237,65 @@ fn what_the_block_s_ancestors_read_lays_out_from_the_root() {
     let ops = strip.dot(100, 12, 3.0);
     strip.apply(&ops);
     assert_eq!(strip.held(), 0);
+}
+
+/// A wrapping row of fixed 17 by 17 cells that do not clip, each a centred
+/// column holding a bar: a dot made at the top right of one and dropped
+/// keeps the cell's flow (Taffy's patch 92).
+#[test]
+fn a_dot_in_a_fixed_cell_keeps_its_flow() {
+    let mut strip = Strip::new();
+    let mut ops = vec![style(
+        2,
+        &[
+            (StyleId::FlexWrap, text("wrap")),
+            (StyleId::PaddingLeft, StyleValue::Number(4.0)),
+            (StyleId::PaddingTop, StyleValue::Number(4.0)),
+        ],
+    )];
+    for cell in 10..26 {
+        ops.push(style(
+            cell,
+            &[
+                (StyleId::FlexGrow, StyleValue::Number(0.0)),
+                (StyleId::Width, StyleValue::Number(17.0)),
+                (StyleId::Height, StyleValue::Number(17.0)),
+                (StyleId::MarginLeft, StyleValue::Number(0.5)),
+                (StyleId::MarginTop, StyleValue::Number(0.5)),
+                (StyleId::RowGap, StyleValue::Number(1.0)),
+                (StyleId::JustifyContent, text("center")),
+            ],
+        ));
+    }
+    strip.apply(&ops);
+    let dot = [
+        Op::CreateView {
+            id: 100,
+            node_type: NodeType::View,
+        },
+        style(
+            100,
+            &[
+                (StyleId::PositionType, text("absolute")),
+                (StyleId::Top, StyleValue::Number(1.0)),
+                (StyleId::Right, StyleValue::Number(1.0)),
+                (StyleId::Width, StyleValue::Number(3.0)),
+                (StyleId::Height, StyleValue::Number(3.0)),
+            ],
+        ),
+        Op::SetChildren {
+            id: 11,
+            children: vec![31, 100],
+        },
+    ];
+    strip.apply(&dot);
+    assert_eq!((strip.held(), strip.placed()), (1, 1), "mounted");
+    strip.apply(&[
+        Op::SetChildren {
+            id: 11,
+            children: vec![31],
+        },
+        Op::DestroyView { id: 100 },
+    ]);
+    assert_eq!((strip.held(), strip.placed()), (1, 1), "unmounted");
 }
