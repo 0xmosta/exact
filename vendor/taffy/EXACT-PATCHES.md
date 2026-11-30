@@ -2687,3 +2687,20 @@ with the bench's free measure, no op moves by more than its noise.
 **Held by** `tree::taffy_tree::tests::a_leaf_measured_by_width_is_laid_out_by_its_height_probe`:
 a text in a column 120 px wide is measured once, not three times, and laid
 out the same, its scrollable overflow 100 px wide.
+
+## Patch 87: a box its cache cannot answer asks it once — Exact only
+
+`compute_child_layout` asks a box's cache before reading its rare style
+(patch 80), and on a miss used to lay it out through `compute_cached_layout`,
+which asked the same cache the same question again. `placed_layout` now
+lays the box out and stores the answer without asking; an outset box's
+size probe (patch 80), whose inputs differ from its caller's, still asks
+first. Every miss is one cache lookup shorter: a key built from the inputs
+and a scan of the node's entries.
+
+In `bench/layout`, against patch 86, a feed's width change takes 0.95 to
+0.97 of the time it did, and most of a grid's ops 0.96 to 0.98, faster in
+seven to ten rounds of ten; no box moves and no measure is added or saved.
+
+**Held by** the tests of patches 72, 80 and 86 above, which lay boxes out
+through this path, and the layout digests of `bench/layout`.

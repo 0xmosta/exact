@@ -21,14 +21,14 @@ use crate::tree::{
     RunMode,
     TraversePartialTree, TraverseTree, StaticPosition,
 };
-use crate::util::debug::{debug_log, debug_log_node};
+use crate::util::debug::{debug_log, debug_log_node, debug_pop_node, debug_push_node};
 use crate::util::sys::{new_vec_with_capacity, ChildrenVec, Vec};
 
 use super::size_counts::{SizeCacheCounts, SizeCounts};
 use super::SizeCachePolicy;
 use super::memo::{Event, Kid, Memo, Recorder, NONE};
 use crate::compute::{
-    compute_cached_layout, compute_hidden_layout, compute_leaf_layout, compute_root_layout, round_layout,
+    compute_hidden_layout, compute_leaf_layout, compute_root_layout, round_layout,
 };
 use crate::CacheTree;
 
@@ -505,21 +505,13 @@ where
     /// content moves where the padding does not fill the outset. The answer is stored for the
     /// parent's inputs, so that its next ask is answered from the cache.
     fn extended_layout(&mut self, node_id: NodeId, inputs: LayoutInput, outset: Rect<f32>) -> LayoutOutput {
-        if let Some(output) = self.taffy.cache_get(node_id, &inputs) {
-            return output;
-        }
         let known = inputs.known_dimensions;
         let size = match (known.width, known.height) {
             (Some(width), Some(height)) => Size { width, height },
             _ => {
                 let sizing = LayoutInput { run_mode: RunMode::ComputeSize, ..inputs };
-                self.placed_layout(
-                    node_id,
-                    sizing,
-                    #[cfg(feature = "block_layout")]
-                    None,
-                )
-                .size
+                let cached = self.taffy.cache_get(node_id, &sizing);
+                cached.unwrap_or_else(|| self.placed_layout(node_id, sizing, #[cfg(feature = "block_layout")] None)).size
             }
         };
         let reach = Size {
@@ -604,7 +596,9 @@ where
         placed
     }
 
-    /// [`Self::compute_child_layout`] for a box laid out where its parent places it.
+    /// [`Self::compute_child_layout`] for a box laid out where its parent places it, whose cache
+    /// holds no answer for `inputs`. EXACT PATCH 87: its caller has asked the cache, so this only
+    /// stores the result, where `compute_cached_layout` asked again.
     #[inline(always)]
     fn placed_layout(
         &mut self,
@@ -612,12 +606,8 @@ where
         inputs: LayoutInput,
         #[cfg(feature = "block_layout")] block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
-        // We run the following wrapped in "compute_cached_layout", which will check the cache for an entry matching the node and inputs and:
-        //   - Return that entry if exists
-        //   - Else call the passed closure (below) to compute the result
-        //
-        // If there was no cache match and a new result needs to be computed then that result will be added to the cache
-        compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
+        debug_push_node!(node_id);
+        let output = (|tree: &mut Self, node_id: NodeId, inputs: LayoutInput| {
             let display_mode = tree.taffy.nodes[node_id.into()].style.display;
             let has_children = tree.child_count(node_id) > 0;
 
@@ -745,7 +735,10 @@ where
                 tree.taffy.size_counts.get_mut().computed(node_id, &inputs, &output);
             }
             output
-        })
+        })(self, node_id, inputs);
+        self.taffy.cache_store(node_id, &inputs, output);
+        debug_pop_node!();
+        output
     }
 
     /// EXACT PATCH 79: a grid container's layout, by the linked algorithm.
