@@ -13,6 +13,7 @@ import { open } from './agent.mjs';
 import { duringOp } from './agent-drag.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
+import { isLoopback } from '../host/web/navigation/network.js';
 import { compareBox, samplePoints } from './agent-compare.mjs';
 import { perfDelta } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
@@ -255,7 +256,7 @@ export function storeBase(appId, host, env = process.env, home = homedir(), sand
 export function fetchOrigins(dist) {
   const read = f => { try { return readFileSync(resolve(dist, '.gen', f), 'utf8'); } catch { return ''; } };
   const text = read('admission-data.js') + read('app.js');
-  return [...new Set([...text.matchAll(/"(?:development )?net\.fetch (https?:(?:\/\/[^/"\s]+)?)[/"]/g)].map((m) => m[1]))];
+  return [...new Set([...text.matchAll(/"(?:development )?net\.fetch (loopback|https?:(?:\/\/[^/"\s]+)?)[/"]/g)].map((m) => m[1]))];
 }
 /** The loopback ones: a backend on this machine the tests talk to. */
 export const loopbackOrigins = (dist) => fetchOrigins(dist).filter((o) => /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(o));
@@ -1407,22 +1408,29 @@ export function nativeFetchOrigins(dir, env = process.env) {
     grants = staticFacts(settings.code, parse, { load: settings.load }).grants ?? '';
   }
   catch { return []; } // the bake refuses it, and says why when it builds
-  return [...new Set([...declared, ...grants.split('\n').map(line => /^\s*(?:development\s+)?net\.fetch\s+(https?:(?:\/\/[^/\s]+)?)(?:\/|\s|$)/.exec(line)?.[1]).filter(Boolean)])];
+  return [...new Set([...declared, ...grants.split('\n').map(line => /^\s*(?:development\s+)?net\.fetch\s+(loopback|https?:(?:\/\/[^/\s]+)?)(?:\/|\s|$)/.exec(line)?.[1]).filter(Boolean)])];
 }
+/** Whether `prefix` names or prefixes an http(s) loopback URL admitted by `net.fetch loopback` (LLP 1016 D6). */
+const isLoopbackPrefix = (prefix) => {
+  if (/^https?:(?:\/\/)?$/.test(prefix)) return true;
+  try { const u = new URL(prefix); return (u.protocol === 'http:' || u.protocol === 'https:') && isLoopback(u.hostname); }
+  catch { return false; }
+};
 /** Resolve the built grant alias and diagnose a fault that cannot meet a granted URL. */
 export function resolveFaultPrefix(prefix, origins, say=console.warn) {
   const unique=[...new Set(origins.map(o=>o.replace(/\/+$/,'')))];
   // A path (`/api/v9/channels`) is under the backend, as a `request` line's is: the test names what it
-  // fails without the port a checkout's fixture was given. Scheme grants (`https:`) have no single host.
+  // fails without the port a checkout's fixture was given. Scheme and loopback grants have no single host/port.
   if (prefix==='backend' || prefix.startsWith('/')) {
     const concrete=unique.filter(origin=>/^https?:\/\//.test(origin));
     const loopback=concrete.filter(origin=>/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(origin));
     const candidates=loopback.length ? loopback : concrete;
+    if (candidates.length===0 && unique.includes('loopback')) throw new Error(`fetch ${JSON.stringify(prefix)} cannot resolve a backend from net.fetch loopback because a loopback grant names no port; use a literal URL.`);
     if (candidates.length!==1) throw new Error(`fetch ${JSON.stringify(prefix)} needs exactly one net.fetch origin; found ${candidates.length}. Use a literal URL for a multi-backend app.`);
     return prefix==='backend' ? candidates[0] : candidates[0]+prefix;
   }
-  // A scheme grant (`net.fetch https:`) admits any URL on that scheme (LLP 1156.007 §5.2).
-  const matches = origin => /^https?:$/.test(origin)
+  // A scheme grant (`net.fetch https:`) admits any URL on that scheme (LLP 1156.007 §5.2); `loopback` any loopback host (LLP 1016 D6).
+  const matches = origin => origin === 'loopback' ? isLoopbackPrefix(prefix) : /^https?:$/.test(origin)
     ? prefix === origin || prefix.startsWith(`${origin}//`)
     : origin.startsWith(prefix) || prefix.startsWith(origin+'/') || prefix===origin;
   if (!unique.some(matches))
