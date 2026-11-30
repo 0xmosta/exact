@@ -164,21 +164,25 @@ internal class SoundOutput(
                     }
                 } ?: throw IllegalStateException("audio focus refused")
             }
-            val root = root().canonicalFile
+            val assetRoot = root()
             val names = files.toList()
-            val paths = names.map { name ->
-                File(root, name).canonicalFile.also { require(it.path.startsWith(root.path + File.separator)) { "sound path leaves app assets" } }.path
-            }.toTypedArray()
             val existing = handle
             val gen = ++openingGen
             opening = true
             status = "opening"
             error = null
             executor.execute {
-                val decoded = BooleanArray(paths.size)
+                val decoded = BooleanArray(names.size)
                 var opened = existing
                 var failure: String? = null
                 try {
+                    val base = assetRoot.canonicalFile
+                    val prefix = base.path.trimEnd(File.separatorChar) + File.separator
+                    val paths = names.map { name ->
+                        val target = File(base, name).canonicalFile
+                        require(target.path.startsWith(prefix)) { "sound path leaves app assets" }
+                        AssetRoot.materializeUnder(context, base, name, tree = false)?.path ?: target.path
+                    }.toTypedArray()
                     if (existing != 0L) {
                         check(backend.resume(existing, paths, policy, decoded)) { "sound output did not resume" }
                     } else {

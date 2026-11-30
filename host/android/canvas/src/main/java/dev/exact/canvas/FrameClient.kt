@@ -102,7 +102,7 @@ internal class FrameClient(
 
     // A guest's navigations stay in its frame, as in a browser's; a file only under the asset root.
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-        !Sources.navigable(request.url.scheme, request.url.path, host.assets)
+        !Sources.navigable(request.url.scheme, request.url.path, host.assets, view.context)
 
     override fun onNavigationStarted(navigation: Navigation) {
         host.browser(view)?.started(navigation)

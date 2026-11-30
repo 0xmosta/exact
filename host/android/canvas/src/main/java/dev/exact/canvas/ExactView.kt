@@ -221,6 +221,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             val store = context.noBackupFilesDir.absolutePath
             try { Native.hardwarePictures(hwbuf) } catch (e: UnsatisfiedLinkError) { }
             Native.trust(context.applicationContext)
+            Native.assets(context.applicationContext.assets)
             HttpNetworkWatch.start(context.applicationContext)
             started = Native.start(window.first, window.second, Device.scale(context), dir, store, live)
         }
@@ -1151,7 +1152,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                     val bytes = ByteArray(len)
                     for (k in 0 until len) bytes[k] = (b.get(i + 3 + k / 4) ushr (8 * (k % 4))).toByte()
                     try {
-                        val d = android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(File(String(bytes))))
+                        val d = android.graphics.ImageDecoder.decodeDrawable(AssetRoot.imageSource(context, String(bytes)))
                         if (d is android.graphics.drawable.AnimatedImageDrawable) {
                             d.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
                             d.start()

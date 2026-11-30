@@ -18,6 +18,8 @@ object Native {
     /** Bind the application JVM before any host starts TLS work. The host keeps [context] for the process and gives
      * it to a GPU artifact's initialization entry (LLP 1009 D11), so it is the application's, never an activity's. */
     @JvmStatic external fun trust(context: android.content.Context)
+    /** Bind the APK's `AssetManager` so entry-zero assets read directly from the APK without launch-time extraction. */
+    @JvmStatic external fun assets(manager: android.content.res.AssetManager)
     /** Boot the app's host on the calling thread, in a window of this size in pixels ([window] told its insets);
      * whether it booted. Where a host already runs on this thread (the activity was made again in this process,
      * LLP 1115.001 D15.1) nothing boots: that host is adopted in this window, and paints everything again for the

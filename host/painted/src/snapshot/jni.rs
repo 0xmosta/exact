@@ -19,7 +19,18 @@ macro_rules! widgets_jni {
         mod exact_widgets_jni {
             #![allow(clippy::missing_safety_doc, unsafe_code)]
             use super::*;
-            use $crate::canvas::jni_sys::{jbyteArray, jclass, jdouble, jfloat, jfloatArray, jlong, JNIEnv};
+            use $crate::canvas::jni_sys::{jbyteArray, jclass, jdouble, jfloat, jfloatArray, jlong, jobject, JNIEnv};
+
+            /// Bind the APK's `AssetManager` so entry-zero widget fonts and
+            /// assets read directly from the APK.
+            #[no_mangle]
+            pub unsafe extern "system" fn Java_dev_exact_widgets_Native_assets(
+                env: *mut JNIEnv,
+                _class: jclass,
+                manager: jobject,
+            ) {
+                $crate::android::bind_assets(env, manager);
+            }
 
             $crate::widgets_jni!(@module $module, $separate);
 

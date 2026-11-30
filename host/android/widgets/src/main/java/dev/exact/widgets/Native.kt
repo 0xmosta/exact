@@ -8,6 +8,9 @@ package dev.exact.widgets
 internal object Native {
     init { System.loadLibrary("exactcanvas") }
 
+    /** Bind the APK's [android.content.res.AssetManager] so entry-zero assets read directly from the APK. */
+    @JvmStatic external fun assets(manager: android.content.res.AssetManager)
+
     /** Render [kind] at each (width, height) pair of [sizes] in dp, at [now] (ms since the epoch), with [fontScale]
      * the device's font scale; [props] and [configuration] are JSON, null for the preview and the defaults. */
     @JvmStatic external fun render(dir: ByteArray, kind: ByteArray, props: ByteArray?, configuration: ByteArray?, sizes: FloatArray, now: Double, fontScale: Float): ByteArray

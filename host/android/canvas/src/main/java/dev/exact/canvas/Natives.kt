@@ -1241,7 +1241,7 @@ class Natives internal constructor(
 
     private fun loadFrame(e: Element, src: String, silently: Boolean = false) {
         val web = e.view as WebView
-        val source = Sources.frame(src, assets)
+        val source = Sources.frame(src, assets, context)
         val client = web.webViewClient as FrameClient
         client.requestLoad(silently)
         fun load(url: String) = web.loadUrl(url, Sources.frameHeaders(url))
@@ -1277,7 +1277,7 @@ class Natives internal constructor(
                 // A lent view holds the last source's frame until this one's first.
                 if (sources.containsKey(view) && sources[view] != src) e.stale = true
                 sources[view] = src
-                resolveMediaSource(json, assets)
+                resolveMediaSource(json, assets, context)
                 p.update(json, e.w, e.h, from)
                 e.started = true
                 // exact2's focus left the controller: the reader's view takes the window's focus back (D4).

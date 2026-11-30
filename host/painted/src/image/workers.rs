@@ -50,11 +50,7 @@ impl SourceOwner {
                 Err(_) => None,
             };
         }
-        match self.assets.upgrade()?.image_input(&self.name)? {
-            ImageInput::Path(path) => Some(path),
-            ImageInput::File(_) => crate::picker::file(&self.name),
-            ImageInput::Bytes(_) => None,
-        }
+        self.assets.upgrade()?.animation_source(&self.name)
     }
 
     /// The asset name it was asked for.
@@ -676,6 +672,8 @@ fn open(source: &SourceOwner) -> Result<(Box<dyn Input>, u64), Refusal> {
             bounded(crate::file::open_regular(&path).map_err(|_| Refusal::DecodeFailed)?)
         }
         ImageInput::File(file) => bounded(file),
+        #[cfg(target_os = "android")]
+        ImageInput::TooLarge => Err(Refusal::EncodedLimit),
     }
 }
 

@@ -160,7 +160,7 @@ internal object BackgroundAudio {
         }
         if (!loan.player.backgroundPlayback) { ended(loan); return }
         val json = JSONObject(props)
-        resolveMediaSource(json, AssetRoot.of(entry.application))
+        resolveMediaSource(json, AssetRoot.of(entry.application), entry.application)
         loan.player.update(json, 0, 0, null)
         ended(loan)
     }
@@ -176,16 +176,16 @@ internal object BackgroundAudio {
     }
 }
 
-internal fun resolveMediaSource(props: JSONObject, assets: File) {
+internal fun resolveMediaSource(props: JSONObject, assets: File, context: Context? = null) {
     val artwork = props.optString("mediaArtwork").takeUnless { props.isNull("mediaArtwork") || it.isBlank() }
     if (artwork != null) {
-        when (val image = Sources.video(artwork, assets) { Native.appFile(it)?.let(::File)?.takeIf(Files::regular) }) {
+        when (val image = Sources.video(artwork, assets, context) { Native.appFile(it)?.let(::File)?.takeIf(Files::regular) }) {
             is Source.Remote -> props.put("mediaArtwork", image.url)
             is Source.Local -> props.put("mediaArtwork", Uri.fromFile(image.file).toString())
             is Source.Refused -> props.remove("mediaArtwork")
         }
     }
-    when (val source = Sources.video(props.optString("src"), assets) { Native.appFile(it)?.let(::File)?.takeIf(Files::regular) }) {
+    when (val source = Sources.video(props.optString("src"), assets, context) { Native.appFile(it)?.let(::File)?.takeIf(Files::regular) }) {
         is Source.Remote -> props.put("uri", source.url)
         is Source.Local -> props.put("uri", Uri.fromFile(source.file).toString())
         is Source.Refused -> props.put("refused", source.why)

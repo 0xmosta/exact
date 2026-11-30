@@ -4,7 +4,7 @@ use super::{Abi, Surfaces, LIMIT};
 use crate::image::Assets;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, io::Read, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) type Pack = BTreeMap<String, Arc<[u8]>>;
 pub(crate) type Packs = BTreeMap<String, Pack>;
@@ -25,25 +25,10 @@ fn read_pack(compat: &Value, assets: &Assets, names: &[String]) -> Result<Pack, 
         }
         let asset = format!("shaders/{name}.wgsl");
         let refuse = |reason: String| format!("shader `{name}` ({asset}): {reason}");
-        let bytes = if assets.is_selected() {
-            // The selected resolver owns its signed roster and integrity. Never
-            // fall back to entry zero, even on a tombstone or integrity error.
-            assets.read_asset(&asset).map_err(refuse)?
-        } else if let Some(path) = assets.path(&asset) {
-            let file = std::fs::File::open(path).map_err(|e| refuse(e.to_string()))?;
-            if file.metadata().map_err(|e| refuse(e.to_string()))?.len() > remaining as u64 {
-                return Err(refuse("shader pack exceeds 256 MiB".into()));
-            }
-            // Bound the actual read too, including a file that grows after stat.
-            let mut bytes = Vec::new();
-            file.take(remaining as u64 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|e| refuse(e.to_string()))?;
-            Some(Arc::from(bytes))
-        } else {
-            None
-        }
-        .ok_or_else(|| refuse("missing source".into()))?;
+        let bytes = assets
+            .read_asset_bounded(&asset, remaining, "shader pack exceeds 256 MiB")
+            .map_err(refuse)?
+            .ok_or_else(|| refuse("missing source".into()))?;
         if bytes.len() > remaining {
             return Err(refuse("shader pack exceeds 256 MiB".into()));
         }

@@ -189,6 +189,7 @@ internal object Widgets {
     private fun dir(context: Context): ByteArray {
         android.system.Os.setenv("XDG_CACHE_HOME", context.cacheDir.absolutePath, true)
         android.system.Os.setenv("EXACT_PACKAGE", context.packageName, true)
+        Native.assets(context.assets)
         return context.filesDir.absolutePath.toByteArray()
     }
 

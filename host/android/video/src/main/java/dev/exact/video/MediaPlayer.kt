@@ -173,7 +173,7 @@ class MediaPlayer(
 
     override fun update(props: JSONObject, width: Int, height: Int, from: MediaRecord.Resume?) {
         if (claimPlayback != null) defaultCover?.let { path ->
-            val cover = Uri.fromFile(File(AssetRoot.of(context), path))
+            val cover = Uri.fromFile(AssetRoot.materialize(context, path) ?: File(AssetRoot.of(context), path))
             val existing = coveredPlayer
             if (existing == null) coveredPlayer = CoverPlayer(exo, cover) else existing.cover = cover
         }

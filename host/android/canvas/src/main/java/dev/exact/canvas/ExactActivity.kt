@@ -191,6 +191,7 @@ open class ExactActivity : Activity() {
         // exact2's thread, made before the assets are checked: it loads exact2's library meanwhile.
         owner()
         Native.trust(applicationContext)
+        Native.assets(applicationContext.assets)
         HttpNetworkWatch.start(applicationContext)
         // The modules' implementations the APK carries answer their names (LLP 1133.001 D5).
         Extensions.bind(this)
@@ -455,8 +456,8 @@ open class ExactActivity : Activity() {
         }
     }
 
-    /** Where exact2 keeps the app's files, and the APK's assets are copied: the app's own files directory, which
-     * the system keeps encrypted until the phone is first unlocked, as any app's is. */
+    /** Where exact2 keeps the app's files, and APK assets that need a file path are extracted on demand: the app's
+     * own files directory, which the system keeps encrypted until the phone is first unlocked, as any app's is. */
     private val storage: File by lazy { filesDir }
     /** A driver was asked for, once ([drive]), and told of the first content once, whatever view draws it again. */
     private var driven = false

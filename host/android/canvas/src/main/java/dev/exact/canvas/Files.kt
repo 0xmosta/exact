@@ -98,13 +98,21 @@ class Files : ContentProvider() {
         }
 
         /** The regular file [names] name below the running generation's `assets` directory, its links resolved; none
-         * where `assets` is itself a link. */
+         * where `assets` is itself a link. Under entry zero, materializes the requested APK asset on demand so a cold
+         * provider process works without an eager startup copy. */
         private fun shipped(context: Context, names: List<String>): File? = try {
-            val directory = File(AssetRoot.of(context), "assets")
-            if (!java.nio.file.Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) null
+            val root = AssetRoot.of(context)
+            val directory = File(root, "assets")
+            val dirPath = directory.toPath()
+            if (java.nio.file.Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS) &&
+                !java.nio.file.Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) null
             else {
-                val assets = directory.canonicalFile
-                File(assets, names.joinToString("/")).canonicalFile.takeIf { it.path.startsWith(assets.path + File.separator) && regular(it) }
+                AssetRoot.materializeUnder(context, root, "assets/" + names.joinToString("/"), tree = false)
+                if (!java.nio.file.Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) null
+                else {
+                    val assets = directory.canonicalFile
+                    File(assets, names.joinToString("/")).canonicalFile.takeIf { it.path.startsWith(assets.path + File.separator) && regular(it) }
+                }
             }
         } catch (e: IOException) {
             null

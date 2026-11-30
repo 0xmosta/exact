@@ -5,6 +5,17 @@
 #[macro_export]
 macro_rules! canvas_jni_start {
     () => {
+        /// Bind the APK's `AssetManager` so entry-zero assets read directly
+        /// from the APK without extracting `assets/app/` at launch.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_assets(
+            env: *mut JNIEnv,
+            _class: jclass,
+            manager: jobject,
+        ) {
+            $crate::android::bind_assets(env, manager);
+        }
+
         /// The running generation's asset directory, or null for the APK's
         /// own (`delivery::reader_root`, LLP 1030.006 D1).
         #[no_mangle]

@@ -107,7 +107,7 @@ internal class FrameBridge(private val view: WebView, private val host: FrameHos
     private fun onChannelMessage(web: WebView, sourceOrigin: Uri, raw: String) {
         val target = host.messageTarget(web) ?: return
         if (target.partitioned || target.revoked) return
-        if (!messageOriginMatches(sourceOrigin, target.src, host.assets)) return
+        if (!messageOriginMatches(sourceOrigin, target.src, host.assets, web.context)) return
         if (raw.startsWith("d:")) {
             val nonce = raw.substring(2)
             if (nonce.isEmpty()) return
@@ -225,8 +225,8 @@ internal class FrameBridge(private val view: WebView, private val host: FrameHos
         }
 
         /** Guest `postMessage` accepts exact `http(s)` origin match, or opaque `file://` origin for bundled local assets. */
-        internal fun messageOriginMatches(sourceOrigin: Uri?, authoredSrc: String, assets: java.io.File): Boolean {
-            return when (val source = Sources.frame(authoredSrc, assets)) {
+        internal fun messageOriginMatches(sourceOrigin: Uri?, authoredSrc: String, assets: java.io.File, context: Context? = null): Boolean {
+            return when (val source = Sources.frame(authoredSrc, assets, context)) {
                 is Source.Remote -> normalizedHttpOrigin(Uri.parse(source.url))?.let { it == normalizedHttpOrigin(sourceOrigin) } == true
                 is Source.Local -> {
                     val s = sourceOrigin?.toString().orEmpty()
