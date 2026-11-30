@@ -1034,6 +1034,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                         )));
                         let hwnd = handle.hwnd.get();
                         p.set_url_opener(move |url| crate::url::open(hwnd, url));
+                        p.set_file_viewer(crate::show_file::open);
                         let proxy = self.proxy.clone();
                         p.set_window_closer(move || {
                             let _ = proxy.send_event(crate::accessibility::Event::Close);

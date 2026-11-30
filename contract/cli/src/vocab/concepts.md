@@ -1684,6 +1684,32 @@ component App
   (`contract vocab files-and-grants`).
 - More: docs/contract-grammar.md (host commands), LLP 1125 D12.
 
+## showFile: open a file in the platform viewer
+names: showFile, show-file, quicklook, Quick Look, QLPreviewController, QLPreviewView, preview-file, open-pdf
+
+`showFile(path, title=)` opens an `app:/` file behind the app's `fs.read` grant in the
+platform's file viewer. `title=` is optional and defaults to `path`'s basename.
+
+```contract
+component App
+  action open
+    showFile("app:/cache/plan.pdf", title="Plan.pdf")
+  view
+    button press=open testId="open"
+      text "Open Plan"
+```
+
+- On iOS it presents `QLPreviewController` over a read-only scratch copy; on macOS it opens
+  `QLPreviewView` in an owned window; on Android it launches `Intent.ACTION_VIEW` through the
+  app's `Files` content provider; on Windows it launches passive document/media extensions via
+  `Launcher.LaunchFileAsync`; on the web it opens passive inline types (`application/pdf`,
+  `text/plain;charset=utf-8`, raster images excluding SVG, audio, video) in a new tab and
+  downloads active or unknown types (`.html`, `.svg`, `.xml`, etc.); on tvOS, Linux and
+  Terminal it is refused `unavailable`.
+- Outcome is a journal line only (`showFile: closed`, `showFile: opened`, `showFile: dismissed`,
+  or `showFile: refused: <reason>`). Under the agent it is held for `tap @t closed` or `cancel`.
+- More: LLP 1069.012.
+
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split
 
