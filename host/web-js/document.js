@@ -15,7 +15,7 @@
 // host's `documentHead` writes them (document-glue.js). Where no head sets a
 // title it is the selected route's header's heading, else the app's name
 // (navigation.js `pageTitle`, both web targets': LLP 1115.000 D4.1).
-import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll } from "./navigation.js";
+import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation.js";
 import { rt as Link } from "./rt-link.js";
 import { scope, mounted, owner, onEnd, adopting, end, stood, PrepareTasks } from "./rt.js";
 
@@ -218,7 +218,7 @@ export function markDocument() {
     Listening = true;
     const onScroll = dispatchDocScroll("$docScroll", false);
     addEventListener("scroll", ev => {
-      if (scrolls && isDocumentScroll(ev) && Page?.isConnected && pageScroller(Page)) Scrolled.set(Page, [scrollX, scrollY]);
+      if (!isDocumentScrollLocked() && scrolls && isDocumentScroll(ev) && Page?.isConnected && pageScroller(Page)) Scrolled.set(Page, [scrollX, scrollY]);
       onScroll(ev);
     }, { passive: true });
     addEventListener("scrollend", dispatchDocScroll("$docScrollEnd", true), { passive: true });
@@ -236,6 +236,7 @@ export function markDocument() {
   for (const a of Path) if (!path.includes(a)) a.removeAttribute("data-exact-frame");
   for (const a of path) if (!a.hasAttribute("data-exact-frame")) a.setAttribute("data-exact-frame", "");
   Path = path;
+  syncDocumentScrollLock(live);
   // One that left the page (a popped route, or the rendered page's, adopted) hands nothing on.
   if (page && Page !== page) { if (scrolls && (Page?.isConnected || Scrolled.has(page))) scrollTo(...(Scrolled.get(page) ?? [0, 0])); Page = page; }
   else if (!page && Page && (!Page.isConnected || !Docs.has(Page))) Page = null;

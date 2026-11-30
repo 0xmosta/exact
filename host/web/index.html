@@ -477,6 +477,8 @@
      nothing. */
   html[data-scrolldocument] {
     & body { height: auto; min-height: 100%; }
+    &[data-exact-scroll-locked] { overflow: hidden !important; overscroll-behavior: none; }
+    &[data-exact-scroll-locked] body { padding-right: var(--exact-scroll-gutter, 0px); }
     & #exact-root { height: auto; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(100vh, max-content); grid-template-rows: minmax(100svh, max-content); }
     & [data-exact-frame] { position: relative !important; max-height: none !important; min-height: auto !important; }
     & [data-exact-frame][navigationKey] { min-height: 100% !important; }

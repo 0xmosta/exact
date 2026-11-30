@@ -1,3 +1,5 @@
+import { inertAncestor } from "./layers.js";
+
 // The eager scrollFollowEnd projection also belongs to this DOM controller.
 export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t)) {
   // An explicit chat/log policy, not CSS overflow anchoring: keep the end
@@ -141,6 +143,95 @@ export const isDocumentScroll = (event) => {
   const t = event?.target;
   return t === doc || t === globalThis || t === doc?.scrollingElement || t === doc?.documentElement;
 };
+
+let scrollLocked = false;
+let lockedScroll = null;
+let lockWatchInstalled = false;
+
+/** Whether `scroll document` is currently locked behind a modal or inert layer. */
+export const isDocumentScrollLocked = () => scrollLocked;
+
+const openModals = () =>
+  typeof globalThis.document?.querySelectorAll === "function"
+    ? [...document.querySelectorAll('dialog:modal, [role="alertdialog"]:popover-open')]
+    : [];
+
+function hasLiveInnerScroller(target, modals) {
+  let node = typeof Element === "function" && target instanceof Element ? target : target?.parentElement;
+  if (!node) return false;
+  if (modals.length) {
+    const front = modals.sort((a, b) => (a.exactOpened ?? 0) - (b.exactOpened ?? 0)).at(-1);
+    if (front && !front.contains(node)) return false;
+  }
+  if (inertAncestor(node) !== null) return false;
+  if (node.closest?.('input[type="range"]')) return true;
+  const docEl = document.documentElement, body = document.body;
+  while (node && node !== body && node !== docEl) {
+    if (!pageScroller(node)) {
+      const style = getComputedStyle(node);
+      const oy = style.overflowY, ox = style.overflowX;
+      if (((oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1)
+        || ((ox === "auto" || ox === "scroll") && node.scrollWidth > node.clientWidth + 1)) {
+        return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+function onLockedTouchMove(event) {
+  if (!scrollLocked || !event.cancelable || (event.touches?.length ?? 0) > 1) return;
+  if (!hasLiveInnerScroller(event.target, openModals())) event.preventDefault();
+}
+
+function onLayerChange(event) {
+  const target = event?.target;
+  if (target?.localName === "dialog" || target?.hasAttribute?.("popover")) syncDocumentScrollLock();
+}
+
+/** Lock `scroll document` automatically while a modal dialog, alertdialog popover,
+ * modal sheet, or `inert` subtree covers the live document scroller, preserving
+ * scroll position and desktop scrollbar gutter without an extra prop. */
+export function syncDocumentScrollLock(live) {
+  const doc = globalThis.document, docEl = doc?.documentElement;
+  if (!docEl || globalThis.__exactRender) return;
+  const active = live ?? (docEl.hasAttribute("data-scrolldocument") && typeof doc.querySelectorAll === "function"
+    ? [...doc.querySelectorAll('[data-scrolldocument="true"]:not([data-exact-offpage])')]
+    : []);
+  if (active.length > 0 && !lockWatchInstalled && typeof doc.addEventListener === "function") {
+    lockWatchInstalled = true;
+    doc.addEventListener("toggle", onLayerChange, true);
+    doc.addEventListener("close", onLayerChange, true);
+  }
+  const modals = active.length > 0 ? openModals() : [];
+  const shouldLock = active.length > 0
+    && (modals.some((m) => !active.some((e) => m.contains(e)))
+      || active.every((e) => inertAncestor(e) !== null));
+  if (shouldLock === scrollLocked) return;
+  const scrolls = typeof globalThis.scrollTo === "function" && typeof globalThis.scrollY === "number";
+  if (shouldLock) {
+    lockedScroll = scrolls ? [globalThis.scrollX || 0, globalThis.scrollY || 0] : null;
+    const gutter = typeof globalThis.innerWidth === "number" && typeof docEl.clientWidth === "number"
+      ? Math.max(0, globalThis.innerWidth - docEl.clientWidth)
+      : 0;
+    docEl.setAttribute("data-exact-scroll-locked", "");
+    if (gutter > 0) docEl.style?.setProperty?.("--exact-scroll-gutter", `${gutter}px`);
+    else docEl.style?.removeProperty?.("--exact-scroll-gutter");
+    scrollLocked = true;
+    doc.addEventListener?.("touchmove", onLockedTouchMove, { passive: false });
+  } else {
+    const saved = lockedScroll;
+    scrollLocked = false;
+    lockedScroll = null;
+    docEl.removeAttribute("data-exact-scroll-locked");
+    docEl.style?.removeProperty?.("--exact-scroll-gutter");
+    doc.removeEventListener?.("touchmove", onLockedTouchMove, { passive: false });
+    if (saved && active.length > 0 && scrolls && (globalThis.scrollX !== saved[0] || globalThis.scrollY !== saved[1])) {
+      globalThis.scrollTo(saved[0], saved[1]);
+    }
+  }
+}
 
 export function scrollDrag(el, listen, began, ended) {
   const o = { passive: true };

@@ -276,3 +276,159 @@ component App
     }
   }, {}, {}, 'js');
 }, 120000);
+
+// #2259: `scroll document` locks document scroll automatically behind an open modal
+// dialog, modal sheet route, or `inert` overlay while keeping scrollY intact and
+// allowing inner modal/sheet scrollers to scroll normally.
+chromeTest('scroll document automatically locks behind modal dialogs, modal sheets, and inert overlays while preserving scrollY', async () => {
+  const source = `routes nav
+  home "/" render=build activate=idle
+    sheet "/sheet" render=build activate=idle
+
+component App
+  state drawerOpen = false
+
+  action openDialog
+    showModal("dlg")
+
+  action closeDialog
+    close("dlg")
+
+  action openSheet
+    nav = push(nav, path("sheet"))
+
+  action closeSheet
+    nav = back(nav)
+
+  action toggleDrawer
+    drawerOpen = not drawerOpen
+
+  action follow(url: string)
+    nav = go(nav, url)
+
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column"
+            column inert=drawerOpen flex=1 min-height=0 display="flex" flex-direction="column" testId="page-wrap"
+              row height=48 gap=8 position="sticky" top=0 z-index=2
+                button "Dialog" press=openDialog testId="open-dialog"
+                button "Sheet" press=openSheet testId="open-sheet"
+                button "Drawer" press=toggleDrawer testId="open-drawer"
+              scroll document flex=1 min-height=0 testId="home-scroll"
+                column height=3200
+            dialog id="dlg" width=300 height=280 display="flex" flex-direction="column" testId="dlg"
+              row height=44 testId="dlg-header"
+                text "Modal title"
+                button "Close" press=closeDialog testId="close-dialog"
+              scroll flex=1 min-height=0 testId="dlg-scroll"
+                column height=1000
+            if drawerOpen
+              column position="absolute" inset=0 z-index=10 testId="drawer"
+                column position="sticky" top=0 height=400 display="flex" flex-direction="column"
+                  button "Close Drawer" press=toggleDrawer testId="close-drawer"
+                  scroll flex=1 min-height=0 testId="drawer-scroll"
+                    column height=900
+        if e.name == "sheet"
+          column navigationKey=\`\${e.id}\` navigationPresentation="modal" position="absolute" inset=0 display="flex" flex-direction="column" testId="sheet"
+            row height=48
+              button "Done" press=closeSheet testId="close-sheet"
+            scroll flex=1 min-height=0 testId="sheet-scroll"
+              column height=1200
+`;
+  await renderedPages(source, async (_, _html, dist) => {
+    const server = serveDist(dist, { '/': 'index.html', '/sheet': 'sheet/index.html' });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      const lockState = () => page.evaluate(() => ({
+        locked: document.documentElement.hasAttribute('data-exact-scroll-locked'),
+        overflowY: getComputedStyle(document.documentElement).overflowY,
+        scrollY: Math.round(window.scrollY),
+      }));
+
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+
+      // Scroll the document down to 600px.
+      await page.evaluate(() => new Promise(done => {
+        window.addEventListener('scrollend', () => setTimeout(done, 0), { once: true });
+        window.scrollTo(0, 600);
+      }));
+      expect(await lockState()).toEqual({ locked: false, overflowY: 'visible', scrollY: 600 });
+
+      // 1. Native modal <dialog>: locks document, keeps scrollY=600, allows inner scroll, guards touchmove, unlocks on Escape.
+      await page.click('[data-testid="open-dialog"]');
+      await page.waitForFunction(() => document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
+      expect(await lockState()).toEqual({ locked: true, overflowY: 'hidden', scrollY: 600 });
+
+      // Wheel on dialog header must not scroll the locked background document.
+      const hdrBox = await page.locator('[data-testid="dlg-header"]').boundingBox();
+      await page.mouse.move(hdrBox.x + 10, hdrBox.y + 10);
+      await page.mouse.wheel(0, 300);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      expect(Math.round(await page.evaluate(() => window.scrollY))).toBe(600);
+
+      // Inner dialog scroller still scrolls normally.
+      const dlgScrollTop = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="dlg-scroll"]');
+        el.scrollTop = 180;
+        return Math.round(el.scrollTop);
+      });
+      expect(dlgScrollTop).toBe(180);
+
+      // Touchmove guard blocks drags on non-scrollable dialog header and allows drags inside inner scroller.
+      const touchPrevented = await page.evaluate(() => {
+        const fire = sel => {
+          const ev = new Event('touchmove', { bubbles: true, cancelable: true });
+          document.querySelector(`[data-testid="${sel}"]`).dispatchEvent(ev);
+          return ev.defaultPrevented;
+        };
+        return { header: fire('dlg-header'), inner: fire('dlg-scroll') };
+      });
+      expect(touchPrevented).toEqual({ header: true, inner: false });
+
+      // Escape dismisses dialog and unlocks document at scrollY=600.
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
+      expect(await lockState()).toEqual({ locked: false, overflowY: 'visible', scrollY: 600 });
+
+      // 2. Modal sheet route (`navigationPresentation="modal"`): covered route becomes inert, locking document at scrollY=600.
+      await page.click('[data-testid="open-sheet"]');
+      await page.waitForFunction(() => location.pathname === '/sheet' && document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
+      expect(await lockState()).toEqual({ locked: true, overflowY: 'hidden', scrollY: 600 });
+
+      const sheetScrollTop = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="sheet-scroll"]');
+        el.scrollTop = 210;
+        return Math.round(el.scrollTop);
+      });
+      expect(sheetScrollTop).toBe(210);
+      expect(Math.round(await page.evaluate(() => window.scrollY))).toBe(600);
+
+      await page.click('[data-testid="close-sheet"]');
+      await page.waitForFunction(() => location.pathname === '/' && !document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
+      expect(await lockState()).toEqual({ locked: false, overflowY: 'visible', scrollY: 600 });
+
+      // 3. Custom `inert` drawer overlay: locks while inert, unlocks with scrollY preserved.
+      await page.click('[data-testid="open-drawer"]');
+      await page.waitForFunction(() => document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
+      expect(await lockState()).toEqual({ locked: true, overflowY: 'hidden', scrollY: 600 });
+
+      await page.click('[data-testid="close-drawer"]');
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
+      expect(await lockState()).toEqual({ locked: false, overflowY: 'visible', scrollY: 600 });
+
+      // Document scrolling still works after unlock.
+      await page.evaluate(() => new Promise(done => {
+        window.addEventListener('scrollend', () => setTimeout(done, 0), { once: true });
+        window.scrollTo(0, 820);
+      }));
+      expect(Math.round(await page.evaluate(() => window.scrollY))).toBe(820);
+    } finally {
+      await browser.close();
+      server.stop(true);
+    }
+  }, {}, {}, 'js');
+}, 120000);

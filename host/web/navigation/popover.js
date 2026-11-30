@@ -1,4 +1,5 @@
 import { pop, liveById, root } from "./routes.js";
+import { syncDocumentScrollLock } from "./scroll.js";
 /** A context menu's popover, opened for the `contextmenu` event `e` (LLP 1021 §5.1): `find` answers `[popover, source]` when there is still one to open. It opens once the press that asked is over: a Mac's `contextmenu` comes with the button still down, and Firefox and WebKit take the release that follows, outside a popover just opened, for its light dismiss, so the menu never showed there. And it opens at the pointer (LLP 1115.000 D4.7): where the press was is left on the popover (`--exact-context-x`, `-y`) until it closes, for the page's sheet to place it by (neutral.css; the shell's own reads neither). A menu key has no point, and its menu opens at its row. */
 export function contextAt(e, find) {
   const open = () => {
@@ -60,7 +61,10 @@ function leaveDialog(dialog, returnValue) {
   Promise.allSettled(animations.map(a => a.finished)).then(() => {
     if (closingDialogs.get(dialog) !== animations) return;
     clearDialogExit(dialog);
-    if (dialog.open && dialog.isConnected && !dialog.closest("[data-exiting]")) dialog.close(returnValue);
+    if (dialog.open && dialog.isConnected && !dialog.closest("[data-exiting]")) {
+      dialog.close(returnValue);
+      syncDocumentScrollLock();
+    }
   });
   return true;
 }
@@ -110,15 +114,24 @@ function watchAuthoredAlertDialog(dialog) {
 export function modalCommand(element, id, method, say) {
   if (element instanceof HTMLDialogElement) {
     if (method === "close") {
-      if (!leaveDialog(element)) element.close();
+      if (!leaveDialog(element)) {
+        element.close();
+        syncDocumentScrollLock();
+      }
     } else if (closingDialogs.has(element)) clearDialogExit(element);
     else if (!element.open) {
       watchAuthoredAlertDialog(element);
       element.showModal();
+      syncDocumentScrollLock();
     } else say(`showModal "${id}" ignored: dialog is already open`);
   } else if (element?.popover != null && element.getAttribute("role") === "alertdialog") {
-    if (method === "close") element.hidePopover();
-    else if (!element.matches(":popover-open")) element.showPopover();
+    if (method === "close") {
+      element.hidePopover();
+      syncDocumentScrollLock();
+    } else if (!element.matches(":popover-open")) {
+      element.showPopover();
+      syncDocumentScrollLock();
+    }
   } else if (method === "showModal") say(`showModal "${id}" refused: no dialog or alertdialog popover has that id`);
 }
 
