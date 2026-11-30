@@ -24,7 +24,7 @@ impl<D: DataSource> Bridge<D> {
     }
 
     /// Where the viewer is, for the next boot's first settle
-    /// (`locale NUL timeZone NUL seed [NUL formatLocale [NUL platform]]`);
+    /// (`locale NUL timeZone NUL seed [NUL formatLocale [NUL platform [NUL sourceFaults]]]`);
     /// the running host is not told.
     pub fn set_launch_place(&mut self, len: usize) {
         let text = std::str::from_utf8(&self.input[..len.min(self.input.len())]).unwrap_or("");
@@ -36,6 +36,11 @@ impl<D: DataSource> Bridge<D> {
             .nth(4)
             .filter(|s| !s.is_empty())
             .and_then(exact_runner::page::Platform::from_name);
+        self.launch_facts.faults = text
+            .split('\0')
+            .nth(5)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
     }
 
     /// The browser copied a completed drawing before asynchronous PNG encoding.

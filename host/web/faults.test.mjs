@@ -6,12 +6,12 @@ import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { checkpointFaults, drivenCheckpoint, faultSpecOf, faultMatches, faultOp, faultsJson, parseFaults, setFaultLog, takeFault } from './faults.js';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkpointFaults, drivenCheckpoint, faultSpecOf, faultMatches, faultOp, faultsJson, parseFaults, setFaultLog, takeFault, takeSourceFault } from './faults.js';
 import { request } from './http-body.js';
 import { fetchWith } from '../web-js/admission.js';
 import { rt } from '../web-js/rt-link.js';
-import { runtimeSource, stageHostHelpers } from './tests/stand-ins.mjs';
+import { runtimeSource, stageHostHelpers, stageRuntime } from './tests/stand-ins.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const target = resolve(process.env.CARGO_TARGET_DIR || resolve(ROOT, 'target'), `debug/exact-web-js${process.platform === 'win32' ? '.exe' : ''}`);
@@ -655,4 +655,91 @@ test('answer stream round-trips TSV, isolates from fetch faults, drives Web JS v
   expect(faultOp({ passStream: url }).error).toBeUndefined();
   expect(faultsJson().find(f => f.family === 'stream' && f.prefix === url).armed).toBe(false);
   expect(faultsJson().find(f => !f.family && f.prefix === url).armed).toBe(true);
+});
+
+test('fail source / pass source round-trip TSV, isolate from fetch faults, and drive web-js resources & mutations', async () => {
+  const lines = [];
+  setFaultLog(line => lines.push(line));
+  expect(faultOp({ failSource: 'loadItems', message: 'disk full', times: 2 }).error).toBeUndefined();
+  // Checkpoint selection ignores source faults even when the prefix matches a URL.
+  expect(checkpointFaults({ urls: [['loadItems']] })).toEqual([]);
+  expect(faultOp({ fail: 'loadItems' }).error).toBeUndefined();
+  expect(faultsJson().find(f => f.family === 'source' && f.prefix === 'loadItems')).toMatchObject({
+    family: 'source', prefix: 'loadItems', message: 'disk full', times: 2, left: 2, hits: 0, failureHits: 0, armed: true,
+  });
+
+  // First hit decrements left and logs; reload round-trip preserves family, message, counts, and armed flag.
+  expect(takeSourceFault('loadItems')).toBe('disk full');
+  expect(lines.at(-1)).toBe('source failed (driver fault): loadItems: disk full');
+  const { faultSpec } = await import('../../scripts/agent-launch.mjs');
+  const spec = faultSpec(faultSpecOf(faultsJson()));
+  globalThis.__exactFaults.entries = parseFaults(spec);
+  expect(faultsJson().find(f => f.family === 'source' && f.prefix === 'loadItems')).toMatchObject({
+    family: 'source', prefix: 'loadItems', message: 'disk full', times: 2, left: 1, hits: 1, failureHits: 1, armed: true,
+  });
+
+  // Second hit spends times=2; third call passes through.
+  expect(takeSourceFault('loadItems')).toBe('disk full');
+  expect(takeSourceFault('loadItems')).toBeNull();
+  expect(faultsJson().find(f => f.family === 'source' && f.prefix === 'loadItems')).toMatchObject({
+    left: 0, hits: 2, failureHits: 2,
+  });
+
+  // Re-arm without message uses default message; passSource disarms only the source rule.
+  expect(faultOp({ failSource: 'loadItems' }).error).toBeUndefined();
+  expect(takeSourceFault('loadItems')).toBe('source failed (driver fault)');
+  expect(faultOp({ passSource: 'loadItems' }).error).toBeUndefined();
+  expect(faultsJson().find(f => f.family === 'source' && f.prefix === 'loadItems').armed).toBe(false);
+  expect(faultsJson().find(f => !f.family && f.prefix === 'loadItems').armed).toBe(true);
+  expect(faultOp({ passSource: 'neverArmed' }).error).toContain('no source fault was armed');
+
+  // End-to-end web-js `res` and `mut` behavior under `failSource`:
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-source-fault-rt-'));
+  const REAL = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'held.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'budget.js', 'shape.js', 'persist.js', 'store.js'];
+  stageRuntime(dir, REAL);
+  writeFileSync(resolve(dir, 'faults.js'), readFileSync(resolve(ROOT, 'host/web/faults.js'), 'utf8'));
+  const { sig, W, commit, res, mut, data, Resources, Mutations } = await import(pathToFileURL(resolve(dir, 'rt.js')).href);
+  const { Failed } = await import(pathToFileURL(resolve(dir, 'shape.js')).href);
+  let dataCalls = 0;
+  data.answer = (source, args) => { dataCalls++; return { v: `${source}:${args[0] ?? ''}` }; };
+  data.reserved = { exactPage: () => ({ platform: 'web' }) };
+  try {
+    faultOp({ failSource: 'loadItems', message: 'db locked', times: 1 });
+    faultOp({ failSource: 'saveItem', message: 'read only', times: 1 });
+
+    // Resource WITH placeholder renders placeholder and sets failed/failure without calling data.answer.
+    const rev = sig('v1');
+    const items = res('items', 'loadItems', () => [rev()], undefined, undefined, 's', () => 'fallback');
+    expect(items()).toBe('fallback');
+    expect(items.f()).toBe(true);
+    expect(items.e()).toEqual(['error', 'db locked', '']);
+    expect(dataCalls).toBe(0);
+
+    // Spent (`times: 1`): next argument change calls data.answer and recovers.
+    commit(() => W(rev, 'v2'));
+    expect(items()).toBe('loadItems:v2');
+    expect(items.f()).toBe(false);
+    expect(dataCalls).toBe(1);
+
+    // Resource WITHOUT placeholder refuses initial read when faulted.
+    faultOp({ failSource: 'noFallback', message: 'cannot boot' });
+    const bare = res('bare', 'noFallback', () => [], undefined, undefined, 's', undefined);
+    expect(() => bare()).toThrow(Failed);
+
+    // Mutation records failure without throwing or calling data.answer, then recovers on next call.
+    const slot = sig(null);
+    const save = mut('save', slot, [], 's', 0);
+    commit(() => save.send('saveItem', ['x'], []));
+    expect(save.f()).toBe(true);
+    expect(save.e()).toEqual(['error', 'read only', '']);
+    expect(dataCalls).toBe(1);
+    commit(() => save.send('saveItem', ['y'], []));
+    expect(save.f()).toBe(false);
+    expect(slot()).toBe('saveItem:y');
+    expect(dataCalls).toBe(2);
+    expect(Resources.length).toBeGreaterThan(0);
+    expect(Mutations.length).toBeGreaterThan(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

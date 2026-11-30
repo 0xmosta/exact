@@ -326,6 +326,7 @@ const runtime = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'p
 if (languages) runtime.push('language-assets.js', 'chosen-language.js', 'fetch-table.js', 'sha256.js');
 const stageJs = (from, to = from) => writeFileSync(resolve(gen, to), localImports(readFileSync(resolve(here, from), 'utf8')));
 for (const f of runtime) stageJs((f === 'timer-observations.js' || f === 'sha256.js') ? '../web/' + f : f, f);
+if (production) writeFileSync(resolve(gen, 'resources.js'), readFileSync(resolve(gen, 'resources.js'), 'utf8').replace("import { takeSourceFault } from './faults.js';", 'const takeSourceFault = () => null;'));
 if (siteBase !== '/') {
   // Specialize the URL boundaries only. Root builds keep the ordinary runtime's bytes.
   writeFileSync(resolve(gen, 'site.js'), readFileSync(resolve(here, 'site.js'), 'utf8').replace('__EXACT_SITE_BASE__', JSON.stringify(siteBase)));

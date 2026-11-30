@@ -244,7 +244,26 @@ export async function preferWeb({ media, page, fold = {}, mode = {}, emulated, c
 }
 
 export function faultRequest(op, args) {
-  if (args[0] !== 'fetch' || !args[1]) throw new MalformedOperation(`${op} fetch <url-prefix>${op === 'fail' ? ' [times <n>]' : ''}: what a matching fetch's URL starts with`);
+  if (args[0] === 'source' && args[1]) {
+    if (op === 'pass') {
+      if (args.length > 2) throw new MalformedOperation('pass source <name> takes nothing after the source name');
+      return { op: 'prefer', faults: { passSource: args[1] } };
+    }
+    if (args.length === 2) return { op: 'prefer', faults: { failSource: args[1] } };
+    if (args.length === 3) return { op: 'prefer', faults: { failSource: args[1], message: args[2] } };
+    if (args.length === 4 && args[2] === 'times') {
+      const times = Number(args[3]);
+      if (!Number.isInteger(times) || times < 1) throw new MalformedOperation('fail source <name> times <n>: n a positive integer');
+      return { op: 'prefer', faults: { failSource: args[1], times } };
+    }
+    if (args.length === 5 && args[3] === 'times') {
+      const times = Number(args[4]);
+      if (!Number.isInteger(times) || times < 1) throw new MalformedOperation('fail source <name> "<message>" times <n>: n a positive integer');
+      return { op: 'prefer', faults: { failSource: args[1], message: args[2], times } };
+    }
+    throw new MalformedOperation('fail source <name> ["<message>"] [times <n>]');
+  }
+  if (args[0] !== 'fetch' || !args[1]) throw new MalformedOperation(`${op} fetch <url-prefix>${op === 'fail' ? ' [times <n>]' : ''} or ${op} source <name>${op === 'fail' ? ' ["<message>"] [times <n>]' : ''}`);
   if (op === 'pass') { if (args.length > 2) throw new MalformedOperation('pass fetch <url-prefix> takes nothing after the prefix'); return { op: 'prefer', faults: { pass: args[1] } }; }
   if (args.length === 2) return { op: 'prefer', faults: { fail: args[1] } };
   const times = Number(args[3]);

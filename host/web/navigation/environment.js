@@ -546,12 +546,19 @@ export function placeReporter(params, platform = globalThis) {
         throw new Error("seed: a whole number from 0 through 2^32 - 1 (4294967295)");
       }
       const preferred = launchPlatform(params);
+      const sourceFaults = params.has("failFetch") && typeof platform.__exactLaunchFaults === "string"
+        ? platform.__exactLaunchFaults.split(/\r?\n/).filter((line) => {
+            const payload = line.split("\t")[5];
+            if (!payload) return false;
+            try { return JSON.parse(payload)?.source === true; } catch { return false; }
+          }).join("\n")
+        : "";
       return [
         params.get("locale") ?? "en-US",
         params.get("timeZone") ?? "UTC",
         value,
         params.get("formatLocale") ?? "",
-        ...(preferred ? [preferred] : [])
+        ...(sourceFaults ? [preferred ?? "", sourceFaults] : preferred ? [preferred] : [])
       ].join("\0");
     }
     // Take a render's seed, 0, as its time facts do (host/web-js/build.mjs `exactTime`), since a draw there would count

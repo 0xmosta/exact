@@ -903,3 +903,28 @@ test \"mac branch\"
         "{text}"
     );
 }
+
+#[test]
+fn source_faults_stop_delivery_outside_lean_oracle() {
+    let source = "\
+shape Line
+  text: string
+
+component App
+  resource items = loadItems() as shape Line else empty(text=\"empty\")
+  view
+    text items.text testId=\"items\"
+
+test \"launch source fault\"
+  fail source loadItems \"boom\"
+  expect text \"items\" == \"empty\"
+
+test \"mid-test pass source\"
+  pass source loadItems
+";
+    let scripts = script::scripted("source faults", source, None).unwrap();
+    for s in &scripts {
+        let (_, _, reason) = s.delivery.stopped.as_ref().expect("must stop for Lean");
+        assert!(reason.contains("LLP 1109 D3"), "{reason}");
+    }
+}

@@ -212,7 +212,7 @@ export function fixtureStream(stream) {
 }
 
 const isFailureResponse = response => !response || response.status >= 400;
-const isFailureEntry = f => f.stream ? f.stream.body !== undefined && f.stream.status >= 400 : isFailureResponse(f.response);
+const isFailureEntry = f => f.family === 'source' ? true : f.stream ? f.stream.body !== undefined && f.stream.status >= 400 : isFailureResponse(f.response);
 
 /** Launch lines carry the current table through a reload. */
 export const faultSpecOf = faults => (faults ?? []).map(f => [
@@ -221,7 +221,7 @@ export const faultSpecOf = faults => (faults ?? []).map(f => [
   f.left ?? '-',
   f.hits,
   f.armed ? 1 : 0,
-  f.stream ? JSON.stringify({ stream: f.stream }) : f.response ? JSON.stringify(f.response) : '',
+  f.family === 'source' ? JSON.stringify({ source: true, ...(f.message !== undefined ? { message: f.message } : {}) }) : f.stream ? JSON.stringify({ stream: f.stream }) : f.response ? JSON.stringify(f.response) : '',
   f.failureHits ?? (isFailureEntry(f) ? f.hits : 0),
   ...(f.method === undefined ? [] : [f.method]),
 ].join('\t')).join('\n');
@@ -254,23 +254,29 @@ export function parseFaults(spec) {
     if (n === 0) throw new Error('fail fetch: `times` is a positive integer');
     const normMethod = fixtureMethod(method);
     if (extra.length || normMethod !== undefined && !payload) throw new Error('answer fetch: invalid method in launch fixture');
-    let parsedResponse = null, parsedStream = null;
+    let parsedResponse = null, parsedStream = null, isSource = false, sourceMessage;
     if (payload) {
       const obj = JSON.parse(payload);
-      if (obj && typeof obj === 'object' && obj.stream !== undefined && obj.status === undefined) {
+      if (obj && typeof obj === 'object' && obj.source === true) {
+        if (normMethod !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
+        if (obj.message !== undefined && obj.message !== null && typeof obj.message !== 'string') throw new Error('fail source: message must be a string');
+        isSource = true;
+        if (typeof obj.message === 'string') sourceMessage = obj.message;
+      } else if (obj && typeof obj === 'object' && obj.stream !== undefined && obj.status === undefined) {
         parsedStream = fixtureStream(obj.stream);
         if (normMethod === 'HEAD' && parsedStream.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule');
       } else parsedResponse = fixtureResponse(obj);
     }
-    const family = parsedStream ? 'stream' : 'fetch';
+    const family = isSource ? 'source' : parsedStream ? 'stream' : 'fetch';
     const at = entries.findIndex(f => (f.family ?? 'fetch') === family && f.prefix === prefix && f.method === normMethod);
     if (at >= 0) entries.splice(at, 1);
     const hitCount = count(hits) ?? 0;
-    const defaultFailures = parsedStream ? (parsedStream.body !== undefined && parsedStream.status >= 400 ? hitCount : 0) : (isFailureResponse(parsedResponse) ? hitCount : 0);
+    const defaultFailures = isSource ? hitCount : parsedStream ? (parsedStream.body !== undefined && parsedStream.status >= 400 ? hitCount : 0) : (isFailureResponse(parsedResponse) ? hitCount : 0);
     entries.push({
-      ...(parsedStream ? { family: 'stream' } : {}),
+      ...(isSource ? { family: 'source' } : parsedStream ? { family: 'stream' } : {}),
       prefix,
       ...(normMethod === undefined ? {} : { method: normMethod }),
+      ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
       times: n,
       left: left === undefined ? n : count(left),
       hits: hitCount,
@@ -360,6 +366,19 @@ export function countStreamFailureByPrefix(prefix, method, url) {
   countStreamCreditByPrefix(prefix, method, url, false, true);
 }
 
+/** Consume a live source-boundary fault (`fail source`), returning its error message or `null`. */
+export function takeSourceFault(source) {
+  if (!AGENT_ADMITTED) return null;
+  const entry = state().entries.find(f => f.family === 'source' && live(f) && f.prefix === source);
+  if (!entry) return null;
+  entry.hits += 1;
+  entry.failureHits = (entry.failureHits ?? 0) + 1;
+  if (entry.left !== null) entry.left -= 1;
+  const msg = entry.message ?? 'source failed (driver fault)';
+  say(`source failed (driver fault): ${source}: ${msg}`);
+  return msg;
+}
+
 /** Whether a fetch fails, counting the longest live failure prefix. */
 export function takeFault(url, answers = false) {
   const entry = matchFault(url, answers);
@@ -378,7 +397,7 @@ export const faultsJson = () => state().entries.map(f => ({ ...f }));
 export function checkpointFaults(checkpoint) {
   if (!AGENT_ADMITTED) return [];
   const entries = state().entries;
-  return (checkpoint.urls ?? []).flatMap((urls, k) => urls.some(url => entries.some(f => url.startsWith(f.prefix))) ? [k] : []);
+  return (checkpoint.urls ?? []).flatMap((urls, k) => urls.some(url => entries.some(f => f.family !== 'source' && url.startsWith(f.prefix))) ? [k] : []);
 }
 
 /** The wasm checkpoint's digest carries driver boot facts separately from the rendered bytes. */
@@ -391,7 +410,20 @@ export function drivenCheckpoint(text) {
 /** The agent's `faults` operation: `{fail, times?}` / `{answer}` / `{answerStream}` arms, `{pass}` / `{passStream}` disarms; the reply is the table. */
 export function faultOp(req) {
   const { entries } = state();
-  if (req.answerStream !== undefined) {
+  if (req.failSource !== undefined) {
+    if (typeof req.failSource !== 'string' || !req.failSource || /[\t\r\n]/.test(req.failSource)) return { malformed: true, error: 'fail source needs a source name without tabs or newlines' };
+    if (req.message !== undefined && req.message !== null && typeof req.message !== 'string') return { malformed: true, error: 'fail source: message must be a string' };
+    if (req.times !== undefined && req.times !== null && !(Number.isInteger(req.times) && req.times >= 1 && req.times <= 0xffffffff)) return { malformed: true, error: 'fail source: `times` is a positive integer' };
+    const same = f => f.family === 'source' && f.prefix === req.failSource;
+    const next = entries.filter(f => !same(f)), times = req.times ?? null;
+    next.push({ family: 'source', prefix: req.failSource, ...(typeof req.message === 'string' ? { message: req.message } : {}), times, left: times, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
+    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    entries.splice(0, entries.length, ...next);
+  } else if (req.passSource !== undefined) {
+    const matching = entries.filter(f => f.family === 'source' && f.prefix === req.passSource);
+    if (!matching.length) return { error: `pass source "${req.passSource}": no source fault was armed for it` };
+    for (const rule of matching) rule.armed = false;
+  } else if (req.answerStream !== undefined) {
     if (typeof req.answerStream !== 'string' || !req.answerStream || /[\t\r\n]/.test(req.answerStream)) return { malformed: true, error: 'answer stream needs a URL prefix without tabs or newlines' };
     let stream, method;
     try {

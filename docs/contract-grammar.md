@@ -1239,6 +1239,22 @@ dropping it. Long polls use `fail fetch` on their individual HTTP attempts
 because their transport repeats buffered requests. Upload progress streams
 and local listeners are outside this step's scope. The web's wasm host
 opens event streams and WebSockets. It reads byte streams as buffered replies.
+`fail source <name> ["<message>"] [times N]` and `pass source <name>` fail and
+restore an app data source (resource queries, mutations, and direct package
+calls) at the runner and web-js source boundary with `code: "error"` and the
+given message (default `"source failed (driver fault)"`), before invoking
+the source owner. Like `fail fetch`, `fail source` may lead a test or file
+(before the first load) or run mid-test, survives `reload`, fails at its line if
+a counted `times N` fault matched no call, and is counted as an arranged failure
+by `expect no failures`. Unknown sources and runner-owned sources (`exactPage`,
+`exactViewport`, `exactTime`, etc.) are refused at compile time. On a resource
+read, the resource keeps its prior settled value, its `else` placeholder, or the
+type's zero value (refusing the commit when a placeholder `else source()` itself
+fails); on a mutation send, the failure is recorded without poisoning the
+session. Indirect package calls made inside Rust or TypeScript data code stay on
+`prefer extension <ext>.<name>={"error": …}`. `contract verify` skips tests
+using `fail source` / `pass source` (source failure is outside the synchronous
+Lean oracle, LLP 1109 D3); run them on host drives.
 `answer fetch "<prefix>" [method GET] with <status> [header "<name>" "<value>"]… [<body>] [after <ms>]`
 supplies an HTTP response, with no request to the service. It may lead
 a test or the file, like `fail fetch`, so the first resource load receives it.

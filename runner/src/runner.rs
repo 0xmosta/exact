@@ -1037,7 +1037,8 @@ impl<D: DataSource> Runner<D> {
             replacement_pending: None,
             journal: std::collections::VecDeque::new(),
             console: Default::default(),
-            faults: faults::Faults::from_env().map_err(RunnerError::InvalidFaults)?,
+            faults: faults::Faults::for_boot(carried.and_then(|c| c.faults.as_deref()))
+                .map_err(RunnerError::InvalidFaults)?,
             device_holds: Vec::new(),
             held_replies: Vec::new(),
             auth: Default::default(),
@@ -1135,9 +1136,6 @@ impl<D: DataSource> Runner<D> {
         let line = lines::boot(carried.is_some(), runner.kernel.live_count(), receipt.epoch);
         runner.log(line);
         runner.persist_boot();
-        if let Some(spec) = carried.and_then(|c| c.faults.as_deref()) {
-            runner.faults = faults::Faults::parse(spec).unwrap_or_default();
-        }
         for (name, n) in carried
             .map(|c| c.forgot_waiting.as_slice())
             .unwrap_or_default()

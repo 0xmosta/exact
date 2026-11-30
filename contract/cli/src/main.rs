@@ -640,6 +640,8 @@ fn tests(args: &[String]) -> ExitCode {
                     fn needs_program(step: &Step) -> bool {
                         match step {
                             Step::PreferExtension { .. }
+                            | Step::FailSource { .. }
+                            | Step::PassSource { .. }
                             | Step::ExpectState {
                                 value: StateOperand::State(_),
                                 ..

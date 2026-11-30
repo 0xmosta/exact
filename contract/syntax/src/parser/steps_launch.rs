@@ -47,6 +47,7 @@ pub(super) fn launch_word(step: &Step) -> &'static str {
         Step::Fresh { .. } => "fresh",
         Step::BeforeData { .. } => "before data",
         Step::FailFetch { .. } => "fail fetch",
+        Step::FailSource { .. } => "fail source",
         Step::AnswerFetch { .. } => "answer fetch",
         Step::AnswerStream { .. } => "answer stream",
         Step::AnswerSource { .. } => "answer source",
@@ -90,6 +91,9 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
         return x == y;
     }
     if let (Some(x), Some(y)) = (stream_rule(a), stream_rule(b)) {
+        return x == y;
+    }
+    if let (Step::FailSource { source: x, .. }, Step::FailSource { source: y, .. }) = (a, b) {
         return x == y;
     }
     if let (Step::AnswerSource { source: x, .. }, Step::AnswerSource { source: y, .. }) = (a, b) {

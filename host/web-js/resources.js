@@ -1,6 +1,7 @@
 // Resources and mutations (LLP 1016): a resource's value, the arguments it settled with and its one ticket in flight;
 // a mutation's slot and its newest-winning, queued or parallel tickets; each request's reply lands in its own commit.
 import { sendRequest } from './request-send.js';
+import { takeSourceFault } from '../web/faults.js';
 import {
   conforms,
   eq,
@@ -141,6 +142,10 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
   if (mutation) mutation.requests++;
   if (['startActivity', 'updateActivity', 'endActivity'].includes(source))
     throw new Refusal(`${source} is not linked into this artifact`);
+  if (!data.reserved?.[source]) {
+    const fault = takeSourceFault(source);
+    if (fault !== null) throw Object.assign(new Error(fault), { code: 'error', reason: '', sourceFault: true });
+  }
   let a;
   try {
     a = data.reserved?.[source]
@@ -520,7 +525,7 @@ export function res(
           for (const t of data.threwWatches?.() ?? []) (r.watches ??= new Set()).add(t);
           if (e instanceof Refusal && !(reconciling && e instanceof Failed)) throw e;
           if (e.refuse && !reconciling) throw new Failed(`resource ${name}: ${e.message}`);
-          if (globalThis.__exactRender) hold();
+          if (globalThis.__exactRender || e?.sourceFault) hold();
           // its newest ask failed: an older one in flight is let go
           return Invocation.run(invocation, () => fails(a, String(e?.message ?? e), failureCode(e), failureReason(e)));
         }

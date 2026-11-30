@@ -1034,6 +1034,22 @@ pub fn state_at<D: DataSource>(runner: &Runner<D>, request: &str, observed_ms: f
         }
         s.push('}');
     }
+    let failed_muts = runner.failed_mutations();
+    if !failed_muts.is_empty() {
+        s.push_str(",\"mutationFailures\":{");
+        for (i, (name, code, message)) in failed_muts.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            quote(name, &mut s);
+            s.push_str(":{\"code\":");
+            quote(code, &mut s);
+            s.push_str(",\"message\":");
+            quote(message, &mut s);
+            s.push('}');
+        }
+        s.push('}');
+    }
     crate::perf::failures(runner, &mut s);
     runner.resource_inspection(&mut s);
     s.push(',');
@@ -1325,7 +1341,33 @@ fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String {
     if after_key(request, "dropStream").is_some() {
         return error("drop stream is unavailable on this host");
     }
-    if let Some(prefix) = field_str(request, "answerStream") {
+    if let Some(source) = field_str(request, "failSource") {
+        let value: serde_json::Value = match serde_json::from_str(full_request) {
+            Ok(v) => v,
+            Err(e) => return error(&e.to_string()),
+        };
+        let message = match value["faults"].get("message") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(s)) => Some(s.as_str()),
+            Some(_) => return error("fail source: message must be a string"),
+        };
+        let times = match value["faults"].get("times") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                Some(n) if n >= 1 => Some(n),
+                _ => return error("fail source: `times` is a positive integer"),
+            },
+        };
+        if let Err(e) = table.arm_source(&source, message, times) {
+            return error(&e);
+        }
+    } else if let Some(source) = field_str(request, "passSource") {
+        if !table.pass_source(&source) {
+            return error(&format!(
+                "pass source \"{source}\": no source fault was armed for it"
+            ));
+        }
+    } else if let Some(prefix) = field_str(request, "answerStream") {
         let value: serde_json::Value = match serde_json::from_str(full_request) {
             Ok(v) => v,
             Err(e) => return error(&e.to_string()),

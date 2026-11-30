@@ -296,6 +296,7 @@ mod shelf_quote;
 mod sign_in;
 mod sound;
 mod source;
+mod source_faults;
 mod source_locations;
 mod source_map;
 mod spelling;

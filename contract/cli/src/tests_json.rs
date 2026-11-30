@@ -314,6 +314,23 @@ fn step_json(step: &Step, s: &mut String) {
                 None => s.push_str(",\"times\":null"),
             }
         }
+        Step::FailSource {
+            source,
+            message,
+            times,
+            ..
+        } => {
+            s.push_str("{\"op\":\"fail-source\",\"source\":");
+            q(source, s);
+            if let Some(message) = message {
+                s.push_str(",\"message\":");
+                q(message, s);
+            }
+            match times {
+                Some(n) => s.push_str(&format!(",\"times\":{n}")),
+                None => s.push_str(",\"times\":null"),
+            }
+        }
         Step::AnswerFetch {
             prefix,
             method,
@@ -353,6 +370,10 @@ fn step_json(step: &Step, s: &mut String) {
         Step::PassFetch { prefix, .. } => {
             s.push_str("{\"op\":\"pass-fetch\",\"prefix\":");
             q(prefix, s);
+        }
+        Step::PassSource { source, .. } => {
+            s.push_str("{\"op\":\"pass-source\",\"source\":");
+            q(source, s);
         }
         Step::PassStream { prefix, .. } => {
             s.push_str("{\"op\":\"pass-stream\",\"prefix\":");

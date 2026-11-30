@@ -524,6 +524,18 @@ pub(super) enum Asked {
 }
 
 impl<D: DataSource> Runner<D> {
+    pub(crate) fn failed_mutations(&self) -> Vec<(&str, &str, &str)> {
+        self.plan
+            .mutations
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| {
+                let f = self.failed_mut.get(i)?.as_ref()?;
+                Some((self.plan.str(row.name), f.code.name(), f.message.as_str()))
+            })
+            .collect()
+    }
+
     /// What answers one send, by what owns `source`. A send asked at once
     /// and one kept until the data source was ready (`send_one`) both come
     /// here, so a kept send reaches the same owner.
@@ -542,6 +554,13 @@ impl<D: DataSource> Runner<D> {
         }
         if Self::activity_send(source) {
             self.activity_request(source, args)
+        } else if let Some(message) = self.faults.take_source(source) {
+            self.take_fault_logs();
+            Err(DataError::Failed(
+                crate::failure::FailureCode::Error,
+                message,
+                String::new(),
+            ))
         } else if self.plan.module_named(source).is_some() {
             // A native module's send (LLP 1133.002 D13): the runner's substitute.
             self.module_send(target, source, args)

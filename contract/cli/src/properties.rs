@@ -88,11 +88,31 @@ pub fn check_test_substitutes(
             }
         }
     }
+    fn collect_source_faults<'a>(
+        steps: &'a [Step],
+        out: &mut Vec<(&'static str, &'a str, contract_syntax::Span)>,
+    ) {
+        for step in steps {
+            match step {
+                Step::FailSource { source, span, .. } => {
+                    out.push(("fail source", source.as_str(), *span))
+                }
+                Step::PassSource { source, span, .. } => {
+                    out.push(("pass source", source.as_str(), *span))
+                }
+                Step::Perf { steps, .. } => collect_source_faults(steps, out),
+                _ => {}
+            }
+        }
+    }
     let mut ticket_steps = Vec::new();
+    let mut source_faults = Vec::new();
+    collect_source_faults(&file.launch, &mut source_faults);
     for test in &file.tests {
         collect_tickets(&test.steps, &mut ticket_steps);
+        collect_source_faults(&test.steps, &mut source_faults);
     }
-    if steps.is_empty() && ticket_steps.is_empty() {
+    if steps.is_empty() && ticket_steps.is_empty() && source_faults.is_empty() {
         return Ok(());
     }
     let built;
@@ -119,10 +139,60 @@ pub fn check_test_substitutes(
     }
     check_launch_arrivals(plan, file, &mut errors);
     check_test_tickets(plan, &ticket_steps, &mut errors);
+    check_test_source_faults(plan, &source_faults, &mut errors);
     if errors.is_empty() {
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+/// Refuse `fail source` / `pass source` targeting unknown or runner-owned sources.
+fn check_test_source_faults(
+    plan: &exact_plan::Plan,
+    steps: &[(&'static str, &str, contract_syntax::Span)],
+    errors: &mut Vec<CompileError>,
+) {
+    if steps.is_empty() {
+        return;
+    }
+    let mut known: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for s in &plan.sources {
+        let name = plan.str(s.name);
+        if !exact_plan::runner_owned_source(name) {
+            known.insert(name);
+        }
+    }
+    for r in &plan.resources {
+        let name = plan.str(r.source);
+        if !exact_plan::runner_owned_source(name) {
+            known.insert(name);
+        }
+    }
+    for &(verb, source, span) in steps {
+        if exact_plan::runner_owned_source(source) {
+            errors.push(crate::modules::error(
+                "test-source-fault",
+                format!(
+                    "`{verb} {source}`: `{source}` is a runner-owned source and cannot be failed; use `prefer` to control host facts"
+                ),
+                span,
+            ));
+        } else if !known.contains(source) {
+            let available = if known.is_empty() {
+                String::from(" (this app declares no external sources)")
+            } else {
+                format!(
+                    "; declared sources: {}",
+                    known.iter().copied().collect::<Vec<_>>().join(", ")
+                )
+            };
+            errors.push(crate::modules::error(
+                "test-source-fault",
+                format!("`{verb} {source}`: unknown source `{source}`{available}"),
+                span,
+            ));
+        }
     }
 }
 

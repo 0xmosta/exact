@@ -158,6 +158,21 @@ impl<D: DataSource> Runner<D> {
                 .map(Answer::Now)
                 .map_err(|error| RunnerError::Data { resource, error });
         }
+        // Driver source fault (`fail source`, #2294): intercepts non-reserved
+        // resources before module, declared-fetch, or app data dispatch.
+        if let Some(message) = self.faults.take_source(&source) {
+            self.log(lines::query(&resource, &source));
+            self.count_ask(i);
+            self.take_fault_logs();
+            return Err(RunnerError::Data {
+                resource,
+                error: DataError::Failed(
+                    crate::failure::FailureCode::Error,
+                    message,
+                    String::new(),
+                ),
+            });
+        }
         // A native module's source is the module's, never the app data's
         // (LLP 1133.002 D13).
         if self.plan.module_named(&source).is_some() {

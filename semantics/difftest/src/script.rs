@@ -404,6 +404,12 @@ pub fn test_case(
 }
 
 fn deliver(step: &Step) -> Result<Option<Item>, String> {
+    if matches!(step, Step::FailSource { .. } | Step::PassSource { .. }) {
+        return Err(
+            "source failure is outside the synchronous Lean oracle (LLP 1109 D3); run on a host drive"
+                .into(),
+        );
+    }
     if !delivered_kind(step.kind()) {
         return Err(format!(
             "{} is not delivered by the synchronous oracle",

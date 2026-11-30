@@ -18,6 +18,8 @@ import { perfDelta } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
 import { driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
+import { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch-facts.mjs';
+export { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch-facts.mjs';
 import { macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { onThisMachine, serverUrl } from './app-server.mjs';
@@ -401,49 +403,6 @@ export function refusalExpectation(logs, target) {
   return { message: `expected ${JSON.stringify(target)} to refuse, but no refused reply was observed; clock data or clock settle lands a request` };
 }
 
-/** What had failed when a test launched: nothing (LLP 1146 D4). */
-export const NO_FAILURES = Object.freeze({ failures: {}, failed: {}, mutations: {}, faults: {}, journal: 0 });
-
-/** What has failed so far, to compare with an earlier mark (`unarranged`): each resource's refusals (`state.failures`,
- * a development build's) and its latest reason, each send's failure, how often each fetch fault fired, and the
- * journal's cursor. */
-export async function failureMark(s) {
-  const state = await s.state();
-  const journal = (await s.op({ op: 'logs', since: Number.MAX_SAFE_INTEGER }).catch(() => null))?.next ?? 0;
-  return {
-    failures: Object.fromEntries(Object.entries(state.failures ?? {}).map(([name, f]) => [name, f.count])),
-    failed: state.failed ?? {}, mutations: state.mutationFailures ?? {},
-    faults: Object.fromEntries((state.faults ?? []).map((f) => [f.family === 'stream' || f.method !== undefined ? JSON.stringify([f.family ?? 'fetch', f.prefix, f.method ?? null]) : f.prefix, f.failureHits ?? (f.stream ? (f.stream.body !== undefined && f.stream.status >= 400 ? f.hits : 0) : !f.response || f.response.status >= 400 ? f.hits : 0)])), journal,
-  };
-}
-
-/** The failures between two marks that the test did not arrange (LLP 1146 D4): a resource refused while no fetch fault
- * fired (a fault's failures are the test's), a send that failed whose name no `expect refusal` gives, and the runner's
- * churn alerts. One line each. */
-export function unarranged(was, now, { refusals = [], churn = [] } = {}) {
-  const out = [];
-  const faulted = Object.entries(now.faults).some(([prefix, hits]) => hits > (was.faults[prefix] ?? 0));
-  if (!faulted) {
-    for (const [name, count] of Object.entries(now.failures)) {
-      if (refusals.includes(name)) continue;
-      const more = count - (was.failures[name] ?? 0);
-      if (more > 0) out.push(`resource ${name} was refused ${more === 1 ? 'once' : `${more} times`}${now.failed[name] ? ` (${now.failed[name]})` : ''}`);
-    }
-    // A host that counts no refusals still names what failed.
-    for (const [name, why] of Object.entries(now.failed)) if (!refusals.includes(name) && !(name in now.failures) && !(name in was.failed)) out.push(`resource ${name} failed (${why})`);
-  }
-  for (const [name, f] of Object.entries(now.mutations)) {
-    if (refusals.includes(name) || JSON.stringify(f) === JSON.stringify(was.mutations[name])) continue;
-    out.push(`send ${name} failed (${f.code}: ${f.message})`);
-  }
-  return [...out, ...churn];
-}
-
-/** The runner's churn alerts in journal lines (`query.rs` `count_churn`), without their time stamps. */
-export function churnLines(lines) {
-  return (Array.isArray(lines) ? lines : []).map(String).filter((l) => / was asked \d+ times in a second/.test(l)).map((l) => l.replace(/^t=\S+\s+/, ''));
-}
-
 /** An `expect perf` line against the last `perf` block's counts (LLP 1146 D3); null when it holds, else what was
  * counted. `query` reads a resource's asks; `built` the views created and virtual rows constructed, and `evaluated`
  * the bindings evaluated, at a component's plan sites (the development source map's names), else under the view
@@ -801,8 +760,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const lines = [], preferences = [], stored = [], sessions = [], secrets = [];
     const media = {}, permissions = {}; // the latest of each, which a `reload` applies again
     let beforeData = false, leading = 0, reset = null, opensAt = null; // `at`'s location, where the app opens (LLP 1153 D5)
-    // `fail fetch` lines that lead the steps are armed before the app's first data load (LLP 1103 D3).
-    const armed = new Map(); // prefix -> the line that armed it with a count
+    // `fail fetch` / `fail source` lines that lead the steps are armed before the app's first data load (LLP 1103 D3).
+    const armed = new Map(), armedSources = new Map(); // prefix/source -> the line that armed it with a count
     // Advice beside the verdict, never a failure: a `fail fetch` armed before the app's data first loaded (app farm
     // round 2: six builds read the failed first load as a broken app; a client that must sync once cannot open offline).
     const notes = [], shots = []; // `shots`: the paths of the test's own `screenshot` steps (verify --shots copies them)
@@ -815,6 +774,10 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       else if (st.op === 'secret') secrets.push(st);
       else if (st.op === 'stored') stored.push([st.window ? '#window.' + st.name : st.name, st.json]);
       else if (st.op === 'fail-fetch') { early(st); facts.failFetch = [facts.failFetch, st.times == null ? st.prefix : `${st.prefix}\t${st.times}`].filter(Boolean).join('\n'); if (st.times != null) armed.set(st.prefix, st.line); }
+      else if (st.op === 'fail-source') {
+        facts.failFetch = [facts.failFetch, faultSpecOf([{ family: 'source', prefix: st.source, ...(st.message != null ? { message: st.message } : {}), times: st.times ?? null, left: st.times ?? null, hits: 0, failureHits: 0, armed: true }])].filter(Boolean).join('\n');
+        if (st.times != null) armedSources.set(st.source, st.line);
+      }
       else if (st.op === 'answer-fetch' || st.op === 'answer-stream') facts.failFetch = [facts.failFetch, faultSpecOf([st.op === 'answer-stream' ? { family: 'stream', prefix: st.prefix, method: st.method, hits: 0, armed: true, stream: st.stream } : { prefix: st.prefix, method: st.method, hits: 0, armed: true, response: st.response }])].filter(Boolean).join('\n');
       else if (st.op === 'size') facts.size = [st.width, st.height];
       else if (st.op === 'at') opensAt = st.value;
@@ -1017,13 +980,25 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         const f = (state.faults ?? []).find((e) => (e.family ?? 'fetch') === 'fetch' && e.prefix === prefix && e.method === undefined);
         if (!f || f.hits === 0) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} times ${f?.times ?? '?'} matched no fetch`);
       };
+      const unfiredSource = async (source) => {
+        const line = armedSources.get(source);
+        if (line == null) return;
+        armedSources.delete(source);
+        let state;
+        try { state = await s.state(); } catch (e) { failures.push(`${t.name}: line ${line}: fail source ${JSON.stringify(source)}: could not read whether it fired: ${e.message}`); return; }
+        const f = (state.faults ?? []).find((e) => e.family === 'source' && e.prefix === source);
+        if (!f || f.hits === 0) failures.push(`${t.name}: line ${line}: fail source ${JSON.stringify(source)} times ${f?.times ?? '?'} matched no source call`);
+      };
       // Before an input while counted faults are outstanding: those that fired leave the check, so a press the app
       // answers with `close()` cannot take an unfired one's evidence with it (LLP 1103 D3).
       const INPUTS = new Set(['tap', 'drag', 'type', 'key', 'pick', 'authorize', 'presence', 'ticket', 'clipboard', 'resize', 'fold', 'rotate', 'back']);
       const settleFired = async () => {
-        if (!armed.size) return;
+        if (!armed.size && !armedSources.size) return;
         const faults = (await s.state()).faults ?? [];
-        for (const f of faults) if ((f.family ?? 'fetch') === 'fetch' && f.method === undefined && f.hits > 0) armed.delete(f.prefix);
+        for (const f of faults) {
+          if ((f.family ?? 'fetch') === 'fetch' && f.method === undefined && f.hits > 0) armed.delete(f.prefix);
+          if (f.family === 'source' && f.hits > 0) armedSources.delete(f.prefix);
+        }
       };
       // The last `perf` block's counts, and what had failed at launch or at the last `expect no failures` (LLP 1146 D3, D4).
       // The launch's mark is empty: a failure while the app booted is one the test did not arrange.
@@ -1073,6 +1048,15 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             break;
           }
           case 'pass-fetch': { const r = await s.op({ op: 'prefer', faults: { pass: st.prefix } }); if (r?.error) throw new Error(r.error); break; }
+          case 'fail-source': {
+            if (n < leading) break;
+            await unfiredSource(st.source);
+            const r = await s.op({ op: 'prefer', faults: { failSource: st.source, ...(st.message != null ? { message: st.message } : {}), ...(st.times != null ? { times: st.times } : {}) } });
+            if (r?.error) throw new Error(r.error);
+            if (st.times != null) armedSources.set(st.source, st.line);
+            break;
+          }
+          case 'pass-source': { const r = await s.op({ op: 'prefer', faults: { passSource: st.source } }); if (r?.error) throw new Error(r.error); break; }
           case 'answer-stream': { if (n < leading) break; const r = await s.op({ op: 'prefer', faults: { answerStream: st.prefix, method: st.method, stream: st.stream } }); if (r?.error) throw new Error(r.error); break; }
           case 'pass-stream': { const r = await s.op({ op: 'prefer', faults: { passStream: st.prefix } }); if (r?.error) throw new Error(r.error); break; }
           case 'drop-stream': {
@@ -1190,7 +1174,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           // The window's close button (studio diary R17): a window a `beforeunload` keeps stays and the test goes on;
           // one that closed takes the session, so a step after it fails naming it.
           // Counted faults are checked first: a window that closes takes the table with it.
-          case 'close': for (const prefix of [...armed.keys()]) await unfired(prefix); delivered(await s.closeWindow()); input = st.line; break;
+          case 'close': for (const prefix of [...armed.keys()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); delivered(await s.closeWindow()); input = st.line; break;
           // The platform's Back (LLP 1116.006 D4): an open dialog's cancel, else the top sheet's dismissal, else the pushed
           // route popped. Nothing to go back from fails the step; a Back the app refuses (a disabled control, closedby="none") is a note.
           case 'back': { const r = await s.back(); delivered(r); if (r?.refused) notes.push(`line ${st.line}: back refused: ${r.refused}`); input = st.line; break; }
@@ -1364,8 +1348,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         }
       }
       if (closedAt == null && !failures.length) await checkPlatformViews();
-      if (closedAt == null) for (const prefix of [...armed.keys()]) await unfired(prefix);
-      else for (const [prefix, line] of armed) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} matched no fetch before the window closed at line ${closedAt}`);
+      if (closedAt == null) { for (const prefix of [...armed.keys()]) await unfired(prefix); for (const src of [...armedSources.keys()]) await unfiredSource(src); }
+      else {
+        for (const [prefix, line] of armed) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} matched no fetch before the window closed at line ${closedAt}`);
+        for (const [src, line] of armedSources) failures.push(`${t.name}: line ${line}: fail source ${JSON.stringify(src)} matched no source call before the window closed at line ${closedAt}`);
+      }
       // What failed that the test did not arrange, and the requests it ended with in flight (LLP 1146 D4). Advice only.
       if (closedAt == null) try {
         const now = await failureMark(s), state = await s.state();

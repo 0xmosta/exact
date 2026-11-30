@@ -10,7 +10,16 @@ export function faultSpec(spec) {
   const lines = String(spec ?? '').split('\n').filter(l => l.trim());
   for (const line of lines) {
     const [prefix, ...fields] = line.split('\t'), counts = fields.slice(0, 4);
-    if (fields[4]) { const o = JSON.parse(fields[4]), st = o && typeof o === 'object' && o.stream !== undefined && o.status === undefined; if (st) { const s = fixtureStream(o.stream); if (fields[6]?.toUpperCase() === 'HEAD' && s.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule'); } else fixtureResponse(o); }
+    if (fields[4]) {
+      const o = JSON.parse(fields[4]);
+      if (o && typeof o === 'object' && o.source === true) {
+        if (o.message !== undefined && o.message !== null && typeof o.message !== 'string') throw new Error('fail source: message must be a string');
+      } else {
+        const st = o && typeof o === 'object' && o.stream !== undefined && o.status === undefined;
+        if (st) { const s = fixtureStream(o.stream); if (fields[6]?.toUpperCase() === 'HEAD' && s.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule'); }
+        else fixtureResponse(o);
+      }
+    }
     if (!prefix) throw new Error('fail fetch: each fault names a non-empty URL prefix');
     if (fields.length > 7 || (fields[5] !== undefined && !/^\d+$/.test(fields[5])) || counts.some((c, i) => !(c === '-' || /^\d+$/.test(c)) && !(i === 3 && /^[01]$/.test(c)))) throw new Error(`fail fetch: an unreadable fault line: ${JSON.stringify(line)}`);
     if (counts[0] === '0') throw new Error('fail fetch: `times` is a positive integer');
@@ -102,4 +111,66 @@ export function unsupportedPlatformView(nodes, manifest, scope, preferred, line,
     }
   }
   return null;
+}
+
+/** What had failed when a test launched: nothing (LLP 1146 D4). */
+export const NO_FAILURES = Object.freeze({ failures: {}, failed: {}, mutations: {}, faults: {}, sourceFaultMessages: {}, journal: 0 });
+
+const faultMarkKey = (f) => f.family === 'stream' || f.family === 'source' || f.method !== undefined
+  ? JSON.stringify([f.family ?? 'fetch', f.prefix, f.method ?? null])
+  : f.prefix;
+
+const faultFailureCount = (f) => f.failureHits ?? (
+  f.family === 'source' ? f.hits
+    : f.stream ? (f.stream.body !== undefined && f.stream.status >= 400 ? f.hits : 0)
+    : !f.response || f.response.status >= 400 ? f.hits : 0
+);
+
+/** What has failed so far, to compare with an earlier mark (`unarranged`): each resource's refusals (`state.failures`,
+ * a development build's) and its latest reason, each send's failure, how often each fault fired, and the journal's cursor. */
+export async function failureMark(s) {
+  const state = await s.state();
+  const journal = (await s.op({ op: 'logs', since: Number.MAX_SAFE_INTEGER }).catch(() => null))?.next ?? 0;
+  const list = state.faults ?? [];
+  return {
+    failures: Object.fromEntries(Object.entries(state.failures ?? {}).map(([name, f]) => [name, f.count])),
+    failed: state.failed ?? {},
+    mutations: state.mutationFailures ?? {},
+    faults: Object.fromEntries(list.map((f) => [faultMarkKey(f), faultFailureCount(f)])),
+    sourceFaultMessages: Object.fromEntries(list.filter((f) => f.family === 'source').map((f) => [faultMarkKey(f), f.message ?? 'source failed (driver fault)'])),
+    journal,
+  };
+}
+
+/** The failures between two marks that the test did not arrange (LLP 1146 D4): a resource refused while no fault
+ * fired (a fault's failures are the test's), a send that failed whose name no `expect refusal` gives and no source
+ * fault arranged, and the runner's churn alerts. One line each. */
+export function unarranged(was, now, { refusals = [], churn = [] } = {}) {
+  const out = [];
+  const faulted = Object.entries(now.faults).some(([key, hits]) => hits > (was.faults[key] ?? 0));
+  if (!faulted) {
+    for (const [name, count] of Object.entries(now.failures)) {
+      if (refusals.includes(name)) continue;
+      const more = count - (was.failures[name] ?? 0);
+      if (more > 0) out.push(`resource ${name} was refused ${more === 1 ? 'once' : `${more} times`}${now.failed[name] ? ` (${now.failed[name]})` : ''}`);
+    }
+    // A host that counts no refusals still names what failed.
+    for (const [name, why] of Object.entries(now.failed)) if (!refusals.includes(name) && !(name in now.failures) && !(name in was.failed)) out.push(`resource ${name} failed (${why})`);
+  }
+  const firedSourceMessages = new Set(
+    Object.entries(now.sourceFaultMessages ?? {})
+      .filter(([key]) => (now.faults[key] ?? 0) > (was.faults[key] ?? 0))
+      .map(([, message]) => message),
+  );
+  for (const [name, f] of Object.entries(now.mutations)) {
+    if (refusals.includes(name) || JSON.stringify(f) === JSON.stringify(was.mutations[name])) continue;
+    if (f.code === 'error' && firedSourceMessages.has(f.message)) continue;
+    out.push(`send ${name} failed (${f.code}: ${f.message})`);
+  }
+  return [...out, ...churn];
+}
+
+/** The runner's churn alerts in journal lines (`query.rs` `count_churn`), without their time stamps. */
+export function churnLines(lines) {
+  return (Array.isArray(lines) ? lines : []).map(String).filter((l) => / was asked \d+ times in a second/.test(l)).map((l) => l.replace(/^t=\S+\s+/, ''));
 }

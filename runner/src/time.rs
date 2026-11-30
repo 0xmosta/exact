@@ -150,6 +150,9 @@ pub struct Launch {
     /// (LLP 1060.000 D3; the Mac). Told on its own, not implied by
     /// `direction`.
     pub natural_text: bool,
+    /// Launch-time driver faults spec (LLP 1103) supplied by a host without
+    /// process environment variables (web wasm) or by tests.
+    pub faults: Option<String>,
     /// What `exactPage()` says at the first settlement, given the plan the
     /// boot runs, where the host knows it at launch: a resource whose
     /// arguments read a fact is asked with the device's answer, not the
@@ -198,6 +201,7 @@ impl Launch {
         rooted: false,
         direction: None,
         natural_text: false,
+        faults: None,
         page: None,
     };
 }
@@ -246,6 +250,7 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
         rooted: launch.rooted,
         direction: launch.direction,
         natural_text: launch.natural_text,
+        faults: launch.faults,
         page: launch.page,
     };
     let _restore = Restore(Some(LAUNCH.with(|l| l.replace(launch))));
@@ -342,6 +347,10 @@ pub(crate) fn launch_keyboard() -> crate::page::Keyboard {
 
 pub(crate) fn launch_platform() -> Option<crate::page::Platform> {
     LAUNCH.with(|l| l.borrow().platform)
+}
+
+pub(crate) fn launch_faults() -> Option<String> {
+    LAUNCH.with(|l| l.borrow().faults.clone())
 }
 
 /// Where the viewer is, when a boot under [`launching_with`] was told.
