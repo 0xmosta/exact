@@ -1,9 +1,9 @@
-// Taffy as the kernel configures it (the kernel's features, no rounding) on two flexbox trees: `grid`, N fixed 34x34
-// cells in a wrapping row (a bar and a one-line label in each, an absolutely positioned dot on some), and `feed`, N
-// rows of an avatar beside a growing column of a title and a body that wrap and a row of three buttons. Each op is a
-// frame's edit then a layout from the root, except `width-cell`, which lays each changed cell out alone from the input
-// Taffy kept for it, as the kernel replays a boundary. Prints µs per frame (median, p90), text measure calls per frame,
-// and a digest of the layout the op leaves.
+// Taffy as the kernel configures it (the kernel's features, no rounding) on three trees: `grid`, N fixed 34x34 cells in
+// a wrapping row (a bar and a one-line label in each, an absolutely positioned dot on some), `feed`, N rows of an
+// avatar beside a growing column of a title and a body that wrap and a row of three buttons, and `block`, the feed
+// with its root and columns `display: block`. Each op is a frame's edit then a layout from the root, except
+// `width-cell`, which lays each changed cell out alone from the input Taffy kept for it, as the kernel replays a
+// boundary. Prints µs per frame (median, p90), text measure calls per frame, and a digest of the layout the op leaves.
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use taffy::prelude::*;
@@ -398,8 +398,9 @@ struct Feed {
     bodies: Vec<NodeId>,
 }
 
-fn feed_root(w: f32) -> Style {
+fn feed_root(w: f32, display: Display) -> Style {
     Style {
+        display,
         flex_direction: FlexDirection::Column,
         size: Size {
             width: length(w),
@@ -411,7 +412,7 @@ fn feed_root(w: f32) -> Style {
 }
 
 impl Feed {
-    fn new(n: usize) -> Self {
+    fn new(n: usize, display: Display) -> Self {
         let mut t = tree();
         let row = Style {
             flex_direction: FlexDirection::Row,
@@ -431,6 +432,7 @@ impl Feed {
             ..base()
         };
         let content = Style {
+            display,
             flex_direction: FlexDirection::Column,
             flex_grow: 1.0,
             flex_shrink: 1.0,
@@ -480,19 +482,19 @@ impl Feed {
             bodies.push(text);
         }
         let root = t
-            .new_with_children(feed_root(feed_width(0)), &rows)
+            .new_with_children(feed_root(feed_width(0), display), &rows)
             .unwrap();
         Feed { t, root, bodies }
     }
 }
 
-fn feed(n: usize, frames: usize) -> Vec<Row> {
+fn feed(tree: &str, display: Display, n: usize, frames: usize) -> Vec<Row> {
     let mut rows = vec![];
-    let mount = wanted("feed", "mount").then(|| {
+    let mount = wanted(tree, "mount").then(|| {
         time((frames / 4).max(1), |_| {
             let mut g = None;
             let d = timed(|| {
-                let mut built = Feed::new(n);
+                let mut built = Feed::new(n, display);
                 layout(&mut built.t, built.root);
                 g = Some(built);
             });
@@ -501,13 +503,13 @@ fn feed(n: usize, frames: usize) -> Vec<Row> {
         })
     });
 
-    let mut g = Feed::new(n);
+    let mut g = Feed::new(n, display);
     layout(&mut g.t, g.root);
     if let Some(us) = mount {
         rows.push(("mount".into(), us, digest(&g.t, g.root), String::new()));
     }
     let mut op = |name: &str, edit: &mut dyn FnMut(&mut Feed, usize)| {
-        if !wanted("feed", name) {
+        if !wanted(tree, name) {
             return;
         }
         let us = time(frames, |f| {
@@ -530,7 +532,8 @@ fn feed(n: usize, frames: usize) -> Vec<Row> {
         g.t.mark_dirty(g.bodies[f % n]).unwrap();
     });
     op("width", &mut |g, f| {
-        g.t.set_style(g.root, feed_root(feed_width(f))).unwrap()
+        g.t.set_style(g.root, feed_root(feed_width(f), display))
+            .unwrap()
     });
     rows
 }
@@ -538,13 +541,13 @@ fn feed(n: usize, frames: usize) -> Vec<Row> {
 fn main() {
     let frames: usize = std::env::args().nth(1).map_or(200, |s| s.parse().unwrap());
     println!(
-        "{:4} {:>5} {:10} | {:>9} {:>9} | {:>8} | layout",
+        "{:5} {:>5} {:10} | {:>9} {:>9} | {:>8} | layout",
         "tree", "n", "op", "median µs", "p90 µs", "measures"
     );
     let report = |tree: &str, n: usize, rows: Vec<Row>| {
         for (op, (median, p90, measures), digest, note) in rows {
             let line = format!(
-                "{tree:4} {n:5} {op:10} | {median:9.1} {p90:9.1} | {measures:8.0} | {digest:016x} {note}"
+                "{tree:5} {n:5} {op:10} | {median:9.1} {p90:9.1} | {measures:8.0} | {digest:016x} {note}"
             );
             println!("{}", line.trim_end());
         }
@@ -553,6 +556,7 @@ fn main() {
         report("grid", n, grid(n, frames));
     }
     for n in [100, 400] {
-        report("feed", n, feed(n, frames));
+        report("feed", n, feed("feed", Display::Flex, n, frames));
     }
+    report("block", 400, feed("block", Display::Block, 400, frames));
 }

@@ -29,7 +29,7 @@ use super::common::alignment::apply_alignment_fallback;
 use super::common::scrollable_overflow::{
     compute_scrollable_overflow_contribution, finalize_scrollable_overflow, ScrollableOverflowContainer,
 };
-use super::common::sizing_keyword::{keyword_bounds, own_keyword_bounds, OwnKeywordBounds, 
+use super::common::sizing_keyword::{has_keyword_bounds, keyword_bounds, own_keyword_bounds, OwnKeywordBounds, 
     measure_keyword_width, resolve_sizing_keyword, SizingKeywordResolution,
 };
 
@@ -52,6 +52,8 @@ struct FlexItem {
     max_size: Size<Option<f32>>,
     /// The aspect ratio of this item
     aspect_ratio: Option<f32>,
+    /// EXACT PATCH 88: whether a minimum or maximum size is a content keyword.
+    keyword_bounds: bool,
     /// The cross-alignment of this item
     align_self: AlignSelf,
 
@@ -470,7 +472,7 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
     generate_anonymous_flex_items(tree, node, &constants, &mut flex_items);
     // EXACT PATCH 54: a column's automatic inline minimum depends on the
     // flexed height. Resolve it during cross sizing, not before main sizing.
-    for child in flex_items.iter_mut().filter(|_| constants.is_row) {
+    for child in flex_items.iter_mut().filter(|child| constants.is_row && child.aspect_ratio.is_some()) {
         if let Some(width) = crate::compute::ratio::minimum_ratio_width(tree, child.node, constants.node_inner_size, None) {
             child.min_size.width = Some(width).maybe_max(child.min_size.width);
         }
@@ -1160,6 +1162,7 @@ fn generate_anonymous_flex_items(
                 min_size,
                 max_size,
                 aspect_ratio,
+                keyword_bounds: has_keyword_bounds(child_style.min_size(), child_style.max_size()),
 
                 // EXACT PATCH 20: a `Static` box's insets do nothing.
                 relative_inset: if child_style.position() == Position::Relative {
@@ -1218,7 +1221,7 @@ fn resolve_item_keyword_bounds(
     available_width: AvailableSpace,
     items: &mut [FlexItem],
 ) {
-    for item in items.iter_mut() {
+    for item in items.iter_mut().filter(|item| item.keyword_bounds) {
         let stretch = available_width.map_definite_value(|w| (w - item.margin.horizontal_axis_sum()).max(0.0));
         let (min, max) = keyword_bounds(tree, item.node, constants.node_inner_size, item.size, stretch);
         item.min_size = item.min_size.or(min);

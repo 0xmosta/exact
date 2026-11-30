@@ -1,6 +1,6 @@
 # Layout bench
 
-Times Taffy as the kernel configures it, with the kernel's features and no rounding, on two flexbox trees;
+Times Taffy as the kernel configures it, with the kernel's features and no rounding, on three trees;
 `src/main.rs` describes the trees and the ops. Each row prints µs per frame (median and p90), text measure calls per
 frame, and a digest of every box's position and size after the op, rounded to 0.01 px. The bench's text measure costs
 almost nothing, so with real text, layout time grows with the measures column.
