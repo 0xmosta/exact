@@ -84,7 +84,8 @@ impl Head {
         let same = match (fresh.get("etag"), fresh.get("last-modified")) {
             (Some(etag), _) => self.get("etag") == Some(etag),
             (None, Some(date)) => self.get("last-modified") == Some(date),
-            (None, None) => true,
+            // Neither: only one stored with none either (never validated).
+            (None, None) => self.validators().is_empty(),
         };
         if !same {
             return None;
@@ -277,6 +278,7 @@ impl Disk {
         });
         if written.is_err() {
             let _ = std::fs::remove_file(&tmp);
+            self.remove(url);
             return;
         }
         let mut index = self.index.lock().unwrap();

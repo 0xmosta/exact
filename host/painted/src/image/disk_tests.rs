@@ -173,18 +173,28 @@ fn an_entry_outlives_its_process_under_its_own_url_and_a_304_freshens_it() {
     );
     disk.put("https://cdn.example/b.jpg", &long, &body(&dir, 8, 100), 100);
     assert!(disk.get("https://cdn.example/b.jpg").is_none());
+    // And one that cannot be written.
+    disk.put(
+        "https://cdn.example/b.jpg",
+        &stored,
+        &body(&dir, 8, 100),
+        100,
+    );
+    disk.put("https://cdn.example/b.jpg", &stored, &dir.join("gone"), 100);
+    assert!(disk.get("https://cdn.example/b.jpg").is_none());
     let entry = disk.get(url).expect("stored");
 
     // A 304's headers replace the stored ones; the old exchange's `Date` goes.
     let refreshed = |pairs: &[(&str, &str)]| {
         (entry.head).refreshed(&headers(pairs), &[], SystemTime::now(), Duration::ZERO)
     };
-    let freshened = refreshed(&[("cache-control", "max-age=3600")]).unwrap();
+    let freshened = refreshed(&[("etag", "\"v1\""), ("cache-control", "max-age=3600")]).unwrap();
     assert_eq!(
         freshened.headers,
         headers(&[("etag", "\"v1\""), ("cache-control", "max-age=3600")])
     );
-    // A 304 that names another representation freshens nothing.
+    // A 304 that names another representation, or none, freshens nothing.
+    assert!(refreshed(&[("cache-control", "max-age=3600")]).is_none());
     assert!(refreshed(&[("etag", "\"v1\"")]).is_some());
     assert!(refreshed(&[("etag", "\"v2\"")]).is_none());
     // With no `ETag`, its `Last-Modified` names it.

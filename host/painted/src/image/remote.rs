@@ -459,6 +459,14 @@ impl Downloads {
             disk.remove(url.as_str());
         }
     }
+    /// Forget what the disk holds for `key`, and the copy of it the memory
+    /// cache holds under `url`: a final answer replaced it.
+    fn unstore(&self, url: &str, key: &str) {
+        self.cache.lock().unwrap().remove(url);
+        if let Some(disk) = self.disk() {
+            disk.remove(key);
+        }
+    }
     /// A test's own disk cache, else the process's.
     fn disk(&self) -> Option<&disk::Disk> {
         self.disk.as_ref().or_else(|| KEPT.get())
@@ -583,7 +591,7 @@ impl Downloads {
             // A 200 that came to no body still replaces the stored one.
             (Some(Then::Store(key, head)), Some(disk)) => match body {
                 Some(body) => disk.put(&key, &head, &body.path, body.len),
-                None => disk.remove(&key),
+                None => self.unstore(url, &key),
             },
             (Some(Then::Refresh), Some(_)) => {
                 let mut refreshes = self.refreshes.lock().unwrap();
@@ -631,7 +639,7 @@ impl Downloads {
                 stored = None;
             }
         }
-        let (mut response, received, delay, direct) = loop {
+        let (mut response, received, delay, answered) = loop {
             let mut url = asked_for.clone();
             let started = Instant::now();
             let mut redirects = 0;
@@ -674,14 +682,20 @@ impl Downloads {
                     break response;
                 };
                 redirects += 1;
-                if redirects > MAX_REDIRECTS {
-                    return Err(refused("too many redirects"));
-                }
-                url = url
-                    .join(location)
-                    .ok()
-                    .and_then(|next| clean(next.as_str()))
-                    .ok_or_else(|| refused(format!("a redirect to {}", without_query(location))))?;
+                // A refused redirect is a final answer too.
+                let next = (redirects <= MAX_REDIRECTS)
+                    .then(|| url.join(location).ok())
+                    .flatten()
+                    .and_then(|next| clean(next.as_str()));
+                let Some(next) = next else {
+                    self.unstore(&job.url, &key);
+                    return Err(refused(if redirects > MAX_REDIRECTS {
+                        "too many redirects".to_owned()
+                    } else {
+                        format!("a redirect to {}", without_query(location))
+                    }));
+                };
+                url = next;
             };
             let (received, delay) = (SystemTime::now(), started.elapsed());
             let Some(mut entry) = stored
@@ -690,7 +704,7 @@ impl Downloads {
             else {
                 // Where a redirect leads may change, and its own headers are not
                 // read: an answer that came through one is not kept.
-                break (response, received, delay, redirects == 0);
+                break (response, received, delay, url);
             };
             let refreshed =
                 (entry.head).refreshed(response.headers.entries(), &sent, received, delay);
@@ -699,8 +713,8 @@ impl Downloads {
                     drop(entry);
                     if head.selects(&sent) {
                         *then = Some(Then::Store(key, head));
-                    } else if let Some(disk) = self.disk() {
-                        disk.remove(&key);
+                    } else {
+                        self.unstore(&job.url, &key);
                     }
                     return Ok(body);
                 }
@@ -708,17 +722,17 @@ impl Downloads {
             // A 304 for another representation, or a stored body that cannot be
             // read: asked for whole, and the entry goes.
             drop(entry);
-            if let Some(disk) = self.disk() {
-                disk.remove(&key);
-            }
+            self.unstore(&job.url, &key);
         };
         // A final answer that is not kept, a 403 or a 200 that may not be
         // stored, takes the stored one with it, as a browser's cache does.
+        // A redirect's target answered for itself as well.
         let head = disk::Head::of(response.headers.entries(), &sent, received, delay);
-        if response.status == 200 && direct && head.selects(&sent) {
+        if response.status == 200 && answered == asked_for && head.selects(&sent) {
             *then = Some(Then::Store(key, head));
-        } else if let Some(disk) = self.disk() {
-            disk.remove(&key);
+        } else {
+            self.unstore(&job.url, &key);
+            self.unstore(answered.as_str(), answered.as_str());
         }
         // A status that is not 2xx is the failure of a body that is not an
         // image; its body is read all the same, as a browser reads it.

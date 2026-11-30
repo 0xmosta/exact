@@ -289,9 +289,11 @@ fn a_relaunch_shows_a_fresh_picture_from_the_disk_and_validates_a_stale_one() {
             "Cache-Control: max-age=0, stale-while-revalidate=3600\r\n".into(),
             body.clone(),
         ),
-        _ if headers.contains("if-none-match: \"v1\"") => {
-            Answer::Headed(304, "Cache-Control: max-age=60\r\n".into(), Vec::new())
-        }
+        _ if headers.contains("if-none-match: \"v1\"") => Answer::Headed(
+            304,
+            "Cache-Control: max-age=60\r\nETag: \"v1\"\r\n".into(),
+            Vec::new(),
+        ),
         _ => Answer::Headed(
             200,
             "Cache-Control: no-cache\r\nETag: \"v1\"\r\n".into(),
@@ -403,12 +405,23 @@ fn an_answer_the_disk_does_not_keep_takes_the_stored_one_with_it() {
             .or_default();
         let validated = headers.contains("if-none-match");
         match (path, n) {
-            ("/revoked.png" | "/emptied.png", 0) => {
+            ("/revoked.png" | "/emptied.png" | "/elsewhere.png", 0) => {
                 Answer::Headed(200, window.into(), body.clone())
             }
-            // Refreshed behind a picture shown stale: access revoked, or
-            // an answer that may not be kept.
+            // Refreshed behind a picture shown stale: access revoked, a
+            // redirect this host refuses, or an answer that may not be kept.
             ("/revoked.png", _) => Answer::Status(403),
+            ("/elsewhere.png", _) => Answer::Headed(
+                301,
+                "Location: ftp://elsewhere/a.png\r\n".into(),
+                Vec::new(),
+            ),
+            // Kept as itself, then refused as a redirect's target.
+            ("/photo.png", 0) => {
+                Answer::Headed(200, "Cache-Control: max-age=3600\r\n".into(), body.clone())
+            }
+            ("/photo.png", _) => Answer::Status(403),
+            ("/avatar.png", _) => Answer::Redirect("/photo.png".into()),
             ("/emptied.png", _) => {
                 Answer::Headed(200, "Cache-Control: no-store\r\n".into(), Vec::new())
             }
@@ -446,12 +459,12 @@ fn an_answer_the_disk_does_not_keep_takes_the_stored_one_with_it() {
             ),
         }
     });
+    // With a memory cache: what replaces a stored picture replaces its copy there too.
     let launch = || {
-        let policy = Policy {
-            cache: 0,
-            ..Policy::default()
-        };
-        Downloads::with(policy, Some(disk::Disk::new(dir.clone(), disk::DISK_BYTES)))
+        Downloads::with(
+            Policy::default(),
+            Some(disk::Disk::new(dir.clone(), disk::DISK_BYTES)),
+        )
     };
     let stored = |url: &str| {
         disk::Disk::new(dir.clone(), disk::DISK_BYTES)
@@ -465,18 +478,24 @@ fn an_answer_the_disk_does_not_keep_takes_the_stored_one_with_it() {
             std::thread::sleep(Duration::from_millis(5));
         }
     };
-    let urls = ["revoked", "emptied", "varied", "cut"].map(|name| format!("{origin}/{name}.png"));
+    let urls = ["revoked", "emptied", "elsewhere", "varied", "cut", "photo"]
+        .map(|name| format!("{origin}/{name}.png"));
     let first = launch();
     for url in &urls {
         assert_eq!(bytes(&fetched(&first, url).unwrap()), picture);
         settle(url, true);
     }
     let second = launch();
-    let [revoked, emptied, varied, cut] = &urls;
-    for url in [revoked, emptied, varied] {
+    let [revoked, emptied, elsewhere, varied, cut, photo] = &urls;
+    for url in [revoked, emptied, elsewhere, varied] {
         assert_eq!(bytes(&fetched(&second, url).unwrap()), picture);
         settle(url, false);
     }
+    for url in [revoked, emptied, elsewhere] {
+        assert!(fetched(&second, url).is_err(), "{url} is not shown again");
+    }
+    assert!(fetched(&second, &format!("{origin}/avatar.png")).is_err());
+    assert!(!stored(photo));
     assert_eq!(bytes(&fetched(&second, cut).unwrap()), newer);
     settle(cut, true);
     std::fs::remove_dir_all(dir).unwrap();
