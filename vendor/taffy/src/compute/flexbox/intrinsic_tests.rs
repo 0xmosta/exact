@@ -766,3 +766,53 @@ fn a_column_s_intrinsic_width_is_its_largest_item_contribution() {
         assert_eq!((probed, tree.layout(column).unwrap().size.width), (66.0, 66.0), "{space:?}");
     }
 }
+
+// EXACT PATCH 93: a single-line row's intrinsic width, taken from its items' contributions, is the width the flex
+// algorithm lays it out at under the same constraint: the outer contributions, a width floored by padding and border,
+// a nested row's measured width, a minimum width, the gaps, and neither an absolutely positioned nor a hidden child.
+#[test]
+fn a_row_s_intrinsic_width_is_the_sum_of_its_item_contributions() {
+    let mut tree = TaffyTree::<()>::new();
+    let leaf = |tree: &mut TaffyTree<()>, style: Style| tree.new_leaf(style).unwrap();
+    let narrow = leaf(&mut tree, Style {
+        size: Size { width: length(30.0), height: length(10.0) },
+        margin: crate::geometry::Rect { right: length(5.0), ..zero() },
+        ..Default::default()
+    });
+    let padded = leaf(&mut tree, Style {
+        size: Size { width: length(4.0), height: length(10.0) },
+        padding: crate::geometry::Rect { left: length(10.0), right: length(10.0), ..zero() },
+        ..Default::default()
+    });
+    let content = leaf(&mut tree, Style { size: Size { width: length(25.0), height: length(10.0) }, ..Default::default() });
+    let nested = tree.new_with_children(Style {
+        margin: crate::geometry::Rect { left: length(3.0), ..zero() },
+        ..Default::default()
+    }, &[content]).unwrap();
+    let bounded = leaf(&mut tree, Style { min_size: Size { width: length(60.0), height: auto() }, ..Default::default() });
+    let absolute = leaf(&mut tree, Style {
+        position: Position::Absolute,
+        size: Size { width: length(500.0), height: length(10.0) },
+        ..Default::default()
+    });
+    let hidden = leaf(&mut tree, Style {
+        display: Display::None,
+        size: Size { width: length(400.0), height: length(10.0) },
+        ..Default::default()
+    });
+    let row = tree.new_with_children(Style {
+        gap: Size { width: length(7.0), height: zero() },
+        padding: crate::geometry::Rect { left: length(2.0), right: length(2.0), ..zero() },
+        border: crate::geometry::Rect { left: length(1.0), right: length(1.0), ..zero() },
+        ..Default::default()
+    }, &[narrow, padded, nested, bounded, absolute, hidden]).unwrap();
+    for space in [Size::MIN_CONTENT, Size::MAX_CONTENT] {
+        tree.mark_dirty(row).unwrap();
+        let probed = tree.as_layout_tree().measure_child_size(
+            row, Size::NONE, Size::NONE, space, SizingMode::ContentSize, crate::AbsoluteAxis::Horizontal, Line::FALSE,
+        );
+        tree.mark_dirty(row).unwrap();
+        tree.compute_layout(row, space).unwrap();
+        assert_eq!((probed, tree.layout(row).unwrap().size.width), (170.0, 170.0), "{space:?}");
+    }
+}

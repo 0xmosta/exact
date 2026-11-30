@@ -29,7 +29,7 @@ use super::common::alignment::apply_alignment_fallback;
 use super::common::scrollable_overflow::{
     compute_scrollable_overflow_contribution, finalize_scrollable_overflow, ScrollableOverflowContainer,
 };
-use super::common::sizing_keyword::{has_keyword_bounds, keyword_bounds, own_keyword_bounds, OwnKeywordBounds, 
+use super::common::sizing_keyword::{has_keyword_bounds, keyword_bounds, own_keyword_bounds, OwnKeywordBounds,
     measure_keyword_width, resolve_sizing_keyword, SizingKeywordResolution,
 };
 
@@ -359,25 +359,33 @@ pub fn compute_flexbox_layout(
     {
         known_dimensions_are_definite.height = false;
     }
-    // EXACT PATCH 84: a single-line column asked only for its width under a min-content or max-content
+    // EXACT PATCH 84, 93: a single-line container asked only for its width under a min-content or max-content
     // constraint takes it from its items' contributions.
-    let intrinsic_column = run_mode == RunMode::ComputeSize
+    let intrinsic_width = run_mode == RunMode::ComputeSize
         && inputs.axis == RequestedAxis::Horizontal
         && matches!(inputs.available_space.width, AvailableSpace::MinContent | AvailableSpace::MaxContent)
-        && style.flex_direction().is_column()
         && style.flex_wrap() == FlexWrap::NoWrap
         && style.aspect_ratio().is_none()
         && !style.is_compressible_replaced()
         && style.overflow().x == Overflow::Visible
         && style.overflow().y == Overflow::Visible
         && contain == Contain::NONE;
+    let is_column = style.flex_direction().is_column();
     drop(style);
-    if intrinsic_column {
-        let inner_height = styled_based_known_dimensions
-            .height
-            .filter(|_| known_dimensions_are_definite.height)
-            .map(|height| (height - padding_border_sum.height).max(0.0));
-        if let Some(content) = intrinsic_column_width(tree, node, inputs.available_space.width, inner_height) {
+    if intrinsic_width {
+        let content = if is_column {
+            let inner_height = styled_based_known_dimensions
+                .height
+                .filter(|_| known_dimensions_are_definite.height)
+                .map(|height| (height - padding_border_sum.height).max(0.0));
+            intrinsic_column_width(tree, node, inputs.available_space.width, inner_height)
+        } else if styled_based_known_dimensions.height.is_none() {
+            let height = inputs.available_space.height.maybe_sub(padding_border_sum.height).maybe_max(0.0);
+            intrinsic_row_width(tree, node, Size { width: inputs.available_space.width, height })
+        } else {
+            None
+        };
+        if let Some(content) = content {
             let width = (content + padding.horizontal_axis_sum() + border.horizontal_axis_sum())
                 .maybe_clamp(min_size.width, max_size.width)
                 .max(padding_border_sum.width);
@@ -1706,6 +1714,69 @@ fn sum_axis_gaps(gap: f32, num_items: usize) -> f32 {
         // ...otherwise there are (num_items - 1) gaps
         gap * (num_items - 1) as f32
     }
+}
+
+/// EXACT PATCH 93: the min-content or max-content width (`available.width`) of single-line row `node`, whose
+/// height is not known, is the sum of its in-flow items' contributions and the gaps between them (CSS Flexbox
+/// §9.9.1), as `determine_container_main_size` sums them. Without a flex basis, a maximum width or a ratio, no
+/// item's contribution depends on its flex base size or automatic minimum, so neither is found. `available.height`
+/// is the row's inner available height. None, for the flex algorithm, when an item has an aspect ratio, replaced
+/// content, a flex basis other than `auto`, a keyword width, a maximum width or a keyword bound.
+fn intrinsic_row_width(
+    tree: &mut impl LayoutFlexboxContainer,
+    node: NodeId,
+    available: Size<AvailableSpace>,
+) -> Option<f32> {
+    let (mut width, mut items) = (0.0, 0);
+    for index in 0..tree.child_count(node) {
+        let child = tree.get_child_id(node, index);
+        let style = tree.get_flexbox_child_style(child);
+        if style.position().is_out_of_flow() || style.box_generation_mode() == BoxGenerationMode::None {
+            continue;
+        }
+        if style.aspect_ratio().is_some()
+            || style.is_compressible_replaced()
+            || !style.flex_basis().is_auto()
+            || style.size().width.is_sizing_keyword()
+            || !style.max_size().width.is_auto()
+            || has_keyword_bounds(style.min_size(), style.max_size())
+        {
+            return None;
+        }
+        // The container's width is not known, so the item's percentages resolve against nothing.
+        let margin = style.margin().resolve_or_zero(None, |val, basis| tree.calc(val, basis));
+        let padding_border = (style.padding().resolve_or_zero(None, |val, basis| tree.calc(val, basis))
+            + style.border().resolve_or_zero(None, |val, basis| tree.calc(val, basis)))
+        .sum_axes();
+        let adjustment = if style.box_sizing() == BoxSizing::ContentBox { padding_border } else { Size::ZERO };
+        let size = style.size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment);
+        let min = style.min_size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment);
+        let max = style.max_size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment);
+        drop(style);
+        let contribution = match size.width {
+            Some(width) => width.max(padding_border.width),
+            None => {
+                let margin_y = margin.vertical_axis_sum();
+                let height = available
+                    .height
+                    .maybe_clamp(min.height.maybe_add(margin_y), max.height.maybe_add(margin_y))
+                    .maybe_sub(margin_y);
+                tree.measure_child_size(
+                    child,
+                    Size { width: None, height: size.height },
+                    Size::NONE,
+                    Size { width: available.width, height },
+                    SizingMode::ContentSize,
+                    crate::AbsoluteAxis::Horizontal,
+                    Line::FALSE,
+                )
+            }
+        };
+        width += contribution.maybe_max(min.width) + margin.horizontal_axis_sum();
+        items += 1;
+    }
+    let gap = tree.get_flexbox_container_style(node).gap().width;
+    Some(width + sum_axis_gaps(gap.resolve_or_zero(Some(0.0), |val, basis| tree.calc(val, basis)), items))
 }
 
 #[cfg(feature = "flexbox_balance")]
