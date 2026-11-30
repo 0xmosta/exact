@@ -150,6 +150,12 @@ requests to the manifest's `app.origin`, normalized to its URL origin. Use expli
 `include` for cookie endpoints when `app.origin` is unset; use `credentials: 'omit'`
 for public reads that send no cookies. See [web sessions](recipes/web-sessions.md).
 
+A `render=build` page is rendered once at build time at the default viewport (390×844), so
+reading `exactViewport()` in a `render=build` route bakes mobile markup into the static HTML
+until hydration. Prefer CSS responsive layout (`responsive-columns` recipe) on static routes, or
+declare routes that branch on `exactViewport()` as `render=cached`, `render=request`, or
+`render=client`.
+
 ## CSS that is not here
 
 Each is refused at build, with the remedy; write the remedy the first time.

@@ -254,7 +254,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     // (http-cache.mjs `FRESH`), whether a source drew randomness (`random`/`moduleRandom`), and whether a source read
     // the ambient clock (`clock`/`moduleClock`, LLP 1195.000 D2.4) — so how long its page may be given again (`keep`),
     // and whether it may be shared or written by render=build at all.
-    const read = { fresh: Infinity, random: false, clock: false, moduleClock: false, moduleRandom: false }, prefers = new Set();
+    const read = { fresh: Infinity, random: false, clock: false, moduleClock: false, moduleRandom: false, viewport: false }, prefers = new Set();
     let loaded = false;
     const noted = response => { read.fresh = Math.min(read.fresh, response?.[FRESH] ?? 0); return response; };
     // A call the platform refuses drew nothing
@@ -395,6 +395,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       // reads during bundle evaluation latch module-wide taint across the reset below.
       __exactClock: () => { if (loaded) read.clock = true; else read.moduleClock = true; },
       __exactAmbientEntropy: () => { if (loaded) read.random = true; else read.moduleRandom = true; },
+      __exactViewport: () => { if (loaded) read.viewport = true; },
       ...(closed ? { __exactMarkdown: new Map() } : {}),
       __exactMarkdownBuilt: JSON.parse(builtMarkdown(shell, seen)),
     }, { codeGeneration: { strings: false } });
@@ -407,7 +408,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     try { script.runInContext(ctx); } catch (error) { dispose(); throw error; }
     loaded = true;
     // Reset per-render observations while preserving module-level ambient taint (LLP 1195.000 D2.4).
-    Object.assign(read, { fresh: Infinity, random: false, clock: false });
+    Object.assign(read, { fresh: Infinity, random: false, clock: false, viewport: false });
     const at = (path) => {
       const explicit = URL.canParse(path) ? new URL(path) : null;
       if (explicit && !['https:', 'http:'].includes(explicit.protocol)) throw new TypeError('render needs a page path or an absolute HTTP(S) URL');
@@ -492,7 +493,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // at most 60 s (LLP 1048.007 D8).
         const drew = read.random || read.moduleRandom, clocked = read.clock || read.moduleClock;
         const keep = status === 200 && settled && !out.failed?.length && out.activation?.kept === false && !out.rust && !drew && !clocked && read.fresh > 0 && read.fresh < Infinity ? Math.min(read.fresh, 60000) : 0;
-        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, robots: out.robots, origin: out.origin };
+        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin };
       } finally { made.dispose(); }
     } };
   }
@@ -734,6 +735,7 @@ if (import.meta.main) {
         } catch (error) { console.error(error.message); failed = true; }
       }
       const files = buildPageFiles(dist, pages, routes);
+      const warnedViewport = new Set();
       let origin = null;
       for (const [i, p] of pages.entries()) {
         const page = await render(withBase(p.location, buildBase(dist)));
@@ -744,6 +746,11 @@ if (import.meta.main) {
             : page.drew ? 'drew randomness' : 'read the ambient clock';
           console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
           continue;
+        }
+        const routeName = pageRoute(p, routes)?.name ?? p.location;
+        if (page.viewport && !warnedViewport.has(routeName)) {
+          warnedViewport.add(routeName);
+          console.warn(`warning: route \`${routeName}\` is render=build and read exactViewport(); static HTML bakes the build-time viewport (${PAGE.width}x${PAGE.height}) until hydration. Prefer CSS responsive layout (responsive-columns recipe), or declare the route render=cached, render=request, or render=client`);
         }
         docs.push({ location: canonical(p.location), notfound: p.notfound, status: page.status, robots: page.robots });
         origin ??= page.origin;

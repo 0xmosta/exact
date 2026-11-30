@@ -568,3 +568,33 @@ component App
     expect(styleOf('filtered')).toContain(`filter:url(#${generated})`);
   });
 }, 120000);
+
+// #2256 Phase 1: warn without failing when a render=build route actually reads exactViewport(),
+// scoped only to the routes whose rendered view depends on it.
+test('render=build warns per route that reads exactViewport() without failing the build', async () => {
+  const source = `routes nav
+  home "/" render=build
+    detail "/detail" render=build
+
+shape Viewport
+  width: number
+
+component App
+  resource vp = exactViewport() as shape Viewport
+  derive wide = vp.width >= 900
+  view
+    main
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          text "static" testId="home"
+        if e.name == "detail"
+          text (wide ? "wide" : "narrow") testId="detail"
+`;
+  await builtPages(source, null, ({ status, output, dist }) => {
+    expect(status, output).toBe(0);
+    expect(output).not.toContain('warning: route `home` is render=build and read exactViewport()');
+    expect(output).toContain('warning: route `detail` is render=build and read exactViewport()');
+    expect(readFileSync(resolve(dist, 'index.html'), 'utf8')).toContain('static');
+    expect(readFileSync(resolve(dist, 'detail/index.html'), 'utf8')).toContain('narrow');
+  });
+}, 120000);

@@ -48,7 +48,22 @@ export function answers(resources, types, sourceTypes) {
   };
   // a child's resource writes each instance's answer
   resources.forEach(({ r }, i) => r.each ? r.members().forEach(element => write(element, types[i][1])) : r.instances ? r.members().forEach(own => write(own, types[i])) : write(r, types[i]));
+  if (typeof globalThis.__exactViewport === 'function' && Resources.some(r => !r.gone && r.source === 'exactViewport' && usedByEffect(r.node))) {
+    globalThis.__exactViewport();
+  }
   return { answers: `[${out.join(',')}]`, open, readers, instances, ...(!globalThis.__exactProduction ? { urls } : {}) };
+}
+
+function usedByEffect(root) {
+  const seen = new Set(), stack = [root];
+  while (stack.length) {
+    const n = stack.pop();
+    if (!n || n.gone || seen.has(n)) continue;
+    seen.add(n);
+    if (n.effect) return true;
+    for (const o of n.obs) stack.push(o);
+  }
+  return false;
 }
 
 // The JS dev loop's checkpoint handoff. Its separate MIME type keeps rt.js's
