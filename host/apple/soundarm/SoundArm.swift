@@ -17,11 +17,197 @@
 // output at the first voice, never at boot.
 import AVFoundation
 import Foundation
+import QuartzCore
+#if canImport(ExactSoundRender)
+import ExactSoundRender
+#endif
 
 public typealias SoundLog = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
 
 /// A failure's text from a C reason buffer.
 private func text(_ reason: [CChar]) -> String { String(cString: reason) }
+
+/// Reference-counted decoded float planes for one sound file in one output
+/// format. Retained by both `PCMBank` and every live (or leaked) `SoundArm`,
+/// so evicting a cache entry never frees memory a CoreAudio render callback
+/// can still read.
+final class DecodedPlane {
+    let buffer: UnsafeMutablePointer<Float>
+    let frames: UInt32
+    let channels: Int
+    let sourceChannels: UInt32
+    let byteCount: Int
+
+    init(buffer: UnsafeMutablePointer<Float>, frames: UInt32, channels: Int, sourceChannels: UInt32) {
+        self.buffer = buffer
+        self.frames = frames
+        self.channels = channels
+        self.sourceChannels = sourceChannels
+        self.byteCount = Int(frames) * channels * MemoryLayout<Float>.stride
+    }
+
+    deinit {
+        buffer.deallocate()
+    }
+}
+
+/// File identity from `stat(2)` so replacing or overwriting a sound file
+/// invalidates cached PCM for that path.
+struct PCMFileStamp: Hashable {
+    let dev: dev_t
+    let ino: ino_t
+    let size: off_t
+    let mtimeSec: Int
+    let mtimeNsec: Int
+
+    static func of(_ path: String) -> PCMFileStamp? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return PCMFileStamp(dev: st.st_dev, ino: st.st_ino, size: st.st_size,
+                            mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec)
+    }
+}
+
+/// Thread-safe, bounded LRU cache of decoded PCM planes keyed by file identity
+/// and output format. Reopens after idle stops, same-format route changes, or
+/// media-services resets reuse decoded planes without re-reading or resampling.
+final class PCMBank {
+    static let defaultMaxBytes = 32 * 1024 * 1024
+    static let shared = PCMBank()
+
+    private struct Key: Hashable {
+        let path: String
+        let stamp: PCMFileStamp
+        let sampleRateBits: UInt64
+        let outputChannels: UInt32
+
+        init(path: String, stamp: PCMFileStamp, sampleRate: Double, outputChannels: UInt32) {
+            self.path = path
+            self.stamp = stamp
+            self.sampleRateBits = sampleRate.bitPattern
+            self.outputChannels = outputChannels
+        }
+    }
+
+    private struct Entry {
+        let plane: DecodedPlane
+        var lastUsed: UInt64
+    }
+
+    private let lock = NSLock()
+    private let maxBytes: Int
+    private var entries: [Key: Entry] = [:]
+    private var totalBytes = 0
+    private var tick: UInt64 = 0
+    private var decodeCount = 0
+
+    init(maxBytes: Int = PCMBank.defaultMaxBytes) {
+        self.maxBytes = maxBytes
+    }
+
+    var cachedBytes: Int {
+        lock.lock(); defer { lock.unlock() }
+        return totalBytes
+    }
+
+    var cachedCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return entries.count
+    }
+
+    var decodes: Int {
+        lock.lock(); defer { lock.unlock() }
+        return decodeCount
+    }
+
+    func load(_ path: String, sampleRate: Double, outputChannels: UInt32) -> DecodedPlane? {
+        guard sampleRate > 0, outputChannels > 0, let stamp = PCMFileStamp.of(path) else { return nil }
+        let key = Key(path: path, stamp: stamp, sampleRate: sampleRate, outputChannels: outputChannels)
+        lock.lock()
+        if var hit = entries[key] {
+            tick &+= 1
+            hit.lastUsed = tick
+            entries[key] = hit
+            lock.unlock()
+            return hit.plane
+        }
+        lock.unlock()
+
+        guard let plane = Self.decode(path, sampleRate: sampleRate, outputChannels: outputChannels) else { return nil }
+
+        lock.lock()
+        decodeCount += 1
+        // Drop stale entries for this path whose file stamp changed.
+        for oldKey in Array(entries.keys) where oldKey.path == path && oldKey.stamp != stamp {
+            if let removed = entries.removeValue(forKey: oldKey) {
+                totalBytes -= removed.plane.byteCount
+            }
+        }
+        if var existing = entries[key] {
+            tick &+= 1
+            existing.lastUsed = tick
+            entries[key] = existing
+            lock.unlock()
+            return existing.plane
+        }
+        if plane.byteCount <= maxBytes {
+            tick &+= 1
+            entries[key] = Entry(plane: plane, lastUsed: tick)
+            totalBytes += plane.byteCount
+            while totalBytes > maxBytes,
+                  let oldest = entries.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key,
+                  let removed = entries.removeValue(forKey: oldest) {
+                totalBytes -= removed.plane.byteCount
+            }
+        }
+        lock.unlock()
+        return plane
+    }
+
+    /// Reads `path`, converts its sample rate when it differs from `sampleRate`,
+    /// and bulk-copies its float planes as `exact_sound_set` reads them.
+    static func decode(_ path: String, sampleRate: Double, outputChannels: UInt32) -> DecodedPlane? {
+        guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
+              file.length > 0, file.length <= Int64(AVAudioFrameCount.max),
+              let read = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: read)) != nil else { return nil }
+        // The rate converted once, the channels mapped here.
+        var pcm = read
+        if file.processingFormat.sampleRate != sampleRate {
+            guard let target = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: file.processingFormat.channelCount),
+                  let converter = AVAudioConverter(from: file.processingFormat, to: target),
+                  let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(ceil(Double(read.frameLength) * sampleRate / file.processingFormat.sampleRate)) + 64) else { return nil }
+            var given = false
+            var error: NSError?
+            _ = converter.convert(to: out, error: &error) { _, status in
+                if given { status.pointee = .endOfStream; return nil }
+                given = true
+                status.pointee = .haveData
+                return read
+            }
+            guard error == nil else { return nil }
+            pcm = out
+        }
+        guard let data = pcm.floatChannelData, pcm.frameLength > 0, pcm.format.channelCount > 0 else { return nil }
+        let frames = Int(pcm.frameLength), inChannels = Int(pcm.format.channelCount)
+        // Planes as sound_render.h's `exact_sound_set` reads them.
+        let channels = outputChannels == 1 && inChannels >= 2 ? 2 : Int(outputChannels)
+        let plane = UnsafeMutablePointer<Float>.allocate(capacity: frames * channels)
+        let stride = pcm.stride
+        if stride == 1 {
+            for c in 0..<channels {
+                plane.advanced(by: c * frames).initialize(from: data[min(c, inChannels - 1)], count: frames)
+            }
+        } else {
+            for c in 0..<channels {
+                let src = data[min(c, inChannels - 1)]
+                let dst = plane.advanced(by: c * frames)
+                for f in 0..<frames { dst[f] = src[f * stride] }
+            }
+        }
+        return DecodedPlane(buffer: plane, frames: UInt32(frames), channels: channels, sourceChannels: UInt32(file.processingFormat.channelCount))
+    }
+}
 
 private final class SoundArm {
     /// Let go in `deinit` before the mixer it renders from is freed.
@@ -29,7 +215,9 @@ private final class SoundArm {
     let format: AVAudioFormat
     let mixer: OpaquePointer
     var source: AVAudioSourceNode?
-    var planes: [UnsafeMutablePointer<Float>] = []
+    /// Strong references to the ref-counted planes handed to `mixer`, kept alive
+    /// for as long as this arm lives (including if `letGo` leaks it).
+    var planes: [DecodedPlane] = []
     let context: UnsafeMutableRawPointer?
     let log: SoundLog?
     var started: [UInt64: Double] = [:]
@@ -88,9 +276,9 @@ private final class SoundArm {
     private func build(_ paths: [String], began: Double) -> String? {
         let output = CACurrentMediaTime()
         for (i, path) in paths.enumerated() {
-            if let (plane, frames, source) = load(path) {
-                planes.append(plane)
-                exact_sound_set(mixer, UInt32(i), plane, frames, source)
+            if let decoded = PCMBank.shared.load(path, sampleRate: format.sampleRate, outputChannels: format.channelCount) {
+                planes.append(decoded)
+                exact_sound_set(mixer, UInt32(i), decoded.buffer, decoded.frames, decoded.sourceChannels)
             } else {
                 say("sound: \((path as NSString).lastPathComponent) could not be read")
             }
@@ -113,7 +301,7 @@ private final class SoundArm {
         source = nil
         engine = nil
         exact_sound_mixer_free(mixer)
-        planes.forEach { $0.deallocate() }
+        planes = []
     }
 
     /// Starts the engine: nil, or why it did not.
@@ -138,43 +326,8 @@ private final class SoundArm {
         bytes.withUnsafeBufferPointer { log?(context, $0.baseAddress, $0.count) }
     }
 
-    /// The file's frames in the output format, as planes, and its own channel count, or nil.
-    func load(_ path: String) -> (UnsafeMutablePointer<Float>, UInt32, UInt32)? {
-        guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
-              let read = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
-              (try? file.read(into: read)) != nil else { return nil }
-        // The rate converted once, the channels mapped here.
-        var pcm = read
-        if file.processingFormat.sampleRate != format.sampleRate {
-            guard let target = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: file.processingFormat.channelCount),
-                  let converter = AVAudioConverter(from: file.processingFormat, to: target),
-                  let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(ceil(Double(read.frameLength) * format.sampleRate / file.processingFormat.sampleRate)) + 64) else { return nil }
-            var given = false
-            var error: NSError?
-            _ = converter.convert(to: out, error: &error) { _, status in
-                if given { status.pointee = .endOfStream; return nil }
-                given = true
-                status.pointee = .haveData
-                return read
-            }
-            guard error == nil else { return nil }
-            pcm = out
-        }
-        guard let data = pcm.floatChannelData, pcm.frameLength > 0 else { return nil }
-        let frames = Int(pcm.frameLength), inChannels = Int(pcm.format.channelCount)
-        // Planes as sound_render.h's `exact_sound_set` reads them.
-        let channels = format.channelCount == 1 && inChannels >= 2 ? 2 : Int(format.channelCount)
-        let plane = UnsafeMutablePointer<Float>.allocate(capacity: frames * channels)
-        for c in 0..<channels {
-            for f in 0..<frames {
-                plane[c * frames + f] = data[min(c, inChannels - 1)][f]
-            }
-        }
-        return (plane, UInt32(frames), UInt32(file.processingFormat.channelCount))
-    }
-
     /// False, the op not taken, while the ring has no room: the caller
-    /// keeps it for the next render (SoundOutput's backlog).
+    /// keeps it for the next render (SoundOutput's pending queue).
     func push(_ kind: UInt32, _ id: UInt64, _ sound: UInt32, _ at: Double, _ gain: Float, _ rate: Float, _ pan: Float, _ ramp: Double) -> Bool {
         guard exact_sound_room(mixer) > 0 else { return false }
         guard kind == 4 ? exact_sound_change(mixer, id, at, gain, rate, pan, ramp) : exact_sound_push(mixer, kind, id, sound, at, gain, rate, pan) else { return false }
@@ -225,7 +378,9 @@ private final class SoundArm {
 
 /// The output, its engine started when `start` (else by `exact_sound_engine`
 /// 1), or nil with why not in `reason` (`size` bytes, NUL-terminated).
-/// Every call is the main thread's, the mixer ring's one producer.
+/// `exact_sound_open` and `exact_sound_close` may run off the main thread;
+/// once attached, `exact_sound_op`, `exact_sound_counts` and
+/// `exact_sound_engine` run on the main thread, the mixer ring's one producer.
 @_cdecl("exact_sound_open")
 public func exact_sound_open(_ paths: UnsafePointer<UnsafePointer<CChar>?>?, _ count: Int, _ context: UnsafeMutableRawPointer?, _ log: SoundLog?, _ start: Bool, _ reason: UnsafeMutablePointer<CChar>?, _ size: Int) -> UnsafeMutableRawPointer? {
     let list = (0..<count).compactMap { paths?[$0].map { String(cString: $0) } }

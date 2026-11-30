@@ -77,20 +77,42 @@ extension Bundle {
 
 /// A 100 ms sample and an engine that keeps running through rests.
 private enum ClickOutput {
-    nonisolated(unsafe) static var clock = 0.0
-    nonisolated(unsafe) static var starts: [Double] = []
-    nonisolated(unsafe) static var voices: [UInt64: Double] = [:]
-    nonisolated(unsafe) static var closes = 0
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var _clock = 0.0
+    nonisolated(unsafe) private static var _starts: [Double] = []
+    nonisolated(unsafe) private static var _voices: [UInt64: Double] = [:]
+    nonisolated(unsafe) private static var _closes = 0
+    static var clock: Double {
+        get { lock.withLock { _clock } }
+        set { lock.withLock { _clock = newValue } }
+    }
+    static var starts: [Double] {
+        get { lock.withLock { _starts } }
+        set { lock.withLock { _starts = newValue } }
+    }
+    static var voices: [UInt64: Double] {
+        get { lock.withLock { _voices } }
+        set { lock.withLock { _voices = newValue } }
+    }
+    static var closes: Int {
+        get { lock.withLock { _closes } }
+        set { lock.withLock { _closes = newValue } }
+    }
     static let library = SoundLibrary(open: { _, _, _, _, _, _, _ in UnsafeMutableRawPointer(bitPattern: 1) },
         op: { _, kind, id, _, at, _, _, _, _ in
-            if kind == 1 { starts.append(at); voices[id] = at }
-            if kind == 2 { voices[id] = nil }
-            if kind == 3 { voices = [:] }
+            lock.withLock {
+                if kind == 1 { _starts.append(at); _voices[id] = at }
+                if kind == 2 { _voices[id] = nil }
+                if kind == 3 { _voices = [:] }
+            }
             return true
         }, counts: { _, out in
-            out?[0] = UInt64(voices.values.filter { clock < $0 + 0.1 }.count)
+            let live = lock.withLock { UInt64(_voices.values.filter { _clock < $0 + 0.1 }.count) }
+            out?[0] = live
             out?[3] = 1
-        }, engine: { _, _, _, _ in true }, close: { _ in closes += 1; voices = [:] })
+        }, engine: { _, _, _, _ in true }, close: { _ in
+            lock.withLock { _closes += 1; _voices = [:] }
+        })
 }
 
 /// UIKit lifecycle and the declared audio mode, with deterministic audio
@@ -205,6 +227,7 @@ final class PageFreezeIOSTests: XCTestCase {
         let play = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "play" })
         session.presenter.onPress?(play.id)
         session.apply(session.runtime.advance(now: 0))
+        waitFor("sound output open") { output.state["state"] as? String == "running" }
         XCTAssertFalse(ClickOutput.starts.isEmpty)
         XCTAssertEqual(word("transport"), "playing")
         // Background between the first 100 ms click and the 500 ms refill.
@@ -253,6 +276,7 @@ final class PageFreezeIOSTests: XCTestCase {
         let play = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "play" })
         session.presenter.onPress?(play.id)
         session.apply(session.runtime.advance(now: 0))
+        waitFor("sound output open") { output.state["state"] as? String == "running" }
         XCTAssertFalse(ClickOutput.starts.isEmpty)
         move(true)
         AudioSession.releaseSpeech(speech)
@@ -282,6 +306,7 @@ final class PageFreezeIOSTests: XCTestCase {
         let play = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "play" })
         session.presenter.onPress?(play.id)
         session.apply(session.runtime.advance(now: 0))
+        waitFor("sound output open") { output.state["state"] as? String == "running" }
         XCTAssertFalse(ClickOutput.starts.isEmpty)
         ClickOutput.clock = ExactEnv.t0 + 0.2
         move(true)
@@ -439,6 +464,7 @@ final class PageFreezeIOSTests: XCTestCase {
         let play = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "play" })
         session.presenter.onPress?(play.id)
         session.apply(session.runtime.advance(now: 0))
+        waitFor("sound output open") { output.state["state"] as? String == "running" }
         ClickOutput.clock = ExactEnv.t0 + 0.2
         move(true)
         XCTAssertFalse(PageFacts.frozen)
