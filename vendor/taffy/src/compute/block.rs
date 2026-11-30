@@ -329,7 +329,7 @@ use super::common::scrollable_overflow::{
     compute_scrollable_overflow_contribution, finalize_scrollable_overflow, ScrollableOverflowContainer,
 };
 use super::common::sizing_keyword::{
-    keyword_bounds, own_keyword_bounds, resolve_sizing_keyword,
+    has_keyword_bounds, keyword_bounds, own_keyword_bounds, resolve_sizing_keyword,
 };
 
 /// Per-child data that is accumulated and modified over the course of the layout algorithm
@@ -375,6 +375,10 @@ struct BlockItem {
     min_size: Size<Option<f32>>,
     /// The maximum allowable size of this item
     max_size: Size<Option<f32>>,
+    /// EXACT PATCH 87: whether the item has an aspect ratio.
+    has_ratio: bool,
+    /// EXACT PATCH 87: whether a minimum or maximum size is a content keyword.
+    keyword_bounds: bool,
 
     /// The overflow style of the item
     overflow: Point<Overflow>,
@@ -664,7 +668,7 @@ fn compute_inner(
 
     // EXACT PATCH 78: the items' keyword bounds, now that the width they stretch to is known.
     let inner_width = container_outer_width - content_box_inset.horizontal_axis_sum();
-    for item in items.iter_mut() {
+    for item in items.iter_mut().filter(|item| item.keyword_bounds) {
         let margins = item.margin.resolve_or_zero(Some(inner_width), |val, basis| tree.calc(val, basis));
         let stretch = f32_max(inner_width - margins.horizontal_axis_sum(), 0.0);
         let (min, max) =
@@ -1070,6 +1074,8 @@ fn generate_item_list(
                 size,
                 min_size,
                 max_size,
+                has_ratio: child_style.aspect_ratio().is_some(),
+                keyword_bounds: has_keyword_bounds(child_style.min_size(), child_style.max_size()),
                 overflow,
                 contain,
                 scrollbar_width: child_style.scrollbar_width(),

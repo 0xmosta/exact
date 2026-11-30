@@ -2626,3 +2626,23 @@ against the column laid out at both constraints) and the "flex column in a
 squeezed row" cases of `kernel/tests/it/fixtures/browser_intrinsic.tsv`
 against Chrome 159: a percentage height under the column's height that
 reaches a ratio, a nested wrapping column, and the two trees above.
+
+## Patch 87: items without a ratio or keyword bounds skip their helpers — to upstream
+
+The flex and block algorithms asked every item for its ratio's minimum width
+(patch 12) and its keyword bounds (patch 78), the flex cross size transferred
+every item's bounds through its ratio, and every container resolved its own
+sizes through its ratio. Each helper reads the box's style again to find
+that it has neither. An item now records, when it is generated, whether its
+style has an aspect ratio (`FlexItem::aspect_ratio`, `BlockItem::has_ratio`)
+and whether a minimum or maximum size is a content keyword
+(`keyword_bounds`), and those steps pass over the items that have neither;
+`container_sizes_through_ratio` returns the sizes of a style without a ratio
+as they are. Computed values are unchanged. In `bench/layout`, whose boxes
+have neither, the grid's ops take 0.81 to 0.95 of the time they did
+(`width-cell`, which lays cells out alone, the same), the feed's 0.92 to
+0.97, and those of `block`, the feed with its root and columns
+`display: block`, 0.88 to 0.98.
+
+**Held by** the ratio and keyword-bound suites of patches 12 and 78,
+unchanged, and `bench/layout`'s digests, equal before and after.
