@@ -755,8 +755,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// control)? Only its scrollable overflow reads this.
     pub item_is_form_control: bool,
     /// EXACT PATCH 85: does its measure function answer it by the width offered alone, whatever
-    /// height is offered, as a text whose lines wrap at that width does? Only a tree whose measure
-    /// function never reads the height offered reads this (`TaffyTree::set_heights_free`).
+    /// height is offered and whether that width is a known size, as a text whose lines wrap at that
+    /// width does? Read only of a node with a context, in a tree whose measure function never reads
+    /// the height offered (`TaffyTree::set_heights_free`). Patch 86 lays such a node out to answer
+    /// a probe of its height.
     pub item_measured_by_width: bool,
     /// Is it a compressible replaced element that is not a replaced element (a form control with
     /// an intrinsic size)? <https://drafts.csswg.org/css-sizing-3/#compressible>

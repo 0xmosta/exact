@@ -10,10 +10,12 @@ pub fn taffy_style(arena: &crate::arena::NodeArena, slot: u32) -> taffy::style::
         .get(slot)
         .or_else(|| arena.blocks.root_fits().block(arena.key(slot)));
     let mut s = super::style_in_block(arena, slot, block);
-    // A text answers by the width offered alone (Taffy's patch 85), but for one laid out as a
-    // grid, whose anonymous grid reads the height offered (`layout/text_item.rs`).
-    s.item_measured_by_width =
-        arena.node_type(slot) == crate::NodeType::Text && s.display != taffy::style::Display::Grid;
+    // A text answers by the width offered alone (Taffy's patches 85 and 86), but for one laid out
+    // as a grid, whose anonymous grid reads the height offered (`layout/text_item.rs`), and one in
+    // columns, which wraps at its known width.
+    s.item_measured_by_width = arena.node_type(slot) == crate::NodeType::Text
+        && s.display != taffy::style::Display::Grid
+        && s.rare.multicol.is_none();
     s
 }
 

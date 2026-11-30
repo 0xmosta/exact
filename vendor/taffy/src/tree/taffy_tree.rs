@@ -444,12 +444,22 @@ where
     ) -> LayoutOutput {
         // EXACT PATCH 85: a leaf measured by its width alone is asked under no height constraint, so
         // the heights its parent offers it (min-content, max-content, a line's) share one answer.
-        let inputs = match self.taffy.heights_free
-            && inputs.available_space.height != AvailableSpace::MaxContent
-            && self.taffy.nodes[node_id.into()].style.item_measured_by_width
-        {
-            true => LayoutInput { available_space: Size { height: AvailableSpace::MaxContent, ..inputs.available_space }, ..inputs },
-            false => inputs,
+        // EXACT PATCH 86: nor in its parent's height, unless a height of its own is a percentage of it;
+        // and its known sizes count as definite, which only a child would read.
+        let node = self.taffy.heights_free.then(|| &self.taffy.nodes[node_id.into()]);
+        let inputs = match node.filter(|node| node.has_context && node.style.item_measured_by_width) {
+            Some(node) => {
+                let style = &node.style;
+                let heights = [style.size.height, style.min_size.height, style.max_size.height];
+                let read = heights.iter().any(|height| height.into_raw().uses_percentage());
+                LayoutInput {
+                    available_space: Size { height: AvailableSpace::MaxContent, ..inputs.available_space },
+                    parent_size: Size { height: inputs.parent_size.height.filter(|_| read), ..inputs.parent_size },
+                    known_dimensions_are_definite: Size { width: true, height: true },
+                    ..inputs
+                }
+            }
+            None => inputs,
         };
         #[cfg(all(feature = "flexbox", feature = "grid", feature = "block_layout"))]
         if self.rec.is_some() {
@@ -706,10 +716,30 @@ where
                             tree.set_multicol_bounds(node_id, min, max);
                         }
                     }
-                    let style = &tree.taffy.nodes[node_key].style;
-                    let has_context = tree.taffy.nodes[node_key].has_context;
+                    let node = &tree.taffy.nodes[node_key];
+                    let style = &node.style;
+                    // EXACT PATCH 86: a leaf measured by its width alone, asked its height at a known width, is
+                    // laid out there, and that layout kept as its final layout at the size it answers. Patch
+                    // 80's outset box answers its parent apart from its layout, and patch 9's record holds only
+                    // the final layouts a parent asked for.
+                    let has_context = node.has_context;
+                    let laid_out = (tree.taffy.heights_free
+                        && has_context
+                        && style.item_measured_by_width
+                        && inputs.run_mode == RunMode::ComputeSize
+                        && inputs.axis != RequestedAxis::Horizontal
+                        && inputs.known_dimensions.width.is_some()
+                        && inputs.known_dimensions.height.is_none()
+                        && style.rare.outset == Rect::ZERO
+                        && !node.replay_tracked)
+                        .then_some(LayoutInput { run_mode: RunMode::PerformLayout, ..inputs });
                     let node_context = has_context.then(|| tree.taffy.node_context_data.get_mut(node_key)).flatten();
-                    (tree.measure_function)(inputs, node_id, node_context, style)
+                    let output = (tree.measure_function)(laid_out.unwrap_or(inputs), node_id, node_context, style);
+                    if let Some(laid_out) = laid_out {
+                        let at = LayoutInput { known_dimensions: output.size.map(Some), axis: RequestedAxis::Both, ..laid_out };
+                        tree.taffy.cache_store(node_id, &at, output);
+                    }
+                    output
                 }
             };
             if tree.taffy.size_counts_enabled {
@@ -2448,6 +2478,38 @@ mod tests {
         let ((keyed, exact), (shared, by_width)) = (lay_out(false), lay_out(true));
         assert_eq!(by_width, exact);
         assert!(shared < keyed, "{shared} measures by width, {keyed} by every height");
+    }
+
+    /// EXACT PATCH 86: a text stretched across a column of known width is measured once, its height
+    /// probe answering its final layout, which keeps the narrower width its measure gave.
+    #[test]
+    fn a_leaf_measured_by_width_is_laid_out_by_its_height_probe() {
+        let lay_out = |heights_free: bool| {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            taffy.set_heights_free(heights_free);
+            let text = taffy.new_leaf_with_context(Style { item_measured_by_width: true, ..Default::default() }, ()).unwrap();
+            let column = Style {
+                flex_direction: FlexDirection::Column,
+                size: Size { width: length(120.0), height: auto() },
+                ..Default::default()
+            };
+            let column = taffy.new_with_children(column, &[text]).unwrap();
+            // 100 px of text in one line 10 px tall, at any width it is offered.
+            let calls = Cell::new(0);
+            taffy
+                .compute_layout_with_measure(column, Size::MAX_CONTENT, |inputs, _, context, style| {
+                    compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| {
+                        calls.set(calls.get() + context.is_some() as usize);
+                        Size { width: 100.0, height: 10.0 }
+                    })
+                })
+                .unwrap();
+            (calls.get(), *taffy.layout(text).unwrap())
+        };
+        let ((thrice, final_layout), (once, probed)) = (lay_out(false), lay_out(true));
+        assert_eq!((thrice, once), (3, 1));
+        assert_eq!(probed, final_layout);
+        assert_eq!(probed.scrollable_overflow_rect.right(), 100.0);
     }
 
     #[test]
