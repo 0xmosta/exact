@@ -1,9 +1,11 @@
-// Taffy as the kernel configures it (the kernel's features, no rounding) on two flexbox trees: `grid`, N fixed 34x34
-// cells in a wrapping row (a bar and a one-line label in each, an absolutely positioned dot on some), and `feed`, N
-// rows of an avatar beside a growing column of a title and a body that wrap and a row of three buttons. Each op is a
-// frame's edit then a layout from the root, except `width-cell`, which lays each changed cell out alone from the input
-// Taffy kept for it, as the kernel replays a boundary. Prints µs per frame (median, p90), text measure calls per frame,
-// and a digest of the layout the op leaves.
+// Taffy as the kernel configures it (the kernel's features, no rounding) on three trees: `grid`, N fixed 34x34 cells
+// in a wrapping row (a bar and a one-line label in each, an absolutely positioned dot on some), `feed`, N rows of an
+// avatar beside a growing column of a title and a body that wrap and a row of three buttons, and `canvas`, N
+// absolutely positioned boxes in a block. Each op is a frame's edit then a layout from the root, except those named
+// `-cell` or `-block`, which lay each changed box out alone from the input Taffy kept for it, as the kernel replays a
+// boundary, and those named `-placed` or `-resized`, which lay out only what changed in it, its algorithm not run
+// again (`TaffyTree::place_with_measure`, `TaffyTree::place_moved`). Prints µs per frame (median, p90), text measure
+// calls per frame, and a digest of the layout the op leaves.
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use taffy::prelude::*;
@@ -363,6 +365,171 @@ fn grid(n: usize, frames: usize) -> Vec<Row> {
         );
         rows.push(("width-cell".into(), us, digest(&g.t, g.root), note));
     }
+
+    // As `width-cell`, but each bar is laid out alone at its new width, its cell's flow kept.
+    if wanted("grid", "width-resized") {
+        let mut g = Grid::new(n, true);
+        layout(&mut g.t, g.root);
+        let mut whole = 0;
+        let us = time(frames, |f| {
+            timed(|| {
+                for i in 0..n {
+                    let (cell, bar) = (g.cells[i], g.bars[i]);
+                    g.t.set_style_unmarked(bar, bar_style(bar_width(i, f)));
+                    g.t.mark_dirty_to(bar, bar);
+                    let (input, previous) = g.t.last_layout_input(cell).unwrap();
+                    if g.t
+                        .place_with_measure(cell, input, previous, |c| c == bar, measure)
+                        .is_none()
+                    {
+                        g.t.mark_dirty_to(cell, cell);
+                        g.t.compute_boundary_with_measure(cell, input, measure);
+                        whole += (f >= WARM) as usize;
+                    }
+                }
+            })
+        });
+        let note = format!("per frame: {} cells laid out whole", whole / frames);
+        rows.push(("width-resized".into(), us, digest(&g.t, g.root), note));
+    }
+
+    // `dot`, each changed cell laid out alone from the final layout Taffy saved for it, as the kernel replays a
+    // containing block (kernel/src/layout/absolute.rs), or, with `-placed`, only its absolute pass run.
+    for name in ["dot-cell", "dot-placed"] {
+        if !wanted("grid", name) {
+            continue;
+        }
+        let mut g = Grid::new(n, false);
+        g.cells
+            .iter()
+            .for_each(|&cell| g.t.track_layout_input(cell, true));
+        layout(&mut g.t, g.root);
+        let us = time(frames, |f| {
+            timed(|| {
+                for i in 0..n {
+                    let want = (i + f) % 2 == 0;
+                    let (cell, (dot, shown)) = (g.cells[i], &mut g.dots[i]);
+                    if want == *shown {
+                        continue;
+                    }
+                    let children: &[NodeId] = if want {
+                        &[g.bars[i], g.labels[i], *dot]
+                    } else {
+                        &[g.bars[i], g.labels[i]]
+                    };
+                    g.t.set_children_unmarked(cell, children);
+                    *shown = want;
+                    let (input, previous) = g.t.saved_layout(cell).unwrap();
+                    let placed = (name == "dot-placed")
+                        .then(|| {
+                            g.t.place_with_measure(cell, input, previous, |_| false, measure)
+                        })
+                        .flatten();
+                    let output = placed.unwrap_or_else(|| {
+                        g.t.mark_dirty_to(cell, cell);
+                        g.t.compute_boundary_with_measure(cell, input, measure)
+                    });
+                    // The dot lies inside the cell: its row reads nothing that changed.
+                    assert_eq!(output.size, previous.size);
+                }
+            })
+        });
+        rows.push((name.into(), us, digest(&g.t, g.root), String::new()));
+    }
+    rows
+}
+
+// ---- canvas ----
+
+struct Canvas {
+    t: TaffyTree<Text>,
+    root: NodeId,
+    canvas: NodeId,
+    boxes: Vec<NodeId>,
+}
+
+/// Box `i`'s style in frame `f`: a 10 to 39 px square at a left and top inset that move every frame.
+fn box_style(i: usize, f: usize) -> Style {
+    let t = f as f32 * 0.37 + i as f32;
+    let d = 10.0 + (i % 30) as f32;
+    Style {
+        position: Position::Absolute,
+        inset: Rect {
+            left: length((t * 7.3) % 680.0),
+            right: LengthPercentageAuto::auto(),
+            top: length((t * 3.1) % 1560.0),
+            bottom: LengthPercentageAuto::auto(),
+        },
+        size: Size {
+            width: length(d),
+            height: length(d),
+        },
+        ..base()
+    }
+}
+
+impl Canvas {
+    fn new(n: usize) -> Self {
+        let mut t = tree();
+        let boxes: Vec<_> = (0..n)
+            .map(|i| t.new_leaf(box_style(i, 0)).unwrap())
+            .collect();
+        let canvas = Style {
+            display: Display::Block,
+            position: Position::Relative,
+            overflow: Point {
+                x: Overflow::Hidden,
+                y: Overflow::Hidden,
+            },
+            size: Size {
+                width: length(720.0),
+                height: length(1600.0),
+            },
+            ..base()
+        };
+        let canvas = t.new_with_children(canvas, &boxes).unwrap();
+        t.track_layout_input(canvas, true);
+        let root = t.new_with_children(feed_root(720.0), &[canvas]).unwrap();
+        Canvas {
+            t,
+            root,
+            canvas,
+            boxes,
+        }
+    }
+}
+
+fn canvas(n: usize, frames: usize) -> Vec<Row> {
+    let mut rows = vec![];
+    // Every box moved by its insets each frame, then laid out from the root (`move`), the canvas replayed as the
+    // kernel replays a box that clips (`move-block`), or the boxes placed without the canvas's layout (`move-placed`).
+    for name in ["move", "move-block", "move-placed"] {
+        if !wanted("canvas", name) {
+            continue;
+        }
+        let mut g = Canvas::new(n);
+        layout(&mut g.t, g.root);
+        let us = time(frames, |f| {
+            timed(|| {
+                for i in 0..n {
+                    g.t.set_style_unmarked(g.boxes[i], box_style(i, f));
+                }
+                let (input, _) = g.t.last_layout_input(g.canvas).unwrap();
+                match name {
+                    "move" => {
+                        g.boxes.iter().for_each(|&b| g.t.mark_dirty(b).unwrap());
+                        layout(&mut g.t, g.root);
+                    }
+                    "move-block" => {
+                        g.boxes.iter().for_each(|&b| g.t.mark_dirty_to(b, g.canvas));
+                        g.t.compute_boundary_with_measure(g.canvas, input, measure);
+                    }
+                    _ => assert!(g.t.place_moved(g.canvas, g.boxes.iter().copied())),
+                }
+            })
+        });
+        rows.push((name.into(), us, digest(&g.t, g.root), String::new()));
+    }
     rows
 }
 
@@ -554,5 +721,8 @@ fn main() {
     }
     for n in [100, 400] {
         report("feed", n, feed(n, frames));
+    }
+    for n in [400, 1600] {
+        report("canvas", n, canvas(n, frames));
     }
 }

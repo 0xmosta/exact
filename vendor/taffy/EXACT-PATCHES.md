@@ -2626,3 +2626,94 @@ against the column laid out at both constraints) and the "flex column in a
 squeezed row" cases of `kernel/tests/it/fixtures/browser_intrinsic.tsv`
 against Chrome 159: a percentage height under the column's height that
 reaches a ratio, a nested wrapping column, and the two trees above.
+
+## Patch 94: boxes their insets alone moved are placed without their block — Exact only
+
+A block container's absolute pass puts a child whose left and top insets are
+lengths, and whose right and bottom are `auto`, at its padding box's origin
+plus inset plus margin (CSS 2.1 §10.3.7, §10.6.4); with its width and height
+given, the child's size reads neither inset. When only such children's insets
+changed since the container was laid out, and it holds nothing in flow,
+`place_moved` (`compute/block/moved.rs`) writes what the container's layout
+would: those children's locations, and the container's scrollable overflow
+(the union of its children's contributions, and a scroll container's end
+padding), in its layout, its cached final layout and its replay record
+(`set_location`, `set_scrollable_overflow`). `moves_alone` and `places_moved`
+say which boxes and containers qualify: no right-to-left direction, native
+clearance (patch 75), outset (patch 80), bars (patch 81), columns, boxes it
+holds but is not the parent of (patch 20, and patch 83's fixed boxes), a
+replaced container, a `fixed` child, percentage or calc insets, `auto` sizes
+or keyword bounds. Where the container is dirty, keeps no replay record, or
+its overflow then reaches into its parent's further or less far, it returns
+false and the caller lays the container out. `style_rc_mut` hands the kernel
+a node's style to change in place, without invalidation, as
+`set_style_unmarked` writes one: a box whose insets alone changed keeps its
+caches (`kernel/src/layout/absolute.rs` `placed`), and one that moves every
+frame is not hashed to be shared. The kernel places no box on a hoisted
+box's way up (a `fixed` descendant's), nor while exclusions, flow or
+fragments exist. In `bench/layout`'s `canvas`, where 400 or 1,600 boxes
+move each frame in a block that clips, placing them (`move-placed`) takes
+0.23 and 0.25 of the time the block's replay took (`move-block`).
+
+**Held by** `kernel/src/layout/absolute_tests.rs` (frames and scroll extents
+bit for bit against a fresh engine: canvases that show, clip, hide or scroll
+their overflow, a border, end padding, a box past the edge, moves the
+absolute pass reads more of, and random moves of nested boxes), and in debug
+by `kernel/src/layout/absolute.rs` `place_moved`, which lays a copy of the
+tree out the general way and compares every placed box and the container.
+
+## Patch 95: a flex container whose absolutely positioned children alone changed keeps its flow — Exact only
+
+No step of the flex algorithm before the absolute pass reads an absolutely
+positioned child (CSS Flexbox §4.1). Where the kernel shows that only such
+children of a flex container came, went or moved (`kernel/src/layout/
+absolute.rs` `absolute_boundary`), `TaffyTree::place_with_measure` keeps the
+container's flow as its final layout left it: it runs the absolute pass alone,
+lays hidden children out as `compute_preliminary` does, gives each in-flow item
+the order its index gives it, and sets the container's scrollable overflow to
+the union of the flow's (each in-flow item's contribution as
+`calculate_flex_item` adds it, with a scroll container's end padding past the
+item's margin box before its relative offset, patch 67) and the absolute
+pass's, in its layout, its cached final layout and its replay record
+(`compute/flexbox/placed.rs`). Patch 83's `fixed` children are out of flow
+too, and the pass places those the container contains. It answers None, and
+the caller lays the container out, for another box, a dirty one, a
+right-to-left one, a replaced, outset (patch 80) or barred (patch 81) one, a
+marked root, one holding nothing in flow and one holding boxes it is not the
+parent of. The kernel keeps a containing block's flow also where the block
+is the box that clips and holds the change. In `bench/layout`'s grid, where a dot is made in or dropped from
+every cell each frame, the cells' absolute passes alone (`dot-placed`) take
+0.28 of the time each cell's replay took (`dot-cell`), and 0.15 of a layout
+from the root (`dot`).
+
+**Held by** `kernel/src/layout/absolute_tests.rs` (frames and scroll extents
+bit for bit against a fresh engine) and, in debug, by `kernel/src/layout/
+replay.rs`, which lays such a container out the general way on a copy of the
+tree (each in a tree of up to 512 boxes, the first in a larger one) and
+compares its output and every shown child's layout.
+
+## Patch 96: an item resized across a single line keeps the line — Exact only
+
+In a single-line flex container of definite cross size the line is that size
+(CSS Flexbox §9.4 step 8), so an item's cross size moves no other item. Where
+an item's engine style changed in its cross size alone (the kernel's
+`resized_alone`, against its parent's direction), between lengths, and the
+item is a leaf that measures nothing (its main size does not read its cross
+size), is not replaced, has no ratio, cross-axis bound or `auto` cross margin,
+and no item of the line is aligned by its baseline, `place_with_measure`
+lays that item out at its main size and position as they stood and at the
+cross size and position steps 7, 11 and 14 give it (`resize`, in
+`calculate_flex_item`'s order of sums), takes a row's first baseline from its
+first item, and then places the absolutely positioned children and the
+overflow as patch 95 does. The container's size must be given and definite
+on both axes, and it may have no keyword bounds; anything else answers None.
+The kernel asks it of a boundary whose child alone was resized. In
+`bench/layout`'s grid of cells that clip, where each bar's width changes,
+the bars laid out alone (`width-resized`) take 0.38 to 0.42 of the time
+each cell's replay took (`width-cell`).
+
+**Held by** `kernel/src/layout/absolute_tests.rs`
+`an_item_resized_across_its_line_is_placed_alone` (each alignment, a margin,
+a row's baseline, a relative item in a scroll container with end padding,
+and the cases laid out whole: a bound, a resize along the line, a wrapping
+container) and the debug comparison of patch 95.

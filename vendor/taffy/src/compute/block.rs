@@ -1,5 +1,7 @@
 //! Computes the CSS block layout algorithm in the case that the block container being laid out contains only block-level boxes
 mod inflow;
+#[cfg(feature = "taffy_tree")]
+mod moved;
 
 use inflow::perform_final_layout_on_in_flow_children;
 use crate::geometry::{FloatInsets, Line, Point, Rect, Size};
