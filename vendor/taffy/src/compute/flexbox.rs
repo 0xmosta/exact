@@ -1,6 +1,10 @@
 //! Computes the [flexbox](https://css-tricks.com/snippets/css/a-guide-to-flexbox/) layout algorithm on [`TaffyTree`](crate::TaffyTree) according to the [spec](https://www.w3.org/TR/css-flexbox-1/)
 mod main_size;
 mod cross_size;
+#[cfg(feature = "content_size")]
+mod placed;
+#[cfg(feature = "content_size")]
+pub(crate) use placed::place_children;
 use main_size::*;
 use cross_size::*;
 

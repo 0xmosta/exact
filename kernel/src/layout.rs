@@ -31,6 +31,7 @@ use measurement::{MeasureContext, Measurement};
 pub(crate) mod order;
 mod publication;
 mod rebuild;
+mod replay;
 pub mod size_cache;
 mod table;
 pub(crate) mod text_item;
@@ -503,6 +504,7 @@ impl LayoutTree {
         self.field_minima.remove(&node);
         self.button_records.remove(&node);
         self.deferred.remove(&node);
+        self.absolute.moved.remove(&node);
         self.walks.remove(&node);
         if let Some(slot) = self.slots.remove(&node) {
             for anon in self.tables.forget(slot) {
@@ -542,10 +544,18 @@ impl LayoutTree {
         self.write_style(node, style);
     }
 
-    fn write_style(&mut self, node: NodeId, style: taffy::style::Style) {
-        if self.taffy.style(node).is_ok_and(|old| *old == style) {
-            return;
+    fn write_style(&mut self, node: NodeId, mut style: taffy::style::Style) {
+        if let Ok(old) = self.taffy.style(node) {
+            if *old == style {
+                return;
+            }
+            let inset = std::mem::replace(&mut style.inset, old.inset);
+            if inset != old.inset && *old == style {
+                return self.placed(node, inset);
+            }
+            style.inset = inset;
         }
+        let resized = self.resized_alone(node, &mut style);
         // A changed position changes which box contains which absolute one, and so does
         // a box becoming or stopping being a bar (LLP 1123 D12), which is laid out
         // `position: absolute` in its parent's slot and no containing block's
@@ -564,6 +574,9 @@ impl LayoutTree {
             self.repositioned(node);
         }
         self.clear_measurements(node);
+        if resized {
+            self.absolute.resized.insert(node);
+        }
         self.taffy.track_layout_input(node, replayable(&style));
         let style = self.share(style);
         self.taffy.set_style_unmarked(node, style);
@@ -788,13 +801,19 @@ impl LayoutTree {
             let held = local
                 .then(|| self.boundary_for(node, root, &deferred, &mut walks))
                 .flatten();
-            let block = (local && held.is_none())
+            // The block keeps its flow where it is the box that holds the
+            // change anyway.
+            let block = local
                 .then(|| self.absolute_boundary(node, root, &deferred))
-                .flatten();
+                .flatten()
+                .filter(|&b| held.is_none_or(|h| h == b));
             blocks.extend(block);
-            match held.or(block) {
+            match block.or(held) {
                 Some(boundary) => {
-                    contained.push((node, boundary));
+                    let resized = block.is_none()
+                        && self.absolute.resized.contains(&node)
+                        && self.taffy.parent(node) == Some(boundary);
+                    contained.push((node, boundary, block.is_some(), resized));
                     boundaries.insert(boundary);
                 }
                 None => {
@@ -803,8 +822,8 @@ impl LayoutTree {
                 }
             }
         }
-        for (node, boundary) in contained {
-            self.taffy.mark_dirty_to(node, boundary);
+        for (node, boundary, block, resized) in contained {
+            self.mark_contained(node, boundary, block, resized);
         }
         deferred.clear();
         walks.clear();
@@ -845,6 +864,7 @@ impl LayoutTree {
             })
             .collect();
         replays.sort_by(|a, b| b.0.cmp(&a.0).then(u64::from(a.1).cmp(&u64::from(b.1))));
+        self.absolute.placing = blocks;
         replays
             .into_iter()
             .map(|(_, node, input, output)| (node, input, output))
@@ -852,6 +872,7 @@ impl LayoutTree {
     }
 
     fn clear_measurements(&mut self, node: NodeId) {
+        self.absolute.resized.remove(&node);
         if let Some(context) = self.taffy.get_node_context_mut(node) {
             context.measurements.clear();
             context.fit_natural = None;
@@ -862,7 +883,7 @@ impl LayoutTree {
     /// Whether a node needs layout.
     pub fn is_dirty(&self, node: NodeId) -> bool {
         self.taffy.dirty(node).unwrap_or(true)
-            || self.deferred.keys().any(|&dirty| {
+            || (self.deferred.keys().chain(&self.absolute.moved)).any(|&dirty| {
                 let mut at = Some(dirty);
                 while let Some(n) = at {
                     if n == node {
@@ -981,6 +1002,7 @@ impl LayoutTree {
             }
         }
         self.refresh_hoists();
+        self.sort_moved(root, arena);
         let boundaries = self.prepare_boundaries(root, offer, arena);
         self.hoist_paths_prior.clear();
         let available = Size {
@@ -1310,38 +1332,17 @@ impl LayoutTree {
                 Baselines::from_first(first_baseline.map(|b| b + inset.top + offset));
             output
         };
+        absolute::place_moved(&mut self.taffy, &mut self.absolute, available, &mut measure);
+        let _held = replay::replay(
+            &mut self.taffy,
+            &baselines_unread,
+            &mut self.absolute,
+            boundaries,
+            &mut measure,
+        )?;
         #[cfg(test)]
         {
-            self.boundary_replays = 0;
-        }
-        for (node, input, previous) in boundaries {
-            let mut output = self
-                .taffy
-                .compute_boundary_with_measure(node, input, &mut measure);
-            // Both axes clip here; the changed internal extent is published on
-            // this box but cannot contribute to an ancestor's scrollable extent.
-            // A containing block that does not clip (`absolute.rs`) contributes
-            // only where its overflow passes its border box.
-            if self.taffy.style(node).is_ok_and(boundary_style)
-                || absolute::same_reach(&output, &previous)
-            {
-                output.scrollable_overflow_rect = previous.scrollable_overflow_rect;
-            }
-            if baselines_unread.contains(&node) {
-                output.baselines = previous.baselines;
-            }
-            if output != previous {
-                if let Some(parent) = self.taffy.parent(node) {
-                    self.taffy
-                        .mark_dirty(parent)
-                        .map_err(|e| LayoutError::Engine(format!("boundary: {e:?}")))?;
-                }
-            } else {
-                #[cfg(test)]
-                {
-                    self.boundary_replays += 1;
-                }
-            }
+            self.boundary_replays = _held;
         }
         // `&mut measure`, as the boundaries take it: one measure type, so the
         // engine's algorithms compile once (by value, every app carried two
