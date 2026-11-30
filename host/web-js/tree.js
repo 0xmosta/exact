@@ -1,6 +1,6 @@
 // The element tree: elements built or adopted from a rendered page, their props and styles, and view ids.
 import { markdownText } from './markdown.js';
-import { oneActivation, suppressedInvocation, releaseAsset as rel } from './elements.js';
+import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
 import { listRow, listOwner, fieldText, renderMarkup } from './navigation.js';
 import { Docs } from './document.js';
 import { Refusal } from './shape.js';
@@ -43,7 +43,7 @@ export function h(p, tag, cls, attrs, text, ns) {
       else if (k === 'autofocus') autofocusProp(e, attrs[k] !== 'false');
       else if (k === 'draggable' && PropHooks.draggable) PropHooks.draggable(e, attrs[k]);
       else {
-        e.setAttribute(k, rel(k, attrs[k]));
+        e.setAttribute(k, assetUrl(tag, k, rel(k, attrs[k]), e));
         if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
       }
     if (tag === 'a') Links?.made(e, attrs);
@@ -118,7 +118,7 @@ function adopt(p, tag, cls, attrs) {
   if (attrs) {
     const rendered = Links && tag === 'a' ? e.getAttribute('rel') : null;
     for (const k in attrs) {
-      const v = rel(k, attrs[k]);
+      const v = assetUrl(tag, k, rel(k, attrs[k]), e);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
       else if (e.getAttribute(k) !== String(v)) e.setAttribute(k, v);
@@ -230,15 +230,16 @@ export function P(e, name, f) {
   if (name === 'data-scrolldocument') trackDoc(e);
   const fx = effect(() => {
     let v = f();
-    v = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));
+    const raw = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));
+    v = assetUrl(e.localName, name, raw, e);
     if (name === 'tabindex') e.exactAuthoredTabIndex = v;
     // A URL that navigates is written only if the web host's policy takes it (navigation.js `navigableURL`): a refused
     // link loses its `href`. An iframe's `src` and `sandbox` are iframes.js's `PropHooks`.
     if (name === 'href' && v != null && (!navigable(v) || v === '')) v = null;
     // no material, cleared as the runner clears it (bridge.rs `prop_value`)
     if (name === 'backgroundMaterial' && v === 'none') v = null;
-    if (name === 'src' && e.localName === 'img' && e.$authoredSrc !== v) {
-      e.$authoredSrc = v;
+    if (name === 'src' && e.localName === 'img' && e.$authoredSrc !== raw) {
+      e.$authoredSrc = raw;
       e.$srcGen = (e.$srcGen ?? 0) + 1;
     }
     if (PropHooks[name]?.(e, v)) return;

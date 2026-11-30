@@ -7,6 +7,7 @@ import { readManifest, webAppManifest } from '../../scripts/app.mjs';
 import { webManifestAtBase } from '../../scripts/web-head.mjs';
 import { installData } from '../../scripts/install-page.mjs';
 import { serveBuildTree } from '../web/serve.mjs';
+import { builtFile } from './content-names.mjs';
 import { renderer, sitePages } from './render.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
@@ -428,8 +429,10 @@ engineTest.chromium.each(['media', 'markdown', 'head', 'head-whitespace', 'one-o
     const made = await build(dir); expect(made.status, made.output).toBe(0);
     const dist = resolve(dir, 'dist'), html = readFileSync(resolve(dist, 'index.html'), 'utf8');
     if (kind === 'media') {
-      expect(html).toContain('src="./assets/pixel.svg"'); expect(html).toContain('poster="./assets/pixel.svg"');
-      expect(html).not.toContain('src="/app/assets/pixel.svg"');
+      const pixel = builtFile(dist, 'assets/pixel.svg');
+      expect(pixel).toMatch(/^assets\/pixel-[A-Za-z0-9_-]{8}\.svg$/);
+      expect(html).toContain(`src="./${pixel}"`); expect(html).toContain(`poster="./${pixel}"`);
+      expect(html).not.toContain('src="/app/assets/pixel');
       expect(html).not.toContain('/../'); expect(html).toContain('src="/app/outside.svg"');
       // A static host has no generation rewriting or router fallback.
       const server = createServer((req, res) => {
@@ -450,8 +453,9 @@ engineTest.chromium.each(['media', 'markdown', 'head', 'head-whitespace', 'one-o
         await page.goto(origin + '/app/item');
         await page.waitForFunction(() => document.querySelector('[data-testid="picture"]')?.naturalWidth > 0);
         await page.getByTestId('replace-item').click(); await page.waitForURL('**/app/kept?q=1#part');
-        for (const id of ['picture', 'relative-picture', 'dot-picture']) expect(await page.getByTestId(id).last().evaluate(e => new URL(e.src).pathname)).toMatch(/^\/app\/\.exact\/gen\/[a-f0-9]{32}\/assets\/pixel.svg$/);
-        expect(await page.getByTestId('movie').last().evaluate(e => new URL(e.poster).pathname)).toContain('/assets/pixel.svg');
+        const hashedPath = new RegExp(`^/app/\\.exact/gen/[a-f0-9]{32}/${pixel.replace('.', '\\.')}$`);
+        for (const id of ['picture', 'relative-picture', 'dot-picture']) expect(await page.getByTestId(id).last().evaluate(e => new URL(e.src).pathname)).toMatch(hashedPath);
+        expect(await page.getByTestId('movie').last().evaluate(e => new URL(e.poster).pathname)).toContain(`/${pixel}`);
       });
     } else if (kind === 'markdown') {
       expect(html).toContain('href="/app/item"');

@@ -242,7 +242,7 @@ const Seq = {
 function load() {
   if (loads.Glue || clock.agent || typeof requestAnimationFrame !== 'function') return;
   loadOnce(loads, "Glue", () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => import('./sound-glue.js'))
-    .then(() => { Output = globalThis.exact.installSound({ files: Table.map(r => r[0]), log: say, origin: () => clock.start }); flush(); }), err => say(`sound: unavailable: ${err.message}`));
+    .then(() => { Output = globalThis.exact.installSound({ files: Table.map(r => r[3] ?? r[0]), log: say, origin: () => clock.start }); flush(); }), err => say(`sound: unavailable: ${err.message}`));
 }
 function flush() {
   if (Sounds.settling) Ops = Ops.filter(op => op.op !== 'play' && op.op !== 'haptic');
@@ -250,7 +250,7 @@ function flush() {
   else if (Output) { if (Ops.length) Output.ops(Ops.splice(0)); }
   else load();
 }
-/** `table`: the plan's sounds, `[src, frames, rate]` each (host/web-js/src/main.rs). */
+/** `table`: the plan's sounds, `[src, frames, rate, fetchSrc?]` each (host/web-js/src/main.rs). */
 export function install(table) {
   watchOutput();
   Table = table;

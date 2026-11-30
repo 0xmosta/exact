@@ -2,17 +2,327 @@
 // or code the build bundles names, is written as `<stem>-<hash>.<ext>`, and a host may keep it for good. `routes.json`
 // `files` maps each such file from the name it had (a chunk, which had none, from its own) to the name it is written as.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { rolldown } from 'rolldown';
 import { parseSync, Visitor } from 'rolldown/utils';
 
+const insertHash = (name, hash) => {
+  const slash = name.lastIndexOf('/'), dot = name.lastIndexOf('.');
+  return dot > slash + 1 ? `${name.slice(0, dot)}-${hash}${name.slice(dot)}` : `${name}-${hash}`;
+};
+
 /** `name` with the first 8 base64url characters of `bytes`' SHA-256 before its extension: 48 bits, as Rolldown's
- * `[hash]`. */
+ * `[hash]`. Extensionless names and leading-dot basenames take the suffix at the end. */
 export function contentName(name, bytes) {
-  const dot = name.lastIndexOf('.'), hash = createHash('sha256').update(bytes).digest('base64url').slice(0, 8);
-  return `${name.slice(0, dot)}-${hash}${name.slice(dot)}`;
+  return insertHash(name, createHash('sha256').update(bytes).digest('base64url').slice(0, 8));
+}
+
+const isSafeAssetSegments = (segments) => segments.length >= 2 && segments[0] === 'assets'
+  && segments.every((s, i) => s.length > 0 && s !== '.' && s !== '..' && !s.includes('\\') && !s.includes('\0') && (i === 0 || !s.startsWith('.')));
+
+function parseAssetRef(raw) {
+  if (typeof raw !== 'string' || !raw.includes('assets/')) return null;
+  const q = raw.search(/[?#]/), base = q < 0 ? raw : raw.slice(0, q), suffix = q < 0 ? '' : raw.slice(q);
+  const match = /^(\.\/|\/)?(assets\/.+)$/.exec(base);
+  if (!match) return null;
+  const prefix = match[1] ?? '', encoded = match[2];
+  if (!isSafeAssetSegments(encoded.split('/'))) return null;
+  let decoded;
+  try { decoded = decodeURIComponent(encoded); } catch { return null; }
+  if (!isSafeAssetSegments(decoded.split('/')) || /\.html?$/i.test(decoded)) return null;
+  return { prefix, encoded, decoded, suffix };
+}
+
+/** No-op asset hasher for `--serve-frame` builds whose `/assets/` are served live from `appDir`. */
+export const noopAssetHasher = () => ({ hash: () => null, rewrite: (v) => v });
+
+/** Lazily content-hash author files under `out/assets/` while keeping their fixed-name copies on disk (LLP 1153.004).
+ * Each hashed copy is written beside the original and recorded in `contentFiles` (`routes.json` `files`) so hosts serve
+ * it as `immutable` while fixed-name paths keep working with `no-cache`. */
+export function createAssetHasher(out, contentFiles) {
+  const cache = new Map();
+  let rootChecked = false, assetsRoot = null;
+  const ensure = (decoded) => {
+    if (cache.has(decoded)) return cache.get(decoded);
+    if (!rootChecked) {
+      rootChecked = true;
+      const dir = resolve(out, 'assets');
+      assetsRoot = existsSync(dir) ? realpathSync(dir) : null;
+    }
+    if (!assetsRoot) { cache.set(decoded, null); return null; }
+    const src = resolve(out, decoded);
+    if (!statSync(src, { throwIfNoEntry: false })?.isFile() || !realpathSync(src).startsWith(assetsRoot + sep)) {
+      cache.set(decoded, null);
+      return null;
+    }
+    const bytes = readFileSync(src);
+    const hash = createHash('sha256').update(bytes).digest('base64url').slice(0, 8);
+    const hashed = insertHash(decoded, hash);
+    const dst = resolve(out, hashed);
+    if (existsSync(dst) && !readFileSync(dst).equals(bytes)) {
+      cache.set(decoded, null);
+      return null;
+    }
+    if (!existsSync(dst)) writeFileSync(dst, bytes);
+    contentFiles[decoded] = hashed;
+    const entry = { rel: decoded, hashed, hash };
+    cache.set(decoded, entry);
+    return entry;
+  };
+  return {
+    hash(raw) {
+      const ref = parseAssetRef(raw);
+      return ref ? ensure(ref.decoded) : null;
+    },
+    rewrite(raw) {
+      const ref = parseAssetRef(raw);
+      if (!ref) return raw;
+      const entry = ensure(ref.decoded);
+      if (!entry) return raw;
+      const path = ref.encoded === ref.decoded ? entry.hashed : entry.hashed.split('/').map(encodeURIComponent).join('/');
+      return `${ref.prefix}${path}${ref.suffix}`;
+    },
+  };
+}
+
+/** Rewrite static `assets/` references inside CSS `url(...)` functions, skipping comments and other strings. */
+export function rewriteCssAssets(css, assets) {
+  if (!css || !css.includes('assets/')) return css;
+  let out = '', kept = 0, i = 0;
+  const n = css.length;
+  const skipString = (q) => {
+    i++;
+    while (i < n && css[i] !== q) i += css[i] === '\\' ? 2 : 1;
+    if (i < n) i++;
+  };
+  while (i < n) {
+    const c = css[i];
+    if (c === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      i = end < 0 ? n : end + 2;
+    } else if (c === '"' || c === "'") {
+      skipString(c);
+    } else if ((c === 'u' || c === 'U') && /^url\(/i.test(css.slice(i, i + 4)) && (i === 0 || !/[A-Za-z0-9_-]/.test(css[i - 1]))) {
+      i += 4;
+      while (i < n && /\s/.test(css[i])) i++;
+      if (i < n && (css[i] === '"' || css[i] === "'")) {
+        const q = css[i], start = i + 1;
+        skipString(q);
+        const end = i - 1;
+        if (end >= start && css[end] === q) {
+          const raw = css.slice(start, end);
+          if (!raw.includes('\\')) {
+            const next = assets.rewrite(raw);
+            if (next !== raw) { out += css.slice(kept, start) + next; kept = end; }
+          }
+        }
+      } else {
+        const start = i;
+        while (i < n && !/[\s)]/.test(css[i])) i += css[i] === '\\' ? 2 : 1;
+        const raw = css.slice(start, i);
+        if (raw && !raw.includes('\\')) {
+          const next = assets.rewrite(raw);
+          if (next !== raw) { out += css.slice(kept, start) + next; kept = i; }
+        }
+      }
+    } else {
+      i++;
+    }
+  }
+  return kept ? out + css.slice(kept) : css;
+}
+
+/** Rewrite static `assets/` `href` attributes on `<link>` tags (font preloads and app icons). */
+export function rewriteHtmlHrefAssets(html, assets) {
+  if (!html || !html.includes('assets/')) return html;
+  return html.replace(/(<link\b[^>]*?\bhref=)(["'])([^"']+)\2/gi, (match, before, quote, href) => {
+    const decoded = href.replace(/&amp;/g, '&');
+    const next = assets.rewrite(decoded);
+    return next === decoded ? match : `${before}${quote}${next.replace(/&/g, '&amp;')}${quote}`;
+  });
+}
+
+/** Rewrite `assets/` icon and screenshot URLs in a web app manifest, respecting non-root `siteBase`. */
+export function rewriteManifestAssets(manifest, assets, siteBase = '/') {
+  const rewriteSrc = (src) => {
+    if (typeof src !== 'string') return src;
+    if (siteBase !== '/' && src.startsWith(siteBase)) {
+      const rest = src.slice(siteBase.length), next = assets.rewrite(rest);
+      return next === rest ? src : siteBase + next;
+    }
+    return assets.rewrite(src);
+  };
+  const mapIcons = (list) => list?.map((entry) => (entry && typeof entry.src === 'string' ? { ...entry, src: rewriteSrc(entry.src) } : entry));
+  return {
+    ...manifest,
+    ...(manifest.icons ? { icons: mapIcons(manifest.icons) } : {}),
+    ...(manifest.screenshots ? { screenshots: mapIcons(manifest.screenshots) } : {}),
+    ...(manifest.shortcuts ? { shortcuts: manifest.shortcuts.map((s) => (s?.icons ? { ...s, icons: mapIcons(s.icons) } : s)) } : {}),
+  };
+}
+
+/** Attach content-hashed fetch URLs as a 4th element on `sounds.flag` rows so `sounds.js` keeps authored names for
+ * lookup and journaling while fetching immutable URLs. */
+export function rewriteSoundTable(rawJson, assets) {
+  const rows = JSON.parse(rawJson);
+  let changed = false;
+  const next = rows.map((row) => {
+    const hashed = assets.rewrite(row[0]);
+    if (hashed === row[0]) return row;
+    changed = true;
+    return [row[0], row[1], row[2], hashed];
+  });
+  return changed ? JSON.stringify(next) : rawJson;
+}
+
+const isMediaAttr = (tag, prop) => (prop === 'src' && (tag === 'img' || tag === 'video' || tag === 'audio'))
+  || (prop === 'poster' && tag === 'video')
+  || (prop === 'mediaArtwork' && (tag === 'video' || tag === 'audio'));
+
+const propKey = (prop) => (prop.key?.type === 'Literal' ? String(prop.key.value) : prop.key?.type === 'Identifier' && !prop.computed ? prop.key.name : null);
+
+/** Collect `{ 'assets/...': '<hash>' }` for non-HTML `assets/` files referenced by media elements in compiled `app.js`
+ * (including mount-template parameters and dynamic `P` bindings), leaving non-media paths untouched. */
+export function collectMediaAssetHashes(planCode, assets) {
+  if (!planCode || !planCode.includes('assets/')) return null;
+  const program = parseSync('app.js', planCode).program;
+  const candidates = new Set(), paramSinks = new Set(), excludedLiterals = new Set();
+  const calls = [], allStrings = [];
+  let hasDynamicMedia = false;
+
+  const isStaticStringExpr = (node) => {
+    if (!node) return false;
+    if (node.type === 'Literal') return typeof node.value === 'string' || node.value === null;
+    if (node.type === 'TemplateLiteral') return node.expressions.length === 0;
+    if (node.type === 'ConditionalExpression') return isStaticStringExpr(node.consequent) && isStaticStringExpr(node.alternate);
+    if (node.type === 'LogicalExpression') return isStaticStringExpr(node.left) && isStaticStringExpr(node.right);
+    return false;
+  };
+  const collectExprStrings = (node, into = candidates) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'Literal' && typeof node.value === 'string') { into.add(into === excludedLiterals ? node.start : node.value); return; }
+    if (node.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis[0]?.value?.cooked != null) {
+      into.add(into === excludedLiterals ? node.start : node.quasis[0].value.cooked);
+      return;
+    }
+    for (const k in node) {
+      const v = node[k];
+      if (Array.isArray(v)) for (const item of v) collectExprStrings(item, into);
+      else if (v && typeof v === 'object' && typeof v.type === 'string') collectExprStrings(v, into);
+    }
+  };
+
+  const scopes = [{ name: null, params: new Map(), vars: new Map() }];
+  const lookupVar = (name) => {
+    for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].vars.has(name)) return scopes[i].vars.get(name);
+    return undefined;
+  };
+  const currentFn = () => {
+    for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].name) return scopes[i];
+    return null;
+  };
+
+  const walk = (node, parentVarName = null) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      allStrings.push([node.start, node.value]);
+      return;
+    }
+    if (node.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis[0]?.value?.cooked != null) {
+      allStrings.push([node.start, node.quasis[0].value.cooked]);
+      return;
+    }
+    if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
+      const fnName = node.id?.name ?? parentVarName;
+      const params = new Map();
+      for (let i = 0; i < (node.params?.length ?? 0); i++) if (node.params[i]?.type === 'Identifier') params.set(node.params[i].name, i);
+      scopes.push({ name: fnName, params, vars: new Map() });
+      walk(node.body);
+      scopes.pop();
+      return;
+    }
+    if (node.type === 'VariableDeclarator') {
+      const varName = node.id?.type === 'Identifier' ? node.id.name : null;
+      if (varName && node.init?.type === 'CallExpression' && node.init.callee?.type === 'Identifier' && node.init.callee.name === 'h'
+        && node.init.arguments[1]?.type === 'Literal' && typeof node.init.arguments[1].value === 'string') {
+        scopes.at(-1).vars.set(varName, node.init.arguments[1].value);
+      }
+      walk(node.id);
+      walk(node.init, varName);
+      return;
+    }
+    if (node.type === 'CallExpression' && node.callee?.type === 'Identifier') {
+      const callee = node.callee.name;
+      const enclosing = currentFn();
+      if (callee === 'h' && node.arguments[1]?.type === 'Literal' && typeof node.arguments[1].value === 'string' && node.arguments[3]?.type === 'ObjectExpression') {
+        const tag = node.arguments[1].value;
+        for (const prop of node.arguments[3].properties) {
+          if (prop.type !== 'Property') continue;
+          const key = propKey(prop);
+          if (!key) continue;
+          if (isMediaAttr(tag, key)) {
+            if (prop.value?.type === 'Literal' && typeof prop.value.value === 'string') candidates.add(prop.value.value);
+            else if (prop.value?.type === 'Identifier' && enclosing?.params.has(prop.value.name)) paramSinks.add(`${enclosing.name}\0${enclosing.params.get(prop.value.name)}`);
+            else hasDynamicMedia = true;
+          } else if ((tag === 'iframe' && key === 'src') || key === 'href' || key.startsWith('data-datatransfer')) {
+            if (prop.value?.type === 'Literal') excludedLiterals.add(prop.value.start);
+          }
+        }
+      } else if (callee === 'P' && node.arguments[1]?.type === 'Literal' && typeof node.arguments[1].value === 'string') {
+        const prop = node.arguments[1].value;
+        const elTag = node.arguments[0]?.type === 'Identifier' ? lookupVar(node.arguments[0].name) : undefined;
+        const target = prop === 'poster' || prop === 'mediaArtwork' ? elTag === undefined || elTag === 'video' || elTag === 'audio'
+          : prop === 'src' ? elTag === 'img' || elTag === 'video' || elTag === 'audio' || (elTag === undefined && node.arguments[0]?.type !== 'Literal') : false;
+        if (target) {
+          const fn = node.arguments[2];
+          collectExprStrings(fn);
+          const body = fn?.type === 'ArrowFunctionExpression' || fn?.type === 'FunctionExpression' ? fn.body : fn;
+          if (!isStaticStringExpr(body)) hasDynamicMedia = true;
+        }
+      } else if (callee === 'hd') {
+        for (const arg of node.arguments) collectExprStrings(arg, excludedLiterals);
+      } else {
+        calls.push({ callee, args: node.arguments, enclosing });
+      }
+    }
+    for (const k in node) {
+      if (k === 'start' || k === 'end') continue;
+      const v = node[k];
+      if (Array.isArray(v)) for (const item of v) walk(item);
+      else if (v && typeof v === 'object' && typeof v.type === 'string') walk(v);
+    }
+  };
+  walk(program);
+
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const call of calls) {
+      for (let i = 0; i < call.args.length; i++) {
+        if (!paramSinks.has(`${call.callee}\0${i}`)) continue;
+        const arg = call.args[i];
+        if (arg?.type === 'Literal' && typeof arg.value === 'string') candidates.add(arg.value);
+        else if (arg?.type === 'Identifier' && call.enclosing?.params.has(arg.name)) {
+          const key = `${call.enclosing.name}\0${call.enclosing.params.get(arg.name)}`;
+          if (!paramSinks.has(key)) { paramSinks.add(key); grew = true; }
+        } else {
+          hasDynamicMedia = true;
+        }
+      }
+    }
+  }
+
+  if (hasDynamicMedia) {
+    for (const [start, value] of allStrings) if (!excludedLiterals.has(start)) candidates.add(value);
+  }
+
+  const hashes = {};
+  for (const raw of candidates) {
+    const entry = assets.hash(raw);
+    if (entry) hashes[entry.rel] = entry.hash;
+  }
+  return Object.keys(hashes).length ? hashes : null;
 }
 
 /** A Rolldown plugin that writes each renamed file's new name where one of Exact's own modules (`own(id)`) names it: a

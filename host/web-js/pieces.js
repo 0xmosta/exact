@@ -2,7 +2,7 @@
 // native module views, presence, motion, text flow, page geometry, the Markdown editor and the web host's input piece.
 import { rt as Link } from './rt-link.js';
 import { committedCanvas } from './request-send.js';
-import { releaseAsset as rel } from './elements.js';
+import { releaseAsset as rel, assetUrl } from './elements.js';
 import { liveById, sheetLeaves, inertAncestor } from './navigation.js';
 import { startDecoration, decorationPiece } from './editor.js';
 import { Owner, onEnd, onMount, preparedScope, effect, eq, say, inflight, data, journal, After, Before, Finishes, Hosts, Probes, Media } from './rt.js';
@@ -64,7 +64,7 @@ function gpuBinding(e, name) {
       x.root = document.getElementById('exact-root');
       ((x.compat ??= {}).inputs ??= {}).app = data.appId;
       // a release's asset path, as the wasm glue's `localAssetURL` (LLP 1098 D6)
-      x.assetURL = v => rel('src', v);
+      x.assetURL = v => assetUrl('img', 'src', rel('src', v));
       // The GPU glue's name NUL JSON wire reaches the reserved readers in facts.js.
       let written = '';
       x.writeIn ??= t => {

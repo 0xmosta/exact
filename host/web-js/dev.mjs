@@ -20,6 +20,7 @@ import { acceptsHTML, appDocumentPath, webRequestURL } from '../../scripts/origi
 import { appDigest, compilerError, compilerWarnings, INPUT_TREE, OUTPUT, listenOn, oneScheme } from '../../scripts/agent-launch.mjs';
 import { builtSettings } from '../../js/bake/src/__exact_env.mjs';
 import { alsoOnIPv6Loopback, appManifestDigest, appSources, buildFileCards, listenDelay, replaceBuild, saveTrace, sendStaticBody, watchLauncher, webContentType } from '../web/serve.mjs';
+import { sendDevBody } from '../web/compression.mjs';
 import { generationFile, generationOf, generationPath, servedFile } from '../web/generations.mjs';
 import { besidePattern } from '../web/beside.mjs';
 import { agentParameters } from '../web/navigation/agent-parameters.js';
@@ -1306,7 +1307,7 @@ for(;;){
       }
       body += client(seq, logicRevision, { numbered: !!found.id && found.id === publishedGeneration && !/^\/(assets|deck)\//.test(found.route) });
     }
-    sendStaticBody(req, res, body, { 'content-type': webContentType(found.route), 'cache-control': 'no-store' }, found.status);
+    sendDevBody(req, res, found.route, body, { 'content-type': webContentType(found.route) }, sendStaticBody, found.status);
   });
   // The attach channel's driver (dev-attach.mjs); an upgrade to anything else is closed, as with no listener.
   server.on('upgrade', (req, socket, head) => { if (!attach.upgrade(req, socket, head)) socket.destroy(); });

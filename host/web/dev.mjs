@@ -34,6 +34,7 @@ import { pluginOnLoopback, remoteArgs } from '../../scripts/forma-remote.mjs'; i
 import { designDigest, patchDesign } from '../../scripts/forma-patch.mjs';
 import { relayChannel, serveCommands, serveReport, streamFrame } from '../../scripts/forma-builds.mjs';
 import { captureAssets, assetCards, alsoOnIPv6Loopback, freePort, listenDelay, applyShaderTreeChange, sendStaticBody, watchLauncher, applyStaticChange, applyStaticTreeChange, builtAppMatches, developmentOpenPage, readDevGenerationAsync, readStaticFileAsync, readWebRequest, readModuleFile, reflectShaderFiles, saveTrace, retainDevGeneration, shaderInterfaceDigests, syncStaticTree, watchStaticTrees, webContentType, webEnvelope, devGenerationDigest, MODULE_FILES, moduleCards } from './serve.mjs';
+import { sendDevBody } from './compression.mjs';
 import { fileURLToPath } from 'node:url';
 const argv = guardFlags('web', process.argv.slice(2)); // --help, or a flag it does not take, before anything starts
 const devFlags = parseDevLaunchFlags(argv);
@@ -1385,8 +1386,7 @@ const serve = async (req, res) => {
     }
     if (!retained) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end(); return; }
     const { name, body } = retained;
-    res.writeHead(200, { 'content-type': name === 'exact.json' ? 'application/vnd.exact.envelope+json' : webContentType('/' + name), 'cache-control': 'no-store' });
-    res.end(req.method === 'HEAD' ? undefined : body);
+    sendDevBody(req, res, '/' + name, body, { 'content-type': name === 'exact.json' ? 'application/vnd.exact.envelope+json' : webContentType('/' + name) }, sendStaticBody);
     return;
   }
   // A plan's source map by its SHA-256, for a parent loop that was told the card (above).
@@ -1472,7 +1472,7 @@ const serve = async (req, res) => {
     const first = current ? `<meta name="exact-dev-generation" content="${JSON.stringify(announcement()).replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`)}">\n` : '';
     if (index) body = body.toString().replace('<script type="module" src="./glue.js"></script>', `${first}<script type="module" src="./glue.js"></script>\n<script type="module" src="./dev.js"></script>`);
     body = installer.page(found.route, body, access);
-    sendStaticBody(req, res, body, { 'content-type': webContentType(found.route), ...(index ? { vary: 'Accept' } : {}), 'cache-control': 'no-store' });
+    sendDevBody(req, res, found.route, body, { 'content-type': webContentType(found.route), ...(index ? { vary: 'Accept' } : {}) }, sendStaticBody);
   } catch { try { res.writeHead(404); res.end(); } catch { /* mid-write */ } }
 };
 const server = early?.server ?? createServer({ maxHeaderSize: 128 * 1024 }, serve);

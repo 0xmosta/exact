@@ -208,7 +208,7 @@ test.each(['created', 'adopted'])('a literal draggable node goes through the pro
     serverNode.setAttribute('draggable', 'true');
     root.append(serverNode);
   }
-  const ctx = vm.createContext({ document, Adopt, listOwner, Paint: null, Links: null, rel: (_, value) => value });
+  const ctx = vm.createContext({ document, Adopt, listOwner, Paint: null, Links: null, rel: (_, value) => value, assetUrl: (_, __, value) => value });
   vm.runInContext(declarations('./tree.js', ['h', 'at', 'adopt', 'NOT_DOM', 'PropHooks']) + '\nthis.PropHooks = PropHooks;', ctx);
   installOn(document, ctx.PropHooks);
   const card = ctx.h(root, 'div', 0, attrs, 0);

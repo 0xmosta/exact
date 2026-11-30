@@ -18,6 +18,7 @@ import { compilerFrom, freshCompiler, toolEnv } from '../../scripts/tools.mjs';
 import { childTreeOptions, stopBuildTree } from '../web/dev-startup.mjs';
 import { watchDirectoryInputs } from '../web/dev-watch.mjs';
 import { buildFileCards, buildTreeFileAsync as buildTreeFile, copyStaticTreeIfPresent, replaceBuild, sendStaticBody, webContentType } from '../web/serve.mjs';
+import { sendDevBody } from '../web/compression.mjs';
 import { EXE, frameFixturePath, frameURL } from './module.mjs';
 
 /** The gallery's build cache: under the app's nearest `node_modules` (which
@@ -297,7 +298,7 @@ function previewLoop({ app, root, appDist, base, label, cache, frame, inputs, qu
     res.on('close', end);
   }
 
-  const send = (req, res, found, body) => sendStaticBody(req, res, body ?? readFileSync(found.path), { 'content-type': webContentType(found.route), 'cache-control': 'no-store' });
+  const send = (req, res, found, body) => sendDevBody(req, res, found.route, body ?? readFileSync(found.path), { 'content-type': webContentType(found.route) }, sendStaticBody);
 
   async function publicFile(req, res, rest) {
     const captured = built && await buildTreeFile(dist, rest, '');

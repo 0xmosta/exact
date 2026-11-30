@@ -9,6 +9,7 @@
 // so a late `pause`, `timeupdate` or refused play never reaches whatever now
 // holds its place (jukebox F1, F5, F6, F20).
 import { onEnd, onMount, preparedScope, inflight, journal, data, clock } from "./rt.js"; import { liveById } from "./navigation.js";
+import { releaseAsset as rel, assetUrl } from "./elements.js";
 import { loadOnce } from '../web/load-once.js';
 
 const loads = {};
@@ -49,7 +50,7 @@ function enqueue(e) {
   Dirty.add(e);
   if (loads.Glue) return;
   inflight.n++;
-  loadOnce(loads, "Glue", () => new Promise(r => requestAnimationFrame(r)).then(() => { globalThis.exact ??= {}; return import("./media-glue.js"); })
+  loadOnce(loads, "Glue", () => new Promise(r => requestAnimationFrame(r)).then(() => { (globalThis.exact ??= {}).assetURL ??= v => assetUrl("img", "src", rel("src", v)); return import("./media-glue.js"); })
     .then(() => { Install = globalThis.exact.installMedia; flush(); }), err => { Dirty.clear(); journal.push(`media: unavailable: ${err.message}`); }).finally(() => inflight.n--);
 }
 function install(e) {
@@ -64,7 +65,7 @@ export const mediaPiece = () => loads.Glue;
 export function media(e, attrs) {
   if (typeof requestAnimationFrame !== "function" || globalThis.__exactRender) return;
   const props = {};
-  for (const k in attrs) if (!k.startsWith("data-")) props[k] = BOOL.has(k) ? "true" : attrs[k];
+  for (const k in attrs) if (!k.startsWith("data-")) props[k] = BOOL.has(k) ? "true" : assetUrl(e.localName, k, rel(k, attrs[k]));
   e.$media = {
     retired: false,
     mounted: false,

@@ -340,3 +340,40 @@ fn a_named_build_goes_against_the_earlier_one_the_browser_holds() {
     );
     drop(served);
 }
+
+#[test]
+fn content_hashed_author_assets_are_immutable_while_fixed_names_revalidate() {
+    let dir = dist("author-asset-cache");
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    let bytes = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    std::fs::write(dir.join("assets/hero.svg"), bytes).unwrap();
+    std::fs::write(dir.join("assets/hero-Ab12Cd34.svg"), bytes).unwrap();
+    std::fs::write(
+        dir.join("routes.json"),
+        r#"{"routes":[],"files":{"assets/hero.svg":"assets/hero-Ab12Cd34.svg"}}"#,
+    )
+    .unwrap();
+    let served = launch(&dir, None, b"wasm");
+    for (url, expected_cache) in [
+        (
+            "/assets/hero-Ab12Cd34.svg",
+            "public, max-age=31536000, immutable",
+        ),
+        ("/assets/hero.svg", "no-cache"),
+    ] {
+        let (status, headers, body) =
+            fetch_bytes(served.addr, &format!("GET {url} HTTP/1.1\r\n\r\n"));
+        assert_eq!(status, 200);
+        assert_eq!(body, bytes);
+        assert_eq!(header(&headers, "cache-control"), Some(expected_cache));
+        let etag = header(&headers, "etag").expect("etag").to_string();
+        let (status, headers, empty) = fetch_bytes(
+            served.addr,
+            &format!("GET {url} HTTP/1.1\r\nIf-None-Match: {etag}\r\n\r\n"),
+        );
+        assert_eq!((status, empty.len()), (304, 0));
+        assert_eq!(header(&headers, "cache-control"), Some(expected_cache));
+        assert_eq!(header(&headers, "etag"), Some(etag.as_str()));
+    }
+    drop(served);
+}

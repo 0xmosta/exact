@@ -47,3 +47,22 @@ export function acceptedEncodings(header = '') {
 }
 export const matchesETag = (header, etag) => typeof header === 'string'
   && header.split(',').some(tag => { const t = tag.trim(); return t === '*' || t.replace(/^W\//, '') === etag; });
+
+/** Static author assets under `/assets/` and `/deck/` (not injected HTML documents) validate via ETag in dev. */
+export const isDevAsset = route => /^\/(assets|deck)\//.test(route) && !/\.html?$/i.test(route);
+
+/** Serve a dev-server response: author assets get `ETag` + `Cache-Control: no-cache` with `304` on `If-None-Match`
+ * (keeping `Range` and `HEAD` intact via `sendBody`); all other dev responses keep `Cache-Control: no-store`. */
+export function sendDevBody(req, res, route, body, headers, sendBody, status = 200) {
+  if (status === 200 && isDevAsset(route)) {
+    const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
+    const etag = `"${bodyDigest(bytes)}"`;
+    if (!req.headers.range && matchesETag(req.headers['if-none-match'], etag)) {
+      res.writeHead(304, { 'cache-control': 'no-cache', etag, ...(headers.vary ? { vary: headers.vary } : {}) });
+      res.end();
+      return;
+    }
+    return sendBody(req, res, bytes, { ...headers, 'cache-control': 'no-cache', etag }, status);
+  }
+  return sendBody(req, res, body, { ...headers, 'cache-control': 'no-store' }, status);
+}

@@ -69,6 +69,29 @@ export const releaseAsset = (k, v) => (k === "src" || k === "poster") && /^\/(as
     catch { return false; }
   })()) ? "." + v : v;
 
+// Replaced at build time with `{ "assets/...": "<hash>" }` for referenced media assets (LLP 1153.004); stays `null`
+// when unused so the bundler folds `assetUrl` away.
+const ASSET_HASHES = null;
+export function assetUrl(tag, k, v, e) {
+  if (!ASSET_HASHES) return v;
+  let out = v;
+  if (typeof v === "string" && ((k === "src" && (tag === "img" || tag === "video" || tag === "audio")) || (k === "poster" && tag === "video"))) {
+    const q = v.search(/[?#]/), base = q < 0 ? v : v.slice(0, q), m = /^(\.\/|\/)?(assets\/.+)$/.exec(base);
+    if (m) {
+      let rel = m[2];
+      try { rel = decodeURIComponent(rel); } catch { rel = null; }
+      const hash = rel && Object.hasOwn(ASSET_HASHES, rel) ? ASSET_HASHES[rel] : null;
+      if (hash) {
+        const slash = rel.lastIndexOf("/"), dot = rel.lastIndexOf(".");
+        const named = dot > slash + 1 ? `${rel.slice(0, dot)}-${hash}${rel.slice(dot)}` : `${rel}-${hash}`;
+        out = `${m[1] ?? ""}${m[2] === rel ? named : named.split("/").map(encodeURIComponent).join("/")}${q < 0 ? "" : v.slice(q)}`;
+      }
+    }
+  }
+  if (e && k === "src" && tag === "img") e.$unhashedSrc = out !== v ? v : null;
+  return out;
+}
+
 // An image's `load` and `error` (LLP 1011 §2) as HTML `<img>` fires them, once per source, the error with its message (glue.js `imageEvents`); a symbol fires neither. A tinted raster paints
 // through its CSS mask (element.rs `host_css`), a CORS fetch: from an origin that sends no CORS headers it paints nothing, so a CORS probe of the source decides. An adopted page's image may have settled before this attached.
 const IMAGE_ERROR = "the image did not load", CORS_ERROR = "a tinted image from another origin needs CORS (Access-Control-Allow-Origin)", Probes = new Map(), srcOf = e => e.$why != null ? `why:${e.$why}` : e.currentSrc, verdictKey = (e, src) => `${e.$srcGen ?? 0}\0${e.getAttribute("src") ?? ""}\0${e.getAttribute("data-exact-picture") ?? ""}\0${e.getAttribute("data-app-src") ?? ""}\0${src}`; // `$why`: a package picture's refusal (pictures.js), which an image's `error` says
