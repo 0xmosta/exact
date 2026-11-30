@@ -25,11 +25,125 @@ pub struct Executor {
     wake: UnixStream,
     note: Option<String>,
 }
-/// The Linux host's transports: rustls over ureq and the portable WebSocket.
+static DEFAULT_USER_AGENT: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+fn sanitize_ua_token(raw: &str) -> String {
+    raw.bytes()
+        .filter(|&b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+        .map(char::from)
+        .collect()
+}
+
+fn platform_ua_label() -> &'static str {
+    #[cfg(target_os = "android")]
+    {
+        "Android"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "Linux"
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "Windows"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "macOS"
+    }
+    #[cfg(not(any(
+        target_os = "android",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "macos"
+    )))]
+    {
+        "Exact"
+    }
+}
+
+/// Coarse, privacy-preserving default `User-Agent` (`<Name>/<version> (<OS>)`)
+/// derived from the binary's `compat.json` (no device model or OS build ID).
+pub(crate) fn default_user_agent_from_compat(compat: &str) -> String {
+    let receipt: serde_json::Value = serde_json::from_str(compat).unwrap_or_default();
+    let display_name = receipt["embedded"]["displayName"]
+        .as_str()
+        .map(sanitize_ua_token)
+        .filter(|s| !s.is_empty());
+    let app_tail = receipt["inputs"]["app"]
+        .as_str()
+        .and_then(|id| id.rsplit('.').next())
+        .map(sanitize_ua_token)
+        .filter(|s| !s.is_empty());
+    let exe_name = Some(sanitize_ua_token(&crate::frames::app_name())).filter(|s| !s.is_empty());
+    let name = display_name
+        .or(app_tail)
+        .or(exe_name)
+        .unwrap_or_else(|| "Exact".to_string());
+    let version = receipt["embedded"]["version"]
+        .as_str()
+        .map(sanitize_ua_token)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "1".to_string());
+    format!("{name}/{version} ({})", platform_ua_label())
+}
+
+/// Record the app's default `User-Agent` from `compat.json` before portable
+/// transports open requests or WebSockets.
+pub(crate) fn configure_user_agent_from_compat(compat: &str) {
+    let receipt: serde_json::Value = serde_json::from_str(compat).unwrap_or_default();
+    let has_identity = receipt["embedded"]["displayName"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty())
+        || receipt["inputs"]["app"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        || receipt["embedded"]["version"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty());
+    let mut guard = DEFAULT_USER_AGENT
+        .write()
+        .unwrap_or_else(|e| e.into_inner());
+    if has_identity || guard.is_none() {
+        *guard = Some(default_user_agent_from_compat(compat));
+    }
+}
+
+/// The default `User-Agent` for portable HTTP and WebSocket transports.
+pub(crate) fn default_user_agent() -> String {
+    DEFAULT_USER_AGENT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| default_user_agent_from_compat(""))
+}
+
+/// The portable host's transports: rustls over ureq and the portable WebSocket,
+/// both carrying the app's coarse default `User-Agent`.
 fn portable_host() -> ibex2::host::Host {
+    let ua = default_user_agent();
     ibex2::host::Host::with_transports(
-        Box::new(ibex2::transport::RustlsHttpTransport::new()),
-        Box::new(ibex2::transport::websocket::TcpSocketTransport::new()),
+        Box::new(ibex2::transport::RustlsHttpTransport::new().with_user_agent(ua.clone())),
+        Box::new(ibex2::transport::websocket::TcpSocketTransport::new().with_user_agent(ua)),
     )
 }
 
@@ -225,5 +339,40 @@ fn listen_module() -> exact_executor::listen::Module {
         buffered: exact_listen_buffered,
         view: exact_listen_view,
         close: exact_listen_close,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_user_agent_sanitizes_display_name_and_version() {
+        let compat = r#"{"embedded":{"displayName":"Weather Light","version":"2.3.4"},"inputs":{"app":"com.exact.weather"}}"#;
+        assert_eq!(
+            default_user_agent_from_compat(compat),
+            format!("WeatherLight/2.3.4 ({})", platform_ua_label())
+        );
+    }
+
+    #[test]
+    fn default_user_agent_falls_back_to_bundle_id_tail_when_name_has_no_ascii_tokens() {
+        let compat = r#"{"embedded":{"displayName":"天気","version":""},"inputs":{"app":"com.example.tenki"}}"#;
+        assert_eq!(
+            default_user_agent_from_compat(compat),
+            format!("tenki/1 ({})", platform_ua_label())
+        );
+    }
+
+    #[test]
+    fn default_user_agent_strips_crlf_and_non_token_characters() {
+        let compat =
+            r#"{"embedded":{"displayName":"Bad/App\r\nX-Inject: 1","version":"1.0\r\n(evil)"}}"#;
+        let ua = default_user_agent_from_compat(compat);
+        assert!(!ua.contains('\r') && !ua.contains('\n'), "{ua}");
+        assert_eq!(
+            ua,
+            format!("BadAppX-Inject1/1.0evil ({})", platform_ua_label())
+        );
     }
 }

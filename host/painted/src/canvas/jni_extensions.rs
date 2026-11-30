@@ -23,9 +23,11 @@ pub fn agent() -> bool {
     exact_runner::agent::carried()
 }
 
-/// Retire idle HTTP keep-alive pools after Android replaces the default network.
+/// Retire idle HTTP keep-alive pools and close live WebSockets after Android
+/// replaces or loses the default network.
 pub fn reset_http_pool() {
     ibex2::transport::retire_idle_http_pools();
+    ibex2::transport::close_live_websockets();
 }
 
 /// The frame and input clock, ms, without waiting for the owner's thread

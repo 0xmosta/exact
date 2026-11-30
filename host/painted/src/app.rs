@@ -981,6 +981,7 @@ pub(crate) fn row_reuse() -> bool {
 
 /// Apply the baked development boundary before a carrier starts worker threads.
 pub fn prepare_environment(compat: &str) {
+    crate::executor::configure_user_agent_from_compat(compat);
     if exact_runner::delivery::production(compat) {
         ignore_development_variables();
     }

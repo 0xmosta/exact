@@ -315,7 +315,9 @@ impl Downloads {
     fn with(policy: Policy, disk: Option<disk::Disk>) -> Arc<Self> {
         Arc::new(Self {
             policy,
-            transport: Box::new(RustlsHttpTransport::new()),
+            transport: Box::new(
+                RustlsHttpTransport::new().with_user_agent(crate::executor::default_user_agent()),
+            ),
             queue: Mutex::new(VecDeque::new()),
             queued: Condvar::new(),
             running: AtomicUsize::new(0),

@@ -106,8 +106,10 @@ fn refusal(e: Refusal) -> &'static str {
     }
 }
 fn carrier(v: &Value, ceiling: &str) -> Result<Carrier, &'static str> {
-    let host =
-        ibex2::host::Host::with_transport(Box::new(ibex2::transport::RustlsHttpTransport::new()));
+    let host = ibex2::host::Host::with_transport(Box::new(
+        ibex2::transport::RustlsHttpTransport::new()
+            .with_user_agent(crate::executor::default_user_agent()),
+    ));
     let fetch = host.endow(grants(string(v, "authority")?)?).fetch;
     let fetch = fetch.with_gate(Arc::new(Ceiling(host.endow(grants(ceiling)?).fetch)));
     let origin = match string(v, "origin")? {

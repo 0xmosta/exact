@@ -58,6 +58,11 @@ pub mod darwin_websocket;
     )
 ))]
 pub mod websocket;
+#[cfg(all(
+    feature = "websocket",
+    any(not(target_vendor = "apple"), feature = "portable-http")
+))]
+pub use websocket::close_live_websockets;
 #[cfg(windows)]
 mod windows_connect;
 

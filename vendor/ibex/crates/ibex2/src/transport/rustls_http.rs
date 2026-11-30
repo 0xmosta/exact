@@ -109,6 +109,7 @@ pub struct RustlsHttpTransport {
     // once for the transport too, so validation, TLS selection, and every
     // pooled agent always describe the same route.
     proxy: Option<ureq::Proxy>,
+    user_agent: Option<String>,
 }
 impl RustlsHttpTransport {
     pub fn new() -> Self {
@@ -120,7 +121,17 @@ impl RustlsHttpTransport {
                 generation: None,
             }),
             proxy: ureq::Proxy::try_from_env(),
+            user_agent: None,
         }
+    }
+    /// Default `User-Agent` header sent when a request supplies none.
+    /// Explicit per-request `User-Agent` headers always take precedence.
+    pub fn with_user_agent(mut self, user_agent: impl Into<String>) -> Self {
+        let ua = user_agent.into();
+        if !ua.is_empty() && ua.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+            self.user_agent = Some(ua);
+        }
+        self
     }
     #[cfg(test)]
     fn new_with_generation(generation: Arc<std::sync::atomic::AtomicU64>) -> Self {
@@ -131,6 +142,7 @@ impl RustlsHttpTransport {
                 generation: Some(generation),
             }),
             proxy: ureq::Proxy::try_from_env(),
+            user_agent: None,
         }
     }
     pub fn roots(&self) -> Roots {
@@ -146,7 +158,7 @@ impl RustlsHttpTransport {
                 proxied: self.proxy.is_some(),
             });
         let agent = ureq::Agent::with_parts(
-            agent_config(tls, self.proxy.clone()),
+            agent_config(tls, self.proxy.clone(), self.user_agent.as_deref()),
             connector,
             Resolver(context.clone()),
         );
@@ -240,8 +252,12 @@ const GLOBAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// (Exact patch 46).
 const IDLE_SEND: Duration = Duration::from_secs(60);
 
-fn agent_config(tls: bool, proxy: Option<ureq::Proxy>) -> ureq::config::Config {
-    let builder = ureq::Agent::config_builder()
+fn agent_config(
+    tls: bool,
+    proxy: Option<ureq::Proxy>,
+    user_agent: Option<&str>,
+) -> ureq::config::Config {
+    let mut builder = ureq::Agent::config_builder()
         .proxy(proxy)
         .max_redirects(0)
         .max_redirects_will_error(false)
@@ -250,6 +266,9 @@ fn agent_config(tls: bool, proxy: Option<ureq::Proxy>) -> ureq::config::Config {
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(15)))
         .timeout_recv_body(Some(Duration::from_secs(15)));
+    if let Some(ua) = user_agent {
+        builder = builder.user_agent(ua);
+    }
     if tls {
         builder.tls_config(tls_config().0.clone()).build()
     } else {
@@ -2052,6 +2071,62 @@ mod tests {
         assert!(
             !redirect_get.contains("content-length:"),
             "303 GET unexpectedly sent Content-Length:\n{redirect_get}"
+        );
+    }
+
+    #[test]
+    fn configured_default_user_agent_is_sent_unless_request_supplies_one() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let peer = std::thread::spawn(move || {
+            let mut heads = Vec::new();
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = socket.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    raw.extend_from_slice(&buf[..n]);
+                }
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .unwrap();
+                heads.push(String::from_utf8_lossy(&raw).into_owned());
+            }
+            heads
+        });
+        let transport = RustlsHttpTransport::new().with_user_agent("WeatherLight/1.0 (Android)");
+        let first = Request::get(&format!("http://{addr}/default"));
+        assert_eq!(transport.send(&first).unwrap().status, 200);
+        let mut second = Request::get(&format!("http://{addr}/override"));
+        second.headers.set("User-Agent", "CustomClient/9");
+        assert_eq!(transport.send(&second).unwrap().status, 200);
+
+        let heads = peer.join().unwrap();
+        let first_lower = heads[0].to_ascii_lowercase();
+        assert!(
+            first_lower.contains("user-agent: weatherlight/1.0 (android)\r\n"),
+            "default UA missing:\n{}",
+            heads[0]
+        );
+        assert!(
+            !first_lower.contains("exact-ureq"),
+            "default UA leaked exact-ureq:\n{}",
+            heads[0]
+        );
+        let second_lower = heads[1].to_ascii_lowercase();
+        assert!(
+            second_lower.contains("user-agent: customclient/9\r\n"),
+            "explicit UA lost:\n{}",
+            heads[1]
+        );
+        assert!(
+            !second_lower.contains("weatherlight/1.0"),
+            "default UA overrode explicit UA:\n{}",
+            heads[1]
         );
     }
 }

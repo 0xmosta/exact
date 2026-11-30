@@ -532,6 +532,7 @@ impl<D: DataSource> Presenter<D> {
             Some(set) => Assets::selected(root, set),
             None => Assets::embedded(root),
         };
+        crate::executor::configure_user_agent_from_compat(compat);
         let (mut presenter, error) = Self::boot_with_assets(
             plan,
             data,
@@ -1446,6 +1447,7 @@ impl<D: DataSource> Presenter<D> {
     /// The binary's delivery facts (LLP 1030 D7), from its `compat.json`:
     /// a `delivery` resource is answered again, and the picture follows.
     pub fn set_delivery_from_compat(&mut self, json: &str) -> Option<String> {
+        crate::executor::configure_user_agent_from_compat(json);
         self.compat = json.to_string();
         self.measure();
         let e = self.host.set_delivery_from_compat(json);

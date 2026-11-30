@@ -17,8 +17,8 @@ use mio::{Events, Interest, Poll, Token, Waker};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream as StdTcpStream, ToSocketAddrs};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    mpsc, Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    mpsc, Arc, Mutex, OnceLock,
 };
 use std::time::{Duration, Instant};
 
@@ -42,12 +42,101 @@ enum AdmissionState {
     Closed,
 }
 
+struct ActiveSocket {
+    id: u64,
+    reset: Arc<AtomicBool>,
+    shutdown: StdTcpStream,
+    wake: Arc<Waker>,
+}
+
+#[derive(Default)]
+struct ActiveSockets {
+    next_id: AtomicU64,
+    sockets: Mutex<Vec<ActiveSocket>>,
+}
+
+impl ActiveSockets {
+    fn register(
+        self: &Arc<Self>,
+        shutdown: StdTcpStream,
+        wake: Arc<Waker>,
+    ) -> (Arc<AtomicBool>, ActiveSocketGuard) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let reset = Arc::new(AtomicBool::new(false));
+        self.sockets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(ActiveSocket {
+                id,
+                reset: Arc::clone(&reset),
+                shutdown,
+                wake,
+            });
+        (
+            reset,
+            ActiveSocketGuard {
+                registry: Arc::clone(self),
+                id,
+            },
+        )
+    }
+
+    fn close_all(&self) {
+        let sockets: Vec<_> = {
+            let guard = self.sockets.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .iter()
+                .map(|entry| {
+                    entry.reset.store(true, Ordering::Release);
+                    (entry.shutdown.try_clone().ok(), Arc::clone(&entry.wake))
+                })
+                .collect()
+        };
+        for (shutdown, wake) in sockets {
+            if let Some(socket) = shutdown {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+            let _ = wake.wake();
+        }
+    }
+}
+
+pub(super) struct ActiveSocketGuard {
+    registry: Arc<ActiveSockets>,
+    id: u64,
+}
+
+impl Drop for ActiveSocketGuard {
+    fn drop(&mut self) {
+        self.registry
+            .sockets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|entry| entry.id != self.id);
+    }
+}
+
+fn global_active_sockets() -> &'static Arc<ActiveSockets> {
+    static ACTIVE_SOCKETS: OnceLock<Arc<ActiveSockets>> = OnceLock::new();
+    ACTIVE_SOCKETS.get_or_init(|| Arc::new(ActiveSockets::default()))
+}
+
+/// Close every live portable WebSocket abnormally (close code 1006) when the
+/// platform replaces or loses its default network, so callers' `close`
+/// handlers reconnect over the new path instead of waiting for TCP keepalive.
+pub fn close_live_websockets() {
+    global_active_sockets().close_all();
+}
+
 /// Plaintext `ws:` and rustls `wss:`, one connection per socket. The trust
 /// store loads on the first `wss:` open, never at construction (a host that
 /// opens no socket pays nothing at boot).
 #[derive(Default)]
 pub struct TcpSocketTransport {
     tls: std::sync::OnceLock<Arc<rustls::ClientConfig>>,
+    user_agent: Option<String>,
+    #[cfg(test)]
+    active_sockets: Option<Arc<ActiveSockets>>,
     #[cfg(test)]
     proxy: TestProxy,
     #[cfg(test)]
@@ -93,41 +182,52 @@ impl TcpSocketTransport {
         Self::default()
     }
 
+    /// Default `User-Agent` header sent on the WebSocket HTTP upgrade request.
+    pub fn with_user_agent(mut self, user_agent: impl Into<String>) -> Self {
+        let ua = user_agent.into();
+        if !ua.is_empty() && ua.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+            self.user_agent = Some(ua);
+        }
+        self
+    }
+
+    fn active_sockets(&self) -> Arc<ActiveSockets> {
+        #[cfg(test)]
+        if let Some(active) = &self.active_sockets {
+            return Arc::clone(active);
+        }
+        Arc::clone(global_active_sockets())
+    }
+
+    #[cfg(test)]
+    fn with_active_sockets(mut self, active: Arc<ActiveSockets>) -> Self {
+        self.active_sockets = Some(active);
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn with_tls(config: Arc<rustls::ClientConfig>) -> Self {
         let tls = std::sync::OnceLock::new();
         tls.set(config).expect("a fresh TLS configuration");
         Self {
             tls,
-            proxy: TestProxy::None,
-            connect_budget: None,
-            writer_gate: None,
-            pump_observer: None,
-            zero_socket_writes: false,
+            ..Self::default()
         }
     }
 
     #[cfg(test)]
     fn with_writer_gate(gate: Arc<(Mutex<bool>, std::sync::Condvar)>) -> Self {
         Self {
-            tls: std::sync::OnceLock::new(),
-            proxy: TestProxy::None,
-            connect_budget: None,
             writer_gate: Some(gate),
-            pump_observer: None,
-            zero_socket_writes: false,
+            ..Self::default()
         }
     }
 
     #[cfg(test)]
     fn with_pump_observer(observer: Arc<PumpObserver>) -> Self {
         Self {
-            tls: std::sync::OnceLock::new(),
-            proxy: TestProxy::None,
-            connect_budget: None,
-            writer_gate: None,
             pump_observer: Some(observer),
-            zero_socket_writes: false,
+            ..Self::default()
         }
     }
 
@@ -140,11 +240,8 @@ impl TcpSocketTransport {
         tls.set(config).expect("a fresh TLS configuration");
         Self {
             tls,
-            proxy: TestProxy::None,
-            connect_budget: None,
-            writer_gate: None,
             pump_observer: Some(observer),
-            zero_socket_writes: false,
+            ..Self::default()
         }
     }
 
@@ -154,11 +251,8 @@ impl TcpSocketTransport {
         tls.set(config).expect("a fresh TLS configuration");
         Self {
             tls,
-            proxy: TestProxy::None,
-            connect_budget: None,
-            writer_gate: None,
-            pump_observer: None,
             zero_socket_writes: true,
+            ..Self::default()
         }
     }
 
@@ -443,11 +537,21 @@ impl TcpSocketTransport {
         };
         signal.check()?;
         let shutdown = tcp.try_clone().map_err(failed)?;
+        let (network_reset, active_guard) = self
+            .active_sockets()
+            .register(tcp.try_clone().map_err(failed)?, Arc::clone(&wake));
         tcp.set_read_timeout(Some(Duration::from_secs(15)))
             .map_err(failed)?;
         if let Some(proxy) = proxy.as_ref() {
-            tunnel(&mut tcp, proxy, host, port, self.connect_budget())
-                .map_err(|e| signal.check().err().unwrap_or(e))?;
+            tunnel(&mut tcp, proxy, host, port, self.connect_budget()).map_err(|e| {
+                if let Err(aborted) = signal.check() {
+                    aborted
+                } else if network_reset.load(Ordering::Acquire) {
+                    failed("the default network changed")
+                } else {
+                    e
+                }
+            })?;
         }
         let mut wire = if url.scheme() == "wss" {
             let name = rustls::pki_types::ServerName::try_from(
@@ -463,10 +567,15 @@ impl TcpSocketTransport {
         } else {
             HandshakeWire::Plain(tcp)
         };
-        let (buffered, protocol) =
-            handshake(&mut wire, url, protocols).map_err(|e| match signal.check() {
-                Err(aborted) => aborted,
-                Ok(()) => e,
+        let (buffered, protocol) = handshake(&mut wire, url, protocols, self.user_agent.as_deref())
+            .map_err(|e| {
+                if let Err(aborted) = signal.check() {
+                    aborted
+                } else if network_reset.load(Ordering::Acquire) {
+                    failed("the default network changed")
+                } else {
+                    e
+                }
             })?;
         // The connector (including Windows' select + SO_ERROR path) has
         // already proved this socket connected. Convert that exact retained
@@ -523,6 +632,8 @@ impl TcpSocketTransport {
                 command_count,
                 send_state,
                 pump_signal,
+                network_reset,
+                active_guard,
                 #[cfg(test)]
                 writer_gate,
                 #[cfg(test)]
@@ -699,6 +810,7 @@ fn handshake(
     wire: &mut HandshakeWire,
     url: &url::Url,
     protocols: &[String],
+    user_agent: Option<&str>,
 ) -> Result<(Vec<u8>, String), HostError> {
     let mut nonce = [0u8; 16];
     getrandom::getrandom(&mut nonce).map_err(failed)?;
@@ -723,9 +835,13 @@ fn handshake(
     } else {
         format!("Sec-WebSocket-Protocol: {}\r\n", protocols.join(", "))
     };
+    let user_agent_header = match user_agent {
+        Some(ua) if !ua.is_empty() => format!("User-Agent: {ua}\r\n"),
+        _ => String::new(),
+    };
     let head = format!(
         "GET {target} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-         Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{protocols_header}\r\n"
+         Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{user_agent_header}{protocols_header}\r\n"
     );
     wire.write_all(head.as_bytes()).map_err(failed)?;
     wire.flush().map_err(failed)?;

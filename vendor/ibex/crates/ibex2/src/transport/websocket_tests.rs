@@ -2211,3 +2211,136 @@ fn an_abort_while_the_socket_name_is_still_resolving_returns_at_once() {
     assert!(error.contains("abort"), "{error}");
     drop(gate);
 }
+
+#[test]
+fn configured_default_user_agent_is_sent_on_websocket_upgrade() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let peer = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = socket.read(&mut buf).unwrap();
+            assert!(n > 0);
+            raw.extend_from_slice(&buf[..n]);
+        }
+        let head = String::from_utf8_lossy(&raw).into_owned();
+        let key = head
+            .split("\r\n")
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.trim()
+                    .eq_ignore_ascii_case("sec-websocket-key")
+                    .then(|| v.trim().to_string())
+            })
+            .expect("Sec-WebSocket-Key");
+        let accept = crate::stdlib::websocket::accept_key(&key);
+        let reply = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+             Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        socket.write_all(reply.as_bytes()).unwrap();
+        head
+    });
+    let transport = TcpSocketTransport::new().with_user_agent("WeatherLight/1.0 (Android)");
+    let url = url::Url::parse(&format!("ws://{addr}/stream")).unwrap();
+    let signal = AbortController::new().signal();
+    let socket = transport.connect(&url, 1024, &signal).unwrap();
+    let head = peer.join().unwrap();
+    drop(socket);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("user-agent: weatherlight/1.0 (android)\r\n"),
+        "WebSocket upgrade missing configured User-Agent:\n{head}"
+    );
+}
+
+#[test]
+fn network_change_closes_live_websocket_with_abnormal_code_1006() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (hold_tx, hold_rx) = channel::<()>();
+    let peer = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = socket.read(&mut buf).unwrap();
+            assert!(n > 0);
+            raw.extend_from_slice(&buf[..n]);
+        }
+        let head = String::from_utf8_lossy(&raw);
+        let key = head
+            .split("\r\n")
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.trim()
+                    .eq_ignore_ascii_case("sec-websocket-key")
+                    .then(|| v.trim().to_string())
+            })
+            .expect("Sec-WebSocket-Key");
+        let accept = crate::stdlib::websocket::accept_key(&key);
+        let reply = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+             Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        socket.write_all(reply.as_bytes()).unwrap();
+        // Keep the server TCP connection open and silent (simulating a blackholed old network).
+        let _ = hold_rx.recv();
+    });
+
+    let active = Arc::new(ActiveSockets::default());
+    let observer = Arc::new(PumpObserver::default());
+    let transport = TcpSocketTransport::with_pump_observer(Arc::clone(&observer))
+        .with_active_sockets(Arc::clone(&active));
+    let url = url::Url::parse(&format!("ws://{addr}/live")).unwrap();
+    let signal = AbortController::new().signal();
+    let mut socket = transport.connect(&url, 1024, &signal).unwrap();
+    assert_eq!(active.sockets.lock().unwrap().len(), 1);
+
+    let (done_tx, done_rx) = channel();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(socket.next_event());
+    });
+    // Wait until the pump parks in poll(), then simulate an Android default-network switch.
+    let park_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !observer.parked.load(Ordering::Acquire) {
+        assert!(
+            std::time::Instant::now() < park_deadline,
+            "pump did not park in poll()"
+        );
+        std::thread::yield_now();
+    }
+    let reset_at = std::time::Instant::now();
+    active.close_all();
+
+    let event = done_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("live WebSocket should close immediately on network switch")
+        .expect("network switch produces an abnormal close event");
+    assert!(
+        reset_at.elapsed() < std::time::Duration::from_millis(500),
+        "close took {:?}",
+        reset_at.elapsed()
+    );
+    assert_eq!(
+        event,
+        Event::Close {
+            code: 1006,
+            reason: String::new(),
+            was_clean: false,
+        }
+    );
+    // ActiveSocketGuard removes the closed socket entry once the pump exits.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !active.sockets.lock().unwrap().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "active socket entry leaked after close"
+        );
+        std::thread::yield_now();
+    }
+    let _ = hold_tx.send(());
+    peer.join().unwrap();
+}
