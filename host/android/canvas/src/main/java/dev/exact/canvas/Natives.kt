@@ -399,12 +399,12 @@ class Natives internal constructor(
             // WebView records its hardware drawing through its own display list. The page supplies the placement.
             e.frameWindow!!.draw(c, e.view) { local -> drawChild(local, e.view, drawingTime) }
         } else if (!e.stale) {
-            // What a parent's drawing does (`View.updateDisplayListIfDirty`): a WebView's fling and a scroller's move
-            // on in computeScroll, and ask to be drawn again while they last; the view's scroll offset (a WebView keeps
-            // its page's there) is taken off the canvas before it draws.
-            e.view.computeScroll()
-            c.translate(-e.view.scrollX.toFloat(), -e.view.scrollY.toFloat())
-            e.view.draw(c)
+            // Draw through ViewGroup.drawChild when untranslated (except TextureView, which latches via draw(c))
+            // so View.updateDisplayListIfDirty clears PFLAG_INVALIDATED for subsequent invalidations.
+            if (e.view !is TextureView && e.view.parent === this && e.view.translationX == 0f && e.view.translationY == 0f) {
+                if (e.view.left != 0 || e.view.top != 0) c.translate(-e.view.left.toFloat(), -e.view.top.toFloat())
+                drawChild(c, e.view, drawingTime)
+            } else { e.view.computeScroll(); c.translate(-e.view.scrollX.toFloat(), -e.view.scrollY.toFloat()); e.view.draw(c) }
         }
         e.node.endRecording()
     }
