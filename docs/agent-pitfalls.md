@@ -749,6 +749,17 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   padding them yourself, as the web needs (`-exact-safe-area="left right"` for a page
   whose boxes pad the sensor housing). (Signal Clone, build 5; LLP 1123 D3,
   2026-11-12.)
+- **A full-bleed picture stops at an iPhone Duo's side bar.** A hero under
+  `navigationBar="transparent"` filled the width on an upright phone; on an unfolded
+  Duo it stopped 84 points short of the right edge, with a strip of the page's colour
+  beside the status bar. Cause: a route clears its sides as it clears its bars (LLP
+  1123 D3), and a picture is content. Fix: `-exact-safe-area="left right"` on the
+  route, and `var(--exact-safe-area-inset-left)` and `-right` as padding on the boxes
+  that hold text and controls, so the picture and the backgrounds reach the edge and
+  the words stay inside. The opposite mistake has the same repair: a route that says
+  `-exact-safe-area="none"` for a colour that fills the screen, and pads only the top
+  and bottom, draws its words under the side bar; the build names that one
+  (`lower-safe-area-unpadded`). (On View, 2026-11-29.)
 - **A banner at the root of a tabbed app stays under the status bar on iOS.** A
   root-level `position="absolute" top=0` box padded with `env(safe-area-inset-top)`
   is drawn at y 0, and one at `top="calc(env(safe-area-inset-top) + 8px)"` at y 8.

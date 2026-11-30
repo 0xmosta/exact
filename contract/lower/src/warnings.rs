@@ -36,6 +36,7 @@ mod roles;
 mod route_untitled;
 mod routeless_header;
 mod rows;
+mod safe_area_sides;
 mod screens;
 mod scroll_bound;
 mod select_after_push;
@@ -305,6 +306,10 @@ pub(crate) fn with_text_styles(
                     }
                 }
                 owner_env::env_in_owner(visit, &checked.file.styles, &mut owned, &mut out);
+            }
+            // @ref LLP 1123 D4 — a side's clearance turned off, and its inset read nowhere.
+            if fresh && has(attrs, "-exact-safe-area") {
+                safe_area_sides::unpadded(visit, &checked.file.styles, &mut out);
             }
             if literal(attrs, "role") == Some("tablist") {
                 tabs::single_tab(visit, &mut out);

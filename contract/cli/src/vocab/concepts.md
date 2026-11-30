@@ -1888,6 +1888,36 @@ On Android a bar of your own needs neither `cover` nor that margin: a box at the
 of the page, with square corners there and nothing above it that clips or scrolls, paints its
 background on under the status or navigation bar (LLP 1115.001 D3.7).
 
+Backgrounds and pictures reach the display's edges; text and controls stay inside the safe
+area. The paragraphs above cover the top and the bottom. The sides are zero on an upright
+phone, so a screen written there shows nothing wrong until an iPhone Duo's side bar or a
+phone on its side insets them: a hero picture then stops short and leaves a strip of the
+page's colour. Turn
+the sides' clearance off on the route and pad the boxes that hold text and controls; the
+picture, a gradient, and a strip that scrolls sideways keep the full width:
+
+```contract
+routes nav
+  home "/"
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationScroll="page" navigationBar="transparent" -exact-safe-area="left right" position="absolute" inset=0 display="flex" flex-direction="column"
+          header
+            h2 "Two Sisters"
+          scroll id="page" flex=1 min-height=0
+            view height=320 background-image="linear-gradient(to bottom, #31506b, #9db7c9)"
+            column padding="20px calc(20px + var(--exact-safe-area-inset-right)) 0px calc(20px + var(--exact-safe-area-inset-left))"
+              text "Pierre-Auguste Renoir, 1881" font="-exact-headline"
+              text "Oil on canvas, in Gallery 201" color="-exact-secondary-label"
+```
+
+The build warns for a route that turns a side off where nothing in it reads that side's
+inset (`lower-safe-area-unpadded`).
+
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
