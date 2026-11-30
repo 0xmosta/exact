@@ -8159,6 +8159,16 @@ the home indicator". Padding on a box inside the route always adds. A header the
 bar replaces neither clears nor counts. `-exact-safe-area` on the route (or a
 `tabpanel`) turns the clearance off: `none`, or the edges to turn off
 (`-exact-safe-area="top"`), the rest staying cleared; anywhere else it is refused.
+
+In an Android sheet, the route clears the visible grabber and the header that the
+sheet's bar replaces. This clearance moves the origin of an absolutely positioned
+child. On iOS, when the replaced header is followed by a list that takes the top
+inset, a sibling at `top=0` starts at the route's top edge. To position an overlay
+from another view's `frame()` on both hosts, place a 1-by-1 view with `position="absolute"`,
+`left=0` and `top=0` beside the overlay, with `pointer-events="none"` and `aria-hidden=true`.
+Subtract that view's frame origin from the anchor's frame origin. The route's
+own `frame()` measures its border box, including the area behind the chrome.
+
 The route's `background-color` already fills under the bars. For a background or
 picture under the bar:
 

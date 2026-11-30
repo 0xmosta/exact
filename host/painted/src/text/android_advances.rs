@@ -98,7 +98,7 @@ pub(super) fn line_breaks(text: &str, locale: &str) -> Vec<usize> {
                     &[JValue::Object(&jtext), JValue::Object(&jlocale)],
                 )?
                 .l()?;
-            let array = JIntArray::from(raw);
+            let array = JIntArray::cast_local(env, raw)?;
             let len = array.len(env)?;
             let mut out = vec![0i32; len];
             array.get_region(env, 0, &mut out)?;

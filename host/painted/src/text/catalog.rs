@@ -476,7 +476,8 @@ impl Catalog {
             next.files = Arc::new(files);
             #[cfg(target_os = "android")]
             {
-                next.layout = super::android_advances::context(&next.files, next.density);
+                next.layout =
+                    super::android_advances::context(&next.files, next.density, &next.locale);
             }
             for (stack_index, primary, alias, staged) in declared {
                 for (weight, italic, info) in staged.iter().filter(|_| primary) {
