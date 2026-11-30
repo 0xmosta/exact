@@ -98,7 +98,7 @@ mod tests {
                 0,
                 1,
                 &cost_probe::chain(
-                    "RC",
+                    "wcB",
                     8,
                     "A wrapping text with several words at the bottom of the chain.",
                 ),
@@ -121,7 +121,11 @@ mod tests {
     fn counts_include_the_page_and_its_host_block() {
         use super::cost_probe::{chain, children, text, view};
         use crate::{BlockAxis, HostBlock, MonospaceMeasurer};
-        let mut ops = chain("RC", 8, "Several wrapping words at the bottom of the page.");
+        let mut ops = chain(
+            "wcB",
+            8,
+            "Several wrapping words at the bottom of the page.",
+        );
         ops.push(view(100));
         ops.extend(text(101, "Host block text."));
         ops.extend([children(100, vec![101]), children(1, vec![2, 100])]);

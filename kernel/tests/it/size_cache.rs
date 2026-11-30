@@ -89,6 +89,7 @@ fn the_nine_entry_policy_counts_repeated_size_questions() {
                     } else {
                         FlexDirection::Column
                     },
+                    flex_wrap: FlexWrap::Wrap,
                     align_items: AlignItems::FLEX_START,
                     ..Style::default()
                 },

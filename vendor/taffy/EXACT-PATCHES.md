@@ -2589,3 +2589,40 @@ a `progress`, a text field and a textarea at a 60px font in a 200px
 scroller, at `width: 100%` and narrower, against Chrome 159's
 `scrollWidth`. Before the repair the scroller's width was 610 or 730 where
 Chrome's is 220.
+
+## Patch 84: a column's intrinsic width is its items' largest contribution — to upstream
+
+The min-content or max-content cross size of a single-line flex container is
+the largest min-content or max-content contribution of its items (CSS
+Flexbox §9.9.2). Asked for that width alone, Taffy laid the column out: each
+item's flex base size first, a height at the column's width, then each
+item's width at that height. `intrinsic_column_width` (`compute/flexbox.rs`)
+measures each in-flow item's width once instead (`InherentSize`, its sizing
+keyword's constraint, no height constraint), its percentage heights resolved
+against the column's inner height where that is definite; the item's padding
+and border floor its width, and its margins add to it. It applies to a
+single-line column asked for its width alone under a min-content or
+max-content constraint, without a ratio, replaced content, an overflow other
+than visible, or containment. An item with a ratio or replaced content
+leaves the column to the flex algorithm. In `bench/layout`'s feed, rows of an
+avatar beside a `flex: 1` column of wrapping texts, a changed text was
+measured seven times a layout, now four, and the layout takes 0.63 of the
+time it did. Most of the grid's ops, whose cells are columns, take 0.62 to
+0.72 of theirs.
+
+Two trees lay out differently, and now as Chrome 159 does: in a 50px row
+beside a 200px `flex: none` sibling, a `flex: 1 1 0` column holding a column
+or a row with `flex-basis: 100px` around an item with a ratio (growing in
+the column, stretched in the row) is 0 wide, not 100. With `flex: 0 0 100px`
+on a nested wrapping column, the outer column is as wide as Chrome's, but the
+wrapping column is laid out 100 tall where Chrome's is 160, a difference
+outside this probe. Alternating rows and columns no longer ask any box more
+than nine sizes, so the tests of patch 72 that need such a box nest wrapping
+containers instead.
+
+**Held by** `compute/flexbox/intrinsic_tests.rs`
+`a_column_s_intrinsic_width_is_its_largest_item_contribution` (the probe
+against the column laid out at both constraints) and the "flex column in a
+squeezed row" cases of `kernel/tests/it/fixtures/browser_intrinsic.tsv`
+against Chrome 159: a percentage height under the column's height that
+reaches a ratio, a nested wrapping column, and the two trees above.

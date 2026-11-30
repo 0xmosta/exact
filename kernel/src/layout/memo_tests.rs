@@ -271,7 +271,14 @@ impl List {
                     id,
                     &flex(if level % 2 == 0 { "column" } else { "row" }),
                 ));
-                ops.push(style(id, &[(StyleId::AlignItems, t("flex-start"))]));
+                // Wrapping levels give a row's boxes more size answers than the Nine peer keeps.
+                ops.push(style(
+                    id,
+                    &[
+                        (StyleId::AlignItems, t("flex-start")),
+                        (StyleId::FlexWrap, t("wrap")),
+                    ],
+                ));
                 ops.push(Op::SetChildren {
                     id,
                     children: vec![child],

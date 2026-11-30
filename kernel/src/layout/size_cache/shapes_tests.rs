@@ -199,7 +199,7 @@ fn size_cache_deep_shapes() {
 #[test]
 fn size_cache_directed_leaves() {
     for kind in ["exclusion", "field", "button", "boundary"] {
-        let mut ops = super::cost_probe::chain("RC", 8, WORDS);
+        let mut ops = super::cost_probe::chain("wcB", 8, WORDS);
         let leaf = 9;
         match kind {
             "field" | "button" => {

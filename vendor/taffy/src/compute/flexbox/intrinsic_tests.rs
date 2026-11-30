@@ -722,3 +722,47 @@ fn bounded_column_width_sizes_content_and_max_content_grid_height() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+// EXACT PATCH 84: a single-line column's intrinsic width, taken from its items' contributions, is the width the
+// flex algorithm lays it out at under the same constraint: the largest outer contribution, the container's
+// padding and border, and neither an absolutely positioned nor a hidden child.
+#[test]
+fn a_column_s_intrinsic_width_is_its_largest_item_contribution() {
+    let mut tree = TaffyTree::<()>::new();
+    let leaf = |tree: &mut TaffyTree<()>, style: Style| tree.new_leaf(style).unwrap();
+    let narrow = leaf(&mut tree, Style {
+        size: Size { width: length(30.0), height: length(10.0) },
+        margin: crate::geometry::Rect { right: length(5.0), ..zero() },
+        ..Default::default()
+    });
+    let bounded = leaf(&mut tree, Style {
+        size: Size { width: length(50.0), height: length(10.0) },
+        min_size: Size { width: length(60.0), height: auto() },
+        ..Default::default()
+    });
+    let absolute = leaf(&mut tree, Style {
+        position: Position::Absolute,
+        size: Size { width: length(500.0), height: length(10.0) },
+        ..Default::default()
+    });
+    let hidden = leaf(&mut tree, Style {
+        display: Display::None,
+        size: Size { width: length(400.0), height: length(10.0) },
+        ..Default::default()
+    });
+    let column = tree.new_with_children(Style {
+        flex_direction: FlexDirection::Column,
+        padding: crate::geometry::Rect { left: length(2.0), right: length(2.0), ..zero() },
+        border: crate::geometry::Rect { left: length(1.0), right: length(1.0), ..zero() },
+        ..Default::default()
+    }, &[narrow, bounded, absolute, hidden]).unwrap();
+    for space in [Size::MIN_CONTENT, Size::MAX_CONTENT] {
+        tree.mark_dirty(column).unwrap();
+        let probed = tree.as_layout_tree().measure_child_size(
+            column, Size::NONE, Size::NONE, space, SizingMode::ContentSize, crate::AbsoluteAxis::Horizontal, Line::FALSE,
+        );
+        tree.mark_dirty(column).unwrap();
+        tree.compute_layout(column, space).unwrap();
+        assert_eq!((probed, tree.layout(column).unwrap().size.width), (66.0, 66.0), "{space:?}");
+    }
+}

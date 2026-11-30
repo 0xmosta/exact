@@ -8,7 +8,7 @@ use crate::compute::common::alignment::{child_first_baseline, compute_alignment_
 use crate::geometry::{Line, Point, Rect, Size};
 use crate::style::{
     AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignSelf, AlignmentSafety, AvailableSpace,
-    Contain, JustifyContent, LengthPercentageAuto, Overflow, Position,
+    Contain, FlexWrap, JustifyContent, LengthPercentageAuto, Overflow, Position,
 };
 use crate::style::{CoreStyle, FlexDirection, FlexboxContainerStyle, FlexboxItemStyle};
 use crate::style_helpers::{TaffyMaxContent, TaffyMinContent};
@@ -352,7 +352,31 @@ pub fn compute_flexbox_layout(
     {
         known_dimensions_are_definite.height = false;
     }
+    // EXACT PATCH 84: a single-line column asked only for its width under a min-content or max-content
+    // constraint takes it from its items' contributions.
+    let intrinsic_column = run_mode == RunMode::ComputeSize
+        && inputs.axis == RequestedAxis::Horizontal
+        && matches!(inputs.available_space.width, AvailableSpace::MinContent | AvailableSpace::MaxContent)
+        && style.flex_direction().is_column()
+        && style.flex_wrap() == FlexWrap::NoWrap
+        && style.aspect_ratio().is_none()
+        && !style.is_compressible_replaced()
+        && style.overflow().x == Overflow::Visible
+        && style.overflow().y == Overflow::Visible
+        && contain == Contain::NONE;
     drop(style);
+    if intrinsic_column {
+        let inner_height = styled_based_known_dimensions
+            .height
+            .filter(|_| known_dimensions_are_definite.height)
+            .map(|height| (height - padding_border_sum.height).max(0.0));
+        if let Some(content) = intrinsic_column_width(tree, node, inputs.available_space.width, inner_height) {
+            let width = (content + padding.horizontal_axis_sum() + border.horizontal_axis_sum())
+                .maybe_clamp(min_size.width, max_size.width)
+                .max(padding_border_sum.width);
+            return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+        }
+    }
 
     let mut output = compute_preliminary(
         tree,
@@ -366,6 +390,49 @@ pub fn compute_flexbox_layout(
     }
 
     output
+}
+
+/// EXACT PATCH 84: the min-content or max-content width (`available`) of single-line column `node` is the
+/// largest min-content or max-content contribution of its in-flow items (CSS Flexbox §9.9.2). Each item's width
+/// is measured alone, its percentage heights resolved against the column's definite inner height
+/// (`inner_height`), where the flex algorithm would lay its height out first. None, for that algorithm, when an
+/// item has an aspect ratio or is replaced.
+fn intrinsic_column_width(
+    tree: &mut impl LayoutFlexboxContainer,
+    node: NodeId,
+    available: AvailableSpace,
+    inner_height: Option<f32>,
+) -> Option<f32> {
+    let mut width: f32 = 0.0;
+    for index in 0..tree.child_count(node) {
+        let child = tree.get_child_id(node, index);
+        let style = tree.get_flexbox_child_style(child);
+        if style.position().is_out_of_flow() || style.box_generation_mode() == BoxGenerationMode::None {
+            continue;
+        }
+        if style.aspect_ratio().is_some() || style.is_compressible_replaced() {
+            return None;
+        }
+        let margin = style.margin().resolve_or_zero(None, |val, basis| tree.calc(val, basis)).horizontal_axis_sum();
+        let padding_border = (style.padding().resolve_or_zero(None, |val, basis| tree.calc(val, basis))
+            + style.border().resolve_or_zero(None, |val, basis| tree.calc(val, basis)))
+        .horizontal_axis_sum();
+        let item_available = resolve_sizing_keyword(style.size().width, None, None, |val, basis| tree.calc(val, basis))
+            .map_or(available, |r| r.available());
+        drop(style);
+        // No height constraint: under a min-content one, a nested wrapping column would break after every item.
+        let measured = tree.measure_child_size(
+            child,
+            Size::NONE,
+            Size { width: None, height: inner_height },
+            Size { width: item_available, height: AvailableSpace::MaxContent },
+            SizingMode::InherentSize,
+            crate::AbsoluteAxis::Horizontal,
+            Line::FALSE,
+        );
+        width = f32_max(width, f32_max(measured, padding_border) + margin);
+    }
+    Some(width)
 }
 
 /// Compute a preliminary size for an item
