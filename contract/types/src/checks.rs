@@ -232,6 +232,7 @@ impl Shapes {
             .chain(
                 self.map
                     .keys()
+                    .chain(self.enums.keys())
                     .map(String::as_str)
                     .filter(|name| !primitives.contains(name)),
             )

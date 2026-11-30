@@ -376,6 +376,7 @@ impl Parser {
                     let declared = |name: &str| {
                         file.fns.iter().any(|f| f.name == name)
                             || file.shapes.iter().any(|s| s.name == name)
+                            || file.enums.iter().any(|e| e.name == name)
                             || file
                                 .components
                                 .iter()
@@ -552,6 +553,7 @@ impl Parser {
                     file.routes = Some(self.routes_decl()?);
                 }
                 TokenKind::Ident(w) if w == "shape" => file.shapes.push(self.shape()?),
+                TokenKind::Ident(w) if w == "enum" => file.enums.push(self.enum_decl()?),
                 TokenKind::Ident(w) if w == "style" => file.styles.push(self.style()?),
                 TokenKind::Ident(w) if w == "decoration" => {
                     file.decorations.push(self.decoration()?)
@@ -872,6 +874,37 @@ impl Parser {
             }
         }
         Ok(ShapeDecl { name, fields, span })
+    }
+
+    fn enum_decl(&mut self) -> R<EnumDecl> {
+        let span = self.expect_word("enum")?;
+        let name = self.named_ident(span)?;
+        self.newline()?;
+        let values = self.block(|p| {
+            let token = p.next();
+            let TokenKind::Str(value) = token.kind else {
+                return Err(SyntaxError {
+                    id: "syntax-enum",
+                    message: "enum members are quoted strings".into(),
+                    span: token.span,
+                });
+            };
+            p.newline()?;
+            Ok((value, token.span))
+        })?;
+        if values.is_empty() {
+            return Err(SyntaxError {
+                id: "syntax-enum",
+                message: format!("`enum {name}` needs at least one quoted string member"),
+                span,
+            });
+        }
+        for (index, (value, vspan)) in values.iter().enumerate() {
+            if let Some((_, first)) = values[..index].iter().find(|(prior, _)| prior == value) {
+                return duplicate("enum member", value, *vspan, *first);
+            }
+        }
+        Ok(EnumDecl { name, values, span })
     }
 
     /// An action's line, through its newline: the action with no body yet.

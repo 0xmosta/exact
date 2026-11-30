@@ -303,3 +303,146 @@ fn rust_data_packages_in_app_json_expose_module_without_contract_use_or_app_ts()
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn named_enum_emits_rust_enum_and_ts_union_while_inline_enum_stays_string() {
+    let source = r#"
+enum Tool
+  "pen"
+  "free-hand"
+  "2x"
+  "self"
+
+shape Stroke
+  tool: Tool
+  inlineKind: enum<"solid", "dashed">
+  fallback: option<Tool>
+  history: Tool[]
+
+fn label(t: Tool): string = t == "free-hand" ? "Free" : t
+
+component App
+  state active: Tool = "pen"
+  state inlineState: enum<"pen", "free-hand", "2x", "self"> = "pen"
+  resource strokes = loadStrokes(active) as shape Stroke[]
+  action pick(t: Tool)
+    active = t
+    inlineState = t
+  view
+    column
+      text label(active)
+      button press=pick("free-hand")
+        text "Pick"
+"#;
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("compile failed: {e}"));
+    // Lean embedding accepts named enums seamlessly as strings.
+    let lean =
+        contract::lean::lean(source, "ToolApp").unwrap_or_else(|e| panic!("lean emit failed: {e}"));
+    assert!(lean.contains("def "), "{lean}");
+
+    // Rust codegen emits `pub enum Tool` for named enum and keeps inline `enum<...>` as String.
+    let rust = contract::rust(&plan, &Default::default()).unwrap();
+    assert!(
+        rust.contains("#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]\npub enum Tool {\n    #[default]\n    Pen,\n    FreeHand,\n    _2x,\n    Self_,\n}"),
+        "{rust}"
+    );
+    assert!(rust.contains("pub tool: Tool,"), "{rust}");
+    assert!(
+        rust.contains("pub inline_kind: ::std::string::String,"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("pub fallback: ::core::option::Option<Tool>,"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("pub history: ::std::vec::Vec<Tool>,"),
+        "{rust}"
+    );
+    assert!(rust.contains("impl ContractValue for Tool {"), "{rust}");
+    assert!(
+        rust.contains("impl ::core::str::FromStr for Tool {"),
+        "{rust}"
+    );
+    assert!(rust.contains("Self::FreeHand => \"free-hand\","), "{rust}");
+    assert!(
+        rust.contains("\"free-hand\" => ::core::result::Result::Ok(Self::FreeHand),"),
+        "{rust}"
+    );
+
+    // Every generated type/trait reference stays fully qualified (prelude shadowing safe).
+    for bare in [
+        "Option<",
+        "Result<",
+        "Vec<",
+        "From<",
+        "TryFrom<",
+        "Sized",
+        "&'static str",
+    ] {
+        let unqualified = rust
+            .match_indices(bare)
+            .filter(|(at, _)| !rust[..*at].ends_with(|c: char| c == ':' || c.is_alphanumeric()))
+            .count();
+        assert_eq!(unqualified, 0, "bare `{bare}` in:\n{rust}");
+    }
+
+    // TypeScript codegen exports the named union.
+    let ts = contract::typescript(&plan).unwrap();
+    assert!(
+        ts.contains(r#"export type Tool = "pen" | "free-hand" | "2x" | "self";"#),
+        "{ts}"
+    );
+}
+
+#[test]
+fn named_enum_refuses_bad_members_variant_collisions_and_supports_use_imports() {
+    // Unknown string literal refused against named enum with edit-distance suggestion.
+    let bad_lit = "enum Tool\n  \"pen\"\n  \"eraser\"\ncomponent App\n  state t: Tool = \"pne\"\n  view\n    text t\n";
+    let err = contract::compile(bad_lit).unwrap_err();
+    assert!(
+        err.to_string().contains("Tool") && err.to_string().contains("pen"),
+        "{err}"
+    );
+
+    // Empty enum refused.
+    let empty = "enum Empty\ncomponent App\n  view\n    text \"x\"\n";
+    assert!(contract::compile(empty).is_err());
+
+    // Duplicate members refused.
+    let dup = "enum Dup\n  \"a\"\n  \"a\"\ncomponent App\n  view\n    text \"x\"\n";
+    assert!(contract::compile(dup).is_err());
+
+    // Variant naming collision in `contract rust` refuses naming both members.
+    let collide = "enum Bad\n  \"free-hand\"\n  \"free_hand\"\ncomponent App\n  state x: Bad = \"free-hand\"\n  view\n    text x\n";
+    let plan = contract::compile(collide).unwrap();
+    let err = contract::rust(&plan, &Default::default()).unwrap_err();
+    assert!(
+        err.contains("Bad")
+            && err.contains("free-hand")
+            && err.contains("free_hand")
+            && err.contains("FreeHand"),
+        "{err}"
+    );
+
+    // Cross-file `use Tool from "./tools.contract"` works cleanly.
+    let dir = std::env::temp_dir().join(format!("exact-named-enum-use-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("tools.contract"),
+        "enum Tool\n  \"pen\"\n  \"line\"\n  \"rect\"\n",
+    )
+    .unwrap();
+    let entry = dir.join("app.contract");
+    std::fs::write(
+        &entry,
+        "use Tool from \"./tools.contract\"\n\nshape Doc\n  active: Tool\n\ncomponent App\n  state current: Tool = \"pen\"\n  resource doc = getDoc(current) as shape Doc\n  view\n    text doc.active\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap_or_else(|e| panic!("compile_path: {e}"));
+    let rust = contract::rust(&plan, &Default::default()).unwrap();
+    assert!(rust.contains("pub enum Tool {"), "{rust}");
+    assert!(rust.contains("pub active: Tool,"), "{rust}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

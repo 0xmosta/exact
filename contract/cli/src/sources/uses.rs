@@ -730,10 +730,10 @@ impl Loader<'_> {
             self.sources.paths[i]
                 .file_name()
                 .is_some_and(|f| f == "exact.json")
-        }) && u
-            .names
-            .iter()
-            .all(|n| self.units[to].file.shapes.iter().any(|s| s.name == n.name))
+        }) && u.names.iter().all(|n| {
+            self.units[to].file.shapes.iter().any(|s| s.name == n.name)
+                || self.units[to].file.enums.iter().any(|e| e.name == n.name)
+        })
     }
 }
 

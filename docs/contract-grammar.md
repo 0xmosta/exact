@@ -101,12 +101,13 @@ word.
 
 ```ebnf
 file          = { declaration } ;
-declaration   = use | shape | function | source | style | decoration | atom | keyframes
+declaration   = use | shape | enum-decl | function | source | style | decoration | atom | keyframes
               | font | sound | theme | timeline | color-profile | routes | component
               | members-block | test ;
 use           = "use" use-name { "," use-name } "from" STRING NL ;
 use-name      = IDENT [ "as" IDENT ] ;
 shape         = "shape" IDENT block(field) ;
+enum-decl     = "enum" IDENT block(STRING NL) ;
 field         = FIELD ":" type NL ;
 function      = "fn" IDENT "(" [ typed-params ] ")" ":" type "="
                 ( expr NL | NL INDENT expr NL DEDENT ) ;

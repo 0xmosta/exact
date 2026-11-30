@@ -890,7 +890,18 @@ impl<'a> Lowerer<'a> {
         Ok(match t {
             Ty::Number => self.b.primitive(TypeKind::Number),
             Ty::String => self.b.primitive(TypeKind::String),
-            Ty::Enum(values) => self.b.string_enum(values),
+            Ty::Enum(e) => {
+                if let Some(name) = &e.name {
+                    if let Some(id) = self.ty_ids.get(name) {
+                        return Ok(*id);
+                    }
+                    let id = self.b.named_string_enum(name, &e.values);
+                    self.ty_ids.insert(name.clone(), id);
+                    id
+                } else {
+                    self.b.string_enum(&e.values)
+                }
+            }
             Ty::Bool => self.b.primitive(TypeKind::Bool),
             Ty::Unit => self.b.primitive(TypeKind::Unit),
             Ty::Option(inner) => {

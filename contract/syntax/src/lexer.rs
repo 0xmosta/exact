@@ -150,6 +150,7 @@ impl Lexer {
                         "component"
                             | "font"
                             | "shape"
+                            | "enum"
                             | "style"
                             | "decoration"
                             | "atom"

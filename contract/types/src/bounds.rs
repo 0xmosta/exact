@@ -29,7 +29,9 @@ impl Shapes {
                     wrappers.push(false);
                     t = inner;
                 }
-                TypeExpr::Enum(values, _) => break Ty::Enum(values.clone()),
+                TypeExpr::Enum(values, _) => {
+                    break Ty::Enum(crate::EnumTy::unnamed(values.clone()))
+                }
                 TypeExpr::Named(n, span) => {
                     break match n.as_str() {
                         "number" => Ty::Number,
@@ -37,6 +39,10 @@ impl Shapes {
                         "bool" => Ty::Bool,
                         "unit" => Ty::Unit,
                         other if self.map.contains_key(other) => Ty::Record(other.to_string()),
+                        other if self.enums.contains_key(other) => Ty::Enum(crate::EnumTy::named(
+                            other.to_string(),
+                            self.enums[other].clone(),
+                        )),
                         // Bare `action` is an action prop of inferred arity (LLP 1006 §2).
                         // Near-prefix names are ordinary unknown types.
                         "action" => Ty::Action(Vec::new()),

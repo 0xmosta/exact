@@ -248,9 +248,15 @@ impl PlanBuilder {
     /// A string restricted to these finite members. String rows with fields
     /// carry the members as field names (each field has the primitive string type).
     pub fn string_enum(&mut self, values: &[String]) -> TypesId {
+        self.named_string_enum("enum", values)
+    }
+
+    /// A string restricted to finite members with an explicit declared name
+    /// (`"enum"` for an inline `enum<...>`, or the authored name for `enum Name`).
+    pub fn named_string_enum(&mut self, name: &str, values: &[String]) -> TypesId {
         let string = self.primitive(TypeKind::String);
         let fields: Vec<_> = values.iter().map(|v| (v.as_str(), string)).collect();
-        let id = self.record("enum", &fields);
+        let id = self.record(name, &fields);
         let before = type_key(&self.plan.types[id.0 as usize]);
         self.plan.types[id.0 as usize].kind = TypeKind::String;
         self.retyped(id, before);

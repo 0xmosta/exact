@@ -264,7 +264,8 @@ fn copy_type(builder: &mut PlanBuilder, from: &Plan, id: TypesId) -> TypesId {
                 builder.option(inner)
             }
         }
-        TypeKind::String if !ty.fields.is_empty() => builder.string_enum(
+        TypeKind::String if !ty.fields.is_empty() => builder.named_string_enum(
+            from.str(ty.name),
             &ty.fields
                 .iter()
                 .map(|id| from.str(from.field(id).name).to_owned())

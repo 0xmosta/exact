@@ -202,12 +202,15 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, String> {
     plan.redecode()
         .map_err(|e| format!("invalid plan: {e:?}"))?;
-    // One struct per shape name; the plan may hold a shape more than once.
+    // One struct per shape name and one enum per named `enum` declaration;
+    // the plan may hold a type more than once.
     let mut named = BTreeMap::new();
     for (i, row) in plan.types.iter().enumerate() {
         let name = plan.str(row.name);
-        if row.kind == TypeKind::Record && !name.is_empty() && !call_records.contains(name) {
-            reach(plan, TypesId(i as u32), &mut named)?;
+        if (row.kind == TypeKind::Record && !name.is_empty() && !call_records.contains(name))
+            || is_named_enum(plan, row)
+        {
+            reach_all(plan, TypesId(i as u32), &mut named)?;
         }
     }
     for row in &plan.sources {
@@ -218,15 +221,21 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
         {
             continue;
         }
-        reach(plan, row.ty, &mut named)?;
+        reach_all(plan, row.ty, &mut named)?;
         for param in row.params.iter() {
-            reach(plan, plan.source_params[param.0 as usize].ty, &mut named)?;
+            reach_all(plan, plan.source_params[param.0 as usize].ty, &mut named)?;
         }
     }
     if let Some(ty) = named.get("ContractValue") {
-        let name = plan.str(plan.types[ty.0 as usize].name);
+        let row = &plan.types[ty.0 as usize];
+        let kind = if row.kind == TypeKind::String {
+            "enum"
+        } else {
+            "shape"
+        };
+        let name = plan.str(row.name);
         return Err(format!(
-            "shape `{name}` takes the name of the generated trait `ContractValue`; rename the shape"
+            "{kind} `{name}` takes the name of the generated trait `ContractValue`; rename the {kind}"
         ));
     }
     let ty = |i: TypesId| -> Result<String, String> { rust_type(plan, i) };
@@ -284,6 +293,10 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
     );
     for (name, &i) in &named {
         let row = &plan.types[i.0 as usize];
+        if row.kind == TypeKind::String {
+            emit_enum(&mut out, plan, name, row)?;
+            continue;
+        }
         let shape = plan.str(row.name);
         let fields = &plan.fields
             [row.fields.start as usize..row.fields.start as usize + row.fields.len as usize];
@@ -351,6 +364,189 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
     Ok(out)
 }
 
+fn is_named_enum(plan: &Plan, row: &exact_plan::TypesRow) -> bool {
+    row.kind == TypeKind::String && !row.fields.is_empty() && {
+        let name = plan.str(row.name);
+        !name.is_empty() && name != "enum"
+    }
+}
+
+fn variant_name(member: &str) -> String {
+    let mut out = String::new();
+    for part in member.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if part.is_empty() {
+            continue;
+        }
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.push(first.to_ascii_uppercase());
+            out.extend(chars);
+        }
+    }
+    if out.is_empty() || out == "_" {
+        return "_Empty_".into();
+    }
+    if out.starts_with(|c: char| c.is_ascii_digit()) {
+        out.insert(0, '_');
+    }
+    match out.as_str() {
+        "self" | "Self" | "super" | "crate" => format!("{out}_"),
+        k if KEYWORDS.contains(&k) => format!("r#{out}"),
+        _ => out,
+    }
+}
+
+fn check_variants<'a>(
+    enum_name: &str,
+    members: impl Iterator<Item = &'a str>,
+) -> Result<Vec<(&'a str, String)>, String> {
+    let mut mapped = BTreeMap::new();
+    let mut out = Vec::new();
+    for member in members {
+        let rust = variant_name(member);
+        if let Some(previous) = mapped.insert(rust.clone(), member) {
+            return Err(format!(
+                "enum `{enum_name}`: members {previous:?} and {member:?} both become Rust `{rust}`"
+            ));
+        }
+        out.push((member, rust));
+    }
+    Ok(out)
+}
+
+fn emit_enum(
+    out: &mut String,
+    plan: &Plan,
+    name: &str,
+    row: &exact_plan::TypesRow,
+) -> Result<(), String> {
+    let raw = plan.str(row.name);
+    let fields = &plan.fields
+        [row.fields.start as usize..row.fields.start as usize + row.fields.len as usize];
+    let variants = check_variants(raw, fields.iter().map(|f| plan.str(f.name)))?;
+    writeln!(out, "\n/// Contract `enum {raw}`.").unwrap();
+    writeln!(
+        out,
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]\npub enum {name} {{"
+    )
+    .unwrap();
+    for (idx, (_, variant)) in variants.iter().enumerate() {
+        if idx == 0 {
+            writeln!(out, "    #[default]").unwrap();
+        }
+        writeln!(out, "    {variant},").unwrap();
+    }
+    out.push_str("}\n");
+    writeln!(out, "impl {name} {{").unwrap();
+    out.push_str(
+        "    pub const fn as_str(self) -> &'static ::core::primitive::str {\n        match self {\n",
+    );
+    for (member, variant) in &variants {
+        writeln!(out, "            Self::{variant} => {member:?},").unwrap();
+    }
+    out.push_str("        }\n    }\n}\n");
+    writeln!(
+        out,
+        "impl ::core::fmt::Display for {name} {{\n    \
+             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{\n        \
+                 f.write_str(self.as_str())\n    \
+             }}\n\
+         }}"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "impl ::core::str::FromStr for {name} {{\n    \
+             type Err = &'static ::core::primitive::str;\n    \
+             fn from_str(s: &::core::primitive::str) -> ::core::result::Result<Self, Self::Err> {{\n        \
+                 match s {{"
+    )
+    .unwrap();
+    for (member, variant) in &variants {
+        writeln!(
+            out,
+            "            {member:?} => ::core::result::Result::Ok(Self::{variant}),"
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "            _ => ::core::result::Result::Err(\"not a {name}\"),\n        }}\n    }}\n}}"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "impl ContractValue for {name} {{\n    \
+             fn to_value(&self) -> ::exact_runner::Value {{ ::exact_runner::Value::str(self.as_str()) }}\n    \
+             fn from_value(value: &::exact_runner::Value) -> ::core::option::Option<Self> {{\n        \
+                 value.as_str().and_then(|s| ::core::str::FromStr::from_str(s).ok())\n    \
+             }}\n\
+         }}\n\
+         impl ::core::convert::From<&{name}> for ::exact_runner::Value {{\n    \
+             fn from(v: &{name}) -> Self {{ v.to_value() }}\n\
+         }}\n\
+         impl ::core::convert::From<{name}> for ::exact_runner::Value {{\n    \
+             fn from(v: {name}) -> Self {{ v.to_value() }}\n\
+         }}\n\
+         impl ::core::convert::TryFrom<&::exact_runner::Value> for {name} {{\n    \
+             type Error = &'static ::core::primitive::str;\n    \
+             fn try_from(v: &::exact_runner::Value) -> ::core::result::Result<Self, Self::Error> {{\n        \
+                 Self::from_value(v).ok_or(\"not a {name}\")\n    \
+             }}\n\
+         }}"
+    )
+    .unwrap();
+    Ok(())
+}
+
+/// Every record and named enum `ty` holds, by its Rust name.
+fn reach_all(plan: &Plan, ty: TypesId, out: &mut BTreeMap<String, TypesId>) -> Result<(), String> {
+    let row = plan.types.get(ty.0 as usize).ok_or("a type out of range")?;
+    match row.kind {
+        TypeKind::Option | TypeKind::List => {
+            reach_all(plan, row.elem.ok_or("a type with no element")?, out)
+        }
+        TypeKind::Record => {
+            let name = plan.str(row.name);
+            let rust = type_name(name);
+            if let Some(previous) = out.get(&rust) {
+                let prev_row = &plan.types[previous.0 as usize];
+                let previous = plan.str(prev_row.name);
+                return if previous == name && prev_row.kind == TypeKind::Record {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "shapes `{previous}` and `{name}` both become Rust `{rust}`"
+                    ))
+                };
+            }
+            out.insert(rust, ty);
+            for f in row.fields.iter().map(|id| &plan.fields[id.0 as usize]) {
+                reach_all(plan, f.ty, out)?;
+            }
+            Ok(())
+        }
+        TypeKind::String if is_named_enum(plan, row) => {
+            let name = plan.str(row.name);
+            let rust = type_name(name);
+            if let Some(previous) = out.get(&rust) {
+                let prev_row = &plan.types[previous.0 as usize];
+                let previous = plan.str(prev_row.name);
+                return if previous == name && prev_row.kind == TypeKind::String {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "types `{previous}` and `{name}` both become Rust `{rust}`"
+                    ))
+                };
+            }
+            out.insert(rust, ty);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Every record `ty` holds, by its Rust name.
 pub(crate) fn reach(
     plan: &Plan,
@@ -397,6 +593,7 @@ fn rust_type(plan: &Plan, i: TypesId) -> Result<String, String> {
     Ok(match row.kind {
         TypeKind::Number => "::core::primitive::f64".into(),
         TypeKind::Bool => "::core::primitive::bool".into(),
+        TypeKind::String if is_named_enum(plan, row) => type_name(plan.str(row.name)),
         TypeKind::String => "::std::string::String".into(),
         TypeKind::Unit => "()".into(),
         TypeKind::Option => format!("::core::option::Option<{}>", rust_type(plan, elem()?)?),

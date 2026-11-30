@@ -27,6 +27,7 @@ mod component;
 mod decorations;
 mod each;
 mod enums;
+pub use enums::EnumTy;
 mod failure;
 mod frame;
 mod frame_commands;
@@ -69,8 +70,8 @@ use std::{
 /// A closed type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
-    /// A finite vocabulary of strings.
-    Enum(Vec<String>),
+    /// A finite vocabulary of strings, optionally named by top-level `enum`.
+    Enum(EnumTy),
     /// `number`
     Number,
     /// `string`
@@ -97,15 +98,7 @@ impl std::fmt::Display for Ty {
         match self {
             Ty::Number => write!(f, "number"),
             Ty::String => write!(f, "string"),
-            Ty::Enum(values) => write!(
-                f,
-                "enum<{}>",
-                values
-                    .iter()
-                    .map(|s| format!("{s:?}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            Ty::Enum(e) => enums::fmt_ty(e, f),
             Ty::Bool => write!(f, "bool"),
             Ty::Unit => write!(f, "unit"),
             Ty::Option(t) => write!(f, "option<{t}>"),
@@ -146,15 +139,7 @@ impl Ty {
     pub fn unify(&self, other: &Ty) -> Option<Ty> {
         match (self, other) {
             (Ty::String, Ty::Enum(_)) | (Ty::Enum(_), Ty::String) => Some(Ty::String),
-            (Ty::Enum(a), Ty::Enum(b)) => {
-                let mut values = a.clone();
-                for value in b {
-                    if !values.contains(value) {
-                        values.push(value.clone());
-                    }
-                }
-                Some(Ty::Enum(values))
-            }
+            (Ty::Enum(a), Ty::Enum(b)) => Some(Ty::Enum(enums::unify(a, b))),
             (Ty::Unknown, t) | (t, Ty::Unknown) => Some(t.clone()),
             (Ty::Option(a), Ty::Option(b)) => a.unify(b).map(|t| Ty::Option(Box::new(t))),
             (Ty::List(a), Ty::List(b)) => a.unify(b).map(|t| Ty::List(Box::new(t))),
@@ -288,6 +273,8 @@ pub struct Shapes {
     pub routes: Option<exact_route::Table>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
+    /// Declared named `enum`s → allowed string members in order (#2290).
+    pub enums: BTreeMap<String, Vec<String>>,
     /// The shapes the app declares, which `Shape(field=…)` builds
     /// (LLP 1035.005.000 D3); the compiler's own are left out.
     pub declared: std::collections::BTreeSet<String>,
@@ -1170,6 +1157,7 @@ pub fn check_declarations(
         shapes.map.insert(s.name.clone(), Vec::new());
         shapes.declared.insert(s.name.clone());
     }
+    enums::declare(&file.enums, &mut shapes)?;
     check_shape_cycles(file, &shapes)?;
     for s in &file.shapes {
         let mut fields = Vec::new();
@@ -1194,7 +1182,9 @@ pub fn check_declarations(
     // first (x2apps files' `fn indexOf`, batch 6).
     for f in &file.fns {
         // @ref LLP 1035.005.000 D3 — `Name(…)` builds a declared shape.
-        if shapes.declared.contains(&f.name) || records::COMPILER_RECORDS.contains(&f.name.as_str())
+        if shapes.declared.contains(&f.name)
+            || shapes.enums.contains_key(&f.name)
+            || records::COMPILER_RECORDS.contains(&f.name.as_str())
         {
             return err(
                 "type-fn-shape-name",

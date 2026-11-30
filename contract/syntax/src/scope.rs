@@ -255,6 +255,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         fonts: _,
         sounds: _,
         shapes,
+        enums,
         styles,
         decorations,
         decoration_scopes: _,
@@ -301,6 +302,9 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         for field in &mut shape.fields {
             r.ty(&mut field.ty)?;
         }
+    }
+    for e in enums {
+        r.scope.rename(Kind::Call, &mut e.name, e.span)?;
     }
     for style in styles {
         r.scope.rename(Kind::Style, &mut style.name, style.span)?;

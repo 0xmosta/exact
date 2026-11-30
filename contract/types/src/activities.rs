@@ -51,7 +51,10 @@ pub(crate) fn send(
         let ok = if name == "endActivity" {
             ty == Ty::Number
                 || crate::enums::accepts_expr(
-                    &Ty::Enum(vec!["immediate".into(), "default".into()]),
+                    &Ty::Enum(crate::EnumTy::unnamed(vec![
+                        "immediate".into(),
+                        "default".into(),
+                    ])),
                     arg,
                     &ty,
                     scope,

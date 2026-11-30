@@ -971,12 +971,18 @@ impl Loader<'_> {
                 .unwrap_or(path)
                 .display()
                 .to_string();
-            for s in &unit.file.shapes {
+            for name_decl in unit
+                .file
+                .shapes
+                .iter()
+                .map(|s| &s.name)
+                .chain(unit.file.enums.iter().map(|e| &e.name))
+            {
                 let generated = unique[index]
-                    .get(&(Kind::Call, s.name.clone()))
+                    .get(&(Kind::Call, name_decl.clone()))
                     .cloned()
-                    .unwrap_or_else(|| s.name.clone());
-                for name in [s.name.clone(), generated] {
+                    .unwrap_or_else(|| name_decl.clone());
+                for name in [name_decl.clone(), generated] {
                     let owners = foreign_shapes.entry(name).or_default();
                     owners.push((index, shown.clone()));
                 }
@@ -992,7 +998,9 @@ impl Loader<'_> {
                     unit.file
                         .shapes
                         .iter()
-                        .filter_map(move |s| unique_of[u].get(&(Kind::Call, s.name.clone())))
+                        .map(|s| &s.name)
+                        .chain(unit.file.enums.iter().map(|e| &e.name))
+                        .filter_map(move |name| unique_of[u].get(&(Kind::Call, name.clone())))
                 })
                 .cloned()
                 .collect(),
@@ -1184,6 +1192,7 @@ impl Loader<'_> {
                                     })
                                     && !unit.file.fns.iter().any(|f| f.name == name)
                                     && !unit.file.shapes.iter().any(|s| s.name == name)
+                                    && !unit.file.enums.iter().any(|e| e.name == name)
                             })
                     };
                     // A shape named `action` would be what every other file's bare
@@ -1334,6 +1343,7 @@ impl Loader<'_> {
             fonts,
             sounds,
             shapes: all!(shapes),
+            enums: all!(enums),
             styles: all!(styles),
             decorations: all!(decorations),
             decoration_scopes: files
@@ -1394,6 +1404,7 @@ fn compiler_call(name: &str) -> bool {
 fn declarations(file: &File) -> impl Iterator<Item = (Kind, &str)> {
     (file.components.iter().map(|c| (Kind::Component, &*c.name)))
         .chain(file.shapes.iter().map(|s| (Kind::Call, &*s.name)))
+        .chain(file.enums.iter().map(|e| (Kind::Call, &*e.name)))
         .chain(file.fns.iter().map(|f| (Kind::Call, &*f.name)))
         .chain(file.modules.iter().map(|m| (Kind::Call, &*m.name)))
         .chain(file.styles.iter().map(|s| (Kind::Style, &*s.name)))

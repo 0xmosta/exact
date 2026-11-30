@@ -1,6 +1,115 @@
 //! Finite strings: assignment admission differs from expression unification.
 use super::{checks, err, infer, Ref, Scope, Shapes, Ty, TypeError};
-use contract_syntax::Expr;
+use contract_syntax::{EnumDecl, Expr};
+
+/// A finite string vocabulary, optionally carrying the declared `enum Name`
+/// that introduced it (#2290).
+///
+/// Equality is structural over `values` so a named enum and an identical
+/// inline `enum<...>` remain interchangeable everywhere in Contract typing.
+#[derive(Debug, Clone)]
+pub struct EnumTy {
+    /// Declared top-level `enum Name`, or `None` for an inline `enum<...>`.
+    pub name: Option<String>,
+    /// Allowed string members in declaration order.
+    pub values: Vec<String>,
+}
+
+impl EnumTy {
+    /// An anonymous inline `enum<...>`.
+    pub fn unnamed(values: Vec<String>) -> Self {
+        Self { name: None, values }
+    }
+
+    /// A top-level named `enum Name`.
+    pub fn named(name: String, values: Vec<String>) -> Self {
+        Self {
+            name: Some(name),
+            values,
+        }
+    }
+}
+
+impl PartialEq for EnumTy {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for EnumTy {}
+
+impl std::ops::Deref for EnumTy {
+    type Target = Vec<String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.values
+    }
+}
+
+/// Register top-level `enum` declarations into `shapes`, refusing duplicates
+/// and collisions with shapes or compiler-declared types.
+pub(super) fn declare(decls: &[EnumDecl], shapes: &mut Shapes) -> Result<(), TypeError> {
+    for decl in decls {
+        if shapes.map.contains_key(&decl.name) {
+            let message = if shapes.declared.contains(&decl.name) {
+                format!(
+                    "`enum {}` has the same name as a declared `shape`",
+                    decl.name
+                )
+            } else {
+                format!(
+                    "`{}` is a shape the compiler declares; name the app's enum another way",
+                    decl.name
+                )
+            };
+            return err("type-duplicate-enum", message, decl.span);
+        }
+        if shapes.enums.contains_key(&decl.name) {
+            return err(
+                "type-duplicate-enum",
+                format!("enum `{}` declared twice", decl.name),
+                decl.span,
+            );
+        }
+        shapes.enums.insert(
+            decl.name.clone(),
+            decl.values.iter().map(|(v, _)| v.clone()).collect(),
+        );
+    }
+    Ok(())
+}
+
+/// Unify two finite vocabularies, preserving the declared name only when both
+/// sides carry the same name and member list.
+pub(super) fn unify(a: &EnumTy, b: &EnumTy) -> EnumTy {
+    if a.values == b.values && a.name == b.name {
+        return a.clone();
+    }
+    let mut values = a.values.clone();
+    for value in &b.values {
+        if !values.contains(value) {
+            values.push(value.clone());
+        }
+    }
+    EnumTy::unnamed(values)
+}
+
+/// Format an enum type for diagnostics.
+pub(super) fn fmt_ty(e: &EnumTy, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    if let Some(name) = &e.name {
+        write!(f, "{name}")
+    } else {
+        write!(
+            f,
+            "enum<{}>",
+            e.values
+                .iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+}
 
 pub(super) fn contains(ty: &Ty) -> bool {
     match ty {

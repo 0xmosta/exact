@@ -128,6 +128,7 @@ pub fn typescript_exporting(
     ));
     out.push('\n');
     type_rows(plan, &mut out)?;
+    named_enum_types(plan, &mut out);
     let mutation_sources: BTreeSet<_> = plan
         .actions
         .iter()
@@ -526,6 +527,57 @@ impl Table for Plan {
                     .collect(),
             ),
         })
+    }
+}
+
+fn named_enum_types(plan: &Plan, out: &mut String) {
+    const RESERVED: &[&str] = &[
+        "SourceMap",
+        "Source",
+        "Args",
+        "ArgsOf",
+        "Result",
+        "Store",
+        "Storage",
+        "NativeModule",
+        "StreamSocket",
+        "ListenConnection",
+        "ListenEvent",
+        "StreamEvent",
+        "Sources",
+        "Answer",
+        "Write",
+        "Overlay",
+        "TypeScriptSource",
+        "TypeScriptSources",
+        "TypeScriptAnswer",
+        "MutationSource",
+        "SurfaceMap",
+        "Surface",
+        "DrawCall",
+        "Draw",
+        "LanguageModelToolSchemas",
+        "LanguageModelToolHandlers",
+        "LanguageModelTools",
+        "ColorToken",
+    ];
+    let mut emitted = BTreeSet::new();
+    for row in &plan.types {
+        if row.kind != TypeKind::String || row.fields.is_empty() {
+            continue;
+        }
+        let name = plan.str(row.name);
+        if name.is_empty() || name == "enum" || RESERVED.contains(&name) || !emitted.insert(name) {
+            continue;
+        }
+        let mut chars = name.chars();
+        let valid_ident = chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+        if valid_ident {
+            writeln!(out, "export type {name} = {};", string_type(plan, row)).unwrap();
+        }
     }
 }
 

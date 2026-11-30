@@ -239,7 +239,11 @@ fn the_bridge_reads_atom_face_in_the_compilers_order() {
         .iter()
         .map(|&f| {
             let ty = match f {
-                "direction" => Ty::Enum(vec!["ltr".into(), "rtl".into(), "".into()]),
+                "direction" => Ty::Enum(contract_types::EnumTy::unnamed(vec![
+                    "ltr".into(),
+                    "rtl".into(),
+                    "".into(),
+                ])),
                 _ => Ty::String,
             };
             (f.to_string(), ty)

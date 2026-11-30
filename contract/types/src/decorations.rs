@@ -29,7 +29,11 @@ pub(crate) fn declare(shapes: &mut Shapes) {
             ("backgroundColor".into(), Ty::String),
             (
                 "direction".into(),
-                Ty::Enum(vec!["ltr".into(), "rtl".into(), "".into()]),
+                Ty::Enum(crate::EnumTy::unnamed(vec![
+                    "ltr".into(),
+                    "rtl".into(),
+                    "".into(),
+                ])),
             ),
             ("ariaLabel".into(), Ty::String),
         ],

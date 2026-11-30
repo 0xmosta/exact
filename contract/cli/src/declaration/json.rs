@@ -202,7 +202,7 @@ fn builtin_fields(name: &str) -> Option<Vec<contract_syntax::Field>> {
         match ty {
             Ty::List(t) => TypeExpr::List(Box::new(expression(t, span)), span),
             Ty::Option(t) => TypeExpr::Option(Box::new(expression(t, span)), span),
-            Ty::Enum(words) => TypeExpr::Enum(words.clone(), span),
+            Ty::Enum(words) => TypeExpr::Enum(words.values.clone(), span),
             ty => TypeExpr::Named(ty.to_string(), span),
         }
     }

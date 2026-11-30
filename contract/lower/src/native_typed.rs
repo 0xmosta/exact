@@ -279,7 +279,11 @@ mod tests {
     /// carries. Both hold under `option` and `list`.
     #[test]
     fn an_enum_agrees_with_a_declaration_by_its_cases() {
-        let cases = |cs: &[&str]| Ty::Enum(cs.iter().map(|c| c.to_string()).collect());
+        let cases = |cs: &[&str]| {
+            Ty::Enum(contract_types::EnumTy::unnamed(
+                cs.iter().map(|c| c.to_string()).collect(),
+            ))
+        };
         let plain_buy = cases(&["plain", "buy"]);
         let rent = cases(&["rent"]);
         let rent_order = cases(&["rent", "order"]);

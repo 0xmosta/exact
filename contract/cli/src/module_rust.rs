@@ -120,10 +120,10 @@ fn fields(plan: &Plan, ty: TypesId) -> &[exact_plan::FieldsRow] {
     &plan.fields[row.fields.start as usize..(row.fields.start + row.fields.len) as usize]
 }
 
-/// An enum's members: a string row named `enum` whose fields are they.
+/// An enum's members: a string row whose fields list its finite string members.
 fn members(plan: &Plan, ty: TypesId) -> Option<Vec<&str>> {
     let row = &plan.types[ty.0 as usize];
-    (row.kind == TypeKind::String && plan.str(row.name) == "enum")
+    (row.kind == TypeKind::String && !row.fields.is_empty())
         .then(|| fields(plan, ty).iter().map(|f| plan.str(f.name)).collect())
 }
 

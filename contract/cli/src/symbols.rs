@@ -531,6 +531,20 @@ impl<'a> Resolver<'a> {
                 self.graph.definitions[at].ty = ty.and_then(|(_, ty)| self.typescript(ty, None));
             }
         }
+        for e in &self.file.enums {
+            let at = self
+                .graph
+                .define("enum", &e.name, names.name(e.span), None, None);
+            if !self.left_out.contains(&e.span) {
+                if let Some(values) = self.types.shapes.enums.get(&e.name) {
+                    let ty = contract_types::Ty::Enum(contract_types::EnumTy::named(
+                        e.name.clone(),
+                        values.clone(),
+                    ));
+                    self.graph.definitions[at].ty = self.typescript(&ty, None);
+                }
+            }
+        }
         for style in &self.file.styles {
             self.graph
                 .define("style", &style.name, names.name(style.span), None, None);
