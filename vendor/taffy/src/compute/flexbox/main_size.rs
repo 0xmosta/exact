@@ -487,12 +487,12 @@ pub(super) fn collect_flex_lines<'a>(
     constants: &AlgoConstants,
     available_space: Size<AvailableSpace>,
     flex_items: &'a mut Vec<FlexItem>,
-) -> Vec<FlexLine<'a>> {
+) -> FlexLines<'a> {
     // Wrapping into multiple lines requires a definite main size. If the container's known main size
     // is derived from its own content (and is thus indefinite) then all items are collected into a
     // single flex line, matching how the container was sized under a min/max-content constraint.
     if !constants.is_wrap || !constants.known_main_size_is_definite {
-        let mut lines = new_vec_with_capacity(1);
+        let mut lines = FlexLines::new();
         lines.push(FlexLine { items: flex_items.as_mut_slice(), cross_size: 0.0, offset_cross: 0.0 });
         lines
     } else {
@@ -529,14 +529,14 @@ pub(super) fn collect_flex_lines<'a>(
             // If we're sizing under a max-content constraint then the flex items will never wrap
             // (at least for now - future extensions to the CSS spec may add provisions for forced wrap points)
             AvailableSpace::MaxContent => {
-                let mut lines = new_vec_with_capacity(1);
+                let mut lines = FlexLines::new();
                 lines.push(FlexLine { items: flex_items.as_mut_slice(), cross_size: 0.0, offset_cross: 0.0 });
                 lines
             }
             // If flex-wrap is Wrap and we're sizing under a min-content constraint, then we take every possible wrapping opportunity
             // and place each item in it's own line
             AvailableSpace::MinContent => {
-                let mut lines = new_vec_with_capacity(flex_items.len());
+                let mut lines = FlexLines::with_capacity(flex_items.len());
                 let mut items = &mut flex_items[..];
                 while !items.is_empty() {
                     let (line_items, rest) = items.split_at_mut(1);
@@ -546,7 +546,7 @@ pub(super) fn collect_flex_lines<'a>(
                 lines
             }
             AvailableSpace::Definite(main_axis_available_space) => {
-                let mut lines = new_vec_with_capacity(1);
+                let mut lines = FlexLines::new();
                 let mut flex_items = &mut flex_items[..];
                 let main_axis_gap = constants.gap.main(constants.dir);
 
@@ -588,9 +588,9 @@ pub(super) fn collect_balanced_flex_lines<'a>(
     constants: &AlgoConstants,
     available_space: Size<AvailableSpace>,
     flex_items: &'a mut [FlexItem],
-) -> Vec<FlexLine<'a>> {
+) -> FlexLines<'a> {
     if flex_items.is_empty() {
-        return new_vec_with_capacity(0);
+        return FlexLines::new();
     }
 
     // If the container's known main size is derived from its own content (and is thus indefinite)
@@ -624,7 +624,7 @@ pub(super) fn collect_balanced_flex_lines<'a>(
     // opportunity and place each item in its own line, the same as greedy wrapping (the
     // min-content main size of a multi-line container is the size of its largest item)
     if main_axis_available_space == AvailableSpace::MinContent {
-        let mut lines = new_vec_with_capacity(flex_items.len());
+        let mut lines = FlexLines::with_capacity(flex_items.len());
         let mut items = &mut flex_items[..];
         while !items.is_empty() {
             let (line_items, rest) = items.split_at_mut(1);
@@ -643,7 +643,7 @@ pub(super) fn collect_balanced_flex_lines<'a>(
         min_line_count,
     );
 
-    let mut lines = new_vec_with_capacity(item_counts.len());
+    let mut lines = FlexLines::with_capacity(item_counts.len());
     let mut items = &mut flex_items[..];
     for count in item_counts {
         let (line_items, rest) = items.split_at_mut(count);
