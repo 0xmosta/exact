@@ -2646,3 +2646,22 @@ have neither, the grid's ops take 0.81 to 0.95 of the time they did
 
 **Held by** the ratio and keyword-bound suites of patches 12 and 78,
 unchanged, and `bench/layout`'s digests, equal before and after.
+
+## Patch 89: a changed box costs no hash, and a block's items no regrowth — Exact only
+
+`changed_layout_indices`, which keeps one entry per box whose layout changed
+until the kernel takes them (patch 9), is slotmap's dense `SecondaryMap`
+rather than the hashed sparse map. `generate_item_list` sizes its
+`Vec<BlockItem>` to the child count before filling it: the display filter
+hides the length from `collect`, which regrew the vector of items a few times
+for a block of many children. Computed values are unchanged. `bench/layout`
+now takes the changes after each layout, as the kernel does. There the
+`block` tree's ops take 0.89 to 0.96 of the time they did. The dense map
+alone takes `width`, which changes every box's layout, to 0.90 of its time
+on the 1,600-cell grid and 0.93 on the 400-row feed; the other ops are
+about the same.
+
+**Held by** the kernel suite, unchanged;
+`kernel/src/layout/differential_tests.rs`'s
+`unpublished_layout_writes_are_bounded_by_live_nodes` checks the changes a
+layout reports, and `bench/layout`'s digests are equal before and after.
