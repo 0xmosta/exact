@@ -245,6 +245,7 @@ mod pointer;
 mod popover_surface;
 mod portal;
 mod post_message;
+mod prefer_platform;
 mod presence;
 mod properties;
 mod prune_when;

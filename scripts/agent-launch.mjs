@@ -1,4 +1,5 @@
-import { fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
+import { AGENT_EPOCH, AGENT_PLATFORMS, agentPage, faultSpec, launchEnvironment, launchFacts, withEpoch, withFaults } from './agent-launch-facts.mjs';
+export { AGENT_EPOCH, AGENT_PLATFORMS, agentPage, faultSpec, launchEnvironment, launchFacts, unsupportedPlatformView, withEpoch, withFaults } from './agent-launch-facts.mjs';
 export { faultSpecOf } from '../host/web/faults.js';
 import {gameNonInput, proofInputFiles, executionInputFiles} from '../game/inputs.mjs';
 export {gameNonInput} from '../game/inputs.mjs';
@@ -665,11 +666,6 @@ export function parseFlags(argv) {
   return { flags, rest };
 }
 
-/** LLP 1027.000.000 D3: the date at the agent clock's zero, unless the drive names one.
- * `now` names the machine's clock, read once at launch: a drive against a live backend
- * (Snapback 4's dev server runs on real time) dates what it shows and writes as the server does. */
-export const AGENT_EPOCH = '2026-01-01T00:00:00Z';
-
 /** A page script that holds what a comparison of two pages must hold equal, on every carrier:
  * `mediaClock: 'frozen'` plays media at rate 0 from its first load, so both pages read one
  * position, not the wall clock's (play, pause and seeks still happen; an authored rate still
@@ -711,73 +707,6 @@ export function parityScript({ mediaClock = 'wall', lineHeight = null } = {}) {
   const controls = `#exact-root input[data-native],#exact-root textarea[data-native]{line-height:${lineHeight}}`;
   const line = lineHeight != null ? `{ const s = new CSSStyleSheet(); s.replaceSync('body{line-height:${lineHeight}} ${controls}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }` : '';
   return media + line;
-}
-
-/** The fault table's launch lines (LLP 1103 D3; the runner's `Faults::parse`): `<prefix>` or `<prefix>\t<times>`, or a reload's whole entry. Refused here, before any process starts, as the host would. */
-export function faultSpec(spec) {
-  const lines = String(spec ?? '').split('\n').filter(l => l.trim());
-  for (const line of lines) {
-    const [prefix, ...fields] = line.split('\t'), counts = fields.slice(0, 4);
-    if (fields[4]) { const o = JSON.parse(fields[4]), st = o && typeof o === 'object' && o.stream !== undefined && o.status === undefined; if (st) { const s = fixtureStream(o.stream); if (fields[6]?.toUpperCase() === 'HEAD' && s.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule'); } else fixtureResponse(o); }
-    if (!prefix) throw new Error('fail fetch: each fault names a non-empty URL prefix');
-    if (fields.length > 7 || (fields[5] !== undefined && !/^\d+$/.test(fields[5])) || counts.some((c, i) => !(c === '-' || /^\d+$/.test(c)) && !(i === 3 && /^[01]$/.test(c)))) throw new Error(`fail fetch: an unreadable fault line: ${JSON.stringify(line)}`);
-    if (counts[0] === '0') throw new Error('fail fetch: `times` is a positive integer');
-  }
-  const out = lines.join('\n'); if (lines.some(l => l.split('\t')[5]) && new TextEncoder().encode(out).length > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB'); parseFaults(out); return out;
-}
-
-/** `address` as every browser carrier opens it: under the agent, with the launch facts, the drive's auth fixture,
- * whose sign-in URLs a held request shows whole (LLP 1146 D4), its storage, and hatches off when the drive turns them
- * off (LLP 1075.003.000.001 §2.6). */
-export function agentPage(address, { facts, storage, env }) {
-  address.searchParams.set('agent', '1');
-  for (const [key, value] of Object.entries(facts)) if (key !== 'failFetch' && key !== 'substitutes' && key !== 'restoreSubstitutes') address.searchParams.set(key, value);
-  if (env?.EXACT_AUTH_FIXTURE) address.searchParams.set('authFixture', env.EXACT_AUTH_FIXTURE);
-  if (storage !== undefined) address.searchParams.set('storage', storage);
-  if ((env?.EXACT_HATCHES ?? process.env.EXACT_HATCHES) === 'off') address.searchParams.set('hatches', 'off');
-  address.href = withFaults(address.href, facts.failFetch); return address;
-}
-
-/** Mark a carried fault table (LLP 1103 D3); the carrier installs its bytes before page code. `undefined` keeps the marker. */
-export function withFaults(href, failFetch) {
-  if (failFetch === undefined) return href;
-  failFetch = faultSpec(failFetch);
-  const url = new URL(href);
-  if (failFetch) url.searchParams.set('failFetch', '1'); else url.searchParams.delete('failFetch');
-  return url.href;
-}
-
-/** The page address at another date at the clock's zero (a test's `reload`, LLP 1116.009 D1): `epoch` Unix ms, else the address as it is. */
-export function withEpoch(href, epoch) {
-  if (epoch === undefined) return href;
-  const url = new URL(href);
-  url.searchParams.set('epoch', String(epoch));
-  return url.href;
-}
-
-export function launchFacts({seed, locale, formatLocale, timeZone, epoch, failFetch, substitutes, restoreSubstitutes, env = {}}) {
-  seed = Number(seed ?? env.EXACT_AGENT_SEED ?? 1);
-  // An ISO date, Unix milliseconds or `now` (the machine's clock, read here, once); hosts are told milliseconds.
-  epoch = String(epoch ?? env.EXACT_AGENT_EPOCH ?? AGENT_EPOCH);
-  epoch = epoch === 'now' ? Date.now() : /^\d+$/.test(epoch) ? Number(epoch) : /^\d{4}-\d\d-\d\d(T|$)/.test(epoch) ? Date.parse(epoch) : NaN;
-  if (!Number.isSafeInteger(epoch) || epoch < 0) throw new Error('epoch: an ISO date, Unix milliseconds at or after 1970, or now');
-  locale = locale ?? env.EXACT_AGENT_LOCALE ?? 'en-US';
-  timeZone = timeZone ?? env.EXACT_AGENT_TIME_ZONE ?? 'UTC';
-  // Below 2^32, as every host draws it (LLP 1116.005 D5): refused, not wrapped.
-  if (!Number.isSafeInteger(seed) || seed < 0 || seed >= 2 ** 32) throw new Error('seed: a whole number from 0 through 2^32 - 1 (4294967295)');
-  // Refuse malformed drive input before starting a process on any host.
-  locale = Intl.getCanonicalLocales(locale)[0];
-  if (!locale) throw new Error('locale: a BCP 47 language tag');
-  new Intl.DateTimeFormat(locale, {timeZone}).format(0);
-  // The Region's format apart from the language (`exactTime().formatLocale`); unsaid, the hosts answer the locale.
-  formatLocale = formatLocale ?? env.EXACT_AGENT_FORMAT_LOCALE;
-  if (formatLocale !== undefined) formatLocale = Intl.getCanonicalLocales(formatLocale)[0];
-  failFetch = faultSpec(failFetch ?? env.EXACT_AGENT_FAIL_FETCH);
-  return {seed, locale, timeZone, epoch, ...(substitutes ? {substitutes: {...substitutes}} : {}), ...(restoreSubstitutes ? {restoreSubstitutes: true} : {}), ...(formatLocale ? {formatLocale} : {}), ...(failFetch ? {failFetch} : {})};
-}
-
-export function launchEnvironment(facts, host) {
-  return {...(facts.substitutes && host !== 'web' ? {EXACT_AGENT_SUBSTITUTES: JSON.stringify({ values: facts.substitutes, restore: !!facts.restoreSubstitutes, target: host })} : {}), ...(host !== 'web' ? {TZ: facts.timeZone} : {}), EXACT_AGENT_SEED: String(facts.seed), EXACT_AGENT_LOCALE: facts.locale, EXACT_AGENT_TIME_ZONE: facts.timeZone, EXACT_AGENT_EPOCH: String(facts.epoch), ...(facts.formatLocale ? {EXACT_AGENT_FORMAT_LOCALE: facts.formatLocale} : {}), ...(facts.failFetch ? {EXACT_AGENT_FAIL_FETCH: facts.failFetch} : {})};
 }
 
 // Each carrier checks the inputs its build recorded (LLP 1012.001.000 D1).

@@ -108,6 +108,9 @@ std::thread_local! {
 pub struct Launch {
     /// A web client's keyboard notation. Server renders leave it unknown.
     pub keyboard: crate::page::Keyboard,
+    /// Launch-only `prefer platform`: overrides `exactPage().platform` and
+    /// `formatShortcut()`'s keyboard notation without changing host chrome.
+    pub platform: Option<crate::page::Platform>,
     /// The host's viewport preferences, read before the first settlement (LLP 1039 D10).
     pub preferences: Option<crate::Preferences>,
     /// The date (`set_time`'s fact).
@@ -182,6 +185,7 @@ impl Launch {
     /// Nothing known: the boot reads the defaults.
     pub const NONE: Launch = Launch {
         keyboard: crate::page::Keyboard::Unknown,
+        platform: None,
         preferences: None,
         time: None,
         place: None,
@@ -227,6 +231,7 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
     }
     let launch = Launch {
         keyboard: launch.keyboard,
+        platform: launch.platform,
         preferences: launch.preferences,
         time: launch.time.filter(|t| t.validate().is_ok()),
         place: launch.place.filter(|p| p.validate().is_ok()),
@@ -253,6 +258,7 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
 pub fn without_launch_time<T>(boot: impl FnOnce() -> T) -> T {
     launching_with(
         Launch {
+            platform: launch_platform(),
             place: launch_place(),
             ..Launch::NONE
         },
@@ -332,6 +338,10 @@ pub(crate) fn launch_natural_text() -> bool {
 
 pub(crate) fn launch_keyboard() -> crate::page::Keyboard {
     LAUNCH.with(|l| l.borrow().keyboard)
+}
+
+pub(crate) fn launch_platform() -> Option<crate::page::Platform> {
+    LAUNCH.with(|l| l.borrow().platform)
 }
 
 /// Where the viewer is, when a boot under [`launching_with`] was told.

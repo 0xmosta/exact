@@ -244,6 +244,10 @@ fn step_json(step: &Step, s: &mut String) {
                 s.push_str(",\"clear\":true");
             }
         }
+        Step::PreferPlatform { platform, .. } => {
+            s.push_str("{\"op\":\"prefer-platform\",\"platform\":");
+            q(platform, s);
+        }
         Step::Prefer { name, value, .. } => {
             s.push_str("{\"op\":\"prefer\",\"name\":");
             q(name, s);

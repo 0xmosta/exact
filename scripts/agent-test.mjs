@@ -17,7 +17,7 @@ import { compareBox, samplePoints } from './agent-compare.mjs';
 import { perfDelta } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
-import { driveStore, faultSpecOf, launchFacts } from './agent-launch.mjs';
+import { driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
 import { macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { onThisMachine, serverUrl } from './app-server.mjs';
@@ -729,7 +729,7 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
  * `atLine({ name, index, line, last, op })` runs before each step of a test, `atResult(result)` as each test's result
  * lands: a run's caller says where a long test is and what each test did as it goes, not only at the run's end.
  */
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax } = {}) {
+export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax } = {}) {
   const selected = resolveApp(app);
   // The APK carrier runs at the phone's size (agent-stdio.mjs reads `reader` the same way).
   const apk = host === 'android' && (reader ?? !!process.env.EXACT_ANDROID_READER);
@@ -792,7 +792,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const store = base || host !== 'web' ? `${storage}${tag}.t${n}` : storage, fresh = { ...(env ?? {}), ...fixture, EXACT_AGENT_STORAGE_FRESH: '1' };
     // A test's launch lines lead its steps and override the drive's flags (habits F7).
     // The drive's `--fail-fetch` is every test's, with its own leading `fail fetch` lines added (LLP 1103 D3).
-    const facts = { size, seed, locale, formatLocale, timeZone, epoch, failFetch };
+    const facts = { size, seed, locale, formatLocale, timeZone, epoch, platform, failFetch };
+    let platformLine = null;
     const substitutes = {};
     const retainSubstitute = ({ key, value, clear }, table = substitutes) => {
       if (clear) delete table[key]; else table[key] = value;
@@ -818,6 +819,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       else if (st.op === 'size') facts.size = [st.width, st.height];
       else if (st.op === 'at') opensAt = st.value;
       else if (st.op === 'prefer-extension') retainSubstitute(st);
+      else if (st.op === 'prefer-platform') { facts.platform = st.platform; platformLine = st.line; }
       else if (st.op === 'prefer') preferences.push(st);
       else if (LAUNCH[st.op]) facts[LAUNCH[st.op]] = st.value;
       else break;
@@ -997,7 +999,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       for (const st of preferences) {
         try { await prefer(st); } catch (e) { failures.push(`${t.name}: line ${st.line}: ${e.message}`); break; }
       }
-      try { if (!failures.length) await data(); } catch (e) { failures.push(`${t.name}: waiting for the app's data before the first step: ${e.message}`); }
+      const checkPlatformViews = async () => {
+        if (!facts.platform || facts.platform === scope) return;
+        const why = unsupportedPlatformView((await s.tree().catch(() => null))?.nodes, selected.manifest, scope, facts.platform, platformLine ?? 1, t.name);
+        if (why) failures.push(`${t.name}: ${why}`);
+      };
+      try { if (!failures.length) { await data(); await checkPlatformViews(); } } catch (e) { failures.push(`${t.name}: waiting for the app's data before the first step: ${e.message}`); }
       if (properties.length && !beforeData && !failures.length) await checkProperties(await s.state(), { op: 'clock', arg: 'data', line: t.line }, -1);
       // A counted fault that matched no fetch fails the test at the line that armed it (LLP 1103 D3).
       // A table the host never made (no fetch consulted it) matched nothing either; an unreadable state is said so.
@@ -1030,7 +1037,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         if (INPUTS.has(st.op)) await settleFired();
         if (st.op === 'type') { typed.add(st.target); touched.add(st.target); } else if (INPUTS.has(st.op) || st.op === 'reload') typed.clear();
         switch (st.op) {
-          case 'size': case 'at': case 'epoch': case 'time-zone': case 'locale': case 'seed': case 'before-data': case 'fresh': case 'stored': case 'signed-in': case 'secret': break; // the session opened with it
+          case 'size': case 'at': case 'epoch': case 'time-zone': case 'locale': case 'seed': case 'before-data': case 'fresh': case 'stored': case 'signed-in': case 'secret': case 'prefer-platform': break; // the session opened with it
           case 'prefer-extension':
             if (n >= leading) {
               const next = {...substitutes};
@@ -1119,7 +1126,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             }
             delivered(await s.type(st.target, text)); input = st.line; break;
           }
-          case 'reload': await reload(); refusalCursors.clear(); expectedRefusals.length = 0; await data(); input = null; loaded = true; break;
+          case 'reload': await reload(); refusalCursors.clear(); expectedRefusals.length = 0; await data(); await checkPlatformViews(); input = null; loaded = true; break;
           case 'key': delivered(await s.type(st.target, { key: st.key, ...(st.phase ? { phase: st.phase } : {}), ...(st.for != null ? { for: st.for } : {}) })); input = st.line; break;
           // A held picker, by the node its answer arrives at or its capability (files F11); paths are the test file's.
           case 'pick': {
@@ -1356,6 +1363,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           break;
         }
       }
+      if (closedAt == null && !failures.length) await checkPlatformViews();
       if (closedAt == null) for (const prefix of [...armed.keys()]) await unfired(prefix);
       else for (const [prefix, line] of armed) failures.push(`${t.name}: line ${line}: fail fetch ${JSON.stringify(prefix)} matched no fetch before the window closed at line ${closedAt}`);
       // What failed that the test did not arrange, and the requests it ended with in flight (LLP 1146 D4). Advice only.
@@ -1386,7 +1394,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     }
     try { running?.check(); } catch (e) { failures.push(`${t.name}: ${e.message}`); }
     if (failures.length && !reset) shared.forEach((o, i) => { if (heads[i] > 0 && atStart[i] != null) notes.push(sharedBackendNote(o, atStart[i], heads[i] - atStart[i])); });
-    landed({ name: t.name, index: n, failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) });
+    landed({ name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) });
     if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
   }

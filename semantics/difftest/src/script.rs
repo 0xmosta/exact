@@ -286,7 +286,7 @@ pub fn test_case(
 ) -> Result<Scripted, String> {
     let mut items = Vec::new();
     let mut delivery = Delivery::default();
-    let (mut epoch, mut zone) = (None, None);
+    let (mut epoch, mut zone, mut platform) = (None, None, None);
     let mut answers = Vec::new();
     let mut leading = true;
     let mut launch_steps = 0;
@@ -304,6 +304,16 @@ pub fn test_case(
                     continue;
                 }
                 Step::Size { .. } => {
+                    launch_steps += 1;
+                    continue;
+                }
+                Step::PreferPlatform {
+                    platform: value, ..
+                } => {
+                    platform = Some(
+                        exact_runner::page::Platform::from_name(value)
+                            .ok_or_else(|| format!("unknown platform `{value}`"))?,
+                    );
                     launch_steps += 1;
                     continue;
                 }
@@ -347,6 +357,8 @@ pub fn test_case(
             _ => None,
         })
         .collect();
+    let mut launch = crate::launch::facts(epoch, zone)?;
+    launch.platform = platform;
     let mut script = Scripted {
         case: Case {
             seed: None,
@@ -356,7 +368,7 @@ pub fn test_case(
             path: path.map(std::path::Path::to_path_buf),
             stored: false,
             prerendered: false,
-            launch: crate::launch::facts(epoch, zone)?,
+            launch,
             answers,
         },
         items,
@@ -542,6 +554,7 @@ pub(crate) fn undeliverable_kinds() -> String {
         .filter(|kind| !delivered_kind(kind))
         .map(|kind| match *kind {
             "Size" => "size (after launch)".into(),
+            "PreferPlatform" => "prefer platform (after launch)".into(),
             other => kind_name(other),
         })
         .collect::<Vec<_>>()

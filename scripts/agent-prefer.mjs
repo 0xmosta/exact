@@ -55,6 +55,7 @@ export function preferGroups(facts) {
   const norm = n => String(n).toLowerCase().replace(/[^a-z]/g, '').replace(/^prefers?/, '');
   for (const [given, value] of Object.entries(facts ?? {})) {
     const name = Object.keys(all).find(k => k === given || norm(k) === norm(given)) ?? given;
+    if (norm(name) === 'platform') throw new MalformedOperation('prefer platform: platform is launch-only (platform and shortcut notation are fixed at boot); set `prefer platform <name>` before a test\'s first step or at the top of a test file');
     // A module's permission (LLP 1133.002 §6): `permission.geolocation granted|denied|prompt`; one of a
     // family (`permission.health.steps`), or a fact of one whose answer the platform hides (`shared=false`,
     // `since=2026-10-01`, LLP 1133.026 D19 item 1).

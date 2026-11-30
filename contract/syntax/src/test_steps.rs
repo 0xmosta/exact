@@ -217,6 +217,14 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `prefer platform <name>`: launch-only override of `exactPage().platform`
+    /// and `formatShortcut()`'s keyboard notation.
+    PreferPlatform {
+        /// One of the runner's ten `Platform::name()` values.
+        platform: String,
+        /// Where.
+        span: Span,
+    },
     /// `before data` skips the initial `clock data` wait. A native app runs
     /// on real time before the driver connects; the web uses the agent's.
     BeforeData {

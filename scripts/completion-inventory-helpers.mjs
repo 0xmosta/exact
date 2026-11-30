@@ -20,7 +20,7 @@ export function helperClassifications(group) {
     ["runner:runner/src/geometry/modal.rs", "Scrolled::top_layer_backdrop"],
     ["runner:runner/src/head.rs", "Head::fields"],
     ["runner:runner/src/orientation.rs", "conflict_line Lock::json session Session::lock types"],
-    ["runner:runner/src/page.rs", "Page::bits Page::field Page::from_bits Page::gpu_tier Page::in_background Page::navigation_type Page::visibility_state"],
+    ["runner:runner/src/page.rs", "Page::bits Page::field Page::from_bits Page::gpu_tier Page::in_background Page::navigation_type Page::visibility_state Platform::from_name"],
     ["runner:runner/src/runner/resize.rs", "ResizeRect::parse ResizeRect::value"],
     ["runner:runner/src/runner/forma.rs", "Forma::color Forma::dark Forma::font Forma::get Forma::has Forma::inputs Forma::length Forma::measures_json Forma::number Forma::tuple Token::new"],
     ["runner:runner/src/store.rs", "Store::clock_ms Store::entropy_draws Store::observe_entropy Store::set_clock_ms"],

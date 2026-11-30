@@ -27,10 +27,22 @@ export function shortcutKeyboard(nav = globalThis.navigator) {
   if (/^Win/i.test(platform)) return 2;
   return /^Android/i.test(platform) ? 4 : 3;
 }
-/** Resolve only modifier tokens. A server render has no reader's platform. */
-export function resolveShortcuts(chords, nav = globalThis.navigator) {
+// The runner's ten `Platform::name()` values and their `formatShortcut` keyboard codes (`null` keeps the reader's).
+const AGENT_PLATFORMS = { android: 4, ios: 1, linux: 3, macos: 1, terminal: null, tvos: 1, web: null, windows: 2, watchos: 1, headless: 0 };
+const readLaunched = () => { try { return launched(); } catch { return null; } };
+/** Launch-only `prefer platform`: the platform reported by `exactPage().platform` and `formatShortcut`. */
+export function launchPlatform(params = null) {
+  const p = AGENT_ADMITTED ? (params ?? readLaunched()) : null;
+  if (!(AGENT_ADMITTED && p && ["", "1"].includes(p.get("agent")))) return null;
+  const value = p.get("platform");
+  if (!value) return null;
+  if (!Object.hasOwn(AGENT_PLATFORMS, value)) {
+    throw new Error(`platform: unknown platform ${JSON.stringify(value)}; choose from ${Object.keys(AGENT_PLATFORMS).join(", ")}`);
+  }
+  return value;
+}
+function resolveChord(chords, keyboard) {
   if (!chords || !/(?:^|[+\s\u0085])Mod(?=$|[+\s\u0085])/.test(chords)) return chords;
-  const keyboard = shortcutKeyboard(nav);
   if (!keyboard) return null;
   const primary = keyboard === 1 ? "Meta" : "Control";
   return chords.split(/[\s\u0085]+/).filter(Boolean).flatMap(chord => {
@@ -41,6 +53,10 @@ export function resolveShortcuts(chords, nav = globalThis.navigator) {
     const resolved = parts.map(part => part === "Mod" ? primary : part).join("+");
     return shortcutParts(resolved) ? [resolved] : [];
   }).join(" ") || null;
+}
+/** Resolve only modifier tokens. A server render has no reader's platform. */
+export function resolveShortcuts(chords, nav = globalThis.navigator) {
+  return resolveChord(chords, shortcutKeyboard(nav));
 }
 /** `env(keyboard-inset-height)` (LLP 1039 D9), as the browser reports it: the VirtualKeyboard API's rect where the page overlays the keyboard, else how far the visual viewport falls short of the layout viewport's bottom while something takes the screen below it. The layout viewport is the root's client box (`innerHeight` grows with a page wider than the device), and a pinch zoom shrinks the visual viewport by its scale with nothing below it, so only what the scaled visual viewport leaves of the layout viewport's height counts as keys, at most that. Under `interactive-widget=resizes-content` without the VirtualKeyboard API the keys shrink the page itself, which then has nothing over it: 0. */
 export function keyboardInset(platform = globalThis) {
@@ -529,11 +545,13 @@ export function placeReporter(params, platform = globalThis) {
       if (!Number.isSafeInteger(value) || value < 0 || value >= 2 ** 32) {
         throw new Error("seed: a whole number from 0 through 2^32 - 1 (4294967295)");
       }
+      const preferred = launchPlatform(params);
       return [
         params.get("locale") ?? "en-US",
         params.get("timeZone") ?? "UTC",
         value,
-        params.get("formatLocale") ?? ""
+        params.get("formatLocale") ?? "",
+        ...(preferred ? [preferred] : [])
       ].join("\0");
     }
     // Take a render's seed, 0, as its time facts do (host/web-js/build.mjs `exactTime`), since a draw there would count
@@ -640,11 +658,19 @@ function shortcutParts(chord) {
   if ((key.length === 1 && !/[\s\p{Cc}]/u.test(key)) || /^(Arrow(?:Up|Down|Left|Right)|Enter|Escape|Space|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Insert|PrintScreen|Plus|F(?:[1-9]|[12]\d|3[0-5]))$/.test(key)) return { key, parts };
   return null;
 }
+function shortcutDisplayKeyboard(nav, platform) {
+  const preferred = platform !== undefined ? platform : nav === globalThis.navigator ? launchPlatform() : null;
+  if (preferred && Object.hasOwn(AGENT_PLATFORMS, preferred)) {
+    const code = AGENT_PLATFORMS[preferred];
+    if (code !== null) return code;
+  }
+  return shortcutKeyboard(nav);
+}
 /** The cap for one aria-keyshortcuts chord, in the reader's keyboard notation (LLP 1021 §5.3). */
-export function formatShortcut(chord, nav = globalThis.navigator) {
-  const keyboard = shortcutKeyboard(nav);
+export function formatShortcut(chord, nav = globalThis.navigator, platform = undefined) {
+  const keyboard = shortcutDisplayKeyboard(nav, platform);
   if (!keyboard || /[\s\p{Cc}]/u.test(chord)) return "";
-  const resolved = resolveShortcuts(chord, nav);
+  const resolved = resolveChord(chord, keyboard);
   if (!resolved) return "";
   const parsed = shortcutParts(resolved);
   if (!parsed) return "";

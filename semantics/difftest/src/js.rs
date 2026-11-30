@@ -256,8 +256,13 @@ fn prepare(case: &Case, dir: &Path, index: usize) -> Result<Ready, JsVerdict> {
             format!("[{}]", cmds.join(","))
         })
         .collect();
+    let platform_field = case
+        .launch
+        .platform
+        .map(|p| format!(",\"platform\":{}", string(p.name())))
+        .unwrap_or_default();
     let json = format!(
-        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"file\":{},\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}],\"commandTypes\":[{}]}}",
+        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"file\":{},\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}],\"commandTypes\":[{}]{}}}",
         hosts.join(","),
         launch_answers.join(","),
         string(&file.display().to_string()),
@@ -266,7 +271,8 @@ fn prepare(case: &Case, dir: &Path, index: usize) -> Result<Ready, JsVerdict> {
         facts.join(","),
         stored.join(","),
         persisted.join(","),
-        command_types.join(",")
+        command_types.join(","),
+        platform_field
     );
     Ok(Ready {
         rust,

@@ -35,13 +35,14 @@ mod source_decl;
 mod state_step;
 mod states;
 mod steps;
+mod steps_launch;
 mod steps_stream;
 mod theme;
 mod ticket_step;
 mod tool;
 mod view;
-pub use steps::{is_launch, same_launch, TEST_HOSTS};
-use steps::{launch_word, LAUNCH};
+pub use steps_launch::{is_launch, same_launch, PLATFORMS, TEST_HOSTS};
+use steps_launch::{iso_date, launch_word, prefer_key, LAUNCH};
 
 /// A parse failure.
 #[derive(Debug, Clone, PartialEq, Eq)]

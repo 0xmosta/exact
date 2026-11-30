@@ -8,6 +8,7 @@ export const agentParameters = [
   "formatLocale",
   "timeZone",
   "epoch",
+  "platform",
   "storage",
   "failFetch",
   "authFixture",

@@ -88,7 +88,7 @@ import { fileURLToPath } from 'node:url';
 import { checkOp } from './agent-check.mjs';
 import { compareScreenshot, referenceNote, samplePoints } from './agent-compare.mjs';
 import { dragInWords, parseDrag, heldRead } from './agent-drag.mjs';
-import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, faultRequest } from './agent-test.mjs';
+import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, faultRequest, testScope } from './agent-test.mjs';
 import { phone } from '../host/apple/devices.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { open } from './agent-session.mjs';
@@ -218,7 +218,8 @@ export async function main(argv, injected = {}) {
     const said = new Set(),
       report = (t) => {
         said.add(t);
-        console.log(`test "${t.name}": ${t.skipped ? `skipped on ${host} (${t.skipped})` : t.failures.length ? 'FAIL' : 'ok'}`);
+        const as = t.platform && t.platform !== testScope(host) ? ` (as ${t.platform} on ${host})` : '';
+        console.log(`test "${t.name}": ${t.skipped ? `skipped on ${host} (${t.skipped})` : t.failures.length ? 'FAIL' : 'ok'}${as}`);
         for (const f of t.failures) console.error('  ' + f);
         for (const n of t.notes ?? []) console.error(`  note: ${n}`);
       };

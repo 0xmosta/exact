@@ -39,12 +39,12 @@ impl Program {
         SiteIndex::sharing(self, Arc::clone(data), keyframes)
     }
 
-    pub(crate) fn strings(&self) -> vm::Strings {
+    pub(crate) fn strings_for(&self, keyboard: crate::page::Keyboard) -> vm::Strings {
         let constants = self
             .0
             .constants
             .get_or_init(|| Arc::new(vm::Constants::new(self)));
-        vm::Strings::with_constants(self, Arc::clone(constants))
+        vm::Strings::with_constants_and_keyboard(self, Arc::clone(constants), keyboard)
     }
 }
 

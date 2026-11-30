@@ -761,27 +761,6 @@ impl<D: DataSource> Bridge<D> {
         self.emit(out)
     }
 
-    /// The date the next boot's first settle reads; the running host is
-    /// not told. A date that does not validate leaves the last one.
-    pub fn set_launch_time(&mut self, epoch_at_zero: f64, utc_offset: f64) {
-        let time = exact_runner::time::WallTime {
-            epoch_at_zero,
-            utc_offset,
-        };
-        if time.validate().is_ok() {
-            self.launch_facts.time = Some(time);
-        }
-    }
-
-    /// Where the viewer is, for the next boot's first settle
-    /// (`locale NUL timeZone NUL seed`); the running host is not told.
-    pub fn set_launch_place(&mut self, len: usize) {
-        let text = std::str::from_utf8(&self.input[..len.min(self.input.len())]).unwrap_or("");
-        if let Some(place) = exact_runner::time::Place::launched(text) {
-            self.launch_facts.place = Some(place);
-        }
-    }
-
     /// The locale and time zone, as `locale NUL timeZone` in the input buffer.
     pub fn set_place(&mut self, len: usize) -> u32 {
         // `locale NUL timeZone`, then `NUL seed` and `NUL formatLocale`.

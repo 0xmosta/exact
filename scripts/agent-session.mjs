@@ -100,6 +100,7 @@ export async function open({
   formatLocale,
   timeZone,
   epoch,
+  platform,
   failFetch,
   substitutes,
   restoreSubstitutes,
@@ -113,7 +114,7 @@ export async function open({
   browser ??= 'chrome';
   if (!['chrome', 'firefox', 'webkit'].includes(browser))
     throw new Error(`browser: chrome, firefox or webkit, not ${browser}`);
-  const facts = launchFacts({ seed, locale, formatLocale, timeZone, epoch, failFetch, substitutes, restoreSubstitutes, env });
+  const facts = launchFacts({ seed, locale, formatLocale, timeZone, epoch, platform, failFetch, substitutes, restoreSubstitutes, env });
   env = { ...env, ...launchEnvironment(facts, host) };
   if (world && !['web', 'mac', 'macos', 'ios', 'linux', 'windows'].includes(host))
     throw new Error(`world restore unavailable on this host yet: ${host}`);

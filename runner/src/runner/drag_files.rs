@@ -201,7 +201,7 @@ impl<D: DataSource> Runner<D> {
         files: &[String],
         names: Option<&[String]>,
     ) -> (AdmittedFiles, Vec<Refusal>) {
-        let web = self.platform == crate::page::Platform::Web;
+        let web = self.platform.host == crate::page::Platform::Web;
         let (mut kept, mut offered, mut refused) = (Vec::new(), Vec::new(), Vec::new());
         for (at, file) in files.iter().enumerate() {
             let name = names

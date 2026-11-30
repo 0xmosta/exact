@@ -3,7 +3,7 @@
 // as web apps match; a Latin character is the key wherever it is (AZERTY,
 // Dvorak, German's ö), so one chord fires, never two.
 import { test, expect } from 'bun:test';
-import { formatShortcut, resolveShortcuts } from './navigation/environment.js';
+import { formatShortcut, resolveShortcuts, launchPlatform, placeReporter } from './navigation/environment.js';
 import { glueDeclarations, hostFixtureFile, inputFixtureSource } from './tests/glue-fixture.mjs';
 import { Script } from 'node:vm';
 
@@ -130,4 +130,24 @@ test('an open modal dialog blocks background shortcuts even when focus is outsid
   const visible = page([['Control+D', { name: 'page' }]], { ariaModals: [hiddenSheet] });
   expect(visible.key('d', 'KeyD', { metaKey: false, ctrlKey: true })).toBe(true);
   expect(visible.clicks).toEqual(['page']);
+});
+
+test('prefer platform overrides formatShortcut display notation without changing real keydown resolution', () => {
+  // Explicit platform overrides formatShortcut notation across Apple, Windows, Linux, Android and headless.
+  expect(formatShortcut('Mod+Shift+O', { platform: 'Linux x86_64' }, 'macos')).toBe('⇧⌘O');
+  expect(formatShortcut('Mod+Shift+O', { platform: 'MacIntel' }, 'windows')).toBe('Ctrl+Shift+O');
+  expect(formatShortcut('Mod+Shift+PrintScreen', { platform: 'MacIntel' }, 'linux')).toBe('Ctrl+Shift+Print');
+  expect(formatShortcut('Mod+Shift+O', { platform: 'MacIntel' }, 'headless')).toBe('');
+  // `web` keeps the browser reader's own keyboard notation.
+  expect(formatShortcut('Mod+Shift+O', { platform: 'MacIntel' }, 'web')).toBe('⇧⌘O');
+  expect(formatShortcut('Mod+Shift+O', { platform: 'Win32' }, 'web')).toBe('Ctrl+Shift+O');
+  // Real keydown shortcut resolution stays on the running browser's navigator.
+  expect(resolveShortcuts('Mod+S', { platform: 'Linux x86_64' })).toBe('Control+S');
+  expect(resolveShortcuts('Mod+S', { platform: 'MacIntel' })).toBe('Meta+S');
+  // `launchPlatform` only reads `?platform` under `?agent`, validates names, and carries into `placeReporter` for wasm.
+  expect(launchPlatform(new URLSearchParams('platform=macos'))).toBeNull();
+  expect(launchPlatform(new URLSearchParams('agent=1&platform=macos'))).toBe('macos');
+  expect(() => launchPlatform(new URLSearchParams('agent=1&platform=solaris'))).toThrow(/unknown platform/);
+  expect(placeReporter(new URLSearchParams('agent=1&platform=macos'))()).toBe(['en-US', 'UTC', '1', '', 'macos'].join('\0'));
+  expect(placeReporter(new URLSearchParams('agent=1'))()).toBe(['en-US', 'UTC', '1', ''].join('\0'));
 });

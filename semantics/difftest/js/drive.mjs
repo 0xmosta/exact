@@ -234,9 +234,10 @@ async function drive(code, c, hostSources) {
     };
   };
   const localStorage = storage(false), sessionStorage = storage(true);
+  const search = c.platform ? `?agent&platform=${encodeURIComponent(c.platform)}` : '?agent';
   const ctx = vm.createContext({
     // Agent mode owns the clock without prerender's eager tab construction.
-    document, location: { pathname: '/', search: '?agent', href: 'http://difftest.invalid/?agent', origin: 'http://difftest.invalid' },
+    document, location: { pathname: '/', search, href: `http://difftest.invalid/${search}`, origin: 'http://difftest.invalid' },
     history: { replaceState() {}, pushState() {}, go() {}, state: null }, localStorage, sessionStorage,
     addEventListener() {}, removeEventListener() {}, navigator: {},
     // Default viewport and CSS globals matching render.mjs / runner/src/viewport.rs.

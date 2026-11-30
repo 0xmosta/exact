@@ -886,7 +886,7 @@ export function judgeRelaunch(test, fresh, after, { busy = [], failed = {}, held
 
 /** The facts a launch is made under that a test may pin (agent-launch.mjs `launchFacts`): the date at the clock's zero, the
  * zone, the locale and the seed. Media preferences are applied through the session before observations. */
-const LAUNCH_FACTS = ['epoch', 'timeZone', 'locale', 'seed'];
+const LAUNCH_FACTS = ['epoch', 'timeZone', 'locale', 'seed', 'platform'];
 const launchOf = (launch) => Object.fromEntries(LAUNCH_FACTS.filter((k) => launch?.[k] != null).map((k) => [k, launch[k]]));
 /** The media preferences and module permissions a launch applied, which a launch under its facts applies again. */
 const preferencesOf = (launch) => ({ ...launch?.media, ...launch?.permissions });

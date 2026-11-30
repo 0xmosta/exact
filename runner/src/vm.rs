@@ -415,14 +415,19 @@ impl Strings {
     pub fn new(plan: &Plan) -> Strings {
         let cells = (0..plan.strings.len()).map(|_| std::cell::OnceCell::new());
         Strings {
-            keyboard: crate::page::Platform::at_boot().keyboard(),
+            keyboard: crate::page::BootPlatform::effective_keyboard(),
             cells: cells.collect(),
             constants: None,
         }
     }
 
-    pub(crate) fn with_constants(plan: &Plan, constants: std::sync::Arc<Constants>) -> Self {
+    pub(crate) fn with_constants_and_keyboard(
+        plan: &Plan,
+        constants: std::sync::Arc<Constants>,
+        keyboard: crate::page::Keyboard,
+    ) -> Self {
         Self {
+            keyboard,
             constants: (!constants.is_empty()).then_some(constants),
             ..Self::new(plan)
         }

@@ -1164,7 +1164,14 @@ launch lines: `size 1200x800`, `epoch "2026-09-21T12:00:00Z"`, `time-zone
 "America/New_York"`, `locale "fr-FR"` and `seed 7` are the driver's `--size`,
 `--epoch`, `--time-zone`, `--locale` and `--seed`, so they lead the test's steps,
 each once; `at "/item/7#moves"` opens the app at that location, fragment included,
-as `--url` with a path does. Written at the top of the file they apply to every test that does not
+as `--url` with a path does. `prefer platform <name>` is also launch-only: it
+accepts one of `exactPage().platform`'s ten values (`android`, `ios`, `linux`,
+`macos`, `terminal`, `tvos`, `web`, `windows`, `watchos`, `headless`), survives
+`reload`, overrides `exactPage().platform` and `formatShortcut()`'s keyboard
+notation (keeping the reader's keyboard for `web`) in both host drives and
+`contract verify`, and leaves layout, chrome, controls, grants and real key
+dispatch on the running host; a branch that mounts a native view or hatch the
+running host lacks fails at the `prefer platform` line. Written at the top of the file they apply to every test that does not
 name its own; either way they override the drive's flags. Media preferences
 (`prefer prefers-color-scheme dark`), text size (`prefer root-font-size "24"`) and
 a module's permission (`prefer permission.notifications granted`, `denied` or

@@ -185,7 +185,7 @@ impl<D: DataSource> Runner<D> {
         for f in ty.fields.iter() {
             let name = self.plan.str(self.plan.field(f).name);
             if name == "platform" {
-                fields.push(Value::str(self.platform.name()));
+                fields.push(Value::str(self.platform.page.name()));
                 continue;
             }
             // `window.name`, the session's for its life (LLP 1030.004 D2).
