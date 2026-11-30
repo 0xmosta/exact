@@ -119,6 +119,7 @@ test('an input runs after the change action and the timers due before it', async
       const { every } = await import('/host/web-js/clock.js');
       const key = rt.sig(0), order = [];
       every(0, () => rt.commit(() => order.push('timer')), true, 'timer');
+      rt.gated(0, () => rt.commit(() => { throw new rt.Refusal('refused-change'); }), true, false, () => true, key, 'bad', 0, 0, 0, true);
       rt.gated(0, () => rt.commit(() => order.push('change')), true, false, () => true, key, 'sync', 0, 0, 0, true);
       every(0, () => rt.commit(() => order.push('after')), true, 'after');
       rt.mount(() => {});

@@ -59,6 +59,33 @@ pub fn value(v: &Value) -> String {
     }
 }
 
+/// The runtime type skeleton of `v` as `names.js` / `js/drive.mjs` `typed()` reads it,
+/// without carrying any values: lets the JS driver distinguish erased records (`{…}`),
+/// lists (`[…]`), options (`none` / `some(…)`), and unit (`()`).
+fn value_type_json(v: &Value) -> String {
+    match v {
+        Value::Number(_) => "\"n\"".into(),
+        Value::Bool(_) => "\"b\"".into(),
+        v if v.is_str() => "\"s\"".into(),
+        Value::Unit => "\"u\"".into(),
+        Value::Option(None) => "[\"?\",\"*\"]".into(),
+        Value::Option(Some(inner)) => format!("[\"?\",{}]", value_type_json(inner)),
+        Value::List(items) => {
+            let parts: Vec<String> = items.iter().map(value_type_json).collect();
+            format!("[\"#\",[{}]]", parts.join(","))
+        }
+        Value::Record(items) => {
+            let parts: Vec<String> = items
+                .iter()
+                .enumerate()
+                .map(|(i, x)| format!("\"{i}\":{}", value_type_json(x)))
+                .collect();
+            format!("{{{}}}", parts.join(","))
+        }
+        _ => "\"*\"".into(),
+    }
+}
+
 /// Every live element in structural preorder.
 fn preorder(r: &Runner<Oracle>) -> Vec<ViewId> {
     fn walk(r: &Runner<Oracle>, id: ViewId, out: &mut Vec<ViewId>) {
@@ -204,6 +231,9 @@ fn state(r: &mut Runner<Oracle>, plan: &Plan, out: &mut Vec<String>) {
         .into_iter()
         .filter(|c| c.name != "scrollToFragment")
     {
+        if let Some(step) = r.data().command_types.borrow_mut().last_mut() {
+            step.push((c.name.clone(), c.args.iter().map(value_type_json).collect()));
+        }
         let args: String = c.args.iter().map(|a| format!(" {}", value(a))).collect();
         out.push(format!("command {}{args}", c.name));
     }
@@ -296,6 +326,7 @@ impl Driver {
                         }
                     }
                 }
+                r.data().command_types.borrow_mut().push(Vec::new());
                 state(&mut r, &plan, &mut out);
                 Some(r)
             }
@@ -326,6 +357,7 @@ impl Driver {
         let r = self.runner.as_mut().expect("live runner");
         let mut before = Vec::new();
         state(r, &self.plan, &mut before);
+        r.data().command_types.borrow_mut().push(Vec::new());
         let mut out = Vec::new();
         let mut due = None;
         let mut journaled = r.journal_start() + r.journal().count();

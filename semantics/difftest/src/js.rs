@@ -244,8 +244,20 @@ fn prepare(case: &Case, dir: &Path, index: usize) -> Result<Ready, JsVerdict> {
     );
     let hosts: Vec<_> = host_sources.into_iter().map(string).collect();
     let launch_answers: Vec<_> = launch_answers.into_iter().map(string).collect();
+    let command_types: Vec<String> = data
+        .command_types
+        .borrow()
+        .iter()
+        .map(|step| {
+            let cmds: Vec<String> = step
+                .iter()
+                .map(|(name, args)| format!("[{},[{}]]", string(name), args.join(",")))
+                .collect();
+            format!("[{}]", cmds.join(","))
+        })
+        .collect();
     let json = format!(
-        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"file\":{},\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}]}}",
+        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"file\":{},\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}],\"commandTypes\":[{}]}}",
         hosts.join(","),
         launch_answers.join(","),
         string(&file.display().to_string()),
@@ -253,7 +265,8 @@ fn prepare(case: &Case, dir: &Path, index: usize) -> Result<Ready, JsVerdict> {
         answers.join(","),
         facts.join(","),
         stored.join(","),
-        persisted.join(",")
+        persisted.join(","),
+        command_types.join(",")
     );
     Ok(Ready {
         rust,
@@ -317,7 +330,7 @@ fn verdict(rust: Vec<String>, text: &str) -> JsVerdict {
     // prints them.
     let rust: Vec<String> = crate::fold_due(&rust)
         .into_iter()
-        .filter(|l| !l.starts_with("ran "))
+        .filter(|l| !l.starts_with("ran ") && l != "untraced configuration moved")
         .collect();
     let line: serde_json::Value = match serde_json::from_str(text) {
         Ok(l) => l,
@@ -672,6 +685,26 @@ mod tests {
         let report = crate::property::evaluate(&properties, &js);
         assert_eq!(report.failures.len(), 1);
         assert_eq!(report.failures[0].step, 1);
+    }
+
+    #[test]
+    fn verdict_ignores_untraced_configuration_moved_marker() {
+        let rust = vec![
+            "== boot".into(),
+            "outcome ok".into(),
+            "== land".into(),
+            "outcome ok".into(),
+            crate::observe::OMITTED_COMMIT.into(),
+            "untraced configuration moved".into(),
+            "slot playing true".into(),
+        ];
+        let json = serde_json::json!({
+            "lines": ["== boot", "outcome ok", "== land", "outcome ok", "slot playing true"]
+        });
+        assert!(matches!(
+            verdict(rust, &json.to_string()),
+            JsVerdict::Agree { .. }
+        ));
     }
 
     /// The driver's key for `sin(4)` answers the runner's bits, which

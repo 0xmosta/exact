@@ -52,6 +52,9 @@ pub struct Oracle {
     /// Commands taken from the runner while a key was routed, kept for the
     /// observation to print (`crate::observe::apply`).
     pub(crate) commands: Vec<exact_runner::Command>,
+    /// Per-step `(command_name, arg_type_json)` skeletons observed by the runner,
+    /// so `js/drive.mjs` formats erased JS records/options/units as `observe.rs` does.
+    pub(crate) command_types: Rc<RefCell<Vec<Vec<(String, Vec<String>)>>>>,
     /// What a test's `answer source` lines set, by source: the answer to
     /// every call of it, a record's unnamed fields the seed's.
     answers: Rc<RefCell<Vec<SourceAnswer>>>,
@@ -89,6 +92,7 @@ impl Oracle {
             grants: String::new(),
             answers: Rc::default(),
             commands: Vec::new(),
+            command_types: Rc::default(),
         }
     }
 
@@ -169,6 +173,7 @@ impl Oracle {
             grants: self.grants.clone(),
             answers: self.answers.clone(),
             commands: Vec::new(),
+            command_types: self.command_types.clone(),
         }
     }
 

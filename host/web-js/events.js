@@ -20,7 +20,7 @@ import {
   isInputClick,
 } from './navigation.js';
 import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement } from './rt.js';
-import { clock, advance } from './clock.js';
+import { clock, advanceBeforeInput } from './clock.js';
 import { Mutations } from './resources.js';
 import { start } from './mount.js';
 import { input } from './pieces.js';
@@ -56,9 +56,9 @@ export function on(e, kind, f, bind) {
     };
   f = (...a) => {
     const to = wall && start !== null ? Math.max(clock.now, performance.now() - start) : clock.now;
-    // A change action's receipt boundary yields (true): what is due after it runs before the event too.
+    // Drain everything due by the event's arrival, continuing past change receipt boundaries and recoverable refusals (Runner::run_held).
     if (clock.timers.some(t => t.due <= to && !(wall && t.frame)) || Mutations.some(m => m.due <= to || m.next <= to))
-      while (advance(to, wall) === true);
+      advanceBeforeInput(to, wall);
     if (alive && (!e.isConnected || own?.gone)) return;
     const outer = Origin.input;
     const event = received ?? KeyEvent ?? Propagating;

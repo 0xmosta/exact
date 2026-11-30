@@ -232,6 +232,20 @@ export function pauseTimers() {
   globalThis.cancelAnimationFrame?.(painting);
   driving = painting = 0;
 }
+/** Drain work due by `to` before an input arrives (Runner::run_held): continues past change receipt boundaries and
+ * recoverable refusals, stopping on completion, poison, non-finite clock, or the 4096-step timer fire limit.
+ * Returns whether the drain stopped at the fire limit. */
+export function advanceBeforeInput(to, wall) {
+  if (deferForReplacement(() => advanceBeforeInput(to, wall))) return false;
+  if (!Number.isFinite(to) || Poisoned) return false;
+  for (let steps = 0; steps < 4096; steps++) {
+    const result = advance(to, wall);
+    if (result === false || Poisoned) return false;
+    if (result === true) continue;
+    if (typeof result === 'string' && result.includes('(TIMER_FIRE_LIMIT)')) return true;
+  }
+  return true;
+}
 // Read untracked (an action's body, a handler's curried argument evaluated as the event arrives) it is the clock now:
 // the commit's time, or outside one the time the runner would evaluate the arguments at. A derive, resource or the
 // tree reads it tracked, as of the last commit: an advance that fired nothing committed no new time.

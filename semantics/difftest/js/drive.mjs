@@ -18,7 +18,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { createDocument } from '../../../host/web-js/dom.js';
+import { createCSS, createDocument } from '../../../host/web-js/dom.js';
 import { bundleHostModule, driverRuntime, localImports } from '../../../host/web-js/glue.mjs';
 import { stageHostHelpers } from '../../../host/web/tests/stand-ins.mjs';
 
@@ -43,11 +43,14 @@ const number = n => 'n' + (n !== n ? '7ff8000000000000' : hex(n));
  * `{field: T}`): lists and records are arrays, unit and `none` null,
  * `some(v)` v. */
 function typed(v, t) {
+  if (t === '*') return untyped(v);
   if (t === 'u') return v == null ? '()' : `?${untyped(v)}`;
   if (typeof t === 'string') return untyped(v);
   if (Array.isArray(t) && t[0] === '?') return v == null ? 'none' : `some(${typed(v, t[1])})`;
+  if (Array.isArray(t) && t[0] === '#') return Array.isArray(v) && v.length === t[1].length ? `[${v.map((x, k) => typed(x, t[1][k])).join(',')}]` : `?${untyped(v)}`;
   if (Array.isArray(t)) return Array.isArray(v) ? `[${v.map(x => typed(x, t[1])).join(',')}]` : `?${untyped(v)}`;
-  return Array.isArray(v) ? `{${Object.values(t).map((ft, k) => typed(v[k], ft)).join(',')}}` : `?${untyped(v)}`;
+  const fields = Object.values(t);
+  return Array.isArray(v) && v.length === fields.length ? `{${fields.map((ft, k) => typed(v[k], ft)).join(',')}}` : `?${untyped(v)}`;
 }
 /** A value with no type to read it by (a command's argument): null is `none`. */
 const untyped = v => typeof v === 'number' ? number(v) : typeof v === 'string' ? quote(v) : typeof v === 'boolean' ? String(v)
@@ -69,6 +72,7 @@ Object.assign(NodeProto, {
     const listeners = (captureListener(options) ? this.$captures : this.$listeners)?.[type];
     if (listeners?.includes(f)) listeners.splice(listeners.indexOf(f), 1);
   },
+  contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; },
   getElementsByClassName(names) {
     const classes = names.split(/\s+/).filter(Boolean), found = [];
     const walk = n => { for (const c of n.childNodes) { if (c.nodeType === 1 && classes.every(k => c.classList.contains(k))) found.push(c); walk(c); } };
@@ -82,7 +86,7 @@ Object.defineProperties(ElementProto, {
 });
 Object.assign(ElementProto, {
   closest() { return null; }, focus() {}, blur() {}, click() {}, scrollTo() {},
-  contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; },
+  getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }; },
 });
 // A `<style>`'s sheet, as much as lower.js's arms sheet uses: each rule one nested
 // rule's declarations, kept unread, since a drive observes no style.
@@ -193,8 +197,8 @@ function entry(dir) {
     "import app from './app.js';",
     ...(existsSync(flag) ? [`import { install as sounds } from './sounds.js'; sounds(${readFileSync(flag, 'utf8')});`] : []),
     "import names, { types } from './names.js';",
-    "import { data, journal, clock, advance, Hosts, inflight, Mutations, Sounds, Resources, sourceChanged, commit } from './rt.js';",
-    'globalThis.__drive = { app, names, types, data, journal, clock, advance, Hosts, inflight, Mutations, Sounds, Resources, sourceChanged, commit };',
+    "import { data, journal, clock, advance, advanceBeforeInput, Hosts, inflight, Mutations, Sounds, Resources, sourceChanged, commit } from './rt.js';",
+    'globalThis.__drive = { app, names, types, data, journal, clock, advance, advanceBeforeInput, Hosts, inflight, Mutations, Sounds, Resources, sourceChanged, commit };',
   ].join('\n'));
 }
 
@@ -211,7 +215,7 @@ async function build(compiler, dir, file) {
   }
   entry(dir);
   // A failed bundle throws an AggregateError whose message is only "Bundle failed": its causes are its `errors`.
-  const r = await Bun.build({ entrypoints: [resolve(dir, 'entry.js')], format: 'iife', target: 'browser', define: { 'import.meta.url': '"http://difftest.invalid/app.js"' } })
+  const r = await Bun.build({ entrypoints: [resolve(dir, 'entry.js')], format: 'iife', target: 'browser', define: { 'import.meta.url': '"http://difftest.invalid/app.js"', 'import.meta.exactPageAdmits': 'undefined' } })
     .catch(e => { throw new Error((e.errors ?? [e]).map(String).join('\n')); });
   if (!r.success) throw new Error(r.logs.map(String).join('\n'));
   return { code: await r.outputs[0].text() };
@@ -235,9 +239,15 @@ async function drive(code, c, hostSources) {
     document, location: { pathname: '/', search: '?agent', href: 'http://difftest.invalid/?agent', origin: 'http://difftest.invalid' },
     history: { replaceState() {}, pushState() {}, go() {}, state: null }, localStorage, sessionStorage,
     addEventListener() {}, removeEventListener() {}, navigator: {},
+    // Default viewport and CSS globals matching render.mjs / runner/src/viewport.rs.
+    innerWidth: 390, innerHeight: 844, devicePixelRatio: 1, CSS: createCSS(),
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_FRAGMENT_NODE: 11,
+      DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4,
+      DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32 },
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
-    setTimeout, clearTimeout, queueMicrotask, performance, structuredClone, console: quiet, fetch: () => Promise.reject(new Error('no network in a drive')), URL, URLSearchParams, TextEncoder, TextDecoder,
+    // No network replies land in a drive: declared fetch requests stay pending, as the runner leaves unanswered RequestOuts pending.
+    setTimeout, clearTimeout, queueMicrotask, performance, structuredClone, console: quiet, fetch: () => new Promise(() => {}), URL, URLSearchParams, TextEncoder, TextDecoder,
     Event: class {}, CustomEvent: class {},
     // No browser layout runs here; symbol projection's observer has nothing to report.
     MutationObserver: class { observe() {} disconnect() {} },
@@ -260,7 +270,7 @@ async function drive(code, c, hostSources) {
   };
   ctx.__trig = { sin: x => answer('sin', x), cos: x => answer('cos', x) };
   vm.runInContext(code, ctx, { filename: 'app.js' });
-  const { app, names, types, data, journal, clock, advance, Hosts, Mutations, Sounds, Resources, sourceChanged, commit } = ctx.__drive;
+  const { app, names, types, data, journal, clock, advance, advanceBeforeInput, Hosts, Mutations, Sounds, Resources, sourceChanged, commit } = ctx.__drive;
   const notes = [];
   // The runner's transcript answers every call; one it never made is a divergence.
   const revisions = new Map((c.launchAnswers ?? []).map(source => [source, 0]));
@@ -284,7 +294,7 @@ async function drive(code, c, hostSources) {
   }
   // Every command, in order: the runtime's own and any it does not carry.
   let commands = [];
-  const record = name => (...args) => { commands.push(`command ${name}${args.map(a => ' ' + untyped(a)).join('')}`); };
+  const record = name => (...args) => { commands.push([name, args]); };
   // A keyboard command acts on the event currently being delivered as well as appearing in the trace.
   const eventCommand = name => name === 'stopPropagation' || name === 'preventDefault';
   const recording = (name, f) => {
@@ -312,7 +322,7 @@ async function drive(code, c, hostSources) {
       const shown = cmds.filter(([name, args]) => name !== 'setMode' && !rowScroll(name, args));
       if (shown.some(([name]) => Sounds.own.has(name))) {
         const hosts = shown.filter(([name]) => !Sounds.own.has(name)).length;
-        commands.splice(commands.length - hosts, hosts, ...shown.map(([name, args]) => `command ${name}${args.map(a => ' ' + untyped(a)).join('')}`));
+        commands.splice(commands.length - hosts, hosts, ...shown);
       }
       return applySounds?.(cmds);
     },
@@ -329,7 +339,8 @@ async function drive(code, c, hostSources) {
   const out = ['== boot'];
   const mark = () => journal.start + journal.length;
   const since = at => journal.slice(Math.max(0, at - journal.start));
-  const outcome = lines => lines.some(l => /\bpoisoned\b/.test(l)) ? 'poisoned' : lines.some(l => /\brefused\b/.test(l)) ? 'refused' : 'ok';
+  const outcome = lines => lines.some(l => /\bpoisoned\b/.test(l)) ? 'poisoned'
+    : lines.some(l => /^t=\S+ refused (?!reply |message )/.test(l)) ? 'refused' : 'ok';
   const settle = async () => { await new Promise(r => setTimeout(r, 0)); };
   let state;
   const before = mark();
@@ -374,6 +385,7 @@ async function drive(code, c, hostSources) {
       out.push(`store ${name} ${shown}`);
     }
   };
+  let stepIndex = 0;
   const observe = () => {
     names.forEach((group, g) => {
       if (g === 1) storeLines(); // after the slots, as observe.rs writes them
@@ -388,7 +400,13 @@ async function drive(code, c, hostSources) {
     });
     // Each queue's waiting sends (LLP 1092 D12), in declaration order, as observe.rs writes them.
     for (const m of Mutations) if (m.queue) out.push(`queued ${m.name} ${m.wait?.length ?? 0}`);
-    out.push(...commands); commands = [];
+    const stepCommands = c.commandTypes?.[stepIndex++] ?? [];
+    commands.forEach(([name, args], idx) => {
+      const spec = stepCommands[idx];
+      const argTypes = spec && spec[0] === name && spec[1].length === args.length ? spec[1] : null;
+      out.push(`command ${name}${args.map((a, k) => ' ' + (argTypes ? typed(a, argTypes[k]) : untyped(a))).join('')}`);
+    });
+    commands = [];
     walk(root, e => {
       const id = e.getAttribute('data-testid');
       if (id == null) return;
@@ -396,7 +414,9 @@ async function drive(code, c, hostSources) {
       const svgText = (e.localName === 'text' || e.localName === 'tspan') && !e.childElementCount;
       // A paragraph of inline runs has no text of its own: its runs carry it (agent.js `record`, `run`).
       const run = e.parentElement?.hasAttribute('data-exact-text') && e.parentElement.getAttribute('markup') !== 'markdown';
-      const text = (e.hasAttribute('data-exact-text') || e.localName === 'option' || svgText || run) && (e.$source != null || !e.childElementCount)
+      // A live `time`'s text is a host presentation the runner's observation leaves out (observe.rs).
+      const liveTime = e.localName === 'time' && e.hasAttribute('datetime');
+      const text = !liveTime && (e.hasAttribute('data-exact-text') || e.localName === 'option' || svgText || run) && (e.$source != null || !e.childElementCount)
         ? (e.$unset ? '-' : quote(e.$source ?? e.textContent)) : '-';
       out.push(`view ${quote(id)} ${text}`);
     }, true);
@@ -417,9 +437,8 @@ async function drive(code, c, hostSources) {
       const e = find(ev.target);
       if (!e) refused = true;
       else {
-        // Each change yields for the host to apply it. Bound those yields by the scheduler's fire limit.
-        for (let yields = 0; advance(clock.now) === true; yields++) {
-          if (yields >= 4096) return { outside: 'change tasks keep the key pending at the timer fire limit' };
+        if (advanceBeforeInput(clock.now, false)) {
+          return { outside: 'change tasks keep the key pending at the timer fire limit' };
         }
         const down = e.isConnected ? e : root.firstElementChild;
         if (down) fireKey(down, 'keydown', ev.key[0]);
