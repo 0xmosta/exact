@@ -9,7 +9,12 @@ pub fn taffy_style(arena: &crate::arena::NodeArena, slot: u32) -> taffy::style::
         .blocks
         .get(slot)
         .or_else(|| arena.blocks.root_fits().block(arena.key(slot)));
-    super::style_in_block(arena, slot, block)
+    let mut s = super::style_in_block(arena, slot, block);
+    // A text answers by the width offered alone (Taffy's patch 85), but for one laid out as a
+    // grid, whose anonymous grid reads the height offered (`layout/text_item.rs`).
+    s.item_measured_by_width =
+        arena.node_type(slot) == crate::NodeType::Text && s.display != taffy::style::Display::Grid;
+    s
 }
 
 pub(super) fn rare(style: &StyleProps, env: &crate::Env) -> taffy::style::Rare {

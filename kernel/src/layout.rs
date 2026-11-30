@@ -934,6 +934,7 @@ impl LayoutTree {
         if let Some(fault) = &self.fault {
             return Err(LayoutError::Engine(fault.clone()));
         }
+        self.taffy.set_heights_free(measurer.height_free());
         // @ref LLP 1043.000 §3 D3 — changed offers can mix cached intrinsic heights
         // with fresh layout. Invalidate contributing leaves to rebuild their proof.
         let changed = self.is_dirty(root) || self.last_offer(root) != Some(offer);
