@@ -1644,10 +1644,10 @@ component App
 ```
 
 - Nothing moves the traffic lights or sets the row's height: the title bar is AppKit's.
-- Under `viewport-fit="cover"` alone the title bar stays the window's: a press in it moves
-  the window, and a box the page paints there takes no click. A title row with pressables of
-  its own asks for the tall row, where the page's presses are its own and the row's empty
-  ground drags the window.
+- With `viewport-fit="cover"` and no toolbar, AppKit excludes a standard native button from
+  the title bar's drag region. A painted pressable can fall inside it, even with
+  `app-region="no-drag"`. The Mac agent's `tap` can run the action and report `windowDrag=true`
+  at the same point. Use the tall row for custom pressables. Its empty ground drags the window.
 - More: docs/contract-grammar.md (lengths).
 
 ## share: the share sheet, with a link, words, a file or a picture of an element

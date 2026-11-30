@@ -284,13 +284,14 @@ the page, whatever its `viewport-fit`. The area is that row beside the traffic l
 and `exactViewport().displayMode` is `window-controls-overlay`. Chrome gives the same
 names to the installed app. Everywhere else it is undefined, as in a browser tab: `env(titlebar-area-height, 0px)` takes its
 fallback, and without one the row takes its initial value.
-Under `viewport-fit="cover"` alone the title bar stays the window's. A press in it moves
-the window, over whatever the page shows there, and a box the page paints there takes no
-click. In the tall row the page's presses are its own: a `button`, a `press` or a
-`dblclick` there is clicked as anywhere else, and the row's empty ground moves the window
-and takes the title bar's double click. So a title row with pressables of its own asks for
-the tall row. The agent's `tap` is sent inside the app and presses either way; on the Mac
-the driver notes a tap that landed where a person's click may move the window.
+With `viewport-fit="cover"` and no toolbar, AppKit reserves part of the title bar for
+dragging the window. It excludes visible, enabled native controls that accept first
+responder, such as a standard button. A painted pressable can lie inside the drag
+region even with `app-region="no-drag"`. The Mac agent sends `tap` inside the app.
+A reply with `windowDrag=true` means a mouse press at that point may move the window
+even though the agent ran the action. Use the overlay for a title row with custom
+pressables. Its controls receive clicks and its empty ground keeps the system's
+window drag and double click.
 
 `-exact-fit="shrink"` on a `text` (CSS has no such property; LLP 1116.001 D1.4) draws
 a line too wide for its content box at the scale that fits: its whole line under
