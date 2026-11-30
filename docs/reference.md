@@ -1532,6 +1532,10 @@ shows no icon in either appearance. Both hosts accept a dark PNG inside `launchI
 `{ "src": "mark-light.png", "width": 128, "color_scheme_dark": { "src": "mark-dark.png" } }`.
 Each picture uses the parent's width and its own aspect ratio. Without a dark PNG the
 same picture appears in both schemes. Changing a colour or picture requires a new native build.
+On iOS the picture is in the app's asset catalog, and its light version also lies beside
+the catalog as PNGs at 2x and 3x. The system service that draws launch screens keeps the
+catalog it first read for an app until the service restarts, and finds a picture that
+catalog lacks as a file.
 
 ### Store category, Game Mode and memory
 

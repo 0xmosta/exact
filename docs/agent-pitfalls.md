@@ -552,6 +552,15 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   launch`; `adb shell screenrecord` on Android) and read its frames (the euxy port's white
   launch, 2026-10-21).
 
+- **A changed launch colour shows the system's background on a simulator that launched an
+  earlier build.** The simulator's launch-screen service (`splashboardd`) keeps the asset
+  catalog it first read for an app id, through reinstalls and uninstalls, until the service
+  or the simulator restarts. A launch colour's name ends in a digest of its value, so a
+  changed colour is missing from the kept catalog and the launch is white, or black in dark
+  mode; a changed picture still draws, from the PNGs beside the catalog, in its light
+  version. Fix: restart the simulator (`xcrun simctl shutdown <udid>`, then `boot`) before
+  judging a launch screen. A physical iPhone was not checked.
+
 - **A sticky child under the bar covers the first row at rest.** Cause: a `top` written
   as the bar's height to clear it (React Conf's day picker, `top=114`). A route's
   scroller begins at the bar's bottom, as a web scroller begins below a header in flow,
