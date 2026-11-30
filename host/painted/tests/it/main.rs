@@ -19,6 +19,7 @@ mod holds;
 mod image;
 mod list_rows;
 mod live;
+mod media_rules;
 mod media_session;
 mod per_axis_scale;
 mod position_fixed;

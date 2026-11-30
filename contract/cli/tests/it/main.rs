@@ -185,6 +185,7 @@ mod logical_sides;
 mod markdown_editing;
 mod match_guards;
 mod media;
+mod media_rules;
 mod media_session;
 mod members;
 mod menu_rows;

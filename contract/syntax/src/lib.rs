@@ -27,6 +27,7 @@ pub mod fmt;
 pub mod idioms;
 pub mod inline;
 pub mod lexer;
+pub mod media;
 pub mod members;
 mod midi;
 pub mod migrate;

@@ -1965,28 +1965,31 @@ More: docs/recipes/forma.md, docs/recipes/theme.md
 ## media: a layout by width, where CSS has `@media`
 names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query
 
-There is no `@media` rule. Most layouts by width need none, as in CSS: a grid of
-`repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` columns, or flex items that wrap at a basis
-(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To choose by
-width, read the viewport and branch: `viewport.width >= 640` is `@media (width >= 640px)`. A
-rendered page that compares it carries the comparison as a media query, so a page waiting for the
-reader wakes where the width differs.
+Use `@media` blocks inside a `style` declaration or directly under an element to switch CSS style
+properties by viewport width (`min-width`, `max-width`, `width`, or Level 4 ranges such as
+`width >= 640px` and `600px <= width < 1200px`, in `px` — LLP 1048.003 D3). Rows inside `@media`
+must be literal CSS style values, so static `render=build` pages emit pure CSS `@media` rules
+with zero JavaScript and no mobile-to-desktop flash, while native hosts evaluate them on viewport
+resize. For fluid columns without breakpoints, use a grid of
+`repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` or wrapping flex items; for structural
+branching (mounting different subtrees or reading preferences), read `exactViewport()`.
 
 ```contract
-shape Viewport
-  width: number
+style Layout
+  display="grid"
+  grid-template-columns="1fr"
+  gap=16
+  @media (min-width: 900px)
+    grid-template-columns="280px 1fr"
+    gap=32
 
 component App
-  resource viewport = exactViewport() as shape Viewport
   view
-    column gap=16 padding=16
-      column display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 12rem), 1fr))" gap=12
-        for n in ["Bulbasaur", "Ivysaur", "Venusaur"] key=n
-          text n testId=`card-${n}`
-      if viewport.width >= 640
-        text "Side by side" testId="wide"
-      else
-        text "Stacked" testId="narrow"
+    column class=Layout padding=16
+      @media (width >= 640px)
+        padding=24
+      text "Sidebar"
+      text "Content"
 ```
 
 More: docs/recipes/responsive-columns.md
