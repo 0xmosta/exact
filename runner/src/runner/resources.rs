@@ -174,7 +174,11 @@ impl<D: DataSource> Runner<D> {
     pub fn store_names(&self) -> Vec<String> {
         let presence = self.presence_list();
         let mut names: Vec<String> = (self.store.names().into_iter())
-            .filter(|n| !n.starts_with(Store::PRESENCE) && !presence.iter().any(|(p, _)| p == n))
+            .filter(|n| {
+                !n.starts_with(Store::PRESENCE)
+                    && !n.starts_with(Store::UNAVAILABLE)
+                    && !presence.iter().any(|(p, _)| p == n)
+            })
             .map(str::to_string)
             .collect();
         names.extend(

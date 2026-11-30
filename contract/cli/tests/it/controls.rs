@@ -911,26 +911,39 @@ fn date_and_time_bounds_compare_values_across_precisions() {
 #[test]
 fn spellcheck_and_autocorrect_take_a_bool_as_their_words() {
     let mut r = boot(
-        "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n      input spellcheck=false autocorrect=false testId=\"off\"\n      input spellcheck=on autocorrect=on testId=\"bound\"\n      input spellcheck=\"true\" autocorrect=\"on\" testId=\"words\"\n      button press=flip testId=\"flip\"\n        text \"Flip\"\n",
+        "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n      input spellcheck=false autocorrect=false writingsuggestions=false testId=\"off\"\n      input spellcheck=on autocorrect=on writingsuggestions=on testId=\"bound\"\n      input spellcheck=\"true\" autocorrect=\"on\" writingsuggestions=\"true\" testId=\"words\"\n      button press=flip testId=\"flip\"\n        text \"Flip\"\n",
     );
     let words = |r: &Runner<Source>, id: &str| {
         let node = r.kernel().node(view_of(r, id)).unwrap();
         (
             node.props.str(PropId::Spellcheck).map(str::to_string),
             node.props.str(PropId::Autocorrect).map(str::to_string),
+            node.props
+                .str(PropId::WritingSuggestions)
+                .map(str::to_string),
         )
     };
-    let pair = |a: &str, b: &str| (Some(a.to_string()), Some(b.to_string()));
-    assert_eq!(words(&r, "off"), pair("false", "off"));
-    assert_eq!(words(&r, "bound"), pair("false", "off"));
-    assert_eq!(words(&r, "words"), pair("true", "on"));
+    let triple = |a: &str, b: &str, c: &str| {
+        (
+            Some(a.to_string()),
+            Some(b.to_string()),
+            Some(c.to_string()),
+        )
+    };
+    assert_eq!(words(&r, "off"), triple("false", "off", "false"));
+    assert_eq!(words(&r, "bound"), triple("false", "off", "false"));
+    assert_eq!(words(&r, "words"), triple("true", "on", "true"));
     let flip = view_of(&r, "flip");
     r.dispatch(flip, Event::Press).unwrap();
-    assert_eq!(words(&r, "bound"), pair("true", "on"));
+    assert_eq!(words(&r, "bound"), triple("true", "on", "true"));
     let e = contract::compile("component App\n  view\n    input spellcheck=3\n")
         .unwrap_err()
         .to_string();
     assert!(e.contains("`spellcheck` takes a string"), "{e}");
+    let e = contract::compile("component App\n  view\n    textarea writingsuggestions=3\n")
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("`writingsuggestions` takes a string"), "{e}");
 }
 
 const EDITOR: &str = r#"component App

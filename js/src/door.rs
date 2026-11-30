@@ -285,9 +285,15 @@ pub(crate) unsafe extern "C" fn host_door(
             19 => "store.locked",
             _ => "store.protect",
         })),
-        18..=20 => Ok(state.store.map(|s| {
+        18 => match state.store {
+            Some(s) => (*s)
+                .try_has(&a)
+                .map(|yes| Some(if yes { "1" } else { "0" }.to_string()))
+                .map_err(store_error),
+            None => Ok(None),
+        },
+        19..=20 => Ok(state.store.map(|s| {
             let yes = match op {
-                18 => (*s).has(&a),
                 19 => (*s).locked(&a),
                 _ => {
                     (*s).observe_external_read();

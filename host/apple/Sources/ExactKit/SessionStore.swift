@@ -10,6 +10,10 @@ final class SharedStoreRefresh {
     var replicate: (() -> Void)?
     /// The widgets family's store observer, kept for the app's lifetime.
     var observer: AnyObject?
+    #if os(iOS)
+    /// Protected-data unlock observer so unreadable Keychain secrets refresh on first unlock (#2383).
+    var protectedDataObserver: NSObjectProtocol?
+    #endif
     var observing = false
     private var drawn = false
     private var reloads: [() -> Void] = []
@@ -51,6 +55,17 @@ extension ExactApp {
         let foreground = [NSApplication.didBecomeActiveNotification]
         #endif
         sharedStore.observing = true
+        #if os(iOS)
+        if sharedStore.protectedDataObserver == nil {
+            sharedStore.protectedDataObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refreshStore(retryOnly: false) { _ in }
+            }
+        }
+        #endif
         let writtenKinds = kinds ?? Bundle.main.object(forInfoDictionaryKey: "ExactWidgetKinds") as? [String]
         sharedStore.observer = WidgetLink.publication?.observeStore(root: root, appID: appID, kinds: kinds, foreground: foreground, needsRefresh: { [weak self] in
             self?.sessions.contains { $0.booted && $0.state != .destroyed && $0.storeRefresh.pending } ?? false

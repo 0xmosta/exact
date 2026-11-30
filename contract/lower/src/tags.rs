@@ -705,6 +705,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocapitalize" => AttrTarget::Prop(p("autocapitalize")),
         "autocorrect" => AttrTarget::Prop(p("autocorrect")),
         "spellcheck" => AttrTarget::Prop(p("spellcheck")),
+        "writingsuggestions" => AttrTarget::Prop(p("writingSuggestions")),
         // The viewport meta's `viewport-fit=cover`, read from the first root
         // (LLP 1008 §9): the layout viewport becomes the whole screen and
         // `env(safe-area-inset-*)` lengths carry the insets.
@@ -986,6 +987,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "inputMode" | "keyboardType" => "inputmode",
         "enterKeyHint" | "returnKeyType" => "enterkeyhint",
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",
+        "writingSuggestions" | "writingToolsBehavior" => "writingsuggestions",
         "viewportFit" | "safeArea" | "safeAreaView" => "viewport-fit",
         "statusBarStyle" | "barStyle" | "StatusBar" => "status-bar-style",
         // UIKit's and SwiftUI's names for a menu's order and for keeping it open.

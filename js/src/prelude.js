@@ -349,19 +349,24 @@
   // Neither Ibex's abort hooks nor a browser's dependent signal can be stopped by a listener on the caller's signal.
   var abortHooks = global.__exact_ibex2_abort_hooks;
   delete global.__exact_ibex2_abort_hooks;
-  // --- scheduler.yield (WICG Prioritized Task Scheduling; LLP 1141.001 D10): `settle` parks the
-  // answer as `yielded`, the host asks it again at once (`Dispatch::Again`), and `__exact_yielded`
-  // resolves its yields in that new turn. Counted: an answer awaiting another's yielding work waits.
-  var yielded = 0;
+  // --- scheduler.yield (WICG Prioritized Task Scheduling; LLP 1141.001 D10)
+  var yielded = 0, toldNoTurnYield = new Set();
+  function warnNoTurnYield(call) {
+    var key = (call && call.source) || "";
+    if (toldNoTurnYield.has(key)) return;
+    toldNoTurnYield.add(key);
+    journal("data: scheduler.yield()" + (key ? " in `" + key + "`" : "") + " after its answer replied: this yield ends no turn; return a promise (an async mapper) to give its yields turns");
+  }
   function yieldTurn() {
     if (overlaying) return Promise.reject(inOverlay("scheduler.yield()"));
     var call = currentCall;
-    if (call && (call.letGo || (call.replied && call.status === "pending")))
+    if (call && (call.letGo || (call.mapper && call.mapper.letGo)))
       return Promise.reject(new DOMException("the answer was let go", "AbortError"));
-    // No answer's turn to end (module evaluation, a mapper where it cannot await, background work, a continuation after
-    // its reply): go on.
-    if (!call || call === background || (inMapper && !call.mapper) || call.status !== "pending" || call.replied)
+    // No live answer's turn to end (module evaluation, background, replied/completed call): go on.
+    if (!call || call === background || (inMapper && !call.mapper) || call.status !== "pending" || call.replied) {
+      if (call && (call.replied || call.status !== "pending")) warnNoTurnYield(call);
       return Promise.resolve();
+    }
     return new Promise(function (resolve, reject) {
       (call.yields || (call.yields = [])).push([resolve, reject]);
       yielded++;
@@ -837,20 +842,10 @@
   global.__exact_call = function (source, argsJson, mutation) {
     initializing = false;
     var call = {
-      id: nextId(),
-      status: "pending",
-      value: undefined,
-      error: undefined,
-      tickets: [],
-      storage: 0,
-      replied: false,
-      mutation: mutation === "mutation",
-      tool: mutation === "tool",
-      answer: mutation === "resource",
-      set: mutation === "resource",
-      sync: false,
-      socketOps: null,
-      epoch: syncEpoch(),
+      id: nextId(), source: source, status: "pending", value: undefined, error: undefined,
+      tickets: [], storage: 0, replied: false, mutation: mutation === "mutation",
+      tool: mutation === "tool", answer: mutation === "resource", set: mutation === "resource",
+      sync: false, socketOps: null, epoch: syncEpoch(),
     };
     var result;
     currentCall = call;
@@ -1190,18 +1185,7 @@
     // its yields turns with their own budget, its value the stream's when it settles (Charlie, 2026-11-10). Not on
     // wasm.
     var mine = moduleWide
-      ? {
-          id: nextId(),
-          status: "pending",
-          tickets: [],
-          storage: 0,
-          replied: false,
-          mapper: call,
-          answer: true,
-          sync: true,
-          socketOps: null,
-          epoch: syncEpoch(),
-        }
+      ? { id: nextId(), source: call.source, status: "pending", tickets: [], storage: 0, replied: false, mapper: call, answer: true, sync: true, socketOps: null, epoch: syncEpoch() }
       : call;
     var prevCall = currentCall,
       prevInMapper = inMapper,
@@ -1231,7 +1215,8 @@
       if (turn && turn.overload) throw turn.overload;
       if (!value || typeof value.then !== "function") {
         if (mine !== call) {
-          endYields(mine);
+          mine.status = "done";
+          if (endYields(mine) > 0) warnNoTurnYield(mine);
           mine.replied = true;
         }
         return ok(value);
@@ -1249,6 +1234,7 @@
       return JSON.stringify({ tag: 3, call: mine.id });
     } catch (e) {
       if (mine !== call) {
+        mine.status = "failed";
         endYields(mine);
         mine.replied = true;
       }

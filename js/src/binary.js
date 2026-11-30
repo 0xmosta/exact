@@ -192,7 +192,7 @@
       return e;
     }
     function named(e) {
-      var m = /^(InvalidAccessError|NotSupportedError): /.exec(e && e.message);
+      var m = /^(InvalidAccessError|NotSupportedError|NotReadableError): /.exec(e && e.message);
       return m ? as(e, m[1]) : e;
     }
     function call(op, name, options) {
@@ -235,7 +235,11 @@
       },
       has: function (name) {
         refuse("store.has()");
-        return host(18, String(name), "") === "1";
+        try {
+          return host(18, String(name), "") === "1";
+        } catch (e) {
+          throw named(e);
+        }
       },
       locked: function (name) {
         refuse("store.locked()");

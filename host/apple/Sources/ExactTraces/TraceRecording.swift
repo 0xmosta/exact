@@ -86,13 +86,11 @@ extension ExactSession {
         // tvOS has no clipboard: the file is the only copy
         log("trace recorded: \(data.count) bytes, \(recording.records.count) frames\(saved)")
         #else
-        #if canImport(UIKit)
-        UIPasteboard.general.string = text
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
-        log("trace copied: \(copied.count) bytes of \(data.count), \(recording.records.count) frames\(saved)")
+        if AgentPasteboard.copy(text, to: agentPasteboard, caller: "stopTrace_EXPERIMENTAL", log: log) {
+            log("trace copied: \(copied.count) bytes of \(data.count), \(recording.records.count) frames\(saved)")
+        } else {
+            log("trace recorded: \(data.count) bytes, \(recording.records.count) frames\(saved)")
+        }
         #endif
         return text
     }

@@ -415,15 +415,23 @@ extension NodeView {
     /// `spellcheck` as the author wrote it; nil when they said nothing.
     var inputSpellChecking: Bool? { props["spellcheck"].map { $0.lowercased() != "false" } }
 
-    /// What `autocorrect` and `spellcheck` ask of an editor: a textarea's
-    /// text view or an input's field editor. Only what the author wrote is
-    /// written (LLP 1115.000 D7.7). Unsaid, both are the person's: what
-    /// AppKit gave the editor from System Settings (Correct spelling
-    /// automatically) and what they chose since in Edit ▸ Spelling and
-    /// Grammar, which a write at every update used to undo.
+    /// `writingsuggestions` as the author wrote it; nil when they said nothing.
+    var inputWritingSuggestions: Bool? { props["writingSuggestions"].map { $0.lowercased() != "false" } }
+
+    /// What `autocorrect`, `spellcheck` and `writingsuggestions` ask of an
+    /// editor: a textarea's text view or an input's field editor. Only what the
+    /// author wrote is written (LLP 1115.000 D7.7). Unsaid, each stays the
+    /// person's: what AppKit gave the editor from System Settings and what they
+    /// chose since in Edit ▸ Spelling and Grammar.
     func applyTextChecking(_ v: NSTextView) {
         v.writes(\.isAutomaticSpellingCorrectionEnabled, inputCorrection, held: &heldCorrection)
         v.writes(\.isContinuousSpellCheckingEnabled, inputSpellChecking, held: &heldSpelling)
+        if #available(macOS 14.0, *) {
+            v.writes(\.inlinePredictionType, inputWritingSuggestions.map { $0 ? .default : .no }, held: &heldInlinePrediction)
+        }
+        if #available(macOS 15.0, *) {
+            v.writes(\.writingToolsBehavior, inputWritingSuggestions.map { $0 ? .default : .none }, held: &heldWritingTools)
+        }
         v.keepsTypedText(inputCorrection == false)
     }
 
@@ -621,6 +629,8 @@ extension NodeView {
 private var heldSubstitutions: UInt8 = 0
 private var heldCorrection: UInt8 = 0
 private var heldSpelling: UInt8 = 0
+private var heldInlinePrediction: UInt8 = 0
+private var heldWritingTools: UInt8 = 0
 
 extension NSTextView {
     /// A switch the author may have written. While they say what it is, it
@@ -628,8 +638,8 @@ extension NSTextView {
     /// when they say nothing it is given back and then left alone. The
     /// window's one field editor serves every field, so a field that says
     /// nothing must not keep the last field's answer.
-    func writes(_ path: ReferenceWritableKeyPath<NSTextView, Bool>, _ value: Bool?, held key: UnsafeRawPointer) {
-        let held = objc_getAssociatedObject(self, key) as? Bool
+    func writes<T: Equatable>(_ path: ReferenceWritableKeyPath<NSTextView, T>, _ value: T?, held key: UnsafeRawPointer) {
+        let held = objc_getAssociatedObject(self, key) as? T
         if let value {
             if held == nil { objc_setAssociatedObject(self, key, self[keyPath: path], .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
             if self[keyPath: path] != value { self[keyPath: path] = value }

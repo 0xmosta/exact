@@ -201,14 +201,15 @@ impl<D: DataSource> Presenter<D> {
 
     /// What the person holds a replacement for, if anything (D7, D9; LLP
     /// 1030.003 D5): a composition; a button or a touch down as the shell
-    /// delivered it, before any routing; the system's predictive Back; or a
-    /// row the keys lifted, which holds no button (LLP 1094 D9).
+    /// delivered it, before any routing; the system's predictive Back; a
+    /// reader's scroll drag or fling; or a row the keys lifted, which holds no
+    /// button (LLP 1094 D9).
     pub(super) fn interaction_hold(&self) -> Option<&'static str> {
         if self.composing_field().is_some() || self.hosted_composing() {
             Some("composition")
         } else if self.pressed != 0 || self.touching || self.surface_pressed() {
             Some("pointer")
-        } else if self.back_previewing() || self.group_keyed() {
+        } else if self.back_previewing() || self.group_keyed() || !self.scroll_end.held.is_empty() {
             Some("gesture")
         } else {
             None
@@ -653,5 +654,30 @@ mod tests {
         let refused = p.reload_now(&plan, source.clone(), module, false);
         assert!(matches!(refused, Err(HostError::PreparingModule)));
         assert_eq!(source.0.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_reader_fling_holds_a_reload_until_it_stops() {
+        let plan = crate::test_plan(
+            "component App\n  view\n    scroll height=100 testId=\"s\"\n      column height=400\n        text \"hi\"\n",
+        );
+        let (mut p, error) = Presenter::boot_with(
+            &plan,
+            (),
+            (200., 200.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.painted = true;
+        let k = p.host.kernel();
+        let scroller = k.node_by_key(k.find_by_test_id("s")[0]).unwrap().id;
+        p.scroll_end_hold(scroller);
+        assert_eq!(p.reload(&plan, ()).unwrap(), ReloadResult::Held("gesture"));
+        p.reader_fling_ended(scroller);
+        p.resume_reload();
+        assert_eq!(p.replacement_pending(), None);
     }
 }

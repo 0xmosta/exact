@@ -79,6 +79,22 @@ async function map(id: string, e: Event, socket?: Socket): Promise<string> {
 }
 
 function feed(id: string): unknown {
+  if (id === "sync-detached") {
+    return fetch("wss://mapper.test/" + id, {
+      exactStream: (e: Event) => {
+        if (e.type === "open") return "open";
+        if (e.data === "drain") return Promise.resolve("drained");
+        if (e.data === "read") return log.join(" ");
+        (async () => {
+          for (let i = 0; i < 3; i++) {
+            try { await scheduler.yield(); log.push("ok" + i); }
+            catch (err) { log.push("err:" + (err as Error).name); }
+          }
+        })();
+        return "sync";
+      },
+    } as RequestInit);
+  }
   return fetch("wss://mapper.test/" + id, { exactStream: (e: Event, socket?: Socket) => map(id, e, socket) } as RequestInit);
 }
 
