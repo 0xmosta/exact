@@ -16,7 +16,7 @@ use crate::util::debug::debug_log;
 use crate::compute::common::absolute::AbsolutePass;
 use crate::compute::ratio::{container_sizes_through_ratio, sizes_through_ratio};
 use crate::util::sys::f32_max;
-use crate::util::sys::Vec;
+use crate::util::sys::{new_vec_with_capacity, Vec};
 use crate::util::MaybeMath;
 use crate::util::{MaybeResolve, ResolveOrZero};
 use crate::{
@@ -982,7 +982,9 @@ fn generate_item_list(
     direction: Direction,
 ) -> Vec<BlockItem> {
     let parent_justify = (justify_items.keyword != AlignItemsKeyword::Normal).then_some(justify_items);
-    tree.child_ids(node)
+    // EXACT PATCH 88: sized once; the filter hides the length from `collect`.
+    let mut items = new_vec_with_capacity(tree.child_count(node));
+    items.extend(tree.child_ids(node)
         .map(|child_node_id| (child_node_id, tree.get_block_child_style(child_node_id)))
         .filter(|(_, style)| style.box_generation_mode() != BoxGenerationMode::None)
         .enumerate()
@@ -1094,8 +1096,8 @@ fn generate_item_list(
                 can_be_collapsed_through: false,
                 final_layout: None,
             }
-        })
-        .collect()
+        }));
+    items
 }
 
 /// Resolve the `stretch` sizing keyword for an item's height style. In the block axis the

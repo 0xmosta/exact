@@ -197,7 +197,8 @@ pub struct TaffyTree<NodeContext = ()> {
 
     // EXACT PATCH 9: sparse publication and opt-in replay at proven boundaries.
     changed_layouts: Vec<NodeId>,
-    changed_layout_indices: SecondaryMap<DefaultKey, usize>,
+    // EXACT PATCH 88: dense, so a changed box costs no hash.
+    changed_layout_indices: slotmap::SecondaryMap<DefaultKey, usize>,
     layout_inputs: SecondaryMap<DefaultKey, Replay>,
 
     // EXACT PATCH 13: `calc()` handles resolve through a caller-supplied function.
@@ -1513,7 +1514,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
             size_counts_enabled: false,
             size_counts: core::cell::RefCell::new(SizeCounts::default()),
             changed_layouts: Vec::new(),
-            changed_layout_indices: SecondaryMap::default(),
+            changed_layout_indices: slotmap::SecondaryMap::new(),
             layout_inputs: SecondaryMap::default(),
             calc_resolver: |_, _| 0.0,
             hoisted_absolutes: SecondaryMap::default(),
@@ -1972,8 +1973,8 @@ impl<NodeContext> TaffyTree<NodeContext> {
     /// EXACT PATCH 9: observe unrounded writes without a whole-tree traversal.
     /// At most one entry per live node, including across nonpublishing passes.
     pub fn take_layout_changes(&mut self) -> Vec<NodeId> {
-        // Do not iterate the sparse map: its retained hash-table capacity can
-        // reflect a much larger preceding layout. Walk exactly the dirty nodes.
+        // Do not iterate the map: it keeps a slot for every key up to the
+        // largest it has held. Walk exactly the dirty nodes.
         for &node in &self.changed_layouts {
             self.changed_layout_indices.remove(node.into());
         }

@@ -119,6 +119,8 @@ fn layout(t: &mut TaffyTree<Text>, root: NodeId) {
         height: AvailableSpace::MaxContent,
     };
     t.compute_layout_with_measure(root, space, measure).unwrap();
+    // The boxes whose layout changed, which the kernel takes after each layout to publish them.
+    t.take_layout_changes();
 }
 
 /// FNV-1a, which no toolchain update changes, over every box's left, top, width and height rounded to 0.01 px.
