@@ -2657,6 +2657,24 @@ mount takes 0.96, and the other ops 0.97 to 1.0.
 a text in a row's `flex: 1` column is measured fewer times with the switch
 than without, and laid out the same.
 
+## Patch 86: a box its cache cannot answer asks it once — Exact only
+
+`compute_child_layout` asks a box's cache before reading its rare style
+(patch 80), and on a miss used to lay it out through `compute_cached_layout`,
+which asked the same cache the same question again. `placed_layout` now
+lays the box out and stores the answer without asking; an outset box's
+size probe (patch 80), whose inputs differ from its caller's, still asks
+first. Every miss is one cache lookup shorter: a key built from the inputs
+and a scan of the node's entries.
+
+In `bench/layout`, a feed's ops take 0.95 to 0.97 of the time they did,
+most of a grid's 0.94 to 0.98 and those of `block` 0.94 to 0.96, faster in
+eight to twelve rounds of twelve; with each host measure taking 1 µs, 0.97
+to 0.99. No box moves and no measure is added or saved.
+
+**Held by** the tests of patches 72, 80 and 85 above, which lay boxes out
+through this path, and the layout digests of `bench/layout`.
+
 ## Patch 87: items without a ratio or keyword bounds skip their helpers — to upstream
 
 The flex and block algorithms asked every item for its ratio's minimum width
