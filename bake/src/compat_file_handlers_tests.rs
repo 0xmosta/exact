@@ -113,3 +113,45 @@ fn android_bakes_outgoing_schemes_independently_of_incoming_handlers() {
         serde_json::json!(["incoming"])
     );
 }
+
+#[test]
+fn android_icon_background_color_enters_android_cohort_only() {
+    let dir = app("android-icon-bg");
+    let mut manifest = Manifest::read(&dir).unwrap();
+    let android = |m: &Manifest| {
+        compatibility_with_trust(
+            &dir,
+            "android",
+            "aarch64-linux-android",
+            m,
+            Some(""),
+            "development",
+        )
+        .unwrap()
+    };
+    let ios = |m: &Manifest| {
+        compatibility_with_trust(&dir, "ios", "aarch64-apple-ios", m, Some(""), "development")
+            .unwrap()
+    };
+    let base_android = android(&manifest);
+    let base_ios = ios(&manifest);
+    assert!(base_android.inputs.get("iconBackgroundColor").is_none());
+
+    manifest.json["host"]["android"]["iconBackgroundColor"] = serde_json::json!("#7559ff");
+    let coloured = android(&manifest);
+    assert_ne!(base_android.id, coloured.id);
+    assert_eq!(
+        coloured.inputs["iconBackgroundColor"],
+        serde_json::json!("#7559FF")
+    );
+    // Hex case alone produces the same cohort id and APK resource.
+    manifest.json["host"]["android"]["iconBackgroundColor"] = serde_json::json!("#7559FF");
+    assert_eq!(android(&manifest).id, coloured.id);
+    // A different colour moves the Android cohort.
+    manifest.json["host"]["android"]["iconBackgroundColor"] = serde_json::json!("#112233");
+    assert_ne!(android(&manifest).id, coloured.id);
+    // Non-Android cohorts are unaffected.
+    assert_eq!(ios(&manifest).id, base_ios.id);
+    assert!(ios(&manifest).inputs.get("iconBackgroundColor").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { androidIcons } from './agent-android.mjs';
+import { nativeManifestMetadata, readManifest } from './app.mjs';
 import { apkChanges } from './agent-stdio.mjs';
 import { placeRgba, readPng, resize } from './app-icons.mjs';
 import { encodePng } from './png.mjs';
@@ -216,4 +217,70 @@ test("an APK is stale when an icon it packaged changed or is gone, and not when 
   assert.deepEqual(apkChanges(app, apk), [icon]);
   rmSync(icon);
   assert.deepEqual(apkChanges(app, apk), [icon]);
+}));
+
+test('host.android.iconBackgroundColor overrides translucent launch colour and opaque bleed, and invalidates cache', () => inDir((dir) => {
+  const res = resolve(dir, 'res');
+  const fg = resolve(res, 'drawable-nodpi/exact_icon_foreground.png');
+  const xml = () => readFileSync(resolve(res, 'mipmap-anydpi/exact_icon.xml'), 'utf8');
+  const colourXml = () => readFileSync(resolve(res, 'values/exact_icon.xml'), 'utf8');
+  const icons = [{ src: 'assets/maskable.png', purpose: 'maskable' }];
+
+  // Translucent artwork: iconBackgroundColor wins over background_color.
+  png(dir, 'assets/maskable.png', 432, 432, (x) => [255, 0, 0, x === 0 ? 0 : 255]);
+  androidIcons({ icons, background_color: '#000000', host: { android: { iconBackgroundColor: '#7559ff' } } }, dir, res);
+  assert.deepEqual(files(res), ['drawable-nodpi/exact_icon_foreground.png', 'mipmap-anydpi/exact_icon.xml', 'values/exact_icon.xml']);
+  assert.match(xml(), /"@color\/exact_icon_background"/);
+  assert.match(colourXml(), />#FF7559FF</);
+
+  // Changing background_color or hex case keeps the cache warm while override stays identical.
+  utimesSync(fg, 1, 1);
+  androidIcons({ icons, background_color: '#ffffff', host: { android: { iconBackgroundColor: '#7559FF' } } }, dir, res);
+  assert.equal(statSync(fg).mtimeMs, 1000);
+
+  // Changing override colour invalidates and writes the new colour.
+  androidIcons({ icons, background_color: '#ffffff', host: { android: { iconBackgroundColor: '#112233' } } }, dir, res);
+  assert.notEqual(statSync(fg).mtimeMs, 1000);
+  assert.match(colourXml(), />#FF112233</);
+
+  // Opaque gradient artwork: without override it writes density PNGs; adding override replaces them with @color.
+  png(dir, 'assets/maskable.png', 432, 432, (x, y) => [Math.round(x * 255 / 431), Math.round(y * 255 / 431), 64, 255]);
+  androidIcons({ icons, background_color: '#000000' }, dir, res);
+  assert.match(xml(), /"@drawable\/exact_icon_background"/);
+  assert.ok(existsSync(resolve(res, 'drawable-xxxhdpi/exact_icon_background.png')));
+  androidIcons({ icons, background_color: '#000000', host: { android: { iconBackgroundColor: '#7559FF' } } }, dir, res);
+  assert.deepEqual(files(res), ['drawable-nodpi/exact_icon_foreground.png', 'mipmap-anydpi/exact_icon.xml', 'values/exact_icon.xml']);
+  assert.match(xml(), /"@color\/exact_icon_background"/);
+  assert.match(colourXml(), />#FF7559FF</);
+
+  // Removing override restores artwork-derived bleed (no stale override kept).
+  androidIcons({ icons, background_color: '#000000' }, dir, res);
+  assert.match(xml(), /"@drawable\/exact_icon_background"/);
+  assert.ok(existsSync(resolve(res, 'drawable-xxxhdpi/exact_icon_background.png')));
+
+  // Direct call refuses non-#RRGGBB values before modifying resources.
+  for (const bad of ['#fff', '#7559FF80', '7559FF', 'rebeccapurple', 'color(display-p3 1 0 0)', 42]) {
+    assert.throws(
+      () => androidIcons({ icons, host: { android: { iconBackgroundColor: bad } } }, dir, res),
+      /host\.android\.iconBackgroundColor/,
+    );
+  }
+}));
+
+test('app.json schema accepts opaque #RRGGBB host.android.iconBackgroundColor and refuses alpha, short hex, and declined keys', () => inDir((dir) => {
+  const save = (android) => writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+    name: 'Plate', app: { id: 'com.example.plate', name: 'Plate' }, host: { android },
+  }));
+  save({ iconBackgroundColor: '#7559FF' });
+  const manifest = readManifest(dir, 'plate');
+  assert.equal(manifest.host.android.iconBackgroundColor, '#7559FF');
+  assert.equal(nativeManifestMetadata(manifest, 'android').host.iconBackgroundColor, '#7559FF');
+  save({ iconBackgroundColor: '#0a1b2c' });
+  assert.equal(readManifest(dir, 'plate').host.android.iconBackgroundColor, '#0a1b2c');
+  for (const bad of ['#fff', '#7559FF80', '7559FF', 'red', 'color(display-p3 1 0 0)', '', null, 123]) {
+    save({ iconBackgroundColor: bad });
+    assert.throws(() => readManifest(dir, 'plate'), /host\.android\.iconBackgroundColor/);
+  }
+  save({ useMonochromeIconForeground: true });
+  assert.throws(() => readManifest(dir, 'plate'), /useMonochromeIconForeground/);
 }));

@@ -44,7 +44,7 @@ import { androidShareActivity } from './share-target.mjs';
 import { CHANNELS_RECEIVER, androidNotificationResources, googleServices } from './android-channels.mjs';
 import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
-import { LAYER, MASKABLE, writeIconBackground } from './android-icon-background.mjs';
+import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
 import { copyStaticTreeIfPresent } from '../host/web/serve.mjs';
 import { takeLock } from '../host/web/build-lock.mjs';
 
@@ -908,15 +908,14 @@ export function androidIcons(manifest, dir, res) {
   // `files`: each picked file and its digest, which the build record keeps for a drive's staleness check (`apkChanges`).
   const refs = { icon: adaptive || legacy ? '@mipmap/exact_icon' : null, banner: banner ? '@drawable/exact_banner' : null,
     files: picked.flatMap((file, i) => file ? [{ file: file.path, sha256: digests[i] }] : []) };
-  const backdrop = schemeColours(manifest, 'background_color', null).light;
-  const launch = adaptive && backdrop ? androidColour(parseColour(backdrop, 'the light launch colour').hex) : null;
+  const override = iconBackgroundOverride(manifest), backdrop = schemeColours(manifest, 'background_color', null).light;
+  const launch = adaptive && !override && backdrop ? androidColour(parseColour(backdrop, 'the light launch colour').hex) : null;
   const sources = picked.map((file, i) => file && [file.src, digests[i]]);
   const cacheKey = colour => createHash('sha256').update(JSON.stringify([ANDROID_ICONS, sources, colour])).digest('hex');
-  let key = cacheKey(launch);
-  const opaqueKey = cacheKey(true);
+  let key = cacheKey(adaptive && override ? ['override', override] : launch), opaqueKey = adaptive && !override ? cacheKey(true) : null;
   if (existsSync(res) && existsSync(`${res}.key`)) {
     const cached = readFileSync(`${res}.key`, 'utf8');
-    if (cached === key || cached === opaqueKey) return refs;
+    if (cached === key || (opaqueKey && cached === opaqueKey)) return refs;
   }
   rmSync(res, { recursive: true, force: true });
   const write = (path, bytes) => { mkdirSync(dirname(resolve(res, path)), { recursive: true }); writeFileSync(resolve(res, path), bytes); };
@@ -924,8 +923,8 @@ export function androidIcons(manifest, dir, res) {
   if (adaptive) {
     const image = decodePng(readFileSync(adaptive.path), { checkOpacity: true });
     const art = resize(image, MASKABLE, MASKABLE);
-    const background = writeIconBackground(image, art, launch, write);
-    if (image.opaque) key = opaqueKey;
+    const background = writeIconBackground(image, art, launch, write, override);
+    if (opaqueKey && image.opaque) key = opaqueKey;
     write('drawable-nodpi/exact_icon_foreground.png', encodePng(onLayer(art)));
     if (glyph) {
       const placed = onLayer(resize(readPng(glyph.path), MASKABLE, MASKABLE)), white = new Uint8Array(LAYER * LAYER * 4).fill(255);

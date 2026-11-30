@@ -825,6 +825,11 @@ pub(crate) fn compatibility_with_trust(
         if let Some(schemes) = manifest.json.pointer("/open_url/schemes") {
             inputs["capabilities"]["openUrlSchemes"] = schemes.clone();
         }
+        // @ref LLP 1163 D6 — an explicit adaptive launcher icon plate colour is
+        // baked into the APK's resources; absent otherwise so no other app's id moves.
+        if let Some(colour) = host.get("iconBackgroundColor").and_then(Value::as_str) {
+            inputs["iconBackgroundColor"] = Value::String(colour.to_ascii_uppercase());
+        }
     }
     // A variant's base identity, which a Rust source naming its own id names
     // (LLP 1030.008 D2); absent otherwise, so no other app's id moves.

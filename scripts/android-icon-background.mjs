@@ -83,9 +83,20 @@ function backgroundBitmap(grid, size) {
   return { width: size, height: size, data };
 }
 
-export function writeIconBackground(image, art, launchColour, write) {
+export function iconBackgroundOverride(manifest) {
+  const value = manifest?.host?.android?.iconBackgroundColor;
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || !/^#[0-9A-Fa-f]{6}$/.test(value)) {
+    throw new Error('host.android.iconBackgroundColor: expected an opaque #RRGGBB hex colour');
+  }
+  return `#FF${value.slice(1).toUpperCase()}`;
+}
+
+export function writeIconBackground(image, art, launchColour, write, override = null) {
   let colour;
-  if (image.opaque) {
+  if (override) {
+    colour = override;
+  } else if (image.opaque) {
     const grid = colourGrid(art);
     if (!grid.every((value, i) => value === grid[i % 3])) {
       for (const [density, size] of Object.entries(sizes)) {

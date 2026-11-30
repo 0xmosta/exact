@@ -124,9 +124,16 @@ setting. Take: the discovery of alternates from catalogs, where every extra
 out: Android, until its own RFC (LLP 1163.000 D5); tvOS, until a consumer asks;
 the Mac's Dock tile; switching without the person's tap.
 
-**Android adaptive icon background (Charlie, 2026-11-24, "recs ok").** AA6 (panel 4–0),
-LLP 1163 D6. Fully opaque artwork supplies the bleed from a low-pass copy of its edge colours (#1614).
-Any transparency in the source keeps the light launch colour, or the top-left RGB if none is named.
+**Android adaptive icon background (Charlie, 2026-11-24, "recs ok"; amended
+2026-11-29 on #2248).** AA6 (panel 4–0), LLP 1163 D6. `host.android.iconBackgroundColor`
+admits a single opaque `#RRGGBB` sRGB override for the adaptive launcher icon's
+background plate (taking precedence over both artwork bleed and `background_color`),
+hashed into the icon cache and Android compatibility cohort. Without it, fully opaque
+artwork supplies the bleed from a low-pass copy of its edge colours (#1614), and any
+transparency keeps the light launch colour or the top-left RGB. Still out:
+`useMonochromeIconForeground` (Exact makes sizes and formats, not appearances, LLP 1163 D3),
+separate `exact_icon_round.xml` / `${appRoundIcon}`, and legacy pre-API-26 density mipmaps
+(dead weight at `minSdk >= 29`).
 
 **Expanded (Charlie, 2026-10-11, events ruling):** `keycapture=` admits DOM
 capture-phase key dispatch for the coding-agent desktop app's early shortcuts;
