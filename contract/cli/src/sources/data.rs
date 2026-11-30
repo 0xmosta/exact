@@ -87,7 +87,7 @@ impl Loader<'_> {
                 id: "app-manifest".into(),
                 message: format!("{}: {e}", manifest_path.display()),
                 span: Span::default(),
-                file: Some(manifest_path.as_path().into()),
+                file: None,
                 related: Box::new([]),
             }]
         })?;
@@ -97,7 +97,7 @@ impl Loader<'_> {
                 id: "app-manifest".into(),
                 message: format!("{}: {e}", manifest_path.display()),
                 span: Span::default(),
-                file: Some(manifest_path.as_path().into()),
+                file: None,
                 related: Box::new([]),
             }]
         })?;
@@ -110,7 +110,7 @@ impl Loader<'_> {
                 id: "app-manifest".into(),
                 message: format!("{}: {message}", manifest_path.display()),
                 span: Span::default(),
-                file: Some(manifest_path.as_path().into()),
+                file: None,
                 related: Box::new([]),
             }]
         })?;

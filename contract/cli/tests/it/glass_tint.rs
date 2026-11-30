@@ -130,10 +130,7 @@ fn conditional_material_props_must_be_present_in_both_styles() {
             );
             let error = contract::compile(&source).unwrap_err();
             assert_eq!(error.id, "lower-style-prop", "{source}: {error}");
-            assert!(
-                error.message.contains("set it in both or neither"),
-                "{error}"
-            );
+            assert!(error.message.contains("set it in all or none"), "{error}");
         }
     }
 }

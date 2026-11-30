@@ -1045,7 +1045,7 @@
     {
       "name": "checking3-state-reverse",
       "files": {
-        "app.contract": "component App\n  state xs = [1, 2]\n  state maybe: option<string> = some(\"x\")\n  view\n    column\n      column\n        column\n          :active\n            opacity=0.5\n          text \"first\"\n        if true\n          column\n            :disabled\n              opacity=0.5\n        else\n          column\n            :checked\n              opacity=0.5\n      column\n        :active\n          opacity=0.5\n        text \"last\"\n"
+        "app.contract": "component App\n  state xs = [1, 2]\n  state maybe: option<string> = some(\"x\")\n  view\n    column\n      column\n        column\n          :active\n            opacity=0.5\n          text \"first\"\n        if xs.length > 1\n          column\n            :disabled\n              opacity=0.5\n        else\n          column\n            :checked\n              opacity=0.5\n      column\n        :active\n          opacity=0.5\n        text \"last\"\n"
       },
       "baseline": "69fe371519b80d2781dfc66db7ab6bb85ed95f51",
       "status": 0,
@@ -1445,7 +1445,7 @@
     {
       "name": "checking3-invalid-state",
       "files": {
-        "app.contract": "component App\n  state xs = [1, 2]\n  state maybe: option<string> = some(\"x\")\n  view\n    column definitelyUnknown=1\n      column\n        column\n          :active\n            opacity=0.5\n          text \"first\"\n        if true\n          column\n            :disabled\n              opacity=0.5\n        else\n          column\n            :checked\n              opacity=0.5\n      column\n        :active\n          opacity=0.5\n        text \"last\"\n"
+        "app.contract": "component App\n  state xs = [1, 2]\n  state maybe: option<string> = some(\"x\")\n  view\n    column definitelyUnknown=1\n      column\n        column\n          :active\n            opacity=0.5\n          text \"first\"\n        if xs.length > 1\n          column\n            :disabled\n              opacity=0.5\n        else\n          column\n            :checked\n              opacity=0.5\n      column\n        :active\n          opacity=0.5\n        text \"last\"\n"
       },
       "baseline": "69fe371519b80d2781dfc66db7ab6bb85ed95f51",
       "status": 1,

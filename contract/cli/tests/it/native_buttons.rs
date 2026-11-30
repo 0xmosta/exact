@@ -537,12 +537,14 @@ component Face
 
 #[test]
 fn a_label_guard_does_not_exempt_a_separate_empty_literal() {
-    assert_label_refused(&guarded_item("label != \"\"", "\"\"", &["\"\""]));
+    // A use whose label passes the guard keeps the button: one whose label
+    // fails it is a constant arm the compiler drops.
+    assert_label_refused(&guarded_item("label != \"\"", "\"\"", &["\"Add\""]));
 }
 
 #[test]
 fn a_separate_empty_label_warns_under_a_guard() {
-    let src = guarded_item("label != \"\"", "\"\"", &["\"\""])
+    let src = guarded_item("label != \"\"", "\"\"", &["\"Add\""])
         .replace("appearance=\"auto\"", "appearance=\"none\"");
     assert_unlabelled_warning(&src);
 }
