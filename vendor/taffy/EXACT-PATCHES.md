@@ -2709,3 +2709,44 @@ their time.
 **Held by** `kernel/tests/it/flex_auto_minimum.rs`: LLP 1167's four cases, a
 fixed item in a row with room whose content is offered only the item's width,
 and one in a narrower row that shrinks to its content's minimum.
+
+## Patch 91: a row's intrinsic width is the sum of its items' contributions — to upstream
+
+The min-content or max-content main size of a single-line flex row is the sum
+of its items' min-content or max-content contributions and the gaps between
+them (CSS Flexbox §9.9.1, summed as patch 51 sums them). Asked for that width
+alone, Taffy ran the flex algorithm up to the container's main size: each
+item's flex base size and automatic minimum, then its contribution.
+`intrinsic_row_width` (`compute/flexbox.rs`) finds the contributions alone,
+as `determine_container_main_size` does: an item with an automatic width is
+measured under the row's constraint, with the row's inner available height
+clamped by the item's height bounds less its margins; a definite width is
+floored by the item's padding and border; a minimum width floors either, and
+the margins add to it. Without a flex basis, a maximum width or a ratio, no
+contribution depends on the flex base size (patch 51's hypothetical size
+needs a definite one) or on the automatic minimum (which enters only where a
+maximum meets the minimum). The path takes a single-line row asked for its
+width alone under a min-content or max-content constraint, whose height is not
+known, under patch 84's conditions on the container. An item with a ratio,
+replaced content, a flex basis other than `auto`, a keyword width, a maximum
+width or a keyword bound leaves the row to the flex algorithm, as does a known
+height, to which an item may stretch.
+
+In `bench/layout`'s feed, whose rows hold an action row of three padded rows
+around a text, a mount takes 0.8 of the time it did. The text measure count
+and every layout digest are unchanged. Each button label is still measured 14
+times in its row's first layout for four answers: the same width or height is
+asked again under another available height, a stretched height or a parent
+height, which the leaf's cache decides, not this path.
+
+**Held by** `compute/flexbox/intrinsic_tests.rs`
+`a_row_s_intrinsic_width_is_the_sum_of_its_item_contributions` (the probe
+against the row laid out at both constraints) and the "flex row intrinsic
+width" cases of `kernel/tests/it/fixtures/browser_intrinsic.tsv` against
+Chrome 159. The path sizes rows with gaps, padding, border, margins (one
+negative), minimum widths, definite widths in either box sizing, an absolutely
+positioned and a hidden child, nested padded rows, and those rows in a growing
+column of a squeezed row. It leaves to the flex algorithm a basis the item may
+not shrink or grow from, a maximum width, a maximum below the minimum, a
+ratio, a `content` basis, and a definite height that stretches a wrapping
+column.
