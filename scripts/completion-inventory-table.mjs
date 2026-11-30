@@ -1238,6 +1238,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/contact/candidate.rs", "Presenter::depth"],
     ["painted:host/painted/src/presenter/contact/mouse.rs", "Presenter::mouse_click_target"],
     ["painted:host/painted/src/presenter/control.rs", "Presenter::click_control Presenter::dispatch_control_press Presenter::menu_geometry Presenter::menu_press Presenter::set_control_value Presenter::size_controls"],
+    ["painted:host/painted/src/presenter/clipboard.rs", "Presenter::clipboard_listener"],
     ["painted:host/painted/src/presenter/edit_menu.rs", "Presenter::make_edit_menu Presenter::menu_field"],
     ["painted:host/painted/src/presenter/events.rs",
       "Presenter::blur_command Presenter::contextmenu Presenter::focus_and_reveal Presenter::focus_command Presenter::focus_fixup Presenter::focus_refusal Presenter::key_event " +

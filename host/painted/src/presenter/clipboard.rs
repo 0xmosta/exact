@@ -33,6 +33,17 @@ impl<D: DataSource> Presenter<D> {
         self.clipboard_action(id, action, now)
     }
 
+    pub(super) fn clipboard_listener(&self, id: ViewId, kind: EventKind) -> Option<ViewId> {
+        let mut at = Some(id);
+        while let Some(view) = at {
+            if self.host.runner().handlers_of(view).contains(&kind) {
+                return Some(view);
+            }
+            at = self.host.kernel().node(view).and_then(|n| n.parent);
+        }
+        None
+    }
+
     pub(super) fn clipboard_action(&mut self, id: ViewId, key: &str, now: f64) -> bool {
         if self.clipboard.is_none() {
             return false;
@@ -76,21 +87,14 @@ impl<D: DataSource> Presenter<D> {
             String::new()
         };
         let from = self.commands.len();
-        let mut at = Some(id);
-        while let Some(view) = at {
-            if self.host.runner().handlers_of(view).contains(&kind) {
-                let error = self.host.dispatch_at(
-                    view,
-                    Event::Clipboard(kind, text.clone(), Vec::new()),
-                    now,
-                );
-                if let Some(error) = error.or(self.after_commit()) {
-                    self.host.log(error);
-                    return true;
-                }
-                break;
+        if let Some(view) = self.clipboard_listener(id, kind) {
+            let error =
+                self.host
+                    .dispatch_at(view, Event::Clipboard(kind, text.clone(), Vec::new()), now);
+            if let Some(error) = error.or(self.after_commit()) {
+                self.host.log(error);
+                return true;
             }
-            at = self.host.kernel().node(view).and_then(|n| n.parent);
         }
         if self.prevented_since(from)
             || self.focus != Some(id)
