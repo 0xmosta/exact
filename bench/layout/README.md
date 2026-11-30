@@ -3,9 +3,9 @@
 Times Taffy as the kernel configures it, with the kernel's features and no rounding, on three trees;
 `src/main.rs` describes the trees and the ops. Each row prints µs per frame (median and p90), Taffy's text measure calls
 and the host's text measures per frame, and a digest of every box's position and size after the op, rounded to 0.01 px.
-A call the kernel answers from its cache of a text's measurements (`MeasureContext::measurements`, by width offer)
-reaches no host. The bench's host measure costs almost nothing unless `MEASURE_NS` gives it a cost, so with real text,
-layout time grows with the host column.
+A call the kernel answers from its cache of a text's measurements (`MeasureContext::measurements`, by width offer, or
+a max-content measurement whose lines fit the width offered) reaches no host. The bench's host measure costs almost
+nothing unless `MEASURE_NS` gives it a cost, so with real text, layout time grows with the host column.
 
 ```sh
 cd bench/layout

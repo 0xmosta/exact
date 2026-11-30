@@ -1196,9 +1196,9 @@ impl LayoutTree {
                     let height = from_available(space.height);
                     // Reuse before flattening runs or crossing the host seam. Height
                     // stays in the key, and the 0.14 proof above updates on hits too.
-                    // A definite width that a max-content measurement's lines fit
-                    // breaks none of them (CSS Text 3 §5.1), unless shapes flow
-                    // the lines around them: that measurement answers it.
+                    // A text's max-content lines that fit a definite width are its
+                    // lines there too, unless shapes flow them: that measurement
+                    // answers the width.
                     let fits = |m: &Measurement| {
                         height_free
                             && m.width == AxisOffer::MaxContent
