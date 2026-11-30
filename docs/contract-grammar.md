@@ -225,7 +225,7 @@ row beside the same paint's `-exact-press-` row is `lower-state-press-paint`.
 The node's block wins over its class's, row by row.
 
 A width media block (`@media`, LLP 1048.003 D3) overrides static style rows at
-layout-viewport width breakpoints, inside a `style` declaration or under a view
+breakpoints of the viewport's width (the window's, as `exactViewport().width`), inside a `style` declaration or under a view
 element before its children (never nested, and never inside a `:state` part):
 `@media (min-width: 900px)`, `@media (max-width: 899px)`, `@media (min-width: 600px) and (max-width: 1199px)`,
 or Media Queries Level 4 ranges (`@media (width >= 900px)`, `@media (600px <= width < 1200px)`).

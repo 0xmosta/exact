@@ -8082,8 +8082,11 @@ Contract attributes. See [CSS Grid's track sizing](https://www.w3.org/TR/css-gri
 Dimension rows (width/height, their min/max, padding/margins, offsets and
 border radii) accept `vw`, `vh`, `vmin`, `vmax`, and `svw/svh/lvw/lvh/dvw/dvh`.
 On native, all viewport variants follow the window: small, large and dynamic
-viewport sizes coincide and update on resize. On iOS, every viewport unit is the
-window's in every sheet, never the sheet's. On the web, browsers resolve
+viewport sizes coincide and update on resize. On iOS and the Mac every viewport unit
+is the window's wherever it is written, never a sheet's or a pane's: on the Mac a
+list's column beside its detail, the detail's pane and a page beside a sidebar all
+read the window's width, as `exactViewport().width` and `@media` do. A view embedded
+in another app's window reads its own size. On the web, browsers resolve
 `vw`/`vh` against the large viewport and the other variants against CSS's
 small/large/dynamic viewports. Font size, line height, letter spacing, text indent,
 gaps, border widths, border spacing and shape margin accept these units too.

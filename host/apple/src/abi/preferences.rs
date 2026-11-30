@@ -279,8 +279,13 @@ impl<D: DataSource> Bridge<D> {
         }
     }
 
-    /// A boot's first viewport: the size, and the preferences last told.
+    /// A boot's first viewport: the size, and the preferences last told. Its
+    /// width is the window's where the host primed one, as a view change
+    /// reads it (`Host::read_size`): a plan that replaces one running in a
+    /// column of its window settles at the width it will keep.
     pub(super) fn boot_viewport(&self, width: f32, height: f32) -> exact_runner::Viewport {
+        let primed = self.launch_layout.geometry.screen;
+        let width = primed.map_or(width, |(w, _)| if w > 0.0 { w } else { width });
         exact_runner::Viewport {
             preferences: self.preferences,
             fold: self

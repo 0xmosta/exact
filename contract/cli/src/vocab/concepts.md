@@ -16,8 +16,9 @@ width. `vw` and `vh` are 1% of its width and height; `vmin` and `vmax` are 1% of
 its smaller and larger side. `svw`/`svh`, `lvw`/`lvh` and `dvw`/`dvh` use the
 small, large and dynamic viewports. Browsers resolve `vw`/`vh` against the large
 viewport; native windows have no retractable browser chrome, so those three
-sizes coincide. Lengths update on resize. On iOS, every viewport unit is the
-window's in every sheet, never the sheet's.
+sizes coincide. Lengths update on resize. On iOS and the Mac every viewport unit
+is the window's wherever it is written: in a sheet, and on the Mac in a list's
+column beside its detail, in the detail's pane and beside a sidebar.
 
 Dimension rows (width/height, their min/max, padding/margins, offsets and border
 radii) and scalar rows (`font-size`, `line-height`, `letter-spacing`,
