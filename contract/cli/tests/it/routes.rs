@@ -1296,3 +1296,93 @@ fn a_quote_in_the_root_route_keeps_the_not_found_screen() {
         Some("/say\"hi\"")
     );
 }
+
+#[test]
+fn route_external_policy_lowers_and_validates_fallbacks() {
+    use exact_plan::ExternalPolicy;
+    // Default-deny allowlist with table fallback; implicit `notfound` inherits both.
+    let src = r#"routes nav external=none fallback=notifUnknown
+  home "/"
+  notifItem "/notifications/item/:id" external=link
+  notifUnknown "/notifications/unknown" external=link
+  transfer "/transfer"
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}`
+          text e.url
+"#;
+    let plan = exact_plan::Plan::decode(&contract::compile(src).unwrap().encode()).unwrap();
+    assert_eq!(plan.routes_external, "none");
+    assert_eq!(plan.routes_external_fallback, Some(exact_plan::RoutesId(2)));
+    assert_eq!(plan.routes[0].external, ExternalPolicy::None);
+    assert_eq!(
+        plan.routes[0].external_fallback,
+        Some(exact_plan::RoutesId(2))
+    );
+    assert_eq!(plan.routes[1].external, ExternalPolicy::Link);
+    assert_eq!(plan.routes[1].external_fallback, None);
+    assert_eq!(plan.routes[2].external, ExternalPolicy::Link);
+    assert_eq!(plan.routes[3].external, ExternalPolicy::None);
+    assert_eq!(
+        plan.routes[3].external_fallback,
+        Some(exact_plan::RoutesId(2))
+    );
+    let nf = plan
+        .routes
+        .iter()
+        .find(|r| r.notfound)
+        .expect("implicit notfound");
+    assert_eq!(nf.external, ExternalPolicy::None);
+    assert_eq!(nf.external_fallback, Some(exact_plan::RoutesId(2)));
+
+    // Opt-out mode with per-route fallback and explicit `notfound external=link`.
+    let opt_out = r#"routes nav
+  home "/"
+  safe "/safe"
+  transfer "/transfer" external=none fallback=safe
+  secret "/secret" external=none
+  notfound external=link
+component App
+  view
+    text top(nav).url
+"#;
+    let plan2 = contract::compile(opt_out).unwrap();
+    assert_eq!(plan2.routes_external, "");
+    assert_eq!(plan2.routes[0].external, ExternalPolicy::Link);
+    assert_eq!(plan2.routes[2].external, ExternalPolicy::None);
+    assert_eq!(
+        plan2.routes[2].external_fallback,
+        Some(exact_plan::RoutesId(1))
+    );
+    assert_eq!(plan2.routes[3].external, ExternalPolicy::None);
+    assert_eq!(plan2.routes[3].external_fallback, None);
+    assert_eq!(plan2.routes[4].external, ExternalPolicy::Link);
+
+    // Compile-time rejections.
+    let bad_cases = [
+        // Quoted string instead of bare word.
+        "routes nav\n  home \"/\"\n  secret \"/secret\" external=\"none\"\ncomponent App\n  view\n    text \"x\"\n",
+        // Unknown external word.
+        "routes nav\n  home \"/\"\n  secret \"/secret\" external=push\ncomponent App\n  view\n    text \"x\"\n",
+        // Unknown fallback route name.
+        "routes nav\n  home \"/\"\n  secret \"/secret\" external=none fallback=missing\ncomponent App\n  view\n    text \"x\"\n",
+        // Parameterized fallback route.
+        "routes nav\n  home \"/\"\n  item \"/item/:id\"\n  secret \"/secret\" external=none fallback=item\ncomponent App\n  view\n    text \"x\"\n",
+        // Fallback target itself is `external=none`.
+        "routes nav external=none fallback=other\n  home \"/\"\n  other \"/other\"\ncomponent App\n  view\n    text \"x\"\n",
+        // Fallback target is `notfound`.
+        "routes nav\n  home \"/\"\n  secret \"/secret\" external=none fallback=notfound\n  notfound\ncomponent App\n  view\n    text \"x\"\n",
+        // `fallback=` on an `external=link` route.
+        "routes nav\n  home \"/\"\n  item \"/item\" external=link fallback=home\ncomponent App\n  view\n    text \"x\"\n",
+        // Header `fallback=` when no route has `external=none`.
+        "routes nav fallback=home\n  home \"/\"\ncomponent App\n  view\n    text \"x\"\n",
+        // Unknown field on `routes` header.
+        "routes nav render=build\n  home \"/\"\ncomponent App\n  view\n    text \"x\"\n",
+    ];
+    for bad in bad_cases {
+        let err = contract::compile(bad).unwrap_err();
+        assert_eq!(err.id, "lower-route-field", "{bad}: {err}");
+    }
+}

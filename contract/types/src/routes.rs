@@ -17,8 +17,10 @@ pub fn table(routes: &contract_syntax::RoutesDecl) -> exact_route::Table {
                 parent: r.parent,
                 tab: r.tab,
                 notfound: r.notfound,
+                ..Default::default()
             })
             .collect(),
+        ..Default::default()
     }
 }
 
@@ -112,6 +114,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             parent: Some(root),
             tab: false,
             notfound: true,
+            ..Default::default()
         });
     }
     for s in &file.shapes {

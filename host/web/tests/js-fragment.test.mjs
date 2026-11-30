@@ -195,3 +195,39 @@ test('router.js launches flat untabbed siblings alone, keeps indented chains and
   expect(names(rt.launch('/people/7', []))).toEqual([[0, 'home', '/'], [1, 'person', '/people/7']]);
   expect(names(rt.launch('/missing', []))).toEqual([[0, 'home', '/'], [1, 'notfound', '/missing']]);
 });
+
+test('router.js enforces route external=none and fallback= on cold launch and navigateRoot while keeping internal verbs', async () => {
+  const rt = await import(resolve(dir, 'rt.js'));
+  const topUrl = r => rt.x_top(r)[2];
+  rt.routes(
+    [
+      ['home', '/', -1, 0, 0, 1, 2],
+      ['item', '/notifications/item/:id', -1, 0, 0, 0],
+      ['unknown', '/notifications/unknown', -1, 0, 0, 0],
+      ['transfer', '/transfer', -1, 0, 0, 1, 2],
+      ['secret', '/secret', -1, 0, 0, 1],
+      ['notfound', '', -1, 0, 1, 1, 2],
+    ],
+    [1, 2],
+  );
+  // Bare `/` opens home on normal web launch.
+  const home = rt.launch('/', []);
+  expect(topUrl(home)).toBe('/');
+  // External cold launch to allowlisted route succeeds.
+  expect(topUrl(rt.launch('/notifications/item/42', []))).toBe('/notifications/item/42');
+  // External cold launch to disallowed or unknown route redirects to fallback.
+  expect(topUrl(rt.launch('/transfer?amount=99', []))).toBe('/notifications/unknown');
+  expect(topUrl(rt.launch('/bogus', []))).toBe('/notifications/unknown');
+  // External cold launch to disallowed route without fallback boots cleanly at `/`.
+  expect(topUrl(rt.launch('/secret', []))).toBe('/');
+  // Internal verbs still reach `external=none` routes.
+  expect(topUrl(rt.x_push(home, '/transfer'))).toBe('/transfer');
+  expect(topUrl(rt.x_go(home, '/secret'))).toBe('/secret');
+  // Warm `navigateRoot` enforces the same policy.
+  const heard = [];
+  rt.navigateTo(loc => heard.push(loc));
+  expect(rt.navigateRoot('/notifications/item/7')).toBe(true);
+  expect(rt.navigateRoot('/transfer')).toBe(true);
+  expect(rt.navigateRoot('/secret')).toBe(false);
+  expect(heard).toEqual(['/notifications/item/7', '/notifications/unknown']);
+});

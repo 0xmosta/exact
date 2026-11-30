@@ -269,6 +269,9 @@ pub struct Config {
     /// The first location-bearing argument, else `EXACT_LAUNCH_URL`,
     /// canonicalized by exact-route.
     pub launch: String,
+    /// Whether `launch` arrived from outside the app (argument or `EXACT_LAUNCH_URL`;
+    /// LLP 1038 D8), so the route table's `external=` policy applies.
+    pub launch_external: bool,
     /// The plan to boot: the binary's own bytes, borrowed, unless another
     /// plan was selected.
     pub plan: std::borrow::Cow<'static, [u8]>,
@@ -528,6 +531,10 @@ impl Config {
                 Some((w.parse().ok()?, h.parse().ok()?))
             })
             .unwrap_or((420.0, 860.0));
+        let (launch, launch_external) =
+            launch_argument(std::env::args().skip(1).chain(env("EXACT_LAUNCH_URL")))
+                .and_then(|href| incoming_location_at(&href, &IncomingLinks::from_compat(compat)))
+                .map_or_else(|| ("/".into(), false), |loc| (loc, true));
         Config {
             services,
             preferences: None,
@@ -535,10 +542,8 @@ impl Config {
             content_region: None,
             // An argument, else `EXACT_LAUNCH_URL`: the Android reader's launching intent's data has no
             // command line to arrive by (LLP 1133.023 D15 item 3).
-            launch: launch_location(
-                std::env::args().skip(1).chain(env("EXACT_LAUNCH_URL")),
-                compat,
-            ),
+            launch,
+            launch_external,
             plan,
             fallback_plan,
             assets: env("EXACT_ASSETS")
@@ -801,6 +806,7 @@ pub(crate) fn boot_presenter_with_painter<D: DataSource + Default>(
             utc_offset,
         }),
         place: Some(place.clone()),
+        external_launch: config.launch_external && cold_share.is_none(),
         ..cold_share.map_or(exact_runner::time::Launch::NONE, |(_, launch)| launch)
     };
     let (dev_url, dev_said) = (config.dev_url.clone(), config.dev_said.clone());

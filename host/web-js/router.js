@@ -13,12 +13,30 @@ const say = line => journal.push(`t=${clock.now} ${line}`);
 // [id, name, url, tab, params, fragment], params positional in the table's
 // first-declaration order of distinct `:names`.
 export let Routes = [], Names = []; // read by marks.js for a navigation's route pattern
+let ExtDefault = false, ExtFallback = -1;
 const names = p => p.split("/").filter(s => s[0] === ":").map(s => s.slice(1));
-/** The plan's route table: [name, pattern, parent, tab, notfound] rows. */
-export function routes(table) {
-  Routes = table.map(([name, pattern, parent, tab, notfound]) => ({ name, pattern, parent, tab, notfound }));
+/** The plan's route table: [name, pattern, parent, tab, notfound, ext?, fb?] rows. */
+export function routes(table, ext = null) {
+  Routes = table.map(([name, pattern, parent, tab, notfound, external = 0, fb = -1]) => ({ name, pattern, parent, tab, notfound, ext: !!external, fb }));
+  ExtDefault = !!ext?.[0];
+  ExtFallback = ext?.[1] ?? -1;
   Names = [];
   for (const r of Routes) if (!r.notfound) for (const n of names(r.pattern)) if (!Names.includes(n)) Names.push(n);
+}
+/** Mirror of `exact_route::Table::check_external` (LLP 1038 D8). */
+function checkExternal(location) {
+  const url = canonical(location), m = matchRoute(url);
+  if (!m) {
+    if (!ExtDefault) return { ok: location };
+    const fb = ExtFallback >= 0 ? Routes[ExtFallback] : null;
+    if (fb) { const target = canonical(fb.pattern); return { ok: target, why: `no route accepts external entry (${url}); opening ${target}` }; }
+    return { err: `no route accepts external entry (${url})` };
+  }
+  const r = Routes[m[0]];
+  if (!r.ext) return { ok: location };
+  const fb = r.fb >= 0 ? Routes[r.fb] : null;
+  if (fb) { const target = canonical(fb.pattern); return { ok: target, why: `route \`${r.name}\` does not accept external entry (${url}); opening ${target}` }; }
+  return { err: `route \`${r.name}\` does not accept external entry (${url})` };
 }
 const empty = () => Names.map(() => "");
 function matchRoute(url) {
@@ -73,6 +91,11 @@ const copy = r => [r[0], r[1].map(t => [t[0], t[1].slice()]), r[2]];
  * address bar. After a reload the page's earlier visits (`before`), which Back returns to, are beneath it, as the
  * runner's own `go` to each in turn leaves them; the browser's Back then pops to the visit beneath. */
 export function launch(location, before = launchVisits()) {
+  if (location && location !== "/") {
+    const ext = checkExternal(stripShareIdParam(location));
+    if (ext.err) { say(`router external launch refused: ${ext.err}`); location = "/"; before = []; }
+    else if (ext.why) { say(`router external launch refused: ${ext.why}`); location = ext.ok; before = []; }
+  }
   if (!chain(location).length) { say(`router launch refused: no route matches ${canonical(location)}`); location = "/"; before = []; }
   const visits = [...before.filter(v => chain(v).length), location];
   return visits.slice(1).reduce(go_, open_(["", [], 0], visits[0]));
@@ -323,7 +346,14 @@ export function goTo(location) {
   if (Navigate) Navigate(location); else hostGo(location);
   return RouterSlot?.n?.v === before ? `the app's router took no step to ${said}` : "";
 }
-export const navigateTo = f => { Navigate = f; }, navigateRoot = location => Navigate ? (Navigate(location), true) : false; // the agent's `type <root> <location>` (LLP 1038 D11)
+export const navigateTo = f => { Navigate = f; };
+/** External navigation (agent `type <root> <location>`, notification `navigate=`; LLP 1038 D8/D11). */
+export function navigateRoot(location) {
+  const ext = checkExternal(stripShareIdParam(location));
+  if (ext.err) { say(`router external refused: ${ext.err}`); return false; }
+  if (ext.why) { say(`router external refused: ${ext.why}`); location = ext.ok; }
+  return Navigate ? (Navigate(location), true) : false;
+}
 export const routeAt = location => matchRoute(canonical(location))?.[0] ?? -1;
 /** Whether `location` names a declared route, never only the notfound fallback: the runner's `route_matches`. */
 export const routeMatches = location => { const m = matchRoute(canonical(location)); return m !== null && !Routes[m[0]].notfound; };

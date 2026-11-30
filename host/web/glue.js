@@ -826,7 +826,7 @@ globalThis.exact = {
   },
   // the GPU tier's reader and teller (gpu-tier.js); a fetch a realm aborted between batches (module-glue.js door 23); a commit ended, which may settle a request a replacement waits for (wasm/commit.js `applyBatch`); the kept documents' list changed (documents-glue.js, LLP 1069.010.000 D5)
   // @ref LLP 1038 D8/D11 — synchronous for the serialized popstate caller.
-  navigate: (location) => {
+  navigate: (location, external = false) => {
     const nav = root.firstElementChild;
     if (!host.inputReady || !nav?.hasAttribute("navigationBack")) {
       return {
@@ -834,7 +834,7 @@ globalThis.exact = {
         error: "no navigation root"
       };
     }
-    const batch = JSON.parse(readOut(host.wasm.exact_dispatch(Number(nav.dataset.view), 14, writeIn(location), now())));
+    const batch = JSON.parse(readOut(host.wasm.exact_dispatch(Number(nav.dataset.view), external ? 72 : 14, writeIn(location), now())));
     applyBatch(batch);
     return batch;
   },

@@ -150,3 +150,69 @@ fn url_location_boot_and_live_navigate_share_the_apple_buffer_abi() {
         );
     }
 }
+
+#[test]
+fn external_route_policy_governs_apple_cold_launch_and_kind_72_while_preserving_internal_navigation(
+) {
+    let source = r#"routes nav external=none fallback=notifUnknown
+  home "/"
+  notifItem "/notifications/item/:id" external=link
+  notifUnknown "/notifications/unknown" external=link
+  transfer "/transfer"
+  notfound
+component App
+  action follow(location: string)
+    nav = open(nav, location)
+  view
+    main navigate=follow navigationKey=`${top(nav).id}` navigationBack="back"
+      text top(nav).url
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+
+    // Cold external launch (no leading NUL): `/transfer` redirects to `/notifications/unknown`.
+    let mut cold = Bridge::new();
+    let n = cold.input_write(b"/transfer?amount=99");
+    cold.set_launch_location(n);
+    let n = cold.boot(&plan, NoData, Hooks::none(), 390.0, 844.0);
+    assert_batch(&cold, n, "/notifications/unknown");
+
+    // Cold internal launch (leading NUL, e.g. `start_url` / named window): `/transfer` stays allowed.
+    let mut internal_cold = Bridge::new();
+    let n = internal_cold.input_write(b"\0/transfer");
+    internal_cold.set_launch_location(n);
+    let n = internal_cold.boot(&plan, NoData, Hooks::none(), 390.0, 844.0);
+    assert_batch(&internal_cold, n, "/transfer");
+
+    // Warm external open (kind 72): allowlisted route succeeds, disallowed route redirects,
+    // while internal navigate (kind 14) still reaches `/transfer`.
+    let n = cold.input_write(b"/notifications/item/42");
+    let n = cold.dispatch(1, 72, n, 10.0);
+    assert_batch(&cold, n, "/notifications/item/42");
+
+    let n = cold.input_write(b"/transfer");
+    let n = cold.dispatch(1, 72, n, 20.0);
+    assert_batch(&cold, n, "/notifications/unknown");
+
+    let n = cold.input_write(b"/transfer");
+    let n = cold.dispatch(1, 14, n, 30.0);
+    assert_batch(&cold, n, "/transfer");
+
+    // Without fallback: warm kind 72 refuses without changing the route.
+    let no_fb = r#"routes nav
+  home "/"
+  secret "/secret" external=none
+component App
+  action follow(location: string)
+    nav = open(nav, location)
+  view
+    main navigate=follow navigationKey=`${top(nav).id}` navigationBack="back"
+      text top(nav).url
+"#;
+    let no_fb_plan = contract::compile(no_fb).unwrap().encode();
+    let mut bridge = Bridge::new();
+    let _ = bridge.boot(&no_fb_plan, NoData, Hooks::none(), 390.0, 844.0);
+    let n = bridge.input_write(b"/secret");
+    let n = bridge.dispatch(1, 72, n, 10.0);
+    let reply = String::from_utf8_lossy(bridge.output_bytes(n as usize));
+    assert!(reply.contains("route `secret`"), "{reply}");
+}

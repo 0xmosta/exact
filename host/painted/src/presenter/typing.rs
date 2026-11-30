@@ -28,6 +28,11 @@ impl<D: DataSource> Presenter<D> {
             } else {
                 text.to_owned()
             };
+            let location = self
+                .host
+                .runner_mut()
+                .resolve_external(&location)
+                .map_err(|reason| format!("open {location}: {reason}"))?;
             let error = self
                 .host
                 .dispatch_at(id, Event::Navigate(location), self.host.now());

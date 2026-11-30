@@ -515,6 +515,8 @@ impl PlanBuilder {
             paint: PaintPolicy::Settled,
             pages: StrId(0),
             pages_args: Bytes { offset: 0, len: 0 },
+            external: ExternalPolicy::Link,
+            external_fallback: None,
         });
         let id = RoutesId(self.plan.routes.len() as u32 - 1);
         self.plan.routes[id.0 as usize].pages = self.str("");
@@ -546,6 +548,29 @@ impl PlanBuilder {
         row.render = render;
         row.activate = activate;
         row.paint = paint;
+    }
+
+    /// A route's external-entry policy and optional literal fallback route
+    /// (LLP 1038 D2/D8, expo/exact#2250).
+    pub fn set_route_external(
+        &mut self,
+        id: RoutesId,
+        external: ExternalPolicy,
+        fallback: Option<RoutesId>,
+    ) {
+        let row = &mut self.plan.routes[id.0 as usize];
+        row.external = external;
+        row.external_fallback = fallback;
+    }
+
+    /// Table-level default external-entry policy and fallback route (LLP 1038 D2/D8).
+    pub fn set_routes_external(&mut self, external: ExternalPolicy, fallback: Option<RoutesId>) {
+        self.plan.routes_external = if external == ExternalPolicy::None {
+            "none".into()
+        } else {
+            String::new()
+        };
+        self.plan.routes_external_fallback = fallback;
     }
 
     /// The root slot filled with the launch location. @ref LLP 1038 D2/D5.

@@ -19,8 +19,10 @@ fn unrelated_commits_do_not_decode_the_router_at_any_stack_depth() {
             parent,
             tab,
             notfound: false,
+            ..Default::default()
         })
         .collect(),
+        ..Default::default()
     };
     let mut decodes = Vec::new();
     for depth in [1, 4, 16] {

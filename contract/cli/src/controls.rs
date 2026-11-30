@@ -404,8 +404,10 @@ fn opens(plan: &Plan, url: &str) -> bool {
                 parent: r.parent.map(|p| p.0 as usize),
                 tab: r.tab,
                 notfound: r.notfound,
+                ..Default::default()
             })
             .collect(),
+        ..Default::default()
     };
     table.matches_pattern(url).is_some()
 }

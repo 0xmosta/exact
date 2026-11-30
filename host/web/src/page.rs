@@ -948,8 +948,10 @@ fn route_table(plan: &Plan) -> exact_route::Table {
                 parent: r.parent.map(|p| p.0 as usize),
                 tab: r.tab,
                 notfound: r.notfound,
+                ..Default::default()
             })
             .collect(),
+        ..Default::default()
     }
 }
 

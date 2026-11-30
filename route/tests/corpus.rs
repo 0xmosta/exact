@@ -679,7 +679,12 @@ fn path_errors_identify_names_and_ordered_parameters_without_changing_validation
         "/archive/2026/%C3%A9%2Fa%3Fb"
     );
     for routes in [vec![], vec![fallback]] {
-        let error = Table { routes }.path("missing", &[]).unwrap_err();
+        let error = Table {
+            routes,
+            ..Default::default()
+        }
+        .path("missing", &[])
+        .unwrap_err();
         assert_eq!(
             error.message,
             "unknown path route `missing`; no routes can be used with path"
@@ -803,6 +808,7 @@ fn structural_prefix_ancestors_use_positional_url_segments() {
                 parent: None,
                 tab: true,
                 notfound: false,
+                ..Default::default()
             },
             Route {
                 name: "trip".into(),
@@ -810,6 +816,7 @@ fn structural_prefix_ancestors_use_positional_url_segments() {
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                ..Default::default()
             },
             Route {
                 name: "place".into(),
@@ -817,6 +824,7 @@ fn structural_prefix_ancestors_use_positional_url_segments() {
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                ..Default::default()
             },
             Route {
                 name: "room".into(),
@@ -824,6 +832,7 @@ fn structural_prefix_ancestors_use_positional_url_segments() {
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                ..Default::default()
             },
             Route {
                 name: "alt".into(),
@@ -831,8 +840,10 @@ fn structural_prefix_ancestors_use_positional_url_segments() {
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                ..Default::default()
             },
         ],
+        ..Default::default()
     };
     table
         .check()
@@ -880,6 +891,7 @@ fn a_deep_link_never_synthesizes_an_ancestor_another_route_names() {
         parent,
         tab: false,
         notfound: false,
+        ..Default::default()
     };
     let table = Table {
         routes: vec![
@@ -888,6 +900,7 @@ fn a_deep_link_never_synthesizes_an_ancestor_another_route_names() {
             route("item", "/item/:item", Some(0)),
             route("edit", "/item/:item/edit", Some(2)),
         ],
+        ..Default::default()
     };
     table.check().expect("a literal before a parameter checks");
     for d in table.chain("/item/new/edit") {
@@ -937,6 +950,7 @@ fn untabbed_flat_siblings_launch_alone_while_indented_and_tabbed_keep_ancestors(
                 parent: None,
                 tab: false,
                 notfound: false,
+                ..Default::default()
             },
             Route {
                 name: "product".into(),
@@ -944,6 +958,7 @@ fn untabbed_flat_siblings_launch_alone_while_indented_and_tabbed_keep_ancestors(
                 parent: None,
                 tab: false,
                 notfound: false,
+                ..Default::default()
             },
             Route {
                 name: "reviews".into(),
@@ -951,6 +966,7 @@ fn untabbed_flat_siblings_launch_alone_while_indented_and_tabbed_keep_ancestors(
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                ..Default::default()
             },
             Route {
                 name: "about".into(),
@@ -958,6 +974,7 @@ fn untabbed_flat_siblings_launch_alone_while_indented_and_tabbed_keep_ancestors(
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                ..Default::default()
             },
             Route {
                 name: "notfound".into(),
@@ -965,8 +982,10 @@ fn untabbed_flat_siblings_launch_alone_while_indented_and_tabbed_keep_ancestors(
                 parent: None,
                 tab: false,
                 notfound: true,
+                ..Default::default()
             },
         ],
+        ..Default::default()
     };
     untabbed.check().unwrap();
     let names = |loc: &str| {
@@ -1028,4 +1047,101 @@ fn untabbed_flat_siblings_launch_alone_while_indented_and_tabbed_keep_ancestors(
             .collect::<Vec<_>>(),
         vec!["home", "notfound"]
     );
+}
+
+#[test]
+fn external_route_policy_checks_admit_redirect_and_refuse() {
+    use exact_route::{ExternalEntry, ExternalPolicy};
+    let table = Table {
+        routes: vec![
+            Route {
+                name: "home".into(),
+                pattern: "/".into(),
+                external: ExternalPolicy::None,
+                external_fallback: Some(2),
+                ..Default::default()
+            },
+            Route {
+                name: "item".into(),
+                pattern: "/notifications/item/:id".into(),
+                external: ExternalPolicy::Link,
+                ..Default::default()
+            },
+            Route {
+                name: "unknown".into(),
+                pattern: "/notifications/unknown".into(),
+                external: ExternalPolicy::Link,
+                ..Default::default()
+            },
+            Route {
+                name: "transfer".into(),
+                pattern: "/transfer".into(),
+                external: ExternalPolicy::None,
+                external_fallback: Some(2),
+                ..Default::default()
+            },
+            Route {
+                name: "secret".into(),
+                pattern: "/secret".into(),
+                external: ExternalPolicy::None,
+                external_fallback: None,
+                ..Default::default()
+            },
+            Route {
+                name: "notfound".into(),
+                notfound: true,
+                external: ExternalPolicy::None,
+                external_fallback: Some(2),
+                ..Default::default()
+            },
+        ],
+        external: ExternalPolicy::None,
+        external_fallback: Some(2),
+    };
+    table.check().unwrap();
+    assert_eq!(
+        table.check_external("/notifications/item/42?src=push"),
+        ExternalEntry::Admit
+    );
+    assert_eq!(
+        table.check_external("/notifications/unknown"),
+        ExternalEntry::Admit
+    );
+    assert_eq!(
+        table.check_external("/a/../transfer?amount=99#go"),
+        ExternalEntry::Redirect {
+            route: Some("transfer".into()),
+            fallback: "/notifications/unknown".into(),
+        }
+    );
+    assert_eq!(
+        table.check_external("/secret"),
+        ExternalEntry::Refuse {
+            route: Some("secret".into()),
+        }
+    );
+    assert_eq!(
+        table.check_external("/bogus/path"),
+        ExternalEntry::Redirect {
+            route: Some("notfound".into()),
+            fallback: "/notifications/unknown".into(),
+        }
+    );
+    // Table without `notfound` falls back to table-level external default.
+    let mut no_nf = table.clone();
+    no_nf.routes.pop();
+    assert_eq!(
+        no_nf.check_external("/bogus/path"),
+        ExternalEntry::Redirect {
+            route: None,
+            fallback: "/notifications/unknown".into(),
+        }
+    );
+    // Invalid fallback targets are refused by `Table::check`.
+    let mut bad_param = table.clone();
+    bad_param.routes[3].external_fallback = Some(1);
+    assert!(bad_param.check().is_err());
+    let mut bad_none = table.clone();
+    bad_none.routes[3].external_fallback = Some(4);
+    assert!(bad_none.check().is_err());
 }

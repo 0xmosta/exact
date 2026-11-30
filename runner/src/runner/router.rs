@@ -68,6 +68,10 @@ pub trait Routing {
     fn set_forward(&mut self, forward: bool);
     /// Whether `location` names a declared route pattern (LLP 1038 §7).
     fn matches_pattern(&self, location: &str) -> bool;
+    /// Resolve an external entry against the route table's `external=` policy
+    /// (LLP 1038 D8): `Ok(target)` to open (possibly redirected to a declared
+    /// fallback) or `Err(reason)` when refused without a fallback.
+    fn resolve_external(&self, location: &str) -> Result<String, String>;
     /// Whether the table declares one location: a single route besides
     /// `notfound`, which is then the root `/` (`Table::check`).
     fn one_location(&self) -> bool;
@@ -252,19 +256,7 @@ impl RouterContext {
         let Some(slot) = plan.router else {
             return Ok(None);
         };
-        let table = Table {
-            routes: plan
-                .routes
-                .iter()
-                .map(|r| exact_route::Route {
-                    name: plan.str(r.name).into(),
-                    pattern: plan.str(r.pattern).into(),
-                    parent: r.parent.map(|p| p.0 as usize),
-                    tab: r.tab,
-                    notfound: r.notfound,
-                })
-                .collect(),
-        };
+        let table = Self::table_from_plan(plan);
         // The compiler checked this table (`exact_route::Table::check`, in
         // `contract/types`) before it wrote the plan, as it checked the rest.
         let router_ty = plan.slot(slot).ty;
@@ -768,23 +760,11 @@ impl Routing for RouterContext {
     }
 
     fn relaunch(&self, value: &Value, location: &str) -> Option<Value> {
-        let loc = self.sanitize_location(location);
-        let empty = Router {
-            next: self.router(value)?.next,
-            ..Router::default()
-        };
-        let launch = if self.rooted {
-            exact_route::root
-        } else {
-            exact_route::open
-        };
-        match launch(&self.table, empty, &loc) {
-            (r, None) => Some(self.value(&r)),
-            (_, Some(refusal)) => {
-                self.refuse_once("launch", &refusal.message);
-                None
-            }
-        }
+        self.relaunch_external(value, location)
+    }
+
+    fn resolve_external(&self, location: &str) -> Result<String, String> {
+        self.resolve_external_loc("external", location)
     }
 
     fn change(&self, value: &Value) -> Result<Option<RouterChange>, RunnerError> {
@@ -1211,6 +1191,18 @@ impl<D: DataSource> Runner<D> {
     pub fn route_accepts(&self, location: &str) -> bool {
         self.router.is_some()
             && (self.route_matches(location) || self.plan.routes.iter().any(|r| r.notfound))
+    }
+
+    /// Resolve an external entry (universal link, custom scheme, push tap,
+    /// shortcut, or agent URL open) against the route table's `external=`
+    /// policy (LLP 1038 D8). Journals any refusal or redirect.
+    pub fn resolve_external(&mut self, location: &str) -> Result<String, String> {
+        let Some(context) = self.router.as_deref() else {
+            return Ok(location.to_owned());
+        };
+        let result = context.resolve_external(location);
+        self.log_router_refusals();
+        result
     }
 
     /// Whether the route table declares one location besides `notfound`

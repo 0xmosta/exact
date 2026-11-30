@@ -957,8 +957,10 @@ package final class Runtime {
     package func naturalText(_ natural: Bool) { on { () -> Void in _ = exact_set_natural_text(rt, natural ? 1 : 0) } }
     package func navigate(_ view: UInt32, _ location: String, now: Double) -> Batch {
         return on {
-            let n = write(location)
-            return read(exact_dispatch(rt, view, 14 | actMark, n, now))
+            let external = location.hasPrefix("\0")
+            let payload = external ? String(location.dropFirst()) : location
+            let n = write(payload)
+            return read(exact_dispatch(rt, view, (external ? 72 : 14) | actMark, n, now))
         }
     }
     /// The platform's own Back from the visit keyed `key` (LLP 1115 D5).

@@ -149,13 +149,32 @@ pub fn builder(table: &exact_route::Table) -> PlanBuilder {
         .simple(Opcode::Unwrap);
     let code = b.code(a);
     b.action("goAndTrap", &[("location", string)], &[nav], code);
+    let map_ext = |e: exact_route::ExternalPolicy| match e {
+        exact_route::ExternalPolicy::Link => exact_plan::ExternalPolicy::Link,
+        exact_route::ExternalPolicy::None => exact_plan::ExternalPolicy::None,
+    };
     for r in &table.routes {
-        b.route(
+        let id = b.route(
             &r.name,
             &r.pattern,
             r.parent.map(|i| exact_plan::RoutesId(i as u32)),
             r.tab,
             r.notfound,
+        );
+        if r.external != exact_route::ExternalPolicy::Link || r.external_fallback.is_some() {
+            b.set_route_external(
+                id,
+                map_ext(r.external),
+                r.external_fallback.map(|i| exact_plan::RoutesId(i as u32)),
+            );
+        }
+    }
+    if table.external != exact_route::ExternalPolicy::Link || table.external_fallback.is_some() {
+        b.set_routes_external(
+            map_ext(table.external),
+            table
+                .external_fallback
+                .map(|i| exact_plan::RoutesId(i as u32)),
         );
     }
     b.node(NodeType::View as u8, None, None, 0, &[], &[], None);

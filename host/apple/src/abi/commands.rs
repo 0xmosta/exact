@@ -116,6 +116,41 @@ impl<D: DataSource> Bridge<D> {
         )
     }
 
+    /// Dispatch kind 72: external warm navigation (universal link, custom
+    /// scheme, push tap, shortcut, or agent URL open; LLP 1038 D8). Enforces
+    /// the route table's `external=` policy once in the runner before
+    /// delivering to the navigation root (when `view != 0`) or `host_go`.
+    pub(super) fn dispatch_external_navigate(
+        &mut self,
+        view: u32,
+        payload: String,
+        act: bool,
+        now_ms: f64,
+    ) -> u32 {
+        let out = match self.host.as_mut() {
+            Some(h) => match h.runner_mut().resolve_external(&payload) {
+                Ok(target) => {
+                    if view != 0 {
+                        h.dispatch_at(
+                            view,
+                            exact_runner::Event::Navigate(target).acted(act),
+                            now_ms,
+                        )
+                    } else if h.runner().route_matches(&target) {
+                        h.host_go(&target, now_ms)
+                    } else {
+                        h.runner_mut()
+                            .log("navigate refused: no navigation root handler or matching route");
+                        h.refused(Some("no navigation root handler or matching route".into()))
+                    }
+                }
+                Err(reason) => h.refused(Some(reason)),
+            },
+            None => super::not_booted(),
+        };
+        self.emit(out)
+    }
+
     /// `exact_module_invoke`: a package's call of the app's handler,
     /// `{"extension", "handle", "handler", "args"}` in the input buffer.
     /// `reply(ctx, answer, len)` is called once with the runner's JSON, now

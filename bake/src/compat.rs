@@ -27,6 +27,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "compat_android.rs"]
 mod android;
+#[path = "compat_routes.rs"]
+mod routes;
 pub(crate) use android::{android_linked, android_uses, plan_extensions};
 
 /// The C ABI's header, whose `EXACT_ABI_VERSION` is one of the numbers.
@@ -474,6 +476,7 @@ pub(crate) fn compatibility_id_inner(
     }
     if let Some(plan) = plan {
         faces(&mut compat, plan, platform, target);
+        routes::apply(&mut compat, plan);
         crate::controls::derive(&mut compat, plan, manifest, platform, target)?;
     }
     if let Some(out) = std::env::var_os("OUT_DIR") {

@@ -96,6 +96,70 @@ impl RouterContext {
             .any(|tok| super::Routing::has_share_visit(self, tok))
     }
 
+    /// Build the route table from `plan`, including external-entry policy (LLP 1038 D2/D8).
+    pub(super) fn table_from_plan(plan: &Plan) -> exact_route::Table {
+        let map_ext = |e: exact_plan::ExternalPolicy| match e {
+            exact_plan::ExternalPolicy::Link => exact_route::ExternalPolicy::Link,
+            exact_plan::ExternalPolicy::None => exact_route::ExternalPolicy::None,
+        };
+        exact_route::Table {
+            routes: plan
+                .routes
+                .iter()
+                .map(|r| exact_route::Route {
+                    name: plan.str(r.name).into(),
+                    pattern: plan.str(r.pattern).into(),
+                    parent: r.parent.map(|p| p.0 as usize),
+                    tab: r.tab,
+                    notfound: r.notfound,
+                    external: map_ext(r.external),
+                    external_fallback: r.external_fallback.map(|p| p.0 as usize),
+                })
+                .collect(),
+            external: if plan.routes_external == "none" {
+                exact_route::ExternalPolicy::None
+            } else {
+                exact_route::ExternalPolicy::Link
+            },
+            external_fallback: plan.routes_external_fallback.map(|p| p.0 as usize),
+        }
+    }
+
+    /// Resolve an external entry against the table's `external=` policy (LLP 1038 D8).
+    /// Journals any refusal or redirect once.
+    pub(super) fn resolve_external_loc(
+        &self,
+        intent: &str,
+        location: &str,
+    ) -> Result<String, String> {
+        let loc = self.sanitize_location(location);
+        match self.table.check_external(&loc) {
+            exact_route::ExternalEntry::Admit => Ok(loc),
+            exact_route::ExternalEntry::Redirect { route, fallback } => {
+                let url = exact_route::canonical(&loc);
+                let why = match route {
+                    Some(name) => format!(
+                        "route `{name}` does not accept external entry ({url}); opening {fallback}"
+                    ),
+                    None => format!("no route accepts external entry ({url}); opening {fallback}"),
+                };
+                self.refuse_once(intent, &why);
+                Ok(fallback)
+            }
+            exact_route::ExternalEntry::Refuse { route } => {
+                let url = exact_route::canonical(&loc);
+                let why = match route {
+                    Some(name) => {
+                        format!("route `{name}` does not accept external entry ({url})")
+                    }
+                    None => format!("no route accepts external entry ({url})"),
+                };
+                self.refuse_once(intent, &why);
+                Err(why)
+            }
+        }
+    }
+
     /// The launch location, after the visits a reloaded web page's Back returns
     /// to, one per line, oldest first (host/web/wasm/boot.js `launchVisits`; the
     /// JS target's `launch`, host/web-js/router.js). Those that still match are
@@ -107,12 +171,32 @@ impl RouterContext {
             .split('\n')
             .map(|v| self.sanitize_location(v))
             .collect();
-        let location = visits.pop().unwrap_or_default();
+        let mut location = visits.pop().unwrap_or_default();
         let start = if self.rooted {
             Router::launch_rooted
         } else {
             Router::launch
         };
+        // @ref LLP 1038 D8 (expo/exact#2250) — external cold launches pass through
+        // the route table's `external=` policy; normal icon/`start_url` launches and
+        // declared share claims do not.
+        if crate::time::launch_external() && self.admitting_share_token.borrow().is_none() {
+            match self.resolve_external_loc("external launch", &location) {
+                Ok(target) => {
+                    if target != location {
+                        visits.clear();
+                        location = target;
+                    }
+                }
+                Err(_) => {
+                    let (r, refusal) = start(&self.table, "/");
+                    if let Some(reason) = refusal {
+                        return Err(invalid(reason.message));
+                    }
+                    return Ok(r);
+                }
+            }
+        }
         let (r, refusal) = start(&self.table, &location);
         if refusal.is_none() && !self.rooted {
             let mut before = visits
@@ -136,6 +220,28 @@ impl RouterContext {
                     return Err(invalid(reason.message));
                 }
                 Ok(r)
+            }
+        }
+    }
+
+    pub(super) fn relaunch_external(&self, value: &Value, location: &str) -> Option<Value> {
+        let loc = self
+            .resolve_external_loc("external launch", location)
+            .ok()?;
+        let empty = Router {
+            next: self.router(value)?.next,
+            ..Router::default()
+        };
+        let launch = if self.rooted {
+            exact_route::root
+        } else {
+            exact_route::open
+        };
+        match launch(&self.table, empty, &loc) {
+            (r, None) => Some(self.value(&r)),
+            (_, Some(refusal)) => {
+                self.refuse_once("launch", &refusal.message);
+                None
             }
         }
     }

@@ -132,12 +132,9 @@ pub(super) fn cold_documents(config: &mut Config, compat: &str, args: &[String])
         }
     }
     if !documents.is_empty() {
-        config.launch = app::launch_location(
-            location
-                .into_iter()
-                .chain(std::env::var("EXACT_LAUNCH_URL").ok()),
-            compat,
-        );
+        let extra = location.or_else(|| std::env::var("EXACT_LAUNCH_URL").ok());
+        config.launch = app::launch_location(extra.clone(), compat);
+        config.launch_external = extra.is_some();
     }
     documents
 }

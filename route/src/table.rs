@@ -9,7 +9,8 @@
 
 use crate::location::decode;
 use crate::{
-    canonical, encode_uri_component, CheckError, Destination, Match, Params, PathError, Table,
+    canonical, encode_uri_component, CheckError, Destination, ExternalEntry, ExternalPolicy, Match,
+    Params, PathError, Table,
 };
 
 impl Table {
@@ -152,7 +153,74 @@ impl Table {
                 "the first tab's root must be `/`, or declare `notfound`".into(),
             ));
         }
+        let check_fallback = |at: usize, fb: usize| -> Result<(), CheckError> {
+            let Some(target) = self.routes.get(fb) else {
+                return Err(reject(
+                    "route-pattern",
+                    at,
+                    "external fallback refers to an unknown route".into(),
+                ));
+            };
+            if target.notfound || !names_in(&target.pattern).is_empty() {
+                return Err(reject(
+                    "route-pattern",
+                    at,
+                    format!("external fallback `{}` needs a literal path", target.name),
+                ));
+            }
+            if target.external != ExternalPolicy::Link {
+                return Err(reject(
+                    "route-pattern",
+                    at,
+                    format!(
+                        "external fallback `{}` must admit external entry (`external=link`)",
+                        target.name
+                    ),
+                ));
+            }
+            Ok(())
+        };
+        if let Some(fb) = self.external_fallback {
+            check_fallback(0, fb)?;
+        }
+        for (i, route) in self.routes.iter().enumerate() {
+            if let Some(fb) = route.external_fallback {
+                check_fallback(i, fb)?;
+            }
+        }
         Ok(())
+    }
+
+    /// Check whether an external entry (universal link, custom scheme, push tap,
+    /// shortcut, or external launch URL) to `location` is admitted, redirected
+    /// to a declared fallback route, or refused (LLP 1038 D8).
+    pub fn check_external(&self, location: &str) -> ExternalEntry {
+        let url = canonical(location);
+        let Some((index, _)) = self.match_index(&url) else {
+            if self.external == ExternalPolicy::Link {
+                return ExternalEntry::Admit;
+            }
+            if let Some(fb) = self.external_fallback.and_then(|i| self.routes.get(i)) {
+                return ExternalEntry::Redirect {
+                    route: None,
+                    fallback: canonical(&fb.pattern),
+                };
+            }
+            return ExternalEntry::Refuse { route: None };
+        };
+        let route = &self.routes[index];
+        if route.external == ExternalPolicy::Link {
+            return ExternalEntry::Admit;
+        }
+        if let Some(fb) = route.external_fallback.and_then(|i| self.routes.get(i)) {
+            return ExternalEntry::Redirect {
+                route: Some(route.name.clone()),
+                fallback: canonical(&fb.pattern),
+            };
+        }
+        ExternalEntry::Refuse {
+            route: Some(route.name.clone()),
+        }
     }
 
     /// Match only declared patterns: a fallback never makes a literal valid.

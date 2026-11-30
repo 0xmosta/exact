@@ -1206,11 +1206,15 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
 /// `html=` (LLP 1094.000 D19): every plan-reading host rebuilds for them.
 /// `formatTime` takes `"iso"` (expo/exact#2289), printing locale-free 24-hour
 /// ASCII `HH:MM:SS`: every plan-reading host rebuilds for it.
+/// Route external-entry policy (`ExternalPolicy`, `routes.external`,
+/// `routes.external_fallback`, header `routes_external` and
+/// `routes_external_fallback`; LLP 1038 D2/D8, expo/exact#2250): every
+/// plan-reading host rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x494a_3df5_ae28_914a,
+        FORMAT_DIGEST, 0x00da_3449_9c12_602f,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

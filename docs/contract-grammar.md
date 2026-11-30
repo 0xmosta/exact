@@ -135,11 +135,21 @@ color-profile = "color-profile" "--" IDENT style-line ;  (* CSS's @color-profile
 font          = "font" STRING ( "=" STRING NL | block(font-face) ) ;
 font-face     = NUMBER [ NUMBER ] [ "italic" ] "=" STRING NL ;  (* a weight, or a variable face's range *)
 sound         = "sound" STRING NL ;
-routes        = "routes" IDENT block(route-row) ;
+routes        = "routes" IDENT { attribute } block(route-row) ;
 route-row     = [ "tab" ] IDENT STRING { attribute } NL [ route-children ]
               | "notfound" { attribute } NL ;
 route-children = INDENT route-row { route-row } DEDENT ;
 ```
+
+`routes` and its rows accept optional bare-word external-entry policy attributes
+(`external=link` or `external=none`, default `link`; `fallback=<route>` naming a
+parameterless `external=link` route in the same table; LLP 1038 D2/D8). External
+entries (universal links, App Links, custom schemes, push taps, shortcuts,
+external launch URLs) targeting an `external=none` route are refused or
+redirected to `fallback=` once in the router, while normal app launch and
+internal navigation are unaffected. Route admission reduces blast radius and is
+not an authorization boundary; sensitive screens must still authorize actions in
+place.
 
 A `source` is one HTTP request the runner makes for a `resource` or a `send`
 of its name ([Declared sources](contract-for-agents.md#declared-sources)): `url`

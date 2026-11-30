@@ -6,10 +6,17 @@ impl Parser {
     pub(super) fn routes_decl(&mut self) -> R<RoutesDecl> {
         let span = self.expect_word("routes")?;
         let slot = self.named_ident(span)?;
+        let mut fields = Vec::new();
+        self.attr_line(&mut Vec::new(), &mut fields, true)?;
         self.newline()?;
         let mut rows = Vec::new();
         self.block(|p| p.route_line(None, &mut rows))?;
-        Ok(RoutesDecl { slot, rows, span })
+        Ok(RoutesDecl {
+            slot,
+            fields,
+            rows,
+            span,
+        })
     }
 
     fn route_line(&mut self, parent: Option<usize>, rows: &mut Vec<RouteDecl>) -> R<()> {

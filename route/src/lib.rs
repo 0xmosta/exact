@@ -141,8 +141,39 @@ impl<'de> Deserialize<'de> for Params {
     }
 }
 
+/// Whether a route accepts external entry (links, custom schemes, universal
+/// links, push taps, shortcuts, or external launch URLs; LLP 1038 D2/D8).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExternalPolicy {
+    /// External entry is admitted (default).
+    #[default]
+    Link,
+    /// External entry is refused or redirected to a declared fallback route.
+    None,
+}
+
+/// Result of checking an external entry against a [`Table`] (LLP 1038 D8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExternalEntry {
+    /// External entry is admitted unchanged.
+    Admit,
+    /// External entry is refused and redirected to a declared literal fallback.
+    Redirect {
+        /// The matched route that refused external entry, or `None` if unmatched.
+        route: Option<String>,
+        /// The canonical path of the declared fallback route.
+        fallback: String,
+    },
+    /// External entry is refused with no fallback route.
+    Refuse {
+        /// The matched route that refused external entry, or `None` if unmatched.
+        route: Option<String>,
+    },
+}
+
 /// One declaration. A notfound row uses an empty pattern.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Route {
     /// The route's distinct name.
     pub name: String,
@@ -154,6 +185,12 @@ pub struct Route {
     pub tab: bool,
     /// Absorb a location that no pattern matches.
     pub notfound: bool,
+    /// Whether this route admits external entry.
+    #[serde(default)]
+    pub external: ExternalPolicy,
+    /// Optional declared fallback route index when `external == ExternalPolicy::None`.
+    #[serde(default)]
+    pub external_fallback: Option<usize>,
 }
 
 /// The declaration, in match order. Validate once with [`Table::check`].
@@ -161,6 +198,12 @@ pub struct Route {
 pub struct Table {
     /// Earlier patterns win; this is also parameter declaration order.
     pub routes: Vec<Route>,
+    /// Default external-entry policy for unmatched locations when no `notfound` exists.
+    #[serde(default)]
+    pub external: ExternalPolicy,
+    /// Default external fallback route index for unmatched locations when no `notfound` exists.
+    #[serde(default)]
+    pub external_fallback: Option<usize>,
 }
 
 /// A location's screen and decoded parameter record.

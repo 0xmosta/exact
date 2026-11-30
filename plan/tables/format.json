@@ -34,6 +34,16 @@
       "name": "snapshot_refresh",
       "codec": "opt:sources",
       "_comment": "LLP 1126.000 WP2: the snapshot refresh signature, number -> {date: number, props: Props}[]. Absent on a running app."
+    },
+    {
+      "name": "routes_external",
+      "codec": "string",
+      "_comment": "@ref LLP 1038 D2/D8 (expo/exact#2250): table-level default external-entry policy (`\"\"` or `\"link\"` admits external entry; `\"none\"` refuses unmatched external locations in tables without `notfound`)."
+    },
+    {
+      "name": "routes_external_fallback",
+      "codec": "opt:routes",
+      "_comment": "@ref LLP 1038 D2/D8 (expo/exact#2250): table-level fallback route for refused external entries when declared on `routes <slot>`."
     }
   ],
   "_about": "The single declaration authority for the plan: its tables, the expression VM's opcodes, the stdlib roster, and the enum vocabularies. plan/build.rs generates the row structs, the canonical encoder, the validating decoder, the opcode and stdlib enums, and FORMAT_DIGEST from this file. Nothing here is hand-mirrored anywhere else. Kernel node types, props, and style rows are NOT declared here: plan rows carry the kernel's ordinals as numbers, and the crates that give them meaning take the vocabulary from exact-kernel (LLP 1004 D2).",
@@ -965,6 +975,16 @@
           "name": "pages_args",
           "codec": "bytes",
           "_comment": "@ref LLP 1048.000 D2: that source's arguments, values (a list in the plan's value encoding); empty bytes without a source."
+        },
+        {
+          "name": "external",
+          "codec": "enum:ExternalPolicy",
+          "_comment": "@ref LLP 1038 D2/D8 (expo/exact#2250): whether this route admits external entry (`link`, default) or refuses/redirects it (`none`)."
+        },
+        {
+          "name": "external_fallback",
+          "codec": "opt:routes",
+          "_comment": "@ref LLP 1038 D2/D8 (expo/exact#2250): the literal `external=link` route a refused external entry redirects to, or none."
         }
       ]
     },
@@ -1251,6 +1271,10 @@
     "PaintPolicy": [
       "settled",
       "boot"
+    ],
+    "ExternalPolicy": [
+      "link",
+      "none"
     ],
     "StackMemberKind": [
       "family",

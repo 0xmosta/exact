@@ -307,7 +307,12 @@ impl<D: DataSource> Bridge<D> {
             fold: self.fold,
             ..exact_runner::Viewport::default()
         };
-        let (checkpoint, launch_facts) = (self.checkpoint.take(), self.launch());
+        let (checkpoint, mut launch_facts) = (self.checkpoint.take(), self.launch());
+        launch_facts.external_launch = checkpoint.is_none()
+            && launch
+                .rsplit('\n')
+                .next()
+                .is_some_and(|l| !l.is_empty() && l != "/");
         let sequence = self
             .host
             .as_ref()
@@ -363,7 +368,13 @@ impl<D: DataSource> Bridge<D> {
             fold: self.fold,
             ..exact_runner::Viewport::default()
         };
-        let booted = exact_runner::time::launching_with(self.launch(), || {
+        let mut launch_facts = self.launch();
+        launch_facts.external_launch = carried.is_none()
+            && launch
+                .rsplit('\n')
+                .next()
+                .is_some_and(|l| !l.is_empty() && l != "/");
+        let booted = exact_runner::time::launching_with(launch_facts, || {
             Host::boot_linked(
                 self.links,
                 &plan,
@@ -581,8 +592,18 @@ impl<D: DataSource> Bridge<D> {
                     Err(error) => return self.refuse(error),
                 }
             }
-            // @ref LLP 1038 D8 — the next ABI kind after scroll.
+            // @ref LLP 1038 D8 — the next ABI kind after scroll; 72 is external entry.
             14 => Event::Navigate(payload),
+            72 => {
+                let target = match self.host.as_mut() {
+                    Some(h) => match h.runner_mut().resolve_external(&payload) {
+                        Ok(target) => target,
+                        Err(reason) => return self.refuse(&reason),
+                    },
+                    None => return self.refuse("not booted"),
+                };
+                Event::Navigate(target)
+            }
             15 => {
                 let Some(event) = Event::height_release_payload(&payload) else {
                     return self.refuse("invalid height release");

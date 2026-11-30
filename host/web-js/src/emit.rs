@@ -314,20 +314,6 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     // The route table, and the router slot filled from the location before
     // any initializer (LLP 1038 D5).
     if let Some(slot) = plan.router {
-        let rows: Vec<String> = plan
-            .routes
-            .iter()
-            .map(|r| {
-                format!(
-                    "[{},{},{},{},{}]",
-                    serde_json::to_string(plan.str(r.name)).unwrap(),
-                    serde_json::to_string(plan.str(r.pattern)).unwrap(),
-                    r.parent.map_or(-1, |p| p.0 as i64),
-                    r.tab as u8,
-                    r.notfound as u8
-                )
-            })
-            .collect();
         let (routes, launch, here) = (
             em.uses.rt("routes"),
             em.uses.rt("launch"),
@@ -346,8 +332,8 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         };
         let _ = write!(
             body,
-            "{routes}([{}]);const s_{}={signal};",
-            rows.join(","),
+            "{routes}({});const s_{}={signal};",
+            navigation::routes_args(plan),
             slot.0
         );
     }

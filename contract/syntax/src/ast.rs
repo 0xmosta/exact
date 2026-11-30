@@ -162,6 +162,8 @@ impl File {
 pub struct RoutesDecl {
     /// The root slot filled at launch.
     pub slot: String,
+    /// Table-level policy fields (`external=`, `fallback=`; LLP 1038 D2).
+    pub fields: Vec<Attr>,
     /// The table, flattened from indentation.
     pub rows: Vec<RouteDecl>,
     /// Where.

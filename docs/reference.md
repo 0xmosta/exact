@@ -4745,7 +4745,14 @@ APNs then refuses the token as `BadDeviceToken`.
 
 On Apple no app code runs when a push arrives. The backend sends `title` and
 `body` at the top level of the message, which the system shows, and `navigate`
-in `data`, which the tap opens.
+in `data`, which the tap opens. To restrict which routes external entries (push
+taps, universal links, App Links, custom schemes, and external launch URLs) may
+open, declare `external=none` and an optional `fallback=<route>` on `routes` or
+individual routes (LLP 1038 D2/D8; LLP 1133.004 §9 P5). External-entry policy
+reduces blast radius against untrusted links and compromised push servers, and
+is not an authorization boundary (on Android `MainActivity` is exported and
+intent extras can be forged): sensitive screens must still authorize actions in
+place rather than acting on route arrival.
 
 ### Android Expo push example
 

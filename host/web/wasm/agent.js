@@ -623,7 +623,7 @@ function agentReply(request) {
       case "type": {
         const frame = views.get(request.id);
         if (frame?.hasAttribute("navigationBack") && request.key == null) {
-          const batch = globalThis.exact.navigate(request.text ?? "");
+          const batch = globalThis.exact.navigate(request.text ?? "", true);
           return {
             typed: request.id,
             delivery: "recognized",

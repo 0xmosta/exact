@@ -1381,3 +1381,58 @@ fn share_target_claim_acknowledged_changes_cohort() {
     assert_ne!(ack_id.id, omitted.id);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn external_route_policy_enters_compat_cohort_and_blocks_silent_widening() {
+    let dir = app("external-routes");
+    let manifest = Manifest::read(&dir).unwrap();
+    let compat_for = |src: &str| {
+        std::fs::write(dir.join("app.contract"), src).unwrap();
+        crate::compatibility_id(&dir, "ios", "aarch64-apple-ios", &manifest, None, false).unwrap()
+    };
+
+    // No external-entry restriction: `externalRoutes` is omitted so existing ids do not move.
+    let plain = compat_for(
+        "routes nav\n  home \"/\"\n  transfer \"/transfer\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert!(plain.inputs.get("externalRoutes").is_none());
+
+    // Default-deny allowlist binds the external surface into `compat.id`.
+    let allowlist = compat_for(
+        "routes nav external=none fallback=unknown\n  home \"/\"\n  item \"/notifications/item/:id\" external=link\n  unknown \"/notifications/unknown\" external=link\n  transfer \"/transfer\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_ne!(allowlist.id, plain.id);
+    assert_eq!(allowlist.inputs["externalRoutes"]["default"], "none");
+    assert_eq!(
+        allowlist.inputs["externalRoutes"]["fallback"],
+        "/notifications/unknown"
+    );
+
+    // Adding a new internal-only route under `external=none` preserves the cohort id.
+    let more_internal = compat_for(
+        "routes nav external=none fallback=unknown\n  home \"/\"\n  item \"/notifications/item/:id\" external=link\n  unknown \"/notifications/unknown\" external=link\n  transfer \"/transfer\"\n  approve \"/approve\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_eq!(more_internal.id, allowlist.id);
+
+    // Widening external admission (marking `transfer` as `external=link` or broadening a pattern) moves the cohort id.
+    let widened = compat_for(
+        "routes nav external=none fallback=unknown\n  home \"/\"\n  item \"/notifications/item/:id\" external=link\n  unknown \"/notifications/unknown\" external=link\n  transfer \"/transfer\" external=link\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_ne!(widened.id, allowlist.id);
+
+    let broader = compat_for(
+        "routes nav external=none fallback=unknown\n  home \"/\"\n  item \"/notifications/detail/:id\" external=link\n  unknown \"/notifications/unknown\" external=link\n  transfer \"/transfer\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_ne!(broader.id, allowlist.id);
+
+    // Under default-link opt-out mode, moving a parameter route ahead of an `external=none` route moves the cohort id.
+    let opt_out = compat_for(
+        "routes nav\n  home \"/\"\n  secret \"/secret\" external=none\n  any \"/:slug\"\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    let reordered = compat_for(
+        "routes nav\n  home \"/\"\n  any \"/:slug\"\n  secret \"/secret/x\" external=none\ncomponent App\n  view\n    text top(nav).url\n",
+    );
+    assert_ne!(opt_out.id, plain.id);
+    assert_ne!(opt_out.id, reordered.id);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -127,7 +127,7 @@ structs! {
     ThemeDecl { entries, span }
     DesignSource { path, home, text, source_id, bindable, package, root }
     KeyframeDecl { selectors, attrs, span }
-    RoutesDecl { slot, rows, span }
+    RoutesDecl { slot, fields, rows, span }
     RouteDecl { name, pattern, parent, tab, notfound, fields, span }
     FontDecl { name, faces, span }
     SoundDecl { source, span }
