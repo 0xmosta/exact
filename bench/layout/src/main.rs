@@ -2,8 +2,9 @@
 // a wrapping row (a bar and a one-line label in each, an absolutely positioned dot on some), `feed`, N rows of an
 // avatar beside a growing column of a title and a body that wrap and a row of three buttons, and `block`, the feed
 // with its root and columns `display: block`. Each op is a frame's edit then a layout from the root, except
-// `width-cell`, which lays each changed cell out alone from the input Taffy kept for it, as the kernel replays a
-// boundary. Prints µs per frame (median, p90), text measure calls per frame, and a digest of the layout the op leaves.
+// `width-cell` and `width-cell-visible`, which lay each changed cell out alone from the input Taffy kept for it, as the
+// kernel replays a boundary. Prints µs per frame (median, p90), text measure calls per frame, and a digest of the
+// layout the op leaves.
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use taffy::prelude::*;
@@ -224,9 +225,6 @@ impl Grid {
             let cell = t
                 .new_with_children(cell_style.clone(), &[bar, text])
                 .unwrap();
-            if clip {
-                t.track_layout_input(cell, true);
-            }
             dots.push((t.new_leaf(dot_style.clone()).unwrap(), false));
             cells.push(cell);
             bars.push(bar);
@@ -330,11 +328,17 @@ fn grid(n: usize, frames: usize) -> Vec<Row> {
     });
 
     // Each changed cell laid out alone from the input Taffy kept for it, as the kernel replays a boundary, or from the
-    // root where it kept none. These cells clip: the kernel replays only a box that clips both axes (`boundary_style`
-    // in kernel/src/layout.rs), and a cell that does not clip is probed by its row for its automatic minimum size,
-    // after which Taffy keeps no input.
-    if wanted("grid", "width-cell") {
-        let mut g = Grid::new(n, true);
+    // root where it kept none. The kernel replays only a box that clips both axes (`boundary_style` in
+    // kernel/src/layout.rs). `width-cell-visible`'s cells do not clip, so Taffy keeps an input for one only while its
+    // row has not probed it for its automatic minimum size.
+    for (name, clip) in [("width-cell", true), ("width-cell-visible", false)] {
+        if !wanted("grid", name) {
+            continue;
+        }
+        let mut g = Grid::new(n, clip);
+        g.cells
+            .iter()
+            .for_each(|&cell| g.t.track_layout_input(cell, true));
         layout(&mut g.t, g.root);
         let (mut boundary, mut from_root) = (0, 0);
         let us = time(frames, |f| {
@@ -363,7 +367,7 @@ fn grid(n: usize, frames: usize) -> Vec<Row> {
             boundary / frames,
             from_root / frames
         );
-        rows.push(("width-cell".into(), us, digest(&g.t, g.root), note));
+        rows.push((name.into(), us, digest(&g.t, g.root), note));
     }
     rows
 }
@@ -543,13 +547,13 @@ fn feed(tree: &str, display: Display, n: usize, frames: usize) -> Vec<Row> {
 fn main() {
     let frames: usize = std::env::args().nth(1).map_or(200, |s| s.parse().unwrap());
     println!(
-        "{:5} {:>5} {:10} | {:>9} {:>9} | {:>8} | layout",
+        "{:5} {:>5} {:18} | {:>9} {:>9} | {:>8} | layout",
         "tree", "n", "op", "median µs", "p90 µs", "measures"
     );
     let report = |tree: &str, n: usize, rows: Vec<Row>| {
         for (op, (median, p90, measures), digest, note) in rows {
             let line = format!(
-                "{tree:5} {n:5} {op:10} | {median:9.1} {p90:9.1} | {measures:8.0} | {digest:016x} {note}"
+                "{tree:5} {n:5} {op:18} | {median:9.1} {p90:9.1} | {measures:8.0} | {digest:016x} {note}"
             );
             println!("{}", line.trim_end());
         }

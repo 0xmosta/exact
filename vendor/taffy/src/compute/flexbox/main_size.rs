@@ -375,6 +375,56 @@ pub(super) fn determine_flex_base_size(
         let style_min_main_size =
             child.min_size.or(child.overflow.map(Overflow::maybe_into_automatic_min_size).into()).main(dir);
 
+        // 4.5. Automatic Minimum Size of Flex Items
+        // https://www.w3.org/TR/css-flexbox-1/#min-size-auto
+        // EXACT PATCH 57: Chrome 151 lets a non-replaced row item's wider
+        // content minimum exceed the converted max-height when its height
+        // is definite. Other rows retain the transferred cap; columns
+        // use the cross-axis bounds below.
+        let content_max = if dir.is_column() {
+            // EXACT PATCH 59: a column's content size suggestion is
+            // capped by max-width through the ratio, floored by min-width
+            // before transfer. Authored max-height still caps the result
+            // (CSS Flexbox §4.5).
+            ratio.zip(child.max_size.width)
+                .map(|(ratio, width)| ratio.height(width.maybe_max(child.min_size.width)).maybe_min(child.max_size.height))
+                .or(child.max_size.height)
+        } else if replaced_ratio.is_none() && child_cross_size_is_definite {
+            child.max_size.main(dir)
+        } else {
+            transferred_max_size.main(dir)
+        };
+        let clamp_content = |content: f32| {
+            content.maybe_min(child.size.main(dir)).maybe_min(content_max).maybe_max(padding_border_axes_sums.main(dir))
+        };
+
+        // Sizes transferred through the aspect ratio clamp the hypothetical main size,
+        // but do not participate in resolving flexible lengths or clamping the final size.
+        // https://github.com/w3c/csswg-drafts/issues/10997
+        let hypothetical = |minimum: f32| {
+            let min = minimum.maybe_max(transferred_min_size.main(dir)).maybe_max(padding_border_axes_sums.main(dir));
+            child.flex_basis.maybe_clamp(Some(min), transferred_max_size.main(dir))
+        };
+
+        // EXACT PATCH 90: the content probe waits for a step whose answer it can change.
+        let deferred = (style_min_main_size.is_none()
+            && replaced_ratio.is_none()
+            && fit_content_available.is_none()
+            && keyword_cross.is_none())
+        .then(|| DeferredMinimum {
+            known: provisional_cross_removed.cross(dir),
+            parent: cross_axis_parent_size,
+            available: cross_axis_available_space.maybe_sub(cross_axis_margin_sum),
+            bounds: (clamp_content(f32::NEG_INFINITY), clamp_content(f32::INFINITY)),
+        })
+        .filter(|minimum| {
+            let (low, high) = minimum.bounds;
+            hypothetical(low).to_bits() == hypothetical(high).to_bits()
+        });
+        child.deferred_minimum = deferred;
+        // Its least value stands in until it is probed.
+        let style_min_main_size = style_min_main_size.or(deferred.map(|minimum| minimum.bounds.0));
+
         child.resolved_minimum_main_size = style_min_main_size.unwrap_or_else(|| {
             let min_content_main_size = {
                 let child_available_space = Size::MIN_CONTENT
@@ -425,43 +475,45 @@ pub(super) fn determine_flex_base_size(
                 min_content_main_size
             };
 
-            // 4.5. Automatic Minimum Size of Flex Items
-            // https://www.w3.org/TR/css-flexbox-1/#min-size-auto
-            // EXACT PATCH 57: Chrome 151 lets a non-replaced row item's wider
-            // content minimum exceed the converted max-height when its height
-            // is definite. Other rows retain the transferred cap; columns
-            // use the cross-axis bounds below.
-            let content_max = if dir.is_column() {
-                // EXACT PATCH 59: a column's content size suggestion is
-                // capped by max-width through the ratio, floored by min-width
-                // before transfer. Authored max-height still caps the result
-                // (CSS Flexbox §4.5).
-                ratio.zip(child.max_size.width)
-                    .map(|(ratio, width)| ratio.height(width.maybe_max(child.min_size.width)).maybe_min(child.max_size.height))
-                    .or(child.max_size.height)
-            } else if replaced_ratio.is_none() && child_cross_size_is_definite {
-                child.max_size.main(dir)
-            } else {
-                transferred_max_size.main(dir)
-            };
-            let clamped_min_content_size =
-                min_content_main_size.maybe_min(child.size.main(dir)).maybe_min(content_max);
-            clamped_min_content_size.maybe_max(padding_border_axes_sums.main(dir))
+            clamp_content(min_content_main_size)
         });
 
-        // Sizes transferred through the aspect ratio clamp the hypothetical main size,
-        // but do not participate in resolving flexible lengths or clamping the final size.
-        // https://github.com/w3c/csswg-drafts/issues/10997
-        let hypothetical_inner_min_main = child
-            .resolved_minimum_main_size
-            .maybe_max(transferred_min_size.main(constants.dir))
-            .maybe_max(padding_border_axes_sums.main(constants.dir));
-        let hypothetical_inner_size =
-            child.flex_basis.maybe_clamp(Some(hypothetical_inner_min_main), transferred_max_size.main(constants.dir));
+        let hypothetical_inner_size = hypothetical(child.resolved_minimum_main_size);
         let hypothetical_outer_size = hypothetical_inner_size + child.margin.main_axis_sum(constants.dir);
 
         child.hypothetical_inner_size.set_main(constants.dir, hypothetical_inner_size);
         child.hypothetical_outer_size.set_main(constants.dir, hypothetical_outer_size);
+    }
+}
+
+/// EXACT PATCH 90: an automatic minimum main size whose content probe has not run. Every
+/// step that read it so far answered the same for any content (`bounds`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DeferredMinimum {
+    /// The probe's cross-axis inputs: the item's known size, its parent's and the space.
+    known: Option<f32>,
+    parent: Option<f32>,
+    available: AvailableSpace,
+    /// The least and the greatest minimum any content gives.
+    bounds: (f32, f32),
+}
+
+impl FlexItem {
+    /// The automatic minimum main size, probing the content if it was deferred.
+    fn minimum(&mut self, tree: &mut impl LayoutFlexboxContainer, dir: FlexDirection) -> f32 {
+        if let Some(m) = self.deferred_minimum.take() {
+            let content = tree.measure_child_size(
+                self.node,
+                Size::NONE.with_cross(dir, m.known),
+                Size::NONE.with_cross(dir, m.parent),
+                Size::MIN_CONTENT.with_cross(dir, m.available),
+                SizingMode::ContentSize,
+                dir.main_axis(),
+                Line::FALSE,
+            );
+            self.resolved_minimum_main_size = content.max(m.bounds.0).min(m.bounds.1);
+        }
+        self.resolved_minimum_main_size
     }
 }
 
@@ -718,6 +770,10 @@ pub(super) fn determine_container_main_size(
 ) {
     let dir = constants.dir;
     let main_content_box_inset = constants.content_box_inset.main_axis_sum(constants.dir);
+    // EXACT PATCH 90: an intrinsic main size reads every item's minimum.
+    for item in lines.iter_mut().flat_map(|line| line.items.iter_mut()) {
+        item.minimum(tree, dir);
+    }
 
     // EXACT PATCH 33: an item's length is its flex base size clamped by its
     // min *and* max main size, as an intrinsic contribution below is. Floored
@@ -1042,7 +1098,11 @@ pub(super) fn determine_container_main_size(
 ///
 /// # [9.7. Resolving Flexible Lengths](https://www.w3.org/TR/css-flexbox-1/#resolve-flexible-lengths)
 #[inline]
-pub(super) fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
+pub(super) fn resolve_flexible_lengths(
+    tree: &mut impl LayoutFlexboxContainer,
+    line: &mut FlexLine,
+    constants: &AlgoConstants,
+) {
     let total_main_axis_gap = sum_axis_gaps(constants.gap.main(constants.dir), line.items.len());
 
     // 1. Determine the used flex factor. Sum the outer hypothetical main sizes of all
@@ -1196,9 +1256,14 @@ pub(super) fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoCons
         //    If the item’s target main size was made larger by this, it’s a min violation.
 
         let total_violation = line.items.iter_mut().filter(|child| !child.frozen).fold(0.0, |acc, child| -> f32 {
-            let resolved_min_main: Option<f32> = child.resolved_minimum_main_size.into();
             let max_main = child.max_size.main(constants.dir);
-            let clamped = child.target_size.main(constants.dir).maybe_clamp(resolved_min_main, max_main).max(0.0);
+            let target = child.target_size.main(constants.dir);
+            let clamp = |min: f32| target.maybe_clamp(Some(min), max_main).max(0.0);
+            // EXACT PATCH 90: a deferred minimum is probed only where it can move the clamp.
+            let clamped = match child.deferred_minimum.map(|minimum| minimum.bounds) {
+                Some((low, high)) if clamp(low).to_bits() == clamp(high).to_bits() => clamp(low),
+                _ => clamp(child.minimum(tree, constants.dir)),
+            };
             child.violation = clamped - child.target_size.main(constants.dir);
             child.target_size.set_main(constants.dir, clamped);
             child.outer_target_size.set_main(

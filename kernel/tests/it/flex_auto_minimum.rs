@@ -154,6 +154,62 @@ fn max_width_caps_a_content_minimum_growing_and_shrinking() {
     }
 }
 
+/// `n` 17-point blocks in `row`, each holding content 12 points wide at its narrowest,
+/// laid out; the width offered to each measure.
+fn fixed_items(row: Style, n: usize) -> (TaffyTree<Widths>, Vec<NodeId>, Vec<AvailableSpace>) {
+    let mut tree = TaffyTree::new();
+    let fixed = Style {
+        display: Display::Block,
+        size: Size {
+            width: length(17.0),
+            height: length(17.0),
+        },
+        ..Style::default()
+    };
+    let items: Vec<_> = (0..n)
+        .map(|_| {
+            let content = tree
+                .new_leaf_with_context(Style::default(), (12.0, 12.0))
+                .unwrap();
+            tree.new_with_children(fixed.clone(), &[content]).unwrap()
+        })
+        .collect();
+    let root = tree.new_with_children(row, &items).unwrap();
+    let mut offers = Vec::new();
+    tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |input, node, context, style| {
+        offers.push(input.available_space.width);
+        measure(input, node, context, style)
+    })
+    .unwrap();
+    (tree, items, offers)
+}
+
+#[test]
+fn a_fixed_item_in_a_row_with_room_is_not_probed_for_its_minimum() {
+    // An item's automatic minimum is at most its 17-point width (§4.5), and no
+    // line of five in 100 points shrinks, so no answer of its content's can move
+    // an item: the content is offered only its box's width (vendor/taffy patch 90).
+    let (tree, items, offers) = fixed_items(
+        Style {
+            flex_wrap: FlexWrap::Wrap,
+            ..row(100.0)
+        },
+        6,
+    );
+    assert!(
+        offers.iter().all(|o| *o == AvailableSpace::Definite(17.0)),
+        "{offers:?}"
+    );
+    assert_eq!(frame(&tree, items[5]), (0.0, 17.0, 17.0, 17.0));
+}
+
+#[test]
+fn a_fixed_item_in_a_narrower_row_shrinks_to_its_content_minimum() {
+    let (tree, items, offers) = fixed_items(row(10.0), 1);
+    assert!(offers.contains(&AvailableSpace::MinContent));
+    assert_eq!(frame(&tree, items[0]).2, 12.0);
+}
+
 #[test]
 fn a_scrollbar_wider_than_the_row_still_floors_its_item() {
     // A zero-width row that scrolls vertically, its 10-point scrollbar wider than
