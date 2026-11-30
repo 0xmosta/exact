@@ -87,7 +87,7 @@ impl Pictures {
 /// `drawn` so the next full paint always delivers and resets translated groups.
 #[derive(Default)]
 pub struct StreamDedup {
-    last: Vec<u32>,
+    last: Option<Vec<u32>>,
     moved: Vec<u32>,
     drawn: Option<Vec<u32>>,
 }
@@ -96,7 +96,7 @@ impl StreamDedup {
     /// An empty deduplicator: the next paint is delivered.
     pub const fn new() -> Self {
         Self {
-            last: Vec::new(),
+            last: None,
             moved: Vec::new(),
             drawn: None,
         }
@@ -104,14 +104,14 @@ impl StreamDedup {
 
     /// Forgets everything delivered, so the next paint is delivered whole.
     pub fn clear(&mut self) {
-        self.last.clear();
+        self.last = None;
         self.moved.clear();
         self.drawn = None;
     }
 
     /// Called after a move-only frame, so the next full paint is delivered.
     pub fn reset_moved(&mut self) {
-        self.last.clear();
+        self.last = None;
         self.drawn = None;
     }
 
@@ -128,7 +128,7 @@ impl StreamDedup {
             return Some(&mut self.moved);
         }
         // The same stream draws the same pixels: no new frame for Android.
-        if self.last == ops && !keep {
+        if !keep && self.last.as_ref() == Some(&ops) {
             return None;
         }
         // What the reader draws already, with nothing to define (a touch down
@@ -139,8 +139,7 @@ impl StreamDedup {
         if same && !keep {
             return None;
         }
-        self.last = ops;
-        Some(&mut self.last)
+        Some(self.last.insert(ops))
     }
 }
 
@@ -409,6 +408,8 @@ mod tests {
         let shift = vec![22, 1, 0, (-100f32).to_bits()];
 
         let mut dedup = super::StreamDedup::new();
+        assert!(dedup.emit(vec![], false).is_some(), "first empty picture");
+        assert!(dedup.emit(vec![], false).is_none(), "empty repeat");
         assert_eq!(
             dedup.emit(full.clone(), false).as_deref(),
             Some(full.as_slice())
