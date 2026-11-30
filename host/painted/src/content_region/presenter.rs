@@ -224,6 +224,12 @@ impl<D: DataSource> Presenter<D> {
         self.brush.rows_dirty(self.host.kernel(), dirty);
         self.brush.set_stage(self.host.kernel(), stage);
         self.unpose_flights();
+        // `startViewTransition()` (`paint/window_fade.rs`): whether the plan
+        // can start one, read once, and the fade's opacity at this paint.
+        let plan = self.host.runner().plan();
+        (self.brush.window).know(|| exact_runner::uses::transitions_window(plan));
+        let still = self.host.runner().viewport().preferences.reduced_motion;
+        self.brush.window.at(self.host.now(), still);
         let shows = self.stage_shows();
         let roots = self.host.roots();
         let collection_limits = if self.host.content_region().is_some() {

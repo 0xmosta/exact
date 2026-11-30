@@ -169,8 +169,11 @@ pub(crate) struct Kept {
     /// drawing leaves these alone: its placement is the live walk's.
     spaces: Vec<(ViewId, Transform)>,
     /// A drawing is being recorded, into this: it is of the node at rest,
-    /// with no crossing and nothing the stage adds.
+    /// with no crossing and nothing the stage adds, unless `window`.
     recording: Option<Recorder>,
+    /// The drawing recorded is the window's (`window_fade.rs`): the stage
+    /// draws in it as in the frame, and keeps no route.
+    pub(super) window: bool,
     /// Maps a retained row's local recording space into the page.
     pub(super) to_page: Transform,
     /// How many drawings have been recorded.
@@ -338,9 +341,15 @@ impl Painter {
         self.kept.routes.retain(|_, route| !route.tape.draws_rows());
     }
 
+    /// Whether a route's drawing is being recorded, which leaves out what
+    /// the stage adds.
+    fn routing(&self) -> bool {
+        self.kept.recording.is_some() && !self.kept.window
+    }
+
     /// Whether the walk leaves `id` to the stage.
     pub(super) fn staged(&self, id: ViewId) -> bool {
-        self.kept.recording.is_none() && self.stage.skip.contains(&id)
+        !self.routing() && self.stage.skip.contains(&id)
     }
 
     /// Paint `id` as the walk would, in `pane` if a split view draws it in
@@ -400,6 +409,10 @@ impl Painter {
         else {
             return false;
         };
+        // The window's drawing poses a crossing route as the frame did.
+        if self.crossing(id).is_some() {
+            return false;
+        }
         let (x, y, ..) = self.stage_rect(walk, &node, ts, offset);
         let at = ts.pre_translate(x, y);
         recorder.nest(kept.tape.clone(), at);
@@ -408,7 +421,7 @@ impl Painter {
 
     /// The crossing `id` is drawn with, by its index.
     pub(super) fn crossing(&self, id: ViewId) -> Option<usize> {
-        if self.kept.recording.is_some() {
+        if self.routing() {
             return None;
         }
         (self.stage.live.iter()).find_map(|(live, at)| (*live == id).then_some(*at))
@@ -523,7 +536,7 @@ impl Painter {
         id: ViewId,
         offset: PaintOffset,
     ) -> bool {
-        if self.kept.recording.is_some() || self.stage.crossing.iter().all(|c| c.lift.is_none()) {
+        if self.routing() || self.stage.crossing.iter().all(|c| c.lift.is_none()) {
             return false;
         }
         let Some(node) = walk.scene.kernel.node(id) else {
@@ -550,7 +563,7 @@ impl Painter {
         children: &[ViewId],
     ) -> Vec<(usize, usize)> {
         let id = parent.map(|n| n.id);
-        if self.kept.recording.is_some() || !self.stage.replays.iter().any(|r| r.parent == id) {
+        if self.routing() || !self.stage.replays.iter().any(|r| r.parent == id) {
             return Vec::new();
         }
         let kernel = walk.scene.kernel;
@@ -639,7 +652,7 @@ impl Painter {
         ts: Transform,
         offset: PaintOffset,
     ) -> Option<Rect4> {
-        if self.kept.recording.is_some() || self.stage.replays.is_empty() {
+        if self.routing() || self.stage.replays.is_empty() {
             return None;
         }
         let affine =
@@ -747,7 +760,7 @@ impl Painter {
     /// Draw what the stage draws after the route `after`: a covered sheet
     /// beneath it, and with `items` the stage's list.
     pub(super) fn paint_stage(&mut self, walk: &mut Walk<'_, '_>, after: ViewId, items: bool) {
-        if self.kept.recording.is_some() {
+        if self.routing() {
             return;
         }
         if let Some(at) = self.stage.beneath.iter().position(|(a, _)| *a == after) {
@@ -765,7 +778,7 @@ impl Painter {
 
     /// Draw the open and closing sheets over the whole page.
     pub(super) fn paint_sheets(&mut self, walk: &mut Walk<'_, '_>) {
-        if self.kept.recording.is_some() || self.stage.sheets.is_empty() {
+        if self.routing() || self.stage.sheets.is_empty() {
             return;
         }
         let items = std::mem::take(&mut self.stage.sheets);
@@ -851,7 +864,7 @@ impl Painter {
         self.without_grid(suspend, |painter| {
             let at = painter.drawn_offset((node.frame.x, node.frame.y));
             painter.node_at(walk, id, ts, at, None);
-            if tape {
+            if tape && painter.kept.recording.is_none() {
                 painter.keep_route(walk, id, ts, at, None);
             }
         });
@@ -873,6 +886,20 @@ impl Painter {
         offset: PaintOffset,
         refer: bool,
     ) -> Tape {
+        self.record_with(walk, refer, |painter, walk| {
+            painter.node_at(walk, id, ts, offset, None)
+        })
+    }
+
+    /// What `draw` paints in a walk of its own into a tape: its boxes, text
+    /// and scrollbars left out of the frame's, and retained rows held by
+    /// reference when `refer`.
+    pub(super) fn record_with(
+        &mut self,
+        walk: &mut Walk<'_, '_>,
+        refer: bool,
+        draw: impl FnOnce(&mut Self, &mut Walk<'_, '_>),
+    ) -> Tape {
         let recorder = Recorder::portable(&*self.backend);
         let real = std::mem::replace(&mut self.backend, Box::new(recorder.clone()));
         let rows = self.rows_pause(refer.then(|| (recorder.clone(), (1.0, 1.0))));
@@ -883,7 +910,9 @@ impl Painter {
         let scrollbars = std::mem::take(&mut self.scrollbars.enabled);
         let scrollbar_cover = std::mem::take(&mut walk.scrollbar_cover);
         let recording = self.kept.recording.replace(recorder.clone());
-        self.node_at(walk, id, ts, offset, None);
+        let window = std::mem::take(&mut self.kept.window);
+        draw(self, walk);
+        self.kept.window = window;
         self.kept.recording = recording;
         self.scrollbars.enabled = scrollbars;
         walk.scrollbar_cover = scrollbar_cover;

@@ -977,6 +977,7 @@ impl<D: DataSource> Presenter<D> {
     }
     fn service_commit(&mut self) -> Option<String> {
         self.sync_split();
+        let top = self.stage_top();
         self.sync_stage();
         // A resource refused, a request or a send failed (LLP 1142 D4): on
         // stderr as well as in the journal. The runner queues none unless it
@@ -1093,6 +1094,7 @@ impl<D: DataSource> Presenter<D> {
             .runner_mut()
             .publish_sockets(|batch| executor.socket(batch));
         let commands = self.host.take_commands();
+        self.view_transition(&commands, top);
         if let Some(op) = self.host.router_op() {
             if op.activation == 0 {
                 self.fragment_anchor = None;

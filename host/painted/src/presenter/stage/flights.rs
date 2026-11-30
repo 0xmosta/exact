@@ -162,6 +162,19 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// The route on top of the stage.
+    pub(in crate::presenter) fn stage_top(&self) -> Option<NodeKey> {
+        self.stage.seen.last().copied()
+    }
+
+    /// A view transition's commit lands its push or pop without the
+    /// stage's own motion, as on iOS (LLP 1013.003 D3).
+    pub(in crate::presenter) fn land_shift(&mut self) {
+        if self.stage.shift.take().is_some_and(|s| s.names.is_some()) {
+            self.host.land_seeking();
+        }
+    }
+
     /// Fly the names a crossing from `old` to `new` pairs; `kind`: whether
     /// it is a fade through, and its container; `preview`: the Back it commits.
     pub(super) fn fly_shift(

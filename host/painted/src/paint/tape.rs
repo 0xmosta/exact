@@ -549,6 +549,27 @@ impl Tape {
         self.rows
     }
 
+    /// The deepest nesting of opacity layers it draws.
+    #[cfg(test)]
+    pub(crate) fn opacity_depth(&self) -> usize {
+        let (mut depth, mut deepest) = (0, 0);
+        for op in &self.ops {
+            match op {
+                Op::Opacity(_) => {
+                    depth += 1;
+                    deepest = deepest.max(depth);
+                }
+                Op::PopOpacity => depth -= 1,
+                Op::Row(.., tape)
+                | Op::Sticky(_, tape, _)
+                | Op::Filter(_, tape, _)
+                | Op::Tape(tape, ..) => deepest = deepest.max(depth + tape.opacity_depth()),
+                _ => {}
+            }
+        }
+        deepest
+    }
+
     /// Draw the tape through `g` into `b`. Inside a plane, ops are in the
     /// plane's own space.
     pub(crate) fn replay(&self, b: &mut dyn Backend, text: &mut TextEngine, g: Transform) {
