@@ -1202,29 +1202,40 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
 /// One element attribute's value.
 fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
     if a.name == "class" {
-        // `class=Name` names a `style`, resolved at lowering; `class=(cond ?
-        // A : B)` chooses between two, and only its condition is typed here.
-        return match &a.value {
-            Expr::Ident(..) => Ok(()),
-            Expr::Ternary(cond, yes, no, _)
-                if matches!((&**yes, &**no), (Expr::Ident(..), Expr::Ident(..))) =>
-            {
-                let tc = infer(cond, scope, shapes)?;
-                if tc != Ty::Bool {
-                    return err(
+        // `class=Name`, `class=none`, or a nested ternary tree of styles / `none`
+        // (resolved at lowering); only its conditions are typed here.
+        if let Err(error) = contract_syntax::class::leaves(&a.value) {
+            return match error {
+                contract_syntax::class::ClassError::Invalid(_) => err(
+                    "type-class-name",
+                    "`class=` names a style declared with `style Name`, `none`, or chooses among styles: `class=(cond ? A : B)`",
+                    a.span,
+                ),
+                contract_syntax::class::ClassError::TooManyLeaves { count, limit, span } => err(
+                    "type-class-limit",
+                    format!("`class=` chooses among {count} style arms; at most {limit} are allowed"),
+                    span,
+                ),
+            };
+        }
+        let mut first_error = None;
+        contract_syntax::class::for_each_cond(&a.value, &mut |cond| {
+            if first_error.is_some() {
+                return;
+            }
+            match infer(cond, scope, shapes) {
+                Ok(Ty::Bool) => {}
+                Ok(tc) => {
+                    first_error = Some(err(
                         "type-condition",
                         format!("a condition must be a bool, given `{tc}`"),
                         cond.span(),
-                    );
+                    ));
                 }
-                Ok(())
+                Err(e) => first_error = Some(Err(e)),
             }
-            _ => err(
-                "type-class-name",
-                "`class=` names a style declared with `style Name`, or chooses between two: `class=(cond ? A : B)`",
-                a.span,
-            ),
-        };
+        });
+        return first_error.unwrap_or(Ok(()));
     }
     if a.name == "dataTransfer" {
         return transfer::check(&a.value, scope, shapes);

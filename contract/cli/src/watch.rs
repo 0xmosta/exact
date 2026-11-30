@@ -174,27 +174,38 @@ fn remote_image(src: &Expr) -> bool {
 /// element writes itself, which win in lowering (`contract/lower/src/class.rs`).
 fn classes(file: &File, own: &[Attr], errors: &mut Vec<CompileError>) {
     for a in own.iter().filter(|a| a.name == "class") {
-        let names = match &a.value {
-            Expr::Ident(name, _) => vec![name],
-            Expr::Ternary(_, yes, no, _) => match (&**yes, &**no) {
-                (Expr::Ident(x, _), Expr::Ident(y, _)) => vec![x, y],
-                _ => {
-                    errors.push(refusal("watch-class", "choose named styles with `class=(condition ? A : B)`, so the bake can check each".into(), a.span));
-                    continue;
-                }
-            },
-            _ => {
+        let leaves = match contract_syntax::class::leaves(&a.value) {
+            Ok(leaves) => leaves,
+            Err(contract_syntax::class::ClassError::TooManyLeaves { count, limit, span }) => {
                 errors.push(refusal(
                     "watch-class",
-                    "write a style name or `class=(condition ? A : B)`, so the bake can check each"
+                    format!(
+                        "`class=` chooses among {count} style arms; at most {limit} are allowed"
+                    ),
+                    span,
+                ));
+                continue;
+            }
+            Err(contract_syntax::class::ClassError::Invalid(_)) => {
+                errors.push(refusal(
+                    "watch-class",
+                    "write a style name, `none`, or nested ternaries `class=(condition ? A : B)`, so the bake can check each"
                         .into(),
                     a.span,
                 ));
                 continue;
             }
         };
-        for name in names {
-            for style in file.styles.iter().filter(|s| &s.name == name) {
+        let mut seen: Vec<&str> = Vec::new();
+        for leaf in leaves {
+            if let contract_syntax::class::ClassLeaf::Style(name, _) = leaf {
+                if !seen.contains(&name) {
+                    seen.push(name);
+                }
+            }
+        }
+        for name in seen {
+            for style in file.styles.iter().filter(|s| s.name == name) {
                 let rows = style
                     .attrs
                     .iter()

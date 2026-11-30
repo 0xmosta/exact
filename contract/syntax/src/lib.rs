@@ -20,6 +20,7 @@
 
 pub mod anatomy;
 pub mod ast;
+pub mod class;
 mod clock;
 mod colours;
 pub mod fmt;

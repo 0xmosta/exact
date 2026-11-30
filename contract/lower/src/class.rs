@@ -1,9 +1,10 @@
-//! `class=` (LLP 1017 P6): a node names a `style`, or chooses between two
-//! with `class=(cond ? A : B)`. Either way its rows come in ahead of the
-//! node's own attributes, which win for the same name.
+//! `class=` (LLP 1017 P6): a node names a `style`, `none`, or chooses among
+//! styles with nested ternaries `class=(c1 ? A : c2 ? B : C)`. Either way its
+//! rows come in ahead of the node's own attributes, which win for the same name.
 
 use crate::tags::{self, AttrTarget};
 use crate::{err, LowerError, Lowerer};
+use contract_syntax::class::{self as syntax_class, ClassError, ClassLeaf};
 use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::BTreeSet;
@@ -51,73 +52,130 @@ pub(crate) fn rows_with_fallbacks<'s>(
             span,
         })
     };
-    match &c.value {
-        Expr::Ident(name, _) => {
-            let rows = style(name, c.span)?
+    let orig_leaves = match syntax_class::leaves(&c.value) {
+        Ok(leaves) => leaves,
+        Err(ClassError::Invalid(_)) => {
+            return err(
+                "lower-class-name",
+                "`class=` names a style declared with `style Name`, `none`, or chooses among styles: `class=(cond ? A : B)`",
+                c.span,
+            );
+        }
+        Err(ClassError::TooManyLeaves { count, limit, span }) => {
+            return err(
+                "lower-class-limit",
+                format!("`class=` chooses among {count} style arms; at most {limit} are allowed"),
+                span,
+            );
+        }
+    };
+    // Validate every referenced style before constant-folding so typos in
+    // statically untaken arms are still reported.
+    for leaf in &orig_leaves {
+        if let ClassLeaf::Style(name, span) = leaf {
+            let _ = style(name, *span)?;
+        }
+    }
+    let folded = syntax_class::fold_expr(&c.value);
+    match &folded {
+        Expr::None(_) => Ok(Some(("none".to_string(), Vec::new(), BTreeSet::new()))),
+        Expr::Ident(name, span) => {
+            let rows = style(name, *span)?
                 .iter()
                 .filter(|s| !own(&s.name))
                 .cloned()
                 .collect();
             Ok(Some((name.clone(), rows, BTreeSet::new())))
         }
-        Expr::Ternary(cond, yes, no, span) => {
-            let (Expr::Ident(a, _), Expr::Ident(b, _)) = (&**yes, &**no) else {
-                return err(
-                    "lower-class-name",
-                    "`class=(cond ? A : B)` chooses between two styles by name",
-                    c.span,
-                );
-            };
-            let (sa, sb) = (style(a, yes.span())?, style(b, no.span())?);
-            let both: Vec<&Attr> = sa.iter().chain(sb).collect();
-            let (sa, sb) = (by_row(sa, &both), by_row(sb, &both));
+        Expr::Ternary(..) => {
+            let folded_leaves = syntax_class::leaves(&folded).expect("folded class tree is valid");
+            let mut names: Vec<&str> = Vec::new();
+            let mut has_none = false;
+            for leaf in &folded_leaves {
+                match leaf {
+                    ClassLeaf::Style(name, _) => {
+                        if !names.contains(name) {
+                            names.push(name);
+                        }
+                    }
+                    ClassLeaf::None(_) => has_none = true,
+                }
+            }
+            if names.is_empty() {
+                return Ok(Some(("none".to_string(), Vec::new(), BTreeSet::new())));
+            }
+            let raw: Vec<(&str, &[Attr])> = names
+                .iter()
+                .map(|&name| Ok((name, style(name, c.span)?)))
+                .collect::<Result<_, LowerError>>()?;
+            let all: Vec<&Attr> = raw.iter().flat_map(|(_, attrs)| attrs.iter()).collect();
+            let expanded: Vec<(&str, Vec<Attr>)> = raw
+                .iter()
+                .map(|&(name, attrs)| (name, by_row(attrs, &all)))
+                .collect();
+            let mut label_parts: Vec<&str> = names.clone();
+            if has_none {
+                label_parts.push("none");
+            }
+            let label = label_parts.join("/");
             let mut rows: Vec<Attr> = Vec::new();
             let mut fallbacks: BTreeSet<(String, Span)> = BTreeSet::new();
-            for s in sa.iter().chain(&sb) {
+            for s in expanded.iter().flat_map(|(_, attrs)| attrs.iter()) {
                 if own(&s.name) || rows.iter().any(|r| r.name == s.name) {
                     continue;
                 }
-                let side = |style: &[Attr]| {
-                    style
+                let lookup = |name: &str| {
+                    expanded
                         .iter()
-                        .rfind(|r| r.name == s.name)
-                        .map(|r| r.value.clone())
+                        .find(|(n, _)| *n == name)
+                        .and_then(|(_, attrs)| {
+                            attrs
+                                .iter()
+                                .rfind(|r| r.name == s.name)
+                                .map(|r| r.value.clone())
+                        })
                 };
-                let (oa, ob) = (side(&sa), side(&sb));
-                let omitted = oa.is_none() || ob.is_none();
-                let va = oa.unwrap_or(Expr::None(*span));
-                let vb = ob.unwrap_or(Expr::None(*span));
+                let omitted = has_none || names.iter().any(|name| lookup(name).is_none());
                 // @ref LLP 1069.011 D12 — a prop has no `none` to fall to.
                 let styleable = matches!(crate::tags::attr(&s.name), Some(crate::tags::AttrTarget::Prop(p)) if p.styleable());
-                if styleable && (matches!(va, Expr::None(_)) || matches!(vb, Expr::None(_))) {
+                if styleable && omitted {
                     return err(
                         "lower-style-prop",
-                        format!("`class=(cond ? {a} : {b})`: `{}` is set by one style and not the other; set it in both or neither", s.name),
+                        format!("`class=({label})`: `{}` is set by some styles and not others; set it in all or none", s.name),
                         s.span,
                     );
                 }
-                // The same literal on both sides is that literal: what lets
-                // a shared `font-family` be chosen.
-                let value = match (&va, &vb) {
-                    (Expr::Str(x, _), Expr::Str(y, _)) if x == y => va.clone(),
-                    (Expr::Number(x, _), Expr::Number(y, _)) if x == y => va.clone(),
-                    _ => Expr::Ternary(cond.clone(), Box::new(va), Box::new(vb), *span),
-                };
+                let value = build_row_expr(&folded, &lookup);
                 if omitted && s.written {
                     fallbacks.insert((s.name.clone(), s.span));
                 }
-                rows.push(Attr {
-                    value,
-                    ..s.clone()
-                });
+                rows.push(Attr { value, ..s.clone() });
             }
-            Ok(Some((format!("{a}/{b}"), rows, fallbacks)))
+            Ok(Some((label, rows, fallbacks)))
         }
-        _ => err(
-            "lower-class-name",
-            "`class=` names a style declared with `style Name`, or chooses between two: `class=(cond ? A : B)`",
-            c.span,
-        ),
+        _ => unreachable!("validated class tree"),
+    }
+}
+
+/// Project one attribute across a validated `class=` choice tree, collapsing
+/// identical literals bottom-up so shared rows stay static and redundant arms
+/// disappear.
+fn build_row_expr(tree: &Expr, lookup: &impl Fn(&str) -> Option<Expr>) -> Expr {
+    match tree {
+        Expr::Ident(name, span) => lookup(name).unwrap_or(Expr::None(*span)),
+        Expr::None(span) => Expr::None(*span),
+        Expr::Ternary(cond, yes, no, span) => {
+            let va = build_row_expr(yes, lookup);
+            let vb = build_row_expr(no, lookup);
+            match (&va, &vb) {
+                (Expr::Str(x, _), Expr::Str(y, _)) if x == y => va,
+                (Expr::Number(x, _), Expr::Number(y, _)) if x == y => va,
+                (Expr::Bool(x, _), Expr::Bool(y, _)) if x == y => va,
+                (Expr::None(_), Expr::None(_)) => va,
+                _ => Expr::Ternary(cond.clone(), Box::new(va), Box::new(vb), *span),
+            }
+        }
+        _ => unreachable!("validated class tree"),
     }
 }
 

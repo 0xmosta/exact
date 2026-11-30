@@ -1043,13 +1043,14 @@ component App
       text "A padded panel"
 ```
 
-The element's own attributes override its class. `class=(selected ? Active :
-Idle)` chooses between two named styles. This is not CSS selector matching, a
+The element's own attributes override its class. `class=(c1 ? Active : c2 ?
+Pending : none)` chooses among named styles (or `none`, up to 16 arms; constant
+conditions fold statically). This is not CSS selector matching, a
 cascade, or a string of multiple class names. Put computed values on the node;
 style bodies are constant. Style rows omitted by the selected style revert to
-their defaults rather than keeping the other style's previous value. A style
+their defaults rather than keeping another style's previous value. A style
 can also hold the props `backgroundMaterial`, `glassGroup` and `buttonStyle`.
-In a conditional class, each prop must be set in both styles or neither, unless
+In a conditional class, each prop must be set in all arms or none, unless
 the element supplies its own value. Use `backgroundMaterial="none"` to remove
 a material.
 

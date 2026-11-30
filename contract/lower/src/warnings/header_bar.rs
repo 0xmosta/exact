@@ -483,14 +483,16 @@ fn class_says_no_bar(header: Visit<'_>, styles: &[contract_syntax::StyleDecl]) -
     let Some(class) = attrs.iter().find(|a| a.name == "class") else {
         return false;
     };
-    let names: Vec<&str> = match &class.value {
-        Expr::Ident(name, _) => vec![name],
-        Expr::Ternary(_, yes, no, _) => match (&**yes, &**no) {
-            (Expr::Ident(a, _), Expr::Ident(b, _)) => vec![a, b],
-            _ => return true,
-        },
-        _ => return true,
+    let Ok(leaves) = contract_syntax::class::leaves(&class.value) else {
+        return true;
     };
+    let names: Vec<&str> = leaves
+        .into_iter()
+        .filter_map(|leaf| match leaf {
+            contract_syntax::class::ClassLeaf::Style(name, _) => Some(name),
+            contract_syntax::class::ClassLeaf::None(_) => None,
+        })
+        .collect();
     styles
         .iter()
         .filter(|style| names.contains(&style.name.as_str()))

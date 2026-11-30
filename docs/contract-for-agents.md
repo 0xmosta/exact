@@ -2791,10 +2791,12 @@ and alert actions stay selectable but read as enabled; UIKit's public disabled
 states would stop their input.
 
 `class=Style` applies literal style values; node attributes win. Conditional
-classes select two named styles with `class=(condition ? A : B)`. Computed values
-go on nodes. Styles can also carry `backgroundMaterial`, `glassGroup` and
-`buttonStyle`. In a conditional class, each prop must be set in both styles or
-neither, unless the node supplies its own value. `backgroundMaterial="none"`
+classes choose among named styles (or `none`) with nested ternaries such as
+`class=(c1 ? A : c2 ? B : none)` (up to 16 style arms; constant conditions fold
+statically). Computed values go on nodes. Styles can also carry
+`backgroundMaterial`, `glassGroup` and `buttonStyle`. In a conditional class,
+each prop must be set in all arms or none, unless the node supplies its own
+value. `backgroundMaterial="none"`
 explicitly removes a material. There is no selector cascade, dynamic style
 object, or arbitrary class-string composition. A style branch can mix a number
 and a CSS keyword in a property's admitted value space; this does not add

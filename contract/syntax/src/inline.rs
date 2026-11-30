@@ -1130,9 +1130,7 @@ fn rename_nodes(
 // value of its own either: each argument is its own binding (LLP 1094.000 D1), so each is a value by itself.
 fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
     match (a.name.as_str(), &a.value) {
-        ("class", Expr::Ternary(cond, yes, no, span)) => {
-            Expr::Ternary(Box::new(f(cond)), yes.clone(), no.clone(), *span)
-        }
+        ("class", e) => crate::class::map_conds(e, &mut f),
         ("surface", Expr::Call(name, args, span)) => {
             Expr::Call(name.clone(), args.iter().map(f).collect(), *span)
         }
@@ -1143,7 +1141,7 @@ fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
             });
             Expr::Call(name.clone(), args.collect(), *span)
         }
-        ("class" | "surface", e) => e.clone(),
+        ("surface", e) => e.clone(),
         (_, e) => f(e),
     }
 }
