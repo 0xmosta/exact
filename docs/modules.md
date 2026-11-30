@@ -118,7 +118,7 @@ recipe when one exists.
 | `@exact/contacts` | The person's contacts, from the system's picker or the address book. |
 | `@exact/calendar` | The person's calendars: add an event in the system's editor, or read and write events. |
 | `@exact/compose` | The system's mail and message composers, filled in for the person to send. |
-| `@exact/clipboard` | The clipboard: read text, and write an image with its text. |
+| `@exact/clipboard` | The clipboard: read text and images, and write an image with its text. |
 
 ## The Home Screen and system search
 
