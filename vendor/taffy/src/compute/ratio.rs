@@ -147,6 +147,10 @@ pub(crate) fn container_sizes_through_ratio(
     max: Size<Option<f32>>,
     sizing_mode: crate::SizingMode,
 ) -> (Size<Option<f32>>, Size<Option<f32>>, Size<Option<f32>>) {
+    // EXACT PATCH 88: without a ratio nothing transfers, and a box given no width has none to take.
+    if style.aspect_ratio().is_none() {
+        return (given, min, max);
+    }
     let authored_max_width = max.width;
     let (mut size, mut min, mut max) = sizes_through_ratio(style, pb_sum, given, min, max);
     // EXACT PATCH 56: the non-replaced content minimum combines content and

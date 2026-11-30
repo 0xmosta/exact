@@ -51,7 +51,9 @@ pub(super) fn determine_hypothetical_cross_size(
         // https://github.com/w3c/csswg-drafts/issues/10997
         // EXACT PATCH 12: never into a dimension the item sizes itself.
         let sized = child.size_style.map(|d| !d.is_auto());
-        let ratio = Ratio::of(&tree.get_flexbox_child_style(child.node), (child.padding + child.border).sum_axes());
+        let ratio = child.aspect_ratio.and_then(|_| {
+            Ratio::of(&tree.get_flexbox_child_style(child.node), (child.padding + child.border).sum_axes())
+        });
         let transferred_min_cross =
             transfer_into_unsized(child.min_size, ratio, sized).cross(constants.dir);
         let transferred_max_cross =
