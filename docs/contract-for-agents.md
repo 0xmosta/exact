@@ -6539,7 +6539,10 @@ logical point, updated when the display scale changes. It is `none` before a
 host reports its scale, including a server render and the terminal. It is the
 display's ratio; a game's render scale does not change it.
 `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft` are numeric
-logical points with the same document-inset meaning as `env(safe-area-inset-*)`.
+logical points with the same document-inset meaning as `env(safe-area-inset-*)`:
+on native hosts they are the device insets under `viewport-fit="cover"` and `0`
+under `auto` (use `var(--exact-safe-area-inset-*)` for container-local chrome
+insets; see [Length calculations and safe areas](#length-calculations-and-safe-areas)).
 `segments` is a list of rectangles with numeric `x`, `y`, `width` and `height`
 fields in the layout viewport's coordinates, ordered by row then column. With
 no hinge it contains the whole viewport. Declare the fields your app uses in a
@@ -9068,6 +9071,12 @@ marked `one-time-code`.
 list HTML's grammar refuses (the web's default) leaves `type`'s, and so does
 a name the platform has no type for (`country`, `impp`, `sex`), which only the
 web can act on.
+
+On iOS, setting both `autocorrect="off"` and `spellcheck=false` hides the
+QuickType suggestion bar above the software keyboard; `autocorrect="off"` alone
+clears suggestions while leaving the empty strip. UIKit has no public API to
+hide the QuickType bar while keeping autocorrection (`inlinePredictionType`
+toggles only inline ghost completions inside the field).
 
 An `input type="password"`'s value is never agent output, on any host: `tree`,
 `layout <field>` and the `type` reply show `value="•••"` for any value that is

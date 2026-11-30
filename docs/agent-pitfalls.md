@@ -1211,15 +1211,17 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   Drive a new package once (`agent web "clock data" logs`) before building on
   it. (LLP 1157 §1, 2026-11-10.)
 
-- **A drive against a real Convex deployment: the second launch's
-  writes do nothing.** A mutation replies ok and the data does not change.
-  Cause: under the driver `crypto.getRandomValues` is seeded on every host
-  (`--seed`, 1 by default), so every launch draws the same session
-  id, and Convex answers a request id it has seen from that session with the
-  first answer, without running it; `logs` says the draws are seeded. Fix: a new `--seed` for each launch
-  (`agent macos --seed 7 …`), or drive against the stand-in
-  (`bun exact.mjs docs convex live queries`). A launch outside the driver draws
-  the system's entropy. (LLP 1157 §6, 2026-11-10.)
+- **A drive against a real backend: the second launch's writes are refused or
+  ignored.** A write returns a 4xx duplicate-key error (for example,
+  `Idempotency-Key` reused) or replies ok without changing data (as on a real
+  Convex deployment). Cause: under the driver `crypto.randomUUID()` and
+  `crypto.getRandomValues()` draw a repeatable stream from the launch seed
+  (`--seed`, `1` by default), so every launch generates the same idempotency
+  keys, request IDs, client mutation IDs, or Convex session IDs; `logs` notes
+  that random draws are seeded on the first draw. Fix: pass a fresh `--seed`
+  per launch (`agent macos --seed 7 …`), or drive against a local stand-in
+  (`bun exact.mjs docs convex live queries`). Launches outside the driver draw
+  system entropy. (LLP 1157 §6, 2026-11-10.)
 
 - **A sign-out that also fetches leaves Convex signed in.** `cx.setAuth(undefined)`
   and then a `fetch` (an auth provider's sign-out) in one synchronous mutation
