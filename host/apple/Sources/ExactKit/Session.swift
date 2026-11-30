@@ -756,7 +756,7 @@ public final class ExactSession {
             if changesNothing(batch) && clockUnchanged(batch) { logSkipped(batch); return workEnded() }
             apply(batch)
         }
-        presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.dialogClose(id, now: now())) } }
+        presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.closeEvent(id, now: now())) } }
         presenter.onCancel = { [unowned self] id in applyInput(runtime.cancel(id, now: now()), at: id) }
         presenter.onPress = { [unowned self] id in applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, splitRow: pressSplitRow, now: now()), at: id) }
         // A text field's `input` and `change` carry the selection the edit

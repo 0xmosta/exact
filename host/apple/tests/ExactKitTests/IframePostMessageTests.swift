@@ -112,6 +112,23 @@ final class IframePostMessageTests: XCTestCase {
             checked.fulfill()
         }
         wait(for: [checked], timeout: 30)
+        #if os(macOS)
+        // The app remounts its own unchanged URL when the direct guest loses its channel.
+        let reopened = expectation(description: "the new mount exchanged messages at the original URL")
+        session.presenter.onMessage = { id, text in
+            original?(id, text)
+            guard id != guest.id, let bytes = text.data(using: .utf8),
+                  let value = try? JSONSerialization.jsonObject(with: bytes) as? [String: String],
+                  value["frame"] == "replacement" else { return }
+            if value["text"] == "ready" { session.presenter.press(button.id) }
+            if value["text"] == "two" { reopened.fulfill() }
+        }
+        web.evaluateJavaScript("location.reload()")
+        wait(for: [reopened], timeout: 30)
+        let renewed = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "guest" })
+        XCTAssertNotEqual(renewed.id, guest.id)
+        XCTAssertEqual(renewed.props["src"], "app:/data/replacement.html")
+        #endif
     }
 }
 #endif

@@ -645,6 +645,14 @@ final class WebViews: WebHosting {
                 let text = String(decoding: data, as: UTF8.self)
                 later(entry, id: id) { [weak owner] _ in owner?.presenter?.message(id, text) }
             }
+        case 8:
+            guard owner.handlers.contains("close") else { return }
+            let revision = entry.sourceRevision, sandbox = entry.sandbox
+            later(entry, id: id) { session in
+                guard entry.sourceRevision == revision, entry.partition == nil,
+                      entry.sandbox == sandbox, entry.owner?.handlers.contains("close") == true else { return }
+                session.apply(session.runtime.closeEvent(id, now: session.now()))
+            }
         case 2: entry.loading = false
         case 3: entry.loading = true
         case 4:

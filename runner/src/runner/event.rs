@@ -97,7 +97,7 @@ pub enum Event {
     /// `cancel`, LLP 1069.002 D2). A node without a `cancel` handler takes
     /// it as nothing.
     Cancel,
-    /// A dialog closed, after its focus was restored.
+    /// A dialog closed after restoring focus, or a guest document lost its message channel.
     Close,
     /// A popover changed visibility; HTML coalesces these on the host's event loop.
     Toggle {
@@ -767,7 +767,12 @@ impl<D: DataSource> Runner<D> {
                     .str(exact_kernel::PropId::NativeViewModuleName)
                     .is_some()
             });
-        let shown = !(observed(&event) || package) || !self.page.hidden;
+        let channel_closed = matches!(event, Event::Close)
+            && self
+                .kernel
+                .node(view)
+                .is_some_and(|n| n.node_type == exact_kernel::NodeType::WebView);
+        let shown = !(observed(&event) || package || channel_closed) || !self.page.hidden;
         let dispatched = |r: &mut Self| match marked {
             Some(marked) => {
                 let cause = r.join_causes(r.cause(), marked);

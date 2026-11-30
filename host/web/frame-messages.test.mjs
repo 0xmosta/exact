@@ -42,8 +42,15 @@ test('iframe replies keep order and ownership, with no queue across replacement 
     expect(await page.evaluate(() => document.querySelector('#known').contentWindow.received)).toEqual([]);
     await page.evaluate(() => { post('new','known'); });
     await page.waitForFunction(() => messages.some(m=>m.seen==='new'));
-    await page.evaluate(() => { const f=document.querySelector('#known');f.contentWindow.location.href='/guest-navigation'; });
+    await page.evaluate(() => { const f=document.querySelector('#known');globalThis.closes=0; f.addEventListener('close',()=>closes++); f.contentWindow.location.href='/guest-navigation'; });
     await page.waitForFunction(() => document.querySelector('#known').contentWindow.location.pathname==='/guest-navigation' && document.querySelector('#known').contentDocument?.readyState==='complete');
+    expect(await page.evaluate(() => closes)).toBe(1);
+    await page.evaluate(() => new Promise(resolve => {
+      const frame = document.querySelector('#known');
+      frame.addEventListener('load', resolve, {once: true});
+      frame.contentWindow.location.reload();
+    }));
+    expect(await page.evaluate(() => closes)).toBe(1);
     await page.evaluate(() => post('after-navigation','known'));
     expect(await page.evaluate(() => document.querySelector('#known').contentWindow.received)).toEqual([]);
     await page.evaluate(() => { const f=document.querySelector('#known');post('queued-before-source-change','known');f.src='/guest-reset';framesApi.commitFrameOrigin(f); });

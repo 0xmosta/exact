@@ -79,8 +79,9 @@ export function commitGuestOrigin(el) {
     if (iframeOrigins.get(el) !== state) {
       return;
     }
-    if (state.committed) {
+    if (state.committed && !state.revoked) {
       state.revoked = true;
+      if (!el.hasAttribute("partition")) el.dispatchEvent(new Event("close"));
     }
     state.committed = true;
   };

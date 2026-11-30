@@ -130,7 +130,7 @@ enum ResetGate {
         "atomIconReady(geometryChanged:)": "an old atom icon's load; the new tree's text loads and measures its own",
         "frameNavigation(_:event:record:now:)": "an old web frame's navigation",
         "message(_:_:now:)": "an old web frame's message",
-        "dialogClose(_:now:)": "an old dialog closing as its view goes",
+        "closeEvent(_:now:)": "an old dialog or frame channel closing as its view goes",
         "cancel(_:now:)": "an old picker, dialog or search dismissed as its view goes",
         "hostBack(_:now:)": "a back gesture the teardown set off is the old navigation's",
         "hostBack(from:to:now:)": "a back the teardown set off is the old navigation's",
