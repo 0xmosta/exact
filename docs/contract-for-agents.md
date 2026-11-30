@@ -8191,7 +8191,10 @@ or its route says `navigationBar="none"`. Routes that all withhold their bars be
 history retains a toolbar bring none; an authored toolbar or sidebar can still
 supply one. With no toolbar of the session's own, `"display_override": ["window-controls-overlay"]`
 in `app.json` gives the page the platform's tall title row and its title-bar area,
-routes or not. Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
+routes or not. In that row the page's presses are its own and its empty ground drags the
+window. Under `viewport-fit="cover"` alone the title bar stays the window's: a press there
+moves the window, and a box the page paints there takes no click.
+Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
 (write `0px`, not `0`), a `var()` naming neither a design token nor one of those four, more than 32 values or 32 levels (LLP 1001 §2,
 "Comparisons").
 
