@@ -2635,8 +2635,8 @@ whose lines wrap at that width does. Under `TaffyTree::set_heights_free`,
 which says that the measure function never reads the height offered to such
 a leaf, `compute_child_layout` asks it under no height constraint, so the
 min-content, max-content and definite heights a flex algorithm offers it
-share one cache entry. Only the available height changes: the requested
-axis and the known sizes stay in the key. A change of the switch clears
+share one cache entry. The requested axis and the known sizes stay in the
+key. A change of the switch clears
 every cache, as a change of the size policy does (patch 72).
 
 The kernel marks each text but one laid out as a grid, whose anonymous grid
@@ -2654,3 +2654,36 @@ width change 0.85; with the bench's free measure, a grid's text edit takes
 **Held by** `tree::taffy_tree::tests::a_leaf_measured_by_width_answers_every_height_from_one_entry`:
 a text in a row's `flex: 1` column is measured fewer times with the switch
 than without, and laid out the same.
+
+## Patch 86: a text's height probe is its final layout — Exact only
+
+Under patch 85's switch, a leaf `item_measured_by_width` asked for its size
+at a known width and no known height (a flex item's base size in a column,
+its hypothetical height in a row) is laid out there instead
+(`RunMode::PerformLayout`, whose measure is asked for the width offered and
+no known size), and the output is kept twice: as that size answer, and as
+the final layout at the size it answers. Its parent's final layout of it at
+that size then finds the whole output, its scrollable overflow and
+baselines included, where it measured the text again before. A size answer
+could not serve: patch 72's entries keep only the size.
+
+For the two to meet, such a leaf's key drops two inputs it does not read
+(`compute_child_layout`): its parent's height, unless a height of its own is
+a percentage of it, since a column of automatic height probes its items
+before its height is known and lays them out after; and whether its known
+sizes are definite, which only a child would read (patch 74 keeps the offer
+beside an indefinite one). An outset box (patch 80), which answers its
+parent apart from its own layout, and a box whose final inputs patch 9
+records keep their probes. The kernel no longer marks a text in columns,
+which wraps at the width offered in a final layout but at its known width's
+column in a probe.
+
+In `bench/layout`, after patch 85, a feed's edited text is measured twice
+a layout, not three times, a text once after a width change, not twice,
+and a grid's label six times, not seven. With each measure taking 1 µs, a
+feed's mount, edit and width change take 0.66 to 0.8 of the time they did;
+with the bench's free measure, no op moves by more than its noise.
+
+**Held by** `tree::taffy_tree::tests::a_leaf_measured_by_width_is_laid_out_by_its_height_probe`:
+a text in a column 120 px wide is measured once, not three times, and laid
+out the same, its scrollable overflow 100 px wide.
