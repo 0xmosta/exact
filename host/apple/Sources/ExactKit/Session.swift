@@ -307,7 +307,7 @@ public final class ExactSession {
     package let notificationOwnerID: String
     /// Under the agent the session's own pasteboard, which `copyText` and @exact/clipboard write, registered for
     /// removal when the session is made, so a process that exits removes it too (AgentPasteboard.swift).
-    package let agentPasteboard: String?
+    let agentPasteboard: String?
     public weak var delegate: ExactSessionDelegate?
     /// The targets native code registered by name (LLP 1123 D9), each held weakly, and the last generation one
     /// took, which no later registration of any name falls below (`ExactNativeTarget`).
@@ -756,7 +756,7 @@ public final class ExactSession {
             if changesNothing(batch) && clockUnchanged(batch) { logSkipped(batch); return workEnded() }
             apply(batch)
         }
-        presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.closeEvent(id, now: now())) } }
+        presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.dialogClose(id, now: now())) } }
         presenter.onCancel = { [unowned self] id in applyInput(runtime.cancel(id, now: now()), at: id) }
         presenter.onPress = { [unowned self] id in applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, splitRow: pressSplitRow, now: now()), at: id) }
         // A text field's `input` and `change` carry the selection the edit

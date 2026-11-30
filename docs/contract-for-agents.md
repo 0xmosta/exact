@@ -1477,9 +1477,7 @@ reason)`. The mapper may also send and close on its own socket while it
 answers `open` or a `message` (a subscribe, an Ack per frame), with no
 `fetch`. A mapper may be `async` (inflating a frame with `DecompressionStream`,
 splitting a large parse with `await scheduler.yield()`): later frames wait for
-it, in order; work a synchronous mapper leaves running has no turns of its own,
-so return a promise (an `async` mapper) to give its yields host turns; after
-its first `await` it sends as an answer's turn does
+it, in order; after its first `await` it sends as an answer's turn does
 natively and cannot send on the web. Sends run after the commit that settles
 the mutation or the frame stands, in order, and have bounded admission. A mutation's source that
 sends answers now or with a promise, and cannot also `fetch` (whichever
@@ -9100,11 +9098,7 @@ On iOS, setting both `autocorrect="off"` and `spellcheck=false` hides the
 QuickType suggestion bar above the software keyboard; `autocorrect="off"` alone
 clears suggestions while leaving the empty strip. UIKit has no public API to
 hide the QuickType bar while keeping autocorrection (`inlinePredictionType`
-toggles only inline ghost completions inside the field). Setting
-`writingsuggestions=false` (or `writingsuggestions="false"`, inherited from an
-ancestor as in HTML) disables Writing Tools (`writingToolsBehavior = .none`)
-and inline predictions (`inlinePredictionType = .no`) on iOS and macOS, while
-leaving unsaid fields at the platform default.
+toggles only inline ghost completions inside the field).
 
 An `input type="password"`'s value is never agent output, on any host: `tree`,
 `layout <field>` and the `type` reply show `value="•••"` for any value that is

@@ -4,9 +4,6 @@ component App
   state target = "guest"
   state mounted = false
   state replaced = false
-  state generation = 0
-  action reopen
-    generation = generation + 1
   action mount
     mounted = true
   action replace
@@ -19,8 +16,7 @@ component App
     postMessage("two", target)
   view
     column
-      for mountKey in [generation] key=mountKey
-        iframe close=reopen id="guest" src=(mounted ? (replaced ? "app:/data/replacement.html" : "app:/data/guest.html") : "about:blank") sandbox="allow-scripts" message=heard width=300 height=180 testId="guest"
+      iframe id="guest" src=(mounted ? (replaced ? "app:/data/replacement.html" : "app:/data/guest.html") : "about:blank") sandbox="allow-scripts" message=heard width=300 height=180 testId="guest"
       iframe id="sibling" src=(mounted ? "app:/data/sibling.html" : "about:blank") sandbox="allow-scripts" message=heard width=300 height=180 testId="sibling"
       button press=mount testId="mount"
         text "Mount guests"

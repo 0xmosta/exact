@@ -569,7 +569,7 @@ function installMarkupEditor(textarea, host) {
     el.setAttribute('role', 'textbox'); el.setAttribute('aria-multiline', 'true');
     el.setAttribute('aria-readonly', String(readonly)); el.setAttribute('aria-disabled', String(disabled));
     if (el.hasAttribute('placeholder')) el.setAttribute('aria-placeholder', el.getAttribute('placeholder')); else el.removeAttribute('aria-placeholder');
-    for (const [name, value] of [['spellcheck', String(textarea.spellcheck)], ['autocorrect', 'on'], ['autocapitalize', textarea.autocapitalize || 'sentences'], ['writingsuggestions', textarea.writingSuggestions === false ? 'false' : (textarea.getAttribute('writingsuggestions') ?? 'true')]]) {
+    for (const [name, value] of [['spellcheck', String(textarea.spellcheck)], ['autocorrect', 'on'], ['autocapitalize', textarea.autocapitalize || 'sentences'], ['writingsuggestions', 'true']]) {
       if (!el.hasAttribute(name)) { el.setAttribute(name, value); defaults.add(name); }
     }
     if (disabled && document.activeElement === el) el.blur();

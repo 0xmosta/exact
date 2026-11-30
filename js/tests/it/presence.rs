@@ -10,7 +10,7 @@ use exact_runner::{Answer, DataSource, Outcome, Response, Store};
 
 const HBC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/presence.hbc"));
 const GRANTS: &str =
-    "secret.keep token user-presence optional\nsecret.keep key user-presence\nsecret.keep plain\ndevice.local-auth purpose.lock\n";
+    "secret.keep token user-presence optional\nsecret.keep key user-presence\ndevice.local-auth purpose.lock\n";
 
 fn plan() -> Plan {
     contract::compile(
@@ -102,23 +102,6 @@ fn unlock_is_a_request_of_its_own_whose_reply_alone_carries_the_value() {
     let cancelled = r#"{"error":"USER_CANCEL","message":"the person cancelled"}"#;
     let text = text(finish(&mut m, &mut s, "unlock", Some(cancelled)));
     assert_eq!(text, "USER_CANCEL USER_CANCEL: the person cancelled");
-}
-
-#[test]
-fn unreadable_secret_throws_not_readable_error_on_get_and_has() {
-    let mut m = module();
-    let mut locked = Store::new(
-        GRANTS,
-        vec![(format!("{}plain", Store::UNAVAILABLE), b"1".to_vec())],
-    );
-    for op in ["read-plain", "has-plain"] {
-        let out = text(m.answer(&mut locked, "work", &[Value::str(op)]).unwrap());
-        assert!(
-            out.starts_with("NotReadableError NotReadableError:"),
-            "{op}: {out}"
-        );
-        assert!(out.contains("protected storage is locked"), "{op}: {out}");
-    }
 }
 
 /// One call to its end: its request, when it makes one, answered by `reply`.

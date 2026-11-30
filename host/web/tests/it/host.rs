@@ -822,9 +822,9 @@ fn editor_hints_and_picker_policy_reach_the_dom_and_update() {
   view
     column
       button "Toggle" press=toggle testId="toggle"
-      input emojiPicker=enabled autocapitalize=(enabled ? "words" : "none") autocorrect=(enabled ? "on" : "off") spellcheck=(enabled ? "true" : "false") writingsuggestions=(enabled ? "true" : "false")
+      input emojiPicker=enabled autocapitalize=(enabled ? "words" : "none") autocorrect=(enabled ? "on" : "off") spellcheck=(enabled ? "true" : "false")
       column contextTarget="source" contextMagnify=enabled
-      textarea autocapitalize=(enabled ? "characters" : "off") autocorrect=(enabled ? "on" : "off") spellcheck=(enabled ? "true" : "false") writingsuggestions=(enabled ? "true" : "false")
+      textarea autocapitalize=(enabled ? "characters" : "off") autocorrect=(enabled ? "on" : "off") spellcheck=(enabled ? "true" : "false")
 "#,
     )
     .unwrap();
@@ -835,23 +835,24 @@ fn editor_hints_and_picker_policy_reach_the_dom_and_update() {
         "/",
     )
     .unwrap();
-    let has = |s: &str, k: &str, v: &str, n| {
-        assert_eq!(s.matches(&format!("\"{k}\":\"{v}\"")).count(), n)
-    };
-    let check = |s: &str, c0, c1, b, corr| {
-        has(s, "autocapitalize", c0, 1);
-        has(s, "autocapitalize", c1, 1);
-        has(s, "emojiPicker", b, 1);
-        has(s, "contextMagnify", b, 1);
-        has(s, "autocorrect", corr, 2);
-        has(s, "spellcheck", b, 2);
-        has(s, "writingsuggestions", b, 2);
-    };
-    check(&initial, "none", "off", "false", "off");
-    assert!(!"data-autocapitalize data-autocorrect data-spellcheck data-writingsuggestions data-emojipicker"
-        .split(' ').any(|k| initial.contains(k)));
-    let changed = host.dispatch(view_with_test_id(&host, "toggle"), Event::Press);
-    check(&changed, "words", "characters", "true", "on");
+    assert!(initial.contains("\"autocapitalize\":\"none\""));
+    assert!(initial.contains("\"autocapitalize\":\"off\""));
+    assert_eq!(initial.matches("\"autocorrect\":\"off\"").count(), 2);
+    assert!(!initial.contains("data-autocapitalize"));
+    assert!(!initial.contains("data-autocorrect"));
+    assert_eq!(initial.matches("\"spellcheck\":\"false\"").count(), 2);
+    assert!(!initial.contains("data-spellcheck"));
+    assert!(initial.contains("\"emojiPicker\":\"false\""));
+    assert!(initial.contains("\"contextMagnify\":\"false\""));
+    assert!(!initial.contains("data-emojipicker"));
+    let id = view_with_test_id(&host, "toggle");
+    let changed = host.dispatch(id, Event::Press);
+    assert!(changed.contains("\"autocapitalize\":\"words\""));
+    assert!(changed.contains("\"autocapitalize\":\"characters\""));
+    assert_eq!(changed.matches("\"autocorrect\":\"on\"").count(), 2);
+    assert_eq!(changed.matches("\"spellcheck\":\"true\"").count(), 2);
+    assert!(changed.contains("\"emojiPicker\":\"true\""));
+    assert!(changed.contains("\"contextMagnify\":\"true\""));
 }
 
 #[test]

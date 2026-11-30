@@ -847,8 +847,8 @@ package final class Runtime {
             return read(exact_dispatch(rt, view, 26 | actMark, n, now))
         }
     }
-    /// A dialog closed (LLP 1021), or an iframe’s message channel closed (LLP 1020 §11).
-    package func closeEvent(_ view: UInt32, now: Double) -> Batch {
+    /// A dialog closed after restoring its focus (LLP 1021).
+    package func dialogClose(_ view: UInt32, now: Double) -> Batch {
         on { read(exact_dispatch(rt, view, 49 | actMark, write(""), now)) }
     }
     /// HTML's `cancel`: the person dismissed what `view` opened, a file input's picker (LLP 1069.002 D2), a

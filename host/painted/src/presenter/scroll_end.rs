@@ -37,7 +37,7 @@ pub(super) struct State {
     reader_previous: BTreeMap<ViewId, Pending>,
     /// The scrollers a reader's finger is dragging, or its fling is moving
     /// (`scroll_drag.rs`): their samples owe no completion until it is over.
-    pub(super) held: BTreeMap<ViewId, Option<NodeKey>>,
+    held: BTreeMap<ViewId, Option<NodeKey>>,
     command_work: bool,
 }
 

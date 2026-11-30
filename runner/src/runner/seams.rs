@@ -732,14 +732,14 @@ impl<D: DataSource> Runner<D> {
             .to_owned()
     }
 
-    /// A Rust source's answer that read a locked or unreadable secret with
-    /// `get` or `has` fails, as data code's `store.get`/`store.has` throw.
+    /// A Rust source's answer that read a locked name with `get` fails, as
+    /// data code's `store.get` throws (D5): its value is `unlock`'s alone.
     pub(in crate::runner) fn refuse_locked<T>(
         &self,
         answer: Result<T, super::DataError>,
     ) -> Result<T, super::DataError> {
-        match self.store.take_failed_read() {
-            Some(err) => Err(err.into()),
+        match self.store.take_locked_read() {
+            Some(name) => Err(crate::StoreError::Locked(name).into()),
             None => answer,
         }
     }

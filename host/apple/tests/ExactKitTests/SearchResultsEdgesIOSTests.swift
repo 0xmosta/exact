@@ -70,5 +70,51 @@ extension SearchLevelsIOSTests {
         XCTAssertEqual(moved, [], "the list keeps its frame \(drawn) as the keys go down")
         try check("with the keys down", keys: false)
     }
+
+    /// The route that holds a paired search keeps its own list at its foot while the results show, as with none: UIKit's
+    /// results controller holds the results' root out of the route, so the route's list still runs to the route's foot
+    /// under the bottom band, the band its inset, and under `resizes-visual` the keys going down change that inset, never
+    /// its frame.
+    func testAPairedSearchsRouteKeepsItsListAtItsFootWhileTheResultsShow() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/visual")
+        let window = try XCTUnwrap(window)
+        let route = fixture.list, books = try fixture.node("books"), list = try XCTUnwrap(books.scrollView)
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        func check(_ moment: String, file: StaticString = #filePath, line: UInt = #line) {
+            let foot = screen(route.view).maxY, facts = "\(moment): list \(screen(list)), route \(screen(route.view)), route safe area "
+                + "\(route.view.safeAreaInsets), insets \(list.adjustedContentInset), edge scroller \(route.edgeScroll?.props["testId"] ?? "none"), "
+                + "books box \(screen(books)), route node \(screen(route.node)) padding \(String(describing: route.node.kernelPadding)) content box \(route.node.contentBox()), "
+                + "cover \(String(describing: fixture.host.covers[route.node.id])), books cover \(String(describing: fixture.host.covers[books.id])), "
+                + "credit \(String(describing: route.node.style["inset_credit"])), search clearance \(route.searchBottomClearance), "
+                + "policy \(fixture.session.presenter.keyboardPolicy). \(fixture.searchFacts)"
+            XCTAssertTrue(route.edgeScroll === books, "the route's list takes its foot. \(facts)", file: file, line: line)
+            XCTAssertEqual(screen(list).maxY, foot, accuracy: 0.5, "the route's list runs to its foot. \(facts)", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(list.adjustedContentInset.bottom, route.view.safeAreaInsets.bottom - 0.5, "the band is its inset. \(facts)", file: file, line: line)
+        }
+        check("before the search")
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        XCTAssertTrue(try XCTUnwrap(fixture.search.results).visible, "the results show. \(fixture.searchFacts)")
+        check("with the results and the keys up")
+
+        let drawn = list.layer.presentation()?.frame ?? list.frame
+        var moved: Set<String> = []
+        let sampler = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in
+            let frame = list.layer.presentation()?.frame ?? list.frame
+            if frame != drawn { moved.insert("\(frame)") }
+        }
+        RunLoop.main.add(sampler, forMode: .common)
+        let hidden = expectation(forNotification: UIResponder.keyboardDidHideNotification, object: nil)
+        XCTAssertTrue(fixture.search.bindEditor().resignFirstResponder())
+        wait(for: [hidden], timeout: 15)
+        fixture.settle("the keys are down")
+        sampler.invalidate()
+        XCTAssertEqual(moved, [], "the route's list keeps its frame \(drawn) as the keys go down")
+        check("with the results and the keys down")
+    }
 }
 #endif

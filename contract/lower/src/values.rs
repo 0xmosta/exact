@@ -977,7 +977,7 @@ pub(crate) fn aria_bool_literal(name: &str, prop: PropId, value: &Expr) -> Optio
 }
 pub(crate) fn bool_words(prop: PropId) -> Option<(&'static str, &'static str)> {
     match prop {
-        PropId::Spellcheck | PropId::WritingSuggestions => Some(("true", "false")),
+        PropId::Spellcheck => Some(("true", "false")),
         PropId::Autocorrect => Some(("on", "off")),
         _ => None,
     }

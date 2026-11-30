@@ -625,10 +625,6 @@ final class ReplacementHoldTests: XCTestCase {
         var held = true
         override var isTracking: Bool { held }
     }
-    private final class Decelerating: UIScrollView {
-        var held = true
-        override var isDecelerating: Bool { held }
-    }
     #endif
 
     func testARecognizedGestureInTheWindowHoldsAReplacement() throws {
@@ -659,19 +655,6 @@ final class ReplacementHoldTests: XCTestCase {
         XCTAssertEqual(label(), "before")
         scroll.held = false
         waitFor("the replacement after the scroll view lets go") { label() == "after" }
-    }
-
-    /// #2392: a scroll view gliding after a fling holds an immediate replacement
-    /// until deceleration stops so the list does not jump mid-scroll.
-    func testAScrollViewDeceleratingHoldsAReplacementUntilItStops() throws {
-        let scroll = Decelerating(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
-        try XCTUnwrap(window).addSubview(scroll)
-        defer { scroll.removeFromSuperview() }
-        XCTAssertEqual(app.apply(try after()), .held("gesture"))
-        waitForMainQueue()
-        XCTAssertEqual(label(), "before")
-        scroll.held = false
-        waitFor("the replacement after deceleration stops") { label() == "after" }
     }
 
     private final class Press: UIPress {

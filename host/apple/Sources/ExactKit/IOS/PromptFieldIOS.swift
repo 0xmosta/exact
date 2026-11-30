@@ -92,12 +92,6 @@ final class PromptField: NSObject, UITextFieldDelegate {
                 field.smartDashesType = own.smartDashesType
             }
             if said("spellcheck") { field.spellCheckingType = own.spellCheckingType }
-            if said("writingSuggestions") {
-                field.inlinePredictionType = own.inlinePredictionType
-                #if os(iOS)
-                if #available(iOS 18.0, *) { field.writingToolsBehavior = own.writingToolsBehavior }
-                #endif
-            }
             if said("enterKeyHint") { field.returnKeyType = own.returnKeyType }
         } else {
             field.placeholder = node.props["placeholder"]

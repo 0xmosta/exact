@@ -323,28 +323,3 @@ fn an_8_mb_frame_inflates_in_one_turn_or_many() {
     );
     assert_eq!(times.len() + 1, zlib.len().div_ceil(65536));
 }
-
-/// #2391: detached async work launched by a synchronous `exactStream` mapper
-/// that calls `scheduler.yield()` after the mapper returned resolves without a
-/// misleading "the answer was let go" AbortError and journals one warning.
-#[test]
-fn a_synchronous_mappers_detached_yield_resolves_and_warns_once() {
-    let (mut r, ticket) = boot("sync-detached", None);
-    assert_eq!(text(&mut r, ticket, "go"), "sync");
-    // A subsequent async turn drains the detached async work's microtasks.
-    let _ = text(&mut r, ticket, "drain");
-    turns(&mut r);
-    let got = text(&mut r, ticket, "read");
-    assert!(!got.contains("err:AbortError"), "spurious abort: {got}");
-    assert!(
-        got.contains("ok0 ok1 ok2"),
-        "expected yields to resolve: {got}"
-    );
-    let logs = exact_runner::agent::logs(&r, 0);
-    assert_eq!(
-        logs.matches("this yield ends no turn").count(),
-        1,
-        "deduplicated warning: {logs}"
-    );
-    assert!(logs.contains("`feed`"), "{logs}");
-}

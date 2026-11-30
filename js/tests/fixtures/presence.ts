@@ -2,13 +2,11 @@
 // `get`'s refusal of a locked one, a locked write refused where no locked
 // secret can be kept, and `unlock`'s request of its own.
 type Store = any;
-const grants = "secret.keep token user-presence optional\nsecret.keep key user-presence\nsecret.keep plain\ndevice.local-auth purpose.lock\n";
+const grants = "secret.keep token user-presence optional\nsecret.keep key user-presence\ndevice.local-auth purpose.lock\n";
 const failed = (e: any) => ({text: `${e.name} ${e.code ?? ""}: ${e.message}`});
 function answer(source: string, args: unknown[], store: Store) {
   const op = String(args[0]);
   if (op === "read") { try { return {text: String(store.get("token"))}; } catch (e: any) { return failed(e); } }
-  if (op === "read-plain") { try { return {text: String(store.get("plain"))}; } catch (e: any) { return failed(e); } }
-  if (op === "has-plain") { try { return {text: String(store.has("plain"))}; } catch (e: any) { return failed(e); } }
   if (op === "occupancy") return {text: [store.has("token"), store.locked("token"), store.has("key"), store.locked("key")].join(" ")};
   if (op === "set-key") { try { store.set("key", "secret-2"); return {text: "kept"}; } catch (e: any) { return failed(e); } }
   if (op === "unlock") return store.unlock("token", {reason: "reason.unlock"}).then((v: string | null) => ({text: `unlocked ${v}`}), failed);

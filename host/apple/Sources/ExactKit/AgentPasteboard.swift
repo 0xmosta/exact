@@ -13,7 +13,7 @@ import AppKit
 import UIKit
 #endif
 
-package enum AgentPasteboard {
+enum AgentPasteboard {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var named: Set<String> = []
     private static let removedAtExit: Void = { atexit { AgentPasteboard.removeAll() } }()
@@ -28,27 +28,17 @@ package enum AgentPasteboard {
     }
 
     /// `copyText(text)`: the person's pasteboard, or `name`'s. tvOS has none.
-    @discardableResult
-    package static func copy(_ text: String, to name: String?, caller: String = "copyText", log: (String) -> Void) -> Bool {
+    static func copy(_ text: String, to name: String?, log: (String) -> Void) {
         #if os(tvOS)
-        fputs("exact: \(caller): no pasteboard\n", stderr)
-        return false
+        fputs("exact: copyText: no pasteboard\n", stderr)
         #elseif canImport(UIKit)
         let board = name.map { UIPasteboard(name: UIPasteboard.Name($0), create: true) }
-        if case .some(nil) = board {
-            log("\(caller): refused, the drive's private pasteboard could not be made")
-            return false
-        }
+        if case .some(nil) = board { return log("copyText: refused, the drive's private pasteboard could not be made") }
         (board.flatMap { $0 } ?? .general).string = text
-        return true
         #else
         let board = name.map { NSPasteboard(name: NSPasteboard.Name($0)) } ?? .general
         board.clearContents()
-        if !board.setString(text, forType: .string) {
-            fputs("exact: \(caller) failed\n", stderr)
-            return false
-        }
-        return true
+        if !board.setString(text, forType: .string) { fputs("exact: copyText failed\n", stderr) }
         #endif
     }
 

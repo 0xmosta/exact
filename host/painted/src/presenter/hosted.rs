@@ -420,10 +420,7 @@ impl<D: DataSource> Presenter<D> {
             (DISABLED, disabled),
             (READONLY, props.bool(PropId::Editable) == Some(false)),
             (NO_CORRECT, off(PropId::Autocorrect)),
-            (
-                NO_SUGGEST,
-                node.spellcheck() == Some(false) || node.writing_suggestions() == Some(false),
-            ),
+            (NO_SUGGEST, off(PropId::Spellcheck)),
             (ITALIC, face.italic),
             (SUBMITS, submits),
             (FOLLOWED, followed),

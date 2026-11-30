@@ -566,13 +566,7 @@ impl<D: DataSource> Host<D> {
         }
         let env = self.runner.kernel().env_of(id);
         let (style, _skipped) = style::style_json_for(&node, &env);
-        if self.mirror.get(&id).and_then(|m| m.props.get("spellcheck")) != props.get("spellcheck")
-            || self
-                .mirror
-                .get(&id)
-                .and_then(|m| m.props.get("writingSuggestions"))
-                != props.get("writingSuggestions")
-        {
+        if self.mirror.get(&id).and_then(|m| m.props.get("spellcheck")) != props.get("spellcheck") {
             self.queue_layout_subtree(id);
         }
         let m = self.mirror.entry(id).or_default();
@@ -920,10 +914,6 @@ pub(super) fn props_for(node: &NodeRef<'_>) -> exact_kernel::SortedMap<&'static 
         out.remove("spellcheck");
         if let Some(value) = node.spellcheck() {
             out.insert("spellcheck", value.to_string());
-        }
-        out.remove("writingSuggestions");
-        if let Some(value) = node.writing_suggestions() {
-            out.insert("writingSuggestions", value.to_string());
         }
     }
     // @ref LLP 1035.006.000 D1 — a tip's symbol by its SF Symbols name.

@@ -1145,10 +1145,9 @@ final class WebArm: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if direct {
             // The guest navigates itself, as a frame may; its later
             // documents are not the committed `src` (@ref LLP 1020 D2).
-            if navigationAction.targetFrame?.isMainFrame == true, !serving, !revoked {
+            if navigationAction.targetFrame?.isMainFrame == true, !serving {
                 revoked = true
                 guestFrame = nil
-                if !servePending { emit(kind: 8) }
             }
             decisionHandler(.allow)
             return

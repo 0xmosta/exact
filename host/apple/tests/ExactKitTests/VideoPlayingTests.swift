@@ -71,47 +71,6 @@ final class VideoPlayingTests: XCTestCase {
         XCTAssertEqual(heard.first?["payload"] as? String, "Cannot present")
         XCTAssertEqual(heard.compactMap { ($0["state"] as? [String: Any])?["pictureInPicture"] as? Bool }, [false, true, false, true, false])
     }
-
-    /// #2384: replacing `poster` on a paused video with the same `src` keeps the
-    /// previous poster visible until the replacement image finishes loading.
-    func testChangingPosterKeepsPreviousImageUntilReplacementLoads() throws {
-        let library = try XCTUnwrap(VideoArmLibrary.handle)
-        let create = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_create")), to: Create.self)
-        let view = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_view")), to: View.self)
-        let update = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_update")), to: Update.self)
-        let destroy = unsafeBitCast(try XCTUnwrap(dlsym(library, "exact_video_destroy")), to: Destroy.self)
-        let handle = try XCTUnwrap(create(Unmanaged.passUnretained(self).toOpaque(), { _, _, _ in }, nil, nil, nil))
-        defer { destroy(handle) }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("video-poster-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        func writePng(_ name: String, _ color: UIColor) throws -> URL {
-            let url = dir.appendingPathComponent(name)
-            let img = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { ctx in
-                color.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
-            }
-            try XCTUnwrap(img.pngData()).write(to: url)
-            return url
-        }
-        let firstUrl = try writePng("first.png", .red), secondUrl = try writePng("second.png", .blue)
-        let source = try XCTUnwrap(Bundle.module.url(forResource: "ColorFixtures", withExtension: nil)).appendingPathComponent("sdr.mp4").absoluteString
-        func send(_ props: [String: String]) throws {
-            let data = try JSONSerialization.data(withJSONObject: props)
-            data.withUnsafeBytes { update(handle, $0.bindMemory(to: UInt8.self).baseAddress, data.count) }
-        }
-        try send(["src": source, "paused": "true", "playsinline": "true", "poster": firstUrl.absoluteString])
-        let container = Unmanaged<UIView>.fromOpaque(try XCTUnwrap(view(handle))).takeUnretainedValue()
-        let posterView = try XCTUnwrap(container.subviews.compactMap { $0 as? UIImageView }.first)
-        waitFor("first poster loaded") { posterView.image != nil && !posterView.isHidden }
-        let firstImage = try XCTUnwrap(posterView.image)
-        try send(["src": source, "paused": "true", "playsinline": "true", "poster": secondUrl.absoluteString])
-        XCTAssertTrue(posterView.image === firstImage, "existing poster must stay visible while replacement loads")
-        XCTAssertFalse(posterView.isHidden, "existing poster must not hide while replacement loads")
-        waitFor("replacement poster loaded") { posterView.image != nil && posterView.image !== firstImage && !posterView.isHidden }
-        try send(["src": source, "paused": "true", "playsinline": "true"])
-        XCTAssertNil(posterView.image, "removing poster clears image immediately")
-        XCTAssertTrue(posterView.isHidden)
-    }
     #endif
 
     func testInlineVideoUsesTheHostsObjectPlacement() throws {

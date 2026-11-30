@@ -99,7 +99,7 @@ extension Presenter {
                     if !found.bottom.isEmpty || found.band.bottom > 0.5 { r.bottom = sv }
                     routes[ObjectIdentifier(route)] = r
                     sides = settled ? sideReach(of: v, in: route.node) : v.sideInset
-                } else if let results = navigation.searchResultsMount, results.root.edgeScroller(top: true) === v,
+                } else if let results = navigation.searchResultsMount, results.root.scrollerAtTop() === v,
                           let area = results.mount.superview {
                     // The scroller at a search's results' top runs under the bars above them to the top of their view and
                     // takes that band as its inset, as a UIKit results controller's list does (LLP 1123 D13, D14)
@@ -263,16 +263,14 @@ extension Presenter {
 }
 
 extension NodeView {
-    /// The vertical scroller laid out at this box's top, or at its foot, itself or through the boxes at that edge: what
-    /// runs under a band past that edge and takes it as its inset. The layout's boxes keep to their edge whatever size
-    /// the last layout was made for, so this answers before a resize is laid out as after.
-    package func edgeScroller(top: Bool) -> NodeView? {
+    /// The vertical scroller at this box's top, itself or through boxes each at their parent's top (this box's content
+    /// box, a deeper box's bounds), as layout put them: what runs under a band above it and takes it as its inset.
+    package func scrollerAtTop(root: Bool = true) -> NodeView? {
         if scrollsVertically, scrollView != nil { return self }
-        let box = container.bounds
-        for case let child as NodeView in container.subviews where !child.isHidden {
-            let frame = child.frame
-            guard top ? frame.minY <= box.minY + 0.5 : frame.maxY >= box.maxY - 0.5 else { continue }
-            if let found = child.edgeScroller(top: top) { return found }
+        let top = root ? contentBox().minY : bounds.minY
+        for case let child as NodeView in container.subviews where !child.isHidden
+            && convert(ControlBars.laid(child), from: child.superview).minY <= top + 0.5 {
+            if let found = child.scrollerAtTop(root: false) { return found }
         }
         return nil
     }

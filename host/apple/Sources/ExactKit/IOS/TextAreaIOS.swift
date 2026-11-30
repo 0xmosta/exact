@@ -575,15 +575,6 @@ extension NodeView {
         default: return .default
         }
     }
-    var inputInlinePrediction: UITextInlinePredictionType {
-        props["writingSuggestions"] == "false" ? .no : .default
-    }
-    #if os(iOS)
-    @available(iOS 18.0, *)
-    var inputWritingTools: UIWritingToolsBehavior {
-        props["writingSuggestions"] == "false" ? .none : .default
-    }
-    #endif
 
     func makeTextArea() {
         // UIKit defaults to TextKit 2 on our iOS 17 floor. Never access
@@ -645,20 +636,13 @@ extension NodeView {
         let content = Autofill.contentType(props["autocomplete"], fallback: nil)
         // Unsaid, a textarea's Return inserts a line break under UIKit's default label.
         let returnKey = NodeView.returnKey(props["enterKeyHint"], unsaid: .default)
-        var traitsChanged = f.autocapitalizationType != inputCapitalization || f.autocorrectionType != inputCorrection || f.spellCheckingType != inputSpellChecking || f.smartQuotesType != inputSmartQuotes || f.smartDashesType != inputSmartDashes || f.inlinePredictionType != inputInlinePrediction || f.textContentType != content || f.returnKeyType != returnKey
+        let traitsChanged = f.autocapitalizationType != inputCapitalization || f.autocorrectionType != inputCorrection || f.spellCheckingType != inputSpellChecking || f.smartQuotesType != inputSmartQuotes || f.smartDashesType != inputSmartDashes || f.textContentType != content || f.returnKeyType != returnKey
         f.returnKeyType = returnKey
         f.autocapitalizationType = inputCapitalization
         f.autocorrectionType = inputCorrection
         f.spellCheckingType = inputSpellChecking
         f.smartQuotesType = inputSmartQuotes
         f.smartDashesType = inputSmartDashes
-        f.inlinePredictionType = inputInlinePrediction
-        #if os(iOS)
-        if #available(iOS 18.0, *) {
-            if f.writingToolsBehavior != inputWritingTools { traitsChanged = true }
-            f.writingToolsBehavior = inputWritingTools
-        }
-        #endif
         f.textContentType = content
         if traitsChanged, f.isFirstResponder { f.reloadInputViews() }
         f.accessibilityLabel = props["accessibilityLabel"]

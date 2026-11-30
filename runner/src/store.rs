@@ -45,10 +45,9 @@ pub struct Store {
     /// It opened with a presence name locked or pending: the launch shows no
     /// kept answer (LLP 1133.010 D5).
     opened_locked: bool,
-    /// A refused read (`StoreError::Locked` or `StoreError::Unavailable`)
-    /// this answer made through `get` or `has`, which a Rust source's answer
-    /// fails for, as data code's `store.get`/`store.has` throw.
-    failed_read: std::cell::RefCell<Option<StoreError>>,
+    /// A read of a locked name's value this answer made, which a Rust
+    /// source's answer fails for (`InvalidAccessError`, D5).
+    locked_read: std::cell::RefCell<Option<String>>,
     writes: Vec<StoreWrite>,
     /// Monotonic within a transaction; restored with a refused transaction.
     revision: u64,
@@ -192,9 +191,6 @@ pub enum StoreError {
     /// The name would be kept locked, and this device keeps no locked
     /// secret now (D5, D15).
     NotSupported(String),
-    /// The platform secret store refused the read (for example, iOS Keychain
-    /// before the device's first unlock, `errSecInteractionNotAllowed`).
-    Unavailable(String),
 }
 
 impl From<StoreError> for DataError {
@@ -204,9 +200,6 @@ impl From<StoreError> for DataError {
             StoreError::Unparsed(name, why) => format!("secret {name} is not granted: {why}"),
             StoreError::Locked(name) => presence::locked_message(&name),
             StoreError::NotSupported(name) => presence::unsupported_message(&name),
-            StoreError::Unavailable(name) => format!(
-                "NotReadableError: secret {name} is temporarily unavailable (protected storage is locked)"
-            ),
         })
     }
 }
@@ -311,28 +304,11 @@ impl Store {
             .into_iter()
             .filter(|(n, _)| {
                 granted.iter().any(|g| g == n)
-                    || n.strip_prefix(Store::UNAVAILABLE)
-                        .is_some_and(|secret| granted.iter().any(|g| g == secret))
-                    || (Store::is_kept(n)
-                        && !n.starts_with(Store::UNAVAILABLE)
-                        && presence::admits_entry(n, &presence))
+                    || (Store::is_kept(n) && presence::admits_entry(n, &presence))
             })
             .collect::<exact_kernel::SortedMap<_, _>>();
-        let stale: Vec<String> = values
-            .keys()
-            .filter(|n| {
-                n.strip_prefix(Store::UNAVAILABLE)
-                    .is_some_and(|secret| values.contains_key(secret))
-            })
-            .cloned()
-            .collect();
-        for key in stale {
-            values.remove(&key);
-        }
         let opened_locked = presence::settle_entries(&mut values, &presence);
-        let opened_unavailable = values.keys().any(|n| n.starts_with(Store::UNAVAILABLE));
-        let opened_with_secrets =
-            opened_locked || opened_unavailable || values.keys().any(|n| !Store::is_kept(n));
+        let opened_with_secrets = opened_locked || values.keys().any(|n| !Store::is_kept(n));
         Store {
             read_only: Vec::new(),
             granted,
@@ -343,7 +319,7 @@ impl Store {
             presence,
             opened_with_secrets,
             opened_locked,
-            failed_read: Default::default(),
+            locked_read: Default::default(),
             writes: Vec::new(),
             revision: 0,
             reads: std::cell::Cell::new(0),
@@ -445,35 +421,17 @@ impl Store {
     /// Window restoration owns this part of the state namespace. A Contract
     /// state name cannot start with `#`.
     pub const WINDOW_STATE: &'static str = "exact.state.#window.";
-    /// A secret whose platform read failed (for example Keychain before first
-    /// unlock) lives under `exact.unavailable.<name>` until a later read or
-    /// write resolves it: reads fail closed (`NotReadableError`) rather than
-    /// returning absent.
-    pub const UNAVAILABLE: &'static str = "exact.unavailable.";
 
     fn is_kept(name: &str) -> bool {
         Store::runner_owned(name)
     }
 
-    /// Whether `name` is the runner's own — a kept answer, persisted state,
-    /// presence occupancy or unavailable marker — which no grant reaches.
+    /// Whether `name` is the runner's own — a kept answer or a persisted
+    /// state — which no grant reaches.
     pub fn runner_owned(name: &str) -> bool {
         name.starts_with(Store::KEPT)
             || name.starts_with(Store::STATE)
             || name.starts_with(Store::PRESENCE)
-            || name.starts_with(Store::UNAVAILABLE)
-    }
-
-    /// Whether any granted secret is currently unreadable from the platform store.
-    pub fn has_unavailable(&self) -> bool {
-        self.values
-            .keys()
-            .any(|n| n.starts_with(Store::UNAVAILABLE))
-    }
-
-    pub(crate) fn is_unavailable(&self, name: &str) -> bool {
-        self.values
-            .contains_key(&format!("{}{name}", Store::UNAVAILABLE))
     }
 
     /// A kept answer, by the runner (uncounted, ungated).
@@ -551,14 +509,14 @@ impl Store {
     pub fn get(&self, name: &str) -> Option<&str> {
         match self.read(name) {
             Ok(value) => value,
-            Err(err) => {
-                *self.failed_read.borrow_mut() = Some(err);
+            Err(_) => {
+                *self.locked_read.borrow_mut() = Some(name.to_owned());
                 None
             }
         }
     }
 
-    /// [`Store::get`], refusing a locked, pending, or unreadable secret by name.
+    /// [`Store::get`], refusing a locked or pending presence name by name.
     pub fn read(&self, name: &str) -> Result<Option<&str>, StoreError> {
         if Store::is_kept(name) {
             return Ok(None);
@@ -569,9 +527,6 @@ impl Store {
         }
         if self.occupancy(name).is_some_and(|o| o.locked()) {
             return Err(StoreError::Locked(name.to_owned()));
-        }
-        if self.is_unavailable(name) {
-            return Err(StoreError::Unavailable(name.to_owned()));
         }
         Ok(self
             .values
@@ -598,15 +553,8 @@ impl Store {
         if self.writes_locked(name) {
             return self.set_locked(name, value);
         }
-        let unavailable = format!("{}{name}", Store::UNAVAILABLE);
-        if !self.values.contains_key(&unavailable)
-            && self.values.get(name).map(Vec::as_slice) == Some(value.as_bytes())
-        {
+        if self.values.get(name).map(Vec::as_slice) == Some(value.as_bytes()) {
             return Ok(());
-        }
-        if self.values.contains_key(&unavailable) {
-            self.remember(&unavailable);
-            self.values.remove(&unavailable);
         }
         self.remember(name);
         self.values.insert(name.to_string(), value.into());
@@ -630,18 +578,11 @@ impl Store {
         if !self.is_granted(name) {
             return Err(self.refused(name));
         }
-        let unavailable = format!("{}{name}", Store::UNAVAILABLE);
-        let was_unavailable = self.values.contains_key(&unavailable);
         if self.values.contains_key(name)
-            || was_unavailable
             || self
                 .occupancy(name)
                 .is_some_and(|state| state != crate::presence::Occupancy::Absent)
         {
-            if was_unavailable {
-                self.remember(&unavailable);
-                self.values.remove(&unavailable);
-            }
             self.remember(name);
             self.values.remove(name);
             self.absent(name);
@@ -709,12 +650,7 @@ impl Store {
     /// Whether this scope sees entry `name`: everything, or in a child's
     /// narrowed scope its granted names and their occupancy.
     fn visible(&self, name: &str) -> bool {
-        !self.restricted
-            || self.is_granted(name)
-            || presence::presence_entry(name, &self.presence)
-            || name
-                .strip_prefix(Store::UNAVAILABLE)
-                .is_some_and(|secret| self.is_granted(secret))
+        !self.restricted || self.is_granted(name) || presence::presence_entry(name, &self.presence)
     }
 
     /// Adopt a host snapshot without publishing its values as new writes.
@@ -729,25 +665,9 @@ impl Store {
             .filter(|(name, _)| {
                 !name.starts_with(Store::WINDOW_STATE)
                     && (self.is_granted(name)
-                        || name
-                            .strip_prefix(Store::UNAVAILABLE)
-                            .is_some_and(|secret| self.is_granted(secret))
-                        || (Self::runner_owned(name)
-                            && !name.starts_with(Store::PRESENCE)
-                            && !name.starts_with(Store::UNAVAILABLE)))
+                        || (Self::runner_owned(name) && !name.starts_with(Store::PRESENCE)))
             })
             .collect();
-        let stale: Vec<String> = next
-            .keys()
-            .filter(|name| {
-                name.strip_prefix(Store::UNAVAILABLE)
-                    .is_some_and(|secret| next.contains_key(secret))
-            })
-            .cloned()
-            .collect();
-        for key in stale {
-            next.remove(&key);
-        }
         for (name, value) in self.values.iter() {
             if name.starts_with(Store::PRESENCE) || name.starts_with(Store::WINDOW_STATE) {
                 next.insert(name.clone(), value.clone());
@@ -763,9 +683,7 @@ impl Store {
                 continue;
             }
             change.any = true;
-            change.read |= !Self::runner_owned(&name)
-                || name.starts_with(Store::PRESENCE)
-                || name.starts_with(Store::UNAVAILABLE);
+            change.read |= !Self::runner_owned(&name) || name.starts_with(Store::PRESENCE);
             self.remember(&name);
             match next.get(&name) {
                 Some(value) => {
@@ -1190,57 +1108,5 @@ mod tests {
                 .read
         );
         assert_eq!(store.revision(), revision + 1);
-    }
-
-    #[test]
-    fn unreadable_secret_fails_closed_until_unlocked_or_written() {
-        let unavailable = format!("{}token", Store::UNAVAILABLE);
-        let mut store = Store::new(
-            "secret.keep token\n",
-            [(unavailable.clone(), b"1".to_vec())],
-        );
-        assert!(store.has_unavailable());
-        assert!(store.opened_with_secrets());
-        assert_eq!(
-            store.read("token"),
-            Err(StoreError::Unavailable("token".into()))
-        );
-        assert_eq!(
-            store.try_has("token"),
-            Err(StoreError::Unavailable("token".into()))
-        );
-        assert_eq!(store.get("token"), None);
-        assert_eq!(
-            store.take_failed_read(),
-            Some(StoreError::Unavailable("token".into()))
-        );
-        assert!(!store.has("token"));
-        assert_eq!(
-            store.take_failed_read(),
-            Some(StoreError::Unavailable("token".into()))
-        );
-        let call_snap = store.call_snapshot(&["token".into()]);
-        assert_eq!(call_snap, vec![(unavailable.clone(), b"1".to_vec())]);
-        // Transitioning from unavailable to confirmed absent must still bump revision
-        // so store-reading resources re-ask after unlock.
-        let before = store.revision();
-        let change = store.refresh_snapshot(Vec::new());
-        assert!(change.any && change.read);
-        assert_eq!(store.revision(), before + 1);
-        assert!(!store.has_unavailable());
-        assert_eq!(store.read("token"), Ok(None));
-        assert_eq!(store.try_has("token"), Ok(false));
-        // Writing over an unavailable secret clears the marker (and restores on rollback).
-        let mut store = Store::new("secret.keep token\n", [(unavailable, b"1".to_vec())]);
-        let cp = store.checkpoint();
-        store.set("token", "fresh").unwrap();
-        assert!(!store.has_unavailable());
-        assert_eq!(store.read("token"), Ok(Some("fresh")));
-        store.restore(cp);
-        assert!(store.has_unavailable());
-        assert_eq!(
-            store.read("token"),
-            Err(StoreError::Unavailable("token".into()))
-        );
     }
 }

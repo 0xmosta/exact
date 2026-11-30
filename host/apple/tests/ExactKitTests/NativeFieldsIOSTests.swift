@@ -601,29 +601,5 @@ final class NativeFieldsIOSTests: XCTestCase {
         area.applyStyle([:])
         XCTAssertNil(text.placeholderColor, "no row: UIKit's again")
     }
-
-    /// #2301: `writingsuggestions="false"` turns off Writing Tools and inline
-    /// predictions on `input` and `textarea`; clearing it restores `.default`.
-    func testWritingSuggestionsFalseDisablesWritingToolsAndInlinePrediction() throws {
-        let session = ExactApp.shared.makeSession(label: "writing-suggestions")
-        defer { session.destroy() }
-        let input = NodeView(id: 1, kind: "input", presenter: session.presenter)
-        input.applyProps(set: ["writingSuggestions": "false"], clear: [])
-        let field = try XCTUnwrap(input.field)
-        XCTAssertEqual(field.inlinePredictionType, .no)
-        if #available(iOS 18.0, *) { XCTAssertEqual(field.writingToolsBehavior, .none) }
-        input.applyProps(set: [:], clear: ["writingSuggestions"])
-        XCTAssertEqual(field.inlinePredictionType, .default)
-        if #available(iOS 18.0, *) { XCTAssertEqual(field.writingToolsBehavior, .default) }
-
-        let area = NodeView(id: 2, kind: "textarea", presenter: session.presenter)
-        area.applyProps(set: ["writingSuggestions": "false"], clear: [])
-        let tv = try XCTUnwrap(area.textArea)
-        XCTAssertEqual(tv.inlinePredictionType, .no)
-        if #available(iOS 18.0, *) { XCTAssertEqual(tv.writingToolsBehavior, .none) }
-        area.applyProps(set: [:], clear: ["writingSuggestions"])
-        XCTAssertEqual(tv.inlinePredictionType, .default)
-        if #available(iOS 18.0, *) { XCTAssertEqual(tv.writingToolsBehavior, .default) }
-    }
 }
 #endif

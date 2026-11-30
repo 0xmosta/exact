@@ -655,7 +655,6 @@ impl<D: DataSource> Host<D> {
             .map(|p| p.settle(&mut runner))
             .transpose()?
             .unwrap_or_default();
-        let store_refresh_pending = runner.store().has_unavailable();
         let mut host = Host {
             launch_store: None,
             widget_changed: links.io.map(|io| io.widget_changed),
@@ -739,7 +738,7 @@ impl<D: DataSource> Host<D> {
             now_ms: 0.0,
             data_activated: false,
             source_prepared: None,
-            store_refresh_pending,
+            store_refresh_pending: false,
             store_activation_pending: false,
             store_retry_names: Vec::new(),
             preload_wake: Default::default(),

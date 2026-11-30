@@ -614,9 +614,15 @@ impl Drop for Failures {
     }
 }
 
-/// One writer thread persists kept answers off the main thread, coalescing to
-/// the latest value per key (LLP 1027 D4); launches and orderly exits wait via
-/// `flush_kept`, and any answer lost to a crash is fetched again.
+/// The runner's kept answers are a cache of settled data (LLP 1027 D4), and
+/// a commit wrote each one to disk before it returned: a file, a rename and
+/// a sync per answer, while the main thread waited on the commit (62 ms of
+/// a chat's opening frame on the Signal clone). One thread writes them
+/// instead. What waits is one value per platform and key, the last kept
+/// (a later write replaces a waiting one), so a store that changes faster
+/// than the disk holds no more than its keys, and the last kept is the last
+/// written. A launch's snapshot and the process's orderly exit wait for the
+/// writer (`flush_kept`). An answer a crash loses is fetched again.
 struct Kept {
     revision: u64,
     kv: Kv,
@@ -809,22 +815,14 @@ fn read_parts(
     let mut complete = true;
     let mut omitted = Vec::new();
     for name in secrets.names() {
-        let unavailable = format!("{}{name}", Store::UNAVAILABLE);
         match secrets.get(name) {
             Ok(Some(value)) => {
-                values.remove(&unavailable);
                 values.insert(name.to_owned(), value.into_bytes());
             }
             Ok(None) => {
-                values.remove(&unavailable);
                 values.remove(name);
             }
-            Err(_) => {
-                complete = false;
-                if !values.contains_key(name) {
-                    values.insert(unavailable, b"1".to_vec());
-                }
-            }
+            Err(_) => complete = false,
         }
     }
     read_kv(

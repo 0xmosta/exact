@@ -1044,54 +1044,64 @@ fn text_color_inherits_through_reparenting_and_cleared_overrides() {
 
 #[test]
 fn spelling_hint_inherits_without_losing_authored_values() {
-    for prop in [PropId::Spellcheck, PropId::WritingSuggestions] {
-        let read = |k: &Kernel| {
-            let n = k.node(4).unwrap();
-            if prop == PropId::Spellcheck {
-                n.spellcheck()
-            } else {
-                n.writing_suggestions()
-            }
-        };
-        let mut k = build();
-        let hint = |id, value: &str| Op::SetProp {
-            id,
-            prop,
-            value: value.into(),
-        };
-        assert_eq!(read(&k), None);
-        k.apply(0, 2, &[hint(1, "FaLsE"), hint(2, ""), hint(4, " true")])
-            .unwrap();
-        assert_eq!(read(&k), Some(false));
-        assert_eq!(k.node(4).unwrap().props.str(prop), Some(" true"));
-        k.apply(
-            0,
-            3,
-            &[
-                Op::SetChildren {
-                    id: 3,
-                    children: vec![],
-                },
-                Op::SetChildren {
-                    id: 2,
-                    children: vec![4],
-                },
-            ],
-        )
+    let mut k = build();
+    let hint = |id, value: &str| Op::SetProp {
+        id,
+        prop: PropId::Spellcheck,
+        value: value.into(),
+    };
+    assert_eq!(k.node(4).unwrap().spellcheck(), None);
+    k.apply(0, 2, &[hint(1, "FaLsE"), hint(2, ""), hint(4, " true")])
         .unwrap();
-        assert_eq!(read(&k), Some(true));
-        k.apply(0, 4, &[hint(4, "false")]).unwrap();
-        assert_eq!(read(&k), Some(false));
-        k.apply(0, 5, &[Op::ClearProp { id: 4, prop }]).unwrap();
-        assert_eq!(read(&k), Some(true));
-        k.apply(
-            0,
-            6,
-            &[Op::ClearProp { id: 2, prop }, Op::ClearProp { id: 1, prop }],
-        )
-        .unwrap();
-        assert_eq!(read(&k), None);
-    }
+    assert_eq!(k.node(4).unwrap().spellcheck(), Some(false));
+    assert_eq!(
+        k.node(4).unwrap().props.str(PropId::Spellcheck),
+        Some(" true")
+    );
+    k.apply(
+        0,
+        3,
+        &[
+            Op::SetChildren {
+                id: 3,
+                children: vec![],
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![4],
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(k.node(4).unwrap().spellcheck(), Some(true));
+    k.apply(0, 4, &[hint(4, "false")]).unwrap();
+    assert_eq!(k.node(4).unwrap().spellcheck(), Some(false));
+    k.apply(
+        0,
+        5,
+        &[Op::ClearProp {
+            id: 4,
+            prop: PropId::Spellcheck,
+        }],
+    )
+    .unwrap();
+    assert_eq!(k.node(4).unwrap().spellcheck(), Some(true));
+    k.apply(
+        0,
+        6,
+        &[
+            Op::ClearProp {
+                id: 2,
+                prop: PropId::Spellcheck,
+            },
+            Op::ClearProp {
+                id: 1,
+                prop: PropId::Spellcheck,
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(k.node(4).unwrap().spellcheck(), None);
 }
 
 #[test]

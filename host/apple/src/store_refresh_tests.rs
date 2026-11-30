@@ -89,32 +89,3 @@ fn refresh_keeps_unreadable_values_and_cap_omissions_but_deletes_confirmed_absen
     );
     assert_eq!(read.values, vec![("exact.kept.feed".into(), b"kept".to_vec())], "only the confirmed secret and state absences delete; the cap retains the previous kept answer");
 }
-
-#[test]
-fn cold_unreadable_secret_is_marked_unavailable_and_clears_on_unlock() {
-    let faults = Arc::new(Faults::default());
-    let host = Host::new()
-        .with_secret_store(Box::new(FaultSecrets(faults.clone())))
-        .with_kv_store(Box::new(FaultKv(faults.clone())));
-    let bindings = endow_in(host, "secret.keep token").unwrap();
-    let platform = Platform::of(&bindings);
-    faults.secrets.set("token", "session-1").unwrap();
-    faults.mode.store(1, Ordering::SeqCst);
-    let cold = platform.snapshot(Vec::new());
-    assert!(!cold.complete);
-    assert_eq!(
-        cold.values,
-        vec![(format!("{}token", Store::UNAVAILABLE), b"1".to_vec())]
-    );
-    faults.mode.store(0, Ordering::SeqCst);
-    let unlocked = platform.snapshot(cold.values.clone());
-    assert!(unlocked.complete);
-    assert_eq!(
-        unlocked.values,
-        vec![("token".into(), b"session-1".to_vec())]
-    );
-    faults.secrets.forget("token").unwrap();
-    let absent = platform.snapshot(cold.values);
-    assert!(absent.complete);
-    assert!(absent.values.is_empty());
-}

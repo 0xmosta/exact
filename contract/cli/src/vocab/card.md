@@ -54,7 +54,7 @@ text | markup | selectionchange
 image | alt | load
 button | disabled buttonStyle destructive | press
 link | href | press
-input textarea | value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker | input change select selectionchange beforeinput
+input textarea | value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck autofocus disabled readonly emojiPicker | input change select selectionchange beforeinput
 input | type min max step checked name accept multiple | submit
 textarea | rows markup
 select | value disabled | change

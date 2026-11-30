@@ -134,30 +134,5 @@ final class AutocorrectMacTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(unsaid))
         XCTAssertEqual(editor.isContinuousSpellCheckingEnabled, spelling, "the editor's own again")
     }
-
-    func testWritingSuggestionsFalseTurnsOffInlinePredictionAndWritingTools() throws {
-        let p = presenter()
-        let area = try XCTUnwrap(p.views[3]?.textArea), node = try XCTUnwrap(p.views[3])
-        if #available(macOS 14.0, *) {
-            let initialPred = area.inlinePredictionType
-            node.applyProps(set: ["writingSuggestions": "false"], clear: [])
-            XCTAssertEqual(area.inlinePredictionType, .no)
-            if #available(macOS 15.0, *) { XCTAssertEqual(area.writingToolsBehavior, .none) }
-            node.applyProps(set: [:], clear: ["writingSuggestions"])
-            XCTAssertEqual(area.inlinePredictionType, initialPred)
-        }
-        p.views[4]?.applyProps(set: ["writingSuggestions": "false"], clear: [])
-        let off = try XCTUnwrap(p.views[4]?.field), unsaid = try XCTUnwrap(p.views[5]?.field)
-        XCTAssertTrue(window.makeFirstResponder(unsaid))
-        let editor = try XCTUnwrap(unsaid.currentEditor() as? NSTextView)
-        if #available(macOS 14.0, *) {
-            let initialPred = editor.inlinePredictionType
-            XCTAssertTrue(window.makeFirstResponder(off))
-            XCTAssertEqual(editor.inlinePredictionType, .no)
-            if #available(macOS 15.0, *) { XCTAssertEqual(editor.writingToolsBehavior, .none) }
-            XCTAssertTrue(window.makeFirstResponder(unsaid))
-            XCTAssertEqual(editor.inlinePredictionType, initialPred)
-        }
-    }
 }
 #endif

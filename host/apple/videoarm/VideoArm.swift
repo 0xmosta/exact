@@ -546,7 +546,7 @@ private final class VideoArm: NSObject, NowPlayingPlayer {
         // or ended). The queue advances into the item's copy; a seek to the
         // start instead leaves an audible gap.
         set(\.actionAtItemEnd, bool("loop") ? .advance : .pause)
-        if changed("poster") { loadPoster(keepExisting: !changed("src")) }
+        if changed("poster") { loadPoster() }
         if changed("dynamicRangeLimit") { applyDynamicRange() }
         if changed("src") {
             wantsPlay = props["paused"].map { $0 == "false" } ?? bool("autoplay")
@@ -900,11 +900,11 @@ private final class VideoArm: NSObject, NowPlayingPlayer {
     /// asked; `NSImage` keeps it (LLP 1100 D11). A remote one is fetched
     /// through the shared HTTP cache; either is decoded here, off the main
     /// thread.
-    func loadPoster(keepExisting: Bool = false) {
+    func loadPoster() {
         posterGeneration += 1
         let token = posterGeneration
-        guard let source = props["poster"], let url = URL(string: source) else { poster.image = nil; poster.isHidden = true; return }
-        if !keepExisting { poster.image = nil; poster.isHidden = true }
+        poster.image = nil; poster.isHidden = true
+        guard let source = props["poster"], let url = URL(string: source) else { return }
         let show: (Data?) -> Void = { [weak self] data in
             #if !os(macOS)
             let image = data.flatMap { data -> UIImage? in
@@ -917,8 +917,7 @@ private final class VideoArm: NSObject, NowPlayingPlayer {
             let image = data.flatMap { NSImage(data: $0) }
             #endif
             DispatchQueue.main.async {
-                guard let self, !self.invalidated, self.posterGeneration == token else { return }
-                guard let image else { self.poster.image = nil; self.poster.isHidden = true; return }
+                guard let self, !self.invalidated, self.posterGeneration == token, let image else { return }
                 self.poster.image = image
                 self.poster.frame = self.posterFrame
                 self.applyDynamicRange()

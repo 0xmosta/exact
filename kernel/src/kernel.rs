@@ -264,20 +264,9 @@ impl<'a> NodeRef<'a> {
     /// Empty means true; missing/invalid values inherit. None leaves the
     /// editor's platform/user default in charge, without changing authored props.
     pub fn spellcheck(&self) -> Option<bool> {
-        self.inherited_html_bool(PropId::Spellcheck)
-    }
-
-    /// The nearest explicit HTML `writingsuggestions` hint in the logical tree
-    /// (HTML Living Standard §6.10.2). Empty means true; missing/invalid values
-    /// inherit; None leaves the platform default in charge.
-    pub fn writing_suggestions(&self) -> Option<bool> {
-        self.inherited_html_bool(PropId::WritingSuggestions)
-    }
-
-    fn inherited_html_bool(&self, prop: PropId) -> Option<bool> {
         let mut slot = Some(self.slot);
         while let Some(current) = slot {
-            if let Some(value) = self.arena.props(current).str(prop) {
+            if let Some(value) = self.arena.props(current).str(PropId::Spellcheck) {
                 if value.is_empty() || value.eq_ignore_ascii_case("true") {
                     return Some(true);
                 }

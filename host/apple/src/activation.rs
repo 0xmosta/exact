@@ -165,10 +165,6 @@ impl<D: DataSource> Host<D> {
         // A name the disk still holds as it was when its write failed has no
         // peer write to adopt: the session keeps the value it still owes.
         for write in &self.pending_store_writes {
-            let unavailable = format!("{}{}", exact_runner::Store::UNAVAILABLE, write.name);
-            if read.values.iter().any(|(name, _)| name == &unavailable) {
-                continue;
-            }
             let held = read.values.iter().position(|(name, _)| name == &write.name);
             let on_disk = held.map(|i| &read.values[i].1);
             if self
@@ -192,10 +188,6 @@ impl<D: DataSource> Host<D> {
     fn store_read_finished(&mut self, read: crate::store::StoreRead) {
         // An accepted peer value supersedes the local value still owed to disk.
         self.pending_store_writes.retain(|write| {
-            let unavailable = format!("{}{}", exact_runner::Store::UNAVAILABLE, write.name);
-            if read.values.iter().any(|(name, _)| name == &unavailable) {
-                return true;
-            }
             let retained = read
                 .values
                 .iter()
