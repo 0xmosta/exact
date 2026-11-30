@@ -260,6 +260,7 @@ export function helperClassifications(group) {
     ["runner:runner/src/runner/source.rs", "Native::library_load_time Native::record_library_load"],
     ["runner:runner/src/sandbox.rs", "device line"],
     ["runner:runner/src/stdlib.rs", "format_time_iso format_time_two_digit"],
+    ["runner:runner/src/storage.rs", "AppPath::canonical AppPath::components AppPath::join_under AppPath::root AppRoot::index AppRoot::name AppRoot::parse StorageRoots::new StorageRoots::resolve StorageRoots::resolve_dir StorageRoots::root_dir parse_app_dir parse_app_path validate_component"],
     ["runner:runner/src/uses.rs", "sources_can_be_remote"],
     ["runner:runner/src/vm.rs", "Owned::request Owned::send Owned::shared"],
   ]),

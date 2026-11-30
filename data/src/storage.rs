@@ -1,6 +1,271 @@
-//! Portable storage requests; handles stay inside their host (LLP 1027.001 D2).
+//! Portable storage requests and canonical native `app:/` path helpers
+//! (LLP 1027.001 D2).
+pub use exact_runner::storage::{
+    parse_app_dir, parse_app_path, validate_component, AppPath, AppPathError, AppRoot,
+    StorageRoots, MAX_APP_PATH_BYTES,
+};
 use exact_runner::{Outcome, Request};
 use serde_json::{json, Value};
+
+#[cfg(not(target_arch = "wasm32"))]
+fn app_path_io_error(err: AppPathError) -> std::io::Error {
+    let kind = match err {
+        AppPathError::Symlink => std::io::ErrorKind::PermissionDenied,
+        AppPathError::NotADirectory => std::io::ErrorKind::NotADirectory,
+        AppPathError::Io(k) => k,
+        _ => std::io::ErrorKind::InvalidInput,
+    };
+    std::io::Error::new(kind, err)
+}
+
+/// Open an existing regular file at a strict `app:/` path beneath `roots`
+/// without following symbolic links below the host-supplied root directory.
+///
+/// Native-only: Wasm data modules perform storage via [`request`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn open_read(roots: &StorageRoots, path: &str) -> std::io::Result<std::fs::File> {
+    let parsed = parse_app_path(path).map_err(app_path_io_error)?;
+    #[cfg(unix)]
+    {
+        open_read_unix(roots.root_dir(parsed.root()), parsed.components())
+    }
+    #[cfg(not(unix))]
+    {
+        let resolved = roots.resolve(path).map_err(app_path_io_error)?;
+        let meta = std::fs::symlink_metadata(&resolved)?;
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                AppPathError::Symlink,
+            ));
+        }
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::IsADirectory,
+                "app:/ path is not a regular file",
+            ));
+        }
+        std::fs::OpenOptions::new().read(true).open(&resolved)
+    }
+}
+
+/// Atomically write `bytes` to a strict `app:/` file path beneath `roots`,
+/// creating missing subdirectories and refusing any symbolic link below the
+/// host-supplied root directory.
+///
+/// Native-only: Wasm data modules perform storage via [`request`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_atomic(roots: &StorageRoots, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let parsed = parse_app_path(path).map_err(app_path_io_error)?;
+    #[cfg(unix)]
+    {
+        write_atomic_unix(roots.root_dir(parsed.root()), parsed.components(), bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        use std::io::Write;
+        let root_dir = roots.root_dir(parsed.root());
+        std::fs::create_dir_all(root_dir)?;
+        let resolved = roots.resolve(path).map_err(app_path_io_error)?;
+        let parent = resolved.parent().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing parent")
+        })?;
+        std::fs::create_dir_all(parent)?;
+        if let Ok(meta) = std::fs::symlink_metadata(&resolved) {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    AppPathError::Symlink,
+                ));
+            }
+            if meta.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::IsADirectory,
+                    "cannot overwrite a directory",
+                ));
+            }
+        }
+        let staged = parent.join(staging_name()?);
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&staged)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&staged, &resolved)
+        })();
+        if write_result.is_err() {
+            let _ = std::fs::remove_file(&staged);
+        }
+        write_result
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn staging_name() -> std::io::Result<String> {
+    let mut rand = [0u8; 12];
+    getrandom::fill(&mut rand)
+        .map_err(|e| std::io::Error::other(format!("entropy unavailable: {e}")))?;
+    let mut hex = String::with_capacity(14 + rand.len() * 2);
+    hex.push_str(".exact-atomic-");
+    for byte in rand {
+        use std::fmt::Write;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
+#[cfg(unix)]
+fn c_component(part: &str) -> std::io::Result<std::ffi::CString> {
+    std::ffi::CString::new(part)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))
+}
+
+#[cfg(unix)]
+fn open_dir_root_unix(root: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    // Allow symlinks in the host-supplied root itself (e.g. /var -> /private/var).
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(root)
+}
+
+#[cfg(unix)]
+fn openat_unix(
+    dir: &std::fs::File,
+    name: &str,
+    flags: i32,
+    mode: u32,
+) -> std::io::Result<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let cname = c_component(name)?;
+    // SAFETY: `dir` is an open directory fd and `cname` is a NUL-terminated string.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            cname.as_ptr(),
+            flags | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            mode,
+        )
+    };
+    if fd < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        // SAFETY: `fd` was just returned as a fresh owned file descriptor by `openat`.
+        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+}
+
+#[cfg(unix)]
+fn open_read_unix(root: &std::path::Path, components: &[String]) -> std::io::Result<std::fs::File> {
+    let (leaf, parents) = components.split_last().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, AppPathError::EmptyPath)
+    })?;
+    let mut dir = open_dir_root_unix(root)?;
+    for part in parents {
+        dir = openat_unix(&dir, part, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+    }
+    let file = openat_unix(&dir, leaf, libc::O_RDONLY, 0)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "app:/ path is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn write_atomic_unix(
+    root: &std::path::Path,
+    components: &[String],
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let (leaf, parents) = components.split_last().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, AppPathError::EmptyPath)
+    })?;
+    std::fs::create_dir_all(root)?;
+    let mut dir = open_dir_root_unix(root)?;
+    for part in parents {
+        let cname = c_component(part)?;
+        // SAFETY: `dir` is an open directory fd and `cname` is NUL-terminated.
+        let rc = unsafe { libc::mkdirat(dir.as_raw_fd(), cname.as_ptr(), 0o700) };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(err);
+            }
+        }
+        dir = openat_unix(&dir, part, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+    }
+    let leaf_c = c_component(leaf)?;
+    // Refuse replacing an existing symlink or directory at the target leaf.
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `dir` is open, `leaf_c` is NUL-terminated, `stat` is valid writable storage.
+    if unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            leaf_c.as_ptr(),
+            &mut stat,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    } == 0
+    {
+        let kind = stat.st_mode & libc::S_IFMT;
+        if kind == libc::S_IFLNK {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                AppPathError::Symlink,
+            ));
+        }
+        if kind == libc::S_IFDIR {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::IsADirectory,
+                "cannot overwrite a directory",
+            ));
+        }
+    }
+    let staged = staging_name()?;
+    let staged_c = c_component(&staged)?;
+    let mut file = openat_unix(
+        &dir,
+        &staged,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+        0o600,
+    )?;
+    let write_result = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        // SAFETY: `dir` is an open directory fd and both names are NUL-terminated.
+        if unsafe {
+            libc::renameat(
+                dir.as_raw_fd(),
+                staged_c.as_ptr(),
+                dir.as_raw_fd(),
+                leaf_c.as_ptr(),
+            )
+        } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        let _ = dir.sync_all();
+        Ok(())
+    })();
+    if write_result.is_err() {
+        // SAFETY: `dir` is open and `staged_c` is NUL-terminated.
+        unsafe {
+            libc::unlinkat(dir.as_raw_fd(), staged_c.as_ptr(), 0);
+        }
+    }
+    write_result
+}
 
 /// Bounded serialized request/result, including byte representation overhead.
 pub const MAX_BYTES: usize = exact_runner::MAX_HOST_WORK_BYTES;
@@ -351,5 +616,79 @@ mod seed_tests {
             std::env::remove_var("EXACT_AGENT_STORED_FILE");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn open_read_and_write_atomic_enforce_boundaries_and_symlink_safety() {
+        use std::io::Read;
+        let base = std::env::temp_dir().join(format!("exact-data-storage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let cache = base.join("cache");
+        let tmp = base.join("tmp");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "top-secret").unwrap();
+
+        let roots = StorageRoots::new(&data, &cache, &tmp);
+
+        // Missing parents and roots are created on write_atomic and read back via open_read.
+        write_atomic(&roots, "app:/data/nested/note.txt", b"hello").unwrap();
+        let mut content = String::new();
+        open_read(&roots, "app:/data/nested/note.txt")
+            .unwrap()
+            .read_to_string(&mut content)
+            .unwrap();
+        assert_eq!(content, "hello");
+
+        // Atomic overwrite replaces content cleanly without leaving staging files behind.
+        write_atomic(&roots, "app:/data/nested/note.txt", b"updated").unwrap();
+        content.clear();
+        open_read(&roots, "app:/data/nested/note.txt")
+            .unwrap()
+            .read_to_string(&mut content)
+            .unwrap();
+        assert_eq!(content, "updated");
+        let entries: Vec<_> = std::fs::read_dir(data.join("nested"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["note.txt"]);
+
+        // Directories, traversal, and Windows reserved names are refused.
+        assert!(open_read(&roots, "app:/data/nested").is_err());
+        assert!(write_atomic(&roots, "app:/data/nested", b"x").is_err());
+        assert!(open_read(&roots, "app:/data/../outside/secret.txt").is_err());
+        assert!(write_atomic(&roots, "app:/data/CON.txt", b"x").is_err());
+        assert!(write_atomic(&roots, "app:/data/.exact-staging/x", b"x").is_err());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.join("secret.txt"), data.join("link-file.txt"))
+                .unwrap();
+            std::os::unix::fs::symlink(&outside, data.join("link-dir")).unwrap();
+            assert!(open_read(&roots, "app:/data/link-file.txt").is_err());
+            assert!(write_atomic(&roots, "app:/data/link-file.txt", b"clobber").is_err());
+            assert!(open_read(&roots, "app:/data/link-dir/secret.txt").is_err());
+            assert!(write_atomic(&roots, "app:/data/link-dir/new.txt", b"clobber").is_err());
+            assert_eq!(
+                std::fs::read_to_string(outside.join("secret.txt")).unwrap(),
+                "top-secret"
+            );
+
+            // Symlinks in the host-supplied root itself are permitted.
+            let root_link = base.join("data-root-link");
+            std::os::unix::fs::symlink(&data, &root_link).unwrap();
+            let linked_roots = StorageRoots::new(&root_link, &cache, &tmp);
+            let mut via_link = String::new();
+            open_read(&linked_roots, "app:/data/nested/note.txt")
+                .unwrap()
+                .read_to_string(&mut via_link)
+                .unwrap();
+            assert_eq!(via_link, "updated");
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

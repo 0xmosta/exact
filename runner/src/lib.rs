@@ -111,6 +111,7 @@ pub mod share;
 pub mod share_ack;
 pub mod sound;
 pub mod stdlib;
+pub mod storage;
 pub mod store;
 pub mod stream_timing;
 pub mod strings;

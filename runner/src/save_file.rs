@@ -132,22 +132,15 @@ impl SaveFile {
     }
 }
 
-/// `app:/<root>/<file…>` with no empty, `.` or `..` segment.
+/// `app:/<root>/<file…>` validated by [`crate::storage::parse_app_path`].
 pub(crate) fn plain_app_path(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix("app:/") else {
-        return false;
-    };
-    let parts: Vec<&str> = rest.split('/').collect();
-    parts.len() >= 2
-        && parts
-            .iter()
-            .all(|p| !p.is_empty() && *p != "." && *p != ".." && !p.contains('\0'))
+    crate::storage::parse_app_path(path).is_ok()
 }
 
-/// An `app:/` directory, `app:/<root>` or one below it: one whose files
-/// [`plain_app_path`] admits. One trailing `/` names the same directory.
+/// An `app:/` directory, `app:/<root>` or one below it, validated by
+/// [`crate::storage::parse_app_dir`]. One trailing `/` names the same directory.
 pub(crate) fn plain_app_directory(path: &str) -> bool {
-    plain_app_path(&format!("{}/f", path.strip_suffix('/').unwrap_or(path)))
+    crate::storage::parse_app_dir(path).is_ok()
 }
 
 /// Whether an `fs.read` or `fs.write` line of `grants` admits `path`, as

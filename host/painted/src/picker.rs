@@ -18,28 +18,9 @@ mod windows;
 pub(crate) use windows::local_app_data;
 
 fn identity(name: &str) -> bool {
-    !matches!(name, "" | "." | "..")
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
-        && leaf(name)
-}
-
-fn leaf(name: &str) -> bool {
-    !(name.is_empty() || matches!(name, "." | "..") || name.contains('\0')) && platform_leaf(name)
-}
-
-#[cfg(windows)]
-fn platform_leaf(name: &str) -> bool {
-    let mut parts = Path::new(name).components();
-    exact_grants::WindowsPath::validate_component(name).is_ok()
-        && matches!(parts.next(), Some(std::path::Component::Normal(_)))
-        && parts.next().is_none()
-}
-
-#[cfg(not(windows))]
-fn platform_leaf(_: &str) -> bool {
-    true
+    name.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+        && exact_runner::storage::validate_component(name).is_ok()
 }
 
 /// Whether a `showPicker` is held for the agent: `EXACT_AGENT=1`, which a
@@ -490,9 +471,13 @@ pub(crate) fn publish_from(path: &str, source: &std::path::Path, roots: [PathBuf
         ibex2::grant::GrantSet::parse("fs.write app:/data\nfs.write app:/cache\nfs.write app:/tmp")
             .expect("the app roots' write grants parse")
     });
-    let (Some((index, _)), Some((parent, _))) = (parse(path), path.rsplit_once('/')) else {
+    let (Ok(parsed), Some((parent, _))) = (
+        exact_runner::storage::parse_app_path(path),
+        path.rsplit_once('/'),
+    ) else {
         return false;
     };
+    let index = parsed.root().index();
     // Published is the staged file itself at `path`, whatever the rename's
     // own answer: it renames before syncing the directories, and it takes a
     // file already at `path` with no source for its own earlier rename.
@@ -538,28 +523,10 @@ pub(crate) fn place_from(path: &str, roots: [PathBuf; 3]) -> Option<PathBuf> {
     if open_from(path, || roots.clone()).is_some() {
         return resolve_from(path, || roots);
     }
-    let (index, parts) = parse(path)?;
-    let mut at = roots.into_iter().nth(index)?;
-    // The root is the host's, opened as `open_from` opens it: its own
-    // links followed.
-    match std::fs::metadata(&at) {
-        Ok(meta) if meta.is_dir() => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Some(parts.iter().fold(at, |p, part| p.join(part)))
-        }
-        _ => return None,
-    }
-    for (i, part) in parts.iter().enumerate() {
-        at.push(part);
-        match std::fs::symlink_metadata(&at) {
-            Ok(meta) if meta.is_dir() => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Some(parts[i + 1..].iter().fold(at, |p, part| p.join(part)))
-            }
-            _ => return None,
-        }
-    }
-    Some(at)
+    let [data, cache, tmp] = roots;
+    exact_runner::storage::StorageRoots::new(data, cache, tmp)
+        .resolve(path)
+        .ok()
 }
 
 /// The app roots' read grants, which [`open`] reads under.
@@ -569,32 +536,18 @@ static APP_READ: std::sync::LazyLock<ibex2::grant::GrantSet> = std::sync::LazyLo
 });
 
 fn open_from(path: &str, roots: impl FnOnce() -> [PathBuf; 3]) -> Option<std::fs::File> {
-    let (index, _) = parse(path)?;
-    let root = roots().into_iter().nth(index)?;
+    let parsed = exact_runner::storage::parse_app_path(path).ok()?;
+    let root = roots().into_iter().nth(parsed.root().index())?;
     // The named root stands for all three: another may not exist yet (a
     // picked photo's `app:/tmp` before any storage request made `app:/data`).
     let directories = ibex2::stdlib::app_fs::AppDirectories::new(&root, &root, &root).ok()?;
     directories.open_file(&APP_READ, path).ok()
 }
 
-/// The root an `app:/` path is under, by index, and its names below it.
-fn parse(path: &str) -> Option<(usize, Vec<&str>)> {
-    let rest = path.strip_prefix("app:/")?;
-    let (dir, rest) = rest.split_once('/')?;
-    let index = match dir {
-        "data" => 0,
-        "cache" => 1,
-        "tmp" => 2,
-        _ => return None,
-    };
-    let parts: Vec<&str> = rest.split('/').collect();
-    parts.iter().all(|p| leaf(p)).then_some((index, parts))
-}
-
 fn resolve_from(path: &str, roots: impl FnOnce() -> [PathBuf; 3]) -> Option<PathBuf> {
-    let (index, parts) = parse(path)?;
-    let root = roots().into_iter().nth(index)?;
-    Some(parts.iter().fold(root, |p, part| p.join(part)))
+    let parsed = exact_runner::storage::parse_app_path(path).ok()?;
+    let [data, cache, tmp] = roots();
+    Some(parsed.join_under(&exact_runner::storage::StorageRoots::new(data, cache, tmp)))
 }
 
 /// A picked image's pixel size from its header, without decoding: PNG,

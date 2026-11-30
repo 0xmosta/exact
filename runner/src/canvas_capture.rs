@@ -370,22 +370,9 @@ pub(crate) fn from_fetch(request: &mut Request) {
 
 /// Why `path` cannot be written, before any host looks at the canvas.
 pub(crate) fn path_refusal(path: &str) -> Option<String> {
-    let mut parts = path
-        .strip_prefix("app:/")
-        .unwrap_or("")
-        .split('/')
-        .filter(|p| !p.is_empty());
-    let root = matches!(parts.next(), Some("data" | "cache" | "tmp"));
-    let names: Vec<_> = parts.collect();
-    let file = root
-        && !names.is_empty()
-        && !path.ends_with('/')
-        && names
-            .iter()
-            .all(|p| !matches!(*p, "." | "..") && !p.contains('\0'));
     if path.len() > MAX_PATH {
         Some(format!("the path is longer than {MAX_PATH} bytes"))
-    } else if !file {
+    } else if !crate::storage::is_capture_app_path(path) {
         Some(format!("{path:?} is not an app:/ file"))
     } else {
         None
