@@ -687,7 +687,7 @@ component App
 More: docs/recipes/after-a-write.md
 
 ## resource: a read from the data module
-names: sources, fetch, load, useEffect, useQuery, query, transient, keep, no-store, volatile, ephemeral
+names: sources, fetch, load, useEffect, useQuery, query
 
 `resource name = source(args) as shape T else empty()` asks the source in `app.ts`
 (or a declared `source`) and shows its answer as `name`; the arguments are state, so a change asks again. Until the first answer it is
@@ -709,12 +709,20 @@ component App
 
 - `app.ts` answers exactly the shape; a failed fetch is data, not an exception.
   `refresh name` in an action asks again.
-- `transient` after the shape: the answer is never kept for the next launch.
-- `keep` in its place: in an app whose Health, contacts, calendar or photo-library grant
-  keeps no answers, this one is kept; it is the author's word that the answer holds no
-  data from those stores. Elsewhere it changes nothing.
+- `transient` after the shape: never kept for the next launch (`vocab transient`, `keep`).
 
 More: docs/recipes/fetch-loading-error.md
+
+## transient: whether a resource's answer is kept for the next launch
+names: keep, no-store, volatile, ephemeral
+
+A resource's answer is kept for the next launch unless the resource says otherwise, with one
+word after its shape:
+
+- `transient`: the answer is never kept.
+- `keep`: in an app whose Health, contacts, calendar or photo-library grant keeps no answers,
+  this one is kept. It is the author's word that the answer holds no data from those stores.
+  Elsewhere it changes nothing.
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
 names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer

@@ -29,7 +29,7 @@ formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"is
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal: (cents to "12.34"; literal digits)
 formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
-formatTime: formatTime(ms, offset, "short"|"2-digit"|"iso") -> string  ("2:13 PM", "14:13:20"; offset: min east of UTC)
+formatTime: formatTime(ms, offset, "short"|"2-digit"|"iso") -> string  (2:13 PM; offset: min east of UTC)
 frame: (action)
 includes: s.includes(x) -> bool  (text or list)
 indexOf: s.indexOf(x) -> number  (-1 for none)
@@ -83,8 +83,8 @@ component App
 ```
 - `select value=v change=set` holds `option "Label" value="x"`. Tabs: a `row role="tablist"` of `button role="tab" aria-controls="panel-x" aria-selected=… press=…`, each panel a `column role="tabpanel" id="panel-x"`; `routes nav`, `tab`, `select(nav, name)`.
 - `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad its ± key.
-- No announce call: a screen reader reads a mounted `text role="status"` (or `"alert"`) as its text changes (`vocab live`).
-- Not in Contract (ask `vocab <name>`): abs pow sqrt sort reduce find some every contains padStart parseInt.
+- No announce call: a screen reader reads a mounted `text role="status"` (or `"alert"`) as it changes (`vocab live`).
+- Not in Contract: abs pow sqrt sort reduce find some every contains padStart parseInt.
 
 ## how
 ### a second screen, a sheet
