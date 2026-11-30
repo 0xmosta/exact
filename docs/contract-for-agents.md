@@ -6453,6 +6453,12 @@ overrides out of a shipped binary, and an over-the-air update cannot change it.
 Gate a developer-only control on it, and gate what that control reads as well, so
 a production build never asks for it:
 `resource overrides = loadOverrides() when not build.production as shape Overrides`.
+`exactDelivery()` also carries `refusedReason` (string, `""` when none) and
+`refusedSeq` (number, `0` when unknown or none), reporting a typed, non-leaking
+code (`"origin"`, `"network"`, `"signature"`, `"rollback"`, `"bad-bundle"`,
+`"incompatible"`, `"corrupt"`, `"storage"`, `"boot"`, or `"refused"`) and the
+refused candidate's stream sequence when the last update check or boot selection
+was refused; both clear once a subsequent check succeeds or activates.
 
 `exactGeometry(id[, space[, node[, regions]]])` reads a node's geometry from the layout
 just committed (LLP 1123 D6). `space` is `"owner"` (the default, the document's outside

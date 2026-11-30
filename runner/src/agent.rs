@@ -1233,6 +1233,9 @@ fn delivery<D: DataSource>(runner: &Runner<D>, s: &mut String) {
     s.push_str(",\"buildNumber\":");
     quote(&d.build_number, s);
     let _ = write!(s, ",\"production\":{}", d.production);
+    s.push_str(",\"refusedReason\":");
+    quote(&d.refused_reason, s);
+    let _ = write!(s, ",\"refusedSeq\":{}", d.refused_seq);
     s.push_str(",\"L\":");
     quote(&d.store.to_string(), s);
     s.push_str(",\"E\":[");
