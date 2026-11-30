@@ -1030,6 +1030,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                     if let RawWindowHandle::Win32(handle) = handle.as_raw() {
                         p.set_clipboard(Box::new(crate::clipboard::Clipboard::new(
                             handle.hwnd.get(),
+                            self.proxy.clone(),
                         )));
                         let hwnd = handle.hwnd.get();
                         p.set_url_opener(move |url| crate::url::open(hwnd, url));

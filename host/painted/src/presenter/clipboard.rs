@@ -3,10 +3,26 @@ use super::*;
 use crate::surfaces::controls::disabled_control;
 use exact_runner::{FieldSelection, InputDetails, SelectionDirection};
 
+/// Plain text and the document handles offered by a paste.
+#[derive(Default)]
+pub struct Paste {
+    /// The text to offer to the field's default paste.
+    pub text: Option<String>,
+    /// The files to offer to an authored paste handler.
+    pub files: Vec<String>,
+}
+
 /// The clipboard owned by the window's platform adapter.
 pub trait Clipboard {
     /// Read Unicode text, or `None` when the clipboard contains another format.
     fn read_text(&mut self) -> Result<Option<String>, String>;
+    /// Read the paste, collecting files only when an authored listener can use them.
+    fn read_paste(&mut self, _with_files: bool) -> Result<Paste, String> {
+        Ok(Paste {
+            text: self.read_text()?,
+            files: Vec::new(),
+        })
+    }
     /// Replace the clipboard's contents with Unicode text.
     fn write_text(&mut self, text: &str) -> Result<(), String>;
 }
@@ -74,23 +90,34 @@ impl<D: DataSource> Presenter<D> {
             "x" => EventKind::Cut,
             _ => EventKind::Paste,
         };
-        let text = if kind == EventKind::Paste {
-            match self.clipboard.as_mut().unwrap().read_text() {
-                Ok(Some(text)) => text.replace("\r\n", "\n").replace('\r', "\n"),
-                Ok(None) => return true,
+        let listener = self.clipboard_listener(id, kind);
+        let Paste { text, files } = if kind == EventKind::Paste {
+            match self
+                .clipboard
+                .as_mut()
+                .unwrap()
+                .read_paste(listener.is_some())
+            {
+                Ok(paste) => paste,
                 Err(error) => {
                     self.host.log(error);
                     return true;
                 }
             }
         } else {
-            String::new()
+            Paste::default()
         };
+        if kind == EventKind::Paste && text.is_none() && files.is_empty() {
+            return true;
+        }
+        let text = text.map(|text| text.replace("\r\n", "\n").replace('\r', "\n"));
         let from = self.commands.len();
-        if let Some(view) = self.clipboard_listener(id, kind) {
-            let error =
-                self.host
-                    .dispatch_at(view, Event::Clipboard(kind, text.clone(), Vec::new()), now);
+        if let Some(view) = listener {
+            let error = self.host.dispatch_at(
+                view,
+                Event::Clipboard(kind, text.clone().unwrap_or_default(), files),
+                now,
+            );
             if let Some(error) = error.or(self.after_commit()) {
                 self.host.log(error);
                 return true;
@@ -107,15 +134,14 @@ impl<D: DataSource> Presenter<D> {
             return true;
         }
         if kind == EventKind::Paste {
-            self.paste_field(
-                id,
-                &if multiline {
+            if let Some(text) = text {
+                let text = if multiline {
                     text
                 } else {
                     text.replace('\n', "")
-                },
-                now,
-            );
+                };
+                self.paste_field(id, &text, now);
+            }
             return true;
         }
         let value = self.field_text(id);
