@@ -754,6 +754,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// EXACT PATCH 82: is it a form control (a text field or a native
     /// control)? Only its scrollable overflow reads this.
     pub item_is_form_control: bool,
+    /// EXACT PATCH 85: does its measure function answer it by the width offered alone, whatever
+    /// height is offered, as a text whose lines wrap at that width does? Only a tree whose measure
+    /// function never reads the height offered reads this (`TaffyTree::set_heights_free`).
+    pub item_measured_by_width: bool,
     /// Is it a compressible replaced element that is not a replaced element (a form control with
     /// an intrinsic size)? <https://drafts.csswg.org/css-sizing-3/#compressible>
     pub item_is_compressible_replaced: bool,
@@ -891,6 +895,7 @@ impl<S: CheapCloneStr> Style<S> {
         item_is_table: false,
         item_is_replaced: false,
         item_is_form_control: false,
+        item_measured_by_width: false,
         item_is_compressible_replaced: false,
         box_sizing: BoxSizing::BorderBox,
         direction: Direction::Ltr,
