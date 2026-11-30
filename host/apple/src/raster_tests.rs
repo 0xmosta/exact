@@ -137,3 +137,52 @@ fn native_destructor_reenters_charge_release_after_session_shutdown() {
         .charges
         .contains_key(&work.charge));
 }
+
+#[test]
+fn session_control_op_6_updates_process_decode_concurrency() {
+    let _serial = SERIAL.lock().unwrap();
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            Gate::process().set_running_limit(self.0);
+        }
+    }
+    let _restore = Restore(Gate::process().running_limit());
+    let session = session_create(0);
+    let make = |i: u64| RasterDemand {
+        view: i,
+        view_generation: 1,
+        source: i,
+        generation: 1,
+        width: 1,
+        height: 1,
+        natural_width: 1,
+        natural_height: 1,
+        encoded_bytes: 20,
+        header_bytes: 20,
+        stride: 4,
+        scratch_bytes: 4,
+        priority: 0,
+        variant: variant::OWN8,
+    };
+    for i in 1..=5 {
+        assert_ne!(request(session, make(i)), 0);
+    }
+    session_control(1, 6);
+    assert_eq!(Gate::process().running_limit(), 1);
+    let w1 = next_decode(0, 0);
+    assert_ne!(w1.permit, 0);
+    assert_eq!(next_decode(0, 0).permit, 0);
+    session_control(3, 6);
+    assert_eq!(Gate::process().running_limit(), 3);
+    let w2 = next_decode(0, 0);
+    let w3 = next_decode(0, 0);
+    assert_ne!(w2.permit, 0);
+    assert_ne!(w3.permit, 0);
+    assert_eq!(next_decode(0, 0).permit, 0);
+    for w in [w1, w2, w3] {
+        fail(w.permit);
+        charge_release(w.charge);
+    }
+    session_control(session, 3);
+}

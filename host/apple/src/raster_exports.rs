@@ -29,7 +29,7 @@ macro_rules! raster_exports {
         pub extern "C" fn exact_raster_session_retire_generation(id: u64, generation: u64) {
             $crate::raster::session_retire_generation(id, generation)
         }
-        /// Reset, pause, resume, shut down, or trim a raster account.
+        /// Reset, pause, resume, shut down, trim, wake, or set process decode concurrency.
         #[no_mangle]
         pub extern "C" fn exact_raster_session_control(id: u64, op: u32) {
             $crate::raster::session_control(id, op)

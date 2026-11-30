@@ -238,19 +238,32 @@ impl SessionState {
             .count()
     }
 }
-#[derive(Default)]
 struct State {
     sessions: BTreeMap<u64, SessionState>,
     running: usize,
+    running_limit: usize,
+    delivery_cells: usize,
     last_session: u64,
+}
+impl State {
+    fn with_limits(running_limit: usize, delivery_cells: usize) -> Self {
+        Self {
+            sessions: BTreeMap::new(),
+            running: 0,
+            running_limit: running_limit.clamp(1, MAX_RUNNING_DECODES),
+            delivery_cells: delivery_cells.clamp(1, PENDING_JOBS),
+            last_session: 0,
+        }
+    }
 }
 struct GateInner {
     state: Mutex<State>,
     wake: Arc<Wake>,
 }
 
-/// One process-wide admission gate: two running decodes, two delivery cells per
-/// session. Full delivery mailboxes never occupy another session's running slot.
+/// One process-wide admission gate: bounded running decodes globally and
+/// bounded delivery cells per session. Full delivery mailboxes never occupy
+/// another session's running slot.
 #[derive(Clone)]
 pub struct Gate {
     inner: Arc<GateInner>,
@@ -275,11 +288,39 @@ impl Gate {
     }
     /// Isolated gate for tests or an isolated native-image executor.
     pub fn new() -> Self {
+        Self::with_limits(default_running_decodes(), DELIVERY_CELLS)
+    }
+    /// Gate with explicit running-decode (`1..=MAX_RUNNING_DECODES`) and
+    /// per-session delivery-cell (`1..=PENDING_JOBS`) limits.
+    pub fn with_limits(running_limit: usize, delivery_cells: usize) -> Self {
         Self {
             inner: Arc::new(GateInner {
-                state: Mutex::new(State::default()),
+                state: Mutex::new(State::with_limits(running_limit, delivery_cells)),
                 wake: Arc::new(Wake::default()),
             }),
+        }
+    }
+    /// Maximum decodes this gate admits concurrently across all sessions.
+    pub fn running_limit(&self) -> usize {
+        self.inner.state.lock().unwrap().running_limit
+    }
+    /// Maximum unclaimed ready results one session may hold.
+    pub fn delivery_cells(&self) -> usize {
+        self.inner.state.lock().unwrap().delivery_cells
+    }
+    /// Adjust the process-wide running decode limit (`1..=MAX_RUNNING_DECODES`).
+    /// Decodes already in flight finish normally; raising the limit wakes all
+    /// idle workers so newly opened slots fill at once.
+    pub fn set_running_limit(&self, limit: usize) {
+        let limit = limit.clamp(1, MAX_RUNNING_DECODES);
+        let grew = {
+            let mut state = self.inner.state.lock().unwrap();
+            let previous = state.running_limit;
+            state.running_limit = limit;
+            limit > previous
+        };
+        if grew {
+            self.inner.wake.notify_all();
         }
     }
     pub fn session(&self) -> RasterSession {
@@ -321,15 +362,16 @@ impl Gate {
         loop {
             let mut garbage = Vec::new();
             let mut state = self.inner.state.lock().unwrap();
-            if state.running == RUNNING_DECODES {
+            if state.running >= state.running_limit {
                 return None;
             }
+            let delivery_cells = state.delivery_cells;
             let mut sessions: Vec<_> = state.sessions.keys().copied().collect();
             sessions.sort_by_key(|id| (*id <= state.last_session, *id));
             let mut selected = None;
             'sessions: for id in sessions {
                 let session = state.sessions.get_mut(&id).unwrap();
-                if session.closed || session.paused || session.cells == DELIVERY_CELLS {
+                if session.closed || session.paused || session.cells >= delivery_cells {
                     continue;
                 }
                 let mut candidates: Vec<_> = session

@@ -1,9 +1,10 @@
-//! Native raster ownership (LLP 1010 §6.3), shared by Apple and Linux.
+//! Native raster ownership (LLP 1010 §6.3), shared by native hosts.
 //!
 //! Keep one [`RasterSession`] across active/candidate/retiring app generations.
-//! Native codecs and the two process workers remain in the adapters. Requests
-//! contain metadata only. [`Gate`] admits at most two RUNNING decodes globally
-//! and reserves one of two delivery cells in the requesting session. Completion
+//! Native codecs and the process workers remain in the adapters. Requests
+//! contain metadata only. [`Gate`] admits up to its running decode limit
+//! globally (defaulting to [`default_running_decodes`]) and reserves one of
+//! [`DELIVERY_CELLS`] delivery cells in the requesting session. Completion
 //! returns the running slot; its charged result keeps the session cell until
 //! taken or cancelled. Another session never waits for this session's UI.
 //!

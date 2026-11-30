@@ -234,19 +234,21 @@ fn cancelled_allocated_decoders_keep_budget_and_slots_until_real_owner_drop() {
 }
 
 #[test]
-fn two_unconsumed_results_do_not_starve_other_sessions() {
+fn full_unconsumed_mailbox_does_not_starve_other_sessions() {
     let gate = Gate::new();
     let a = gate.session();
     let b = gate.session();
     let c = gate.session();
     let drops = Arc::new(AtomicUsize::new(0));
-    for i in 1..=3 {
+    for i in 1..=(DELIVERY_CELLS as u64 + 1) {
         a.request(demand(i, i, 1, 0)).unwrap();
     }
-    complete(gate.next_decode().unwrap(), &drops);
-    complete(gate.next_decode().unwrap(), &drops);
-    assert_eq!(a.stats().ready, 2);
-    assert_eq!(a.stats().delivery_cells, 2);
+    for _ in 0..DELIVERY_CELLS {
+        complete(gate.next_decode().unwrap(), &drops);
+    }
+    assert_eq!(a.stats().ready, DELIVERY_CELLS);
+    assert_eq!(a.stats().delivery_cells, DELIVERY_CELLS);
+    assert_eq!(a.stats().queued, 1);
     assert_eq!(gate.stats().running, 0);
     b.request(demand(1, 10, 1, 0)).unwrap();
     c.request(demand(1, 11, 1, 0)).unwrap();
@@ -257,7 +259,7 @@ fn two_unconsumed_results_do_not_starve_other_sessions() {
     a.pause();
     assert_eq!(
         drops.load(Ordering::SeqCst),
-        2,
+        DELIVERY_CELLS,
         "no UI consumer needed to destroy results"
     );
     assert_eq!(a.stats().delivery_cells, 0);
@@ -631,8 +633,8 @@ fn reclaimed_cold_bytes_admit_visible_before_smaller_overscan() {
     assert_eq!(total(&session), 8 * MIB);
     let second = gate.next_decode().unwrap();
     assert_eq!(second.key().source, 3);
-    assert_eq!(gate.stats().running, RUNNING_DECODES);
-    assert_eq!(session.stats().delivery_cells, DELIVERY_CELLS);
+    assert_eq!(gate.stats().running, 2);
+    assert_eq!(session.stats().delivery_cells, 2);
     drop(first);
     drop(second);
 }
@@ -943,7 +945,7 @@ fn blocked_waiter_skips_full_mailbox_when_another_session_becomes_runnable() {
     let gate = Gate::new();
     let paused_ui = gate.session();
     let next_session = gate.session();
-    for source in 1..=3 {
+    for source in 1..=(DELIVERY_CELLS as u64 + 1) {
         paused_ui.request(demand(source, source, 1, 0)).unwrap();
     }
     for _ in 0..DELIVERY_CELLS {
@@ -1368,4 +1370,83 @@ fn a_forgotten_sources_pictures_leave_the_cache() {
     // A source's id in another generation is another source.
     session.forget_source(2, 9);
     assert_eq!(session.stats().cold_bytes, 2 * MIB);
+}
+
+#[test]
+fn running_limit_scales_by_cores_caps_live_admission_and_wakes_all_waiters() {
+    assert_eq!(running_decodes_for_cores(1), 2);
+    assert_eq!(running_decodes_for_cores(2), 2);
+    assert_eq!(running_decodes_for_cores(4), 2);
+    assert_eq!(running_decodes_for_cores(6), 3);
+    assert_eq!(running_decodes_for_cores(7), 3);
+    assert_eq!(running_decodes_for_cores(8), 4);
+    assert_eq!(running_decodes_for_cores(16), 4);
+    let default = default_running_decodes();
+    assert!((MIN_RUNNING_DECODES..=MAX_RUNNING_DECODES).contains(&default));
+
+    let gate = Gate::with_limits(MAX_RUNNING_DECODES, DELIVERY_CELLS);
+    assert_eq!(gate.running_limit(), MAX_RUNNING_DECODES);
+    assert_eq!(gate.delivery_cells(), DELIVERY_CELLS);
+    let session = gate.session();
+    for i in 1..=6 {
+        session.request(demand(i, i, 1, 0)).unwrap();
+    }
+    let mut active: Vec<_> = (0..MAX_RUNNING_DECODES)
+        .map(|_| gate.next_decode().unwrap())
+        .collect();
+    assert!(gate.next_decode().is_none());
+    // Lowering below running count lets in-flight permits finish and blocks new ones.
+    gate.set_running_limit(1);
+    assert_eq!(gate.running_limit(), 1);
+    drop(active.pop());
+    assert!(gate.next_decode().is_none());
+    active.drain(1..);
+    assert!(gate.next_decode().is_none());
+
+    // Two waiters blocked at limit 1 both wake together when the limit rises to 3.
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (permit_tx, permit_rx) = std::sync::mpsc::channel();
+    let waiters: Vec<_> = (0..2)
+        .map(|_| {
+            let g = gate.clone();
+            let started = started_tx.clone();
+            let sent = permit_tx.clone();
+            std::thread::spawn(move || {
+                started.send(()).unwrap();
+                sent.send(g.wait_decode(std::time::Duration::from_secs(3)))
+                    .unwrap();
+            })
+        })
+        .collect();
+    for _ in 0..2 {
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap();
+    }
+    assert!(matches!(
+        permit_rx.recv_timeout(std::time::Duration::from_millis(30)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    ));
+    gate.set_running_limit(3);
+    let woken = [
+        permit_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .unwrap(),
+        permit_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .unwrap(),
+    ];
+    assert_eq!(gate.stats().running, 3);
+    assert!(gate.next_decode().is_none());
+    drop(woken);
+    drop(active);
+    for w in waiters {
+        w.join().unwrap();
+    }
+    gate.set_running_limit(0);
+    assert_eq!(gate.running_limit(), 1);
+    gate.set_running_limit(usize::MAX);
+    assert_eq!(gate.running_limit(), MAX_RUNNING_DECODES);
 }

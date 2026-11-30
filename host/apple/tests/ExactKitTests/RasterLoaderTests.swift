@@ -289,16 +289,36 @@ final class RasterLoaderTests: XCTestCase {
     }
     private func images(_ loader: RasterLoader) -> [[String: Any]] { loader.diagnostics["images"] as? [[String: Any]] ?? [] }
     private func declines(_ loader: RasterLoader) -> Int? { images(loader).first?["declines"] as? Int }
-    /// One decoder while any owner's list travels fast; both once none does.
-    func testDecodesOneAtATimeWhileAnyListTravelsFast() {
+    /// Decode concurrency scales from cores, thermal state and fast travel.
+    func testFastTravelAndThermalStateScaleDecodeConcurrency() {
+        XCTAssertEqual([1, 2, 4, 6, 8, 12].map(RasterWorkers.concurrency(cores:)), [2, 2, 2, 3, 4, 4])
+        XCTAssertEqual(RasterWorkers.decodeLimit(cores: 8, thermal: .nominal, travelling: false), 4)
+        XCTAssertEqual(RasterWorkers.decodeLimit(cores: 8, thermal: .nominal, travelling: true), 2)
+        XCTAssertEqual(RasterWorkers.decodeLimit(cores: 6, thermal: .fair, travelling: false), 3)
+        XCTAssertEqual(RasterWorkers.decodeLimit(cores: 6, thermal: .serious, travelling: false), 2)
+        XCTAssertEqual(RasterWorkers.decodeLimit(cores: 8, thermal: .critical, travelling: false), 1)
+        XCTAssertEqual(RasterWorkers.decodeLimit(cores: 2, thermal: .nominal, travelling: true), 1)
         let workers = RasterWorkers.shared, a = NSObject(), b = NSObject()
-        XCTAssertFalse(workers.single)
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        defer {
+            workers.travelling(a, false); workers.travelling(b, false)
+            workers.setThermalState(ProcessInfo.processInfo.thermalState)
+        }
+        workers.setThermalState(.nominal)
+        XCTAssertFalse(workers.isTravelling)
+        XCTAssertEqual(workers.activeDecodeLimit, RasterWorkers.decodeLimit(cores: cores, thermal: .nominal, travelling: false))
         workers.travelling(a, true); workers.travelling(b, true)
-        XCTAssertTrue(workers.single)
+        XCTAssertTrue(workers.isTravelling)
+        XCTAssertEqual(workers.activeDecodeLimit, RasterWorkers.decodeLimit(cores: cores, thermal: .nominal, travelling: true))
         workers.travelling(a, false)
-        XCTAssertTrue(workers.single, "another list still travels")
+        XCTAssertTrue(workers.isTravelling, "another list still travels")
+        workers.setThermalState(.critical)
+        XCTAssertEqual(workers.activeDecodeLimit, 1)
         workers.travelling(b, false)
-        XCTAssertFalse(workers.single)
+        XCTAssertFalse(workers.isTravelling)
+        XCTAssertEqual(workers.activeDecodeLimit, 1)
+        workers.setThermalState(.nominal)
+        XCTAssertEqual(workers.activeDecodeLimit, RasterWorkers.decodeLimit(cores: cores, thermal: .nominal, travelling: false))
     }
     /// A large WebP's size is read from its prefix (ImageIO reads WebP only
     /// whole): the Bluesky CDN's `VP8X`, and synthetic `VP8L` and `VP8 `.
@@ -854,8 +874,8 @@ final class RasterLoaderTests: XCTestCase {
                 seen.insert(UnsafeRawPointer(CFDataGetBytePtr(bytes)).loadUnaligned(as: UInt32.self))
                 let s = loader.diagnostics
                 XCTAssertTrue((s["peakBytes"] as? UInt64 ?? UInt64.max) <= 32 * 1024 * 1024)
-                XCTAssertTrue((s["running"] as? UInt64 ?? UInt64.max) <= 2)
-                XCTAssertTrue((s["deliveryCells"] as? UInt64 ?? UInt64.max) <= 2)
+                XCTAssertTrue((s["running"] as? UInt64 ?? UInt64.max) <= UInt64(RasterWorkers.shared.workerCount))
+                XCTAssertTrue((s["deliveryCells"] as? UInt64 ?? UInt64.max) <= UInt64(RasterWorkers.deliveryCells))
                 XCTAssertTrue((s["pending"] as? UInt64 ?? UInt64.max) <= 64)
                 XCTAssertTrue((s["subscribers"] as? UInt64 ?? UInt64.max) <= 1024)
                 XCTAssertTrue((s["coldEntries"] as? UInt64 ?? UInt64.max) <= 256)

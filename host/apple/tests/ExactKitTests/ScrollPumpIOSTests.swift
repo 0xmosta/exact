@@ -431,16 +431,26 @@ final class ScrollPumpIOSTests: XCTestCase {
         p.scrollPump.sampleScroll(node)
         time += 1.0 / 60
         scroll.contentOffset.y = 360
+        let expectedTravelLimit = RasterWorkers.decodeLimit(
+            cores: ProcessInfo.processInfo.activeProcessorCount,
+            thermal: ProcessInfo.processInfo.thermalState,
+            travelling: true)
+        let expectedIdleLimit = RasterWorkers.decodeLimit(
+            cores: ProcessInfo.processInfo.activeProcessorCount,
+            thermal: ProcessInfo.processInfo.thermalState,
+            travelling: false)
         XCTAssertGreaterThan(p.scrollPump.velocity(1), ScrollPump.fastTravel)
         XCTAssertFalse(p.scrollPump.asksForFrames)
-        XCTAssertTrue(RasterWorkers.shared.single, "quiet frames still keep the second decoder idle")
+        XCTAssertTrue(RasterWorkers.shared.isTravelling, "quiet frames still hold the fast-travel cap")
+        XCTAssertEqual(RasterWorkers.shared.activeDecodeLimit, expectedTravelLimit)
         p.scrollPump.pump()
         XCTAssertFalse(p.scrollPump.asksForFrames)
-        XCTAssertTrue(RasterWorkers.shared.single, "giving up the display link does not end travel")
+        XCTAssertTrue(RasterWorkers.shared.isTravelling, "giving up the display link does not end travel")
         let fills = p.scrollPump.fillPasses, flushes = p.listHost.flushes
         time += 0.16
         XCTAssertEqual(p.scrollPump.velocity(1), 0)
-        waitFor("the fast sample expires while the finger stays still") { !RasterWorkers.shared.single }
+        waitFor("the fast sample expires while the finger stays still") { !RasterWorkers.shared.isTravelling }
+        XCTAssertEqual(RasterWorkers.shared.activeDecodeLimit, expectedIdleLimit)
         XCTAssertFalse(p.scrollPump.asksForFrames)
         XCTAssertEqual(p.scrollPump.fillPasses, fills, "expiry needs no pump")
         XCTAssertEqual(p.listHost.flushes, flushes, "expiry sends no report")
@@ -448,26 +458,26 @@ final class ScrollPumpIOSTests: XCTestCase {
             time += 1.0 / 60
             scroll.contentOffset.y += 360
         }
-        XCTAssertTrue(RasterWorkers.shared.single, "fresh travel limits decodes again")
+        XCTAssertTrue(RasterWorkers.shared.isTravelling, "fresh travel limits decodes again")
         time += 1.0 / 60
         scroll.contentOffset.y += 1
         XCTAssertLessThan(p.scrollPump.velocity(1), ScrollPump.fastTravel)
-        XCTAssertFalse(RasterWorkers.shared.single)
+        XCTAssertFalse(RasterWorkers.shared.isTravelling)
         for _ in 0..<3 {
             time += 1.0 / 60
             scroll.contentOffset.y += 360
         }
         XCTAssertGreaterThan(p.scrollPump.velocity(1), ScrollPump.fastTravel)
-        XCTAssertTrue(RasterWorkers.shared.single)
+        XCTAssertTrue(RasterWorkers.shared.isTravelling)
         p.listHost.rested(1)
-        XCTAssertFalse(RasterWorkers.shared.single, "rest clears the latch without another pump")
+        XCTAssertFalse(RasterWorkers.shared.isTravelling, "rest clears the latch without another pump")
         time += 1.0 / 60
         scroll.contentOffset.y += 360
         time += 1.0 / 60
         scroll.contentOffset.y += 360
-        XCTAssertTrue(RasterWorkers.shared.single)
+        XCTAssertTrue(RasterWorkers.shared.isTravelling)
         p.scrollPump.reset()
-        XCTAssertFalse(RasterWorkers.shared.single)
+        XCTAssertFalse(RasterWorkers.shared.isTravelling)
     }
 
     func testAScrollOverTextWithoutItsPixelsAsksForAPass() throws {

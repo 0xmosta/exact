@@ -174,8 +174,13 @@ pub fn session_retire_generation(id: u64, generation: u64) {
     }
 }
 
-/// 0 reset, 1 pause, 2 resume, 3 shutdown, 4 trim. Charge handles survive all.
+/// 0 reset, 1 pause, 2 resume, 3 shutdown, 4 trim, 5 wake,
+/// 6 set process decode concurrency (`id` is the running limit, clamped to `1..=MAX_RUNNING_DECODES`).
 pub fn session_control(id: u64, op: u32) {
+    if op == 6 {
+        Gate::process().set_running_limit(usize::try_from(id).unwrap_or(usize::MAX));
+        return;
+    }
     let Some(core) = session(id) else { return };
     match op {
         0 => core.reset(),

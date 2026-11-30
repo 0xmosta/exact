@@ -1,4 +1,5 @@
-//! The process owns exactly two persistent PNG workers. Waiting work is source
+//! The process owns bounded persistent image workers sized from CPU cores
+//! (`exact_raster::default_running_decodes`). Waiting work is source
 //! identity/metadata; encoded bytes and raster buffers never enter this queue.
 use super::{assets::ImageInput, png_decode, remote, svg_picture, Assets, Bitmap};
 use crate::wake::Stream as UnixStream;
@@ -695,6 +696,9 @@ struct Workers {
     cursor: Mutex<usize>,
 }
 impl Workers {
+    fn worker_count() -> usize {
+        exact_raster::default_running_decodes()
+    }
     fn process() -> &'static Arc<Self> {
         static WORKERS: OnceLock<Arc<Workers>> = OnceLock::new();
         WORKERS.get_or_init(|| {
@@ -705,12 +709,14 @@ impl Workers {
             })
         })
     }
-    /// Start the process's two decoders, once: at the first picture source
-    /// or request, so an app that shows no picture carries no decoder.
+    /// Start the process's decoders, once: at the first picture source or
+    /// request, so an app that shows no picture carries no decoder.
     fn start(self: &Arc<Self>) {
         static STARTED: std::sync::Once = std::sync::Once::new();
         STARTED.call_once(|| {
-            for n in 0..2 {
+            let count = Self::worker_count();
+            self.gate.set_running_limit(count);
+            for n in 0..count {
                 let owner = self.clone();
                 std::thread::Builder::new()
                     .name(format!("exact-png-{n}"))

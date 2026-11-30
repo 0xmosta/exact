@@ -3,8 +3,34 @@
 /// Unique decoded allocations plus in-flight output/scratch/copy reservations,
 /// for a session made without a budget of its own, and the minimum budget.
 pub const SESSION_BYTES: u64 = 32 * 1024 * 1024;
-pub const RUNNING_DECODES: usize = 2;
-pub const DELIVERY_CELLS: usize = 2;
+/// Minimum and maximum process-wide concurrent decodes chosen from CPU cores.
+pub const MIN_RUNNING_DECODES: usize = 2;
+pub const MAX_RUNNING_DECODES: usize = 4;
+/// Unclaimed ready results a session may hold before admission skips it for
+/// other sessions (LLP 1010 §6.3).
+pub const DELIVERY_CELLS: usize = 8;
+
+/// Bounded decode concurrency for a machine with `cores` logical CPUs:
+/// `clamp(cores / 2, 2, 4)` — 2 on 2–4 core devices, 3 on 6–7 core devices,
+/// 4 on 8+ core devices.
+pub const fn running_decodes_for_cores(cores: usize) -> usize {
+    let half = cores / 2;
+    if half < MIN_RUNNING_DECODES {
+        MIN_RUNNING_DECODES
+    } else if half > MAX_RUNNING_DECODES {
+        MAX_RUNNING_DECODES
+    } else {
+        half
+    }
+}
+
+/// Process default decode concurrency from [`std::thread::available_parallelism`].
+pub fn default_running_decodes() -> usize {
+    let cores = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(MIN_RUNNING_DECODES * 2);
+    running_decodes_for_cores(cores)
+}
 /// Queued (waiting on the budget or not), running, and ready-but-untaken
 /// decodes; a delivered picture and a failed decode hold no place.
 pub const PENDING_JOBS: usize = 64;

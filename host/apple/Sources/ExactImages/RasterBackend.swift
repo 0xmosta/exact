@@ -397,31 +397,87 @@ private final class WeakRasterBackend {
     init(_ value: RasterBackend) { self.value = value }
 }
 
-/// Exactly two process workers do both bounded metadata inspection and pixel
-/// decode. The gate's wait does not demand UI frames or retain Runtime objects.
-/// While any list travels fast (`travelling`), only the first decodes: a
-/// second decode in flight doubles ImageIO's buffers at the peak, and at
-/// that speed most rows pass before either lands.
+/// Process workers do both bounded metadata inspection and pixel decode,
+/// sized from active processor cores (`clamp(cores / 2, 2, 4)`). The gate's
+/// wait does not demand UI frames or retain Runtime objects, and enforces
+/// live concurrency caps for thermal pressure and fast scroll without polling.
 final class RasterWorkers: @unchecked Sendable {
     static let shared = RasterWorkers()
+    /// Matches `exact_raster::MAX_RUNNING_DECODES` and `exact_raster::DELIVERY_CELLS`.
+    static let maxConcurrency = 4
+    static let deliveryCells = 8
+    /// Process decode workers sized from active cores: 2 on 2–4 core devices,
+    /// 3 on 6–7 core devices, 4 on 8+ core devices.
+    static func concurrency(cores: Int) -> Int {
+        max(2, min(maxConcurrency, cores / 2))
+    }
+    /// Active decode limit under current cores, thermal state and fast scroll.
+    /// `.serious` caps at 2, `.critical` drops to 1, and fast scroll caps at 2
+    /// on multi-core devices (1 on 2-core devices) so ImageIO peak buffers stay
+    /// bounded without collapsing multi-core devices to a single decoder.
+    static func decodeLimit(cores: Int, thermal: ProcessInfo.ThermalState, travelling: Bool) -> Int {
+        let base = concurrency(cores: cores)
+        let thermalCap: Int
+        switch thermal {
+        case .nominal, .fair: thermalCap = base
+        case .serious: thermalCap = min(base, 2)
+        case .critical: thermalCap = 1
+        @unknown default: thermalCap = min(base, 2)
+        }
+        guard travelling else { return thermalCap }
+        return min(thermalCap, cores <= 2 ? 1 : 2)
+    }
+
     private let lock = NSLock()
     private var backends: [UInt64: WeakRasterBackend] = [:]
     private var cursor: UInt64 = 0
     private var fast = Set<ObjectIdentifier>()
+    private var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+    private var thermalObserver: NSObjectProtocol?
+    private var started = false
+    let workerCount: Int = RasterWorkers.concurrency(cores: ProcessInfo.processInfo.activeProcessorCount)
+
+    private func activeDecodeLimitLocked() -> Int {
+        Self.decodeLimit(cores: ProcessInfo.processInfo.activeProcessorCount,
+                         thermal: thermalState, travelling: !fast.isEmpty)
+    }
+    private func syncConcurrencyLocked() {
+        exact_raster_session_control(UInt64(activeDecodeLimitLocked()), 6)
+    }
     /// Whether `owner` (a scroll pump) has a list travelling fast.
     func travelling(_ owner: AnyObject, _ value: Bool) {
         lock.lock()
+        let wasTravelling = !fast.isEmpty
         if value { fast.insert(ObjectIdentifier(owner)) } else { fast.remove(ObjectIdentifier(owner)) }
+        if !fast.isEmpty != wasTravelling { syncConcurrencyLocked() }
         lock.unlock()
     }
-    var single: Bool { lock.lock(); defer { lock.unlock() }; return !fast.isEmpty }
-    private var started = false
+    func setThermalState(_ state: ProcessInfo.ThermalState) {
+        lock.lock()
+        if thermalState != state {
+            thermalState = state
+            syncConcurrencyLocked()
+        }
+        lock.unlock()
+    }
+    var isTravelling: Bool { lock.lock(); defer { lock.unlock() }; return !fast.isEmpty }
+    var activeDecodeLimit: Int { lock.lock(); defer { lock.unlock() }; return activeDecodeLimitLocked() }
     /// The workers start with the process's first image source: an app that
     /// shows no picture keeps no decode threads.
     func start() {
         lock.lock(); let first = !started; started = true; lock.unlock()
         guard first else { return }
-        for i in 0..<2 { Thread.detachNewThread { [self] in run(i) } }
+        let observer = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.setThermalState(ProcessInfo.processInfo.thermalState)
+        }
+        lock.lock()
+        thermalObserver = observer
+        thermalState = ProcessInfo.processInfo.thermalState
+        syncConcurrencyLocked()
+        lock.unlock()
+        for _ in 0..<workerCount { Thread.detachNewThread { [self] in run() } }
     }
     func add(_ backend: RasterBackend) { lock.lock(); backends[backend.id] = WeakRasterBackend(backend); lock.unlock() }
     private func backend(_ id: UInt64) -> RasterBackend? {
@@ -441,17 +497,12 @@ final class RasterWorkers: @unchecked Sendable {
         }
         return false
     }
-    private func run(_ index: Int) {
+    private func run() {
         var metadataFirst = false
         // Whether this worker decoded or inspected since it last went idle.
         var worked = false
         while true {
             autoreleasepool {
-                // The second worker only reads metadata while one decodes.
-                if index > 0 && single {
-                    if metadataTurn() { worked = true } else { Thread.sleep(forTimeInterval: 0.005) }
-                    return
-                }
                 // Each decode earns a metadata turn, even under continuous
                 // ready-metadata traffic from another session.
                 if metadataFirst { metadataFirst = false; if metadataTurn() { worked = true; return } }
@@ -465,8 +516,9 @@ final class RasterWorkers: @unchecked Sendable {
                 // in euxy's launch) are dead until the next decode.
                 if worked { worked = false; releaseStackBelowCaller() }
                 // Work wakes the gate: a decode admitted or freed, a source
-                // acquired, a session resumed. The timeout is a backstop, long
-                // enough not to be a poll, so an idle app's workers sleep.
+                // acquired, a session resumed, or the decode limit raised. The
+                // timeout is a backstop, long enough not to be a poll, so an
+                // idle app's workers sleep.
                 let waited = exact_raster_next_decode(1000, since)
                 if waited.permit != 0 { metadataFirst = true; worked = true; deliver(waited) }
             }

@@ -24,6 +24,13 @@ impl Wake {
             self.changed.notify_one();
         }
     }
+    pub fn notify_all(&self) {
+        let mut sequence = self.sequence.lock().unwrap();
+        *sequence = sequence.wrapping_add(1);
+        if self.waiters.load(Ordering::Relaxed) > 0 {
+            self.changed.notify_all();
+        }
+    }
 }
 
 pub(crate) struct BudgetAccount {
