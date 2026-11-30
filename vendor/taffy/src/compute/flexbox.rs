@@ -73,6 +73,8 @@ struct FlexItem {
     /// The minimum size of the item. This differs from min_size above because it also
     /// takes into account content based automatic minimum sizes
     resolved_minimum_main_size: f32,
+    /// EXACT PATCH 91: the content probe of an automatic minimum no step has read yet.
+    deferred_minimum: Option<DeferredMinimum>,
 
     /// The `position: relative` offset of this item, resolved to (width, height) in the
     /// container's coordinate space (zero for non-relative items)
@@ -603,7 +605,7 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
     // 6. Resolve the flexible lengths of all the flex items to find their used main size.
     debug_log!("resolve_flexible_lengths");
     for line in &mut flex_lines {
-        resolve_flexible_lengths(line, &constants);
+        resolve_flexible_lengths(tree, line, &constants);
     }
 
     // 9.4. Cross Size Determination
@@ -1191,6 +1193,7 @@ fn generate_anonymous_flex_items(
                 frozen: false,
 
                 resolved_minimum_main_size: 0.0,
+                deferred_minimum: None,
                 hypothetical_inner_size: Size::zero(),
                 hypothetical_outer_size: Size::zero(),
                 target_size: Size::zero(),

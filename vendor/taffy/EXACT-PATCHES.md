@@ -2626,3 +2626,34 @@ against the column laid out at both constraints) and the "flex column in a
 squeezed row" cases of `kernel/tests/it/fixtures/browser_intrinsic.tsv`
 against Chrome 159: a percentage height under the column's height that
 reaches a ratio, a nested wrapping column, and the two trees above.
+
+## Patch 91: a flex item's content minimum is probed when a step needs it — to upstream
+
+A flex item's automatic minimum main size (CSS Flexbox §4.5) is the smaller of
+its specified size and its content's min-content size, floored by its padding
+and border. `determine_flex_base_size` measured the content of every such
+item, though a fixed-size item's minimum can never exceed its own size. Now
+`DeferredMinimum` keeps the probe's cross-axis inputs and the least and
+greatest minimum any content can give (`bounds`), which only the item's own
+style sets. Each step that reads the minimum evaluates its answer at both
+bounds: the hypothetical main size, and a flexed item's clamp in
+`resolve_flexible_lengths`. Both are monotonic in the minimum, so equal
+answers are the answer; otherwise `FlexItem::minimum` probes then, with the
+inputs the eager probe had. `determine_container_main_size` probes every
+deferred item first. Only a non-replaced item whose probe needs no
+fit-content or keyword width is deferred. Nothing is assumed of the content,
+whose minimum may exceed its max-content size.
+
+In `bench/layout`'s grid, a wrapping row of fixed 34×34 cells, the row probed
+every cell at min-content whenever it laid the cell out, and the probe kept
+Taffy from keeping the cell's input for a replay (`last_layout_input`), unless
+the cell clipped and so had a minimum of zero. A changed label is now measured
+seven times a layout, not eight, and the grid's ops take 0.69 to 0.82 of the
+time they did. `width-cell-visible`, whose cells do not clip, now replays every
+cell at its boundary instead of laying the grid out from its root, in 0.34 to
+0.47 of the time. The feed has nothing to defer; its ops take up to 1.07 of
+their time, the same with the deferral switched off.
+
+**Held by** `kernel/tests/it/flex_auto_minimum.rs`: LLP 1167's four cases, a
+fixed item in a row with room whose content is offered only the item's width,
+and one in a narrower row that shrinks to its content's minimum.
