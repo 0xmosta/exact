@@ -1410,3 +1410,84 @@ component App
         "frame1={frame1_h} settled={settled_h} second={second_h}"
     );
 }
+
+#[test]
+fn modal_sheet_honors_authored_border_radius_and_keeps_it_while_closing() {
+    let source = r##"routes nav
+  home "/"
+    defaultSheet "/default"
+    squareSheet "/square"
+    roundedSheet "/rounded"
+component App
+  action open(url: string)
+    nav = push(nav, url)
+  action close
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="#ffffff"
+            button press=open("/default") testId="open-default" height=40
+              text "Default"
+            button press=open("/square") testId="open-square" height=40
+              text "Square"
+            button press=open("/rounded") testId="open-rounded" height=40
+              text "Rounded"
+        if e.name == "defaultSheet"
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="large" navigationGrabber="hidden" padding-top=40 position="absolute" inset=0 background-color="#ff0000"
+            button press=close testId="close-default" height=40
+              text "Close"
+        if e.name == "squareSheet"
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="large" navigationGrabber="hidden" border-radius=0 padding-top=40 position="absolute" inset=0 background-color="#ff0000"
+            button press=close testId="close-square" height=40
+              text "Close"
+        if e.name == "roundedSheet"
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="large" navigationGrabber="hidden" border-radius=12 padding-top=40 position="absolute" inset=0 background-color="#ff0000"
+            button press=close testId="close-rounded" height=40
+              text "Close"
+"##;
+    let mut p = phone_source(source);
+
+    // Default sheet keeps Material 3's 28 dp top corners: pixel (1, top+1) stays outside the rounded clip.
+    tap(&mut p, "open-default");
+    after(&mut p, 1000.0);
+    assert_eq!(p.stage.sheets[0].corners, [28.0, 28.0, 0.0, 0.0]);
+    let top = p.sheet_top_now(&p.stage.sheets[0]);
+    let corner_default = p.frame().pixel(1, top as u32 + 1).unwrap();
+    assert_ne!(
+        (
+            corner_default.red(),
+            corner_default.green(),
+            corner_default.blue()
+        ),
+        (255, 0, 0),
+        "default 28 dp sheet clips top-left corner: {corner_default:?}"
+    );
+    tap(&mut p, "close-default");
+    after(&mut p, 1000.0);
+
+    // `border-radius=0` removes top corner rounding and keeps square corners while closing.
+    tap(&mut p, "open-square");
+    after(&mut p, 1000.0);
+    assert_eq!(p.stage.sheets[0].corners, [0.0, 0.0, 0.0, 0.0]);
+    let top = p.sheet_top_now(&p.stage.sheets[0]);
+    let corner_square = p.frame().pixel(1, top as u32 + 1).unwrap();
+    assert_eq!(
+        (
+            corner_square.red(),
+            corner_square.green(),
+            corner_square.blue()
+        ),
+        (255, 0, 0),
+        "border-radius=0 sheet fills top-left corner: {corner_square:?}"
+    );
+    tap(&mut p, "close-square");
+    assert_eq!(p.stage.closing[0].corners, [0.0, 0.0, 0.0, 0.0]);
+    after(&mut p, 1000.0);
+
+    // `border-radius=12` applies 12 dp top corners.
+    tap(&mut p, "open-rounded");
+    after(&mut p, 1000.0);
+    assert_eq!(p.stage.sheets[0].corners, [12.0, 12.0, 0.0, 0.0]);
+}

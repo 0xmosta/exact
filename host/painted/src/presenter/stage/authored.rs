@@ -178,6 +178,17 @@ impl<D: DataSource> Presenter<D> {
     }
 }
 
+/// The keys of `id`'s ancestors, nearest first.
+pub(super) fn keys_above(kernel: &Kernel, id: ViewId) -> Vec<NodeKey> {
+    let mut keys = Vec::new();
+    let mut at = kernel.node(id).and_then(|n| n.parent);
+    while let Some(node) = at.and_then(|id| kernel.node(id)) {
+        keys.push(node.key);
+        at = node.parent;
+    }
+    keys
+}
+
 /// The computed direction of the container a route crossing moves inside:
 /// the sheet route for a push/pop inside a sheet, else the stack's parent
 /// (the navigation root or tabpanel), matching Material's `sceneRoot` so
