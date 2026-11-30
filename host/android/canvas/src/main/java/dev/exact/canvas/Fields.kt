@@ -441,10 +441,11 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 else -> f.action
             }
             // The key commits what is composing, so a value the app writes for it (a field cleared as it submits)
-            // is not held behind a word the keyboard still has marked.
+            // is not held behind a word the keyboard still has marked. Avoid `restartInput` here so Gboard's active
+            // InputConnection is not torn down mid-action; `replace` restarts only if the action rewrites the buffer.
             if (BaseInputConnection.getComposingSpanStart(text.editableText) >= 0) {
-                BaseInputConnection.removeComposingSpans(text.editableText)
-                imm.restartInput(text)
+                text.clearComposingText()
+                imm.updateSelection(text, text.selectionStart, text.selectionEnd, -1, -1)
             }
             flush()
             Exact.fieldAction(f.id, f.generation, action)
