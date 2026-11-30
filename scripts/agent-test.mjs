@@ -497,7 +497,8 @@ export function driveNotes(s, { host, storage, origins = [] }) {
   const INPUTS = ['tap', 'type', 'clock'], READS = ['tree', 'screenshot', 'layout'];
   const said = new Set(), note = (key, text) => { if (!said.has(key)) { said.add(key); console.error(`note: ${text}`); } };
   const bounded = (p, ms) => Promise.race([p.catch(() => null), new Promise((done) => setTimeout(() => done(null), ms))]);
-  let peek = 0, probes = 0, clocked = false, replies = 0, checkedClock = false;
+  const peek = new Map(), replies = new Map(); // journal cursors, by session label
+  let probes = 0, clocked = false, checkedClock = false;
   return async (op, reply) => {
     if (s.carrier?.installNote) note('install', s.carrier.installNote); // a Release build replaced for the drive (devices.mjs `keepInstalledRelease`)
     // The agent paints a menu where the app presents UIKit's pull-down: the euxy port read it as an app bug.
@@ -532,17 +533,17 @@ export function driveNotes(s, { host, storage, origins = [] }) {
     // sources were refused their storage reads as an app bug (the euxy port). Not here when an input's reply said it.
     if (storage === undefined && !said.has('storage') && !s.storageSaid && ++probes <= 20) {
       try {
-        const j = await bounded(peekLogs(s, peek), 3000);
+        const label = s.session, j = await bounded(peekLogs(s, peek.get(label) ?? 0), 3000);
         if (Array.isArray(j?.lines)) {
-          peek = j.next;
+          peek.set(label, j.next);
           if (j.lines.some((l) => STORAGE_REFUSED.test(typeof l === 'string' ? l : JSON.stringify(l)))) note('storage', STORAGE_NOTE);
         }
       } catch { /* advice only */ }
     }
     if (!(end || early || (host === 'web' && INPUTS.includes(op)))) return;
     try {
-      const j = await bounded(peekLogs(s, replies), 3000);
-      if (Array.isArray(j?.lines)) replies = j.next;
+      const label = s.session, j = await bounded(peekLogs(s, replies.get(label) ?? 0), 3000);
+      if (Array.isArray(j?.lines)) replies.set(label, j.next);
       for (const [name, why] of refusedReplies(j?.lines)) note(`reply ${name} ${why}`, replyNote(name, why));
       const silent = undeclaredSound(j?.lines);
       if (silent) note('sound', soundNote(silent));
@@ -872,7 +873,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       // Preserve last-application order: pointer and hover emulation affect each other.
       for (const [name, value] of Object.entries(facts)) { delete retained[name]; retained[name] = value; }
     };
-    const mutationClock = testMutationClock();
+    // Each session's own: its mutation count, the state its properties last held, its failures and refusals read.
+    const mutationClocks = new Map(), mutationClock = () => mutationClocks.get(s.session) ?? mutationClocks.set(s.session, testMutationClock()).get(s.session);
     // The app's data lands before the first step, as `clock data` lands it: activation and every request in flight,
     // the clock unmoved and no timer fired (habits, pomodoro, kanban: a store opened at launch raced the first step).
     // `before data` does not wait (what has landed then is the host's: a native app ran on real time before the
@@ -886,7 +888,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // (LLP 1097 D9): a write lost at `reload` is what a crash does. The next `logs` begins with what it waited for.
     const reload = async () => {
       facts.restoreSubstitutes = true;
-      mutationClock.reset();
+      mutationClocks.clear();
       const b = (await s.state().catch(() => ({}))).background, waiting = b ? b.queued + b.inFlight : 0;
       if (waiting) {
         const r = await s.clock('data');
@@ -950,8 +952,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       const pending = (state.pending ?? []).filter((p) => !p.device && !p.held).map((p) => p.name);
       failures.push(`${message}${failed}${pending.length ? ` (${pending.length} request${pending.length === 1 ? '' : 's'} still in flight: ${pending.join(', ')}; a reply lands at a \`clock\` step, as \`clock settle\`)` : ''}${held}`);
     };
-    let previous;
+    const held = new Map();
     const checkProperties = async (state, step, index) => {
+      const previous = held.get(s.session);
       for (const p of properties) for (const line of p.lines) {
         propertyChecks++;
         if (!propertyHolds(line, state, previous)) {
@@ -959,7 +962,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           failures.push(await propertyFailure(p, line, state, previous, s, file, t.name, step, index, host));
         }
       }
-      previous = state;
+      held.set(s.session, state);
     };
     try {
       if (properties.length) await checkProperties(await s.state(), { op: 'boot', line: t.line }, -1);
@@ -1006,8 +1009,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       };
       // The last `perf` block's counts, and what had failed at launch or at the last `expect no failures` (LLP 1146 D3, D4).
       // The launch's mark is empty: a failure while the app booted is one the test did not arrange.
-      let measured = null, mark = NO_FAILURES;
-      const refusals = t.steps.filter((x) => x.op === 'expect-refusal').map((x) => x.target);
+      let measured = null;
+      // The sessions the test has read (`session <label>`): the failure checks read each one's journal.
+      const marks = new Map(), visited = new Set([s.session]), acrossVisited = (f) => (visited.size > 1 ? s.across(visited, f) : f(s.session));
+      const inSession = (label, lines) => (visited.size > 1 ? lines.map((l) => `in session ${label}, ${l}`) : lines);
+      const refusalsIn = (label, at = s.session) => t.steps.filter((x) => (x.op === 'session' && (at = x.label), x.op === 'expect-refusal' && at === label)).map((x) => x.target); // by the window each is expected in
       // One step: an input, a read, an expect, or a `perf` block, whose steps run here in turn (LLP 1146 D3).
       // The test's last line, a `perf` block's steps included.
       const last = Math.max(...t.steps.flatMap((x) => [x.line, ...(x.steps ?? []).map((y) => y.line)]));
@@ -1114,7 +1120,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             }
             delivered(await s.type(st.target, text)); input = st.line; break;
           }
-          case 'reload': await reload(); refusalCursors.clear(); expectedRefusals.length = 0; await data(); await checkPlatformViews(); input = null; loaded = true; break;
+          case 'reload': await reload(); refusalCursors.clear(); expectedRefusals.length = 0; marks.clear(); visited.clear(); visited.add(s.session); await data(); await checkPlatformViews(); input = null; loaded = true; break; // a reload restarts the app in its first window alone
           case 'key': delivered(await s.type(st.target, { key: st.key, ...(st.phase ? { phase: st.phase } : {}), ...(st.for != null ? { for: st.for } : {}) })); input = st.line; break;
           // A held picker, by the node its answer arrives at or its capability (files F11); paths are the test file's.
           case 'pick': {
@@ -1197,10 +1203,10 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             break;
           }
           case 'expect-refusal': {
-            const logs=await s.op({op:'logs',since:refusalCursors.get(st.target) ?? 0});
+            const key = `${s.session}\n${st.target}`, logs = await s.op({ op: 'logs', since: refusalCursors.get(key) ?? 0 });
             const refusal=refusalExpectation(logs,st.target);
             if (refusal.message) await fail(`${at}: ${refusal.message}`);
-            else { expectedRefusals.push(...refusal.expected); refusalCursors.set(st.target,logs.next); }
+            else { expectedRefusals.push(...refusal.expected); refusalCursors.set(key, logs.next); }
             break;
           }
           case 'expect-disabled': {
@@ -1321,18 +1327,21 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           }
           // No failure the test did not arrange since launch or the last of these (LLP 1146 D4).
           case 'expect-no-failures': {
-            const now = await failureMark(s);
-            const lines = unarranged(mark, now, { refusals, churn: churnLines((await peekLogs(s, mark.journal).catch(() => null))?.lines) });
+            const lines = await acrossVisited(async (label) => {
+              const was = marks.get(label) ?? NO_FAILURES, now = await failureMark(s);
+              marks.set(label, now);
+              return inSession(label, unarranged(was, now, { refusals: refusalsIn(label), churn: churnLines((await peekLogs(s, was.journal).catch(() => null))?.lines) }));
+            });
             if (lines.length) failures.push(`${at}: expected no failures the test did not arrange; ${lines.join('; ')}`);
-            mark = now;
             break;
           }
+          case 'session': await s.use(st.label); visited.add(s.session); break;
           default: failures.push(`${at}: unknown step ${st.op}`);
         }
-        if (closedAt == null) await mutationClock.advance(s, properties.length ? async (state, delta) => {
-          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate'].includes(st.op)) {
+        if (closedAt == null) await mutationClock().advance(s, properties.length ? async (state, delta) => {
+          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate', 'session'].includes(st.op)) {
             await checkProperties(state, delta ? { ...st, op: 'clock', arg: '+' + delta } : st, n);
-          } else previous = state;
+          } else held.set(s.session, state);
         } : undefined);
       };
       for (const [n, st] of (failures.length ? [] : t.steps).entries()) {
@@ -1359,8 +1368,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       }
       // What failed that the test did not arrange, and the requests it ended with in flight (LLP 1146 D4). Advice only.
       if (closedAt == null) try {
-        const now = await failureMark(s), state = await s.state();
-        for (const line of unarranged(NO_FAILURES, now, { refusals, churn: churnLines((await peekLogs(s, 0).catch(() => null))?.lines) })) notes.push(`unarranged: ${line}`);
+        for (const line of await acrossVisited(async (label) => inSession(label, unarranged(NO_FAILURES, await failureMark(s), { refusals: refusalsIn(label), churn: churnLines((await peekLogs(s, 0).catch(() => null))?.lines) })))) notes.push(`unarranged: ${line}`);
+        const state = await s.state();
         const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.stream).map((p) => p.name);
         if (pending.length) notes.push(`ended with ${pending.length} request${pending.length === 1 ? '' : 's'} in flight (${pending.join(', ')}): a reply lands at a clock step, so what the test read last may not include it`);
       } catch { /* advice only */ }

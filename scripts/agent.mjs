@@ -30,7 +30,8 @@
 //   clock <ms|+ms|+ms real [until <path>]|settle|data|held [<target>…] [<n>s]|until state <path> == <literal> within
 //     <ms>> (+ms real until: a test harness's signal file, ending the real wait early; until state: the wall clock, the
 //     clock frozen, until state reads the JSON literal) | fold <degrees> | rotate <orientation> | resize <w>x<h> | resize <w> <h> | post [<surface>] <text>
-//     (type <surface> message <text>: a world's Input::messages) | close | sample <x> <y> […] (extended linear sRGB on Apple, screenshot sRGB elsewhere
+//     (type <surface> message <text>: a world's Input::messages) | close | session <label> (the later ops go to the
+//     window that label names: main, a link's target, window-<n>; a sample host's pane) | sample <x> <y> […] (extended linear sRGB on Apple, screenshot sRGB elsewhere
 //     under view points, LLP 1100 D12) | prefer <media feature or page fact> <value> […] | perf [<target>] [during
 //     "<op>" …] | perf frames [late <n>] | perf hatches [during "<op>" …] | perf streams [start]
 //   bun scripts/agent.mjs trace <file> | trace --phone <name|udid> | trace --device | trace --pid <pid> [--plan
@@ -374,6 +375,7 @@ export async function main(argv, injected = {}) {
             'resize <w>x<h>',
             'resize <w> <h> (the window: web, macOS, Linux)',
             "close (the window's close button, asking its beforeunload: web, macOS)",
+            "session <label> (the later ops go to the window that label names: main, a link's target, window-<n>; a sample host's pane; macOS, iOS and the sample hosts)",
             "back (the platform's Back: an open dialog's cancel, else the top sheet dismissed, else the pushed route popped)",
             'prefer <media feature, page fact, posture folded|continuous, segments <cols>x<rows> [gap <points>]> […] (visibility-state and frozen substitute facts; neither suspends the driven process)',
             'prefer extension <extension>.<source>=<JSON>|clear (the source of a native module, LLP 1124 D7)',
@@ -502,7 +504,7 @@ export async function main(argv, injected = {}) {
     if (/^(?:type|post)(\s|$)/.test(trimmed))
       return [trimmed.slice(0, 4), await s.type(...(trimmed.startsWith('post') ? postCommand : typeCommand)(trimmed))];
     // A target of several words is quoted inside the op: `tap "Sky off"`.
-    const named = trimmed.match(/^(tap|tree|state|layout|perf)\s+"((?:[^"\\]|\\.)*)"(?:\s+([\s\S]*))?$/);
+    const named = trimmed.match(/^(tap|tree|state|layout|perf|session)\s+"((?:[^"\\]|\\.)*)"(?:\s+([\s\S]*))?$/);
     // A picture's path with spaces is quoted, in either quote, and read as written: `C:\Users\…` keeps its backslashes.
     const pathed = trimmed.match(/^(screenshot)\s+(["'])([^"']+)\2(?:\s+([\s\S]*))?$/);
     const [op, ...args] = named
@@ -627,6 +629,11 @@ export async function main(argv, injected = {}) {
           throw new MalformedOperation("back takes nothing: it is the platform's Back from what is on top");
         r = await s.back();
         break;
+      case 'session':
+        if (args.length !== 1)
+          throw new MalformedOperation("session <label>: one label, a window's name (main, settings) or window-<n>; quote one of several words");
+        r = await s.use(args[0]);
+        break;
       // A module's value is the line's whole tail, so a JSON string keeps its spaces (`…heard="pick up milk"`).
       case 'prefer':
         r = await s.prefer(parsePreferArgs(trimmed));
@@ -651,7 +658,11 @@ export async function main(argv, injected = {}) {
         );
         break;
       case 'perf':
-        r = await perfOp(s, args, line, step);
+        // `during` measures one session's work.
+        r = await perfOp(s, args, line, l => {
+          if (/^\s*session(\s|$)/.test(l)) throw new MalformedOperation('perf … during measures one session: put `session <label>` before the perf op');
+          return step(l);
+        });
         break;
       case 'check':
         r = await checkOp(s, args);
@@ -669,7 +680,7 @@ export async function main(argv, injected = {}) {
         );
       default:
         throw new MalformedOperation(
-          `unknown op: ${op} (tree, layout, state, logs, check, screenshot, sample, tap, type, post, pick, reload, clock, background, fold, rotate, resize, close, back, prefer, call, perf, fail fetch, pass fetch)`,
+          `unknown op: ${op} (tree, layout, state, logs, check, screenshot, sample, tap, type, post, pick, reload, clock, background, fold, rotate, resize, close, back, session, prefer, call, perf, fail fetch, pass fetch)`,
         );
     }
     return [op, r, how];

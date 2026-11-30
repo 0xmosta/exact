@@ -922,6 +922,8 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "rotate" ( "portrait" | "portraitUpsideDown" | "landscapeLeft" | "landscapeRight" ) NL
               | "fold" NUMBER NL        (* hinge angle from 0 through 180 degrees on an iOS simulator with a hinge *)
               | "background" NUMBER NL  (* whole milliseconds on iOS *)
+              | "session" ( IDENT | STRING ) NL
+                                                     (* the later steps go to that window: main, a link's target, window-<n> *)
               | "clock" ( "settle" | "data" | "+" NUMBER [ "real" ] | NUMBER ) NL
               | "clock" "held" { IDENT } [ NUMBER ( "s" | "ms" ) ] NL
                                                      (* real time, the clock frozen, until held requests reply *)
@@ -1172,6 +1174,15 @@ test "a draft survives a window resize" on web, macos, linux
   resize 390x844
   expect text "draft" == "Eggs"
 ```
+
+`session settings` sends the later steps to another window of the app, by its name:
+`main`, a link's `target`, or `window-<n>` for a window with no name, which is quoted
+(`session "window-2"`). A test starts in the app's first window, `main`. Each window has its own clock and journal, so `clock settle` settles the window
+the test is in, and `expect no failures` reads every window the test visited. The Mac
+routes by name, as the sample hosts route by their sessions' labels. A host with one
+window takes only `main`, the web driver reads one tab and refuses the step, and a `perf`
+block measures one window, so `session` goes before it. A label no window has fails the
+step, naming the windows there are.
 
 The drivers that perform `resize` are web, macOS and Linux; iOS refuses a
 mid-test `resize`. Initial `size` sets the launch viewport. Live iPad window resizing
