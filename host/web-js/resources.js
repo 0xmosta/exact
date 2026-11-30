@@ -1,7 +1,7 @@
 // Resources and mutations (LLP 1016): a resource's value, the arguments it settled with and its one ticket in flight;
 // a mutation's slot and its newest-winning, queued or parallel tickets; each request's reply lands in its own commit.
 import { sendRequest } from './request-send.js';
-import { takeSourceFault } from '../web/faults.js';
+import { takeSourceFault, takeSourceAnswer } from '../web/faults.js';
 import {
   conforms,
   eq,
@@ -145,6 +145,8 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
   if (!data.reserved?.[source]) {
     const fault = takeSourceFault(source);
     if (fault !== null) throw Object.assign(new Error(fault), { code: 'error', reason: '', sourceFault: true });
+    const answered = takeSourceAnswer(source);
+    if (answered !== null) return { v: answered.value };
   }
   let a;
   try {

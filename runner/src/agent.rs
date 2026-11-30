@@ -1341,7 +1341,32 @@ fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String {
     if after_key(request, "dropStream").is_some() {
         return error("drop stream is unavailable on this host");
     }
-    if let Some(source) = field_str(request, "failSource") {
+    if let Some(source) = field_str(request, "answerSource") {
+        let value: serde_json::Value = match serde_json::from_str(full_request) {
+            Ok(v) => v,
+            Err(e) => return error(&e.to_string()),
+        };
+        let Some(answer) = value["faults"].get("value") else {
+            return error("answer source needs a JSON value");
+        };
+        let Some(row) = runner
+            .plan()
+            .sources
+            .iter()
+            .find(|s| runner.plan().str(s.name) == source)
+        else {
+            return error(&format!(
+                "answer source {source}: the app has no source `{source}`"
+            ));
+        };
+        if let Err(e) = crate::entry::decode_source_answer(runner.plan(), row.ty, answer) {
+            return error(&format!("answer source {source}: {e}"));
+        }
+        if let Err(e) = table.answer_source(&source, answer.clone()) {
+            return error(&e);
+        }
+        runner.announce_source(&source);
+    } else if let Some(source) = field_str(request, "failSource") {
         let value: serde_json::Value = match serde_json::from_str(full_request) {
             Ok(v) => v,
             Err(e) => return error(&e.to_string()),

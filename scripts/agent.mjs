@@ -184,7 +184,7 @@ export async function main(argv, injected = {}) {
   // launch the driver owns takes is refused, and so is a host or a device with no attach, before any platform tool runs.
   if (attached) {
     if (host === 'ios' && (flags.device || flags.phone)) throw new Error(attachUnsupported(host, { device: true }));
-    const launchOnly = [...Object.keys(flags).filter((k) => !['json', 'app', 'session', 'attach', ...(host === 'ios' ? ['sim'] : [])].includes(k) && flags[k] !== undefined)
+    const launchOnly = [...Object.keys(flags).filter((k) => !['json', 'stdin', 'app', 'session', 'attach', ...(host === 'ios' ? ['sim'] : [])].includes(k) && flags[k] !== undefined)
       .map((k) => (k === 'launchEntries' ? '--notification, --wake, --call and --login' : k === 'reader' ? (flags.reader ? '--reader' : '--headless') : `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`)),
       ...['EXACT_AGENT_PROCESS', 'EXACT_AGENT_LOGIN_ENV', 'EXACT_AGENT_HOME'].filter((k) => process.env[k]).map((k) => ({ EXACT_AGENT_PROCESS: '--process', EXACT_AGENT_LOGIN_ENV: '--login-env', EXACT_AGENT_HOME: '--home' })[k]),
       ...(argv.includes('--backend') ? ['--backend'] : [])];
@@ -302,7 +302,9 @@ export async function main(argv, injected = {}) {
     await writeLine(flags.json ? JSON.stringify(t) : renderTrace(t));
     return 0;
   }
-  if (!host || !ops.length) {
+  if (flags.stdin && host === 'trace') throw new MalformedOperation('--stdin drives a live host; trace reads a saved trace');
+  if (flags.stdin && ops.length) throw new MalformedOperation('--stdin reads operations from standard input, one per line; pass no positional operations with it');
+  if (!host || (!ops.length && !flags.stdin)) {
     console.error(
       [
         'usage: bun scripts/agent.mjs <web|macos|ios|linux|android|windows|host|host-ios> [--browser chrome|firefox|webkit] [--app <name>] [--plan <file> | --url <url>] [--world <file>] [--device] [--phone <name|udid>] [--session <label>] [--open <document>] [--storage <name>] [--seed <n>] [--locale <tag>] [--format-locale <tag>] [--time-zone <zone>] [--epoch <ISO|ms>] [--live] [--display <name|index>] [--timing platform] [--touch platform] [--chrome platform] [--size <w>x<h>] [--scale <n>] [--port <n>] [--json] <op> [<op> …]',
@@ -654,7 +656,7 @@ export async function main(argv, injected = {}) {
       case 'fail':
       case 'pass':
         r = await s.op(
-          faultRequest(op, args, fetchOrigins(resolve(flags.webDist ?? defaultWebDist(resolveApp(flags.app))))),
+          faultRequest(op, args, fetchOrigins(resolve(flags.webDist ?? defaultWebDist(resolveApp(flags.app)))), console.warn, { host }),
         );
         break;
       case 'perf':
@@ -689,7 +691,7 @@ export async function main(argv, injected = {}) {
   const recordDrive = async result =>
     !attached && (await import('./evidence.mjs')).recordRun(flags.app, {
       host,
-      what: `drive ${ops.join(' · ').slice(0, 300)}`,
+      what: flags.stdin ? 'drive --stdin' : `drive ${ops.join(' · ').slice(0, 300)}`,
       result,
       timing: flags.timing ?? 'agent',
       touch: flags.touch,
@@ -706,12 +708,33 @@ export async function main(argv, injected = {}) {
   try {
     if (flags.permission) await s.prefer(flags.permission); // `--permission name=state` (agent-launch.mjs)
     await launchEntries(s, flags); // `--notification '<entry>'`
-    for (const [k, line] of ops.entries()) {
-      at = k + 1;
+    const runLine = async line => {
       const done = await step(line);
       for (const [op, r, how] of [...(s.heldReads?.splice(0) ?? []), ...(done ? [done] : [])]) {
         await writeLine(flags.json ? JSON.stringify(r) : render(op, r, how));
         await notes(op, r);
+      }
+    };
+    if (flags.stdin) {
+      const { createInterface } = await import('node:readline');
+      const rl = createInterface({ input: injected.stdin ?? process.stdin, crlfDelay: Infinity });
+      for await (const raw of rl) {
+        const line = raw.trim();
+        if (!line) continue;
+        at++;
+        try {
+          await runLine(line);
+        } catch (e) {
+          if (s.carrier?.closed) throw e;
+          const msg = refusalMessage(e.reply) ?? e.message;
+          if (flags.json) await writeLine(JSON.stringify({ error: msg }));
+          else console.error(`op ${at} \`${line}\`: ${msg}`);
+        }
+      }
+    } else {
+      for (const [k, line] of ops.entries()) {
+        at = k + 1;
+        await runLine(line);
       }
     }
     if (s.contact?.whole?.queue.some(q => q.line))
@@ -726,7 +749,7 @@ export async function main(argv, injected = {}) {
     // first.
     await notes('end');
     await recordDrive({ ok: false, error: `op ${at}: ${String(e.message).split('\n')[0].slice(0, 200)}` });
-    e.message = `op ${at}/${ops.length} \`${ops[at - 1]?.trim()}\`: ${e.message}`;
+    e.message = flags.stdin ? `op ${at}: ${e.message}` : `op ${at}/${ops.length} \`${ops[at - 1]?.trim()}\`: ${e.message}`;
     throw e;
   } finally {
     await s.close();

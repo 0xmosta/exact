@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { faultRequest, fetchOrigins, nativeFetchOrigins } from './agent-test.mjs';
+import { faultRequest, fetchOrigins, nativeFetchOrigins, resolveFaultPrefix } from './agent-test.mjs';
 
 test('net.fetch loopback grants match loopback fault prefixes without warning and diagnose path aliases (#2298)', () => {
   const warnings = [], dir = mkdtempSync(join(tmpdir(), 'exact-loopback-origins-'));
@@ -25,6 +25,34 @@ test('net.fetch loopback grants match loopback fault prefixes without warning an
     expect(warnings).toHaveLength(3);
     expect(() => faultRequest('fail', ['fetch', '/x'], ['loopback'])).toThrow(/loopback grant names no port/);
     expect(() => faultRequest('pass', ['fetch', 'backend'], ['loopback'])).toThrow(/loopback grant names no port/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('net.fetch self resolves relative path and self aliases on web and refuses native (#2317)', () => {
+  const warnings = [], dir = mkdtempSync(join(tmpdir(), 'exact-self-origins-'));
+  try {
+    mkdirSync(join(dir, '.gen'), { recursive: true });
+    mkdirSync(join(dir, '.exact'), { recursive: true });
+    writeFileSync(join(dir, 'app.json'), '{}');
+    writeFileSync(join(dir, '.exact/typescript-inputs.json'), JSON.stringify({ modules: [['app.ts', join(dir, 'app.ts')]], types: [] }));
+    writeFileSync(join(dir, '.gen/admission-data.js'), 'export const tsGrantSet = { entries: [[1, "net.fetch self", ["fetch-self"]]] };');
+    writeFileSync(join(dir, 'app.ts'), "export const grants = 'net.fetch self';\n");
+    expect(fetchOrigins(dir)).toEqual(['self']);
+    expect(nativeFetchOrigins(dir, {})).toEqual(['self']);
+
+    expect(resolveFaultPrefix('self', ['self'], s => warnings.push(s), { host: 'web' })).toBe('/');
+    expect(resolveFaultPrefix('self/api/items', ['self'], s => warnings.push(s), { host: 'web' })).toBe('/api/items');
+    expect(resolveFaultPrefix('/api/items', ['self'], s => warnings.push(s), { host: 'web' })).toBe('/api/items');
+    expect(resolveFaultPrefix('backend/api', ['http://127.0.0.1:4790'], s => warnings.push(s), { host: 'web' })).toBe('http://127.0.0.1:4790/api');
+    expect(warnings).toEqual([]);
+
+    expect(() => resolveFaultPrefix('/api/items', ['self'], () => {}, { host: 'ios' })).toThrow(/only available on web/);
+    expect(() => resolveFaultPrefix('self', ['self'], () => {}, { host: 'macos' })).toThrow(/only available on web/);
+    expect(() => resolveFaultPrefix('/api/items', ['self', 'https://api.example.com'], () => {}, { host: 'web' })).toThrow(/ambiguous between net\.fetch self/);
+    expect(resolveFaultPrefix('self/api/items', ['self', 'https://api.example.com'], () => {}, { host: 'web' })).toBe('/api/items');
+    expect(() => resolveFaultPrefix('self/api', ['https://api.example.com'], () => {}, { host: 'web' })).toThrow(/requires a net\.fetch self grant/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
