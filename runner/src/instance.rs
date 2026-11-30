@@ -285,6 +285,7 @@ impl Ids {
     pub(crate) fn from_last(last: ViewId) -> Self {
         Self {
             next: last,
+            tabs: tabs::Tabs::for_boot(),
             ..Self::default()
         }
     }

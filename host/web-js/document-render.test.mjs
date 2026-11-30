@@ -1007,7 +1007,10 @@ component Pages
               column height=1000
 `, async (_, html, dist) => {
     const offpage = path => html(path).match(/\sdata-exact-offpage(?=[\s>=])/g)?.length ?? 0;
-    expect([how, offpage(''), offpage('detail'), /<html [^>]*data-scrolldocument/.test(html('detail'))]).toEqual([how, 0, 1, true]);
+    // On `render=build`, covered `home` on `/detail` is deferred (`data-exact-unbuilt`, LLP 1038)
+    // so `/detail` emits no hidden ancestor scroller; navigating `/` -> `/detail` still marks `home` offpage below.
+    expect([how, offpage(''), offpage('detail'), /\sdata-exact-unbuilt(?=[\s>=])/.test(html('detail')), /<html [^>]*data-scrolldocument/.test(html('detail'))])
+      .toEqual([how, 0, 0, true, true]);
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
       const path = new URL(req.url).pathname;
       return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path === '/detail' ? 'detail/index.html' : path.slice(1))));
@@ -1025,7 +1028,7 @@ component Pages
       await page.evaluate(() => scrollTo(0, 500));
       await page.click('[data-testid="open"]');
       await page.waitForFunction(() => location.pathname === '/detail');
-      expect([how, await at()]).toEqual([how, ['/detail', 0, 1000]]);
+      expect([how, await at(), await page.evaluate(() => document.querySelectorAll('[data-exact-offpage]').length)]).toEqual([how, ['/detail', 0, 1000], 1]);
       await page.evaluate(() => history.back());
       await page.waitForFunction(() => location.pathname === '/');
       // Wait for home's place and height to come back (on a miss, the expect says what they are)

@@ -42,9 +42,9 @@ function chain(location) {
   if (!m) return [];
   const [index, params] = m, root = rootFor(index);
   if (root == null) return [];
-  const idx = [index];
-  if (!Routes[index].notfound) for (let p = Routes[index].parent; idx.at(-1) !== root && p != null && p >= 0; p = Routes[p].parent) { if (idx.includes(p)) return []; idx.push(p); }
-  if (!idx.includes(root)) idx.push(root);
+  const idx = [index], hasTabs = Routes.some(r => r.tab);
+  for (let p = Routes[index].parent; idx.at(-1) !== root && p != null && p >= 0; p = Routes[p].parent) { if (idx.includes(p)) return []; idx.push(p); }
+  if (hasTabs && !idx.includes(root)) idx.push(root);
   const leafPat = Routes[index].notfound ? null : segments(canonical(Routes[index].pattern)), parts = segments(url.split("?")[0]);
   return idx.reverse().map(i => {
     const r = Routes[i], own = empty(), pat = segments(canonical(r.pattern));
@@ -109,8 +109,8 @@ function open_(r, location) {
   const c = chain(location);
   if (!c.length) return refuse(r, `no route matches ${canonical(location)}`);
   const out = copy(r);
-  // The location's own tab is seeded at its chain's root visit: a query on a root location changes no id (exact-route `open`).
-  if (!out[1].length) for (const i of roots()) out[1].push([Routes[i].name, [mint(out, Routes[i].name === c[0].name ? c[0] : { name: Routes[i].name, url: canonical(Routes[i].pattern), tab: Routes[i].name, params: empty() })]]);
+  // The location's own tab is seeded at its chain's first visit: a query on a root location or a flat untabbed sibling spends id 0 (exact-route `open`).
+  if (!out[1].length) for (const i of roots()) out[1].push([Routes[i].name, [mint(out, Routes[i].name === c[0].tab ? c[0] : { name: Routes[i].name, url: canonical(Routes[i].pattern), tab: Routes[i].name, params: empty() })]]);
   const t = out[1].find(t => t[0] === c[0].tab), leaf = c.length - 1, fragment = fragmentOf(location);
   if (!t) return refuse(r, `unknown tab ${c[0].tab}`);
   // The leaf takes the location's fragment; an ancestor kept keeps its own.

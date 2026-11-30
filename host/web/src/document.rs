@@ -266,6 +266,7 @@ pub fn project_tree<D: DataSource>(
         handlers,
         presses,
         &lazy,
+        runner.waiting_routes(),
         font_names_for_runner(runner),
         None,
         writing,
@@ -351,6 +352,7 @@ fn walk<D: DataSource>(
         handlers,
         presses,
         &lazy,
+        runner.waiting_routes(),
         font_names_for_runner(runner),
         computed,
         Writing {
@@ -384,6 +386,7 @@ fn write<S: Source>(
     handlers: SortedMap<ViewId, Vec<EventKind>>,
     presses: SortedMap<ViewId, bool>,
     lazy: &dyn Fn(ViewId) -> bool,
+    unbuilt: &[ViewId],
     fonts: Vec<String>,
     computed: Option<Computed>,
     writing: Writing<'_>,
@@ -408,6 +411,7 @@ fn write<S: Source>(
         handlers,
         presses,
         lazy,
+        unbuilt,
         routes: before.routes,
         bars: before.bars,
         sites: SortedSet::new(),
@@ -638,6 +642,7 @@ struct Walk<'r, 'w, S: Source> {
     /// Whether an image's view is a row's, which loads as the row comes into
     /// view (`loading="lazy"`, LLP 1048.007 D5, as the JS build writes it).
     lazy: &'r dyn Fn(ViewId) -> bool,
+    unbuilt: &'r [ViewId],
     routes: SortedMap<ViewId, Route>,
     /// The headers marked as their route's bar ([`bar_header`]).
     bars: SortedSet<ViewId>,
@@ -937,6 +942,9 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         if self.sites.contains(&id) {
             attrs.push(("data-exact-site".into(), None));
+        }
+        if self.unbuilt.contains(&id) {
+            attrs.push(("data-exact-unbuilt".into(), None));
         }
         if element == "img" {
             attrs.push(("decoding".into(), Some("async".into())));

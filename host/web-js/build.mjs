@@ -906,7 +906,7 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   ] : []),
   // Two steps, so a server can send the page's head between them
   // (render.mjs): the app starts and names its route, then settles.
-  `globalThis.__exactRenderOrigin = ${JSON.stringify(renderOrigin)};`,
+  `globalThis.__exactRenderOrigin = ${JSON.stringify(renderOrigin)}; globalThis.__exactPages = pages;`,
   'let t0, route, planResources;',
   'const prepare = async () => {',
   ...(ts ? [`  (await import('./ts-data.js')).install(data, ${JSON.stringify(rustSources)});`] : []),

@@ -45,7 +45,14 @@ impl Lowerer<'_> {
         // @ref LLP 1116.009 D2 — the `notfound` the compiler writes: the
         // table `contract_types::routes` checked, in the plan.
         if contract_syntax::implicit_notfound(file) {
-            self.b.route("notfound", "", None, false, true);
+            let root = routes.rows.iter().position(|r| r.tab).unwrap_or(0);
+            self.b.route(
+                "notfound",
+                "",
+                Some(exact_plan::RoutesId(root as u32)),
+                false,
+                true,
+            );
         }
         // expand inserted this root slot before all authored/lifted states.
         self.b.set_router(self.slots[0]);

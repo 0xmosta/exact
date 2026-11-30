@@ -211,6 +211,24 @@ pub(crate) fn agent_platform() -> Result<Option<Platform>, String> {
 std::thread_local! {
     static BOOT_PLATFORM: std::cell::Cell<Platform> = const { std::cell::Cell::new(Platform::Headless) };
     static AWAITS_PRESENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DEFER_COVERED_ROUTES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Defer covered route subtrees on boots run inside `boot` (LLP 1038: `render=build`
+/// builds only routes visible at the launch location and marks covered routes unbuilt).
+pub fn defer_covered_routes<R>(on: bool, boot: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DEFER_COVERED_ROUTES.set(self.0);
+        }
+    }
+    let _restore = Restore(DEFER_COVERED_ROUTES.replace(on));
+    boot()
+}
+
+pub(crate) fn defer_covered_routes_at_boot() -> bool {
+    DEFER_COVERED_ROUTES.get()
 }
 
 /// Whether the runners this thread makes from now on are a host's that

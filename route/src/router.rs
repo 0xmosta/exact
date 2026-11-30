@@ -188,10 +188,10 @@ pub fn open(table: &Table, r: Router, location: &str) -> (Router, Option<Refusal
             table.check().map_err(|e| refusal(e.message))?;
             for root in table.roots() {
                 let route = &table.routes[root];
-                // The location's own tab is seeded at its chain's root visit,
-                // so a launch at `/?q=a` spends the ids a launch at `/` does
-                // and a document rendered at either is the other's.
-                let d = match chain.first().filter(|d| d.name == route.name) {
+                // The location's own tab is seeded at its chain's first visit,
+                // so a query on a root location or a launch at a flat untabbed
+                // sibling spends id 0 without wasting an unused root entry.
+                let d = match chain.first().filter(|d| d.tab == route.name) {
                     Some(d) => d.clone(),
                     None => Destination {
                         name: route.name.clone(),

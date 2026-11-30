@@ -926,3 +926,106 @@ fn a_deep_link_never_synthesizes_an_ancestor_another_route_names() {
     let r = runner.carry().router.unwrap().1;
     assert_eq!(top(&r).map(|e| e.name.as_str()), Some("home"));
 }
+
+#[test]
+fn untabbed_flat_siblings_launch_alone_while_indented_and_tabbed_keep_ancestors() {
+    let untabbed = Table {
+        routes: vec![
+            Route {
+                name: "home".into(),
+                pattern: "/".into(),
+                parent: None,
+                tab: false,
+                notfound: false,
+            },
+            Route {
+                name: "product".into(),
+                pattern: "/p/:slug".into(),
+                parent: None,
+                tab: false,
+                notfound: false,
+            },
+            Route {
+                name: "reviews".into(),
+                pattern: "/p/:slug/reviews".into(),
+                parent: Some(1),
+                tab: false,
+                notfound: false,
+            },
+            Route {
+                name: "about".into(),
+                pattern: "/about".into(),
+                parent: Some(0),
+                tab: false,
+                notfound: false,
+            },
+            Route {
+                name: "notfound".into(),
+                pattern: String::new(),
+                parent: None,
+                tab: false,
+                notfound: true,
+            },
+        ],
+    };
+    untabbed.check().unwrap();
+    let names = |loc: &str| {
+        untabbed
+            .chain(loc)
+            .into_iter()
+            .map(|d| (d.name, d.url, d.tab))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names("/p/shoes"),
+        vec![("product".into(), "/p/shoes".into(), "home".into())]
+    );
+    assert_eq!(
+        names("/p/shoes/reviews"),
+        vec![
+            ("product".into(), "/p/shoes".into(), "home".into()),
+            ("reviews".into(), "/p/shoes/reviews".into(), "home".into()),
+        ]
+    );
+    assert_eq!(
+        names("/about"),
+        vec![
+            ("home".into(), "/".into(), "home".into()),
+            ("about".into(), "/about".into(), "home".into()),
+        ]
+    );
+    assert_eq!(
+        names("/missing"),
+        vec![("notfound".into(), "/missing".into(), "home".into())]
+    );
+
+    // Launching a flat sibling spends id 0 without wasting an unused first-route entry.
+    let launched = success(Router::launch(&untabbed, "/p/shoes"));
+    assert_eq!(launched.next, 1);
+    assert_eq!(depth(&launched), 1);
+    assert_eq!(top(&launched).unwrap().id, 0);
+    assert_eq!(top(&launched).unwrap().name, "product");
+
+    let rev = success(Router::launch(&untabbed, "/p/shoes/reviews"));
+    assert_eq!(rev.next, 2);
+    assert_eq!(
+        stack(&rev)
+            .iter()
+            .map(|e| (e.id, e.name.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(0, "product"), (1, "reviews")]
+    );
+
+    // Indented `notfound` in an untabbed table retains its declared parent.
+    let mut indented_nf = untabbed.clone();
+    indented_nf.routes[4].parent = Some(0);
+    indented_nf.check().unwrap();
+    assert_eq!(
+        indented_nf
+            .chain("/missing")
+            .into_iter()
+            .map(|d| d.name)
+            .collect::<Vec<_>>(),
+        vec!["home", "notfound"]
+    );
+}

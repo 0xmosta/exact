@@ -195,6 +195,8 @@ struct Em<'a> {
     /// The tab panels whose contents wait for their first selection
     /// (`exact_runner::instance::panel_sites`; tabs.js).
     panels: Vec<exact_plan::NodesId>,
+    /// Route containers deferred while covered on `render=build` (LLP 1038).
+    routes: Vec<exact_plan::NodesId>,
     /// Arms on the instance path of a child resource or task (LLP 1035.005.004 D8).
     path_arms: Vec<bool>,
     /// Per-node and per-arm `sharedElement` arrival summaries (`motion.rs`).
@@ -301,6 +303,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         site_attrs,
         dev_reload,
         panels: exact_runner::instance::tabs::panel_sites(plan),
+        routes: navigation::deferred_route_sites(plan),
         path_arms: sites::instance_paths(plan),
         shared,
     };
@@ -1029,10 +1032,11 @@ impl Em<'_> {
         // @ref LLP 1075.003 §3.7 — a tab's contents are made when it is first
         // selected: a virtualized list's rows as well.
         let panel = self.panels.binary_search(&exact_plan::NodesId(i)).is_ok();
-        // Keep a unique element name for dev-reload tab panels so inner `v0`
-        // declarations do not shadow the `tp(e, e => ...)` carry parameter.
+        let route = !panel && self.routes.binary_search(&exact_plan::NodesId(i)).is_ok();
+        // Keep a unique element name for dev-reload lazy containers so inner `v0`
+        // declarations do not shadow the `tp`/`rc` carry parameter.
         let e = match &mut self.next_local_element {
-            Some(next) if !status_owner && !(panel && self.dev_reload) => {
+            Some(next) if !status_owner && !((panel || route) && self.dev_reload) => {
                 let name = format!("v{next}");
                 *next += 1;
                 name
@@ -1456,16 +1460,16 @@ impl Em<'_> {
             let (bind, name) = (bind.unwrap_or_default(), h.event.name());
             let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind});");
         }
-        if panel {
-            let tp = self.uses.rt("tp");
-            let _ = write!(self.out, "{tp}({e},{e}=>{{");
+        if panel || route {
+            let wrap = self.uses.rt(if panel { "tp" } else { "rc" });
+            let _ = write!(self.out, "{wrap}({e},{e}=>{{");
         }
         let mut slot = None;
         self.status_scope(
             i,
             &e,
             status_owner,
-            panel && self.dev_reload,
+            (panel || route) && self.dev_reload,
             scope,
             |em, sc| {
                 if virtualized {
@@ -1477,7 +1481,7 @@ impl Em<'_> {
             },
         )?;
         self.live_time(i, element, &e, scope)?;
-        if panel {
+        if panel || route {
             if let Some(sh) = self.shared_node_js(i, scope) {
                 let _ = write!(self.out, "}},{sh});");
             } else {
@@ -1488,13 +1492,4 @@ impl Em<'_> {
     }
 }
 
-/// A drag's `url`, `files` or files and names, and its formatted text and
-/// pictures: bound even when constant, for `drag.js`'s hooks to admit as the
-/// runner does on other hosts (LLP 1094.000 D1, D2, D14, D19).
-pub fn admitted_on_the_page(id: u16) -> bool {
-    id == PropId::DataTransferUrl as u16
-        || id == PropId::DataTransferFiles as u16
-        || id == PropId::DataTransferEntries as u16
-        || id == PropId::DataTransferMarkup as u16
-        || id == PropId::DataTransferPictures as u16
-}
+pub use navigation::admitted_on_the_page;

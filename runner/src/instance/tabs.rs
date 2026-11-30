@@ -23,11 +23,13 @@ use exact_kernel::{PropId, PropList, PropValue};
 use std::collections::HashMap;
 
 /// The props the selection reads.
-const READ: [PropId; 6] = [
+const READ: [PropId; 8] = [
     PropId::AccessibilityRole,
     PropId::Id,
     PropId::NavigationKey,
     PropId::NavigationBack,
+    PropId::NavigationPresentation,
+    PropId::NavigationSplit,
     PropId::AccessibilityControls,
     PropId::AccessibilitySelected,
 ];
@@ -43,6 +45,29 @@ pub fn panel_sites(plan: &Plan) -> Vec<NodesId> {
     (0..plan.nodes.len() as u32)
         .map(NodesId)
         .filter(|&n| literal_str(plan, n, PropId::AccessibilityRole) == Some("tabpanel"))
+        .filter(|&n| {
+            let mut at = enclosing(plan, n);
+            while let Some((a, _)) = at {
+                if binds(plan, a, PropId::NavigationKey) {
+                    return binds(plan, a, PropId::NavigationBack);
+                }
+                at = enclosing(plan, a);
+            }
+            false
+        })
+        .collect()
+}
+
+/// The plan's route containers, sorted: each node that binds `navigationKey`
+/// without `navigationBack` and whose nearest ancestor with a `navigationKey`
+/// binding is a navigation root (binds `navigationBack`), not another route
+/// (LLP 1038: deferred on `render=build` while covered).
+pub fn route_sites(plan: &Plan) -> Vec<NodesId> {
+    (0..plan.nodes.len() as u32)
+        .map(NodesId)
+        .filter(|&n| {
+            binds(plan, n, PropId::NavigationKey) && !binds(plan, n, PropId::NavigationBack)
+        })
         .filter(|&n| {
             let mut at = enclosing(plan, n);
             while let Some((a, _)) = at {
@@ -246,19 +271,39 @@ pub(crate) struct Tabs {
     made: Vec<ViewId>,
     /// The panels whose contents wait for their first selection.
     panels: Vec<ViewId>,
-    /// Each waiting panel's navigation root and what lies between it and its
-    /// routes (its tablist and tabs, its panels), sorted: a child list one
-    /// of them changes, or one of them destroyed, can change which tab is
-    /// a navigation tab or selected.
+    /// Whether covered route containers wait on this boot (`render=build`, LLP 1038).
+    defer_routes: bool,
+    /// The plan's [`route_sites`], found when first asked.
+    route_sites: Option<Vec<NodesId>>,
+    /// The routes the update under way made empty.
+    made_routes: Vec<ViewId>,
+    /// The covered routes whose contents wait for their first reveal.
+    routes: Vec<ViewId>,
+    /// Each waiting panel's or route's navigation root and what lies between it
+    /// and its routes (its tablist and tabs, its panels), sorted: a child list one
+    /// of them changes, or one of them destroyed, can change which tab or route is
+    /// selected.
     zone: Vec<ViewId>,
     /// What a reload carried ([`CarriedPanels`]), until each panel is built.
     pub(crate) carried: CarriedPanels,
 }
 
 impl Tabs {
+    pub(crate) fn for_boot() -> Self {
+        Self {
+            defer_routes: crate::page::defer_covered_routes_at_boot(),
+            ..Self::default()
+        }
+    }
+
     /// The panels whose contents wait for their first selection.
     pub(crate) fn waiting(&self) -> &[ViewId] {
         &self.panels
+    }
+
+    /// The covered routes whose contents wait for their first reveal (`render=build`).
+    pub(crate) fn waiting_routes(&self) -> &[ViewId] {
+        &self.routes
     }
 
     /// From now on no tab panel waits for its selection.
@@ -267,8 +312,8 @@ impl Tabs {
     }
 }
 
-/// Whether node `node`'s new view `view` is a tab panel whose contents
-/// wait: then it is noted, and they are not made with it.
+/// Whether node `node`'s new view `view` is a tab panel or covered route whose
+/// contents wait: then it is noted, and they are not made with it.
 pub(super) fn wait(u: &mut Update<'_>, node: NodesId, view: ViewId) -> bool {
     let plan = u.env.plan;
     let tabs = &mut u.ids.tabs;
@@ -279,25 +324,37 @@ pub(super) fn wait(u: &mut Update<'_>, node: NodesId, view: ViewId) -> bool {
         .is_ok();
     if panel {
         tabs.made.push(view);
+        return true;
     }
-    panel
+    if tabs.defer_routes {
+        let route = tabs
+            .route_sites
+            .get_or_insert_with(|| route_sites(plan))
+            .binary_search(&node)
+            .is_ok();
+        if route {
+            tabs.made_routes.push(view);
+            return true;
+        }
+    }
+    false
 }
 
 impl Tree {
     /// Build every waiting panel now; with [`Tabs::build_every_tab`], none
     /// waits again (a page rendered ahead of its runtime, which adopts it
-    /// whole).
+    /// whole). Covered routes stay deferred when `defer_routes` is enabled.
     pub(crate) fn open_every_tab(&mut self, u: &mut Update<'_>) -> Result<(), InstanceError> {
         let tabs = &mut u.ids.tabs;
         tabs.panels.append(&mut tabs.made);
         while !u.ids.tabs.panels.is_empty() {
             let open = std::mem::take(&mut u.ids.tabs.panels);
             let mut left = open.len();
-            open_in(u, &mut self.children, &[], &open, &mut left)?;
+            open_in(u, &mut self.children, &[], &open, true, &mut left)?;
             let tabs = &mut u.ids.tabs;
             tabs.panels.append(&mut tabs.made);
         }
-        Ok(())
+        self.open_tabs(u)
     }
 
     /// Build the waiting panels among `panels` now, selecting none; a tab
@@ -318,19 +375,20 @@ impl Tree {
             return Ok(());
         }
         let mut left = open.len();
-        open_in(u, &mut self.children, &[], &open, &mut left)?;
+        open_in(u, &mut self.children, &[], &open, true, &mut left)?;
         self.open_tabs(u)
     }
 
-    /// Make the contents of each waiting panel its root now selects, in
-    /// this update's batch; a panel no root's tablist names is made at
-    /// once. Asked when this update made a panel, set a prop the selection
+    /// Make the contents of each waiting panel or deferred route its root now
+    /// shows, in this update's batch; a panel no root's tablist names is made at
+    /// once. Asked when this update made a panel/route, set a prop the selection
     /// reads, or changed the children of or destroyed a view of a waiting
-    /// panel's root above its routes.
+    /// panel's or route's root above its routes.
     pub(super) fn open_tabs(&mut self, u: &mut Update<'_>) -> Result<(), InstanceError> {
         let tabs = &mut u.ids.tabs;
-        let made = !tabs.made.is_empty();
+        let made = !tabs.made.is_empty() || !tabs.made_routes.is_empty();
         tabs.panels.append(&mut tabs.made);
+        tabs.routes.append(&mut tabs.made_routes);
         let around = &tabs.zone;
         let read = |op: &Op| match op {
             Op::SetProp { prop, .. } | Op::ClearProp { prop, .. } => READ.contains(prop),
@@ -338,31 +396,47 @@ impl Tree {
             _ => false,
         };
         // A detached kernel's update writes no prop ops to read.
-        if tabs.panels.is_empty() || !(made || u.discard || u.ops.iter().any(read)) {
+        if (tabs.panels.is_empty() && tabs.routes.is_empty())
+            || !(made || u.discard || u.ops.iter().any(read))
+        {
             return Ok(());
         }
         loop {
             let index = Index::of(u.env.plan, u.sites, &self.children);
             let tabs = &mut u.ids.tabs;
             tabs.panels.retain(|w| index.nodes.contains_key(w));
-            let open = to_open(&index, &tabs.panels);
-            if open.is_empty() {
-                tabs.zone = zone(&index, &tabs.panels);
+            tabs.routes.retain(|w| index.nodes.contains_key(w));
+            let open_p = to_open(&index, &tabs.panels);
+            let open_r = to_open_routes(&index, &tabs.routes);
+            if open_p.is_empty() && open_r.is_empty() {
+                tabs.zone = zone(&index, &tabs.panels, &tabs.routes);
                 return Ok(());
             }
-            tabs.panels.retain(|w| !open.contains(w));
-            let mut left = open.len();
-            open_in(u, &mut self.children, &[], &open, &mut left)?;
+            tabs.panels.retain(|w| !open_p.contains(w));
+            tabs.routes.retain(|w| !open_r.contains(w));
+            if !open_p.is_empty() {
+                let mut left = open_p.len();
+                open_in(u, &mut self.children, &[], &open_p, true, &mut left)?;
+            }
+            if !open_r.is_empty() {
+                let mut left = open_r.len();
+                open_in(u, &mut self.children, &[], &open_r, false, &mut left)?;
+            }
             let tabs = &mut u.ids.tabs;
             tabs.panels.append(&mut tabs.made);
+            tabs.routes.append(&mut tabs.made_routes);
         }
     }
 }
 
-/// [`Tabs::zone`] for the waiting `panels`, over `index`.
-fn zone(index: &Index, panels: &[ViewId]) -> Vec<ViewId> {
+/// [`Tabs::zone`] for the waiting `panels` and `routes`, over `index`.
+fn zone(index: &Index, panels: &[ViewId], routes: &[ViewId]) -> Vec<ViewId> {
     let mut zone = Vec::new();
-    let mut stack: Vec<ViewId> = panels.iter().filter_map(|p| index.root_of(*p)).collect();
+    let mut stack: Vec<ViewId> = panels
+        .iter()
+        .chain(routes.iter())
+        .filter_map(|p| index.root_of(*p))
+        .collect();
     while let Some(id) = stack.pop() {
         let Some((_, props, kids)) = index.nodes.get(&id) else {
             continue;
@@ -428,6 +502,88 @@ fn to_open(index: &Index, waiting: &[ViewId]) -> Vec<ViewId> {
             })
             .or_else(|| waits().next());
         open.extend(chosen);
+    }
+    open
+}
+
+/// Of the waiting deferred `routes`, those visible under their navigation root:
+/// the shown route, any sheet and its underlying page, any `navigationSplit="split"`
+/// master beneath the shown route, or any route whose root names no matching route.
+fn to_open_routes(index: &Index, waiting: &[ViewId]) -> Vec<ViewId> {
+    let node = |id| index.node(id);
+    let key_of = |id| {
+        index
+            .nodes
+            .get(&id)
+            .and_then(|n| n.1.str(PropId::NavigationKey))
+    };
+    let sheet_like = |id| {
+        index
+            .nodes
+            .get(&id)
+            .and_then(|n| n.1.presentation())
+            .is_some_and(exact_kernel::props::Presentation::sheet_like)
+    };
+    let route_kids = |container: ViewId| -> Vec<ViewId> {
+        index
+            .nodes
+            .get(&container)
+            .map(|(_, _, kids)| {
+                kids.iter()
+                    .copied()
+                    .filter(|id| key_of(*id).is_some())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut open = Vec::new();
+    for &w in waiting {
+        let Some((root, at)) = index.root_of(w).and_then(|r| Some((r, node(r)?))) else {
+            open.push(w);
+            continue;
+        };
+        let panels = tab_panels(&node, &at.2);
+        let stacks: Vec<Vec<ViewId>> = if panels.is_empty() {
+            vec![route_kids(root)]
+        } else {
+            panels.iter().map(|&p| route_kids(p)).collect()
+        };
+        let Some((s_idx, r_idx)) = stacks
+            .iter()
+            .enumerate()
+            .find_map(|(si, stack)| stack.iter().position(|&id| id == w).map(|ri| (si, ri)))
+        else {
+            open.push(w);
+            continue;
+        };
+        let key = at.1.str(PropId::NavigationKey);
+        let Some(active) = stacks
+            .iter()
+            .position(|routes| routes.iter().any(|&r| key_of(r) == key))
+        else {
+            open.push(w);
+            continue;
+        };
+        if s_idx != active {
+            continue;
+        }
+        let routes = &stacks[active];
+        let shown = routes.iter().position(|&r| key_of(r) == key).unwrap_or(0);
+        let sheet = sheet_like(routes[shown]);
+        let beneath = (0..shown)
+            .rev()
+            .find(|&j| !sheet_like(routes[j]))
+            .unwrap_or(0);
+        let split = index
+            .nodes
+            .get(&w)
+            .is_some_and(|n| n.1.str(PropId::NavigationSplit) == Some("split"));
+        if r_idx == shown
+            || (sheet && r_idx >= beneath && r_idx < shown)
+            || (split && r_idx < shown)
+        {
+            open.push(w);
+        }
     }
     open
 }
@@ -553,13 +709,14 @@ impl Tree {
     }
 }
 
-/// Make the contents of the panels `open` names, found under `children`
+/// Make the contents of the panels or routes `open` names, found under `children`
 /// in `frames`, as [`NodeInst::create`] would have made them.
 fn open_in(
     u: &mut Update<'_>,
     children: &mut [Child],
     frames: &[Frame],
     open: &[ViewId],
+    panel: bool,
     left: &mut usize,
 ) -> Result<(), InstanceError> {
     for c in children {
@@ -571,17 +728,24 @@ fn open_in(
                 let saved = n.enter(u, n.tuple);
                 let done = if open.contains(&n.view) {
                     *left -= 1;
-                    // A virtualized list that is a panel makes its window's
+                    // A virtualized list that is a panel or route makes its window's
                     // rows now, as it would have when made.
                     n.create_list(u, frames).and_then(|()| match n.list() {
                         Some(_) => Ok(()),
-                        None => open_panel(u, n, frames).map(|made| {
-                            n.children = made;
-                            n.emit_children(u);
-                        }),
+                        None => {
+                            let made = if panel {
+                                open_panel(u, n, frames)
+                            } else {
+                                Children::realize(u, n.node, u.env.plan.node(n.node).arm, frames)
+                            };
+                            made.map(|made| {
+                                n.children = made;
+                                n.emit_children(u);
+                            })
+                        }
                     })
                 } else {
-                    open_in(u, &mut n.children, frames, open, left)
+                    open_in(u, &mut n.children, frames, open, panel, left)
                 };
                 u.theme = saved;
                 done.map_err(|e| e.at_view(n.view, n.node))?;
@@ -589,13 +753,13 @@ fn open_in(
             Child::Region(r) => match &mut r.active {
                 Active::Arm { roots, frame, .. } => {
                     u.with_frame(frames, frame.scope(), |u, inner| {
-                        open_in(u, roots, inner, open, left)
+                        open_in(u, roots, inner, open, panel, left)
                     })?;
                 }
                 Active::Rows { rows } => {
                     for row in rows {
                         u.with_frame(frames, row.frame.clone(), |u, inner| {
-                            open_in(u, &mut row.roots, inner, open, left)
+                            open_in(u, &mut row.roots, inner, open, panel, left)
                         })?;
                     }
                 }

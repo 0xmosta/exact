@@ -286,10 +286,11 @@ impl Table {
     }
 
     /// The declared root-to-leaf chain without ids, or empty on no match.
-    /// Only the leaf carries the incoming query. Notfound belongs to the first
-    /// tab and carries the unmatched location verbatim in canonical form.
-    /// An ancestor whose formatted location an earlier route matches is left
-    /// out, so every entry's url matches back to its own screen.
+    /// Only the leaf carries the incoming query. Tables with explicit `tab`
+    /// rows keep the tab root beneath every route (and `notfound`); untabbed
+    /// tables follow indentation alone so flat unindented siblings launch as
+    /// `[route]`. An ancestor whose formatted location an earlier route matches
+    /// is left out, so every entry's url matches back to its own screen.
     pub fn chain(&self, location: &str) -> Vec<Destination> {
         let url = canonical(location);
         let Some((index, params)) = self.match_index(&url) else {
@@ -298,25 +299,24 @@ impl Table {
         let Some(root) = self.root_for(index) else {
             return Vec::new();
         };
+        let has_tabs = self.routes.iter().any(|r| r.tab);
         let tab = self.routes[root].name.clone();
         let mut indices = vec![index];
-        if !self.routes[index].notfound {
-            let mut parent = self.routes[index].parent;
-            while *indices.last().unwrap_or(&root) != root {
-                let Some(p) = parent else {
-                    break;
-                };
-                if indices.contains(&p) {
-                    return Vec::new();
-                }
-                let Some(route) = self.routes.get(p) else {
-                    return Vec::new();
-                };
-                indices.push(p);
-                parent = route.parent;
+        let mut parent = self.routes[index].parent;
+        while *indices.last().unwrap_or(&root) != root {
+            let Some(p) = parent else {
+                break;
+            };
+            if indices.contains(&p) {
+                return Vec::new();
             }
+            let Some(route) = self.routes.get(p) else {
+                return Vec::new();
+            };
+            indices.push(p);
+            parent = route.parent;
         }
-        if !indices.contains(&root) {
+        if has_tabs && !indices.contains(&root) {
             indices.push(root);
         }
         indices.reverse();

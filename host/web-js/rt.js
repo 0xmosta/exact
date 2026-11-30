@@ -26,8 +26,8 @@ function pageLocation() {
 export const launchLocation = pageLocation;
 export { fontFamily } from './font-family.js';
 export { cssNames } from './regions.js';
-import { Head, markDocument, projectRoots, Tabs, unopened, tp } from './document.js';
-export { Head, unopened, tp };
+import { Head, markDocument, projectRoots, Tabs, unopened, tp, rc } from './document.js';
+export { Head, unopened, tp, rc };
 export { canSetStatus, statusSubject, fitViewport } from './document.js';
 import { conforms, eq, equal, Refusal, Failed } from './shape.js';
 import { autofocus } from './focus.js';

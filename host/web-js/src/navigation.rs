@@ -43,3 +43,28 @@ pub(super) fn unused(em: &Em, roots: bool) -> Vec<&'static str> {
     ];
     left_out(ALL, used)
 }
+
+/// Route containers deferred while covered on `render=build` (LLP 1038); empty
+/// for plans with no `render=build` routes so client-only apps emit zero overhead.
+pub(crate) fn deferred_route_sites(plan: &exact_plan::Plan) -> Vec<exact_plan::NodesId> {
+    if plan
+        .routes
+        .iter()
+        .any(|r| r.render == exact_plan::RenderPolicy::Build)
+    {
+        exact_runner::instance::tabs::route_sites(plan)
+    } else {
+        Vec::new()
+    }
+}
+
+/// A drag's `url`, `files` or files and names, and its formatted text and
+/// pictures: bound even when constant, for `drag.js`'s hooks to admit as the
+/// runner does on other hosts (LLP 1094.000 D1, D2, D14, D19).
+pub fn admitted_on_the_page(id: u16) -> bool {
+    id == PropId::DataTransferUrl as u16
+        || id == PropId::DataTransferFiles as u16
+        || id == PropId::DataTransferEntries as u16
+        || id == PropId::DataTransferMarkup as u16
+        || id == PropId::DataTransferPictures as u16
+}

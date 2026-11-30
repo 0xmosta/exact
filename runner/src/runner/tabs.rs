@@ -12,6 +12,11 @@ impl<D: DataSource> Runner<D> {
         self.ids.tabs.waiting()
     }
 
+    /// Covered routes whose contents were deferred during `render=build` (LLP 1038).
+    pub fn waiting_routes(&self) -> &[ViewId] {
+        self.ids.tabs.waiting_routes()
+    }
+
     /// Build every tab panel now and from now on, none waiting for its first
     /// selection (LLP 1075.003 §9.14): a page rendered ahead of its runtime
     /// holds every panel, which the JS target adopts at boot.

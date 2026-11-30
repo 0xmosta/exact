@@ -18,7 +18,7 @@
 import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation.js";
 import { rt as Link } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
-import { scope, mounted, owner, onEnd, adopting, end, stood, PrepareTasks } from "./rt.js";
+import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation } from "./rt.js";
 
 /** The active head's fields by prop name (`headTitle` …): what a renderer
  * reads (render.mjs), and the agent's `state.head`. */
@@ -255,67 +255,147 @@ export function markDocument() {
 // (`Runner::build_every_tab`; a render here likewise): the boot that adopts
 // it builds every one, and none waits for the page's life.
 const Waiting = new Map();
+const WaitingRoutes = new Map();
 let Every = false;
-/** What a commit runs for the panels: set by the first `tp`, so a plan with no tab panel links none of it. */
+/** What a commit runs for deferred panels and routes: installed by the first `tp` or `rc`. */
 export const Tabs = { open: null, prepare: null, waitingShared: null };
+const installDeferred = () => {
+  Tabs.open = openDeferred;
+  Tabs.prepare = prepareDeferred;
+  Tabs.waitingShared = waitingDeferred;
+};
 /** Panel `e` waits; `build` makes its contents, in the scope in force here, when it is first selected. */
 export function tp(e, build, sh) {
-  Tabs.open = openTabs;
-  Tabs.prepare = prepareTabs;
-  Tabs.waitingShared = waitingShared;
+  installDeferred();
   if ((Every ||= !!globalThis.__exactRender || adopting())) return scope(() => build(e), owner());
   Waiting.set(e, { build, up: owner(), prepared: null, sh });
   onEnd(() => Waiting.delete(e));
 }
-function waitingShared(overrides, leaving) {
-  if (!Waiting.size) return null;
+/** Route `e` waits while covered on `render=build` (LLP 1038), and stays deferred through adoption until revealed. */
+export function rc(e, build, sh) {
+  if (globalThis.__exactRender) {
+    const pages = globalThis.__exactPages;
+    const route = pages ? routeAt(launchLocation()) : -1;
+    if (!pages || (pages[route]?.[0] ?? 'build') !== 'build') return scope(() => build(e), owner());
+    installDeferred();
+    e.setAttribute('data-exact-unbuilt', '');
+    WaitingRoutes.set(e, { build, up: owner(), prepared: null, sh });
+    onEnd(() => WaitingRoutes.delete(e));
+    return;
+  }
+  if (adopting()) {
+    if (!e.hasAttribute('data-exact-unbuilt')) return scope(() => build(e), owner());
+    installDeferred();
+    WaitingRoutes.set(e, { build, up: owner(), prepared: null, sh });
+    onEnd(() => WaitingRoutes.delete(e));
+    return;
+  }
+  return scope(() => build(e), owner());
+}
+function waitingDeferred(overrides, leaving) {
+  if (!Waiting.size && !WaitingRoutes.size) return null;
   const out = [];
-  for (const e of toOpen(false, overrides, leaving)) {
-    const w = Waiting.get(e);
-    if (!w || dead(w.up)) continue;
-    const sh = Link.sharedRegions ? (w.sh ?? 0) : 1;
-    if (sh) out.push(sh);
+  for (const [map, list] of [[Waiting, toOpen(false, overrides, leaving)], [WaitingRoutes, toOpenRoutes(false, overrides, leaving)]]) {
+    for (const e of list) {
+      const w = map.get(e);
+      if (!w || dead(w.up)) continue;
+      const sh = Link.sharedRegions ? (w.sh ?? 0) : 1;
+      if (sh) out.push(sh);
+    }
   }
   return out;
 }
 /** Whether `e` is a panel whose tab has never been selected: the agent's `unopened`. */
 export const unopened = e => Waiting.has(e);
 const dead = s => { for (; s; s = s.up) if (s.gone) return true; return false; };
-/** Build each waiting panel its root now selects, and any no root's tablist names. */
-function openTabs() {
-  // Re-evaluate `toOpen()` after each panel opens so a reentrant tab switch
-  // inside mount/build hooks does not open a superseded selection from a stale batch.
-  for (let open = toOpen(); open.length; open = toOpen()) {
-    const e = open[0], waiting = Waiting.get(e);
+/** Build each waiting panel its root now selects, and each deferred route now visible. */
+function openDeferred() {
+  // Re-evaluate after each open so a reentrant switch inside mount/build hooks does not open a stale selection.
+  for (;;) {
+    const open = toOpen();
+    if (open.length) {
+      const e = open[0], waiting = Waiting.get(e);
+      if (!waiting) continue;
+      Waiting.delete(e);
+      if (dead(waiting.up)) continue;
+      if (waiting.prepared && !dead(waiting.prepared.s)) {
+        e.append(...waiting.prepared.shell.childNodes);
+        mounted(waiting.prepared.s);
+      } else scope(() => waiting.build(e), waiting.up);
+      continue;
+    }
+    const routes = toOpenRoutes();
+    if (!routes.length) break;
+    const e = routes[0], waiting = WaitingRoutes.get(e);
     if (!waiting) continue;
-    Waiting.delete(e);
+    WaitingRoutes.delete(e);
+    e.removeAttribute('data-exact-unbuilt');
     if (dead(waiting.up)) continue;
     if (waiting.prepared && !dead(waiting.prepared.s)) {
       e.append(...waiting.prepared.shell.childNodes);
       mounted(waiting.prepared.s);
-    }
-    else scope(() => waiting.build(e), waiting.up);
+    } else unadopted(() => scope(() => waiting.build(e), waiting.up));
   }
 }
-/** Validate a newly selected panel's tasks before publishing the selection. */
-function prepareTabs() {
+/** Validate a newly selected panel's or route's tasks before publishing the selection. */
+function prepareDeferred() {
   if (!PrepareTasks) return;
-  for (let open = toOpen(true); open.length; open = toOpen(true)) {
-    const e = open[0], waiting = Waiting.get(e);
-    if (!waiting) continue;
-    if (dead(waiting.up)) { Waiting.delete(e); continue; }
-    const shell = e.cloneNode(false);
-    const s = scope(() => waiting.build(shell), waiting.up, true);
-    waiting.prepared = { shell, s };
-    const keep = () => {};
-    keep.refused = () => {
-      if (Waiting.get(e) === waiting && waiting.prepared?.s === s) {
-        waiting.prepared = null;
-        if (!s.gone) end(s);
-      }
-    };
-    stood(keep);
+  for (const [map, pick, unadopt] of [[Waiting, () => toOpen(true), false], [WaitingRoutes, () => toOpenRoutes(true), true]]) {
+    for (let open = pick(); open.length; open = pick()) {
+      const e = open[0], waiting = map.get(e);
+      if (!waiting) continue;
+      if (dead(waiting.up)) { map.delete(e); continue; }
+      const shell = e.cloneNode(false);
+      const run = () => scope(() => waiting.build(shell), waiting.up, true);
+      const s = unadopt ? unadopted(run) : run();
+      waiting.prepared = { shell, s };
+      const keep = () => {};
+      keep.refused = () => {
+        if (map.get(e) === waiting && waiting.prepared?.s === s) {
+          waiting.prepared = null;
+          if (!s.gone) end(s);
+        }
+      };
+      stood(keep);
+    }
   }
+}
+function toOpenRoutes(preparing = false, overrides = null, leaving = null) {
+  if (!WaitingRoutes.size) return [];
+  const read = (e, name) => {
+    const map = overrides?.get(e);
+    if (map?.has(name)) return map.get(name);
+    const f = preparing && e.$taskProps?.[name];
+    if (!f) return e.getAttribute(name);
+    const v = f();
+    return v == null ? null : String(v);
+  };
+  const open = [];
+  for (const [e, w] of WaitingRoutes) {
+    if (preparing && w.prepared) continue;
+    let root = e.parentElement;
+    while (root && !root.hasAttribute("navigationKey")) root = root.parentElement;
+    if (!root?.hasAttribute("navigationBack")) { open.push(e); continue; }
+    const panels = panelsOf(root);
+    const stacks = (panels.length ? panels : [root]).map(p => viewChildren(p).filter(r => !leaving?.(r) && r.hasAttribute("navigationKey")));
+    let sIdx = -1, rIdx = -1;
+    for (let i = 0; i < stacks.length; i++) {
+      const j = stacks[i].indexOf(e);
+      if (j >= 0) { sIdx = i; rIdx = j; break; }
+    }
+    if (sIdx < 0) { open.push(e); continue; }
+    const key = read(root, "navigationKey");
+    const at = stacks.findIndex(routes => routes.some(r => read(r, "navigationKey") === key));
+    if (at < 0) { open.push(e); continue; }
+    if (sIdx !== at) continue;
+    const routes = stacks[at];
+    const shown = routes.findIndex(r => read(r, "navigationKey") === key);
+    const sheet = overPage(routes[shown]);
+    const beneath = routes.findLastIndex((r, j) => j < shown && !overPage(r));
+    const split = read(e, "navigationSplit") === "split";
+    if (rIdx === shown || (sheet && rIdx >= beneath && rIdx < shown) || (split && rIdx < shown)) open.push(e);
+  }
+  return open;
 }
 function toOpen(preparing = false, overrides = null, leaving = null) {
   const read = (e, name) => {
