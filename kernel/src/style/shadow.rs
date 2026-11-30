@@ -37,8 +37,9 @@ pub struct BoxShadows(pub Vec<BoxShadow>);
 /// One shadow of a `box-shadow` list.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoxShadow {
-    /// The colour, scheme-aware as any colour row.
-    pub color: ColorValue,
+    /// The colour, scheme-aware as any colour row; `None` is `currentcolor`
+    /// (CSS Backgrounds 3 §7.1.1; LLP 1064 amendment 2026-11-30).
+    pub color: Option<ColorValue>,
     /// `<offset-x> <offset-y>`, points.
     pub offset: Vec2,
     /// The blur radius, points (a Gaussian of standard deviation half of it).
@@ -59,9 +60,9 @@ impl BoxShadows {
     }
 
     /// `none`, or up to [`MAX_SHADOWS`] shadows separated by commas, each
-    /// `inset? <length>{2,4} <color>` in any order, lengths in `px`
-    /// (unitless zero). Refused, by name: a missing colour (CSS's default is
-    /// `currentcolor`, which LLP 1064 D1 refused and this keeps refusing).
+    /// `inset? <length>{2,4} <color>?` in any order, lengths in `px`
+    /// (unitless zero); an omitted colour or `currentcolor` resolves against
+    /// the element's `color`.
     pub fn check(css: &str) -> Result<Self, &'static str> {
         let css = css.trim();
         if css.eq_ignore_ascii_case("none") {
@@ -111,7 +112,10 @@ impl BoxShadows {
                 exact_num::Shortest32(s.blur),
                 exact_num::Shortest32(s.spread)
             ));
-            crate::gradient::color_text(&mut out, s.color, mode);
+            match s.color {
+                Some(c) => crate::gradient::color_text(&mut out, c, mode),
+                None => out.push_str("currentcolor"),
+            }
         }
         out
     }
@@ -141,11 +145,15 @@ fn one_shadow(text: &str) -> Result<BoxShadow, &'static str> {
             return Err("one colour, and lengths in px (unitless zero)");
         }
         closed = !lengths.is_empty();
-        color = Some(
-            ColorValue::parse_light_dark(token)
-                .or_else(|| Color::parse(token).map(ColorValue::Fixed))
-                .ok_or("a word is neither a length in px (unitless zero) nor a colour")?,
-        );
+        color = Some(if token.eq_ignore_ascii_case("currentcolor") {
+            None
+        } else {
+            Some(
+                ColorValue::parse_light_dark(token)
+                    .or_else(|| Color::parse(token).map(ColorValue::Fixed))
+                    .ok_or("a word is neither a length in px (unitless zero) nor a colour")?,
+            )
+        });
     }
     let (x, y, blur, spread) = match lengths[..] {
         [x, y] => (x, y, 0.0, 0.0),
@@ -156,10 +164,8 @@ fn one_shadow(text: &str) -> Result<BoxShadow, &'static str> {
     if blur < 0.0 {
         return Err("a blur radius is never negative");
     }
-    let color = color
-        .ok_or("write the colour: CSS's default, currentcolor, is not one a shadow row holds")?;
     Ok(BoxShadow {
-        color,
+        color: color.flatten(),
         offset: Vec2 { x, y },
         blur,
         spread,
@@ -329,7 +335,7 @@ mod tests {
         let black = ColorValue::Fixed(Color::parse("rgba(0,0,0,0.2)").unwrap());
         let s = BoxShadows::check("0 2px 12px rgba(0, 0, 0, 0.2), inset #fff 0 1px 0 1px").unwrap();
         assert_eq!(s.0.len(), 2);
-        assert_eq!(s.0[0].color, black);
+        assert_eq!(s.0[0].color, Some(black));
         assert_eq!(
             (s.0[0].offset.y, s.0[0].blur, s.0[0].spread, s.0[0].inset),
             (2.0, 12.0, 0.0, false)
@@ -344,16 +350,25 @@ mod tests {
         );
         assert_eq!(BoxShadows::check(&s.css()).unwrap(), s);
         let s = BoxShadows::check("-1px 3px light-dark(#000, #fff)").unwrap();
-        assert!(matches!(s.0[0].color, ColorValue::LightDark(..)));
+        assert!(matches!(s.0[0].color, Some(ColorValue::LightDark(..))));
+        let cc = BoxShadows::check("0 1px 2px currentColor, inset 0 2px").unwrap();
+        assert_eq!(cc.0[0].color, None);
+        assert_eq!(cc.0[1].color, None);
+        assert_eq!(
+            cc.css(),
+            "0px 1px 2px 0px currentcolor, inset 0px 2px 0px 0px currentcolor"
+        );
+        assert_eq!(BoxShadows::check(&cc.css()).unwrap(), cc);
         assert_eq!(BoxShadows::check(" None ").unwrap().0, vec![]);
     }
 
     #[test]
     fn what_is_refused_is_named() {
         for (text, says) in [
-            ("0 1px 2px", "currentcolor"),
             ("0 1px #f00 2px", "together"),
             ("0 1px 2px #f00 #00f", "one colour"),
+            ("0 1px 2px currentColor #00f", "one colour"),
+            ("0 1px 2px currentColor currentcolor", "one colour"),
             ("0 1 2 #f00", "neither"),
             ("0 1px -2px #f00", "negative"),
             ("0 #f00", "two to four"),

@@ -335,9 +335,13 @@ impl Calc {
         let text = p.slice_from(start);
         if self.grid
             && matches!(&token, Token::Dimension { unit, .. }
-                if !unit.eq_ignore_ascii_case("px") && !unit.eq_ignore_ascii_case("rem"))
+                if !unit.eq_ignore_ascii_case("px")
+                    && !unit.eq_ignore_ascii_case("rem")
+                    && !ViewportUnit::ALL
+                        .into_iter()
+                        .any(|u| !u.is_container() && u.name().eq_ignore_ascii_case(unit)))
         {
-            return why("grid calculations take only px, rem and %");
+            return why("grid calculations take only px, rem, viewport units and %");
         }
         match token {
             Token::Function(name) => {

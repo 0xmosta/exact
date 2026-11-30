@@ -26,7 +26,7 @@ pub(crate) fn decode(style: &mut StyleProps, r: &mut Reader<'_>) -> Result<(), D
         previous = Some(row);
         let tag = r.u8()?;
         if tag == 7 {
-            if id != StyleId::LineHeight {
+            if !super::admits_math(id) {
                 return Err(DecodeError::InvalidRelativeLength);
             }
             let c = crate::style::calc::Comparison::decode(r, id)
@@ -130,6 +130,24 @@ mod tests {
             ));
             round_trip(style);
         }
+        for (row, text) in [
+            (StyleId::FontSize, "clamp(16px, 4vw, 32px)"),
+            (
+                StyleId::BorderWidthLeft,
+                "clamp(0px, (100vw - 900px) * 1000, 1px)",
+            ),
+            (StyleId::LetterSpacing, "calc(-0.02rem + 1px)"),
+        ] {
+            let mut style = StyleProps::default();
+            style
+                .set_dynamic(row, &StyleValue::Text(text.into()))
+                .unwrap();
+            assert!(matches!(
+                style.relative.get_spec(row),
+                Some(LengthSpec::Math(_))
+            ));
+            round_trip(style);
+        }
     }
 
     fn round_trip(style: StyleProps) {
@@ -168,8 +186,8 @@ mod tests {
                 Err(DecodeError::InvalidRelativeLength)
             );
         }
-        // Tag 7 (LengthSpec::Math): refused on non-LineHeight rows, when truncated,
-        // or when carrying disallowed %, env(), var(), or compactable expressions.
+        // Tag 7 (LengthSpec::Math): refused on non-math rows (`Opacity`, `Width`),
+        // when truncated, or when carrying disallowed %, env(), var(), or compactable expressions.
         let mut valid_math = StyleProps::default();
         valid_math
             .set_dynamic(
@@ -182,12 +200,12 @@ mod tests {
         else {
             panic!("expected Math");
         };
-        {
+        for bad_row in [StyleId::Opacity, StyleId::Width] {
             let mut style = StyleProps::default();
-            style.mask.set(StyleId::FontSize);
+            style.mask.set(bad_row);
             let mut w = Writer::new();
             w.u16(1);
-            w.u32(StyleId::FontSize.bit());
+            w.u32(bad_row.bit());
             w.u8(7);
             good_cmp.encode(&mut w);
             assert_eq!(

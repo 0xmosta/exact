@@ -19,6 +19,8 @@ use exact_kernel::StyleProps;
 pub(super) struct ShadowPaint {
     /// Straight RGBA.
     color: [u8; 4],
+    /// Whether this shadow's authored colour is `currentcolor`.
+    current_color: bool,
     offset: (f32, f32),
     /// CSS's blur radius: twice the Gaussian's standard deviation.
     blur: f32,
@@ -37,17 +39,24 @@ pub(super) fn shadow_outset(blur: f32, spread: f32) -> f32 {
 }
 
 impl ShadowPaint {
-    /// The node's shadows, in list order (the first on top); none of them
-    /// that would show nothing.
-    pub fn capture(s: &StyleProps, dark: bool) -> Vec<ShadowPaint> {
+    /// The node's shadows, in list order (the first on top); `current` is the
+    /// element's computed `color` (for `currentcolor` / omitted colour).
+    pub fn capture(s: &StyleProps, current: [u8; 4], dark: bool) -> Vec<ShadowPaint> {
         s.box_shadow
             .shadows()
             .iter()
             .filter(|b| b.offset.x.is_finite() && b.offset.y.is_finite())
             .map(|b| {
-                let c = b.color.resolve(dark);
+                let (color, current_color) = match b.color {
+                    Some(cv) => {
+                        let c = cv.resolve(dark);
+                        ([c.r(), c.g(), c.b(), c.a()], false)
+                    }
+                    None => (current, true),
+                };
                 ShadowPaint {
-                    color: [c.r(), c.g(), c.b(), c.a()],
+                    color,
+                    current_color,
                     offset: (b.offset.x, b.offset.y),
                     blur: b.blur.max(0.0),
                     spread: if b.spread.is_finite() { b.spread } else { 0.0 },
@@ -55,6 +64,13 @@ impl ShadowPaint {
                 }
             })
             .collect()
+    }
+
+    /// Update a `currentcolor` shadow when `color` changes via animation, `:hover`, or `:active`.
+    pub(super) fn recolor_current(&mut self, current: [u8; 4]) {
+        if self.current_color {
+            self.color = current;
+        }
     }
 
     /// `base` with paint motion's geometry (offset, blur) and colour over its
@@ -67,6 +83,7 @@ impl ShadowPaint {
         if base.is_empty() {
             base.push(ShadowPaint {
                 color: [0; 4],
+                current_color: false,
                 offset: (0.0, 0.0),
                 blur: 0.0,
                 spread: 0.0,
@@ -80,6 +97,7 @@ impl ShadowPaint {
         }
         if let Some(c) = color {
             s.color = c;
+            s.current_color = false;
         }
         base
     }
@@ -89,6 +107,7 @@ impl ShadowPaint {
     pub fn lifted(strength: f32) -> ShadowPaint {
         ShadowPaint {
             color: [0, 0, 0, (64. * strength.clamp(0., 1.)).round() as u8],
+            current_color: false,
             offset: (0.0, 8.0),
             blur: 24.0,
             spread: 0.0,
@@ -343,7 +362,7 @@ mod tests {
         let mut s = StyleProps::default();
         s.set_dynamic(StyleId::BoxShadow, &StyleValue::Text(text.into()))
             .unwrap();
-        ShadowPaint::capture(&s, false)
+        ShadowPaint::capture(&s, [0, 0, 0, 255], false)
     }
     fn shadow(text: &str) -> Option<ShadowPaint> {
         shadows(text).into_iter().next()
@@ -454,5 +473,28 @@ mod tests {
         assert!((normal_cdf(0.0) - 0.5).abs() < 1e-6);
         assert!((normal_cdf(1.0) - 0.841_344_7).abs() < 1e-5);
         assert!((normal_cdf(-2.0) - 0.022_750_1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn currentcolor_box_shadow_follows_current_and_recolors_dynamically() {
+        let mut s = StyleProps::default();
+        s.set_dynamic(
+            StyleId::BoxShadow,
+            &StyleValue::Text("0 2px 4px currentColor, 0 1px 0 #112233".into()),
+        )
+        .unwrap();
+        let mut captured = ShadowPaint::capture(&s, [255, 0, 0, 255], false);
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[0].color, [255, 0, 0, 255]);
+        assert!(captured[0].current_color);
+        assert_eq!(captured[1].color, [0x11, 0x22, 0x33, 0xff]);
+        assert!(!captured[1].current_color);
+
+        // Recoloring currentcolor (hover / active / color transition) updates only the currentcolor shadow.
+        for item in &mut captured {
+            item.recolor_current([0, 128, 255, 255]);
+        }
+        assert_eq!(captured[0].color, [0, 128, 255, 255]);
+        assert_eq!(captured[1].color, [0x11, 0x22, 0x33, 0xff]);
     }
 }

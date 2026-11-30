@@ -60,7 +60,7 @@ fn drop_shadow(s: &mut StyleProps, y: usize, blur: usize, alpha: usize) {
     // linked CSS shadow parser, which is absent in production wasm builds that
     // author no `box-shadow`.
     s.box_shadow = BoxShadows(vec![BoxShadow {
-        color: ColorValue::Fixed(Color::rgba(0, 0, 0, a)),
+        color: Some(ColorValue::Fixed(Color::rgba(0, 0, 0, a))),
         offset: Vec2 { x: 0.0, y: px(y) },
         blur: px(blur),
         spread: 0.0,

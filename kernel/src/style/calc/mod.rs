@@ -1068,8 +1068,21 @@ impl Comparison {
     }
 
     pub(crate) fn is_length_percentage(&self) -> bool {
-        self.tree(|t| !t.any(&|n| matches!(n, Node::Env(_) | Node::Value(_, Unit::Viewport(_)))))
-            .unwrap_or(false)
+        self.tree(|t| {
+            !t.any(&|n| {
+                matches!(n, Node::Env(_))
+                    || matches!(n, Node::Value(_, Unit::Viewport(u)) if u.is_container())
+            })
+        })
+        .unwrap_or(false)
+    }
+
+    /// Whether a non-container viewport unit stands in it.
+    pub(crate) fn reads_viewport(&self) -> bool {
+        self.tree(|t| {
+            t.any(&|n| matches!(n, Node::Value(_, Unit::Viewport(u)) if !u.is_container()))
+        })
+        .unwrap_or(false)
     }
 
     /// Whether it reads a local inset (`var(--exact-safe-area-inset-*)`,

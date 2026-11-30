@@ -285,7 +285,7 @@ pub(crate) fn style_json_rows(
                 true
             }
             // @ref LLP 1077 D4 — `[{"o":[x,y],"b":blur,"s":spread,"i":1,"c":colour}]`,
-            // the first painted on top; `i` only on an inset one.
+            // the first painted on top; `i` only on an inset one; omitted `c` is `currentcolor`.
             RowValue::BoxShadow(list) if list.0.is_empty() => false,
             RowValue::BoxShadow(list) => {
                 out.push('[');
@@ -304,8 +304,10 @@ pub(crate) fn style_json_rows(
                     if s.inset {
                         out.push_str(",\"i\":1");
                     }
-                    out.push_str(",\"c\":");
-                    push_color_value(&mut out, s.color);
+                    if let Some(color) = s.color {
+                        out.push_str(",\"c\":");
+                        push_color_value(&mut out, color);
+                    }
                     out.push('}');
                 }
                 out.push(']');
@@ -900,7 +902,7 @@ fn paint_over(computed: &mut StyleProps, shown: &Shown) {
         let mut list = computed.box_shadow.0.clone();
         if list.is_empty() {
             list.push(exact_kernel::BoxShadow {
-                color: ColorValue::Fixed(exact_kernel::Color::TRANSPARENT),
+                color: Some(ColorValue::Fixed(exact_kernel::Color::TRANSPARENT)),
                 offset: exact_kernel::Vec2 { x: 0.0, y: 0.0 },
                 blur: 0.0,
                 spread: 0.0,
@@ -915,7 +917,7 @@ fn paint_over(computed: &mut StyleProps, shown: &Shown) {
             list[0].blur = g.z as f32;
         }
         if let Some(c) = color {
-            list[0].color = fixed(c);
+            list[0].color = Some(fixed(c));
         }
         computed.box_shadow = exact_kernel::style::BoxShadows(list);
         computed.mask.set(StyleId::BoxShadow);

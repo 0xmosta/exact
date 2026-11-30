@@ -363,6 +363,17 @@ impl GridTracks {
         })
     }
 
+    /// Whether a track's calculation holds a viewport unit (`vw`, `vh`, `vmin`, `vmax`, …).
+    pub(crate) fn reads_viewport(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return false;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.components.iter().any(|c| match c {
+            GridTrackComponent::Single(t) => track_reads_viewport(t.clone()),
+            GridTrackComponent::Repeat(r) => r.tracks.iter().cloned().any(track_reads_viewport),
+        })
+    }
+
     /// `count` equal `1fr` tracks.
     pub fn equal(count: usize) -> Self {
         Self::from_tracks(vec![GridTrack::Fr(1.0); count.min(MAX_GRID_TRACKS)])
@@ -632,6 +643,17 @@ fn track_reads_rem(value: GridTrack) -> bool {
     let max = |m| matches!(m, GridTrackMax::Calc(c) if c.reads_rem());
     match value {
         GridTrack::Calc(c) => c.reads_rem(),
+        GridTrack::MinMax(lo, hi) => min(lo) || max(hi),
+        _ => false,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn track_reads_viewport(value: GridTrack) -> bool {
+    let min = |m| matches!(m, GridTrackMin::Calc(c) if c.reads_viewport());
+    let max = |m| matches!(m, GridTrackMax::Calc(c) if c.reads_viewport());
+    match value {
+        GridTrack::Calc(c) => c.reads_viewport(),
         GridTrack::MinMax(lo, hi) => min(lo) || max(hi),
         _ => false,
     }
@@ -1335,6 +1357,9 @@ mod tests {
             "repeat(auto-fit, minmax(min(100%, 200px), 1fr))",
             "repeat(2, minmax(calc(20% + 10px), max(30%, 120px)))",
             "clamp(20px, 25%, 80px) max(10px, 20%)",
+            "min(1vw, 20px)",
+            "clamp(160px, 20vw, 280px) 1fr",
+            "10vw minmax(15vh, 1fr)",
             "calc(10px - 20px)",
             "calc(NaN * 1px)",
             "min(1e100px, 20%)",
@@ -1345,7 +1370,7 @@ mod tests {
         }
         for value in [
             "var(--track)",
-            "min(1vw, 20px)",
+            "min(1cqw, 20px)",
             "min(1em, 20px)",
             "min(1cm, 20px)",
             "minmax(min(1fr, 2fr), 20px)",

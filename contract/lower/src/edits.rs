@@ -223,15 +223,14 @@ pub(crate) fn value_edit(
     }
 }
 
-/// The forms a `font-size` takes, for a CSS math function it does not
-/// (`min(1.25rem, 24px)`): its one `min()` is a text style held to a pixel cap
-/// (`exact_kernel::style::relative`, `Unit::TextStyleAtMost`).
+/// The forms a `font-size` takes, for a rejected CSS math expression (such as
+/// one using `%`, `em`, `env()`, or `var()`).
 fn font_size_edit(text: &str) -> Option<String> {
     let t = text.trim().to_ascii_lowercase();
     ["min(", "max(", "clamp(", "calc("]
         .iter()
         .any(|f| t.starts_with(f))
-        .then(|| format!("`font-size=\"{text}\"` is not a valid `font-size`: a `font-size` is a number, a `px`, `rem` or `em` length, a text style (`-exact-title3`), or `min(<text style>, <px cap>)`, which grows with the reader's text size up to the cap (`min(-exact-title3, 24px)`)"))
+        .then(|| format!("`font-size=\"{text}\"` is not a valid `font-size`: a `font-size` is a number, a `px`, `rem`, `em` or viewport length, a `calc()`/`min()`/`max()`/`clamp()` expression over `px`, `rem`, or viewport/container units (not `%`, `em`, `env()`, or `var()`), a text style (`-exact-title3`), or `min(<text style>, <px cap>)` (`min(-exact-title3, 24px)`)"))
 }
 
 /// The edit for a CSS `display` that has no box here (CSS Display 3 §2): an inline box, which

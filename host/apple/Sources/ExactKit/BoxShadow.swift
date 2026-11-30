@@ -28,12 +28,15 @@ package struct BoxShadowSpec: Equatable {
     package var spread: CGFloat
     package var inset: Bool
 
-    /// The row's list (`style.rs`), the colours for `dark`; transparent
-    /// shadows left out.
-    static func list(_ value: BatchValue?, dark: Bool, contrast: Bool? = nil, elevated: Bool = false, tint: PlatformColor? = nil) -> [BoxShadowSpec] {
+    /// The row's list (`style.rs`), the colours for `dark`; omitted `c` uses
+    /// `currentColor`; transparent shadows are left out.
+    static func list(_ value: BatchValue?, dark: Bool, contrast: Bool? = nil, elevated: Bool = false, tint: PlatformColor? = nil, currentColor: CGColor? = nil) -> [BoxShadowSpec] {
         (value?.array ?? []).compactMap { item in
             guard case .object(let o) = item, let off = o["o"]?.numbers, off.count == 2 else { return nil }
-            guard let color = o["c"]?.cgColor(dark: dark, contrast: contrast, elevated: elevated, tint: tint), color.alpha > 0 else { return nil }
+            let resolved = o["c"] != nil
+                ? o["c"]?.cgColor(dark: dark, contrast: contrast, elevated: elevated, tint: tint)
+                : currentColor
+            guard let color = resolved, color.alpha > 0 else { return nil }
             return BoxShadowSpec(color: color,
                                  offset: CGSize(width: off[0], height: off[1]), blur: max(0, CGFloat(o["b"]?.number ?? 0)),
                                  spread: CGFloat(o["s"]?.number ?? 0), inset: o["i"] != nil)
@@ -224,13 +227,18 @@ extension NodeView {
     package var boxShadows: [BoxShadowSpec] {
         if groupedShadowCard != nil { return [] }
         var value = style["box_shadow"]
+        var colorOwner: NodeView = self
         if let section = nodeSuperview, section.groupedShadowCard === self {
             for (state, on) in [("hover", section.pressPaint.hovered || section.holds("hover")),
                                 ("focus_visible", section.pressPaint.focusShown || section.holds("focus-visible"))] where on && !section.disabled {
-                if let shadow = Self.look(state, in: section.style)?["box_shadow"] { value = shadow }
+                if let shadow = Self.look(state, in: section.style)?["box_shadow"] {
+                    value = shadow
+                    colorOwner = section
+                }
             }
         }
-        let list = BoxShadowSpec.list(value, dark: drawsDark, contrast: drawsHighContrast, elevated: drawsElevated, tint: ownTint(for: value))
+        let current = colorOwner.color("text_color", SystemColor.canvasText).cgColor
+        let list = BoxShadowSpec.list(value, dark: drawsDark, contrast: drawsHighContrast, elevated: drawsElevated, tint: ownTint(for: value), currentColor: current)
         return list.isEmpty ? defaultSurfaceShadow.map { [$0] } ?? [] : list
     }
 

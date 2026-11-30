@@ -351,22 +351,28 @@ impl BoxPaint {
         shown: &Presented,
         dark: bool,
     ) -> Self {
+        let computed = section.computed_row(exact_kernel::StyleId::TextColor, |s| s.text_color);
+        let mut current = (shown.colors.color(Property::Color))
+            .unwrap_or_else(|| super::rgba(computed.resolve(dark)));
         for (state, on) in [
             (exact_kernel::LOOK_HOVER, shown.looks[0]),
             (exact_kernel::LOOK_FOCUS_VISIBLE, shown.looks[1]),
         ] {
             if let Some((_, look)) = section.looks().iter().find(|(s, _)| *s == state && on) {
-                self.look_shadow(look, dark);
+                if look.mask.has(exact_kernel::StyleId::TextColor) {
+                    current = super::rgba(look.text_color.resolve(dark));
+                }
+                self.look_shadow(look, current, dark);
             }
         }
         self
     }
 
-    fn look_shadow(&mut self, look: &StyleProps, dark: bool) {
+    fn look_shadow(&mut self, look: &StyleProps, current: [u8; 4], dark: bool) {
         use exact_kernel::StyleId::BoxShadow;
         if look.mask.union(look.written).has(BoxShadow) {
             self.shadows = if look.mask.has(BoxShadow) {
-                ShadowPaint::capture(look, dark)
+                ShadowPaint::capture(look, current, dark)
             } else {
                 Vec::new()
             };
@@ -377,6 +383,11 @@ impl BoxPaint {
     pub(super) fn presented(mut self, paint: &PaintValues) -> BoxPaint {
         if paint.is_empty() {
             return self;
+        }
+        if let Some(c) = paint.color(Property::Color) {
+            for s in &mut self.shadows {
+                s.recolor_current(c);
+            }
         }
         if let Some(c) = paint.color(Property::BackgroundColor) {
             self.background = c;
@@ -402,10 +413,23 @@ impl BoxPaint {
 
     /// The box with its pressed background (LLP 1061 D7) `progress` of the
     /// way over its own.
-    pub(super) fn pressed(mut self, style: &StyleProps, progress: f32, dark: bool) -> BoxPaint {
+    pub(super) fn pressed(
+        mut self,
+        style: &StyleProps,
+        current: [u8; 4],
+        progress: f32,
+        dark: bool,
+    ) -> BoxPaint {
         if progress != 0.0 && style.mask.has(exact_kernel::StyleId::PressBackgroundColor) {
             let pressed = super::rgba(style.press_background_color.resolve(dark));
             self.background = press_mix(self.background, pressed, progress);
+        }
+        if progress != 0.0 && style.mask.has(exact_kernel::StyleId::PressColor) {
+            let pressed = super::rgba(style.press_color.resolve(dark));
+            let mixed = press_mix(current, pressed, progress);
+            for s in &mut self.shadows {
+                s.recolor_current(mixed);
+            }
         }
         self
     }
@@ -431,7 +455,7 @@ impl BoxPaint {
         // `currentcolor` in a look is the node's colour as shown (a colour
         // transition's), as in its rows.
         let computed = node.computed_row(exact_kernel::StyleId::TextColor, |s| s.text_color);
-        let current = (shown.colors.color(Property::Color))
+        let mut current = (shown.colors.color(Property::Color))
             .unwrap_or_else(|| super::rgba(computed.resolve(dark)));
         let mut paint = self;
         for (state, on) in [
@@ -439,6 +463,12 @@ impl BoxPaint {
             (exact_kernel::LOOK_FOCUS_VISIBLE, shown.looks[1]),
         ] {
             if let Some(l) = look(state).filter(|_| on) {
+                if l.mask.has(exact_kernel::StyleId::TextColor) {
+                    current = super::rgba(l.text_color.resolve(dark));
+                    for s in &mut paint.shadows {
+                        s.recolor_current(current);
+                    }
+                }
                 paint = paint.looked(l, current, dark);
             }
         }
@@ -447,7 +477,7 @@ impl BoxPaint {
         {
             paint
         } else {
-            paint.pressed(node.style, shown.press_background, dark)
+            paint.pressed(node.style, current, shown.press_background, dark)
         }
     }
 
@@ -478,7 +508,7 @@ impl BoxPaint {
                 *color = rgba(side.filter(|_| look.mask.has(id)));
             }
         }
-        self.look_shadow(look, dark);
+        self.look_shadow(look, current, dark);
         self
     }
 }

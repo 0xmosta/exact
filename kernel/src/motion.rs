@@ -431,7 +431,7 @@ fn retained_color_targets(
     // rest change at once (declared in LLP 1001).
     let first = s.box_shadow.0.first();
     let shadow = first.map_or(ColorValue::Fixed(crate::style::Color::TRANSPARENT), |f| {
-        f.color
+        f.color.unwrap_or(text)
     });
     wanted
         .into_iter()

@@ -1104,7 +1104,13 @@ pub fn uses_env(style: &crate::StyleProps) -> bool {
                     .flatten()
                     .any(|c| reads(&Dimension::Compare(c)))
         }
-        _ => false,
+        _ => match id {
+            crate::StyleId::GridTemplateColumns => {
+                style.rare.grid_template_columns.reads_viewport()
+            }
+            crate::StyleId::GridTemplateRows => style.rare.grid_template_rows.reads_viewport(),
+            _ => false,
+        },
     })
 }
 

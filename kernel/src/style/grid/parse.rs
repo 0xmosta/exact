@@ -94,8 +94,13 @@ const MATH: [&str; 4] = ["calc", "min", "max", "clamp"];
 fn calculation<'i, const CANONICAL: bool>(p: &mut Parser<'i>) -> CssParseResult<'i, Comparison> {
     let start = p.position();
     let text = match p.next()?.clone() {
-        // A `rem` length resolves with the root font size, as a calculation does
-        Token::Dimension { unit, .. } if unit.eq_ignore_ascii_case("rem") => {
+        // `rem` and viewport lengths resolve through `Env`, as calculations do.
+        Token::Dimension { unit, .. }
+            if unit.eq_ignore_ascii_case("rem")
+                || crate::ViewportUnit::ALL
+                    .into_iter()
+                    .any(|u| !u.is_container() && u.name().eq_ignore_ascii_case(&unit)) =>
+        {
             format!("calc({})", p.slice_from(start).trim())
         }
         Token::Function(name) if MATH.iter().any(|m| name.eq_ignore_ascii_case(m)) => {
@@ -108,5 +113,5 @@ fn calculation<'i, const CANONICAL: bool>(p: &mut Parser<'i>) -> CssParseResult<
         _ => return Err(ParseError::custom("expected a length calculation")),
     };
     super::super::calc::grid(&text, CANONICAL)
-        .ok_or_else(|| ParseError::custom("expected a px, rem or % calculation"))
+        .ok_or_else(|| ParseError::custom("expected a px, rem, viewport or % calculation"))
 }

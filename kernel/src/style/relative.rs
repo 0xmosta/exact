@@ -234,7 +234,8 @@ fn ramp(sizes: &[f32], root: f32) -> f32 {
 pub enum LengthSpec {
     /// A single relative unit scaled by `f32` (`rem`, `em`, viewport, text style, hairline, ramp).
     Scaled(Unit, f32),
-    /// A CSS length math function (`calc()`, `min()`, `max()`, `clamp()`) on `line-height`.
+    /// A CSS length math function (`calc()`, `min()`, `max()`, `clamp()`) on an
+    /// `admits_math` row (`line-height`, `font-size`, `border-*-width`, etc.).
     Math(crate::style::calc::Comparison),
 }
 
@@ -273,7 +274,12 @@ impl LengthSpec {
                     scoped.root_font_size = root;
                     c.value(&scoped, None)
                 };
-                value.unwrap_or(0.0).max(0.0)
+                let px = value.unwrap_or(0.0);
+                if nonnegative_row(id) {
+                    px.max(0.0)
+                } else {
+                    px
+                }
             }
         }
     }
@@ -399,6 +405,14 @@ pub fn admits_relative(id: StyleId) -> bool {
                 | ShapeMargin
                 | BorderSpacing
         )
+}
+
+/// Non-dimension rows in [`admits_relative`] that carry [`LengthSpec::Math`]
+/// (`line-height`, `font-size`, `border-*-width`, `row-gap`, `column-gap`,
+/// `letter-spacing`, `text-indent`, `shape-margin`, `border-spacing`).
+/// Dimension rows already parse CSS math into `Dimension::Compare`.
+pub(crate) fn admits_math(id: StyleId) -> bool {
+    admits_relative(id) && id.codec() != StyleCodec::Dimension
 }
 
 /// A length row that takes `px` and no relative unit yet (QUEUE.md, "`rem`/`em`
@@ -556,7 +570,7 @@ fn unitless_zero(id: StyleId, value: &StyleValue) -> Option<StyleValue<'static>>
 
 type PreparedLength = (Option<LengthSpec>, Option<StyleValue<'static>>);
 
-fn prepare_line_height_math(id: StyleId, text: &str) -> Result<PreparedLength, StyleValueError> {
+fn prepare_length_math(id: StyleId, text: &str) -> Result<PreparedLength, StyleValueError> {
     use crate::style::calc;
     use crate::Dimension;
     let dim = match calc::parse(text) {
@@ -575,9 +589,10 @@ fn prepare_line_height_math(id: StyleId, text: &str) -> Result<PreparedLength, S
             expected: calc::without_percent(id),
         });
     }
+    let nonneg = nonnegative_row(id);
     match dim {
-        Dimension::Points(px) => Ok((None, Some(pixels(id, px.max(0.0))))),
-        Dimension::Viewport(unit, n) if n.is_finite() && n >= 0.0 => {
+        Dimension::Points(px) => Ok((None, Some(pixels(id, if nonneg { px.max(0.0) } else { px })))),
+        Dimension::Viewport(unit, n) if n.is_finite() && (n >= 0.0 || !nonneg) => {
             let spec = LengthSpec::Scaled(Unit::Viewport(unit), n);
             let value = provisional_spec(id, &spec);
             Ok((Some(spec), Some(value)))
@@ -611,8 +626,8 @@ pub(crate) fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength,
             let converted = relative.as_ref().map(|r| provisional_spec(id, r));
             return Ok((relative, converted));
         }
-        if id == StyleId::LineHeight && text.contains('(') {
-            return prepare_line_height_math(id, text);
+        if admits_math(id) && text.contains('(') {
+            return prepare_length_math(id, text);
         }
     }
     let last = match value {
@@ -775,11 +790,8 @@ mod tests {
     fn length_dispatch_preserves_conversions_and_refusals_for_every_row() {
         fn prior(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleValueError> {
             if let StyleValue::Text(text) = value {
-                if id == StyleId::LineHeight
-                    && text.contains('(')
-                    && text_style_at_most(text).is_none()
-                {
-                    return prepare_line_height_math(id, text);
+                if admits_math(id) && text.contains('(') && text_style_at_most(text).is_none() {
+                    return prepare_length_math(id, text);
                 }
             }
             let relative = of(id, value)?.map(|(u, n)| LengthSpec::Scaled(u, n));

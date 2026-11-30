@@ -55,7 +55,7 @@ impl Colors for Paint {
 impl Colors for BoxShadows {
     fn colors(&self, m: &mut WideMark) {
         for s in &self.0 {
-            m.color(s.color);
+            s.color.colors(m);
         }
     }
 }

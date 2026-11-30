@@ -24,12 +24,12 @@ fn id(r: &Runner<Source>, test_id: &str) -> u32 {
 }
 
 /// The first shadow as (colour, offset, blur, count of shadows).
-fn shadow(s: &StyleProps) -> (ColorValue, Vec2, f32, f32) {
+fn shadow(s: &StyleProps) -> (Option<ColorValue>, Vec2, f32, f32) {
     let list = s.box_shadow.shadows();
     match list.first() {
         Some(f) => (f.color, f.offset, f.blur, list.len() as f32),
         None => (
-            ColorValue::Fixed(Color::TRANSPARENT),
+            Some(ColorValue::Fixed(Color::TRANSPARENT)),
             Vec2 { x: 0.0, y: 0.0 },
             0.0,
             0.0,
@@ -37,8 +37,8 @@ fn shadow(s: &StyleProps) -> (ColorValue, Vec2, f32, f32) {
     }
 }
 
-fn fixed(hex: &str) -> ColorValue {
-    ColorValue::Fixed(Color::parse(hex).unwrap())
+fn fixed(hex: &str) -> Option<ColorValue> {
+    Some(ColorValue::Fixed(Color::parse(hex).unwrap()))
 }
 
 #[test]
@@ -64,7 +64,10 @@ fn box_shadow_sets_its_row_from_a_literal_a_style_a_choice_and_a_template() {
     assert_eq!(shadow(&style(&r, "styled")), raised);
     assert_eq!(shadow(&style(&r, "chosen")), raised);
     let (color, offset, blur, opacity) = shadow(&style(&r, "template"));
-    assert!(matches!(color, ColorValue::LightDark(..)), "{color:?}");
+    assert!(
+        matches!(color, Some(ColorValue::LightDark(..))),
+        "{color:?}"
+    );
     assert_eq!((offset, blur, opacity), (v(0.0, 3.0), 6.0, 1.0));
     r.dispatch(id(&r, "chosen"), Event::Press).unwrap();
     let flat = shadow(&style(&r, "chosen"));
@@ -86,9 +89,21 @@ fn box_shadow_refusals_name_what_exact2_does_not_draw() {
         (list.0.len(), list.0[1].inset, list.0[1].spread),
         (2, true, 3.0)
     );
+    // `currentColor` and omitted colour resolve dynamically (LLP 1064 amendment 2026-11-30).
+    let cc = boot("component App\n  view\n    column color=\"#112233\"\n      view box-shadow=\"0 1px 2px currentColor, 0 2px\" testId=\"cc\"\n");
+    let cc_list = cc
+        .kernel()
+        .node(id(&cc, "cc"))
+        .unwrap()
+        .style
+        .box_shadow
+        .clone();
+    assert_eq!(cc_list.0.len(), 2);
+    assert_eq!(cc_list.0[0].color, None);
+    assert_eq!(cc_list.0[1].color, None);
     for (value, says) in [
         ("\"inset inset 0 1px 2px #000\"", "once"),
-        ("\"0 1px 2px\"", "currentcolor"),
+        ("\"0 1px 2px currentColor #000\"", "one colour"),
         ("\"0 1 2 #000\"", "length in px"),
         ("\"0 1px -2px #000\"", "negative"),
         ("4", "takes a string"),
@@ -202,4 +217,52 @@ fn text_transform_is_refused_on_a_field_and_lists_its_values() {
             .ends_with("expected one of \"none\", \"uppercase\", \"lowercase\", \"capitalize\""),
         "{e}"
     );
+}
+
+#[test]
+fn fluid_font_size_border_width_and_grid_vw_math_recompute_on_viewport_resize() {
+    let mut r = boot(
+        "\
+component App
+  view
+    column width=\"100%\" align-items=\"flex-start\" testId=\"root\"
+      text \"Fluid Heading\" font-size=\"clamp(16px, 5vw, 40px)\" testId=\"heading\"
+      view width=100 height=20 border-left-width=\"clamp(0px, (100vw - 900px) * 1000, 1px)\" testId=\"rule\"
+      view display=\"grid\" grid-template-columns=\"clamp(100px, 20vw, 240px) 1fr\" width=\"100%\" testId=\"grid\"
+        view height=20 testId=\"col0\"
+        view height=20 testId=\"col1\"
+",
+    );
+    let root = r.roots()[0];
+    let heading_id = id(&r, "heading");
+    let rule_id = id(&r, "rule");
+    let col0_id = id(&r, "col0");
+
+    // At 400px viewport: 5vw = 20px, border-left-width = 0px, col0 = max(100, 80) = 100px.
+    r.kernel_mut()
+        .compute_layout(root, Offer::definite(400.0, 600.0))
+        .unwrap();
+    let w_small = r.kernel().node(heading_id).unwrap().frame.width;
+    assert_eq!(r.kernel().node(heading_id).unwrap().style.font_size, 20.0);
+    assert_eq!(
+        r.kernel().node(rule_id).unwrap().style.border_width_left,
+        0.0
+    );
+    assert_eq!(r.kernel().node(col0_id).unwrap().frame.width, 100.0);
+
+    // At 1000px viewport: 5vw = 50 -> clamped 40px (text re-shapes wider!), border = 1px, col0 = 200px.
+    r.kernel_mut()
+        .compute_layout(root, Offer::definite(1000.0, 600.0))
+        .unwrap();
+    let w_large = r.kernel().node(heading_id).unwrap().frame.width;
+    assert_eq!(r.kernel().node(heading_id).unwrap().style.font_size, 40.0);
+    assert!(
+        w_large > w_small,
+        "text must re-shape on viewport resize: {w_small} -> {w_large}"
+    );
+    assert_eq!(
+        r.kernel().node(rule_id).unwrap().style.border_width_left,
+        1.0
+    );
+    assert_eq!(r.kernel().node(col0_id).unwrap().frame.width, 200.0);
 }

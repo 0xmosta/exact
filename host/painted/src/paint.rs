@@ -200,7 +200,7 @@ impl BoxPaint {
                 _ => rgba(s.background_color.unwrap_or(current).resolve(dark)),
             },
             gradients: gradient::Captured::capture(s, dark),
-            shadows: shadow::ShadowPaint::capture(s, dark),
+            shadows: shadow::ShadowPaint::capture(s, rgba(current.resolve(dark)), dark),
             backdrop: material.map_or_else(
                 || s.backdrop_filter.clone(),
                 |m| BackdropFilter(vec![BackdropOp::Blur(m.blur)]),
