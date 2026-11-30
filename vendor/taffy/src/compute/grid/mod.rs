@@ -786,7 +786,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     }
 
     // Position hidden and absolutely positioned children
-    let contains_absolutes = tree.get_core_container_style(node).position() != Position::Static;
+    let claims = tree.get_core_container_style(node).is_containing_block();
     let absolute_pass = AbsolutePass {
         clearance: tree.get_core_container_style(node).absolute_clearance(),
         area_size: Size {
@@ -824,7 +824,9 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         }
 
         // Position absolutely positioned child
-        if child_style.position().is_out_of_flow() {
+        let child_pos = child_style.position();
+        if child_pos.is_out_of_flow() {
+            let contains_child = claims.for_position(child_pos);
             // Convert grid-col-{start/end} into Option's of indexes into the columns vector
             // The Option is None if the style property is Auto and an unresolvable Span
             let maybe_col_indexes = name_resolver
@@ -903,7 +905,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             // static position is aligned in the area when the grid is the containing block, and
             // in the grid's content box when it is not (CSS Grid 1 §9.2, as Chrome places them): a
             // `Static` grid keeps it for the box that contains the child.
-            let static_rect = if contains_absolutes {
+            let static_rect = if contains_child {
                 grid_area
             } else {
                 Rect {
@@ -919,7 +921,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             // whichever box contains the child.
             tree.set_grid_origin(child, Point { x: grid_area.left, y: grid_area.top });
 
-            if contains_absolutes {
+            if contains_child {
                 let (left_index, right_index) = if direction.is_rtl() {
                     (maybe_col_indexes.end, maybe_col_indexes.start)
                 } else {

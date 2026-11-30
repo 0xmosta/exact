@@ -1207,7 +1207,7 @@ fn perform_absolute_layout_on_absolute_children(
     pass: AbsolutePass,
     inline_bounds: Line<f32>,
 ) -> Rect<f32> {
-    let contains = tree.get_core_container_style(node).position() != Position::Static;
+    let claims = tree.get_core_container_style(node).is_containing_block();
     let mut absolute_overflow_rect = Rect::ZERO;
     for item in items.iter().filter(|item| item.position.is_out_of_flow()) {
         let rtl = pass.direction.is_rtl();
@@ -1224,7 +1224,7 @@ fn perform_absolute_layout_on_absolute_children(
             };
             position.safe.x = alignment.is_safe().then_some(start);
         }
-        if contains {
+        if claims.for_position(item.position) {
             absolute_overflow_rect =
                 absolute_overflow_rect.union(pass.place(tree, item.node_id, position, None, Point::ZERO));
         } else {

@@ -183,7 +183,7 @@ pub struct LayoutTree {
 // Whether its size depends on its content is the engine's record to prove.
 fn boundary_style(s: &taffy::Style) -> bool {
     s.display != taffy::Display::None
-        && s.position != taffy::Position::Absolute
+        && !s.position.is_out_of_flow()
         && matches!(
             s.overflow.x,
             taffy::Overflow::Hidden | taffy::Overflow::Scroll
@@ -456,10 +456,14 @@ impl LayoutTree {
         self.taffy.total_node_count()
     }
 
+    pub(crate) fn fixed_cb(&self, node: NodeId) -> bool {
+        self.taffy.style(node).is_ok_and(|s| s.rare.fixed_cb)
+    }
+
     /// Allocate a leaf; `measured` leaves carry their slot for the measure closure.
     pub fn new_leaf(&mut self, style: taffy::style::Style, slot: u32, measured: bool) -> NodeId {
         let boundary = replayable(&style);
-        let absolute = style.position == taffy::Position::Absolute;
+        let absolute = style.position.is_out_of_flow();
         let style = self.share(style);
         let result = if measured {
             self.taffy.new_leaf_with_context(
@@ -545,13 +549,13 @@ impl LayoutTree {
         // A changed position changes which box contains which absolute one, and so does
         // a box becoming or stopping being a bar (LLP 1123 D12), which is laid out
         // `position: absolute` in its parent's slot and no containing block's
-        let placed = |s: &taffy::style::Style| (s.position, s.rare.bar.is_some());
+        let placed = |s: &taffy::style::Style| (s.position, s.rare.bar.is_some(), s.rare.fixed_cb);
         if self
             .taffy
             .style(node)
             .map_or(true, |old| placed(old) != placed(&style))
         {
-            if style.position == taffy::Position::Absolute {
+            if style.position.is_out_of_flow() {
                 self.absolutes.insert(node);
             } else {
                 self.absolutes.remove(&node);
@@ -742,9 +746,9 @@ impl LayoutTree {
             _ => return false,
         };
         let mut items = self.taffy.child_ids(parent).filter(|&c| {
-            self.taffy.style(c).is_ok_and(|s| {
-                s.position != taffy::Position::Absolute && s.display != taffy::Display::None
-            })
+            self.taffy
+                .style(c)
+                .is_ok_and(|s| !s.position.is_out_of_flow() && s.display != taffy::Display::None)
         });
         let startmost = if reverse { items.last() } else { items.next() };
         startmost != Some(node)

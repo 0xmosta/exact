@@ -2,7 +2,7 @@
 //! One viewport surface and a deduplicated set of changed live nodes. Structural,
 //! transformed, scrolled and region updates use the full painter.
 use super::*;
-use exact_kernel::{CommitReceipt, LayoutReceipt, NodeKey, PositionType, WrapFlow};
+use exact_kernel::{CommitReceipt, LayoutReceipt, NodeKey, WrapFlow};
 use std::collections::BTreeSet;
 
 /// Text-field carets and neutral value-field rings can lie outside flow damage.
@@ -42,7 +42,7 @@ impl Changes {
         }
         for key in &r.touched {
             self.full |= !kernel.node_by_key(*key).is_some_and(|n| {
-                (n.layout_position() == PositionType::Absolute
+                (n.layout_position().is_out_of_flow()
                     && n.style.wrap_flow == WrapFlow::Both)
                     // Text that paints its own box: an inline run's frame is
                     // empty, and a control paints its label.

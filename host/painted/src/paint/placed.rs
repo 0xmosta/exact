@@ -66,6 +66,7 @@ impl Painter {
             reveal: walk.reveal,
             alert: walk.alert,
             dialog: walk.dialog,
+            fixed: fixed::FixedWalk::default(),
         };
         painter.node(
             &mut child_walk,

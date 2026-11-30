@@ -14,7 +14,7 @@ use crate::error::{KernelError, LayoutError};
 use crate::generated::SafeAreaBar;
 use crate::id::IdMap;
 use crate::sorted::SlotSet;
-use crate::{Display, PositionType, ViewId};
+use crate::{Display, ViewId};
 
 /// The bars a document has, which D9's area and the solve read.
 #[derive(Debug, Clone, Default)]
@@ -89,7 +89,7 @@ pub(crate) fn edge(arena: &NodeArena, slot: u32) -> Option<usize> {
     let style = arena.style(slot);
     let parent = arena.parent(slot)?;
     let position = crate::style::top_layer::layout_position(arena, slot);
-    let out_of_flow = position == PositionType::Absolute || style.display == Display::None;
+    let out_of_flow = position.is_out_of_flow() || style.display == Display::None;
     // A replaced box that holds children lays out none
     let holder = arena.node_type(parent).is_replaced()
         || !arena.observations.owner_layout && super::area::scroll_view(arena, parent);

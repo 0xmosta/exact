@@ -199,7 +199,7 @@ pub(crate) fn attribute(a: &Attr, errors: &mut Vec<CompileError>, live: bool) {
             continue;
         }
         let rule = match row {
-            PositionType => Some((words(&value, &["static", "relative", "absolute"]), "snapshot-value", "a snapshot cannot scroll or stick; write static, relative or absolute as literal choices")),
+            PositionType => Some((words(&value, &["static", "relative", "absolute", "fixed"]), "snapshot-value", "a snapshot cannot scroll or stick; write static, relative, absolute or fixed as literal choices")),
             OverflowX | OverflowY => Some((words(&value, &["visible", "hidden", "clip"]), "snapshot-value", "a snapshot cannot scroll; write visible, hidden or clip on both axes")),
             TextAlign => Some((words(&value, &["start", "center", "end"]), "snapshot-text-align", "use text-align: start, center or end")),
             // The driver decodes a bounded thumbnail, which cannot show an image at its own scale.

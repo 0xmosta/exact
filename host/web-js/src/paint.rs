@@ -226,10 +226,7 @@ pub fn attributes(node: &NodeFacts<'_>, attrs: &mut SortedMap<String, String>) {
         (ISOLATION, s.isolation == exact_kernel::Isolation::Isolate),
         (ROOT, node.is_root),
         (LAYOUT, s.mask.has(StyleId::LayoutTransition)),
-        (
-            ABSOLUTE,
-            s.position_type == exact_kernel::PositionType::Absolute,
-        ),
+        (ABSOLUTE, s.position_type.is_out_of_flow()),
         (WRAP, s.wrap_flow == exact_kernel::WrapFlow::Both),
         (TEXT, node.node_type == NodeType::Text),
         (
@@ -345,7 +342,7 @@ pub fn binding_with_props(
     let id = StyleId::from_bit(b.id as u32)?;
     let test = match id {
         StyleId::PositionType => return bits(format!(
-            "v==null||v===\"static\"?0:{POSITION}|(v===\"sticky\"?{STACK}:0)|(v===\"absolute\"?{ABSOLUTE}:0)")),
+            "v==null||v===\"static\"?0:{POSITION}|(v===\"sticky\"||v===\"fixed\"?{STACK}:0)|(v===\"absolute\"||v===\"fixed\"?{ABSOLUTE}:0)")),
         StyleId::Display => return flag(FLEX, "v===\"flex\"||v===\"grid\""),
         StyleId::ZIndex => return Some(("data-exact-zi".into(), format!("(z=>Number.isInteger(z)?z:null)(({Z_INDEX})(v))"))),
         StyleId::WrapFlow => return flag(WRAP, "v===\"both\""),
@@ -444,4 +441,32 @@ pub fn runtime(plan: &Plan) -> String {
             style(StyleId::LayoutTransition)
         ),
     )
+}
+
+#[cfg(test)]
+mod position_fixed_tests {
+    #[test]
+    fn position_fixed_emits_css_and_stacking_context_bits() {
+        let plan = contract::compile(
+            r#"component App
+  state pinned = true
+  view
+    column
+      row testId="hdr" position="fixed" top=0 left=0 right=0 height=56 z-index=10
+        text "Pinned"
+      box testId="dyn" position=(pinned ? "fixed" : "relative")
+"#,
+        )
+        .unwrap();
+        let emitted = crate::emit::emit(&plan, false, false).unwrap();
+        assert!(
+            emitted.css.contains("position:fixed") || emitted.js.contains("position:fixed"),
+            "static position=fixed emits CSS declaration"
+        );
+        assert!(
+            emitted.js.contains("\"fixed\""),
+            "dynamic position=fixed binding emitted in JS: {}",
+            emitted.js
+        );
+    }
 }

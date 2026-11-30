@@ -325,7 +325,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
     // The solver sizes and places absolute descendants inside the cleared
     // containing block (LLP 1123 D3). Mark matching inset references so they
     // clear the same edge once, after percentages and calculations resolve.
-    if s.position == taffy::style::Position::Absolute {
+    if s.position.is_out_of_flow() {
         let env = crate::kernel::owner::env_for(arena, slot, &style);
         for (authored, edge) in [
             (&style.top, Edge::Top),
@@ -355,8 +355,8 @@ fn scroller_insets_bottom(arena: &NodeArena, slot: u32) -> bool {
             s.display != crate::Display::None
                 // A head is the document's metadata: no box (LLP 1048.003 D1).
                 && !arena.node_type(c).is_metadata()
-                // A popover is out of flow, open or closed (`style::top_layer`).
-                && crate::style::top_layer::layout_position(arena, c) != crate::PositionType::Absolute
+                // A popover or fixed box is out of flow (`style::top_layer`, LLP 1083.001).
+                && !crate::style::top_layer::layout_position(arena, c).is_out_of_flow()
                 && !arena.cover(c).is_some_and(HostCover::replaces)
                 // An owner's root under the owner layout is laid out in its own block, out of flow
                 && !owner_root(arena, c)

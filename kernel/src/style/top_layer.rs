@@ -88,6 +88,9 @@ pub(crate) fn prop_changed(
         }
         return true;
     }
+    if prop == crate::PropId::BackgroundMaterial {
+        return crate::style::fixed::sync_cb(arena, layout, slot);
+    }
     if prop != crate::PropId::Popover {
         return false;
     }

@@ -624,7 +624,7 @@ pub(crate) fn apply(
     block.tactic.apply(s);
     let _env = crate::style::LayoutEnv::set(arena.env());
     cyclic(block, s);
-    let in_flow = s.position != Position::Absolute;
+    let in_flow = !s.position.is_out_of_flow();
     if s.position == Position::Static {
         s.position = Position::Relative;
     }

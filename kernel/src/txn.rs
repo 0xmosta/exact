@@ -1421,7 +1421,9 @@ pub(crate) fn style_changed(
         control_env_changed(arena, layout, slot);
         receipt.layout_invalidated = true;
     }
-    if mask.intersects(StyleMask::LAYOUT) {
+    if mask.intersects(StyleMask::LAYOUT)
+        || crate::style::fixed::style_changed(arena, layout, slot, &mask)
+    {
         arena.flags_mut(slot).insert(NodeFlags::STYLE_DIRTY);
         if let Some(node) = arena.taffy(slot) {
             layout.restyle(arena, slot, node);

@@ -178,6 +178,12 @@ pub trait CoreStyle {
     fn is_containing_block(&self) -> ContainingBlockClaims {
         ContainingBlockClaims { absolute: self.position().is_positioned(), fixed: false }
     }
+    /// EXACT PATCH 83 (LLP 1083.001): on a content-fitting host block root, whether each axis
+    /// sizes its `position: fixed` containing block to the laid-out border box (capped by the offer).
+    #[inline(always)]
+    fn fixed_viewport_fit(&self) -> [bool; 2] {
+        [false; 2]
+    }
 
     // Size properies
     /// Sets the initial size of the item
@@ -1046,6 +1052,14 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
     fn contain(&self) -> Contain {
         self.contain
     }
+    #[inline(always)]
+    fn is_containing_block(&self) -> ContainingBlockClaims {
+        ContainingBlockClaims { absolute: self.position.is_positioned(), fixed: self.rare.fixed_cb }
+    }
+    #[inline(always)]
+    fn fixed_viewport_fit(&self) -> [bool; 2] {
+        self.rare.fixed_viewport_fit
+    }
 }
 
 impl<S: CheapCloneStr> OofItemStyle for Style<S> {
@@ -1138,6 +1152,10 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     #[inline(always)]
     fn is_containing_block(&self) -> ContainingBlockClaims {
         (*self).is_containing_block()
+    }
+    #[inline(always)]
+    fn fixed_viewport_fit(&self) -> [bool; 2] {
+        (*self).fixed_viewport_fit()
     }
     #[inline(always)]
     fn size(&self) -> Size<Dimension> {

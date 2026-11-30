@@ -54,7 +54,7 @@ pub(super) fn only_translates(arena: &NodeArena, slot: u32, mask: StyleMask) -> 
 
 /// Whether `slot` is effectively out of flow (absolute, fixed, or non-sticky popover).
 pub(super) fn is_out_of_flow(arena: &NodeArena, slot: u32) -> bool {
-    crate::style::top_layer::layout_position(arena, slot) == crate::PositionType::Absolute
+    crate::style::top_layer::layout_position(arena, slot).is_out_of_flow()
 }
 
 /// If `slot` flipped between in-flow and out-of-flow, revise any affected
@@ -76,7 +76,7 @@ pub(super) fn position_decoration_changed(arena: &mut NodeArena, slot: u32) {
             decorated = true;
             break;
         }
-        if crate::style::top_layer::layout_position(arena, p) == crate::PositionType::Absolute {
+        if is_out_of_flow(arena, p) {
             break;
         }
         up = arena.parent(p);
@@ -92,7 +92,7 @@ pub(super) fn position_decoration_changed(arena: &mut NodeArena, slot: u32) {
     }
     let mut stack: Vec<u32> = arena.children(slot).to_vec();
     while let Some(child) = stack.pop() {
-        if crate::style::top_layer::layout_position(arena, child) == crate::PositionType::Absolute {
+        if is_out_of_flow(arena, child) {
             continue;
         }
         if matches!(arena.node_type(child), NodeType::Text | NodeType::TextInput)

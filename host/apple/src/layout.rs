@@ -15,10 +15,12 @@ pub(super) mod separator;
 use scroll_overflow::scaled_content;
 
 /// The props `emit_layout` derives from a node's layout, not its author's.
-pub(super) const DERIVED_PROPS: [&str; 8] = [
+pub(super) const DERIVED_PROPS: [&str; 10] = [
     "boxExtendEdges",
     "boxExtension",
     "fitScale",
+    "fixedHidden",
+    "fixedHost",
     "flexGrows",
     "listMarker",
     "textOffset",
@@ -456,7 +458,7 @@ impl<D: DataSource> Host<D> {
             // D8.2): its root's frame as published, sent again when it
             // takes or loses the block, with the block's used size.
             let block = kernel.host_block_size(id);
-            let parent = parent_id.filter(|_| block.is_none());
+            let parent = closed::fixed_frame_parent(&node, block.is_some(), parent_id);
             let parent = parent.and_then(|p| kernel.node(p)).map(|p| p.frame);
             let rel = relative(node.frame, parent);
             // The detent measures the route alone, independently of the
@@ -531,6 +533,9 @@ impl<D: DataSource> Host<D> {
                 && !node.style.mask.has(exact_kernel::StyleId::MaxHeight))
             .then(|| "true".to_string());
             m.derived_prop(id, "flexGrows", grows, batch);
+            let (fixed_host, fixed_hidden) = closed::fixed_props(&node, kernel);
+            m.derived_prop(id, "fixedHost", fixed_host, batch);
+            m.derived_prop(id, "fixedHidden", fixed_hidden, batch);
             // The anonymous text item's placement within its content box.
             let offset = kernel.text_line_offset(&node);
             let item = kernel.text_item_box(&node);
@@ -905,12 +910,11 @@ pub(super) fn content_size(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32) {
     let (mut w, mut h) = scaled_content(node, kernel, true).unwrap_or(node.content);
     for child in node.children() {
         // A child in a containing block of its own is in another space.
-        let own = |c: &NodeRef<'_>| kernel.host_block(c.id).is_some();
+        let own = |c: &NodeRef<'_>| {
+            kernel.host_block(c.id).is_some() || closed::fixed_elsewhere(c, node.id)
+        };
         if let Some(c) = kernel.node(child).filter(|c| !own(c)) {
-            // An absolutely positioned box counts by its border box alone:
-            // the end padding follows in-flow content (CSS Overflow 3 §2.2).
-            // A popover lays out absolute too (the kernel's top layer), unless sticky.
-            let (right, bottom) = if c.layout_position() == exact_kernel::PositionType::Absolute {
+            let (right, bottom) = if c.layout_position().is_out_of_flow() {
                 (0.0, 0.0)
             } else {
                 (pad_right, pad_bottom)
@@ -940,6 +944,7 @@ pub(super) fn document_extent(root: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32)
     while let Some(id) = below.pop() {
         let Some(c) = kernel.node(id) else { continue };
         let elsewhere = kernel.host_block(id).is_some()
+            || c.fixed_containing_block() == Some(exact_kernel::FixedContainingBlock::Viewport)
             || c.node_type.is_svg_element()
             || c.node_type.is_metadata()
             || c.props.str(PropId::SemanticTag) == Some("dialog")

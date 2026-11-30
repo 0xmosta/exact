@@ -150,6 +150,7 @@ extension Presenter {
             return node.grid?.origin ?? .zero
         }
         guard let holder = view.superview else { return .zero }
+        if let fixed = fixedOverlay.gridOrigin(above: holder) { return fixed }
         // A node lifted over the tab container is placed from its parent's origin (LLP 1083.000 D4)
         if let parent = navigation.lifted?.parent(of: view) { return parent.grid?.origin ?? .zero }
         if let found = origin(holder) { return found }
@@ -191,6 +192,7 @@ extension Presenter {
         v.applyTransform()
         if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
         menus.framed(v)
+        fixedOverlay.raise(in: v)
         stickies.regridded(v.id)
         if moved { if applying { gridMoved.append(v) } else { regridChildren(of: v) } }
     }

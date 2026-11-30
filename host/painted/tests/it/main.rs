@@ -21,6 +21,7 @@ mod list_rows;
 mod live;
 mod media_session;
 mod per_axis_scale;
+mod position_fixed;
 mod presence;
 mod svg;
 mod timeline;

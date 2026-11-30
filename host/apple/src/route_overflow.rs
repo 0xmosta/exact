@@ -1,6 +1,6 @@
 //! A route's in-flow overflow at the window offer, after first pixel.
 use super::*;
-use exact_kernel::{BlockAxis, Display, PositionType};
+use exact_kernel::{BlockAxis, Display};
 
 #[derive(Default)]
 pub(super) struct Journal {
@@ -197,7 +197,7 @@ fn flow_bottom(route: &NodeRef<'_>, kernel: &Kernel) -> f32 {
             continue;
         };
         if node.style.display == Display::None
-            || node.layout_position() == PositionType::Absolute
+            || node.layout_position().is_out_of_flow()
             || kernel.host_block(id).is_some()
             || node.node_type.is_metadata()
             || node.node_type.is_svg_element()

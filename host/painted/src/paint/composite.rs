@@ -80,6 +80,7 @@ impl Painter {
             reveal: walk.reveal,
             alert: walk.alert,
             dialog: walk.dialog,
+            fixed: fixed::FixedWalk::default(),
         };
         // Kernel frames are the page's: the canvas's own origin is the picture's.
         for child in children {

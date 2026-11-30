@@ -82,6 +82,7 @@ package final class Presenter {
     package let viewport: ScrollView = Viewport(frame: .zero)
     /// The document's mount while a native container owns the screen (`hostDocument`).
     package let documentMount = DocumentMount()
+    package let fixedOverlay = FixedOverlay()
     package var views: [UInt32: NodeView] = [:]
     lazy var focusEvents = FocusEvents(self)
     /// Views leaving with their exit, by id (LLP 1063, `PresenceIOS.swift`).
@@ -399,7 +400,7 @@ package final class Presenter {
         chrome = ChromeIndex()
         AriaCarriers.forget(presenter: self)
         views.removeAll(); inlineOwners.removeAll()
-        stickies.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
+        stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
         scrollers.removeAll(); pendingScrolls.removeAll(); materialNodes.removeAll(); contextNodes.removeAll()
         hoveredInline = nil
         scrollPump.reset()
@@ -1085,7 +1086,7 @@ package final class Presenter {
             case .land:
                 flightHost.land(id)
             case .rank:
-                if let rank = op.rank { flats.rank(id, rank) }
+                if let rank = op.rank { flats.rank(id, rank); fixedOverlay.noteRank(id) }
             case .layoutHits:
                 if flats.isFlat(id) { flats.promote(id) }
                 if let owner = views[id] {
@@ -1114,7 +1115,7 @@ package final class Presenter {
                 listRowDependencies?.rowOwners.removeValue(forKey: id)
                 views[id]?.holdGone()
                 elements.destroyed(id)
-                stickies.forget(id)
+                stickies.forget(id); fixedOverlay.forget(id)
                 tableGrid.forget(id)
                 flightHost.forget(id)
                 if flats.isFlat(id) { flats.destroy(id); return }
@@ -1188,7 +1189,7 @@ package final class Presenter {
             if animating { moveOrPlace(kind == .create ? nil : views[id] ?? leaving[id]?.view) { applyOp(op, kind, id) } } else { applyOp(op, kind, id) }
         }
         for id in placedAnew[anewFrom...] { views[id]?.promotedLayoutHit?.finishTransfers() }
-        schemes.end(); regridMoved() // every override and move made: the traits before anything reads them
+        fixedOverlay.sync(in: self); schemes.end(); regridMoved() // every override and move made: the traits before anything reads them
         #if os(iOS)
         // A reference changes default corners and shadow even when the material stays the same.
         if contextReferencesChanged {
@@ -1314,7 +1315,7 @@ package final class Presenter {
     /// then its flat leaves' layers among them (LLP 1068 §6.1).
     func placeChildren(_ parent: NodeView, _ ids: [UInt32]) {
         // The whole list is what a replay places again, a scroller's bars on its scrollport among it
-        let all = regionPopoverChildren(ids, of: parent), ids = ScrollportBars.place(parent, all, in: self)
+        let all = regionPopoverChildren(ids, of: parent), ids = fixedOverlay.place(parent, ScrollportBars.place(parent, all, in: self), in: self)
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.record(parent, children: all) }
         #endif
@@ -1341,7 +1342,7 @@ package final class Presenter {
             #endif
             return false
         }
-        let contained = NodeView.keepingGhosts(want.filter { !heldByArrangement($0) && !navigation.ownsContainment(of: $0, under: parent) && !menus.lifted($0) && !flightHost.isFlying($0) && navigation.lifted?.holds($0, under: parent) != true }, in: container)
+        let contained = NodeView.keepingGhosts(want.filter { !fixedOverlay.isLifted($0) && !heldByArrangement($0) && !navigation.ownsContainment(of: $0, under: parent) && !menus.lifted($0) && !flightHost.isFlying($0) && navigation.lifted?.holds($0, under: parent) != true }, in: container)
         // Keep paragraph coverage below authored children when UIKit owns its view
         let text = parent.specs?.rasterView
         if let text, text.superview === container, container.subviews.first !== text {

@@ -6,6 +6,37 @@
 //! initial `transform-style: flat`.
 use super::*;
 
+/// The bounding box of a rectangle under a transform.
+pub(crate) fn bbox(ts: Transform, r: Rect4) -> Rect4 {
+    if ts.is_identity() {
+        return r;
+    }
+    let corners = [
+        (r.0, r.1),
+        (r.0 + r.2, r.1),
+        (r.0, r.1 + r.3),
+        (r.0 + r.2, r.1 + r.3),
+    ];
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (cx, cy) in corners {
+        let mut p = Point::from_xy(cx, cy);
+        ts.map_point(&mut p);
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+    (x0, y0, x1 - x0, y1 - y0)
+}
+
+pub(crate) fn intersect(a: Rect4, b: Rect4) -> Rect4 {
+    let x0 = a.0.max(b.0);
+    let y0 = a.1.max(b.1);
+    let x1 = (a.0 + a.2).min(b.0 + b.2);
+    let y1 = (a.1 + a.3).min(b.1 + b.3);
+    (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+}
+
 /// tiny-skia's axis-aligned inverse accepts a zero scale. Hit geometry
 /// needs an actual inverse, including when a collapsed box is rotated.
 pub(crate) fn inverse_affine(ts: Transform) -> Option<Transform> {
@@ -378,6 +409,7 @@ impl Painter {
                     reveal: walk.reveal,
                     alert: walk.alert,
                     dialog: walk.dialog,
+                    fixed: fixed::FixedWalk::default(),
                 };
                 self.without_grid(true, |painter| {
                     painter.node_at(
@@ -444,6 +476,7 @@ impl Painter {
             reveal: walk.reveal,
             alert: walk.alert,
             dialog: walk.dialog,
+            fixed: fixed::FixedWalk::default(),
         };
         painter.node_at(
             &mut child_walk,
@@ -785,6 +818,12 @@ pub(crate) fn content_extent_with(
         );
         for id in node.children() {
             if let Some(c) = kernel.node_unblocked(id) {
+                if c.layout_position() == exact_kernel::PositionType::Fixed
+                    && c.fixed_containing_block()
+                        != Some(exact_kernel::FixedContainingBlock::Ancestor(node.id))
+                {
+                    continue;
+                }
                 let cx = c.frame.x - node.frame.x;
                 if rtl {
                     min_x = min_x.min(cx - pl);
@@ -809,6 +848,12 @@ pub(crate) fn content_extent_with(
     let mut size = (node.frame.width, node.frame.height);
     for id in node.children() {
         if let Some(child) = kernel.node_unblocked(id) {
+            if child.layout_position() == exact_kernel::PositionType::Fixed
+                && child.fixed_containing_block()
+                    != Some(exact_kernel::FixedContainingBlock::Ancestor(node.id))
+            {
+                continue;
+            }
             let Some((r, _)) = overflow(&child, kernel, presented) else {
                 continue;
             };
@@ -820,6 +865,34 @@ pub(crate) fn content_extent_with(
         }
     }
     (min_x, size.0, size.1)
+}
+
+impl PaintedBox {
+    pub(super) fn place_row(&mut self, dx: f32, dy: f32) {
+        let translate = |(x, y, w, h): Rect4| (x + dx, y + dy, w, h);
+        let mapping = |(ts, rect): (Transform, Rect4)| (ts.post_translate(dx, dy), rect);
+        let unplace = [1., 0., -dx, 0., 1., -dy, 0., 0., 1.];
+        self.translate_clips(dx, dy);
+        self.rect = translate(self.rect);
+        self.clip = self.clip.map(translate);
+        if let Some((inv, ..)) = &mut self.projective {
+            *inv = mul3(inv, &unplace);
+        } else {
+            self.affine = self.affine.map(mapping);
+        }
+        if let Some(hit) = &mut self.hit {
+            for clip in &mut hit.shape_clips {
+                clip.translate(dx, dy);
+            }
+            hit.rect = translate(hit.rect);
+            hit.clip = hit.clip.map(translate);
+            if let Some((inv, ..)) = &mut hit.projective {
+                *inv = mul3(inv, &unplace);
+            } else {
+                hit.affine = hit.affine.map(mapping);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

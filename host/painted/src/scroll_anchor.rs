@@ -136,7 +136,7 @@ fn requested(kernel: &Kernel, id: ViewId) -> Option<f64> {
 
 fn out_of_flow(node: NodeRef<'_>) -> bool {
     // A popover lays out absolute too (the kernel's top layer), unless sticky.
-    node.layout_position() == PositionType::Absolute
+    node.layout_position().is_out_of_flow()
 }
 
 fn contains_absolute(node: NodeRef<'_>) -> bool {
@@ -162,7 +162,7 @@ fn excluded(kernel: &Kernel, node: NodeRef<'_>, scroller: ViewId) -> bool {
     }
     // A popover lays out absolute (the kernel's top layer), unless sticky.
     match node.layout_position() {
-        PositionType::Sticky => true,
+        PositionType::Sticky | PositionType::Fixed => true,
         PositionType::Absolute if scroller != PAGE => {
             let mut at = node.parent;
             while let Some(parent) = at.and_then(|id| kernel.node(id)) {

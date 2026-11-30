@@ -635,7 +635,7 @@ impl<D: DataSource> Presenter<D> {
             // width that does not end there is refused below.
             let env = kernel.env_of(root.id);
             let (env, style) = (&env, root.style);
-            let edge = if root.layout_position() == exact_kernel::PositionType::Absolute {
+            let edge = if root.layout_position().is_out_of_flow() {
                 s.rect.2
                     - style.right.at_basis(env, s.rect.2)
                     - style.margin_right.at_basis(env, s.rect.2)

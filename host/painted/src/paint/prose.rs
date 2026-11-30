@@ -39,10 +39,7 @@ impl Painter {
         };
         let y = item
             .child_nodes()
-            .find(|c| {
-                c.style.display != Display::None
-                    && c.layout_position() != exact_kernel::PositionType::Absolute
-            })
+            .find(|c| c.style.display != Display::None && !c.layout_position().is_out_of_flow())
             .map_or(rect.1, |child| {
                 rect.1 + self.drawn(&child).y - self.drawn(item).y
             });

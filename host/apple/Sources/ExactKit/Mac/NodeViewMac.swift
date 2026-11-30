@@ -88,7 +88,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             // Writing back "hidden" that only CSS's `display: none` made is not
             // the host's word (a save of `isHidden` restored; review B1): a
             // projection that means it hides again on its next pass.
-            let css = style["display"]?.string == "none"
+            let css = style["display"]?.string == "none" || props["fixedHidden"] == "true"
             if !(newValue && css && !hostHidden && super.isHidden) { hostHidden = newValue }
             super.isHidden = hostHidden || css || sectionInTable
             if shadowStand != nil { followShadowStand() }
@@ -821,6 +821,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         for (k, v) in set { next[k] = v }
         props = next
         if popoverTouched { popoverFlowChanged(wasOutOfFlow: wasOutOfFlow) }
+        if set["fixedHidden"] != nil || clear.contains("fixedHidden") { isHidden = hostHidden }
+        if set["fixedHost"] != nil || clear.contains("fixedHost") { presenter?.fixedOverlay.noteHost(id) }
         if isParagraph, hasInlineLinkCursorRects, ["textOffset", "textLeft", "textWidth"].contains(where: { set[$0] != nil || clear.contains($0) }) { presenter?.noteInlineCursorRects(self) }
         if set["listMarker"] != nil || clear.contains("listMarker") { layoutProseMarker() }
         if set["groupedSeparator"] != nil || clear.contains("groupedSeparator") { applyGroupedSeparator() }

@@ -3079,8 +3079,8 @@ still declares a popover; it does not restore inline layout. After setting
 `expanded = true`, call `showPopover(id)` in the same action. Setting it back
 to false closes the presentation and restores the box to its inline parent.
 An iframe kept in that box, with the same `src`, retains its mounted guest.
-Use explicit viewport bounds and admitted absolute positioning for an expanded
-box; this does not add `position="fixed"`. The
+Use explicit viewport bounds and admitted positioning for an expanded
+box (`position="fixed"` is also supported across hosts, LLP 1083.001). The
 [resident iframe fixture](../scripts/fixtures/iframe-resident-popover.contract)
 shows the complete enter/exit action and layout.
 

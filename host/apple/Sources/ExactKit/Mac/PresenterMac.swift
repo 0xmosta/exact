@@ -701,7 +701,7 @@ package final class Presenter {
         views.values.forEach { $0.forget() }
         root.subviews.forEach { $0.removeFromSuperview() }
         views.removeAll(); inlineOwners.removeAll()
-        stickies.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
+        stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
         hoveredInline = nil
         hoveredNodes = []; hovered = nil
         chrome = ChromeIndex()
@@ -1232,7 +1232,7 @@ package final class Presenter {
             case .flight: subsystemTracked.insert(id); flightHost.begin(op)
             case .land: flightHost.land(id)
             case .rank:
-                if let rank = op.rank { views[id]?.setRank(rank) }
+                if let rank = op.rank { views[id]?.setRank(rank); fixedOverlay.noteRank(id) }
             case .layoutHits, .layoutHitsWithdrawn: break
             case .sticky: subsystemTracked.insert(id); stickies.apply(id, op.payload)
             case .fragments: views[id]?.applyColumns(op.payload)
@@ -1275,7 +1275,7 @@ package final class Presenter {
         if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Ids a later op made again keep their index entries.
         if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone) }
-        regridMoved(); if !renewing.isEmpty { renewsApplied() }
+        fixedOverlay.sync(in: self); regridMoved(); if !renewing.isEmpty { renewsApplied() }
         for top in stage.map({ Array($0.tops.keys) }) ?? [] { if let v = views[top] { v.releaseOffstage(); reparented.insert(top) } }
         NodeView.inkPlaced(reparented.compactMap { views[$0] })
         if !flightHost.isEmpty { flightHost.batchApplied() }
@@ -1379,7 +1379,7 @@ package final class Presenter {
     func placeChildren(_ op: BatchOp, reparented: inout Set<UInt32>, leaving: Set<UInt32>? = nil) {
         let id = op.id
         guard let parent = views[id] else { return }
-        let want = ScrollportBars.place(parent, regionPopoverChildren(op.ids, of: parent), in: self).compactMap { views[$0] } // D12's bars aside
+        let want = fixedOverlay.place(parent, ScrollportBars.place(parent, regionPopoverChildren(op.ids, of: parent), in: self), in: self).compactMap { views[$0] } // D12's bars aside
         let container = parent.container
         dialogs.children(container, want)
         menus.children(container, want)

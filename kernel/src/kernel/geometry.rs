@@ -197,8 +197,8 @@ impl Kernel {
                         let cs = self.arena.style(c);
                         c == slot
                             || (cs.display != crate::Display::None
-                                && crate::style::top_layer::layout_position(&self.arena, c)
-                                    != crate::PositionType::Absolute)
+                                && !crate::style::top_layer::layout_position(&self.arena, c)
+                                    .is_out_of_flow())
                     })
                     .collect();
             }

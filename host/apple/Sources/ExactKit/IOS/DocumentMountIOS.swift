@@ -33,7 +33,7 @@ extension Presenter {
     package var documentHost: UIView { documentFixed ? documentMount : viewport }
 
     /// Whether `view` is in the session's document, wherever its root is mounted.
-    package func inDocument(_ view: UIView) -> Bool { view.isDescendant(of: viewport) || view.isDescendant(of: documentMount) }
+    package func inDocument(_ view: UIView) -> Bool { view.isDescendant(of: viewport) || view.isDescendant(of: documentMount) || view.isDescendant(of: fixedOverlay.viewportHolder) }
 
     /// The document in the viewport, which scrolls it as a page, or (`fixed`)
     /// in its mount, where a native container's bars are UIKit's to place.
@@ -61,6 +61,11 @@ extension Presenter {
         if mount.transform != viewport.transform { mount.transform = viewport.transform }
         if mount.bounds != viewport.bounds { mount.bounds = viewport.bounds }
         if mount.center != viewport.center { mount.center = viewport.center }
+        let fixed = fixedOverlay.viewportHolder
+        let fixedBounds = CGRect(origin: .zero, size: viewport.bounds.size)
+        if fixed.transform != viewport.transform { fixed.transform = viewport.transform }
+        if fixed.bounds != fixedBounds { fixed.bounds = fixedBounds }
+        if fixed.center != viewport.center { fixed.center = viewport.center }
     }
 }
 

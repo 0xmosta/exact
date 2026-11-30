@@ -59,7 +59,7 @@ impl LayoutTree {
             .filter(|c| {
                 self.taffy
                     .style(*c)
-                    .is_ok_and(|s| s.position != taffy::Position::Absolute || s.rare.bar.is_some())
+                    .is_ok_and(|s| !s.position.is_out_of_flow() || s.rare.bar.is_some())
             })
             .collect()
     }
@@ -145,15 +145,22 @@ impl LayoutTree {
             source
         } else {
             let mut at = source;
-            // A bar is no absolutely positioned box here: its parent's size holds it
-            while {
+            // A bar is no out-of-flow box here: its parent's size holds it
+            let pos = loop {
                 let s = self.taffy.style(at).ok()?;
-                s.position != taffy::Position::Absolute || s.rare.bar.is_some()
-            } || self.absolute.repositioned.contains(&at)
-            {
+                if s.position.is_out_of_flow()
+                    && s.rare.bar.is_none()
+                    && !self.absolute.repositioned.contains(&at)
+                {
+                    break s.position;
+                }
                 at = self.taffy.parent(at)?;
+            };
+            let parent = self.taffy.parent(at)?;
+            if pos == taffy::Position::Fixed && !self.fixed_cb(parent) {
+                return None;
             }
-            self.taffy.parent(at)?
+            parent
         };
         // Static: it does not contain them. A block container's children's
         // margins may collapse through it with its parent's, so only a flex

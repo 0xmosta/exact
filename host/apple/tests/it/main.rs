@@ -29,6 +29,7 @@ mod live;
 mod mount_opacity;
 mod paint;
 mod paragraph_invalidation;
+mod position_fixed;
 mod presence;
 mod reset_gate;
 mod route_overflow;

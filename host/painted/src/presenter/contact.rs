@@ -381,7 +381,7 @@ impl<D: DataSource> Presenter<D> {
                     let Some(n) = kernel.node(id).filter(|n| n.parent.is_some()) else {
                         break;
                     };
-                    if n.layout_position() == exact_kernel::PositionType::Absolute {
+                    if n.layout_position().is_out_of_flow() {
                         if self.is_inside(button, id) {
                             return true;
                         }

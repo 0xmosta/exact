@@ -1,13 +1,11 @@
 //! @ref LLP 1043.000 §3 D1–D4, D7 — DOM geometry resolves in wasm, not Taffy.
 use super::*;
-use exact_kernel::{Display, PositionType, WrapFlow};
+use exact_kernel::{Display, WrapFlow};
 
 impl<D: DataSource> Host<D> {
     pub(super) fn track_exclusion(&mut self, id: ViewId) {
         let node = self.runner.kernel().node(id).expect("live");
-        if node.style.position_type == PositionType::Absolute
-            && node.style.wrap_flow == WrapFlow::Both
-        {
+        if node.style.position_type.is_out_of_flow() && node.style.wrap_flow == WrapFlow::Both {
             self.exclusions.insert(id);
         } else {
             self.exclusions.remove(&id);

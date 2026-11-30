@@ -151,6 +151,10 @@ public final class ExactView: NSView {
         viewport.frame = bounds
         viewport.autoresizingMask = [.width, .height]
         addSubview(viewport)
+        let fixed = session.presenter.fixedOverlay.viewportHolder
+        fixed.frame = bounds
+        fixed.autoresizingMask = [.width, .height]
+        addSubview(fixed)
         session.view = self
         viewport.visibleSizeChanged = { [weak self] in self?.fit() }
         session.presenter.onViewportFit = { [weak self] in

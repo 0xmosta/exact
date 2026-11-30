@@ -768,7 +768,7 @@ extension NodeView {
         }
         let bubbled = target.map { presenter.pressBox(of: $0, from: self) !== $0 } ?? false
         var at: UIView? = self
-        while let view = at, view !== presenter.viewport, view !== presenter.documentMount {
+        while let view = at, view !== presenter.viewport, view !== presenter.documentMount, view !== presenter.fixedOverlay.viewportHolder {
             if let node = view as? NodeView {
                 if node.disabled { return handoff }
                 if node.focusesOnPress {

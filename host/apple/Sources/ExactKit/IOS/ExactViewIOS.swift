@@ -79,7 +79,7 @@ public final class ExactView: UIView {
     private var keyboardProbe: UIView?
     var hasKeyboardGuide: Bool { keyboardProbe != nil }
     /// What this view adds beside the viewport, for `layout agree` (LLP 1080.001 D3).
-    var inspectionOwned: [UIView] { keyboardProbe.map { [$0] } ?? [] }
+    var inspectionOwned: [UIView] { (keyboardProbe.map { [$0] } ?? []) + [session.presenter.fixedOverlay.viewportHolder] }
     private var editingObservers: [NSObjectProtocol] = []
     private var sceneGeometry: NSKeyValueObservation?
     private var sceneObservers: [NSObjectProtocol] = []
@@ -128,6 +128,7 @@ public final class ExactView: UIView {
         canvas = backgroundColor
         addSubview(session.presenter.viewport)
         addSubview(session.presenter.documentMount)
+        addSubview(session.presenter.fixedOverlay.viewportHolder)
         session.view = self
         session.presenter.onViewportFit = { [weak self] in self?.setNeedsLayout(); self?.onViewportFit?() }
         session.presenter.onCanvasColor = { [weak self] color in self?.canvas = color; self?.paintUnderKeys(); self?.onCanvasColor?(color) }

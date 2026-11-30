@@ -56,14 +56,22 @@ pub(crate) fn scroll_max(arena: &NodeArena, scroller: u32, x: bool) -> f64 {
             Some(rect) => f64::from(axis(rect.right, rect.bottom)),
             None => f64::from(axis(w, h)),
         };
+        let scroller_id = arena.local_id(scroller);
         for &child in arena.children(scroller) {
             if arena.blocks.holds(child) || arena.flags(child).has(NodeFlags::HIDDEN) {
                 continue;
             }
-            let c = arena.frame(child);
-            let end = if crate::style::top_layer::layout_position(arena, child)
-                == crate::PositionType::Absolute
+            let pos = crate::style::top_layer::layout_position(arena, child);
+            // Viewport-fixed boxes (and fixed boxes whose CB is outside this scroller)
+            // never add to a scroller's scrollable overflow (LLP 1083.001 D2).
+            if pos == crate::PositionType::Fixed
+                && crate::style::fixed::containing_block(arena, child)
+                    != Some(crate::FixedContainingBlock::Ancestor(scroller_id))
             {
+                continue;
+            }
+            let c = arena.frame(child);
+            let end = if pos.is_out_of_flow() {
                 0.0
             } else {
                 match reversed {

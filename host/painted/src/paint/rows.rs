@@ -21,7 +21,7 @@ use super::tape::{Recorder, Tape};
 use super::*;
 use exact_ink::counters::{self, Counter};
 use exact_kernel::id::{IdMap, IdSet};
-use exact_kernel::NodeKey;
+use exact_kernel::{NodeKey, PositionType};
 
 /// Node changes awaiting row invalidation, and the last unpainted commit's time.
 #[derive(Default)]
@@ -343,7 +343,10 @@ fn can_split(node: &NodeRef<'_>) -> bool {
     let (x, y) = effective_overflow(node);
     node.node_type == NodeType::View
         && node.style.flex_direction == exact_kernel::FlexDirection::Column
-        && node.layout_position() != exact_kernel::PositionType::Sticky
+        && !matches!(
+            node.layout_position(),
+            PositionType::Sticky | PositionType::Fixed
+        )
         && unscrolled(x)
         && unscrolled(y)
         && node.list_markers().is_none()
@@ -800,7 +803,8 @@ impl Painter {
             });
             c.may_have_hit_slop |= c.split_sections && node.style.may_have_hit_slop();
             // The sticky offset can change independently of the row's origin.
-            if node.layout_position() == exact_kernel::PositionType::Sticky {
+            c.refused |= node.layout_position() == PositionType::Fixed;
+            if node.layout_position() == PositionType::Sticky {
                 c.refused |= c.split_sections;
                 if self.pixel_grid {
                     let scroll_grid =
@@ -1076,7 +1080,8 @@ impl Painter {
             || ts.kx != 0.0
             || ts.ky != 0.0
             || (walk.scene.hidden)(id)
-            || (split_sections && node.layout_position() == exact_kernel::PositionType::Sticky)
+            || node.layout_position() == PositionType::Fixed
+            || (split_sections && node.layout_position() == PositionType::Sticky)
             || (!split_sections
                 && self.backend.rows()
                 && self.backend.can_group()
@@ -1452,41 +1457,13 @@ impl Painter {
     }
 }
 
-impl PaintedBox {
-    fn place_row(&mut self, dx: f32, dy: f32) {
-        let translate = |(x, y, w, h): Rect4| (x + dx, y + dy, w, h);
-        let mapping = |(ts, rect): (Transform, Rect4)| (ts.post_translate(dx, dy), rect);
-        let unplace = [1., 0., -dx, 0., 1., -dy, 0., 0., 1.];
-        self.translate_clips(dx, dy);
-        self.rect = translate(self.rect);
-        self.clip = self.clip.map(translate);
-        if let Some((inv, ..)) = &mut self.projective {
-            *inv = space::mul3(inv, &unplace);
-        } else {
-            self.affine = self.affine.map(mapping);
-        }
-        if let Some(hit) = &mut self.hit {
-            for clip in &mut hit.shape_clips {
-                clip.translate(dx, dy);
-            }
-            hit.rect = translate(hit.rect);
-            hit.clip = hit.clip.map(translate);
-            if let Some((inv, ..)) = &mut hit.projective {
-                *inv = space::mul3(inv, &unplace);
-            } else {
-                hit.affine = hit.affine.map(mapping);
-            }
-        }
-    }
-}
-
 /// Whether a node's picture is the one a row was recorded with.
 fn same_picture(now: Option<&Arc<Bitmap>>, kept: &Option<std::sync::Weak<Bitmap>>) -> bool {
-    match (now, kept) {
-        (None, None) => true,
-        (Some(now), Some(then)) => then.upgrade().is_some_and(|t| Arc::ptr_eq(&t, now)),
-        _ => false,
-    }
+    now.map_or(kept.is_none(), |n| {
+        kept.as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|t| Arc::ptr_eq(&t, n))
+    })
 }
 
 /// Whether an overflow scrolls: `scroll`, or `auto` (a scroller's default

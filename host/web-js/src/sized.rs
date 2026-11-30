@@ -9,7 +9,7 @@
 //! down a chain of them ([`alternates`]). Uses are inlined into the one tree `parents` is built
 //! over, so a component's root placed directly inside a canvas reads that canvas's names too; only
 //! a node with no parent in it (the root) reads the first names.
-use exact_kernel::{Display, JustifyItems, NodeRef, PositionType, StyleId};
+use exact_kernel::{Display, JustifyItems, NodeRef, StyleId};
 use exact_web::host::template::Parts;
 
 /// The names a parent writes, by its place in the chain: (display, alignment).
@@ -66,7 +66,7 @@ pub fn parent_css(node: &NodeRef<'_>, alt: bool, css: &mut String) {
 
 /// A sized node's own `justify-self`, over the host CSS's `start`, reading its parent's names.
 pub fn own_css(node: &NodeRef<'_>, canvas: bool, reads_alt: bool, css: &mut String) {
-    let absolute = node.style.position_type == PositionType::Absolute;
+    let absolute = node.style.position_type.is_out_of_flow();
     *css = css.replace("justify-self:start;", "");
     let justify = match (canvas, absolute) {
         (false, true) => "auto".into(),
@@ -110,7 +110,7 @@ pub fn writes(id: StyleId, parts: &Parts) -> Vec<(String, String, Option<String>
             "justify-self".into(),
             String::new(),
             Some(format!(
-                "v=>normal(\"position\",String(v??\"\"))===\"absolute\"?\"auto\":{justify:?}"
+                "v=>[\"absolute\",\"fixed\"].includes(normal(\"position\",String(v??\"\")))?\"auto\":{justify:?}"
             )),
         ));
     }

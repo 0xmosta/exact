@@ -81,9 +81,15 @@ pub fn paint(scene: &Scene<'_>, roots: &[ViewId], cols: usize, rows: usize, top:
     };
     let clip = out.grid.bounds();
     let dy = top as f32 * ROW;
+    let mut fixed = Vec::new();
     for &root in roots {
         if let Some(n) = scene.kernel.node(root) {
-            node(scene, &mut out, n, clip, 0.0, dy, false);
+            node(scene, &mut out, n, clip, 0.0, dy, false, Some(&mut fixed));
+        }
+    }
+    for id in fixed {
+        if let Some(n) = scene.kernel.node(id) {
+            node(scene, &mut out, n, clip, 0.0, 0.0, false, None);
         }
     }
     for &layer in &scene.layers {
@@ -97,7 +103,7 @@ pub fn paint(scene: &Scene<'_>, roots: &[ViewId], cols: usize, rows: usize, top:
         if let Some(n) = scene.kernel.node(layer) {
             let f = n.frame;
             out.layer = Some(cells(f.x - dx, f.y - ldy, f.width, f.height));
-            node(scene, &mut out, n, clip, dx, ldy, true);
+            node(scene, &mut out, n, clip, dx, ldy, true, None);
         }
     }
     out.grid.limit_colors(scene.colors);
@@ -176,6 +182,7 @@ fn is_layer(n: &NodeRef<'_>) -> bool {
     n.props.str(PropId::SemanticTag) == Some("dialog") || n.props.contains(PropId::Popover)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn node(
     scene: &Scene<'_>,
     out: &mut Painted,
@@ -184,6 +191,7 @@ fn node(
     dx: f32,
     dy: f32,
     layer: bool,
+    mut fixed: Option<&mut Vec<ViewId>>,
 ) {
     let kernel = scene.kernel;
     let id = n.id;
@@ -198,6 +206,15 @@ fn node(
     // A dialog or popover paints only as an open layer, after everything.
     if is_layer(&n) && !layer {
         return;
+    }
+    // Viewport-fixed boxes paint unclipped at viewport origin after scrolled roots (LLP 1083.001).
+    if let Some(deferred) = fixed.as_deref_mut() {
+        if n.layout_position() == exact_kernel::PositionType::Fixed
+            && n.fixed_containing_block() == Some(exact_kernel::FixedContainingBlock::Viewport)
+        {
+            deferred.push(id);
+            return;
+        }
     }
     let f = n.frame;
     let rect = cells(f.x - dx, f.y - dy, f.width, f.height);
@@ -308,7 +325,16 @@ fn node(
     }
     if n.node_type != NodeType::Text && !native_button {
         for child in n.child_nodes() {
-            node(scene, out, child, child_clip, dx, child_dy, false);
+            node(
+                scene,
+                out,
+                child,
+                child_clip,
+                dx,
+                child_dy,
+                false,
+                fixed.as_deref_mut(),
+            );
         }
     }
     // A one-column indicator at the inner right edge (LLP 1101 §4), over

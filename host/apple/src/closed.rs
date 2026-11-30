@@ -43,6 +43,54 @@ pub(in crate::host) fn top_layer(node: &exact_kernel::NodeRef<'_>) -> bool {
         || node.props.str(PropId::SemanticTag) == Some("dialog")
 }
 
+/// Frame parent and derived host props (`fixedHost`, `fixedHidden`) for a `position: fixed` node
+/// (LLP 1083.001 D4).
+pub(in crate::host) fn fixed_frame_parent(
+    node: &exact_kernel::NodeRef<'_>,
+    block: bool,
+    parent_id: Option<ViewId>,
+) -> Option<ViewId> {
+    use exact_kernel::FixedContainingBlock as Cb;
+    if block {
+        return None;
+    }
+    match node.fixed_containing_block() {
+        Some(Cb::Viewport) => None,
+        Some(Cb::Block(cb) | Cb::Ancestor(cb)) => Some(cb),
+        None => parent_id,
+    }
+}
+
+pub(in crate::host) fn fixed_props(
+    node: &exact_kernel::NodeRef<'_>,
+    kernel: &exact_kernel::Kernel,
+) -> (Option<String>, Option<String>) {
+    use exact_kernel::FixedContainingBlock as Cb;
+    let parent = node.parent.unwrap_or(0);
+    let host = match node.fixed_containing_block() {
+        Some(Cb::Viewport) => Some(format!("viewport:{parent}")),
+        Some(Cb::Block(cb)) => Some(format!("block:{cb}:{parent}")),
+        Some(Cb::Ancestor(cb)) => Some(format!("cb:{cb}:{parent}")),
+        None => None,
+    };
+    let hidden = host
+        .as_ref()
+        .filter(|_| {
+            kernel
+                .arena()
+                .flags(node.key.index)
+                .has(exact_kernel::NodeFlags::HIDDEN)
+        })
+        .map(|_| "true".into());
+    (host, hidden)
+}
+
+pub(in crate::host) fn fixed_elsewhere(node: &exact_kernel::NodeRef<'_>, owner: ViewId) -> bool {
+    node.layout_position() == exact_kernel::PositionType::Fixed
+        && node.fixed_containing_block()
+            != Some(exact_kernel::FixedContainingBlock::Ancestor(owner))
+}
+
 /// The top-layer boxes this host covers while they are closed.
 #[derive(Debug, Default)]
 pub(crate) struct Closed {

@@ -86,7 +86,7 @@ pub fn compute_root_layout(tree: &mut impl LayoutPartialTree, root: NodeId, avai
         if let Size { width: Some(width), height: Some(height) } = parent_size {
             let direction = style.direction();
             drop(style);
-            common::absolute::AbsolutePass {
+            let (root_loc, root_size) = common::absolute::AbsolutePass {
                 area_size: Size { width, height },
                 area_offset: Point::ZERO,
                 clearance: crate::geometry::Rect::ZERO,
@@ -96,7 +96,9 @@ pub fn compute_root_layout(tree: &mut impl LayoutPartialTree, root: NodeId, avai
                 is_scroll_container: false,
                 #[cfg(feature = "content_size")]
                 reversed: Point { x: direction.is_rtl(), y: false },
-            }.place(tree, root, crate::tree::StaticPosition::point(Point::ZERO, false, 0), None, Point::ZERO);
+            }
+            .place_root(tree, root, crate::tree::StaticPosition::point(Point::ZERO, false, 0));
+            place_root_fixed(tree, root, parent_size, root_size, root_loc);
             return;
         }
     }
@@ -297,6 +299,51 @@ pub fn compute_root_layout(tree: &mut impl LayoutPartialTree, root: NodeId, avai
             margin,
         },
     );
+    place_root_fixed(tree, root, parent_size, output.size, location);
+}
+
+/// EXACT PATCH 83 (LLP 1083.001): lay out `position: fixed` descendants hoisted to `root`
+/// against the initial containing block (or host-block viewport), without adding to `root`'s
+/// scrollable overflow.
+fn place_root_fixed(
+    tree: &mut impl LayoutPartialTree,
+    root: NodeId,
+    parent_size: Size<Option<f32>>,
+    root_size: Size<f32>,
+    root_location: Point<f32>,
+) {
+    if tree.hoisted_fixed_count(root) == 0 {
+        return;
+    }
+    let style = tree.get_core_container_style(root);
+    let direction = style.direction();
+    let clearance = style.absolute_clearance();
+    let fit = style.fixed_viewport_fit();
+    drop(style);
+    let area_size = Size {
+        width: match (parent_size.width, fit[0]) {
+            (Some(v), true) => root_size.width.min(v),
+            (Some(v), false) => v,
+            (None, _) => root_size.width,
+        },
+        height: match (parent_size.height, fit[1]) {
+            (Some(v), true) => root_size.height.min(v),
+            (Some(v), false) => v,
+            (None, _) => root_size.height,
+        },
+    };
+    common::absolute::AbsolutePass {
+        area_size,
+        area_offset: Point { x: -root_location.x, y: -root_location.y },
+        clearance,
+        direction,
+        sizing_mode: SizingMode::ContentSize,
+        #[cfg(feature = "content_size")]
+        is_scroll_container: false,
+        #[cfg(feature = "content_size")]
+        reversed: Point { x: direction.is_rtl(), y: false },
+    }
+    .place_hoisted_fixed(tree, root);
 }
 
 /// Attempts to find a cached layout for the specified node and layout inputs.

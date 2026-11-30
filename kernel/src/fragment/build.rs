@@ -266,9 +266,9 @@ impl Builder<'_> {
         }
     }
 
-    // Whether `slot` is absolutely positioned, recorded as one if so.
+    // Whether `slot` is out-of-flow (`absolute` or `fixed`), recorded as one if so.
     fn absolute(&mut self, slot: u32, x: f32, top: f32) -> bool {
-        if crate::style::top_layer::layout_position(self.arena, slot) != PositionType::Absolute {
+        if !crate::style::top_layer::layout_position(self.arena, slot).is_out_of_flow() {
             return false;
         }
         self.flow.absolutes.push(Absolute {
@@ -296,7 +296,7 @@ impl Builder<'_> {
             };
             let l = self.tree.layout(node);
             let (x, top) = (px + l.location.x, py + l.location.y);
-            if crate::style::top_layer::layout_position(arena, slot) == PositionType::Absolute {
+            if crate::style::top_layer::layout_position(arena, slot).is_out_of_flow() {
                 if !self.held_whole(slot) {
                     self.absolute(slot, x, top);
                 }
@@ -346,15 +346,23 @@ impl Builder<'_> {
         });
     }
 
-    // Whether an absolutely positioned box's containing block lies inside
-    // the flow: a positioned ancestor below the container (LLP 1074 T1).
+    // Whether an out-of-flow box's containing block lies inside the flow:
+    // a positioned ancestor below the container (LLP 1074 T1), or a CSS fixed
+    // containing block below it for `position: fixed` (LLP 1083.001 D2).
     fn containing_block_in_flow(&self, slot: u32) -> bool {
+        let fixed =
+            crate::style::top_layer::layout_position(self.arena, slot) == PositionType::Fixed;
         let mut at = self.arena.parent(slot);
         while let Some(s) = at {
             if s == self.container {
                 return false;
             }
-            if crate::style::top_layer::layout_position(self.arena, s) != PositionType::Static {
+            let contains = if fixed {
+                crate::style::fixed::establishes_cb(self.arena, s)
+            } else {
+                crate::style::top_layer::layout_position(self.arena, s) != PositionType::Static
+            };
+            if contains {
                 return true;
             }
             at = self.arena.parent(s);

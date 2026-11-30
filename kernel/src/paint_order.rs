@@ -246,7 +246,7 @@ pub fn own_from(f: Facts<'_>) -> Own {
         || (m.has(StyleId::Perspective) && s.perspective > 0.0)
         || s.mix_blend_mode != MixBlendMode::Normal
         || s.isolation == Isolation::Isolate
-        || position == PositionType::Sticky
+        || matches!(position, PositionType::Sticky | PositionType::Fixed)
         || z.is_some();
     // Host policy (D2): what the hosts paint as a stacking context of their own.
     let button = kind == NodeType::Control && props.str(PropId::Type) == Some("button");

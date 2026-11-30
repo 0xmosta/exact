@@ -102,6 +102,7 @@ pub use props::{PropList, PropValue};
 pub use replaced::{apple_symbol_name, symbol_path, symbol_path_in, Icon, SymbolPath, SymbolSet};
 pub use segmented::SegmentPlace;
 pub use sorted::{SortedMap, SortedSet};
+pub use style::fixed::FixedContainingBlock;
 pub use style::{
     link_segments, uses_env, BoxShadow, Color, ColorValue, Dimension, Edge, Env, EnvRefusal,
     GridFitContent, GridLine, GridPlacement, GridRepeat, GridRepeatCount, GridTrack,

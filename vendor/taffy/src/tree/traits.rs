@@ -249,6 +249,22 @@ pub trait LayoutPartialTree: TraversePartialTree {
         let _ = (node_id, index);
         None
     }
+
+    /// EXACT PATCH 83 (LLP 1083.001): how many `position: fixed` descendants hoisted to the layout
+    /// root `node_id` (no CSS fixed containing block between them and the root).
+    #[inline(always)]
+    fn hoisted_fixed_count(&self, node_id: NodeId) -> usize {
+        let _ = node_id;
+        0
+    }
+
+    /// One such viewport-fixed descendant, its static position, and its parent's origin in
+    /// `node_id`'s border-box coordinates.
+    #[inline(always)]
+    fn hoisted_fixed(&self, node_id: NodeId, index: usize) -> Option<(NodeId, StaticPosition, Point<f32>)> {
+        let _ = (node_id, index);
+        None
+    }
 }
 
 /// Trait used by the `compute_cached_layout` method which allows cached layout results to be stored and retrieved.

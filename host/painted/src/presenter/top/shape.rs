@@ -323,7 +323,7 @@ impl<D: super::DataSource> super::Presenter<D> {
                     stacked
                         && [title, detail]
                             .iter()
-                            .all(|n| n.layout_position() != exact_kernel::PositionType::Absolute)
+                            .all(|n| !n.layout_position().is_out_of_flow())
                 }
             }
             _ => false,

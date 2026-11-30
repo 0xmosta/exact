@@ -72,7 +72,7 @@ pub(crate) enum AutoFlow<'a> {
 }
 
 pub(crate) fn is_exclusion(arena: &NodeArena, slot: u32) -> bool {
-    crate::style::top_layer::layout_position(arena, slot) == PositionType::Absolute
+    crate::style::top_layer::layout_position(arena, slot).is_out_of_flow()
         && arena.style(slot).wrap_flow == WrapFlow::Both
 }
 
@@ -114,7 +114,7 @@ fn in_flow(arena: &NodeArena, slot: u32) -> bool {
     match crate::style::top_layer::layout_position(arena, slot) {
         PositionType::Static | PositionType::Sticky => true,
         PositionType::Relative => offset(s.top.clone()) && offset(s.bottom.clone()),
-        PositionType::Absolute => false,
+        PositionType::Absolute | PositionType::Fixed => false,
     }
 }
 

@@ -189,7 +189,7 @@ impl<D: DataSource> Host<D> {
         while let Some(node) = stack.pop().and_then(|key| kernel.node_by_key(key)) {
             let owner = node.key == region.binding.owner;
             let content = within(kernel, node.key, region.binding.content);
-            let exclusion = node.layout_position() == exact_kernel::PositionType::Absolute
+            let exclusion = node.layout_position().is_out_of_flow()
                 && node.style.wrap_flow == WrapFlow::Both
                 && (content
                     || node

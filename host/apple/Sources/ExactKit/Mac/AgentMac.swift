@@ -500,6 +500,7 @@ extension Agent {
         var up: NSView? = hit, found: NodeView?
         while let u = up, u !== clip {
             if u is NSScrollView { return nil }
+            if let holder = u as? FixedHolder, FixedOverlay.of(presenter).covers(clip, via: holder) { up = clip; break }
             if let n = u as? NodeView {
                 if n.props["popover"] != nil { return nil }
                 if found == nil, ["sticky", "fixed"].contains(n.layoutPosition) { found = n }

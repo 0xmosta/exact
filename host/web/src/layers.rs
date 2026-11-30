@@ -3,7 +3,7 @@
 
 use exact_kernel::id::IdMap;
 use exact_kernel::paint_order::{self, Child};
-use exact_kernel::{PositionType, StyleId, ViewId};
+use exact_kernel::{StyleId, ViewId};
 use exact_runner::DataSource;
 
 use super::Host;
@@ -50,7 +50,7 @@ impl<D: DataSource> Host<D> {
                     let parent = kernel.node(parent).expect("live parent");
                     kernel.arena().children(parent.key.index).iter().any(|&c| {
                         let style = kernel.arena().style(c);
-                        style.position_type == PositionType::Absolute
+                        style.position_type.is_out_of_flow()
                             && style.wrap_flow == exact_kernel::WrapFlow::Both
                     })
                 })

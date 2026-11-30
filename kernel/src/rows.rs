@@ -321,8 +321,7 @@ impl Kernel {
         let bounds = |id: ViewId| {
             self.node(id)
                 .filter(|n| {
-                    n.style.display != crate::Display::None
-                        && n.layout_position() != crate::PositionType::Absolute
+                    n.style.display != crate::Display::None && !n.layout_position().is_out_of_flow()
                 })
                 .map(|n| {
                     let margins = self.resolved_margins(n.key).unwrap_or_default();

@@ -326,7 +326,7 @@ pub(super) fn displacement(
     use crate::generated::PositionType;
     let moved = matches!(
         crate::style::top_layer::layout_position(arena, slot),
-        PositionType::Relative | PositionType::Absolute
+        PositionType::Relative | PositionType::Absolute | PositionType::Fixed
     );
     let Some(node) = node.filter(|_| moved) else {
         return (0.0, 0.0);

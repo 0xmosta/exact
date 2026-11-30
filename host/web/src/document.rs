@@ -465,7 +465,7 @@ fn isolation<S: Source>(src: &S, roots: &[ViewId]) -> SortedMap<ViewId, Child> {
         let children = src.children(id);
         let exclusion = children.iter().any(|c| {
             src.facts(*c).is_some_and(|c| {
-                c.style.position_type == exact_kernel::PositionType::Absolute
+                c.style.position_type.is_out_of_flow()
                     && c.style.wrap_flow == exact_kernel::WrapFlow::Both
             })
         });
@@ -803,7 +803,7 @@ impl<S: Source> Walk<'_, '_, S> {
             | (u16::from(node.style.isolation == exact_kernel::Isolation::Isolate) << 6)
             | (u16::from(node.is_root) << 7)
             | (u16::from(node.style.mask.has(exact_kernel::StyleId::LayoutTransition)) << 8)
-            | (u16::from(node.style.position_type == exact_kernel::PositionType::Absolute) << 9)
+            | (u16::from(node.style.position_type.is_out_of_flow()) << 9)
             | (u16::from(node.style.wrap_flow == exact_kernel::WrapFlow::Both) << 10)
             | (u16::from(node.node_type == exact_kernel::NodeType::Text) << 11)
             | (u16::from(matches!(

@@ -26,6 +26,7 @@ pub(super) fn scaled_content(
                 continue;
             };
             if kernel.host_block(id).is_some()
+                || super::layout::closed::fixed_elsewhere(&child, node.id)
                 || child.node_type.is_metadata()
                 || child.props.str(PropId::SemanticTag) == Some("dialog")
                 || child.props.str(PropId::Popover).is_some()
@@ -33,8 +34,7 @@ pub(super) fn scaled_content(
                 continue;
             }
             let s = child.style;
-            let (right, bottom) = if child.layout_position() == exact_kernel::PositionType::Absolute
-            {
+            let (right, bottom) = if child.layout_position().is_out_of_flow() {
                 (0.0, 0.0)
             } else {
                 (pad_right, pad_bottom)

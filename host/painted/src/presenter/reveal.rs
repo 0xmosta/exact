@@ -194,8 +194,8 @@ impl<D: DataSource> Presenter<D> {
         true
     }
 
-    /// The sticky box a hit at `at` lands in, and its scroller, as the kernel's sticky constraint names it, holding
-    /// `id`; none for a hit on `id` itself, a box holding it, or one of the top layer (whose sticky is none).
+    /// The sticky or fixed box a hit at `at` lands in, and its scroller, holding
+    /// `id`; none for a hit on `id` itself, a box holding it, or one of the top layer.
     fn sticky_at(&mut self, id: ViewId, at: (f32, f32)) -> Option<(ViewId, ViewId)> {
         let hit = self.hit(at.0, at.1)?;
         if hit == id || self.is_inside(hit, id) {
@@ -203,16 +203,48 @@ impl<D: DataSource> Presenter<D> {
         }
         let kernel = self.host.kernel();
         let mut cover = Some(hit);
-        let constraint = loop {
+        let scroller = loop {
             let node = kernel.node(cover?)?;
             if node.layout_position() == exact_kernel::PositionType::Sticky {
-                break kernel.sticky_constraint(node.key)?;
+                break kernel.sticky_constraint(node.key)?.scroller;
+            }
+            if node.layout_position() == exact_kernel::PositionType::Fixed
+                && node.props.str(PropId::Popover).is_none()
+            {
+                let cb = match node.fixed_containing_block()? {
+                    exact_kernel::FixedContainingBlock::Viewport => None,
+                    exact_kernel::FixedContainingBlock::Block(b)
+                    | exact_kernel::FixedContainingBlock::Ancestor(b) => Some(b),
+                };
+                if cb.is_some_and(|b| !self.is_inside(id, b)) {
+                    return None;
+                }
+                let mut cur = kernel.node(id)?.parent;
+                let mut found = None;
+                let mut root = None;
+                while let Some(a) = cur {
+                    if cb == Some(a) {
+                        break;
+                    }
+                    let an = kernel.node(a)?;
+                    if an.parent.is_none() {
+                        root = Some(a);
+                    }
+                    let (ox, oy) = effective_overflow(&an);
+                    if matches!(ox, Overflow::Scroll | Overflow::Auto)
+                        || matches!(oy, Overflow::Scroll | Overflow::Auto)
+                    {
+                        found = Some(a);
+                        break;
+                    }
+                    cur = an.parent;
+                }
+                break found.or(root)?;
             }
             cover = node.parent;
         };
         let cover = cover?;
-        (!self.is_inside(id, cover) && self.is_inside(id, constraint.scroller))
-            .then_some((cover, constraint.scroller))
+        (!self.is_inside(id, cover) && self.is_inside(id, scroller)).then_some((cover, scroller))
     }
 
     /// An app's `scrollIntoView("element-id", block=, inline=, behavior=)`:

@@ -821,7 +821,7 @@ fn holds_absolute(arena: &NodeArena, owner: u32) -> bool {
             }
             seen += 1;
             let children = arena.children(s);
-            if crate::style::top_layer::layout_position(arena, s) == crate::PositionType::Absolute
+            if crate::style::top_layer::layout_position(arena, s).is_out_of_flow()
                 || seen + stack.len() + children.len() > REGION_NODES
             {
                 return true;
@@ -932,8 +932,7 @@ fn validate(arena: &NodeArena, b: ContentRegion) -> Result<(), LayoutError> {
             let definite = sized(dim.clone())
                 || (width
                     && dim == Dimension::Auto
-                    && crate::style::top_layer::layout_position(arena, parent)
-                        != crate::PositionType::Absolute);
+                    && !crate::style::top_layer::layout_position(arena, parent).is_out_of_flow());
             if !definite {
                 return Err(bad());
             }
@@ -974,7 +973,7 @@ fn flex_height_independent(arena: &NodeArena, owner: u32) -> bool {
         && definite(root.height.clone())
         && s.height == Dimension::Auto
         && definite(s.width.clone())
-        && crate::style::top_layer::layout_position(arena, owner) != crate::PositionType::Absolute
+        && !crate::style::top_layer::layout_position(arena, owner).is_out_of_flow()
         && s.flex_grow == 1.
         && s.flex_shrink == 1.
         && zero(s.flex_basis.clone())

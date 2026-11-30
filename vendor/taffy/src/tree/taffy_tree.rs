@@ -206,6 +206,8 @@ pub struct TaffyTree<NodeContext = ()> {
     // EXACT PATCH 20: the absolutely positioned boxes each containing block holds that are
     // not its children (the caller's record), and the static position each one's parent kept.
     hoisted_absolutes: SecondaryMap<DefaultKey, Vec<NodeId>>,
+    // EXACT PATCH 83 (LLP 1083.001): `position: fixed` boxes hoisted to their layout root.
+    hoisted_fixed: SecondaryMap<DefaultKey, Vec<NodeId>>,
     static_positions: SecondaryMap<DefaultKey, StaticPosition>,
     // EXACT PATCH 30: each multi-column container's height bounds, as its final layout resolved them.
     multicol_bounds: SecondaryMap<DefaultKey, (Option<f32>, Option<f32>)>,
@@ -1207,8 +1209,35 @@ where
     }
 
     fn hoisted_absolute(&self, node_id: NodeId, index: usize) -> Option<(NodeId, StaticPosition, Point<f32>)> {
+        self.hoisted_entry(&self.taffy.hoisted_absolutes, node_id, index)
+    }
+
+    #[inline(always)]
+    fn hoisted_fixed_count(&self, node_id: NodeId) -> usize {
+        let count = self.taffy.hoisted_fixed.get(node_id.into()).map_or(0, Vec::len);
+        if count > 0 && self.rec.is_some() {
+            self.poison.set(true);
+        }
+        count
+    }
+
+    fn hoisted_fixed(&self, node_id: NodeId, index: usize) -> Option<(NodeId, StaticPosition, Point<f32>)> {
+        self.hoisted_entry(&self.taffy.hoisted_fixed, node_id, index)
+    }
+}
+
+impl<NodeContext, MeasureFunction> TaffyView<'_, NodeContext, MeasureFunction>
+where
+    MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
+{
+    fn hoisted_entry(
+        &self,
+        map: &SecondaryMap<DefaultKey, Vec<NodeId>>,
+        node_id: NodeId,
+        index: usize,
+    ) -> Option<(NodeId, StaticPosition, Point<f32>)> {
         let taffy = &*self.taffy;
-        let child = *taffy.hoisted_absolutes.get(node_id.into())?.get(index)?;
+        let child = *map.get(node_id.into())?.get(index)?;
         let position = *taffy.static_positions.get(child.into())?;
         // The origin of the child's parent in `node_id`'s coordinates: the locations of the
         // boxes from that parent up to, not including, `node_id`.
@@ -1488,6 +1517,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
             layout_inputs: SecondaryMap::default(),
             calc_resolver: |_, _| 0.0,
             hoisted_absolutes: SecondaryMap::default(),
+            hoisted_fixed: SecondaryMap::default(),
             static_positions: SecondaryMap::default(),
             multicol_bounds: SecondaryMap::default(),
             grid_origins: SecondaryMap::default(),
@@ -1508,6 +1538,17 @@ impl<NodeContext> TaffyTree<NodeContext> {
         for (owner, nodes) in owners {
             if self.nodes.contains_key(owner.into()) {
                 self.hoisted_absolutes.insert(owner.into(), nodes);
+            }
+        }
+    }
+
+    /// EXACT PATCH 83 (LLP 1083.001): say which `position: fixed` descendants each layout root
+    /// holds (those with no CSS fixed containing block between them and the root).
+    pub fn set_hoisted_fixed(&mut self, owners: impl IntoIterator<Item = (NodeId, Vec<NodeId>)>) {
+        self.hoisted_fixed.clear();
+        for (owner, nodes) in owners {
+            if self.nodes.contains_key(owner.into()) {
+                self.hoisted_fixed.insert(owner.into(), nodes);
             }
         }
     }
@@ -1584,6 +1625,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
         self.changed_layout_indices.clear();
         self.layout_inputs.clear();
         self.hoisted_absolutes.clear();
+        self.hoisted_fixed.clear();
         self.static_positions.clear();
         self.multicol_bounds.clear();
         self.grid_origins.clear();
@@ -1618,6 +1660,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
         self.node_context_data.remove(key);
         self.layout_inputs.remove(key);
         self.hoisted_absolutes.remove(key);
+        self.hoisted_fixed.remove(key);
         self.static_positions.remove(key);
         self.multicol_bounds.remove(key);
         self.grid_origins.remove(key);

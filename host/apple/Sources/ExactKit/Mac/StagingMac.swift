@@ -244,7 +244,7 @@ extension Presenter {
     func destroyOne(_ id: UInt32, stage: StagePlan?, retired: inout Set<UInt32>) {
         elements.destroyed(id)
         blocks.destroyed(id)
-        stickies.forget(id)
+        stickies.forget(id); fixedOverlay.forget(id)
         tableGrid.forget(id)
         flightHost.forget(id)
         views[id]?.holdGone()

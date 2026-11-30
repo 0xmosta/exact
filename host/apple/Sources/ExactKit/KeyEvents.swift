@@ -136,15 +136,18 @@ extension Presenter {
     package func eventParent(of view: KeyPlatformView) -> KeyPlatformView? {
         #if os(macOS)
         if let node = view as? NodeView {
-            let parent = menus.authoredParent(of: node) ?? dialogs.authoredParent(of: node) ?? blocks.parent(of: node)
+            let parent = fixedOverlay.authoredParent(of: node) ?? menus.authoredParent(of: node) ?? dialogs.authoredParent(of: node) ?? blocks.parent(of: node)
             return (parent as? TableRowCell)?.sectionParent?.container ?? parent
         }
         #else
         // A node lifted over the tab container bubbles to its parent (LLP 1083.000 D4)
         if let parent = navigation.searchResultsParent(of: view) ?? navigation.lifted?.parent(of: view) { return parent }
-        if let node = view as? NodeView, navigation.routeSurfaces[node.id]?.node === node,
-           let parent = navigation.logicalParent(of: node) ?? navigation.container {
-            return parent
+        if let node = view as? NodeView {
+            if let parent = fixedOverlay.authoredParent(of: node) { return parent }
+            if navigation.routeSurfaces[node.id]?.node === node,
+               let parent = navigation.logicalParent(of: node) ?? navigation.container {
+                return parent
+            }
         }
         #endif
         return view.superview

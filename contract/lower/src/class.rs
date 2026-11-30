@@ -276,7 +276,7 @@ impl Lowerer<'_> {
                 let rows = attrs.iter().chain(class.iter().flatten());
                 let positioned = |a: &Attr| {
                     a.name == "position"
-                        && !matches!(&a.value, Expr::Str(v, _) if v == "static" || v == "relative" || v == "sticky")
+                        && !matches!(&a.value, Expr::Str(v, _) if v == "static" || v == "relative" || v == "sticky" || v == "fixed")
                 };
                 let moves = |a: &Attr| {
                     matches!(

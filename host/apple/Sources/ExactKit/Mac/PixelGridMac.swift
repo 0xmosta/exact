@@ -104,6 +104,7 @@ extension Presenter {
     /// children it is among, else a container on the grid.
     package func gridOrigin(above view: NSView) -> GridOrigin {
         guard let holder = view.superview else { return .zero }
+        if let fixed = fixedOverlay.gridOrigin(above: holder) { return fixed }
         var ancestor: NSView? = holder
         while let a = ancestor, !(a is NodeView) { ancestor = a.superview }
         guard let node = ancestor as? NodeView, node.container === holder else { return .zero }
@@ -145,7 +146,7 @@ extension Presenter {
         v.arrangeShift = .zero
         v.textRasterGeometryChanged()
         v.scroll?.frame = v.scrollFrame
-        ScrollportBars.raise(in: v)
+        ScrollportBars.raise(in: v); fixedOverlay.raise(in: v)
         v.layoutField()
         v.layoutTextArea()
         v.metal?.frame = v.bounds

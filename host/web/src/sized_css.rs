@@ -15,7 +15,7 @@ use exact_kernel::NodeFacts;
 /// sizes it as a `<canvas>` everywhere but a flex row's automatic minimum
 /// width, which would need the parent's direction (LLP 1001 §1).
 pub(super) fn canvas_css(node: &NodeFacts<'_>, parent: Option<&NodeFacts<'_>>, css: &mut String) {
-    use exact_kernel::{Dimension, PositionType, StyleId};
+    use exact_kernel::{Dimension, StyleId};
     let style = &node.style;
     let given = |id: StyleId, value: Dimension| style.mask.has(id) && value != Dimension::Auto;
     // A size keyword is written, but its content is the natural size the
@@ -45,7 +45,7 @@ pub(super) fn canvas_css(node: &NodeFacts<'_>, parent: Option<&NodeFacts<'_>>, c
             },
         );
     }
-    if style.position_type == PositionType::Absolute {
+    if style.position_type.is_out_of_flow() {
         if !width {
             css.push_str("width:fit-content;");
         }

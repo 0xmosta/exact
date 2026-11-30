@@ -54,6 +54,7 @@ mod natural_text;
 mod no_panic;
 mod paint;
 mod paragraph_stamp;
+mod position_fixed;
 mod presence;
 mod presented_height;
 mod property_cost;

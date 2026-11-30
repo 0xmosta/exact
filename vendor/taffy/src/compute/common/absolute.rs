@@ -138,14 +138,34 @@ impl AbsolutePass {
         area: Option<AbsoluteArea>,
         origin: Point<f32>,
     ) -> Rect<f32> {
+        self.place_box(tree, node, position, area, origin).1
+    }
+
+    pub(crate) fn place_root(
+        &self,
+        tree: &mut impl LayoutPartialTree,
+        node: NodeId,
+        position: StaticPosition,
+    ) -> (Point<f32>, Size<f32>) {
+        self.place_box(tree, node, position, None, Point::ZERO).0
+    }
+
+    fn place_box(
+        &self,
+        tree: &mut impl LayoutPartialTree,
+        node: NodeId,
+        position: StaticPosition,
+        area: Option<AbsoluteArea>,
+        origin: Point<f32>,
+    ) -> ((Point<f32>, Size<f32>), Rect<f32>) {
         let AbsoluteArea { size: area_size, offset: area_offset, clearance } = area.unwrap_or_else(|| self.inner_area());
         let style = tree.get_core_container_style(node);
         // EXACT PATCH 81: a bar's parent places it in its slot, and adds its overflow there
         if style.is_bar() {
-            return Rect::ZERO;
+            return ((Point::ZERO, Size::ZERO), Rect::ZERO);
         }
         let Some(mut absolute) = AbsoluteBox::of(&style, area_size, |val, basis| tree.calc(val, basis)) else {
-            return Rect::ZERO;
+            return ((Point::ZERO, Size::ZERO), Rect::ZERO);
         };
         // Credit only clearance already applied to this edge. An explicit
         // grid line keeps the authored inset even inside a covered container.
@@ -192,7 +212,7 @@ impl AbsolutePass {
         );
 
         #[cfg(feature = "content_size")]
-        {
+        let overflow = {
             let location =
                 Point { x: placed.location.x - self.area_offset.x, y: placed.location.y - self.area_offset.y };
             let overflow_container = ScrollableOverflowContainer {
@@ -211,9 +231,10 @@ impl AbsolutePass {
                 &overflow_container,
                 None,
             )
-        }
+        };
         #[cfg(not(feature = "content_size"))]
-        Rect::ZERO
+        let overflow = Rect::ZERO;
+        ((placed.location, placed.size), overflow)
     }
 
     /// Places the descendants `node` contains that are not its children.
@@ -225,6 +246,16 @@ impl AbsolutePass {
             }
         }
         overflow
+    }
+
+    /// Places `position: fixed` descendants hoisted to the layout root `node`
+    /// (LLP 1083.001). Viewport-fixed boxes never add to scrollable overflow.
+    pub(crate) fn place_hoisted_fixed(&self, tree: &mut impl LayoutPartialTree, node: NodeId) {
+        for index in 0..tree.hoisted_fixed_count(node) {
+            if let Some((child, position, origin)) = tree.hoisted_fixed(node, index) {
+                let _ = self.place(tree, child, position, None, origin);
+            }
+        }
     }
 }
 

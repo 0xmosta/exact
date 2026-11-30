@@ -75,7 +75,7 @@ pub fn folds(
 /// flex button becomes one only where its height is its content's: none of
 /// its own, nothing to grow into, and not stretched across a row by `outer`.
 fn content_tall(b: &NodeFacts<'_>, outer: Option<&NodeFacts<'_>>) -> bool {
-    use exact_kernel::{AlignItems, AlignSelf, Display, FlexDirection, PositionType};
+    use exact_kernel::{AlignItems, AlignSelf, Display, FlexDirection};
     let s = b.style;
     let Some(o) = outer.map(|o| o.style) else {
         return false;
@@ -83,7 +83,7 @@ fn content_tall(b: &NodeFacts<'_>, outer: Option<&NodeFacts<'_>>) -> bool {
     let sized = !s.height.is_content_sized()
         || !s.min_height.is_content_sized()
         || s.rare.aspect_ratio != Default::default()
-        || s.position_type == PositionType::Absolute;
+        || s.position_type.is_out_of_flow();
     !sized
         && match (o.display, o.flex_direction) {
             (Display::Block, _) => true,

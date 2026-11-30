@@ -1520,7 +1520,7 @@ fn perform_absolute_layout_on_absolute_children(
     node: NodeId,
     constants: &AlgoConstants,
 ) -> Rect<f32> {
-    let contains = tree.get_core_container_style(node).position() != Position::Static;
+    let claims = tree.get_core_container_style(node).is_containing_block();
     let pass = AbsolutePass {
         clearance: tree.get_core_container_style(node).absolute_clearance(),
         area_size: constants.container_size - constants.padding_box_inset.sum_axes(),
@@ -1591,7 +1591,8 @@ fn perform_absolute_layout_on_absolute_children(
         let child_style = tree.get_flexbox_child_style(child);
 
         // Skip items that are display:none or are not out-of-flow
-        if child_style.box_generation_mode() == BoxGenerationMode::None || !child_style.position().is_out_of_flow() {
+        let child_pos = child_style.position();
+        if child_style.box_generation_mode() == BoxGenerationMode::None || !child_pos.is_out_of_flow() {
             continue;
         }
         let align_self = resolve_normal_alignment(child_style.align_self().unwrap_or(constants.align_items))
@@ -1606,7 +1607,7 @@ fn perform_absolute_layout_on_absolute_children(
             safe: if constants.is_row { Point { x: None, y: cross_safe } } else { Point { x: cross_safe, y: None } },
             order: order as u32,
         };
-        if contains {
+        if claims.for_position(child_pos) {
             overflow_rect = overflow_rect.union(pass.place(tree, child, position, None, Point::ZERO));
         } else {
             tree.set_static_position(child, position);

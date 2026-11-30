@@ -1251,10 +1251,9 @@ impl StyleProps {
             PositionType::Static => taffy::style::Position::Static,
             PositionType::Relative => taffy::style::Position::Relative,
             PositionType::Absolute => taffy::style::Position::Absolute,
-            // @ref LLP 1083 D1 — a sticky box lays out as a relative one
-            // whose insets are not offsets: the host moves it as its
-            // scroller scrolls (`sticky.rs`).
+            // @ref LLP 1083 D1 — sticky lays out relative; insets are thresholds.
             PositionType::Sticky => taffy::style::Position::Relative,
+            PositionType::Fixed => taffy::style::Position::Fixed,
         };
         let y = if !self.mask.has(StyleId::OverflowY) && node_type.scrolls_by_default() {
             Overflow::Auto
@@ -1454,11 +1453,9 @@ pub(crate) fn style_in_block(
     let reserved = crate::kernel::block::reservation::lay_out(arena, slot, &style, &env, &mut s);
     crate::kernel::bar::lay_out(arena, slot, reserved, &mut s);
     crate::kernel::ignore::lay_out(arena, slot, &mut s);
-    // @ref LLP 1115.002 D8.2 — the containing block a host gave the subtree.
     crate::kernel::apply_block(arena, slot, block, &mut s);
-    // @ref LLP 1074 T1 — a root is the containing block of every absolutely
-    // positioned box no positioned ancestor holds, on every host: a static
-    // root is `relative` (its insets apply, as on the web's root element).
+    fixed::apply(arena, slot, block, &mut s);
+    // @ref LLP 1074 T1 — a static root is the fallback containing block.
     if arena.is_root(slot) && s.position == taffy::style::Position::Static {
         s.position = taffy::style::Position::Relative;
     }
@@ -1486,10 +1483,10 @@ pub(crate) fn plus(
 }
 
 mod decoration;
-// Whether a row's numbers are finite.
 mod finite;
 #[cfg(test)]
 mod finite_tests;
+pub(crate) mod fixed;
 pub mod snap;
 #[cfg(test)]
 mod tests;

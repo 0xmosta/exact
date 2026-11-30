@@ -159,6 +159,16 @@ impl<'a> NodeRef<'a> {
         crate::style::top_layer::layout_position(self.arena, self.slot)
     }
 
+    /// Containing block of a `position: fixed` node (LLP 1083.001 D2).
+    pub fn fixed_containing_block(&self) -> Option<crate::FixedContainingBlock> {
+        crate::style::fixed::containing_block(self.arena, self.slot)
+    }
+
+    /// Whether this node establishes a CSS containing block for `position: fixed` descendants.
+    pub fn is_fixed_containing_block(&self) -> bool {
+        crate::style::fixed::establishes_cb(self.arena, self.slot)
+    }
+
     /// The editor content box in this native field's local frame (LLP 1104 D5).
     pub fn field_content_rect(&self) -> Option<Frame> {
         self.arena.field_content_rect(self.slot)

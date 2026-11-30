@@ -557,7 +557,10 @@ pub(crate) fn engine_hash(s: &taffy::Style) -> u64 {
         (s.display as u64)
             | (s.position as u64) << 8
             | (s.flex_direction as u64) << 16
-            | (s.box_sizing as u64) << 24,
+            | (s.box_sizing as u64) << 24
+            | u64::from(s.rare.fixed_cb) << 32
+            | u64::from(s.rare.fixed_viewport_fit[0]) << 33
+            | u64::from(s.rare.fixed_viewport_fit[1]) << 34,
     );
     h.finish()
 }

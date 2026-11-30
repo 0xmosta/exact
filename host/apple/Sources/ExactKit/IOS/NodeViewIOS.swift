@@ -111,7 +111,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // the host's word (a save of `isHidden` restored; review B1): a
             // projection that means it hides again on its next pass, or sets
             // `hiddenByHost` once.
-            let css = style["display"]?.string == "none"
+            let css = style["display"]?.string == "none" || props["fixedHidden"] == "true"
             if !(newValue && css && !hostHidden && super.isHidden) { hostHidden = newValue }
             let hidden = hostHidden || css
             // UIKit's setter walks the subtree's backdrop masks and accessibility
@@ -1049,6 +1049,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         for (k, v) in set { next[k] = v }
         props = next
         if popoverTouched { popoverFlowChanged(wasOutOfFlow: wasOutOfFlow) }
+        if set["fixedHidden"] != nil || clear.contains("fixedHidden") { isHidden = hostHidden }
+        if set["fixedHost"] != nil || clear.contains("fixedHost") { presenter?.fixedOverlay.noteHost(id) }
         if set["listMarker"] != nil || clear.contains("listMarker") { layoutProseMarker() }
         if isParagraph, set.keys.contains(where: Self.paragraphProps.contains) || clear.contains(where: Self.paragraphProps.contains) { invalidateText() }
         #if os(iOS)
