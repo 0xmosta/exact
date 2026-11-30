@@ -544,6 +544,46 @@ fn the_plans_fonts_are_declared_for_a_reader_without_javascript() {
 }
 
 #[test]
+fn page_head_emits_concrete_theme_color_and_splits_light_dark() {
+    for (authored, expected, unexpected) in [
+        (
+            "#f5e663",
+            vec![r##"<meta name="theme-color" content="#f5e663" data-exact-theme="head">"##],
+            vec![],
+        ),
+        (
+            "light-dark(#f1f0ec, #14110d)",
+            vec![
+                r##"<meta name="theme-color" content="#14110d" media="(prefers-color-scheme: dark)" data-exact-theme="head">"##,
+                r##"<meta name="theme-color" content="#f1f0ec" data-exact-theme="head">"##,
+            ],
+            vec![],
+        ),
+        ("var(--brand)", vec![], vec![r#"name="theme-color""#]),
+        ("-exact-background", vec![], vec![r#"name="theme-color""#]),
+    ] {
+        let src = format!(
+            "component A\n  view\n    column\n      head themeColor=\"{authored}\"\n      text \"a\"\n"
+        );
+        let plan = contract::compile(&src).unwrap();
+        let host = Host::boot(&plan.encode(), Says(""), Default::default(), "/")
+            .unwrap()
+            .0;
+        let head = host
+            .document()
+            .unwrap()
+            .page_head(host.runner().plan(), &SITE, "/")
+            .unwrap();
+        for needle in expected {
+            assert!(head.contains(needle), "{authored}: {head}");
+        }
+        for needle in unexpected {
+            assert!(!head.contains(needle), "{authored}: {head}");
+        }
+    }
+}
+
+#[test]
 fn a_location_resolves_to_its_route_or_the_not_found_route() {
     let plan = contract::compile(
         "routes nav\n  tab home \"/\" render=build\n    post \"/post/:post\" render=cached\n  notfound\ncomponent A\n  view\n    text \"a\"\n",

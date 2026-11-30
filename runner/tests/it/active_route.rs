@@ -237,6 +237,7 @@ fn the_head_follows_the_selected_tabs_top_screen() {
         image: Some("/saved.png".into()),
         canonical: Some("/saved".into()),
         robots: Some("nofollow".into()),
+        theme_color: None,
         status: Some(404),
         edited: true,
     };

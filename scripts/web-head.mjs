@@ -32,7 +32,7 @@ const folded = (value) => typeof value === 'string' ? value.trim().toLowerCase()
 const OWN_HEAD = [
   ['meta', (a) => a.charset !== undefined || folded(a.name) === 'viewport', 'the web build'],
   ['meta', (a) => /^(description|robots|twitter:.*)$/.test(folded(a.name)) || /^og:/.test(folded(a.property)), 'the Contract `head` element'],
-  ['meta', (a) => folded(a.name) === 'theme-color', "app.json's theme_color"],
+  ['meta', (a) => folded(a.name) === 'theme-color', "app.json's theme_color or head themeColor="],
   // Which the renderers read as the page's fixed scheme (host/web-js/render.mjs `fixedScheme`).
   ['meta', (a) => folded(a.name) === 'color-scheme', "app.json's userInterfaceStyle"],
   // `exact-native` (the page's native modules) and `exact-dev-generation` (the dev loop's build), which the runtime reads.

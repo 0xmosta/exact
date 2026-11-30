@@ -154,7 +154,49 @@ pub(crate) fn page_at(
     if viewports != 1 || preloads != expected || !html.contains(&rendered.head) {
         return Err("the shell no longer has the places a document goes".into());
     }
+    if rendered.head.contains("data-exact-theme=\"head\"") {
+        html = disable_manifest_theme_colors(&html);
+    }
     Ok(html)
+}
+
+/// Temporarily disable shell manifest `<meta name="theme-color">` tags while an
+/// active `head themeColor=` override is emitted in prerendered HTML, preserving
+/// each tag's original `media` in `data-exact-media` for runtime restoration.
+fn disable_manifest_theme_colors(html: &str) -> String {
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut at = 0;
+    while let Some(rel) = html[at..].find("<meta name=\"theme-color\"") {
+        let start = at + rel;
+        let Some(end_rel) = html[start..].find('>') else {
+            break;
+        };
+        let end = start + end_rel + 1;
+        out.push_str(&html[at..start]);
+        let tag = &html[start..end];
+        if tag.contains("data-exact-theme=") {
+            out.push_str(tag);
+        } else if let Some(m_start) = tag.find(" media=\"") {
+            let val_start = m_start + " media=\"".len();
+            if let Some(m_end_rel) = tag[val_start..].find('"') {
+                let media = &tag[val_start..val_start + m_end_rel];
+                let after = val_start + m_end_rel + 1;
+                out.push_str(&tag[..m_start]);
+                out.push_str(&tag[after..tag.len() - 1]);
+                out.push_str(" data-exact-media=\"");
+                out.push_str(media);
+                out.push_str("\" media=\"not all\">");
+            } else {
+                out.push_str(tag);
+            }
+        } else {
+            out.push_str(&tag[..tag.len() - 1]);
+            out.push_str(" data-exact-media=\"\" media=\"not all\">");
+        }
+        at = end;
+    }
+    out.push_str(&html[at..]);
+    out
 }
 
 /// The JavaScript runtime's capture script (LLP 1048.001 D5, as
@@ -228,8 +270,13 @@ pub(crate) fn page_with(
     let preload = activate_js(rendered.activate) != "interaction";
     let document = &rendered.document;
     let scroll = document.scroll_document;
-    head_js(shell, js, &document.lang, &document.dir, preload, scroll)
-        + &body_js(shell, js, rendered, false, scroll, checkpoints)
+    let head = head_js(shell, js, &document.lang, &document.dir, preload, scroll);
+    let head = if rendered.head.contains("data-exact-theme=\"head\"") {
+        disable_manifest_theme_colors(&head)
+    } else {
+        head
+    };
+    head + &body_js(shell, js, rendered, false, scroll, checkpoints)
 }
 
 /// [`page`] with the build's analyzed sheet (`.gen/page-style.json`), so

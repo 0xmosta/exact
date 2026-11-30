@@ -79,6 +79,9 @@ impl Document {
         if let Some(robots) = &head.robots {
             meta(&mut out, "name", "robots", robots)?;
         }
+        if let Some(theme_color) = &head.theme_color {
+            emit_theme_color(&mut out, theme_color)?;
+        }
         let canonical = head
             .canonical
             .as_deref()
@@ -126,6 +129,60 @@ impl Document {
         }
         Ok(out)
     }
+}
+
+/// Split a balanced `light-dark(light, dark)` expression into its trimmed halves.
+fn light_dark_halves(raw: &str) -> Option<(&str, &str)> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("light-dark(") || !trimmed.ends_with(')') {
+        return None;
+    }
+    let inner = &trimmed["light-dark(".len()..trimmed.len() - 1];
+    let mut depth = 0usize;
+    for (i, byte) in inner.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => return Some((inner[..i].trim(), inner[i + 1..].trim())),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Emit concrete `<meta name="theme-color" ... data-exact-theme="head">` tags for prerendered HTML.
+/// Values reading CSS variables or `-exact-*` roles wait for browser hydration.
+fn emit_theme_color(out: &mut String, raw: &str) -> Result<(), DocumentError> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.is_empty() || lower.contains("var(") || lower.contains("-exact-") {
+        return Ok(());
+    }
+    let write_tag = |out: &mut String, value: &str, media: Option<&str>| {
+        let mut content = String::new();
+        escape(&mut content, value, true).map_err(|reason| DocumentError {
+            view: 0,
+            reason: format!("the head's `themeColor`: {reason}"),
+        })?;
+        out.push_str("<meta name=\"theme-color\" content=\"");
+        out.push_str(&content);
+        out.push('"');
+        if let Some(media) = media {
+            let _ = write!(out, " media=\"{media}\"");
+        }
+        out.push_str(" data-exact-theme=\"head\">");
+        Ok::<(), DocumentError>(())
+    };
+    if let Some((light, dark)) = light_dark_halves(trimmed) {
+        if !light.is_empty() && !dark.is_empty() {
+            write_tag(out, dark, Some("(prefers-color-scheme: dark)"))?;
+            write_tag(out, light, None)?;
+        }
+    } else {
+        write_tag(out, trimmed, None)?;
+    }
+    Ok(())
 }
 
 /// The first navigation root's selected route heading, as `navigation.js`'s `routeTitle` reads it.

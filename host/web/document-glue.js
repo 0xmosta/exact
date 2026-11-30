@@ -263,10 +263,62 @@ function meta(key, name, content) {
   if (!el) { el = document.createElement("meta"); el.setAttribute(key, name); document.head.append(el); }
   if (el.content !== content) el.content = content;
 }
+// Strict LLP 1115 precedence for <meta name="theme-color"> (import-free twin of host/web-js/theme-color.js).
+let themeBaseline = null, activeHeadTheme = null, watchingThemeScheme = false;
+function syncThemeColor(headColor) {
+  if (headColor !== undefined) activeHeadTheme = headColor;
+  if (!document.head) return;
+  if (!themeBaseline) {
+    themeBaseline = [];
+    for (const el of [...document.head.querySelectorAll('meta[name="theme-color"]')]) {
+      if (el.dataset?.exactTheme) continue;
+      const saved = el.getAttribute("data-exact-media");
+      themeBaseline.push({ el, media: saved !== null ? (saved || null) : el.getAttribute("media") });
+    }
+  }
+  if (!watchingThemeScheme) {
+    watchingThemeScheme = true;
+    (globalThis.exact ??= {}).syncThemeColor = () => syncThemeColor();
+    matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => syncThemeColor());
+  }
+  const toggleManifest = on => {
+    for (const { el, media } of themeBaseline) {
+      if (on) { el.removeAttribute("data-exact-media"); if (media == null) el.removeAttribute("media"); else el.setAttribute("media", media); }
+      else { el.setAttribute("data-exact-media", media ?? ""); el.setAttribute("media", "not all"); }
+    }
+  };
+  const writeDynamic = (kind, content) => {
+    const existing = [...document.head.querySelectorAll('meta[name="theme-color"][data-exact-theme]')];
+    if (!content) { for (const el of existing) el.remove(); return; }
+    const el = existing[0] ?? document.createElement("meta");
+    for (let i = 1; i < existing.length; i++) existing[i].remove();
+    el.setAttribute("name", "theme-color");
+    el.setAttribute("data-exact-theme", kind);
+    el.removeAttribute("media");
+    if (el.content !== content) el.content = content;
+    if (!el.isConnected) document.head.prepend(el);
+  };
+  if (activeHeadTheme != null) {
+    const css = String(activeHeadTheme).trim().replace(/(?<![\w-])(-exact-[a-z0-9-]+)/gi, "var(-$1)");
+    const probe = document.createElement("meta");
+    probe.style.color = css;
+    if (probe.style.color) {
+      document.head.append(probe);
+      const resolved = getComputedStyle(probe).color;
+      probe.remove();
+      if (resolved) { toggleManifest(false); writeDynamic("head", resolved); return; }
+    }
+  }
+  if (themeBaseline.length > 0) { writeDynamic(null, null); toggleManifest(true); return; }
+  const cs = getComputedStyle(document.documentElement);
+  if (cs.getPropertyValue("--exact-root-background").trim() && cs.backgroundColor) writeDynamic("canvas", cs.backgroundColor);
+  else writeDynamic(null, null);
+}
 function documentHead(op) {
   const title = document.title;
   meta("name", "description", op.description);
   meta("name", "robots", op.robots);
+  syncThemeColor(op.themeColor ?? null);
   let canonical = document.head.querySelector('link[rel="canonical"]');
   if (op.canonical == null) canonical?.remove();
   else {

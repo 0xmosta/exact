@@ -1,0 +1,273 @@
+import { test, expect, afterEach } from 'bun:test';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { syncThemeColor, cssThemeColor, resetThemeColor } from './theme-color.js';
+import { renderer } from './render.mjs';
+
+const ROOT = resolve(import.meta.dir, '../..');
+const saved = {
+  document: globalThis.document,
+  getComputedStyle: globalThis.getComputedStyle,
+  matchMedia: globalThis.matchMedia,
+  exact: globalThis.exact,
+};
+
+function makeFakeDom({ manifestTags = [], rootVars = {}, dark = false } = {}) {
+  const listeners = [];
+  let isDark = dark;
+  let scheme = '';
+
+  const makeMeta = (attrs = {}) => {
+    const map = new Map(Object.entries(attrs));
+    const el = {
+      tagName: 'META',
+      style: { color: '' },
+      isConnected: false,
+      get dataset() {
+        return { exactTheme: map.get('data-exact-theme') };
+      },
+      get content() { return map.get('content') ?? ''; },
+      set content(v) { map.set('content', String(v)); },
+      getAttribute: k => (map.has(k) ? map.get(k) : null),
+      setAttribute: (k, v) => { map.set(k, String(v)); },
+      removeAttribute: k => { map.delete(k); },
+      remove() {
+        const i = headChildren.indexOf(el);
+        if (i >= 0) headChildren.splice(i, 1);
+        el.isConnected = false;
+      },
+    };
+    return el;
+  };
+
+  const headChildren = manifestTags.map(attrs => {
+    const el = makeMeta(attrs);
+    el.isConnected = true;
+    return el;
+  });
+
+  const head = {
+    children: headChildren,
+    append(el) { headChildren.push(el); el.isConnected = true; },
+    prepend(el) { headChildren.unshift(el); el.isConnected = true; },
+    querySelectorAll(sel) {
+      if (sel === 'meta[name="theme-color"]') {
+        return headChildren.filter(el => el.getAttribute('name') === 'theme-color');
+      }
+      if (sel === 'meta[name="theme-color"][data-exact-theme]') {
+        return headChildren.filter(el => el.getAttribute('name') === 'theme-color' && el.getAttribute('data-exact-theme') != null);
+      }
+      return [];
+    },
+  };
+
+  const resolveExpr = raw => {
+    const s = String(raw ?? '').trim();
+    if (!s || s === 'not-a-color') return '';
+    const mVar = /^var\((--[a-z0-9-]+)\)$/i.exec(s);
+    if (mVar) return resolveExpr(rootVars[mVar[1]] ?? '');
+    const mLd = /^light-dark\(([^,]+),([^)]+)\)$/i.exec(s);
+    if (mLd) {
+      const effectiveDark = scheme === 'dark' || (scheme !== 'light' && isDark);
+      return resolveExpr(effectiveDark ? mLd[2] : mLd[1]);
+    }
+    return `resolved(${s})`;
+  };
+
+  const html = {
+    style: {
+      get colorScheme() { return scheme; },
+      set colorScheme(v) { scheme = v; },
+      setProperty(k, v) { rootVars[k] = v; },
+      removeProperty(k) { delete rootVars[k]; },
+    },
+  };
+
+  globalThis.document = {
+    head,
+    documentElement: html,
+    createElement: () => makeMeta(),
+  };
+  globalThis.getComputedStyle = el => {
+    if (el === html) {
+      const canvas = rootVars['--exact-root-background'] ?? '';
+      return {
+        getPropertyValue: name => (name === '--exact-root-background' ? canvas : ''),
+        backgroundColor: canvas ? resolveExpr(canvas) : '',
+      };
+    }
+    return { color: resolveExpr(el.style.color) };
+  };
+  globalThis.matchMedia = () => ({
+    addEventListener: (_ev, fn) => listeners.push(fn),
+  });
+  globalThis.exact = {};
+
+  return {
+    headChildren,
+    rootVars,
+    setDark(next) { isDark = next; for (const fn of listeners) fn(); },
+    setScheme(next) { html.style.colorScheme = next === 'system' ? '' : next; globalThis.exact.syncThemeColor?.(); },
+  };
+}
+
+afterEach(() => {
+  resetThemeColor();
+  globalThis.document = saved.document;
+  globalThis.getComputedStyle = saved.getComputedStyle;
+  globalThis.matchMedia = saved.matchMedia;
+  globalThis.exact = saved.exact;
+});
+
+test('cssThemeColor normalizes Exact semantic color tokens including inside light-dark()', () => {
+  expect(cssThemeColor('-exact-background')).toBe('var(--exact-background)');
+  expect(cssThemeColor('light-dark(-exact-background, #14110d)')).toBe('light-dark(var(--exact-background), #14110d)');
+  expect(cssThemeColor('var(--brand)')).toBe('var(--brand)');
+});
+
+test('strict 3-level precedence: head themeColor > manifest theme_color (dual media) > canvas', () => {
+  const dom = makeFakeDom({
+    manifestTags: [
+      { name: 'theme-color', content: '#000000', media: '(prefers-color-scheme: dark)' },
+      { name: 'theme-color', content: '#ffffff' },
+    ],
+    rootVars: { '--exact-root-background': '#f5e663', '--brand': 'light-dark(#aa0000, #00aa00)' },
+  });
+
+  // Level 2 wins over Level 3: canvas never overwrites explicit manifest theme_color.
+  syncThemeColor(null);
+  expect(dom.headChildren.map(el => [el.content, el.getAttribute('media'), el.getAttribute('data-exact-theme')])).toEqual([
+    ['#000000', '(prefers-color-scheme: dark)', null],
+    ['#ffffff', null, null],
+  ]);
+
+  // Level 1 overrides manifest: disables both dual media tags and resolves var()/light-dark().
+  syncThemeColor('var(--brand)');
+  expect(dom.headChildren.map(el => [el.content, el.getAttribute('media'), el.getAttribute('data-exact-theme')])).toEqual([
+    ['resolved(#aa0000)', null, 'head'],
+    ['#000000', 'not all', null],
+    ['#ffffff', 'not all', null],
+  ]);
+
+  // Scheme change re-resolves active head themeColor while keeping manifest tags disabled.
+  dom.setDark(true);
+  expect(dom.headChildren[0].content).toBe('resolved(#00aa00)');
+  dom.setScheme('light');
+  expect(dom.headChildren[0].content).toBe('resolved(#aa0000)');
+
+  // Leaving the route restores exact manifest dual media tags verbatim.
+  syncThemeColor(null);
+  expect(dom.headChildren.map(el => [el.content, el.getAttribute('media'), el.getAttribute('data-exact-theme')])).toEqual([
+    ['#000000', '(prefers-color-scheme: dark)', null],
+    ['#ffffff', null, null],
+  ]);
+});
+
+test('level 3 auto-syncs resolved --exact-root-background when manifest omits theme_color', () => {
+  const dom = makeFakeDom({
+    manifestTags: [],
+    rootVars: { '--exact-root-background': 'light-dark(#f5e663, #14110d)' },
+  });
+
+  syncThemeColor();
+  expect(dom.headChildren.map(el => [el.content, el.getAttribute('data-exact-theme')])).toEqual([
+    ['resolved(#f5e663)', 'canvas'],
+  ]);
+
+  // Dynamic root background update + prefers-color-scheme + setScheme re-sync automatically.
+  dom.setDark(true);
+  expect(dom.headChildren[0].content).toBe('resolved(#14110d)');
+  dom.setScheme('light');
+  expect(dom.headChildren[0].content).toBe('resolved(#f5e663)');
+
+  dom.rootVars['--exact-root-background'] = '#f1f0ec';
+  syncThemeColor();
+  expect(dom.headChildren[0].content).toBe('resolved(#f1f0ec)');
+
+  // Active head themeColor overrides canvas, then leaving returns to canvas.
+  syncThemeColor('#336699');
+  expect(dom.headChildren.map(el => [el.content, el.getAttribute('data-exact-theme')])).toEqual([
+    ['resolved(#336699)', 'head'],
+  ]);
+  syncThemeColor(null);
+  expect(dom.headChildren.map(el => [el.content, el.getAttribute('data-exact-theme')])).toEqual([
+    ['resolved(#f1f0ec)', 'canvas'],
+  ]);
+
+  // Clearing root background removes the synthesized canvas meta tag.
+  delete dom.rootVars['--exact-root-background'];
+  syncThemeColor();
+  expect(dom.headChildren.length).toBe(0);
+});
+
+test('hydrating from a prerendered head override restores manifest baseline on route leave', () => {
+  const dom = makeFakeDom({
+    manifestTags: [
+      { name: 'theme-color', content: '#000000', 'data-exact-media': '(prefers-color-scheme: dark)', media: 'not all' },
+      { name: 'theme-color', content: '#ffffff', 'data-exact-media': '', media: 'not all' },
+      { name: 'theme-color', content: '#f5e663', 'data-exact-theme': 'head' },
+    ],
+  });
+
+  syncThemeColor('#f5e663');
+  expect(dom.headChildren.find(el => el.getAttribute('data-exact-theme') === 'head')?.content).toBe('resolved(#f5e663)');
+
+  // Navigating away to a route without head themeColor restores the manifest baseline cleanly.
+  syncThemeColor(null);
+  expect(dom.headChildren.map(el => [el.content, el.getAttribute('media'), el.getAttribute('data-exact-media')])).toEqual([
+    ['#000000', '(prefers-color-scheme: dark)', null],
+    ['#ffffff', null, null],
+  ]);
+});
+
+test('render.mjs complete prerenders obey head themeColor > manifest theme_color > root canvas', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-theme-color-'));
+  try {
+    const buildAndRender = async (manifestExtra, contractSource, path = '/') => {
+      const appDir = join(dir, Math.random().toString(36).slice(2));
+      const outDir = join(appDir, 'dist');
+      mkdirSync(appDir, { recursive: true });
+      writeFileSync(join(appDir, 'app.json'), JSON.stringify({
+        name: 'ThemeColor',
+        app: { id: 'com.exact.themecolor', name: 'ThemeColor' },
+        ...manifestExtra,
+      }));
+      writeFileSync(join(appDir, 'app.contract'), contractSource);
+      execFileSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), appDir, '--out', outDir, '--render', 'js'], {
+        cwd: ROOT,
+        env: { ...process.env, EXACT_WEB_COMPILER: resolve(ROOT, 'target/debug/exact-web-js') },
+        stdio: 'pipe',
+      });
+      const render = renderer(outDir);
+      return await render(path);
+    };
+
+    // 1. head themeColor disables manifest theme_color (preserving data-exact-media) and emits head tag.
+    const override = await buildAndRender(
+      { theme_color: '#ffffff', color_scheme_dark: { theme_color: '#000000' } },
+      'routes nav\n  home "/" render=build\ncomponent App\n  view\n    column background-color="#111111"\n      head title="Promo" themeColor="#f5e663"\n      text "promo"\n',
+    );
+    expect(override.html).toContain('<meta name="theme-color" content="#000000" data-exact-media="(prefers-color-scheme: dark)" media="not all">');
+    expect(override.html).toContain('<meta name="theme-color" content="#ffffff" data-exact-media="" media="not all">');
+    expect(override.html).toContain('<meta name="theme-color" content="#f5e663" data-exact-theme="head">');
+
+    // 2. Explicit manifest theme_color is never overwritten by root background-color.
+    const manifestWins = await buildAndRender(
+      { theme_color: '#336699' },
+      'routes nav\n  home "/" render=build\ncomponent App\n  view\n    column background-color="#f5e663"\n      text "home"\n',
+    );
+    expect(manifestWins.html).toContain('<meta name="theme-color" content="#336699">');
+    expect(manifestWins.html).not.toContain('data-exact-theme="canvas"');
+
+    // 3. No manifest theme_color & no head themeColor -> prerender emits resolved root canvas.
+    const canvasFallback = await buildAndRender(
+      {},
+      'routes nav\n  home "/" render=build\ncomponent App\n  view\n    column background-color="#f5e663"\n      text "home"\n',
+    );
+    expect(canvasFallback.html).toContain('data-exact-theme="canvas"');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -197,12 +197,31 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const fetched = closed ? () => Promise.reject(new Error('network data is unavailable during Markdown compilation'))
     : cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
   const name = unesc(/<title>([^<]*)<\/title>/.exec(shell)?.[1] ?? '');
+  const lightDarkHalves = raw => {
+    const m = /^\s*light-dark\((.*)\)\s*$/i.exec(raw); if (!m) return null;
+    let depth = 0; for (let i = 0; i < m[1].length; i++) { const c = m[1][i]; if (c === '(') depth++; else if (c === ')') depth--; else if (c === ',' && !depth) return [m[1].slice(0, i).trim(), m[1].slice(i + 1).trim()]; }
+    return null;
+  };
+  const themeColorTags = (raw, kind) => {
+    const t = String(raw ?? '').trim();
+    if (!t || /var\(|-exact-/i.test(t)) return [];
+    const tag = (v, media) => `<meta name="theme-color" content="${esc(v, true)}"${media ? ` media="${media}"` : ''} data-exact-theme="${kind}">`;
+    const pair = lightDarkHalves(t);
+    return pair && pair[0] && pair[1] ? [tag(pair[1], '(prefers-color-scheme: dark)'), tag(pair[0])] : [tag(t)];
+  };
+  const disableManifestThemeColors = html => html.replace(/<meta\s+name="theme-color"[^>]*>/gi, tag => {
+    if (/data-exact-theme=/i.test(tag)) return tag;
+    const media = /\smedia="([^"]*)"/i.exec(tag);
+    const stripped = media ? tag.replace(/\smedia="[^"]*"/i, '') : tag;
+    return stripped.replace(/>$/, ` data-exact-media="${media ? media[1] : ''}" media="not all">`);
+  });
   // The head's fields a crawler reads after the title and viewport, as page.rs `page_head` writes them.
-  const crawled = (out, location) => {
+  const crawled = (out, location, themeTags = '') => {
     const meta = (key, n, v) => `<meta ${key}="${n}" content="${esc(v, true)}">`, title = out.title ?? name;
     const canonical = out.canonical ? crawlable(out.canonical, out.origin, base) : null, image = out.image ? crawlable(out.image, out.origin, base) : null;
     const url = canonical ?? (out.origin ? crawlable(location, out.origin) : null);
     return (out.description ? meta('name', 'description', out.description) : '') + (out.robots ? meta('name', 'robots', out.robots) : '')
+      + themeTags
       + (canonical ? `<link rel="canonical" href="${esc(canonical, true)}">` : '')
       + meta('property', 'og:type', 'website') + meta('property', 'og:site_name', name) + meta('property', 'og:title', title)
       + (out.description ? meta('property', 'og:description', out.description) : '') + (url ? meta('property', 'og:url', url) : '')
@@ -217,6 +236,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // The root carries what the build wrote on it: `data-audio-session` (LLP 1096 D7). The root, the entry and the
   // sheet are found in `seen`, outside every script element.
   const seen = blanked(shell), { ROOT, entry, entryEnd, entryURL } = shellPlaces(seen);
+  const shellHasManifestTheme = /<meta\s+name="theme-color"/i.test(seen);
+  const staticCanvas = /:root\{[^}]*--exact-root-background:([^;{}]+)/.exec(shell)?.[1]?.trim() ?? '';
   const title = shell.indexOf('<title>'), stop = shell.indexOf('>\n', shell.indexOf('<meta name="viewport"', title)) + 2;
   const root = ROOT?.index ?? -1, rootAttrs = ROOT?.[1] ?? '';
   // The build's preloads are before its sheet; after it, `host.web.head`'s entries are the app's, left as written.
@@ -460,7 +481,11 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         const activate = info.activate === 'inferred' ? infer(out) : info.activate;
         const late = info.activate === 'inferred' && activate !== 'interaction' ? preloads : '';
         const wake = activate === 'interaction' && out.wake.length ? ` data-wake="${esc(JSON.stringify(out.wake), true)}"` : '';
-        const fields = `<title>${esc(out.title ?? name)}</title><meta name="viewport" content="${viewportMeta}">${crawled(out, url.pathname + url.search)}`;
+        const canvas = ctx.document.documentElement.style.getPropertyValue('--exact-root-background');
+        const headTheme = out.themeColor ? themeColorTags(out.themeColor, 'head') : [];
+        const canvasTheme = !out.themeColor && !shellHasManifestTheme ? themeColorTags(canvas || staticCanvas, 'canvas') : [];
+        const themeTags = (headTheme.length ? headTheme : canvasTheme).join('');
+        const fields = `<title>${esc(out.title ?? name)}</title><meta name="viewport" content="${viewportMeta}">${crawled(out, url.pathname + url.search, themeTags)}`;
         const revalidate = info.activate !== 'never' && (out.outstanding || out.continuing);
         const checkpoint = `{"location":${JSON.stringify(url.pathname + url.search)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);
@@ -473,9 +498,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
           + `<script type="application/vnd.exact.checkpoint" data-digest="${digest}" data-activate="${activate}" data-entry="${entryURL}"${wake}${src}>${deferred ? '' : checkpoint.replace(/</g, '\\u003c')}</script>${shell.slice(entryEnd)}`;
         // A complete page marks html and names the preloads in its head; a streamed head has gone already, so the rest
         // marks it before the body and names them after the head's fields, as page.rs does.
-        const whole = late ? headOf(true, info.language) : head;
+        const whole = headTheme.length && shellHasManifestTheme ? disableManifestThemeColors(late ? headOf(true, info.language) : head) : (late ? headOf(true, info.language) : head);
         // The canvas a bound root background gave the html element (canvas.rs).
-        const canvas = ctx.document.documentElement.style.getPropertyValue('--exact-root-background');
         const htmlAttrs = (out.scrollDocument ? 'data-scrolldocument ' : '') + (canvas ? `style="--exact-root-background:${esc(canvas, true)}" ` : '');
         const markedHead = htmlAttrs ? whole.replace('<html ', `<html ${htmlAttrs}`) : whole;
         const mark = [out.scrollDocument && 'document.documentElement.setAttribute("data-scrolldocument","")',

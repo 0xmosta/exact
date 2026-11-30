@@ -590,7 +590,7 @@ function apply(batch) {
           // `light`/`dark` are the property's own values.
           if (op.name === "setScheme") {
             const s = String(op.args[0] ?? "");
-            const apply = () => { document.documentElement.style.colorScheme = s === "system" ? "" : s; };
+            const apply = () => { document.documentElement.style.colorScheme = s === "system" ? "" : s; globalThis.exact?.syncThemeColor?.(); };
             const x = globalThis.exact;
             (x.asked ??= {}).scheme = { value: s, apply };
             const deferred = host.restoringScheme && op.source == null && AGENT_ADMITTED && self !== parent && /^exact-copy-\d{1,2}$/.test(self.name) && !document.getElementById("exact-dev-pin");

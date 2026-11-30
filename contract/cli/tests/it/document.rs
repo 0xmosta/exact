@@ -58,6 +58,7 @@ fn the_innermost_active_head_wins_field_by_field() {
             image: some("/assets/site.png"),
             canonical: some("/"),
             robots: some("index"),
+            theme_color: None,
             status: None,
             edited: false,
         }
@@ -71,6 +72,7 @@ fn the_innermost_active_head_wins_field_by_field() {
             image: some("/assets/site.png"),
             canonical: some("/post/7"),
             robots: some("index"),
+            theme_color: None,
             status: None,
             edited: false,
         }
@@ -170,6 +172,7 @@ fn heads_take_no_space_and_the_agent_reports_the_active_one() {
             "image": "/assets/site.png",
             "canonical": "/post/7",
             "robots": "index",
+            "themeColor": null,
             "status": null,
             "edited": false,
         })
@@ -202,7 +205,7 @@ fn head_fields_belong_to_head_and_head_takes_only_them() {
         (
             "component A\n  view\n    column\n      head title=\"x\" testId=\"h\"\n",
             "lower-attr-tag",
-            "`head` takes only title, description, image, canonical, robots, status, edited; `testId` is not one",
+            "`head` takes only title, description, image, canonical, robots, themeColor, status, edited; `testId` is not one",
         ),
         (
             "component A\n  view\n    column\n      head title=\"x\" width=10\n",
@@ -698,4 +701,46 @@ component App
     let titles = runner.route_head_titles();
     assert_eq!(titles.get(&route_id("home")), Some(&Some("Home")));
     assert_eq!(titles.get(&route_id("book")), Some(&Some("Book")));
+}
+
+#[test]
+fn head_theme_color_follows_innermost_active_head_and_rejects_other_tags() {
+    let src = r##"
+component App
+  state lit = true
+  action flip
+    lit = not lit
+  view
+    column
+      head title="Home" themeColor="#112233"
+      if lit
+        column
+          head themeColor="#f5e663"
+      else
+        column
+          head themeColor=none
+      text "ok"
+"##;
+    let mut runner = Runner::boot(
+        contract::compile(src).unwrap(),
+        boxed(Posts),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(runner.head().theme_color.as_deref(), Some("#f5e663"));
+    let state: serde_json::Value = serde_json::from_str(&agent::state(&runner)).unwrap();
+    assert_eq!(state["head"]["themeColor"], "#f5e663");
+
+    runner.act("flip", vec![]).unwrap();
+    assert_eq!(runner.head().theme_color.as_deref(), Some("#112233"));
+
+    // `themeColor` belongs to `head` alone.
+    let err = contract::compile(
+        "component A\n  view\n    column themeColor=\"#fff\"\n      text \"x\"\n",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("belongs to `head`"), "{err}");
 }

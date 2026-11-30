@@ -17,6 +17,7 @@
 // (navigation.js `pageTitle`, both web targets': LLP 1115.000 D4.1).
 import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation.js";
 import { rt as Link } from "./rt-link.js";
+import { syncThemeColor } from "./theme-color.js";
 import { scope, mounted, owner, onEnd, adopting, end, stood, PrepareTasks } from "./rt.js";
 
 /** The active head's fields by prop name (`headTitle` …): what a renderer
@@ -114,6 +115,7 @@ function publish() {
   let m = document.querySelector('meta[name="description"]');
   if (Head.headDescription == null) m?.remove();
   else { if (!m) { m = document.createElement("meta"); m.setAttribute("name", "description"); document.head.append(m); } m.content = Head.headDescription; }
+  syncThemeColor(Head.headThemeColor ?? null);
 }
 
 /** The page's navigation roots, with a router or without (`history` is

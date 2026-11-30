@@ -28,6 +28,9 @@ pub struct Head {
     pub canonical: Option<String>,
     /// Directions to crawlers (`noindex`, `nofollow`, …).
     pub robots: Option<String>,
+    /// The browser-chrome theme colour (`<meta name="theme-color">`, web only;
+    /// LLP 1048.003 D1, amended 2026-11-30).
+    pub theme_color: Option<String>,
     /// The HTTP status the view declares (LLP 1048.000 D11): 404 or 410 for
     /// a not-found view, 503 for a view of failed data. Native hosts ignore
     /// it.
@@ -40,23 +43,25 @@ pub struct Head {
 impl Head {
     /// Each text field with its `head` attribute name, in declaration
     /// order; `status` is the one number.
-    pub fn fields(&self) -> [(&'static str, Option<&str>); 5] {
+    pub fn fields(&self) -> [(&'static str, Option<&str>); 6] {
         [
             ("title", self.title.as_deref()),
             ("description", self.description.as_deref()),
             ("image", self.image.as_deref()),
             ("canonical", self.canonical.as_deref()),
             ("robots", self.robots.as_deref()),
+            ("themeColor", self.theme_color.as_deref()),
         ]
     }
 }
 
-const FIELDS: [PropId; 5] = [
+const FIELDS: [PropId; 6] = [
     PropId::HeadTitle,
     PropId::HeadDescription,
     PropId::HeadImage,
     PropId::HeadCanonical,
     PropId::HeadRobots,
+    PropId::HeadThemeColor,
 ];
 
 /// A node as the head's walk reads it: its type, props and children.
@@ -299,7 +304,7 @@ pub(crate) fn head_of<'a>(
     roots: Vec<ViewId>,
     node: impl Fn(ViewId) -> Option<HeadNode<'a>>,
 ) -> Head {
-    let mut best: [Option<(usize, &str)>; 5] = [None; 5];
+    let mut best: [Option<(usize, &str)>; 6] = [None; 6];
     let mut status: Option<(usize, u16)> = None;
     let mut edited: Option<(usize, bool)> = None;
     let mut off = std::collections::HashSet::new();
@@ -337,7 +342,7 @@ pub(crate) fn head_of<'a>(
             stack.push((child, depth + 1));
         }
     }
-    let [title, description, image, canonical, robots] =
+    let [title, description, image, canonical, robots, theme_color] =
         best.map(|slot| slot.map(|(_, value)| value.to_owned()));
     Head {
         title,
@@ -345,6 +350,7 @@ pub(crate) fn head_of<'a>(
         image,
         canonical,
         robots,
+        theme_color,
         status: status.map(|(_, code)| code),
         edited: edited.is_some_and(|(_, on)| on),
     }

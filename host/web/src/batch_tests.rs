@@ -61,6 +61,7 @@ fn cases() -> Vec<(&'static str, String)> {
         image: Some("/i.png".into()),
         canonical: None,
         robots: Some("noindex".into()),
+        theme_color: None,
         status: Some(404),
         edited: false,
     };
@@ -384,11 +385,11 @@ const GOLDEN: &[(&str, &str)] = &[
     ),
     (
         "head",
-        r#"{"ops":[{"op":"head","title":"Home \"Conduit\"","description":null,"image":"/i.png","canonical":null,"robots":"noindex","status":404}],"timers":false,"clock":0,"error":null}"#,
+        r#"{"ops":[{"op":"head","title":"Home \"Conduit\"","description":null,"image":"/i.png","canonical":null,"robots":"noindex","themeColor":null,"status":404}],"timers":false,"clock":0,"error":null}"#,
     ),
     (
         "head-bare",
-        r#"{"ops":[{"op":"head","title":null,"description":null,"image":null,"canonical":null,"robots":null,"status":null}],"timers":false,"clock":0,"error":null}"#,
+        r#"{"ops":[{"op":"head","title":null,"description":null,"image":null,"canonical":null,"robots":null,"themeColor":null,"status":null}],"timers":false,"clock":0,"error":null}"#,
     ),
     (
         "adopt",

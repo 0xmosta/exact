@@ -588,6 +588,13 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     }
     timers::timers(&mut em, &mut body)?;
     timers::sequences(&mut em, &mut body)?;
+    let root_canvas = em
+        .root_class
+        .map(|at| crate::canvas::rule(&em.classes[at]))
+        .unwrap_or_default();
+    if !root_canvas.is_empty() {
+        let _ = write!(body, "{}();", em.uses.rt("syncThemeColor"));
+    }
     let root = em.parts[sites.root as usize].as_ref();
     let viewport = root.and_then(viewport::meta);
     // The sources' parameter types, then `|` and the answer's type, for a
@@ -777,9 +784,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         let _ = write!(css, ".c{}{{{c}}}", i + 1);
     }
     css.push('}');
-    if let Some(at) = em.root_class {
-        css.push_str(&crate::canvas::rule(&em.classes[at]));
-    }
+    css.push_str(&root_canvas);
     for (i, looks) in em.looks.iter().enumerate() {
         let at = format!("[data-exact-looks=\"{}\"]", i + 1);
         css.push_str(&exact_web::host::template::look_rules(&at, looks));

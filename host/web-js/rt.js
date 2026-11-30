@@ -9,6 +9,7 @@ export const presentArm = (view, ...a) => (Probes ? Probes.arm(view, ...a) : vie
 export const presentRows = (row, ...a) => (Probes ? Probes.rows(row, ...a) : row);
 import { resourceInspection, retainedAnswer } from './resource-inspection.js';
 export { canvasColor } from './said.js';
+export { syncThemeColor } from './theme-color.js';
 import { rt as Link } from './rt-link.js';
 export { resolveShortcuts, formatShortcut as x_formatShortcut } from "./navigation.js";
 export { liveTime } from './live-time.js';
