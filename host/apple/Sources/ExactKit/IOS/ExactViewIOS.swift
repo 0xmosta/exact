@@ -450,6 +450,9 @@ public final class ExactView: UIView {
             // view. A retained session may return under a different controller.
             DispatchQueue.main.async { [weak self] in
                 guard let self, window != nil, session.state != .destroyed else { return }
+                #if !os(tvOS)
+                if session.presenter.hasKeyboardEditor || session.presenter.keyboardEndFrame != nil { installKeyboardProbe() }
+                #endif
                 fit()
                 session.presenter.navigation.mounted()
                 session.natives.setScreensMounted(true, in: self)
