@@ -31,8 +31,10 @@ final class RasterLoaderTests: XCTestCase {
                     XCTAssertTrue(loader.load(node, source: "photo.png", resolver: resolver))
                     settle { node.raster != nil || self.images(loader).first?["failure"] as? String != "" }
                     let image = try XCTUnwrap(node.raster?.image.image)
-                    XCTAssertEqual(image.width, decodedWidth, "\(width)×\(height), \(fit)")
+                    // Adopted thumbnails keep ImageIO's 1-pixel rounding on the shorter axis.
+                    XCTAssertTrue((decodedWidth - 1...decodedWidth).contains(image.width), "\(width)×\(height), \(fit): got \(image.width) vs \(decodedWidth)")
                     XCTAssertEqual(image.height, decodedHeight, "\(width)×\(height), \(fit)")
+                    XCTAssertEqual(images(loader).first?["admittedPixel"] as? Int, max(decodedWidth, decodedHeight), "\(width)×\(height), \(fit)")
                     if width == 2880 {
                         // Filling this wide box from a portrait needs more
                         // than 192 MiB; one more pixel must exceed the budget.
@@ -78,8 +80,10 @@ final class RasterLoaderTests: XCTestCase {
         node.frame = CGRect(x: 0, y: 0, width: 1080 / scale, height: 1350 / scale); node.loadGeneration = 1
         XCTAssertTrue(loader.load(node, source: "photo.png", resolver: resolver))
         settle { node.raster != nil }
-        XCTAssertEqual(node.raster?.image.image.width, 1079)
+        // Adopted thumbnails keep ImageIO's 1-pixel rounding on the shorter axis.
+        XCTAssertTrue((1078...1079).contains(try XCTUnwrap(node.raster?.image.image.width)))
         XCTAssertEqual(node.raster?.image.image.height, 1348)
+        XCTAssertEqual(images(loader).first?["admittedPixel"] as? Int, 1348)
         XCTAssertEqual(images(loader).first?["resolutionFallback"] as? String, "budget")
         XCTAssertLessThanOrEqual(exact_raster_stats(loader.id).peak_bytes, loader.budget)
     }

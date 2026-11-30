@@ -123,6 +123,9 @@ package struct RasterMetadata: Equatable, Sendable {
             return try validated(width: width, height: height, orientation: 1,
                                  encodedBytes: encodedBytes, headerBytes: prefix.count)
         }
+        // A plain 8-bit PNG has no iCCP, cICP, acTL, or non-upright eXIf before
+        // IDAT, so it cannot be HDR, oriented, or animated and needs no ImageIO probe.
+        if let plain = plainPNG(prefix: prefix, encodedBytes: encodedBytes) { return plain }
         let source = CGImageSourceCreateIncremental([kCGImageSourceShouldCache: false] as CFDictionary)
         CGImageSourceUpdateData(source, prefix as CFData, prefix.count == encodedBytes)
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -151,24 +154,85 @@ package struct RasterMetadata: Equatable, Sendable {
         }
         let depth = (properties[kCGImagePropertyDepth] as? NSNumber)?.intValue ?? 8
         let float = (properties[kCGImagePropertyIsFloat] as? NSNumber)?.boolValue ?? false
-        let hdr = CGImageSourceCreateImageAtIndex(source, 0, nil)?.colorSpace.map(isHDRSpace) ?? false
-            || hasGainMap(source, prefix: prefix)
+        let type = CGImageSourceGetType(source) as String?
+        let hdrSpace = needsColorSpaceHDRCheck(type: type, properties: properties, depth: depth, float: float)
+            && (CGImageSourceCreateImageAtIndex(source, 0, nil)?.colorSpace.map(isHDRSpace) ?? false)
+        let hdr = hdrSpace || (mayCarryGainMap(type: type) && hasGainMap(source, prefix: prefix))
         return try validated(width: width.intValue, height: height.intValue,
             orientation: (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1,
             encodedBytes: encodedBytes, headerBytes: prefix.count, deep: depth > 8 || float, hdr: hdr)
     }
 }
 
+/// Whether `source` may carry a PQ or HLG base colour space that requires
+/// inspecting `CGImageSourceCreateImageAtIndex`'s `CGColorSpace`. Standard
+/// 8-bit SDR profiles on JPEG/WebP and inherently 8-bit SDR formats skip it.
+private func needsColorSpaceHDRCheck(type: String?, properties: [CFString: Any], depth: Int, float: Bool) -> Bool {
+    if depth > 8 || float { return true }
+    switch type {
+    case "com.compuserve.gif", "com.microsoft.bmp", "com.microsoft.ico":
+        return false
+    case "public.jpeg", "org.webmproject.webp":
+        guard let profile = properties[kCGImagePropertyProfileName] as? String else { return false }
+        return !standardSDRProfiles.contains(profile)
+    default:
+        return true
+    }
+}
+private let standardSDRProfiles: Set<String> = [
+    "sRGB IEC61966-2.1", "Display P3", "Adobe RGB (1998)",
+    "Generic Gray Gamma 2.2 Profile", "Generic CMYK Profile", "Generic RGB Profile",
+]
+/// Formats that do not carry ImageIO HDR/ISO gain-map auxiliary images.
+private let noGainMapTypes: Set<String> = [
+    "public.png", "com.compuserve.gif", "org.webmproject.webp", "com.microsoft.bmp", "com.microsoft.ico",
+]
+private func mayCarryGainMap(type: String?) -> Bool {
+    guard let type else { return true }
+    return !noGainMapTypes.contains(type)
+}
+
 /// A gain map (LLP 1100 D4): ImageIO's auxiliary data when the prefix shows
-/// it, else the gain map's metadata, which a JPEG carries in its first
-/// segments though the map is at the end (ISO 21496-1, `hdrgm`, Apple's).
+/// it, else the gain map's metadata, which a JPEG carries in its APP segments
+/// before SOS though the map is at the end (ISO 21496-1, `hdrgm`, Apple's).
 func hasGainMap(_ source: CGImageSource, prefix: Data) -> Bool {
     if CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil { return true }
     if #available(iOS 18, macOS 15, tvOS 18, *),
        CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil { return true }
+    if prefix.count >= 2, prefix[prefix.startIndex] == 0xff, prefix[prefix.startIndex + 1] == 0xd8 {
+        return jpegHasGainMapMarker(prefix)
+    }
     return gainMapMarkers.contains { prefix.range(of: $0) != nil }
 }
 private let gainMapMarkers = ["urn:iso:std:iso:ts:21496", "hdrgm:Version", "http://ns.apple.com/HDRGainMap/"].map { Data($0.utf8) }
+
+/// Scans only JPEG APP0–APP15 marker segments before SOS (`0xFF 0xDA`) for
+/// gain-map namespaces, avoiding linear scans through compressed scan data.
+func jpegHasGainMapMarker(_ data: Data) -> Bool {
+    let base = data.startIndex, count = data.count
+    guard count > 4, data[base] == 0xff, data[base + 1] == 0xd8 else { return false }
+    var i = 2
+    while i + 2 <= count {
+        guard data[base + i] == 0xff else { return false }
+        var j = i + 1
+        while j < count && data[base + j] == 0xff { j += 1 }
+        guard j < count else { return false }
+        let marker = data[base + j]
+        if marker == 0xda || marker == 0xd9 { return false }
+        if marker == 0x01 || (0xd0...0xd8).contains(marker) { i = j + 1; continue }
+        guard j + 2 < count else { return false }
+        let length = Int(data[base + j + 1]) << 8 | Int(data[base + j + 2])
+        guard length >= 2 else { return false }
+        let bodyStart = j + 3, segEnd = min(count, j + 1 + length)
+        if (0xe0...0xef).contains(marker), bodyStart < segEnd {
+            let segment = data[(base + bodyStart)..<(base + segEnd)]
+            if gainMapMarkers.contains(where: { segment.range(of: $0) != nil }) { return true }
+        }
+        guard j + 1 + length <= count else { return false }
+        i = j + 1 + length
+    }
+    return false
+}
 
 
 /// A colour space's name as the agent reports it (LLP 1100 D1): CSS's where
@@ -334,28 +398,79 @@ func heifHeader(_ data: Data) -> (width: Int, height: Int, depth: Int, orientati
     return (width, height, depth, orientation + 1, hdr)
 }
 
+/// Whether a TIFF structure's IFD0 is well-formed and leaves orientation at 1
+/// (absent or explicitly 1). Any other value or malformed header returns false
+/// so ImageIO decides.
+private func exifIsUpright(_ b: UnsafeBufferPointer<UInt8>, start: Int, count: Int) -> Bool {
+    guard count >= 8 else { return false }
+    let little: Bool
+    if b[start] == 0x49 && b[start + 1] == 0x49 && b[start + 2] == 0x2a && b[start + 3] == 0x00 { little = true }
+    else if b[start] == 0x4d && b[start + 1] == 0x4d && b[start + 2] == 0x00 && b[start + 3] == 0x2a { little = false }
+    else { return false }
+    func u16(_ k: Int) -> Int { little ? Int(b[start + k]) | Int(b[start + k + 1]) << 8 : Int(b[start + k]) << 8 | Int(b[start + k + 1]) }
+    func u32(_ k: Int) -> Int { little ? u16(k) | u16(k + 2) << 16 : u16(k) << 16 | u16(k + 2) }
+    let ifd = u32(4)
+    guard ifd >= 8, ifd + 2 <= count else { return false }
+    let entries = u16(ifd)
+    guard entries <= (count - ifd - 2) / 12 else { return false }
+    for n in 0..<entries {
+        let entry = ifd + 2 + n * 12
+        if u16(entry) == 0x0112 {
+            guard u16(entry + 2) == 3, u32(entry + 4) == 1, u16(entry + 8) == 1 else { return false }
+        }
+    }
+    return true
+}
+
 extension RasterMetadata {
+    private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    private static let ihdrChunk = fourCC("IHDR")
+    private static let idatChunk = fourCC("IDAT")
+    private static let exifChunk = fourCC("eXIf")
+    private static let plainPNGChunks: Set<UInt32> = Set(
+        ["PLTE", "tRNS", "sRGB", "gAMA", "cHRM", "pHYs", "bKGD", "tEXt", "zTXt", "iTXt", "tIME", "sBIT", "sPLT", "hIST"].map(fourCC)
+    )
+    private static func fourCC(_ name: String) -> UInt32 {
+        name.utf8.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+    }
+
     /// An 8-bit PNG's metadata from its header, as ImageIO reads it, where
     /// nothing before its pixels can change that: no ICC profile or cICP
-    /// (either can name an HDR transfer), EXIF (an orientation) or animation.
-    /// Nil for anything else, left to ImageIO.
+    /// (either can name an HDR transfer), non-upright EXIF orientation, or
+    /// animation. Nil for anything else, left to ImageIO.
     static func plainPNG(prefix: Data, encodedBytes: Int) -> Self? {
-        let b = [UInt8](prefix)
-        guard b.count >= 33, b.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-              Array(b[12..<16]) == Array("IHDR".utf8), b[24] <= 8 else { return nil }
-        let u32 = { (i: Int) in Int(b[i]) << 24 | Int(b[i + 1]) << 16 | Int(b[i + 2]) << 8 | Int(b[i + 3]) }
-        let plain: Set<String> = ["PLTE", "tRNS", "sRGB", "gAMA", "cHRM", "pHYs", "bKGD", "tEXt", "zTXt", "iTXt", "tIME", "sBIT", "sPLT", "hIST"]
-        var at = 33
-        while at + 8 <= b.count {
-            let type = String(decoding: b[at + 4..<at + 8], as: UTF8.self)
-            if type == "IDAT" {
-                return try? validated(width: u32(16), height: u32(20), orientation: 1,
-                                      encodedBytes: encodedBytes, headerBytes: prefix.count)
+        prefix.withUnsafeBytes { raw -> Self? in
+            guard raw.count >= 33 else { return nil }
+            let b = raw.bindMemory(to: UInt8.self)
+            func u32(_ i: Int) -> UInt32 {
+                UInt32(b[i]) << 24 | UInt32(b[i + 1]) << 16 | UInt32(b[i + 2]) << 8 | UInt32(b[i + 3])
             }
-            guard plain.contains(type) else { return nil }
-            at += 12 + u32(at)
+            for k in 0..<8 where b[k] != pngSignature[k] { return nil }
+            guard u32(8) == 13, u32(12) == ihdrChunk else { return nil }
+            let depth = b[24], colorType = b[25]
+            guard depth == 1 || depth == 2 || depth == 4 || depth == 8,
+                  colorType == 0 || colorType == 2 || colorType == 3 || colorType == 4 || colorType == 6,
+                  b[26] == 0, b[27] == 0, b[28] <= 1 else { return nil }
+            let width = Int(u32(16)), height = Int(u32(20))
+            var at = 33, seenExif = false
+            while at + 8 <= b.count {
+                let length = Int(u32(at))
+                let type = u32(at + 4)
+                if type == idatChunk {
+                    return try? validated(width: width, height: height, orientation: 1,
+                                          encodedBytes: encodedBytes, headerBytes: prefix.count)
+                }
+                guard length <= b.count - at - 12 else { return nil }
+                if type == exifChunk {
+                    guard !seenExif, exifIsUpright(b, start: at + 8, count: length) else { return nil }
+                    seenExif = true
+                } else if !plainPNGChunks.contains(type) {
+                    return nil
+                }
+                at += 12 + length
+            }
+            return nil
         }
-        return nil
     }
 }
 
@@ -420,6 +535,31 @@ struct RasterDecodePlan: Sendable {
     private static func aligned(_ n: Int, to alignment: Int) throws -> Int {
         let (sum, overflow) = n.addingReportingOverflow(alignment - 1)
         guard !overflow else { throw RasterFailure.overflow }; return sum & ~(alignment - 1)
+    }
+
+    /// The plan for a picture at `pixel` (LLP 1100 D7): HDR if wanted and it
+    /// fits, else its own variant, else for a deep picture 8 bits before any
+    /// resolution is given up.
+    static func fit(_ metadata: RasterMetadata, pixel: Int, available: Int, hdr: Bool, aspect: (Int, Int)? = nil) -> RasterDecodePlan? {
+        if hdr, let shown = try? RasterDecodePlan(metadata: metadata, maxPixel: pixel, variant: RasterVariant.hdr, aspect: aspect),
+           shown.peakBytes <= available { return shown }
+        let full = try? RasterDecodePlan(metadata: metadata, maxPixel: pixel, aspect: aspect)
+        if let full, full.peakBytes <= available || !full.deep { return full }
+        return (try? RasterDecodePlan(metadata: metadata, maxPixel: pixel, variant: RasterVariant.reduced8, aspect: aspect)) ?? full
+    }
+
+    /// Aligned rows make cost a staircase: find the largest longest-side up to
+    /// `pixel` that fits within `available`, preserving the colour ladder at each
+    /// candidate size.
+    static func fitWithinBudget(_ metadata: RasterMetadata, upTo pixel: Int, available: Int, hdr: Bool, aspect: (Int, Int)? = nil) -> (pixel: Int, plan: RasterDecodePlan)? {
+        var low = 1, high = max(1, pixel)
+        while low < high {
+            let middle = low + (high - low + 1) / 2
+            if let candidate = fit(metadata, pixel: middle, available: available, hdr: hdr, aspect: aspect),
+               candidate.peakBytes <= available { low = middle } else { high = middle - 1 }
+        }
+        guard let plan = fit(metadata, pixel: low, available: available, hdr: hdr, aspect: aspect) else { return nil }
+        return (low, plan)
     }
 }
 
@@ -523,7 +663,7 @@ final class RasterImage: ImageBitmap, @unchecked Sendable {
                 headroom = ImageHeadroom.of(thumbnail)
                 if headroom > 0, #available(iOS 18, macOS 15, tvOS 18, *), let tagged = CGImageCreateCopyWithContentHeadroom(headroom, image) { image = tagged }
             }
-            let animation = file.flatMap { RasterAnimation.read(source, file: $0, plan: plan, owner: sourceOwner) }
+            let animation = RasterAnimation.read(source, file: file, bytes: file == nil ? bytes : nil, plan: plan, owner: sourceOwner)
             return RasterImage(image: owner.own(image), natural: metadata.naturalSize, bytes: plan.outputBytes,
                                animation: animation, headroom: headroom)
         }
@@ -578,11 +718,12 @@ final class RasterImage: ImageBitmap, @unchecked Sendable {
         return options as CFDictionary
     }
 
-    /// Keep an opaque 8-bit thumbnail whose size and storage fit the plan;
-    /// otherwise draw into a scratch bitmap and keep Core Graphics' owned
-    /// copy. ImageIO's backing and that copy can be shared with the render server.
-    /// A named equivalent RGB space avoids Core Animation's colour conversion;
-    /// other RGB profiles keep their colour management (LLP 1171 D19).
+    /// Keep an 8-bit opaque or premultiplied-alpha thumbnail whose size and
+    /// storage fit the plan; otherwise draw into a scratch bitmap and keep
+    /// Core Graphics' owned copy. ImageIO's backing and that copy can be
+    /// shared with the render server. A named equivalent RGB space avoids
+    /// Core Animation's colour conversion; other RGB profiles keep their
+    /// colour management (LLP 1171 D19).
     static func normalized(_ thumbnail: CGImage, plan: RasterDecodePlan, adopt: Bool = true) -> CGImage? {
         // An HDR decode in a BT.2100 space is kept as ImageIO made it: Core
         // Animation tone-maps that to the layer's range, which it doesn't do
@@ -638,10 +779,11 @@ final class RasterImage: ImageBitmap, @unchecked Sendable {
 
 /// Keep ImageIO's one-pixel rounding within the reservation. Object fit
 /// uses the source's natural size, so the layer scales these pixels to the
-/// same rectangle without an intermediate resample. Only opaque 8-bit
-/// pixels in the storage space qualify. A deep plan
-/// always draws: ImageIO hands back 16-bit integers, and Core Animation
-/// shares half floats. Otherwise the caller draws.
+/// same rectangle without an intermediate resample. Only opaque or
+/// premultiplied-alpha 8-bit pixels in the storage space qualify; straight
+/// alpha is redrawn so Core Animation never premultiplies on the main thread.
+/// A deep plan always draws: ImageIO hands back 16-bit integers, and Core
+/// Animation shares half floats. Otherwise the caller draws.
 private func isAdoptable(_ thumbnail: CGImage, plan: RasterDecodePlan, space: CGColorSpace) -> Bool {
     !plan.deep
         && (plan.width - 1...plan.width).contains(thumbnail.width)
@@ -649,7 +791,7 @@ private func isAdoptable(_ thumbnail: CGImage, plan: RasterDecodePlan, space: CG
         && thumbnail.bitsPerComponent == 8 && thumbnail.bitsPerPixel == 32
         && thumbnail.bytesPerRow <= plan.stride
         && thumbnail.bitmapInfo.subtracting(.alphaInfoMask).subtracting(.byteOrderMask).isEmpty
-        && [.noneSkipFirst, .noneSkipLast].contains(thumbnail.alphaInfo)
+        && [.noneSkipFirst, .noneSkipLast, .premultipliedFirst, .premultipliedLast].contains(thumbnail.alphaInfo)
         && thumbnail.colorSpace.map { $0 == space } == true
 }
 

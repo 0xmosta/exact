@@ -182,9 +182,10 @@ final class Canvas2DHost: Canvas2DEnv {
             let ticket = UUID()
             loading[src] = ticket
             let remote = URL(string: src).flatMap { $0.scheme == "http" || $0.scheme == "https" ? $0 : nil }
-            let local = remote == nil ? assetBytes?(src.hasPrefix("/") ? String(src.dropFirst()) : src) : nil
+            let reader = remote == nil ? assetBytes : nil
+            let localName = remote == nil ? (src.hasPrefix("/") ? String(src.dropFirst()) : src) : ""
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                var bytes = local
+                var bytes = reader?(localName)
                 if let remote {
                     let done = DispatchSemaphore(value: 0)
                     RasterInput.fetch(remote, cancellation: RasterCancellation()) { result in

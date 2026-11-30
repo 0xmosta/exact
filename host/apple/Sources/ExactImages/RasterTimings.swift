@@ -48,7 +48,7 @@ final class RasterTimings {
         live[view] = Stamps(asked: clock())
     }
     func admitted(_ view: UInt32) { stamp(view) { if $0.admitted == nil { $0.admitted = self.clock() } } }
-    func requested(_ view: UInt32) { stamp(view) { if $0.requested == nil { $0.requested = self.clock() } } }
+    func requested(_ view: UInt32, at time: Double? = nil) { stamp(view) { if $0.requested == nil { $0.requested = time ?? self.clock() } } }
     func decoded(_ view: UInt32) { stamp(view) { if $0.decoded == nil { $0.decoded = self.clock() } } }
     /// Its pixels are on its layer: counted if it showed blank, and let go of.
     func delivered(_ view: UInt32) {

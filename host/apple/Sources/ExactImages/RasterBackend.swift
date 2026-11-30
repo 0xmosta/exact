@@ -1,4 +1,6 @@
 import Foundation
+import CoreGraphics
+import QuartzCore
 import ExactKit
 import CExact
 
@@ -9,6 +11,164 @@ struct RasterSourceKey: Hashable {
 /// One decode of a source: the core's entry, less the source.
 struct RasterDecodeKey: Hashable {
     let width: Int, height: Int, variant: UInt32
+}
+
+/// Immutable view decode parameters captured on the main thread so a worker
+/// can plan and submit `exact_raster_request` right after reading metadata
+/// without touching UIKit/AppKit off main (LLP 1178 D3).
+struct RasterWantSnapshot: Equatable, Sendable {
+    let viewID: UInt32
+    let generation: Int
+    let boundsSize: CGSize
+    let displayScale: CGFloat
+    let objectFit: String
+    let imageRendering: String?
+    let isButtonRaster: Bool
+    let mayShow: Bool
+    let allowsHDR: Bool
+
+    /// For an SVG under `object-fit: fill` (CSS's initial value), the box's
+    /// pixel size, which is the concrete object size the picture is drawn at
+    /// (LLP 1011.001 D1); nil for a bitmap or another fit.
+    func svgAspect(metadata: RasterMetadata) -> (Int, Int)? {
+        let box = isButtonRaster ? metadata.naturalSize : boundsSize
+        guard metadata.svg, objectFit == "fill", box.width > 0, box.height > 0 else { return nil }
+        return (max(1, Int((box.width * displayScale).rounded())), max(1, Int((box.height * displayScale).rounded())))
+    }
+
+    /// The decoded image's longest side: enough device pixels for the box at
+    /// its object-fit (`cover` and `fill` scale the image until both axes fill
+    /// the box, so the longer one overflows it), as a browser decodes for the
+    /// size it paints. Before the metadata, the box's longest side.
+    func requestedPixel(metadata: RasterMetadata?) -> Int {
+        if let rendering = imageRendering, rendering != "auto", let metadata, !metadata.svg {
+            return max(metadata.sourceWidth, metadata.sourceHeight)
+        }
+        if isButtonRaster, let natural = metadata?.naturalSize {
+            return max(64, min(4096, Int(ceil(max(natural.width, natural.height) * displayScale))))
+        }
+        var longest = max(boundsSize.width, boundsSize.height)
+        if let natural = metadata?.naturalSize, natural.width > 0, natural.height > 0,
+           boundsSize.width > 0, boundsSize.height > 0 {
+            let x = boundsSize.width / natural.width, y = boundsSize.height / natural.height
+            let factor: CGFloat
+            switch objectFit {
+            case "contain": factor = min(x, y)
+            case "scale-down": factor = min(1, min(x, y))
+            case "none": factor = 1
+            default: factor = max(x, y)
+            }
+            longest = max(natural.width, natural.height) * factor
+        }
+        return max(64, min(4096, Int(ceil(longest * displayScale))))
+    }
+}
+
+struct RasterWantOutcome: Sendable {
+    let request: UInt64
+    let requestedPixel: Int
+    let offeredPixel: Int
+    let variant: UInt32
+    let decode: RasterDecodeKey
+    let aspect: [Int]
+    let requestedAt: Double
+}
+
+enum RasterWantPoll: Sendable {
+    case pending
+    case completed(RasterWantOutcome)
+    case deferred
+}
+
+/// What a view will ask for once its source's header is read, while alive
+/// (LLP 1178 D3). Strict leaf lock: never acquires `RasterBackend.lock` or
+/// calls into `exact_raster_*` while held.
+final class RasterWant: @unchecked Sendable {
+    enum Finish { case accepted, stale, dropped }
+    private enum State {
+        case pending(RasterWantSnapshot)
+        case submitting(RasterWantSnapshot, stale: Bool)
+        case completed(RasterWantOutcome)
+        case deferred
+        case killed
+    }
+    private let lock = NSLock()
+    let viewID: UInt32
+    let generation: Int
+    private var state: State
+
+    init(_ snapshot: RasterWantSnapshot) {
+        viewID = snapshot.viewID
+        generation = snapshot.generation
+        state = .pending(snapshot)
+    }
+
+    var isAlive: Bool {
+        lock.lock(); defer { lock.unlock() }
+        if case .killed = state { return false }
+        return true
+    }
+
+    func update(_ snapshot: RasterWantSnapshot) {
+        lock.lock(); defer { lock.unlock() }
+        switch state {
+        case .pending:
+            state = .pending(snapshot)
+        case .submitting(let original, let stale):
+            if !stale && snapshot != original { state = .submitting(original, stale: true) }
+        case .completed, .deferred, .killed:
+            break
+        }
+    }
+
+    @discardableResult func kill() -> UInt64 {
+        lock.lock()
+        let request: UInt64
+        if case .completed(let outcome) = state { request = outcome.request } else { request = 0 }
+        state = .killed
+        lock.unlock()
+        return request
+    }
+
+    func beginSubmit() -> RasterWantSnapshot? {
+        lock.lock(); defer { lock.unlock() }
+        guard case .pending(let snapshot) = state else { return nil }
+        state = .submitting(snapshot, stale: false)
+        return snapshot
+    }
+
+    func finishSubmit(_ outcome: RasterWantOutcome?) -> Finish {
+        lock.lock(); defer { lock.unlock() }
+        guard case .submitting(_, let stale) = state else { return .dropped }
+        if stale { state = .deferred; return .stale }
+        if let outcome { state = .completed(outcome); return .accepted }
+        state = .deferred
+        return .dropped
+    }
+
+    func deferToMain() {
+        lock.lock(); defer { lock.unlock() }
+        if case .pending = state { state = .deferred }
+    }
+
+    func poll() -> RasterWantPoll {
+        lock.lock(); defer { lock.unlock() }
+        switch state {
+        case .pending, .submitting:
+            return .pending
+        case .completed(let outcome):
+            state = .deferred
+            return .completed(outcome)
+        case .deferred, .killed:
+            return .deferred
+        }
+    }
+
+    func peekSubmitted() -> (request: UInt64, requestedAt: Double)? {
+        lock.lock(); defer { lock.unlock() }
+        guard case .completed(let outcome) = state else { return nil }
+        return (outcome.request, outcome.requestedAt)
+    }
 }
 
 final class RasterSource: RasterSourceOwner, @unchecked Sendable {
@@ -24,6 +184,9 @@ final class RasterSource: RasterSourceOwner, @unchecked Sendable {
     /// A remote source's downloaded body, or why not, for a worker to read
     /// the header of (`RasterBackend.inspectOne`).
     var fetched: Result<RasterInput, Error>?
+    /// Views waiting for this source's header so the worker can submit their
+    /// decode requests directly from `inspectOne` (LLP 1178 D3).
+    var wants: [RasterWant] = []
     var cancellation = RasterCancellation()
     var failure: String?
     /// Its download failed in a way asking again may mend: not before this
@@ -45,10 +208,11 @@ final class RasterSource: RasterSourceOwner, @unchecked Sendable {
         self.id = id; key = RasterSourceKey(name: name, resolver: ObjectIdentifier(resolver)); self.resolver = resolver
     }
 }
-/// What admission answered: a source, a cap that frees as inspections and
+/// What admission answered: a source (and whether its pending `Want` was
+/// registered while metadata was unread), a cap that frees as inspections and
 /// views finish (the caller waits), or a refusal no retry changes.
 enum RasterAcquire {
-    case source(RasterSource)
+    case source(RasterSource, wantRegistered: Bool)
     case busy
     case refused
 }
@@ -69,6 +233,8 @@ final class RasterBackend: @unchecked Sendable {
     static let defaultSourceLimit = 1152
     let sourceLimit: Int
     let metadataLimit: Int
+    private var budget: UInt64
+    private var hasDeferred = false
     var serial: UInt64 = 0
     var stopped = false
     var paused = false
@@ -79,13 +245,18 @@ final class RasterBackend: @unchecked Sendable {
     #if DEBUG
     /// Decodes still to fail as ImageIO's do on a busy system.
     var testDeclines = 0
+    private var hasTestRequest = false
+    private(set) var testWorkerRequests = 0
+    func setHasTestRequest(_ value: Bool) { lock.lock(); hasTestRequest = value; lock.unlock() }
     #endif
     private var budgetNotice: [UInt64] = []
-    init(id: UInt64, sourceLimit: Int = defaultSourceLimit, metadataLimit: Int = 64) {
-        self.id = id; self.sourceLimit = sourceLimit; self.metadataLimit = metadataLimit
+    init(id: UInt64, budget: UInt64 = RasterLoader.minimumBudget, sourceLimit: Int = defaultSourceLimit, metadataLimit: Int = 64) {
+        self.id = id; self.budget = budget; self.sourceLimit = sourceLimit; self.metadataLimit = metadataLimit
     }
+    func setBudget(_ bytes: UInt64) { lock.lock(); budget = bytes; lock.unlock() }
+    func setHasDeferred(_ value: Bool) { lock.lock(); hasDeferred = value; lock.unlock() }
 
-    func acquire(_ name: String, resolver: AssetResolver) -> RasterAcquire {
+    func acquire(_ name: String, resolver: AssetResolver, want: RasterWant? = nil) -> RasterAcquire {
         RasterWorkers.shared.start()
         var evicted: [RasterSource] = []
         lock.lock(); defer { lock.unlock(); retire(evicted) }
@@ -100,11 +271,17 @@ final class RasterBackend: @unchecked Sendable {
             // https://html.spec.whatwg.org/multipage/images.html#list-of-available-images
             cold.removeAll { $0 === source }
             source.users += 1
+            var registered = false
+            if let want, source.metadata == nil, source.failure == nil {
+                source.wants.removeAll { !$0.isAlive }
+                source.wants.append(want)
+                registered = true
+            }
             // Released before its header was read: a worker reads it now.
             if source.users == 1 && source.metadata == nil && source.failure == nil {
                 exact_raster_session_control(self.id, 5)
             }
-            return .source(source)
+            return .source(source, wantRegistered: registered)
         }
         var live = sources.values.compactMap(\.value)
         // Cold metadata is a cache, never what keeps a shown image out at the
@@ -119,10 +296,22 @@ final class RasterBackend: @unchecked Sendable {
         }
         serial += 1
         let source = RasterSource(id: serial, name: name, resolver: resolver)
-        source.users = 1; sources[serial] = WeakRasterSource(source); byName[key] = serial
+        source.users = 1
+        let registered = want != nil
+        if let want { source.wants.append(want) }
+        sources[serial] = WeakRasterSource(source); byName[key] = serial
         // A worker waiting on the gate wakes to read this source's metadata.
         exact_raster_session_control(id, 5)
-        return .source(source)
+        return .source(source, wantRegistered: registered)
+    }
+    /// Registers `want` on `source` if its header has not landed yet; returns
+    /// false once metadata or failure is present so the caller can plan now.
+    func want(_ source: RasterSource, _ want: RasterWant) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !stopped, !paused, source.metadata == nil, source.failure == nil else { return false }
+        source.wants.removeAll { !$0.isAlive || $0 === want }
+        source.wants.append(want)
+        return true
     }
     func release(_ id: UInt64) {
         lock.lock()
@@ -130,6 +319,7 @@ final class RasterBackend: @unchecked Sendable {
         var cancellation: RasterCancellation?
         if let source {
             source.users = max(0, source.users - 1)
+            source.wants.removeAll { !$0.isAlive }
             if source.users == 0 && source.inspecting { cancellation = source.cancellation }
             if source.users == 0 && source.metadata != nil && !cold.contains(where: { $0 === source }) { cold.append(source) }
         }
@@ -196,6 +386,7 @@ final class RasterBackend: @unchecked Sendable {
         let pending = pendingMetadataLocked()
         guard pending < metadataLimit else { lock.unlock(); return false }
         source.failure = nil; source.transient = nil; source.fetched = nil; source.metadata = nil; source.input = nil
+        source.wants.removeAll()
         // Asked again as its views are now (`urge`), not as they were.
         source.urgent = false
         lock.unlock()
@@ -256,29 +447,137 @@ final class RasterBackend: @unchecked Sendable {
             }
         }
         lock.lock()
-        if cancellation.isCancelled {
+        let pendingWants: [RasterWant]
+        let users: Int
+        let deferred = hasDeferred
+        #if DEBUG
+        let allowAsk = !stopped && !paused && !hasTestRequest
+        #else
+        let allowAsk = !stopped && !paused
+        #endif
+        let cancelled = cancellation.isCancelled
+        if cancelled {
             source.cancellation = RasterCancellation()
+            source.wants.removeAll { !$0.isAlive }
+            pendingWants = []
+            users = 0
         } else {
             source.metadata = metadata; source.input = input; source.failure = failure; source.transient = transient
+            pendingWants = source.wants; source.wants.removeAll()
+            users = source.users
         }
         source.inspecting = false
         metadataReads += 1
         if failure != nil { refusals += 1 }
         pruneLocked()
         lock.unlock()
-        wake()
+        var needWake = cancelled || failure != nil || deferred || !allowAsk
+        if !cancelled, let metadata, allowAsk {
+            let (submitted, wantNeedsWake) = askWants(pendingWants, source: source, metadata: metadata)
+            if wantNeedsWake || submitted < users { needWake = true }
+        } else {
+            for want in pendingWants { want.deferToMain() }
+        }
+        if needWake { wake() }
         return true
+    }
+    /// Submits decode requests on the worker for views that registered a
+    /// `Want` before the header landed (LLP 1178 D3), skipping the main-thread
+    /// hop between header read and decode. Defers to main when off-screen
+    /// parking or releasing off-screen views is needed, or when the core
+    /// refuses admission.
+    private func askWants(_ wants: [RasterWant], source: RasterSource, metadata: RasterMetadata) -> (submitted: Int, needsWake: Bool) {
+        var submitted = 0, needsWake = false
+        for want in wants {
+            guard let snap = want.beginSubmit() else { continue }
+            let offered = snap.requestedPixel(metadata: metadata)
+            var pixel = offered
+            lock.lock(); let currentBudget = budget; lock.unlock()
+            let used = exact_raster_stats(id)
+            let held = used.resident_bytes - min(used.resident_bytes, used.cold_bytes)
+            let available = Int(currentBudget - min(currentBudget, held))
+            let hdr = metadata.hdr && snap.allowsHDR
+            let aspect = snap.svgAspect(metadata: metadata)
+            var plan = RasterDecodePlan.fit(metadata, pixel: pixel, available: available, hdr: hdr, aspect: aspect)
+            if plan == nil || plan!.peakBytes > available {
+                // Off-screen views park on main; on-screen views ask main to
+                // release off-screen pictures first when other views hold bytes.
+                if !snap.mayShow || available < Int(currentBudget) {
+                    _ = want.finishSubmit(nil); needsWake = true; continue
+                }
+                guard let fitted = RasterDecodePlan.fitWithinBudget(metadata, upTo: pixel, available: available, hdr: hdr, aspect: aspect) else {
+                    _ = want.finishSubmit(nil); needsWake = true; continue
+                }
+                pixel = fitted.pixel; plan = fitted.plan
+            }
+            guard var plan else { _ = want.finishSubmit(nil); needsWake = true; continue }
+            let decodeKey = RasterDecodeKey(width: plan.width, height: plan.height, variant: plan.variant)
+            if metadata.svg {
+                plan.scale = Double(snap.displayScale)
+                noteScale(source, decodeKey, plan.scale)
+            }
+            var demand = ExactRasterDemand()
+            demand.view = UInt64(snap.viewID); demand.view_generation = UInt64(snap.generation)
+            demand.source = source.id; demand.generation = source.id
+            demand.width = UInt32(plan.width); demand.height = UInt32(plan.height)
+            demand.priority = snap.mayShow ? 0 : 1
+            demand.natural_width = UInt32(metadata.naturalSize.width); demand.natural_height = UInt32(metadata.naturalSize.height)
+            demand.encoded_bytes = UInt64(metadata.encodedBytes); demand.header_bytes = UInt64(metadata.headerBytes)
+            demand.stride = UInt64(plan.stride); demand.scratch_bytes = UInt64(plan.scratchBytes)
+            demand.variant = plan.variant
+            lock.lock()
+            #if DEBUG
+            let allow = !stopped && !paused && !hasTestRequest
+            #else
+            let allow = !stopped && !paused
+            #endif
+            lock.unlock()
+            guard allow else { _ = want.finishSubmit(nil); needsWake = true; continue }
+            guard want.isAlive else { _ = want.finishSubmit(nil); continue }
+            let request = exact_raster_request(id, demand)
+            guard request != 0 else { _ = want.finishSubmit(nil); needsWake = true; continue }
+            let outcome = RasterWantOutcome(
+                request: request,
+                requestedPixel: pixel,
+                offeredPixel: offered,
+                variant: plan.variant,
+                decode: decodeKey,
+                aspect: aspect.map { [$0.0, $0.1] } ?? [],
+                requestedAt: CACurrentMediaTime()
+            )
+            switch want.finishSubmit(outcome) {
+            case .accepted:
+                break
+            case .stale:
+                exact_raster_cancel(id, request)
+                needsWake = true
+                continue
+            case .dropped:
+                exact_raster_cancel(id, request)
+                continue
+            }
+            #if DEBUG
+            lock.lock(); testWorkerRequests += 1; lock.unlock()
+            #endif
+            submitted += 1
+            // A cache hit, budget wait, or immediate failure has no decode
+            // completion to wake main.
+            let state = exact_raster_status(id, request)
+            if state == 2 || state >= 4 { needsWake = true }
+        }
+        return (submitted, needsWake)
     }
     /// A remote source's body arrived: a worker reads its header next. One
     /// let go of meanwhile is asked for again from the start, and the room
     /// it held at the metadata cap may admit a waiting image.
     private func downloaded(_ source: RasterSource, _ cancellation: RasterCancellation, _ result: Result<RasterInput, Error>) {
         lock.lock()
-        if cancellation.isCancelled { source.cancellation = RasterCancellation() } else { source.fetched = result }
+        let cancelled = cancellation.isCancelled
+        if cancelled { source.cancellation = RasterCancellation() } else { source.fetched = result }
         source.inspecting = false
         lock.unlock()
         exact_raster_session_control(id, 5)
-        wake()
+        if cancelled { wake() }
     }
     func decode(_ work: ExactRasterWork) {
         // Pixels are made on a worker only: no pass on main, a mount pass included, decodes.
@@ -362,18 +661,37 @@ final class RasterBackend: @unchecked Sendable {
         lock.lock(); stopped = stop
         let owners = sources.values.compactMap(\.value)
         let cancellations = owners.map(\.cancellation)
+        let wants = owners.flatMap { source -> [RasterWant] in
+            let pending = source.wants; source.wants.removeAll(); return pending
+        }
         let evicted = cold; cold.removeAll()
-        sources.removeAll(); byName.removeAll(); lock.unlock()
+        sources.removeAll(); byName.removeAll(); hasDeferred = false; lock.unlock()
+        for want in wants {
+            let req = want.kill()
+            if req != 0 { exact_raster_cancel(id, req) }
+        }
         cancellations.forEach { $0.cancel() }
         withExtendedLifetime(evicted) {}
         withExtendedLifetime(owners) {}
     }
     func setPaused(_ paused: Bool) {
         lock.lock(); self.paused = paused
+        var wants: [RasterWant] = []
         // Asked again on resume as its views are then (`urge`).
-        if paused { sources.values.compactMap(\.value).forEach { $0.urgent = false } }
+        if paused {
+            for source in sources.values.compactMap(\.value) {
+                source.urgent = false
+                wants += source.wants
+                source.wants.removeAll()
+            }
+        }
         let cancellations = paused ? sources.values.compactMap(\.value).filter(\.inspecting).map(\.cancellation) : []
-        lock.unlock(); cancellations.forEach { $0.cancel() }
+        lock.unlock()
+        for want in wants {
+            let req = want.kill()
+            if req != 0 { exact_raster_cancel(id, req) }
+        }
+        cancellations.forEach { $0.cancel() }
     }
     func trim(keeping bytes: UInt64 = 0) {
         lock.lock()

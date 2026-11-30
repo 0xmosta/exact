@@ -15,12 +15,14 @@ final class RasterInputIOSTests: XCTestCase {
         defer { session.destroy(); window.isHidden = true }
         let loader = try XCTUnwrap(session.rasters as? RasterLoader)
 
+        let reads = RasterMetadata.testHeaderReads
         mountPictures([(1, 64)], source: source, in: presenter)
         waitFor("the bundled JPEG decodes") {
             presenter.views[1]?.raster != nil && loader.diagnostics["decoded"] as? Int == 1
         }
         let picture = ObjectIdentifier(try XCTUnwrap(presenter.views[1]?.raster?.image.image))
         XCTAssertEqual(loader.diagnostics["metadataReads"] as? Int, 1)
+        XCTAssertEqual(RasterMetadata.testHeaderReads - reads, 1, "bundled files skip redundant metadata recheck on decode")
         presenter.apply(wireBatch([["op": "destroy", "id": 1]]))
         XCTAssertEqual(exact_raster_stats(loader.id).cold_entries, 1)
         loader.trimCold()

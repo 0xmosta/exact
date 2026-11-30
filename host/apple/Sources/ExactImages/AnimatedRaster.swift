@@ -29,10 +29,21 @@ final class RasterAnimation: @unchecked Sendable {
 
     /// A GIF or WebP with more than one frame; nil for anything else (a
     /// still, or an animated PNG, whose first frame paints as before).
-    static func read(_ source: CGImageSource, file: FileHandle, plan: RasterDecodePlan, owner: (any RasterSourceOwner)?) -> RasterAnimation? {
+    /// File-backed inputs duplicate the open descriptor so path replacement
+    /// cannot swap frames; in-memory payloads wrap their bytes directly.
+    static func read(_ source: CGImageSource, file: FileHandle?, bytes: Data? = nil, plan: RasterDecodePlan, owner: (any RasterSourceOwner)?) -> RasterAnimation? {
         guard let type = CGImageSourceGetType(source) as String?, type == "com.compuserve.gif" || type == "org.webmproject.webp" else { return nil }
         let count = CGImageSourceGetCount(source)
-        guard count > 1, let provider = FileImageSource.provider(file) else { return nil }
+        guard count > 1 else { return nil }
+        let provider: CGDataProvider
+        if let file {
+            guard let fileProvider = FileImageSource.provider(file) else { return nil }
+            provider = fileProvider
+        } else if let bytes, let dataProvider = CGDataProvider(data: bytes as CFData) {
+            provider = dataProvider
+        } else {
+            return nil
+        }
         let webp = type == "org.webmproject.webp"
         let key = webp ? kCGImagePropertyWebPDictionary : kCGImagePropertyGIFDictionary
         let properties = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]

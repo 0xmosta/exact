@@ -79,11 +79,13 @@ final class Canvas2DImageTests: XCTestCase {
 
     func testReplacedImageHandlesDrawThePublishedPixels() throws {
         let host = Canvas2DHost()
+        let lock = NSLock()
         var bytes = Data()
-        host.assetBytes = { _ in bytes }
+        host.assetBytes = { _ in lock.withLock { bytes } }
         for color: [UInt8] in [[255, 0, 0, 255], [0, 255, 0, 255]] {
             let image = try XCTUnwrap(Canvas2DSpace.srgb8.image(color, width: 1, height: 1))
-            bytes = try XCTUnwrap(canvas2DEncode(image, type: "image/png", quality: nil))
+            let encoded = try XCTUnwrap(canvas2DEncode(image, type: "image/png", quality: nil))
+            lock.withLock { bytes = encoded }
             let loaded = expectation(description: "published pixels decoded")
             host.onImage = { _, _ in loaded.fulfill() }
             if host.canvasImage("p") == nil { host.load(["p"]) }
@@ -96,15 +98,17 @@ final class Canvas2DImageTests: XCTestCase {
 
     func testAHandleWhoseFileWasMissingDecodesItOncePublished() throws {
         let host = Canvas2DHost()
+        let lock = NSLock()
         var bytes: Data?
-        host.assetBytes = { _ in bytes }
+        host.assetBytes = { _ in lock.withLock { bytes } }
         let missing = expectation(description: "missing file reported")
         host.onImage = { _, image in XCTAssertNil(image); missing.fulfill() }
         host.load(["p"])
         wait(for: [missing], timeout: 10)
         let color: [UInt8] = [0, 0, 255, 255]
         let image = try XCTUnwrap(Canvas2DSpace.srgb8.image(color, width: 1, height: 1))
-        bytes = try XCTUnwrap(canvas2DEncode(image, type: "image/png", quality: nil))
+        let encoded = try XCTUnwrap(canvas2DEncode(image, type: "image/png", quality: nil))
+        lock.withLock { bytes = encoded }
         let loaded = expectation(description: "published pixels decoded")
         host.onImage = { _, image in XCTAssertNotNil(image); loaded.fulfill() }
         host.pictureChanged("p")
@@ -118,8 +122,9 @@ final class Canvas2DImageTests: XCTestCase {
         let host = Canvas2DHost()
         let image = try XCTUnwrap(Canvas2DSpace.srgb8.image([0, 0, 255, 255], width: 1, height: 1))
         let png = try XCTUnwrap(canvas2DEncode(image, type: "image/png", quality: nil))
+        let lock = NSLock()
         var published = false
-        host.assetBytes = { src in src == "decoded" || published ? png : nil }
+        host.assetBytes = { src in src == "decoded" || lock.withLock { published } ? png : nil }
         let answered = expectation(description: "both answered")
         answered.expectedFulfillmentCount = 2
         host.onImage = { _, _ in answered.fulfill() }
@@ -128,10 +133,33 @@ final class Canvas2DImageTests: XCTestCase {
         XCTAssertNotNil(host.canvasImage("decoded"))
         host.drop(["failed", "decoded"])
         XCTAssertNil(host.canvasImage("decoded"))
-        published = true
+        lock.withLock { published = true }
         host.pictureChanged("failed")
         host.pictureChanged("decoded")
         XCTAssertEqual(host.loadingCount, 0)
+    }
+
+    func testLocalAssetBytesReadRunsOffTheMainThread() throws {
+        XCTAssertTrue(Thread.isMainThread)
+        let host = Canvas2DHost(), bytes = try jpeg(orientation: nil)
+        let lock = NSLock()
+        var readOnMain: Bool?
+        var requestedName: String?
+        host.assetBytes = { name in
+            lock.withLock { readOnMain = Thread.isMainThread; requestedName = name }
+            return bytes
+        }
+        let loaded = expectation(description: "local handle decoded off main")
+        host.onImage = { src, image in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertEqual(src, "/assets/hero.jpg")
+            XCTAssertNotNil(image)
+            loaded.fulfill()
+        }
+        host.load(["/assets/hero.jpg"])
+        wait(for: [loaded], timeout: 10)
+        XCTAssertEqual(lock.withLock { readOnMain }, false, "assetBytes must not run synchronously on main")
+        XCTAssertEqual(lock.withLock { requestedName }, "assets/hero.jpg")
     }
 
     func testImageHandlesReportAndDrawAllExifOrientationsAtFullSize() throws {

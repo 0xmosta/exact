@@ -23,20 +23,43 @@ package final class RasterCancellation: @unchecked Sendable {
     }
 }
 
-/// Workers keep a descriptor, never a queued encoded Data closure. Complete
-/// resolvers still verify through their existing bytes/url path. Remote inputs
-/// spool to a bounded temporary file and are reused for metadata and decode.
+/// Workers keep a descriptor or a bounded remote payload, never a queued
+/// encoded Data closure. Complete resolvers verify through their private
+/// generation files. Small remote bodies stay in memory; large remote bodies
+/// and `data:` sources spool to a bounded temporary file reused for metadata
+/// and decode.
 package final class RasterInput: @unchecked Sendable {
     static var httpCacheUsage: [String: Int] { RasterDownload.cacheUsage }
     /// A `data:` source's bound, in bytes of URL text, on every host (LLP 1011
     /// §2; `exact_raster::MAX_DATA_URL_BYTES`, the web hosts' `DATA_LIMIT`).
     static let dataLimit = 1024 * 1024
+    /// Remote payloads up to this size stay in memory rather than writing and
+    /// re-reading a temporary spool file on the download queue.
+    static let defaultSpoolThreshold = 2 * 1024 * 1024
+    #if DEBUG
+    private static let spoolThresholdLock = NSLock()
+    nonisolated(unsafe) private static var spoolThresholdOverride: Int?
+    static var testSpoolThreshold: Int? {
+        get { spoolThresholdLock.lock(); defer { spoolThresholdLock.unlock() }; return spoolThresholdOverride }
+        set { spoolThresholdLock.lock(); defer { spoolThresholdLock.unlock() }; spoolThresholdOverride = newValue }
+    }
+    #endif
+    static var spoolThreshold: Int {
+        #if DEBUG
+        if let override = testSpoolThreshold { return override }
+        #endif
+        return defaultSpoolThreshold
+    }
     let url: URL
     let encodedBytes: Int
     private let temporary: Bool
-    /// Completed private spools keep the bytes their metadata described.
-    var rechecksMetadata: Bool { !temporary }
-    /// Private spools and installed bundle files can keep their source and cold decodes at rest.
+    private let memoryBytes: Data?
+    var isSpooled: Bool { temporary }
+    /// Mutable files (`app:/`, development asset directories) may change
+    /// between header read and decode; private spools, in-memory remote bodies,
+    /// signed bundle files, and verified complete-generation files cannot.
+    let rechecksMetadata: Bool
+    /// Immutable inputs can keep their source and cold decodes at rest.
     let reusableAtRest: Bool
     /// The asset catalog's name for this file, when it is the launch image
     /// the catalog was built from (`ExactLaunchImageSource` and its bytes'
@@ -55,10 +78,27 @@ package final class RasterInput: @unchecked Sendable {
     /// An `app:/` source's path: each read opens it again through no link
     /// (`AppFiles.open`), never by `url`.
     private let appFile: String?
-    private init(url: URL, encodedBytes: Int, temporary: Bool, bundled: Bool = false, catalog: String? = nil, status: (RasterHTTPStatus, URL)? = nil, appFile: String? = nil) {
-        self.url = url; self.encodedBytes = encodedBytes; self.temporary = temporary; self.catalog = catalog; self.appFile = appFile
-        reusableAtRest = temporary || bundled
+    private init(url: URL, encodedBytes: Int, temporary: Bool, immutable: Bool = false, catalog: String? = nil, status: (RasterHTTPStatus, URL)? = nil, appFile: String? = nil) {
+        self.url = url; self.encodedBytes = encodedBytes; self.temporary = temporary; self.memoryBytes = nil
+        self.catalog = catalog; self.appFile = appFile
+        let fixed = temporary || immutable
+        rechecksMetadata = !fixed
+        reusableAtRest = fixed
         self.status = status.map { (code: $0.0, from: $0.1) }
+    }
+    private init(memory bytes: Data, status: (RasterHTTPStatus, URL)? = nil) {
+        url = URL(fileURLWithPath: "/dev/null"); encodedBytes = bytes.count; temporary = false; memoryBytes = bytes
+        catalog = nil; appFile = nil
+        rechecksMetadata = false
+        reusableAtRest = true
+        self.status = status.map { (code: $0.0, from: $0.1) }
+    }
+    private static func fromDownload(_ payload: RasterPayload, url: URL, status: RasterHTTPStatus?) -> RasterInput {
+        let info = status.map { ($0, url) }
+        switch payload {
+        case .memory(let data): return RasterInput(memory: data, status: info)
+        case .spool(let file, let count): return RasterInput(url: file, encodedBytes: count, temporary: true, status: info)
+        }
     }
     private func handle() throws -> FileHandle {
         guard let appFile else { return try FileHandle(forReadingFrom: url) }
@@ -134,17 +174,19 @@ package final class RasterInput: @unchecked Sendable {
         }
         if let url = URL(string: name), let scheme = url.scheme {
             guard scheme == "https" || scheme == "http" else { throw RasterFailure.unresolved }
-            let download = try RasterDownload(url: url)
-            let (file, count, status) = try download.run(cancellation)
-            return RasterInput(url: file, encodedBytes: count, temporary: true, status: status.map { ($0, url) })
+            let download = RasterDownload(url: url)
+            let (payload, status) = try download.run(cancellation)
+            return Self.fromDownload(payload, url: url, status: status)
         }
         guard let url = resolver.url(name, maximumBytes: RasterMetadata.encodedLimit) else { throw RasterFailure.unresolved }
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         guard values.isRegularFile == true, let count = values.fileSize,
               count > 0, count <= RasterMetadata.encodedLimit else { throw RasterFailure.encodedLimit }
-        // The embedded resolver already resolves symlinks in the returned URL
+        // The embedded resolver already resolves symlinks in the returned URL.
+        // Complete generations materialize verified 0o400 files in a private
+        // generation-unique directory that never mutates.
         let bundled = !resolver.isComplete && installedBundlePrefix.map { url.path.hasPrefix($0) } == true
-        return RasterInput(url: url, encodedBytes: count, temporary: false, bundled: bundled,
+        return RasterInput(url: url, encodedBytes: count, temporary: false, immutable: bundled || resolver.isComplete,
                            catalog: name == launchSource && launchDigest != nil ? launchImage : nil)
     }
     /// The URL of an `http:` or `https:` source, which `fetch` downloads.
@@ -153,17 +195,16 @@ package final class RasterInput: @unchecked Sendable {
         return url
     }
     /// Downloads a remote source without waiting for it: `done` gets its
-    /// spooled input, or why not, on the download's queue (or at once, for
-    /// a response already stored). Many download at a time over the
-    /// process's shared connections, as a browser's images do.
-    /// An `urgent` one (a picture that fills the screen, asked as it starts)
-    /// goes first, with the longer whole-load bound (`RasterRetry`).
+    /// input (in memory up to `spoolThreshold`, spooled above), or why not, on
+    /// the download's queue (or at once, for a response already stored). Many
+    /// download at a time over the process's shared connections, as a
+    /// browser's images do. An `urgent` one (a picture that fills the screen,
+    /// asked as it starts) goes first, with the longer whole-load bound
+    /// (`RasterRetry`).
     package static func fetch(_ url: URL, urgent: (() -> Bool)? = nil, cancellation: RasterCancellation, done: @escaping (Result<RasterInput, Error>) -> Void) {
-        do {
-            try RasterDownload(url: url, urgency: urgent).start(cancellation) { result in
-                done(result.map { RasterInput(url: $0.0, encodedBytes: $0.1, temporary: true, status: $0.2.map { ($0, url) }) })
-            }
-        } catch { done(.failure(error)) }
+        RasterDownload(url: url, urgency: urgent).start(cancellation) { result in
+            done(result.map { Self.fromDownload($0.0, url: url, status: $0.1) })
+        }
     }
     /// Every download of `url` under way now fills the screen: it goes first,
     /// with the longer whole-load bound from its ask (one about to start asks
@@ -192,6 +233,9 @@ package final class RasterInput: @unchecked Sendable {
             return try RasterMetadata.validated(width: decoded.width, height: decoded.height, orientation: 1,
                                                 encodedBytes: encodedBytes, headerBytes: 1, deep: decoded.bitsPerComponent > 8)
         }
+        if let memoryBytes {
+            return try RasterMetadata.read(prefix: memoryBytes.prefix(RasterMetadata.headerLimit), encodedBytes: encodedBytes)
+        }
         let file = try handle()
         defer { try? file.close() }
         // The launch image's name: the whole file is read once (only under
@@ -211,9 +255,11 @@ package final class RasterInput: @unchecked Sendable {
     package func bytes() throws -> Data {
         try withBytes { bytes, _ in bytes }
     }
-    /// The decode and its animation use the same opened file. The animation
-    /// duplicates the descriptor before this read closes it.
-    func withBytes<T>(_ body: (Data, FileHandle) throws -> T) throws -> T {
+    /// The decode and its animation use the same opened file (or in-memory
+    /// payload). For file-backed inputs, the animation duplicates the
+    /// descriptor before this read closes it.
+    func withBytes<T>(_ body: (Data, FileHandle?) throws -> T) throws -> T {
+        if let memoryBytes { return try body(memoryBytes, nil) }
         let file = try handle()
         defer { try? file.close() }
         // A changed file cannot make readToEnd allocate an unbounded buffer.
@@ -223,6 +269,11 @@ package final class RasterInput: @unchecked Sendable {
         guard bytes.count == encodedBytes else { throw RasterFailure.decode }
         return try body(bytes, file)
     }
+}
+
+private enum RasterPayload {
+    case memory(Data)
+    case spool(URL, Int)
 }
 
 /// A response that is not 2xx: its status is the image's `error` when it
@@ -237,10 +288,10 @@ struct RasterHTTPStatus: Error, CustomStringConvertible {
 
 private final class RasterDownload: NSObject, @unchecked Sendable {
     // Encoded HTTP responses are separate from the decoded-raster ledger.
-    // Keep them across process restarts without another in-memory image cache,
-    // under the app's own bundle id, as `URLCache.shared` keeps its: an app
-    // outside the sandbox shares `~/Library/Caches` with every other.
-    static let responseCache = URLCache(memoryCapacity: 0, diskCapacity: 64 * 1024 * 1024,
+    // Keep a bounded 8 MiB in-memory tier over the 64 MiB disk cache under the
+    // app's own bundle id, as `URLCache.shared` keeps its: an app outside the
+    // sandbox shares `~/Library/Caches` with every other.
+    static let responseCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 64 * 1024 * 1024,
         directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "exact", isDirectory: true)
             .appendingPathComponent("exact-raster-http", isDirectory: true))
@@ -249,14 +300,18 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
          "diskBytes": responseCache.currentDiskUsage, "diskCapacity": responseCache.diskCapacity]
     }
     fileprivate let url: URL
-    private let destination: URL
-    private let file: FileHandle
+    private let threshold: Int
+    private var destination: URL?
+    private var file: FileHandle?
+    private var buffer = Data()
+    private var shouldSpool = false
+    private var spooled = false
     private var count = 0
     private var failure: Error?
     /// A response that was not 2xx, whose body is downloaded all the same.
     private var status: RasterHTTPStatus?
     private var cancellation: RasterCancellation?
-    private var done: ((Result<(URL, Int, RasterHTTPStatus?), Error>) -> Void)?
+    private var done: ((Result<(RasterPayload, RasterHTTPStatus?), Error>) -> Void)?
     private let policy: URLRequest.CachePolicy
     /// A picture that fills the screen: its task goes first and its whole
     /// load has the longer bound, from when it was asked for (`promote`).
@@ -269,43 +324,45 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
     fileprivate var task: URLSessionDataTask?
     private var bound: DispatchSourceTimer?
     private var armed = 0
-    init(url: URL, policy: URLRequest.CachePolicy = .useProtocolCachePolicy, urgency: (() -> Bool)? = nil) throws {
+    init(url: URL, policy: URLRequest.CachePolicy = .useProtocolCachePolicy, urgency: (() -> Bool)? = nil) {
         self.url = url
         self.policy = policy
         self.urgency = urgency
-        destination = try RasterSpool.file()
-        // (The spool, which asking again may mend: not a raster refusal.)
-        guard FileManager.default.createFile(atPath: destination.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
-        file = try FileHandle(forWritingTo: destination)
+        self.threshold = RasterInput.spoolThreshold
         super.init()
     }
     /// Waits for `start`'s answer.
-    func run(_ cancellation: RasterCancellation) throws -> (URL, Int, RasterHTTPStatus?) {
+    func run(_ cancellation: RasterCancellation) throws -> (RasterPayload, RasterHTTPStatus?) {
         let finished = DispatchSemaphore(value: 0)
-        var outcome: Result<(URL, Int, RasterHTTPStatus?), Error> = .failure(RasterFailure.decode)
+        var outcome: Result<(RasterPayload, RasterHTTPStatus?), Error> = .failure(RasterFailure.decode)
         start(cancellation) { outcome = $0; finished.signal() }
         finished.wait() // bounded by URLSession's resource timeout
         return try outcome.get()
     }
-    /// Downloads into the spool file and answers once, on the sessions'
-    /// queue, or at once for a stored response it may show.
-    func start(_ cancellation: RasterCancellation, done: @escaping (Result<(URL, Int, RasterHTTPStatus?), Error>) -> Void) {
+    /// Downloads into memory (or spills to a spool file past `threshold`) and
+    /// answers once, on the sessions' queue, or at once for a stored response
+    /// it may show.
+    func start(_ cancellation: RasterCancellation, done: @escaping (Result<(RasterPayload, RasterHTTPStatus?), Error>) -> Void) {
         // Show a stored response that is stale but within its
         // `stale-while-revalidate` window now and refresh it behind, as a
         // browser does (RFC 5861): URLCache knows only freshness, so it would
         // wait on the network for an image it already holds.
         if policy == .useProtocolCachePolicy, let data = Self.staleWithinWindow(url) {
-            do { try file.write(contentsOf: data); try file.close() } catch {
-                try? FileManager.default.removeItem(at: destination); return done(.failure(error))
-            }
-            count = data.count
             Self.revalidate(url)
-            return done(.success((destination, count, nil)))
+            if data.count <= threshold {
+                return done(.success((.memory(data), nil)))
+            }
+            do {
+                let dest = try RasterSpool.file()
+                try data.write(to: dest, options: .atomic)
+                return done(.success((.spool(dest, data.count), nil)))
+            } catch {
+                return done(.failure(error))
+            }
         }
         // A server that said when to ask again is not asked sooner, by any
         // source of the URL (LLP 1011 §4).
         if let cooling = RasterDownloads.shared.cooling(url) {
-            try? file.close(); try? FileManager.default.removeItem(at: destination)
             return done(.failure(cooling))
         }
         self.done = done; self.cancellation = cancellation
@@ -319,6 +376,28 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
             arm()
         }
         task.resume()
+    }
+    /// Opens a private spool file and flushes any buffered prefix into it.
+    /// On the sessions' queue.
+    private func spillToSpool() throws {
+        guard !spooled else { return }
+        let dest = try RasterSpool.file()
+        // (The spool, which asking again may mend: not a raster refusal.)
+        guard FileManager.default.createFile(atPath: dest.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let handle = try FileHandle(forWritingTo: dest)
+        do {
+            if !buffer.isEmpty { try handle.write(contentsOf: buffer) }
+        } catch {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: dest)
+            throw error
+        }
+        buffer = Data()
+        destination = dest
+        file = handle
+        spooled = true
     }
     /// The whole load's bound, from when it was asked for: past it the task
     /// fails as timed out. On the sessions' queue.
@@ -346,18 +425,27 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
     private func finish() {
         cancellation?.clear()
         bound?.cancel(); bound = nil; armed += 1
-        try? file.close()
+        try? file?.close(); file = nil
         let answer = done; done = nil
         if let failure {
+            buffer = Data()
             if let status = failure as? RasterHTTPStatus, let at = status.retryAfter { RasterDownloads.shared.cool(url, until: at, status) }
-            try? FileManager.default.removeItem(at: destination); answer?(.failure(failure)); return
+            if let destination { try? FileManager.default.removeItem(at: destination) }
+            answer?(.failure(failure)); return
         }
         guard count > 0 else {
+            buffer = Data()
             // A status with no body is that status, its `Retry-After` kept.
             if let status, let at = status.retryAfter { RasterDownloads.shared.cool(url, until: at, status) }
-            try? FileManager.default.removeItem(at: destination); answer?(.failure(status ?? RasterEmptyResponse())); return
+            if let destination { try? FileManager.default.removeItem(at: destination) }
+            answer?(.failure(status ?? RasterEmptyResponse())); return
         }
-        answer?(.success((destination, count, status)))
+        if let destination {
+            answer?(.success((.spool(destination, count), status)))
+        } else {
+            let bytes = buffer; buffer = Data()
+            answer?(.success((.memory(bytes), status)))
+        }
     }
     /// The stored body for `url` when it is stale but may still be shown:
     /// its age past `max-age` and within `stale-while-revalidate`, no
@@ -397,8 +485,8 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
         guard revalidatingLock.withLock({ revalidating.insert(url).inserted }) else { return }
         refreshes.addOperation {
             defer { revalidatingLock.withLock { _ = revalidating.remove(url) } }
-            guard let (file, _, _) = try? RasterDownload(url: url, policy: .reloadRevalidatingCacheData).run(RasterCancellation()) else { return }
-            try? FileManager.default.removeItem(at: file)
+            guard let (payload, _) = try? RasterDownload(url: url, policy: .reloadRevalidatingCacheData).run(RasterCancellation()) else { return }
+            if case .spool(let file, _) = payload { try? FileManager.default.removeItem(at: file) }
         }
     }
     private static let revalidatingLock = NSLock()
@@ -432,6 +520,11 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
         guard response.expectedContentLength <= RasterMetadata.encodedLimit else {
             failure = RasterFailure.encodedLimit; completionHandler(.cancel); return
         }
+        if response.expectedContentLength > threshold {
+            shouldSpool = true
+        } else if response.expectedContentLength > 0 {
+            buffer.reserveCapacity(Int(response.expectedContentLength))
+        }
         // RFC 9111 §4.2.3's corrected initial age: by its `Date` (none is now),
         // or its `Age` plus the time the request took, whichever is larger. A
         // `Date` in a form this does not read (RFC 850, asctime) leaves it
@@ -464,8 +557,16 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
         guard data.count <= RasterMetadata.encodedLimit - count else {
             failure = RasterFailure.encodedLimit; dataTask.cancel(); return
         }
-        do { try file.write(contentsOf: data); count += data.count }
-        catch { failure = error; dataTask.cancel() }
+        if spooled || shouldSpool || count + data.count > threshold {
+            do {
+                if !spooled { try spillToSpool() }
+                try file?.write(contentsOf: data)
+                count += data.count
+            } catch { failure = error; dataTask.cancel() }
+        } else {
+            buffer.append(data)
+            count += data.count
+        }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         failure = failure ?? error; finish()
