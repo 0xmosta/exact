@@ -70,6 +70,7 @@ pub mod params;
 mod popover_surface;
 mod prose;
 mod provenance;
+mod prune;
 mod resource_args;
 mod roles;
 mod root_names;
@@ -123,55 +124,10 @@ pub use states::PRESS_OPACITY_TO;
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{names_tokens_outside_views, vocab as forma_vocab};
 
-/// The base scale's names (LLP 1121 stage 11, the lead's ruling 2).
-pub const BASE_SCALE: [&str; 9] = theme::packages::BASE;
-
-/// A line of a design joined with its packages' (LLP 1121 D11): the
-/// package design's index and its line in that file; none for the app's.
-pub fn package_line(line: u32) -> Option<(usize, u32)> {
-    theme::packages::band(line)
-}
-
-/// `design` (the app's, or none) with its packages' designs' tokens joined,
-/// as the build folds them (LLP 1121 D11); what it refuses of them is the
-/// build's to say.
-pub fn with_package_designs(
-    design: Option<exact_forma::Design>,
-    packages: &[contract_syntax::DesignSource],
-) -> Option<exact_forma::Design> {
-    theme::packages::merge(design, packages).0
-}
-
-/// [`with_package_designs`], and what the build refuses of the packages'
-/// designs before the fold (each at its line in its file).
-pub fn join_package_designs(
-    design: Option<exact_forma::Design>,
-    packages: &[contract_syntax::DesignSource],
-) -> (Option<exact_forma::Design>, Vec<LowerError>) {
-    theme::packages::merge(design, packages)
-}
-
-/// What the build refuses of a folded joined design's package tokens: a
-/// name, a pair or a dial that isn't theirs to name (LLP 1121 D11).
-pub fn package_references(
-    folding: &exact_forma::Folding,
-    packages: &[contract_syntax::DesignSource],
-    all: &[params::ParamToken],
-    identities: &[String],
-) -> Vec<LowerError> {
-    theme::packages::references(folding, packages, all, identities)
-}
-
-/// Package `band`'s `line` as a joined design numbers it, and a message's
-/// `line N` in a band as its file's line (LLP 1121 D11).
-pub fn package_band_line(band: usize, line: u32) -> u32 {
-    theme::packages::banded(band, line)
-}
-
-/// A message with each `line N` in a package's band as that file's line.
-pub fn package_unband(message: &str) -> String {
-    theme::packages::unband(message)
-}
+pub use theme::packages::{
+    join_package_designs, package_band_line, package_line, package_references, package_unband,
+    with_package_designs, BASE_SCALE,
+};
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::{
     before_view, first_refusal, offer_design_scan, retention_only, take_design_scan,
@@ -396,6 +352,8 @@ pub fn lower_all(
             span: checked.expanded.root.span,
         }]);
     }
+    let pruned = prune::prune_checked(checked);
+    let checked = pruned.as_ref().unwrap_or(checked);
     let (mut asset_errors, mut notes) = asset_root
         .filter(|_| !theme::retained::stops_at_retention())
         .map(|root| {
@@ -416,9 +374,13 @@ pub fn lower_all(
     asset_errors.extend(routes::placed(checked, &mut notes));
     if let Some((selection, out)) = warned {
         // Lowering's refusals hold the placement warning (`warnings::with_text_styles`)
-        let refused = result.is_err();
-        let earned = warnings::with_text_styles(checked, &text_styles, refused, notes, selection);
-        out.extend(earned);
+        out.extend(warnings::with_text_styles(
+            checked,
+            &text_styles,
+            result.is_err(),
+            notes,
+            selection,
+        ));
     }
     asset_errors.extend(warnings::header_bar::refused(checked, profile));
     let result = match result {

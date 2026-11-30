@@ -528,6 +528,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 body: call_marked(with_captures(body, &held), &called),
                 span: a.span,
             },
+            owner,
             instance,
         ));
     }

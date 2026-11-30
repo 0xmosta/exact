@@ -516,3 +516,53 @@ impl crate::Lowerer<'_> {
         merged.map(|design| (design, origin))
     }
 }
+
+/// The base scale's names (LLP 1121 stage 11, the lead's ruling 2).
+pub const BASE_SCALE: [&str; 9] = BASE;
+
+/// A line of a design joined with its packages' (LLP 1121 D11): the
+/// package design's index and its line in that file; none for the app's.
+pub fn package_line(line: u32) -> Option<(usize, u32)> {
+    band(line)
+}
+
+/// `design` (the app's, or none) with its packages' designs' tokens joined,
+/// as the build folds them (LLP 1121 D11); what it refuses of them is the
+/// build's to say.
+pub fn with_package_designs(
+    design: Option<exact_forma::Design>,
+    packages: &[contract_syntax::DesignSource],
+) -> Option<exact_forma::Design> {
+    merge(design, packages).0
+}
+
+/// [`with_package_designs`], and what the build refuses of the packages'
+/// designs before the fold (each at its line in its file).
+pub fn join_package_designs(
+    design: Option<exact_forma::Design>,
+    packages: &[contract_syntax::DesignSource],
+) -> (Option<exact_forma::Design>, Vec<LowerError>) {
+    merge(design, packages)
+}
+
+/// What the build refuses of a folded joined design's package tokens: a
+/// name, a pair or a dial that isn't theirs to name (LLP 1121 D11).
+pub fn package_references(
+    folding: &exact_forma::Folding,
+    packages: &[contract_syntax::DesignSource],
+    all: &[crate::params::ParamToken],
+    identities: &[String],
+) -> Vec<LowerError> {
+    references(folding, packages, all, identities)
+}
+
+/// Package `band`'s `line` as a joined design numbers it, and a message's
+/// `line N` in a band as its file's line (LLP 1121 D11).
+pub fn package_band_line(band: usize, line: u32) -> u32 {
+    banded(band, line)
+}
+
+/// A message with each `line N` in a package's band as that file's line.
+pub fn package_unband(message: &str) -> String {
+    unband(message)
+}

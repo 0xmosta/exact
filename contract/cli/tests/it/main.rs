@@ -247,6 +247,7 @@ mod portal;
 mod post_message;
 mod presence;
 mod properties;
+mod prune_when;
 mod purchases;
 mod queue;
 mod reach;
