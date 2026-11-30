@@ -924,3 +924,31 @@ fn a_table_named_with_an_extension_formats_as_itself() {
     assert_eq!(text(&r, "shown"), "1.234,5 21.09.2026 02:13 PM");
     assert_eq!(r.slot("#format"), Some(&Value::str("de-u-ca-gregory h12")));
 }
+
+#[test]
+fn format_time_iso_skips_cldr_tables_and_stays_ascii_under_arabic_locale() {
+    let iso_only = "component App\n  state at = 1790000000000\n  view\n    text formatTime(at, 0, \"iso\") testId=\"shown\"\n";
+    let app = AppDir::new(
+        iso_only,
+        &[("strings/en.json", "{}"), ("strings/ar.json", "{}")],
+    );
+    let plan = app.compile().unwrap();
+    assert!(plan.format.is_none());
+    assert!(plan
+        .locales
+        .iter()
+        .all(|row| plan.str(row.format).is_empty()));
+    let r = launch(&plan, "ar-EG", Vec::new());
+    assert_eq!(text(&r, "shown"), "14:13:20");
+
+    // When another formatter loads CLDR tables, `formatTime(..., "iso")` still prints ASCII.
+    let mixed = "component App\n  state at = 1790000000000\n  view\n    column\n      text formatDate(at, 0, \"medium\") testId=\"d\"\n      text formatTime(at, 0, \"iso\") testId=\"shown\"\n";
+    let app = AppDir::new(
+        mixed,
+        &[("strings/en.json", "{}"), ("strings/ar.json", "{}")],
+    );
+    let plan = app.compile().unwrap();
+    assert!(plan.format.is_some());
+    let r = launch(&plan, "ar-EG", Vec::new());
+    assert_eq!(text(&r, "shown"), "14:13:20");
+}

@@ -137,17 +137,18 @@ pub(super) fn formatting(
     let num = |i: usize| args.get(i).and_then(Value::as_number);
     let style = |i: usize| args.get(i).and_then(Value::as_str);
     let text = match f {
-        Stdlib::FormatTime => {
-            let two_digit = match style(2)? {
-                "short" => false,
-                "2-digit" => true,
-                _ => return None,
-            };
-            match wall_ms(num(0)?, num(1)?) {
-                Some(wall) => time(&r, wall, cycle, two_digit),
+        Stdlib::FormatTime => match style(2)? {
+            "iso" => return Some(crate::stdlib::format_time_iso(num(0)?, num(1)?)),
+            "short" => match wall_ms(num(0)?, num(1)?) {
+                Some(wall) => time(&r, wall, cycle, false),
                 None => String::new(),
-            }
-        }
+            },
+            "2-digit" => match wall_ms(num(0)?, num(1)?) {
+                Some(wall) => time(&r, wall, cycle, true),
+                None => String::new(),
+            },
+            _ => return None,
+        },
         Stdlib::FormatDate => {
             let style = style(2)?;
             let wall = super::date_wall(args.first()?, num(1)?);

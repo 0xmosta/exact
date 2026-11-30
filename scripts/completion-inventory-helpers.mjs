@@ -259,7 +259,7 @@ export function helperClassifications(group) {
     ["runner:runner/src/runner/owned.rs", "Runner::bake_launch_answers Runner::instance_resources"],
     ["runner:runner/src/runner/source.rs", "Native::library_load_time Native::record_library_load"],
     ["runner:runner/src/sandbox.rs", "device line"],
-    ["runner:runner/src/stdlib.rs", "format_time_two_digit"],
+    ["runner:runner/src/stdlib.rs", "format_time_iso format_time_two_digit"],
     ["runner:runner/src/uses.rs", "sources_can_be_remote"],
     ["runner:runner/src/vm.rs", "Owned::request Owned::send Owned::shared"],
   ]),

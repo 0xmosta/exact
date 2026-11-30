@@ -644,7 +644,7 @@ impl Gen<'_> {
         match self.rng.weighted(&[2, 2, 3, 2, 2, 3]) {
             0 => {
                 let (at, off) = (num(self), number(*self.rng.pick(OFFSETS)));
-                let style = *self.rng.pick(&["\"short\"", "\"2-digit\""]);
+                let style = *self.rng.pick(&["\"short\"", "\"2-digit\"", "\"iso\""]);
                 format!("formatTime({at}, {off}, {style})")
             }
             1 => {

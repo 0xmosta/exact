@@ -213,6 +213,20 @@ def formatTime (epoch offset : F64) (twoDigit : Bool := false) : String :=
     (if twoDigit && h12 < 10 then "0" else "") ++ toString h12 ++ ":" ++ toString (m / 10) ++
       toString (m % 10) ++ suffix
 
+/-- `formatTime(epochMs, utcOffset, "iso")`: 24-hour zero-padded ASCII
+`HH:MM:SS` at that wall time, invariant across locales, `""` when invalid. -/
+def formatIsoTime (epoch offset : F64) : String :=
+  match wallMs epoch offset with
+  | .none => ""
+  | .some wall =>
+    let secs := toNat ((remEuclid wall 86400000) / 1000).floor % 86400
+    let h := secs / 3600
+    let rem := secs % 3600
+    let m := rem / 60
+    let s := rem % 60
+    let d2 (n : Nat) : String := toString (n / 10) ++ toString (n % 10)
+    d2 h ++ ":" ++ d2 m ++ ":" ++ d2 s
+
 /-- The proleptic Gregorian (year, month, day) of `days` since 1970-01-01. -/
 def civil (days : Int) : Int × Nat × Nat :=
   let z := days + 719468

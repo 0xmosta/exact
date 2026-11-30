@@ -60,3 +60,35 @@ test('formatDate labels strict day keys without shifting their calendar day', ()
     expect(roster.x_formatDate('2026-10-16', offset, 'medium', '')).toBe('');
   }
 });
+
+test('formatTime iso is 24-hour zero-padded ASCII across every locale', () => {
+  const cases = [
+    [0, 0, '00:00:00'],
+    [-0.5, 0, '00:00:00'],
+    [-0.5, 60, '01:00:00'],
+    [0, -1e-20, '00:00:00'],
+    [-1, 0, '23:59:59'],
+    [-1000, 0, '23:59:59'],
+    [3720000, 0, '01:02:00'],
+    [43200000, 0, '12:00:00'],
+    [86399999, 0, '23:59:59'],
+    [1790000000000, 0, '14:13:20'],
+    [1790000000000.9, 345, '19:58:20'],
+    [0, 1080, '18:00:00'],
+    [0, -1080, '06:00:00'],
+    [-62135596800000, 0, '00:00:00'],
+    [253402300799999, 0, '23:59:59'],
+    [-62135596800001, 0, ''],
+    [253402300800000, 0, ''],
+    [0, 1081, ''],
+    [0, -1081, ''],
+    [NaN, 0, ''],
+    [Infinity, 0, ''],
+    [0, -Infinity, ''],
+  ];
+  for (const [ms, offset, want] of cases) {
+    for (const loc of ['', 'de', 'ar-EG', 'dz']) {
+      expect(roster.x_formatTime(ms, offset, 'iso', loc)).toBe(want);
+    }
+  }
+});

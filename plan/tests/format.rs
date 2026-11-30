@@ -1204,11 +1204,13 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
 /// every plan-reading host rebuilds for it.
 /// The `escapeHtml` and `cssValue` roster entries write data into a drag's
 /// `html=` (LLP 1094.000 D19): every plan-reading host rebuilds for them.
+/// `formatTime` takes `"iso"` (expo/exact#2289), printing locale-free 24-hour
+/// ASCII `HH:MM:SS`: every plan-reading host rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x5051_0751_0e4e_e32a,
+        FORMAT_DIGEST, 0x494a_3df5_ae28_914a,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

@@ -912,7 +912,11 @@ impl Emitter<'_> {
                     }
                     // The format locale, last, as lowering passes it.
                     if f.localized() {
-                        if self.format_records().is_some() {
+                        let iso_time = matches!(
+                            (f, args.get(2)),
+                            (exact_plan::Stdlib::FormatTime, Some(Expr::Str(s, _))) if s == "iso"
+                        );
+                        if !iso_time && self.format_records().is_some() {
                             self.format_used.set(true);
                             parts.push(format!("(.var {})", string(FORMAT)));
                         } else {

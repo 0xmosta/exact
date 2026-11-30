@@ -194,6 +194,7 @@ fn call_value(
         // The core's `en-US`; another format locale's data is the linked
         // capability's (LLP 1054.000.003 D6).
         Stdlib::FormatTime => match (args.get(2)?.as_str()?, args.get(3)?.as_str()?) {
+            ("iso", _) => format_time_iso(num(0)?, num(1)?),
             ("short", "") => format_time(num(0)?, num(1)?),
             ("2-digit", "") => format_time_two_digit(num(0)?, num(1)?),
             ("short" | "2-digit", _) => return format?(f, args, plan),
@@ -743,6 +744,27 @@ pub fn format_time(epoch_ms: f64, utc_offset: f64) -> Value {
 /// prints it at a fixed offset.
 pub fn format_time_two_digit(epoch_ms: f64, utc_offset: f64) -> Value {
     time_of(epoch_ms, utc_offset, true)
+}
+
+/// `formatTime(epochMs, utcOffset, "iso")`: 24-hour zero-padded ASCII
+/// `HH:MM:SS` at a fixed offset, invariant across locales, `""` when invalid.
+pub fn format_time_iso(epoch_ms: f64, utc_offset: f64) -> Value {
+    let Some(wall) = wall_ms(epoch_ms, utc_offset) else {
+        return Value::str("");
+    };
+    let secs = ((wall.rem_euclid(86_400_000.0) / 1000.0).floor() as u32) % 86_400;
+    let (hours, rem) = (secs / 3600, secs % 3600);
+    let (minutes, seconds) = (rem / 60, rem % 60);
+    let mut out = String::with_capacity(8);
+    out.push(char::from(b'0' + (hours / 10) as u8));
+    out.push(char::from(b'0' + (hours % 10) as u8));
+    out.push(':');
+    out.push(char::from(b'0' + (minutes / 10) as u8));
+    out.push(char::from(b'0' + (minutes % 10) as u8));
+    out.push(':');
+    out.push(char::from(b'0' + (seconds / 10) as u8));
+    out.push(char::from(b'0' + (seconds % 10) as u8));
+    Value::str(&out)
 }
 
 fn time_of(epoch_ms: f64, utc_offset: f64, two_digit: bool) -> Value {

@@ -365,3 +365,38 @@ fn a_total_its_currency_and_a_share() {
         "{e}"
     );
 }
+
+#[test]
+fn format_time_iso_formats_24_hour_seconds_without_loading_format_tables() {
+    let src = r#"component App
+  state at = 1790000000000
+  state offset = 0
+  action shift(ms: number, off: number)
+    at = ms
+    offset = off
+  view
+    column
+      text formatTime(at, offset, "iso") testId="iso"
+"#;
+    let plan = contract::compile(src).unwrap();
+    assert!(plan.format.is_none());
+    assert_eq!(exact_runner::uses(&plan).to_string(), "");
+    let mut r = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(text(&r, "iso"), "14:13:20");
+    r.act("shift", vec![Value::Number(-1000.0), Value::Number(0.0)])
+        .unwrap();
+    assert_eq!(text(&r, "iso"), "23:59:59");
+    r.act("shift", vec![Value::Number(-0.5), Value::Number(0.0)])
+        .unwrap();
+    assert_eq!(text(&r, "iso"), "00:00:00");
+    r.act("shift", vec![Value::Number(0.0), Value::Number(1081.0)])
+        .unwrap();
+    assert_eq!(text(&r, "iso"), "");
+}

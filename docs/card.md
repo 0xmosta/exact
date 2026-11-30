@@ -20,7 +20,7 @@ functions: call -> result
   formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
   formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
   formatShortcut(chord) -> string  (⇧⌘O or Ctrl+Shift+O; empty on server)
-  formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
+  formatTime(ms, offset, "short"|"2-digit"|"iso") -> string  ("2:13 PM", "14:13:20"; offset: min east of UTC)
   fragment|shareId(entry) -> string
   frame(id) -> Geometry  (action)
   go|open|push|replace(router, location) -> Router

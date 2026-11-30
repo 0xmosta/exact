@@ -1,7 +1,7 @@
 // The formatters in a locale other than en-US on the JS target (LLP 1054.000.003 D6): runner/src/format/locale.rs's
 // rules over the same record (contract/lower/src/formats.rs has its fields), byte for byte. Imported only by a plan
 // whose tables carry format data (emit.rs), which hands it the records with `formats`.
-import { localized, wall, dateWall, civil, rounded, shortest, x_formatDate, CODES, sameYear } from "./format.js";
+import { localized, wall, dateWall, civil, rounded, shortest, x_formatDate, x_formatTime, CODES, sameYear } from "./format.js";
 import { memo } from "./rt.js";
 import { reportPlace } from "./navigation.js";
 
@@ -173,7 +173,11 @@ function format(name, args, loc) {
   if (!r) throw new Error(`${name}: no format data for ${loc}`);
   const c = forced === undefined ? tagCycle(table) : forced === "h12" || forced === "h23" ? forced : null;
   switch (name) {
-    case "formatTime": { const w = wall(args[0], args[1]); return w === null ? "" : time(r, w, c, args[2] === "2-digit"); }
+    case "formatTime": {
+      if (args[2] === "iso") return x_formatTime(args[0], args[1], "iso", "");
+      const w = wall(args[0], args[1]);
+      return w === null ? "" : time(r, w, c, args[2] === "2-digit");
+    }
     case "formatDate": {
       if (args[2] === "iso") return x_formatDate(args[0], args[1], "iso", "");
       const w = dateWall(args[0], args[1]);

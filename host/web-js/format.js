@@ -35,8 +35,14 @@ export function dateWall(input, off) {
   const doy = Math.floor((153 * month + 2) / 5) + day - 1;
   return (era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy - 719468) * 864e5;
 }
-/** `h:mm AM` ("short") or `hh:mm AM` ("2-digit") of (epoch ms, UTC offset minutes east), U+0020 before the period. */
+/** `h:mm AM` ("short"), `hh:mm AM` ("2-digit"), or `HH:MM:SS` ("iso") of (epoch ms, UTC offset minutes east). */
 export function x_formatTime(ms, off, style, loc) {
+  if (style === "iso") {
+    const w = wall(ms, off);
+    if (w === null) return "";
+    const s = Math.floor((((w % 864e5) + 864e5) % 864e5) / 1e3) % 86400;
+    return `${pad(s / 3600 | 0, 2)}:${pad((s / 60 | 0) % 60, 2)}:${pad(s % 60, 2)}`;
+  }
   if (loc) return other("formatTime", [ms, off, style], loc);
   const w = wall(ms, off);
   if (w === null) return "";

@@ -18,7 +18,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
 - **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal", 1)`,
   `(n, "currency", "USD")` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
   `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso")` ·
-  `formatTime(ms, offset, "short"|"2-digit")` ·
+  `formatTime(ms, offset, "short"|"2-digit"|"iso")` ·
   `formatDay(then, now, offset, "day"|"list"|…)` ·
   `calendarDiff(from, to, "years"|"months")` · `t("key", name=value)`.
 - **Time:** `performanceNow()`, ms since launch; the date is
@@ -36,7 +36,7 @@ Host commands are statements: `focus(id)`, `blur()`, `showModal(id)`,
 `close(id)`, `copyText(s)`, `openURL(url)`, `share(…)`, `haptic(…)`, `scrollIntoView(id)`
 ([grammar](../contract-grammar.md#host-commands)); in actions, `frame(id)`, `measure("id")` too.
 
-What the web has and Contract lacks is a composition or the data module's:
+What Contract omits is a composition or the data module's:
 
 - With `p` a predicate `x => …`: `find` is `first(xs.filter(p))`, `some` is
   `xs.map(p).includes(true)`, `every` is `not xs.map(p).includes(false)`, `findIndex` is

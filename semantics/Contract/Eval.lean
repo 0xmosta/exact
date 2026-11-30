@@ -111,6 +111,7 @@ locale last (LLP 1054.000.003 D6): `""` is `en-US`, another a table's data.
 A style the compiler would have refused is refused as unsupported. -/
 def formatting (tables : Format.Tables) (f : String) (args : List Value) : Result Value :=
   match f, args with
+  | "formatTime", [.num e, .num o, .str "iso", .str _] => .ok (.str (Format.formatIsoTime e o))
   | "formatTime", [.num e, .num o, .str "short", .str ""] => .ok (.str (Format.formatTime e o))
   | "formatTime", [.num e, .num o, .str "2-digit", .str ""] => .ok (.str (Format.formatTime e o true))
   | "formatDate", [.num e, .num o, .str "month-day", .str ""] => .ok (.str (Format.formatMonthDay e o))

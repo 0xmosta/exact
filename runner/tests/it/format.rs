@@ -16,7 +16,7 @@
 //! Bun prints U+0020 before AM/PM, so no row is normalized.
 
 use exact_plan::{Plan, Stdlib, Value};
-use exact_runner::stdlib::{format_time, format_time_two_digit};
+use exact_runner::stdlib::{format_time, format_time_iso, format_time_two_digit};
 
 /// A plan with no strings tables: every entry formats `en-US`, as a call
 /// whose format locale is `""` (or absent) does.
@@ -1188,4 +1188,38 @@ fn a_style_outside_the_table_is_refused_not_guessed() {
         ),
         None
     );
+}
+
+#[test]
+fn iso_time_is_zero_padded_24_hour_ascii_and_locale_free() {
+    for (ms, offset, want) in [
+        (0.0, 0.0, "00:00:00"),
+        (-0.5, 0.0, "00:00:00"),
+        (-0.5, 60.0, "01:00:00"),
+        (0.0, -1e-20, "00:00:00"),
+        (-1.0, 0.0, "23:59:59"),
+        (-1_000.0, 0.0, "23:59:59"),
+        (3_720_000.0, 0.0, "01:02:00"),
+        (43_200_000.0, 0.0, "12:00:00"),
+        (86_399_999.0, 0.0, "23:59:59"),
+        (1_790_000_000_000.0, 0.0, "14:13:20"),
+        (1_790_000_000_000.9, 345.0, "19:58:20"),
+        (0.0, 1080.0, "18:00:00"),
+        (0.0, -1080.0, "06:00:00"),
+        (-62_135_596_800_000.0, 0.0, "00:00:00"),
+        (253_402_300_799_999.0, 0.0, "23:59:59"),
+        (-62_135_596_800_001.0, 0.0, ""),
+        (253_402_300_800_000.0, 0.0, ""),
+        (0.0, 1081.0, ""),
+        (0.0, -1081.0, ""),
+        (f64::NAN, 0.0, ""),
+        (f64::INFINITY, 0.0, ""),
+        (0.0, f64::NEG_INFINITY, ""),
+    ] {
+        assert_eq!(
+            format_time_iso(ms, offset),
+            Value::str(want),
+            "{ms} at {offset}"
+        );
+    }
 }

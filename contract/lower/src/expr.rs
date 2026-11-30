@@ -563,7 +563,15 @@ pub(crate) fn compile(
                 }
             }
             if f.localized() {
-                l.push_format_locale(asm)?;
+                if matches!(
+                    (f, args.get(2)),
+                    (Stdlib::FormatTime, Some(Expr::Str(s, _))) if s == "iso"
+                ) {
+                    let empty = l.b.str("");
+                    asm.str(empty);
+                } else {
+                    l.push_format_locale(asm)?;
+                }
             }
             asm.call(f);
             match (f, given.first(), given.get(1)) {
