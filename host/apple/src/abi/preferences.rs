@@ -283,6 +283,13 @@ impl<D: DataSource> Bridge<D> {
     pub(super) fn boot_viewport(&self, width: f32, height: f32) -> exact_runner::Viewport {
         exact_runner::Viewport {
             preferences: self.preferences,
+            fold: self
+                .launch_layout
+                .geometry
+                .fold
+                .as_ref()
+                .map(|(fold, _)| *fold)
+                .unwrap_or_default(),
             ..exact_runner::Viewport::sized(width as f64, height as f64)
         }
     }
