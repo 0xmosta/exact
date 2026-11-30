@@ -74,3 +74,71 @@ impl LayoutTree {
             .any(|node| self.taffy.get_node_context(node).is_some_and(|c| c.pending))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{AxisOffer, Kernel, MonospaceMeasurer, NodeType, Offer, Op, PropId, StyleId};
+    use crate::{StyleProps, StyleValue, TextMeasureRequest, TextMeasurer, TextMetrics};
+    use std::{cell::RefCell, rc::Rc};
+
+    /// The width offers a height-free host is asked.
+    struct Offers(Rc<RefCell<Vec<AxisOffer>>>);
+    impl TextMeasurer for Offers {
+        fn measure(&mut self, request: &TextMeasureRequest<'_>) -> TextMetrics {
+            self.0.borrow_mut().push(request.width);
+            MonospaceMeasurer::default().measure(request)
+        }
+        fn height_free(&self) -> bool {
+            true
+        }
+    }
+
+    /// A label centred in a column, as wide as its one line: the definite
+    /// widths it is laid out at are answered by its max-content measurement.
+    #[test]
+    fn a_width_its_max_content_lines_fit_is_not_measured() {
+        let offers = Rc::new(RefCell::new(vec![]));
+        let mut k = Kernel::new(Box::new(Offers(offers.clone())));
+        let mut column = StyleProps::default();
+        for (row, value) in [
+            (StyleId::Display, StyleValue::Text("flex".into())),
+            (StyleId::FlexDirection, StyleValue::Text("column".into())),
+            (StyleId::AlignItems, StyleValue::Text("center".into())),
+            (StyleId::Width, StyleValue::Number(200.0)),
+        ] {
+            column.set_dynamic(row, &value).unwrap();
+        }
+        let ops = [
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            Op::SetStyle {
+                id: 1,
+                patch: Box::new(column),
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::Text,
+            },
+            Op::SetProp {
+                id: 2,
+                prop: PropId::Text,
+                value: "label".into(),
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
+            Op::AttachRoot { id: 1 },
+        ];
+        k.apply(0, 1, &ops).unwrap();
+        k.compute_layout(1, Offer::definite(400.0, 400.0)).unwrap();
+        let offers = offers.borrow();
+        assert!(offers.contains(&AxisOffer::MaxContent));
+        assert!(
+            !offers.iter().any(|o| matches!(o, AxisOffer::Definite(_))),
+            "{offers:?}"
+        );
+    }
+}

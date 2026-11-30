@@ -111,6 +111,12 @@ pub trait CoreStyle {
     fn is_form_control(&self) -> bool {
         false
     }
+    /// EXACT PATCH 93: does its measure function answer it by the width offered alone, as a text
+    /// whose lines wrap at that width does (`Style::item_measured_by_width`)?
+    #[inline(always)]
+    fn is_measured_by_width(&self) -> bool {
+        false
+    }
     /// EXACT PATCH 21: whether this node carries the table-item sizing marker,
     /// which Exact also uses for HTML form-control shrink-to-fit sizing.
     #[inline(always)]
@@ -755,8 +761,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// control)? Only its scrollable overflow reads this.
     pub item_is_form_control: bool,
     /// EXACT PATCH 85: does its measure function answer it by the width offered alone, whatever
-    /// height is offered, as a text whose lines wrap at that width does? Only a tree whose measure
-    /// function never reads the height offered reads this (`TaffyTree::set_heights_free`).
+    /// height is offered, as a text whose lines wrap at that width does? Patch 85 reads this only
+    /// in a tree whose measure function never reads the height offered
+    /// (`TaffyTree::set_heights_free`); patch 93 takes its min-content width to be at most its
+    /// max-content width.
     pub item_measured_by_width: bool,
     /// Is it a compressible replaced element that is not a replaced element (a form control with
     /// an intrinsic size)? <https://drafts.csswg.org/css-sizing-3/#compressible>
@@ -985,6 +993,10 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
         self.item_is_form_control
     }
     #[inline(always)]
+    fn is_measured_by_width(&self) -> bool {
+        self.item_measured_by_width
+    }
+    #[inline(always)]
     fn is_table_item(&self) -> bool {
         self.item_is_table
     }
@@ -1112,6 +1124,10 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     #[inline(always)]
     fn is_form_control(&self) -> bool {
         (*self).is_form_control()
+    }
+    #[inline(always)]
+    fn is_measured_by_width(&self) -> bool {
+        (*self).is_measured_by_width()
     }
     #[inline(always)]
     fn is_table_item(&self) -> bool {

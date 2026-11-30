@@ -1196,11 +1196,18 @@ impl LayoutTree {
                     let height = from_available(space.height);
                     // Reuse before flattening runs or crossing the host seam. Height
                     // stays in the key, and the 0.14 proof above updates on hits too.
-                    let metrics = if let Some(cached) = context
-                        .measurements
-                        .iter()
-                        .find(|m| m.width == width && (height_free || m.height == height))
-                    {
+                    // A definite width that a max-content measurement's lines fit
+                    // breaks none of them (CSS Text 3 §5.1), unless shapes flow
+                    // the lines around them: that measurement answers it.
+                    let fits = |m: &Measurement| {
+                        height_free
+                            && m.width == AxisOffer::MaxContent
+                            && matches!(width, AxisOffer::Definite(w) if m.metrics.width <= w)
+                            && context.flow.is_empty()
+                    };
+                    let metrics = if let Some(cached) = context.measurements.iter().find(|m| {
+                        m.width == width && (height_free || m.height == height) || fits(m)
+                    }) {
                         cached.metrics
                     } else if fit::fits(arena, slot) {
                         fitted.push(slot);

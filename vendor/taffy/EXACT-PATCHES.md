@@ -2830,3 +2830,27 @@ debug, by `kernel/src/layout/replay.rs`, which lays such a container out the
 general way on a copy of the tree (each in a tree of up to 512 boxes, the
 first in a larger one) and compares its output and every shown child's
 layout.
+
+## Patch 93: a text whose max-content width fits is not asked its min-content width — Exact only
+
+A box's fit-content width is its max-content width clamped by the available
+width and floored by its min-content width (CSS Sizing 3 §5.2), and
+`fit_content_width` (`compute/common/mod.rs`) asked the box for both. A
+text's min-content width, its longest unbreakable run, is never greater than
+its max-content width, its longest line, so a max-content width that fits
+the available width is the answer. For a leaf `item_measured_by_width`
+(patch 85), read through `CoreStyle::is_measured_by_width`, the helper asks
+the max-content width first and the min-content width only when that does
+not fit. Computed values are unchanged.
+
+In `bench/layout`, Taffy asks a grid's label, centred in its cell's column,
+four times a layout, not six, and the host measures it twice, not three
+times. A grid's mount and text edit take 0.85 to 0.86 of the time they did,
+and its other ops 0.96 to 0.97; with each host measure taking 1 µs, the
+mount and text edit take 0.70 to 0.71. No text of the feed, stretched or in
+a row, is asked a fit-content width, and its ops are unchanged.
+
+**Held by** `tree::taffy_tree::tests::a_text_whose_max_content_width_fits_is_not_asked_its_min_content_width`:
+a text centred in a column 60 px wide is not asked its min-content width,
+and is laid out as without the flag; and the kernel's Chrome-parity suites
+(`kernel/tests/it/browser_*.rs`), unchanged.

@@ -32,14 +32,19 @@ struct Text {
 }
 
 impl Text {
-    /// Whether the host measures the text at `width`: the kernel's cache does not hold it.
+    /// Whether the host measures the text at `width`: the kernel's cache does not hold it, nor a max-content
+    /// measurement whose lines fit it.
     fn host_measures(&mut self, width: AvailableSpace) -> bool {
         let key = match width {
             AvailableSpace::Definite(w) => w,
             AvailableSpace::MinContent => -1.0,
             AvailableSpace::MaxContent => -2.0,
         };
-        if self.offers[..self.measured].contains(&key) {
+        let fits = matches!(width, AvailableSpace::Definite(w) if self.chars as f32 * CHAR <= w);
+        if self.offers[..self.measured]
+            .iter()
+            .any(|&o| o == key || o == -2.0 && fits)
+        {
             return false;
         }
         if self.measured == self.offers.len() {

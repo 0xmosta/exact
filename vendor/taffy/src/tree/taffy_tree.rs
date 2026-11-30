@@ -2493,6 +2493,48 @@ mod tests {
         assert!(shared < keyed, "{shared} measures by width, {keyed} by every height");
     }
 
+    /// EXACT PATCH 93: a text centred in a column, whose max-content width fits the column, is not
+    /// asked its min-content width, and is laid out as when it was.
+    #[test]
+    fn a_text_whose_max_content_width_fits_is_not_asked_its_min_content_width() {
+        let lay_out = |text: bool| {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            let leaf = Style { item_measured_by_width: text, ..Default::default() };
+            let leaf = taffy.new_leaf_with_context(leaf, ()).unwrap();
+            let column = Style {
+                flex_direction: FlexDirection::Column,
+                align_items: crate::AlignItems::CENTER,
+                size: Size { width: length(60.0), height: auto() },
+                ..Default::default()
+            };
+            let column = taffy.new_with_children(column, &[leaf]).unwrap();
+            // 40 px of text whose longest word is 20 px, in one line 10 px tall.
+            let min_content = Cell::new(0);
+            taffy
+                .compute_layout_with_measure(column, Size::MAX_CONTENT, |inputs, _, context, style| {
+                    compute_leaf_layout(inputs, style, |_, _| 0.0, |known, space| {
+                        if context.is_none() {
+                            return Size::ZERO;
+                        }
+                        let width = match space.width {
+                            AvailableSpace::MinContent => {
+                                min_content.set(min_content.get() + 1);
+                                20.0
+                            }
+                            _ => 40.0,
+                        };
+                        Size { width: known.width.unwrap_or(width), height: known.height.unwrap_or(10.0) }
+                    })
+                })
+                .unwrap();
+            (min_content.get(), *taffy.layout(leaf).unwrap())
+        };
+        let ((asked, before), (none, after)) = (lay_out(false), lay_out(true));
+        assert_eq!(after, before);
+        assert_eq!((none, after.size.width), (0, 40.0));
+        assert!(asked > 0);
+    }
+
     #[test]
     fn set_measure() {
         let mut taffy: TaffyTree<Size<f32>> = TaffyTree::new();
