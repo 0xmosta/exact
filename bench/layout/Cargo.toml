@@ -1,0 +1,17 @@
+[package]
+name = "layoutbench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Its own workspace, outside the root one.
+[workspace]
+
+[dependencies]
+# The kernel's features (kernel/Cargo.toml).
+taffy = { path = "../../vendor/taffy", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size", "calc", "parse"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"

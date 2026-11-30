@@ -1,0 +1,558 @@
+// Taffy as the kernel configures it (the kernel's features, no rounding) on two flexbox trees: `grid`, N fixed 34x34
+// cells in a wrapping row (a bar and a one-line label in each, an absolutely positioned dot on some), and `feed`, N
+// rows of an avatar beside a growing column of a title and a body that wrap and a row of three buttons. Each op is a
+// frame's edit then a layout from the root, except `width-cell`, which lays each changed cell out alone from the input
+// Taffy kept for it, as the kernel replays a boundary. Prints µs per frame (median, p90), text measure calls per frame,
+// and a digest of the layout the op leaves.
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+use taffy::prelude::*;
+use taffy::style_helpers::FromLength;
+use taffy::{LayoutInput, LayoutOutput, Overflow, Point};
+
+static MEASURES: AtomicUsize = AtomicUsize::new(0);
+const WARM: usize = 10;
+const CHAR: f32 = 7.0;
+const LINE: f32 = 16.0;
+
+/// A text: its length and its longest word, in characters of `CHAR` px.
+#[derive(Clone, Copy)]
+struct Text {
+    chars: u32,
+    word: u32,
+}
+
+/// The text measure: a width the box must take (`known`), one to wrap within (`wrap`), or its min-content size.
+fn text_size(t: Text, known: Option<f32>, wrap: Option<f32>, min: bool) -> (f32, f32) {
+    MEASURES.fetch_add(1, Relaxed);
+    let natural = t.chars as f32 * CHAR;
+    let word = t.word as f32 * CHAR;
+    let at = if min {
+        word
+    } else {
+        known.or(wrap).map_or(natural, |w| w.max(word))
+    };
+    let lines = (natural / at).ceil().max(1.0);
+    (known.unwrap_or(natural.min(at)), lines * LINE)
+}
+
+// As the kernel lays a leaf out: Taffy's leaf algorithm (sizes, padding, bounds), which asks the text for its content.
+fn measure(input: LayoutInput, _: NodeId, text: Option<&mut Text>, style: &Style) -> LayoutOutput {
+    let text = text.map(|t| *t);
+    taffy::compute_leaf_layout(
+        input,
+        style,
+        |_, _| 0.0,
+        |known, space| {
+            let Some(t) = text else { return Size::ZERO };
+            let (wrap, min) = match space.width {
+                AvailableSpace::Definite(w) => (Some(w), false),
+                AvailableSpace::MinContent => (None, true),
+                _ => (None, false),
+            };
+            let (w, h) = text_size(t, known.width, wrap, min && known.width.is_none());
+            Size {
+                width: w,
+                height: known.height.unwrap_or(h),
+            }
+        },
+    )
+}
+
+/// Whether `ONLY` (`<tree>/<op>`, unset for all) names this op.
+fn wanted(tree: &str, op: &str) -> bool {
+    std::env::var("ONLY").map_or(true, |o| o == format!("{tree}/{op}"))
+}
+
+/// Median and p90 µs over `frames` frames, after `WARM` unmeasured, and measure calls per frame.
+fn time(frames: usize, mut frame: impl FnMut(usize) -> Duration) -> (f64, f64, f64) {
+    (0..WARM).for_each(|f| _ = frame(f));
+    MEASURES.store(0, Relaxed);
+    let mut us: Vec<f64> = (WARM..WARM + frames)
+        .map(|f| frame(f).as_nanos() as f64 / 1000.0)
+        .collect();
+    us.sort_by(f64::total_cmp);
+    (
+        us[frames / 2],
+        us[frames * 9 / 10],
+        MEASURES.load(Relaxed) as f64 / frames as f64,
+    )
+}
+
+fn timed(f: impl FnOnce()) -> Duration {
+    let t = Instant::now();
+    f();
+    t.elapsed()
+}
+
+fn base() -> Style {
+    Style {
+        display: Display::Flex,
+        flex_shrink: 0.0,
+        box_sizing: BoxSizing::BorderBox,
+        ..Default::default()
+    }
+}
+
+fn all<T: FromLength>(v: f32) -> Rect<T> {
+    Rect {
+        left: length(v),
+        right: length(v),
+        top: length(v),
+        bottom: length(v),
+    }
+}
+
+fn tree() -> TaffyTree<Text> {
+    let mut t = TaffyTree::new();
+    t.disable_rounding();
+    t
+}
+
+fn text_leaf(t: &mut TaffyTree<Text>, text: Text) -> NodeId {
+    t.new_leaf_with_context(base(), text).unwrap()
+}
+
+fn layout(t: &mut TaffyTree<Text>, root: NodeId) {
+    let space = Size {
+        width: AvailableSpace::MaxContent,
+        height: AvailableSpace::MaxContent,
+    };
+    t.compute_layout_with_measure(root, space, measure).unwrap();
+}
+
+/// FNV-1a, which no toolchain update changes, over every box's left, top, width and height rounded to 0.01 px.
+fn digest(t: &TaffyTree<Text>, root: NodeId) -> u64 {
+    let (mut h, mut stack) = (0xcbf2_9ce4_8422_2325_u64, vec![root]);
+    while let Some(n) = stack.pop() {
+        let l = t.unrounded_layout(n);
+        for v in [l.location.x, l.location.y, l.size.width, l.size.height] {
+            for b in ((v * 100.0).round() as i64).to_le_bytes() {
+                h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        stack.extend(t.children(n).unwrap().into_iter().rev());
+    }
+    h
+}
+
+/// An op, its median, p90 and measures per frame, the digest of the layout it leaves, and a note.
+type Row = (String, (f64, f64, f64), u64, String);
+
+// ---- grid ----
+
+fn bar_width(i: usize, f: usize) -> f32 {
+    (3 + (i + f) % 12) as f32 * 2.0
+}
+
+fn label(i: usize, f: usize) -> Text {
+    let v = (i + f) % 1000;
+    let c = if v < 10 {
+        1
+    } else if v < 100 {
+        2
+    } else {
+        3
+    };
+    Text { chars: c, word: c }
+}
+
+struct Grid {
+    t: TaffyTree<Text>,
+    root: NodeId,
+    cells: Vec<NodeId>,
+    bars: Vec<NodeId>,
+    labels: Vec<NodeId>,
+    dots: Vec<(NodeId, bool)>,
+}
+
+fn bar_style(w: f32) -> Style {
+    Style {
+        size: Size {
+            width: length(w),
+            height: length(6.0),
+        },
+        ..base()
+    }
+}
+
+impl Grid {
+    fn new(n: usize, clip: bool) -> Self {
+        let mut t = tree();
+        let mut cell_style = Style {
+            flex_direction: FlexDirection::Column,
+            size: Size {
+                width: length(34.0),
+                height: length(34.0),
+            },
+            margin: all(1.0),
+            gap: Size {
+                width: length(0.0),
+                height: length(2.0),
+            },
+            align_items: AlignItems::CENTER,
+            justify_content: JustifyContent::CENTER,
+            position: Position::Relative,
+            ..base()
+        };
+        if clip {
+            cell_style.overflow = Point {
+                x: Overflow::Hidden,
+                y: Overflow::Hidden,
+            };
+        }
+        let dot_style = Style {
+            position: Position::Absolute,
+            inset: Rect {
+                left: LengthPercentageAuto::auto(),
+                right: length(2.0),
+                top: length(2.0),
+                bottom: LengthPercentageAuto::auto(),
+            },
+            size: Size {
+                width: length(6.0),
+                height: length(6.0),
+            },
+            ..base()
+        };
+        let (mut cells, mut bars, mut labels, mut dots) = (vec![], vec![], vec![], vec![]);
+        for i in 0..n {
+            let bar = t.new_leaf(bar_style(bar_width(i, 0))).unwrap();
+            let text = text_leaf(&mut t, label(i, 0));
+            let cell = t
+                .new_with_children(cell_style.clone(), &[bar, text])
+                .unwrap();
+            if clip {
+                t.track_layout_input(cell, true);
+            }
+            dots.push((t.new_leaf(dot_style.clone()).unwrap(), false));
+            cells.push(cell);
+            bars.push(bar);
+            labels.push(text);
+        }
+        let row = Style {
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            padding: all(8.0),
+            align_items: AlignItems::FLEX_START,
+            align_content: AlignContent::FLEX_START,
+            ..base()
+        };
+        let row = t.new_with_children(row, &cells).unwrap();
+        let root = Style {
+            flex_direction: FlexDirection::Column,
+            size: Size {
+                width: length(720.0),
+                height: Dimension::auto(),
+            },
+            align_items: AlignItems::STRETCH,
+            ..base()
+        };
+        let root = t.new_with_children(root, &[row]).unwrap();
+        Grid {
+            t,
+            root,
+            cells,
+            bars,
+            labels,
+            dots,
+        }
+    }
+}
+
+fn grid(n: usize, frames: usize) -> Vec<Row> {
+    let mut rows = vec![];
+
+    // Mount: the tree made and laid out the first time.
+    let mount = wanted("grid", "mount").then(|| {
+        time((frames / 4).max(1), |_| {
+            let mut g = None;
+            let d = timed(|| {
+                let mut built = Grid::new(n, false);
+                layout(&mut built.t, built.root);
+                g = Some(built);
+            });
+            drop(g);
+            d
+        })
+    });
+
+    let mut g = Grid::new(n, false);
+    layout(&mut g.t, g.root);
+    if let Some(us) = mount {
+        rows.push(("mount".into(), us, digest(&g.t, g.root), String::new()));
+    }
+    let mut op = |name: &str, edit: &mut dyn FnMut(&mut Grid, usize)| {
+        if !wanted("grid", name) {
+            return;
+        }
+        let us = time(frames, |f| {
+            timed(|| {
+                edit(&mut g, f);
+                layout(&mut g.t, g.root)
+            })
+        });
+        rows.push((name.into(), us, digest(&g.t, g.root), String::new()));
+    };
+    op("noop", &mut |_, _| {});
+    op("width", &mut |g, f| {
+        (0..n).for_each(|i| {
+            g.t.set_style(g.bars[i], bar_style(bar_width(i, f)))
+                .unwrap()
+        })
+    });
+    // Each visit to a bar changes its width.
+    let one = |f: usize| 4.0 + (f / n % 2) as f32;
+    op("width-one", &mut |g, f| {
+        g.t.set_style(g.bars[f % n], bar_style(one(f))).unwrap()
+    });
+    op("text", &mut |g, f| {
+        (0..n).for_each(|i| {
+            *g.t.get_node_context_mut(g.labels[i]).unwrap() = label(i, f);
+            g.t.mark_dirty(g.labels[i]).unwrap();
+        })
+    });
+    op("dot", &mut |g, f| {
+        for i in 0..n {
+            let want = (i + f) % 2 == 0;
+            let (dot, shown) = &mut g.dots[i];
+            if want != *shown {
+                if want {
+                    g.t.add_child(g.cells[i], *dot).unwrap();
+                } else {
+                    g.t.remove_child(g.cells[i], *dot).unwrap();
+                }
+                *shown = want;
+            }
+        }
+    });
+
+    // Each changed cell laid out alone from the input Taffy kept for it, as the kernel replays a boundary, or from the
+    // root where it kept none. These cells clip: the kernel replays only a box that clips both axes (`boundary_style`
+    // in kernel/src/layout.rs), and a cell that does not clip is probed by its row for its automatic minimum size,
+    // after which Taffy keeps no input.
+    if wanted("grid", "width-cell") {
+        let mut g = Grid::new(n, true);
+        layout(&mut g.t, g.root);
+        let (mut boundary, mut from_root) = (0, 0);
+        let us = time(frames, |f| {
+            timed(|| {
+                let mut root = false;
+                for i in 0..n {
+                    let (cell, bar) = (g.cells[i], g.bars[i]);
+                    g.t.set_style_unmarked(bar, bar_style(bar_width(i, f)));
+                    if let Some((input, _)) = g.t.last_layout_input(cell) {
+                        g.t.mark_dirty_to(bar, cell);
+                        g.t.compute_boundary_with_measure(cell, input, measure);
+                        boundary += (f >= WARM) as usize;
+                    } else {
+                        g.t.mark_dirty(bar).unwrap();
+                        from_root += (f >= WARM) as usize;
+                        root = true;
+                    }
+                }
+                if root {
+                    layout(&mut g.t, g.root);
+                }
+            })
+        });
+        let note = format!(
+            "per frame: {} cells at a boundary, {} from the root",
+            boundary / frames,
+            from_root / frames
+        );
+        rows.push(("width-cell".into(), us, digest(&g.t, g.root), note));
+    }
+    rows
+}
+
+// ---- feed ----
+
+fn title(i: usize, f: usize) -> Text {
+    Text {
+        chars: 20 + ((i + f) % 20) as u32,
+        word: 8,
+    }
+}
+
+fn body(i: usize, f: usize) -> Text {
+    Text {
+        chars: 60 + ((i * 37 + f * 11) % 180) as u32,
+        word: 9,
+    }
+}
+
+fn button(i: usize, k: usize) -> Text {
+    let c = 4 + ((i + k) % 5) as u32;
+    Text { chars: c, word: c }
+}
+
+// A new width each frame, as a drag makes, so no frame finds its answer in a cache.
+fn feed_width(f: usize) -> f32 {
+    720.0 - (f % 97) as f32
+}
+
+struct Feed {
+    t: TaffyTree<Text>,
+    root: NodeId,
+    bodies: Vec<NodeId>,
+}
+
+fn feed_root(w: f32) -> Style {
+    Style {
+        flex_direction: FlexDirection::Column,
+        size: Size {
+            width: length(w),
+            height: Dimension::auto(),
+        },
+        align_items: AlignItems::STRETCH,
+        ..base()
+    }
+}
+
+impl Feed {
+    fn new(n: usize) -> Self {
+        let mut t = tree();
+        let row = Style {
+            flex_direction: FlexDirection::Row,
+            padding: all(12.0),
+            gap: Size {
+                width: length(12.0),
+                height: length(0.0),
+            },
+            align_items: AlignItems::FLEX_START,
+            ..base()
+        };
+        let avatar = Style {
+            size: Size {
+                width: length(80.0),
+                height: length(80.0),
+            },
+            ..base()
+        };
+        let content = Style {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            flex_basis: length(0.0),
+            gap: Size {
+                width: length(0.0),
+                height: length(4.0),
+            },
+            align_items: AlignItems::STRETCH,
+            ..base()
+        };
+        let actions = Style {
+            flex_direction: FlexDirection::Row,
+            gap: Size {
+                width: length(8.0),
+                height: length(0.0),
+            },
+            align_items: AlignItems::FLEX_START,
+            ..base()
+        };
+        let button = Style {
+            flex_direction: FlexDirection::Row,
+            padding: Rect {
+                left: length(8.0),
+                right: length(8.0),
+                top: length(4.0),
+                bottom: length(4.0),
+            },
+            ..base()
+        };
+        let (mut rows, mut bodies) = (vec![], vec![]);
+        for i in 0..n {
+            let buttons: Vec<_> = (0..3)
+                .map(|k| {
+                    let label = text_leaf(&mut t, self::button(i, k));
+                    t.new_with_children(button.clone(), &[label]).unwrap()
+                })
+                .collect();
+            let acts = t.new_with_children(actions.clone(), &buttons).unwrap();
+            let head = text_leaf(&mut t, title(i, 0));
+            let text = text_leaf(&mut t, body(i, 0));
+            let col = t
+                .new_with_children(content.clone(), &[head, text, acts])
+                .unwrap();
+            let pic = t.new_leaf(avatar.clone()).unwrap();
+            rows.push(t.new_with_children(row.clone(), &[pic, col]).unwrap());
+            bodies.push(text);
+        }
+        let root = t
+            .new_with_children(feed_root(feed_width(0)), &rows)
+            .unwrap();
+        Feed { t, root, bodies }
+    }
+}
+
+fn feed(n: usize, frames: usize) -> Vec<Row> {
+    let mut rows = vec![];
+    let mount = wanted("feed", "mount").then(|| {
+        time((frames / 4).max(1), |_| {
+            let mut g = None;
+            let d = timed(|| {
+                let mut built = Feed::new(n);
+                layout(&mut built.t, built.root);
+                g = Some(built);
+            });
+            drop(g);
+            d
+        })
+    });
+
+    let mut g = Feed::new(n);
+    layout(&mut g.t, g.root);
+    if let Some(us) = mount {
+        rows.push(("mount".into(), us, digest(&g.t, g.root), String::new()));
+    }
+    let mut op = |name: &str, edit: &mut dyn FnMut(&mut Feed, usize)| {
+        if !wanted("feed", name) {
+            return;
+        }
+        let us = time(frames, |f| {
+            timed(|| {
+                edit(&mut g, f);
+                layout(&mut g.t, g.root)
+            })
+        });
+        rows.push((name.into(), us, digest(&g.t, g.root), String::new()));
+    };
+    op("noop", &mut |_, _| {});
+    op("text", &mut |g, f| {
+        (0..n).for_each(|i| {
+            *g.t.get_node_context_mut(g.bodies[i]).unwrap() = body(i, f);
+            g.t.mark_dirty(g.bodies[i]).unwrap();
+        })
+    });
+    op("text-one", &mut |g, f| {
+        *g.t.get_node_context_mut(g.bodies[f % n]).unwrap() = body(f % n, f);
+        g.t.mark_dirty(g.bodies[f % n]).unwrap();
+    });
+    op("width", &mut |g, f| {
+        g.t.set_style(g.root, feed_root(feed_width(f))).unwrap()
+    });
+    rows
+}
+
+fn main() {
+    let frames: usize = std::env::args().nth(1).map_or(200, |s| s.parse().unwrap());
+    println!(
+        "{:4} {:>5} {:10} | {:>9} {:>9} | {:>8} | layout",
+        "tree", "n", "op", "median µs", "p90 µs", "measures"
+    );
+    let report = |tree: &str, n: usize, rows: Vec<Row>| {
+        for (op, (median, p90, measures), digest, note) in rows {
+            let line = format!(
+                "{tree:4} {n:5} {op:10} | {median:9.1} {p90:9.1} | {measures:8.0} | {digest:016x} {note}"
+            );
+            println!("{}", line.trim_end());
+        }
+    };
+    for n in [400, 1600] {
+        report("grid", n, grid(n, frames));
+    }
+    for n in [100, 400] {
+        report("feed", n, feed(n, frames));
+    }
+}
