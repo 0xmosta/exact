@@ -512,24 +512,19 @@ impl Catalog {
         stretch: f32,
     ) -> Option<FontData> {
         let choices = self.choice(family);
-        let fonts = &mut self.fonts;
-        let mut query = fonts.collection.query(&mut fonts.source_cache);
-        query.set_families(choices.iter().map(FamilyChoice::family_query));
-        query.set_attributes(Attributes::new(
-            FontWidth::from_percentage(stretch),
-            if italic {
-                FontStyle::Italic
-            } else {
-                FontStyle::Normal
-            },
-            FontWeight::new(f32::from(weight)),
-        ));
-        let mut found = None;
-        query.matches_with(|font| {
-            found = Some(FontData::new(font.blob.clone(), font.index));
-            QueryStatus::Stop
-        });
-        found
+        FamilyChoice::first_available(
+            &choices,
+            &mut self.fonts,
+            Attributes::new(
+                FontWidth::from_percentage(stretch),
+                if italic {
+                    FontStyle::Italic
+                } else {
+                    FontStyle::Normal
+                },
+                FontWeight::new(f32::from(weight)),
+            ),
+        )
     }
 
     /// The face CSS font matching picks for a run's family, weight and style.
@@ -946,6 +941,22 @@ fn monospace_family(c: &mut fontique::Collection, configured: &str) -> Option<St
 }
 
 impl FamilyChoice {
+    pub(crate) fn first_available(
+        families: &[Self],
+        fonts: &mut FontContext,
+        attributes: Attributes,
+    ) -> Option<FontData> {
+        let mut query = fonts.collection.query(&mut fonts.source_cache);
+        query.set_families(families.iter().map(Self::family_query));
+        query.set_attributes(attributes);
+        let mut found = None;
+        query.matches_with(|font| {
+            found = Some(FontData::new(font.blob.clone(), font.index));
+            QueryStatus::Stop
+        });
+        found
+    }
+
     /// The authored families in Parley's shaping order.
     pub(crate) fn stack(families: &[Self]) -> parley::FontFamily<'_> {
         match families {

@@ -12,8 +12,8 @@
 //! direction, as `direction = "rtl"` asks.
 
 use exact_canvas::{RawMetrics, TextEngine, TextRun};
-use fontique::{Attributes, FontStyle, FontWeight, FontWidth, QueryStatus};
-use parley::{BaseDirection, FontContext, FontData, LayoutContext, StyleProperty, TextWrapMode};
+use fontique::{Attributes, FontStyle, FontWeight, FontWidth};
+use parley::{BaseDirection, FontContext, LayoutContext, StyleProperty, TextWrapMode};
 use std::sync::Mutex;
 use swash::scale::ScaleContext;
 use swash::zeno::{Angle, Command, PathData, Transform};
@@ -47,14 +47,20 @@ impl RunStyle {
             families: run.font.families.clone(),
         }
     }
+
+    fn attributes(&self) -> Attributes {
+        Attributes::new(
+            FontWidth::from_percentage(self.stretch),
+            font_style(self.style),
+            FontWeight::new(f32::from(self.weight)),
+        )
+    }
 }
 
 /// A shaped run: its outline and advance.
 pub(crate) struct Shaped {
     pub path: Option<Path>,
     pub width: f32,
-    /// The first glyph's face, for vertical metrics.
-    face: Option<FontData>,
 }
 
 struct Fonts {
@@ -98,28 +104,36 @@ impl Fonts {
         choices
     }
 
-    fn shape(&mut self, style: &RunStyle, text: &str, rtl: bool) -> Shaped {
+    fn shape(
+        &mut self,
+        style: &RunStyle,
+        families: &[FamilyChoice],
+        text: &str,
+        rtl: bool,
+    ) -> Shaped {
         let size = style.size.max(0.0);
         if size == 0.0 || text.is_empty() {
             return Shaped {
                 path: None,
                 width: 0.0,
-                face: None,
             };
         }
-        let families = self.families(&style.families);
+        let attributes = style.attributes();
         let mut builder = self
             .layout
             .ranged_builder(&mut self.fonts, text, 1.0, false);
-        builder.push_default(StyleProperty::FontFamily(FamilyChoice::stack(&families)));
+        builder.push_default(StyleProperty::FontFamily(FamilyChoice::stack(families)));
         builder.push_default(StyleProperty::FontSize(size));
-        builder.push_default(StyleProperty::FontWeight(FontWeight::new(f32::from(
-            style.weight,
-        ))));
-        builder.push_default(StyleProperty::FontStyle(font_style(style.style)));
-        builder.push_default(StyleProperty::FontWidth(FontWidth::from_percentage(
-            style.stretch,
-        )));
+        builder.push_default(StyleProperty::FontWeight(attributes.weight));
+        builder.push_default(StyleProperty::FontStyle(attributes.style));
+        builder.push_default(StyleProperty::FontWidth(attributes.width));
+        let optical_size = [parley::FontVariation::new(
+            parley::setting::Tag::new(b"opsz"),
+            size,
+        )];
+        builder.push_default(StyleProperty::FontVariations(
+            optical_size.as_slice().into(),
+        ));
         builder.push_default(StyleProperty::TextWrapMode(TextWrapMode::NoWrap));
         if style.letter_spacing != 0.0 {
             builder.push_default(StyleProperty::LetterSpacing(style.letter_spacing));
@@ -138,15 +152,13 @@ impl Fonts {
         layout.break_all_lines(None);
         let mut pb = PathBuilder::new();
         let mut width = 0.0f32;
-        let mut face = None;
         // Word spacing: after each space, in visual order.
         let mut shift = 0.0f32;
         for line in layout.lines() {
             let mut pen = line.metrics().offset;
             for run in line.runs() {
-                let font = run.font().clone();
-                face.get_or_insert_with(|| font.clone());
-                let coords = run.normalized_coords().to_vec();
+                let font = run.font();
+                let coords = run.normalized_coords();
                 let skew = run.synthesis().skew().is_some();
                 let Some(font_ref) =
                     swash::FontRef::from_index(font.data.data(), font.index as usize)
@@ -155,7 +167,7 @@ impl Fonts {
                 };
                 let mut scaler = self
                     .scale
-                    .builder_with_id(font_ref, crate::text::scaler_id(&font))
+                    .builder_with_id(font_ref, crate::text::scaler_id(font))
                     .size(run.font_size())
                     .hint(false)
                     .normalized_coords(coords.iter().copied())
@@ -209,48 +221,29 @@ impl Fonts {
         Shaped {
             path: pb.finish(),
             width,
-            face,
         }
     }
 
-    /// The face's vertical metrics at `size`: hhea ascent and descent, and
-    /// the OS/2 typographic ones normalised to the em.
-    fn vertical(&mut self, face: Option<FontData>, style: &RunStyle) -> [f32; 4] {
+    /// HTML TextMetrics takes its font bounds from the first available face,
+    /// even when a fallback draws every glyph in the string.
+    fn vertical(&mut self, style: &RunStyle, families: &[FamilyChoice]) -> [f32; 4] {
         use skrifa::raw::TableProvider;
         let size = style.size;
-        let face = face.or_else(|| {
-            let families = self.families(&style.families);
-            let fonts = &mut self.fonts;
-            let mut query = fonts.collection.query(&mut fonts.source_cache);
-            query.set_families(families.iter().map(FamilyChoice::family_query));
-            query.set_attributes(Attributes::new(
-                FontWidth::NORMAL,
-                FontStyle::Normal,
-                FontWeight::new(f32::from(style.weight)),
-            ));
-            let mut found = None;
-            query.matches_with(|f| {
-                found = Some(FontData::new(f.blob.clone(), f.index));
-                QueryStatus::Stop
-            });
-            found
-        });
+        let face = FamilyChoice::first_available(families, &mut self.fonts, style.attributes());
         let fallback = [size * 0.9, size * 0.25, size * 0.8, size * 0.2];
         let Some(font) = face else {
             return fallback;
         };
-        let Ok(f) = skrifa::FontRef::from_index(font.data.data(), font.index) else {
+        let data = font.data.data();
+        let Some(face) = swash::FontRef::from_index(data, font.index as usize) else {
             return fallback;
         };
-        let upem = f.head().map_or(1000.0, |h| h.units_per_em() as f32);
-        let k = size / upem.max(1.0);
-        let (a, d) = f.hhea().map_or((900.0, 250.0), |h| {
-            (
-                h.ascender().to_i16() as f32,
-                -(h.descender().to_i16() as f32),
-            )
-        });
-        let (ta, td) = f.os2().map_or((a, d), |o| {
+        let metrics = face.metrics(&[]);
+        let (a, d) = (metrics.ascent, metrics.descent);
+        let os2 = skrifa::FontRef::from_index(data, font.index)
+            .ok()
+            .and_then(|f| f.os2().ok());
+        let (ta, td) = os2.map_or((a, d), |o| {
             (o.s_typo_ascender() as f32, -(o.s_typo_descender() as f32))
         });
         let em = if ta + td > 0.0 {
@@ -258,7 +251,8 @@ impl Fonts {
         } else {
             (size * a / (a + d).max(1.0), size * d / (a + d).max(1.0))
         };
-        [a * k, d * k, em.0, em.1]
+        let scaled = metrics.scale(size);
+        [scaled.ascent, scaled.descent, em.0, em.1]
     }
 }
 
@@ -288,7 +282,10 @@ impl CanvasText {
 
     /// A run shaped for drawing.
     pub(crate) fn shape(&self, style: &RunStyle, text: &str, rtl: bool) -> Shaped {
-        self.with(|f| f.shape(style, text, rtl))
+        self.with(|f| {
+            let families = f.families(&style.families);
+            f.shape(style, &families, text, rtl)
+        })
     }
 }
 
@@ -296,8 +293,9 @@ impl TextEngine for CanvasText {
     fn measure(&self, run: &TextRun<'_>) -> RawMetrics {
         let style = RunStyle::from_run(run);
         let (shaped, [ascent, descent, em_ascent, em_descent]) = self.with(|fonts| {
-            let shaped = fonts.shape(&style, run.text, run.rtl);
-            let v = fonts.vertical(shaped.face.clone(), &style);
+            let families = fonts.families(&style.families);
+            let shaped = fonts.shape(&style, &families, run.text, run.rtl);
+            let v = fonts.vertical(&style, &families);
             (shaped, v)
         });
         let ink = shaped.path.as_ref().and_then(|p| p.compute_tight_bounds());

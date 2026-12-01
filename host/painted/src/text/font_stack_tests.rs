@@ -296,8 +296,7 @@ const FIRST_PATH: &str = "host/painted/tests/fonts/RobotoFlex-subset.ttf";
 const SECOND_PATH: &str = "host/painted/tests/fonts/Inter-Regular.ttf";
 const BOLD_PATH: &str = "scripts/fixtures/fonts/assets/DejaVuSans-Bold.ttf";
 
-#[test]
-fn bundled_stacks_keep_each_familys_descriptors_and_raster() {
+fn bundled_stacks() -> (Plan, u16, u16) {
     use exact_plan::builder::{Face, PlanBuilder};
     let plan = contract::compile("component App\n  view\n    text \"fixture\"\n").unwrap();
     let mut builder = PlanBuilder::from_plan(plan);
@@ -342,7 +341,71 @@ fn bundled_stacks_keep_each_familys_descriptors_and_raster() {
     let reference = builder
         .font_stack(&[(StackMemberKind::Family, Some(second))])
         .0 as u16;
-    let plan = builder.finish().unwrap();
+    (builder.finish().unwrap(), family, reference)
+}
+
+fn canvas_context(plan: &Plan, assets: Assets) -> exact_canvas::Context2d {
+    let ctx = exact_canvas::Context2d::new();
+    ctx.set_env(exact_canvas::Env {
+        text: Some(Arc::new(crate::canvas2d::text::CanvasText::new(
+            plan.clone(),
+            assets,
+        ))),
+        ..Default::default()
+    });
+    ctx.set_font("32px Primary, Fallback");
+    ctx
+}
+
+#[test]
+fn canvas_and_paragraph_apply_the_same_optical_size() {
+    let (plan, family, _) = bundled_stacks();
+    let assets = Assets::embedded(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    let mut engine = TextEngine::with_catalog(fixture().with_assets(&plan, &assets));
+    let text = "Hamburgefonts";
+    let paragraph = engine.paragraph(&spec(family, text), None);
+    let advance: f32 = paragraph
+        .layout_runs()
+        .flat_map(|r| r.glyphs)
+        .map(|g| g.w)
+        .sum();
+    let ctx = canvas_context(&plan, assets);
+    assert_eq!(ctx.measure_text(text).unwrap().width, f64::from(advance));
+}
+
+#[test]
+fn canvas_font_bounds_stay_with_the_primary_face_when_a_glyph_falls_back() {
+    let (plan, _, _) = bundled_stacks();
+    let assets = Assets::embedded(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    let ctx = canvas_context(&plan, assets);
+    let expected = swash::FontRef::from_index(FIRST, 0)
+        .unwrap()
+        .metrics(&[])
+        .scale(32.);
+    for text in ["", "A", "é"] {
+        let m = ctx.measure_text(text).unwrap();
+        assert_eq!(
+            (m.font_bounding_box_ascent, m.font_bounding_box_descent),
+            (f64::from(expected.ascent), f64::from(expected.descent)),
+            "font bounds for {text:?}"
+        );
+    }
+    let fallback = ctx.measure_text("é").unwrap();
+    ctx.set_font("32px Fallback");
+    let direct = ctx.measure_text("é").unwrap();
+    assert_eq!(
+        fallback.actual_bounding_box_ascent,
+        direct.actual_bounding_box_ascent
+    );
+    assert_eq!(
+        fallback.actual_bounding_box_descent,
+        direct.actual_bounding_box_descent
+    );
+}
+
+#[test]
+fn bundled_stacks_keep_each_familys_descriptors_and_raster() {
+    let (plan, family, reference) = bundled_stacks();
     let memory = Assets::selected(
         Path::new("").into(),
         Arc::new(|name| {
