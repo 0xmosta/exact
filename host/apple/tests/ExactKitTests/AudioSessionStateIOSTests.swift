@@ -7,9 +7,13 @@ final class AudioSessionStateIOSTests: XCTestCase {
     private final class FakeSession: AudioSessionBackend {
         var calls: [String] = []
         var failure: String?
+        var offMainCalls: [String] = []
+        var onCall: ((String) -> Void)?
         struct Failure: Error {}
         private func called(_ name: String) throws {
+            onCall?(name)
             calls.append(name)
+            if !Thread.isMainThread { offMainCalls.append(name) }
             if failure == name { failure = nil; throw Failure() }
         }
         var storedCategory: AVAudioSession.Category = .ambient
@@ -228,6 +232,53 @@ final class AudioSessionStateIOSTests: XCTestCase {
         fake.calls = []
         try AudioSession.hold(ObjectIdentifier(holder))
         XCTAssertEqual(fake.calls, ["activate"])
+    }
+
+    func testADeferredCaptureClaimChangesTheSessionOffTheMainThread() {
+        let gate = DispatchSemaphore(value: 0)
+        let entered = DispatchSemaphore(value: 0)
+        fake.onCall = { name in
+            if name == "configure" { entered.signal(); _ = gate.wait(timeout: .now() + 5) }
+        }
+        var heard: [UInt32] = []
+        let active = expectation(description: "deferred claim heard active")
+        let id = AudioSession.claimCapture(mode: .measurement, options: [.defaultToSpeaker], background: false, deferred: true) { code in
+            XCTAssertTrue(Thread.isMainThread)
+            heard.append(code)
+            if code == 5 { active.fulfill() }
+        }
+        XCTAssertNotEqual(id, 0)
+        XCTAssertEqual(heard, [], "claim returns before the session changes")
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+        fake.onCall = nil
+        gate.signal()
+        wait(for: [active], timeout: 5)
+        XCTAssertEqual(heard, [5])
+        XCTAssertEqual(fake.offMainCalls.filter { $0 == "configure" || $0 == "activate" }, ["configure", "activate"])
+        AudioSession.releaseCapture(id)
+    }
+
+    func testADeferredClaimTheSessionRefusesHearsSix() {
+        fake.failure = "activate"
+        var failures = 0
+        var firstHeard: [UInt32] = [], secondHeard: [UInt32] = []
+        let bothRefused = expectation(description: "both deferred claims heard refused")
+        bothRefused.expectedFulfillmentCount = 2
+        let first = AudioSession.claimCapture(mode: .measurement, options: [.defaultToSpeaker], background: false, deferred: true,
+                                              failure: { _ in failures += 1 }) { code in
+            firstHeard.append(code)
+            if code == 6 { bothRefused.fulfill() }
+        }
+        let second = AudioSession.claimCapture(mode: .measurement, options: [.defaultToSpeaker], background: false, deferred: true) { code in
+            secondHeard.append(code)
+            if code == 6 { bothRefused.fulfill() }
+        }
+        wait(for: [bothRefused], timeout: 5)
+        XCTAssertEqual(failures, 1)
+        XCTAssertEqual(firstHeard, [6])
+        XCTAssertEqual(secondHeard, [6], "a claim joining a failing deferred activation also hears 6, not 5")
+        AudioSession.releaseCapture(first)
+        AudioSession.releaseCapture(second)
     }
 
 }

@@ -10,6 +10,9 @@
 //   `notificationclick` on the session that posted it, or opens `navigate`.
 // - `silent` leaves `sound` nil; the host's foreground presentation then
 //   omits `.sound` too (it reads the content's sound).
+// - Every notification-centre call runs on one serial queue, in the order
+//   the calls arrive: some are synchronous round trips to
+//   usernotificationsd, and a stalled daemon must not hold the main thread.
 // - A post while `notDetermined` asks first (Q4): `.alert`, `.sound` and
 //   `.badge`, the options a post and a badge use. An authorization held
 //   already (provisional and ephemeral included) never prompts.
@@ -35,6 +38,13 @@ public final class NotificationsModule: NSObject, ExactPackage {
     /// The status last announced, to say a change once.
     private var said: String?
     private var watching: NSObjectProtocol?
+    #if !os(tvOS)
+    private static let queue = DispatchQueue(label: "exact.notifications", qos: .userInitiated)
+
+    private static func center(_ body: @escaping (UNUserNotificationCenter) -> Void) {
+        queue.async { body(.current()) }
+    }
+    #endif
 
     public init(context: ExactPackageContext) {
         self.context = context
@@ -63,13 +73,7 @@ public final class NotificationsModule: NSObject, ExactPackage {
             #if !os(tvOS)
             switch name {
             case "showNotification": show(args, reply)
-            case "closeNotification":
-                if let tag = args["tag"] as? String {
-                    let center = UNUserNotificationCenter.current()
-                    center.removePendingNotificationRequests(withIdentifiers: [tag])
-                    center.removeDeliveredNotifications(withIdentifiers: [tag])
-                }
-                reply([:])
+            case "closeNotification": close(args["tag"] as? String, reply)
             case "setAppBadge":
                 // `null` is absent, as the Badging API's omitted `contents` is: the flag.
                 let contents = args["contents"] as? NSNumber
@@ -77,10 +81,12 @@ public final class NotificationsModule: NSObject, ExactPackage {
             case "clearAppBadge": badge(0, flag: false, reply)
             case "notificationStatus":
                 watch()
-                status { reply($0) }
+                status { status in DispatchQueue.main.async { reply(status) } }
             case "requestNotificationPermission":
-                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { [self] _, _ in
-                    status { status in DispatchQueue.main.async { self.announce(status); reply(status) } }
+                Self.center { center in
+                    center.requestAuthorization(options: [.alert, .sound, .badge]) { [self] _, _ in
+                        status { status in DispatchQueue.main.async { self.announce(status); reply(status) } }
+                    }
                 }
             default: reply(["error": "NotSupportedError"])
             }
@@ -89,6 +95,15 @@ public final class NotificationsModule: NSObject, ExactPackage {
     }
 
     #if !os(tvOS)
+    private func close(_ tag: String?, _ reply: @escaping ([String: Any]) -> Void) {
+        Self.center { center in
+            if let tag {
+                center.removePendingNotificationRequests(withIdentifiers: [tag])
+                center.removeDeliveredNotifications(withIdentifiers: [tag])
+            }
+            DispatchQueue.main.async { reply([:]) }
+        }
+    }
     private func show(_ args: [String: Any], _ reply: @escaping ([String: Any]) -> Void) {
         // An empty title is the web's too: the platform then shows the app's name.
         let title = args["title"] as? String ?? ""
@@ -110,7 +125,6 @@ public final class NotificationsModule: NSObject, ExactPackage {
         }
         if let words = args["apple"] as? [String: Any] { apply(words, to: content) }
         let at = (args["showTrigger"] as? NSNumber)?.doubleValue
-        let center = UNUserNotificationCenter.current()
         let post = { [self] (granted: Bool) in
             status { status in DispatchQueue.main.async { self.announce(status) } }
             // A refusal is journaled once, by the runner, from the reply.
@@ -119,19 +133,25 @@ public final class NotificationsModule: NSObject, ExactPackage {
             let wait = at.map { $0 / 1000 - Date().timeIntervalSince1970 } ?? 0
             let trigger = wait > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: max(1, wait), repeats: false) : nil
             let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
-            center.add(request) { [self] error in
-                DispatchQueue.main.async { [self] in
-                    if error == nil { context.log(trigger == nil ? "showNotification: shown" : "showNotification: scheduled") }
-                    reply(error.map { ["error": "UnknownError", "message": $0.localizedDescription] } ?? [:])
+            Self.center { center in
+                center.add(request) { [self] error in
+                    DispatchQueue.main.async { [self] in
+                        if error == nil { context.log(trigger == nil ? "showNotification: shown" : "showNotification: scheduled") }
+                        reply(error.map { ["error": "UnknownError", "message": $0.localizedDescription] } ?? [:])
+                    }
                 }
             }
         }
-        center.getNotificationSettings { settings in
-            switch settings.authorizationStatus {
-            case .notDetermined:
-                center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in post(granted) }
-            case .denied: post(false)
-            default: post(true)
+        Self.center { center in
+            center.getNotificationSettings { settings in
+                switch settings.authorizationStatus {
+                case .notDetermined:
+                    Self.center { center in
+                        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in post(granted) }
+                    }
+                case .denied: post(false)
+                default: post(true)
+                }
             }
         }
     }
@@ -159,31 +179,35 @@ public final class NotificationsModule: NSObject, ExactPackage {
         NSApp.dockTile.badgeLabel = flag ? "•" : count.flatMap { $0 > 0 ? String(Int($0)) : nil }
         reply([:])
         #else
-        UNUserNotificationCenter.current().setBadgeCount(flag ? 1 : Int(count ?? 0)) { error in
-            DispatchQueue.main.async { reply(error.map { ["error": "UnknownError", "message": $0.localizedDescription] } ?? [:]) }
+        Self.center { center in
+            center.setBadgeCount(flag ? 1 : Int(count ?? 0)) { error in
+                DispatchQueue.main.async { reply(error.map { ["error": "UnknownError", "message": $0.localizedDescription] } ?? [:]) }
+            }
         }
         #endif
     }
 
     /// The permission fact (D8, §6), in the interface's shape.
     private func status(_ answer: @escaping ([String: Any]) -> Void) {
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            let authorization: String, state: String
-            switch settings.authorizationStatus {
-            case .notDetermined: (authorization, state) = ("notDetermined", "prompt")
-            case .denied: (authorization, state) = ("denied", "denied")
-            case .provisional: (authorization, state) = ("provisional", "granted")
-            #if os(iOS)
-            case .ephemeral: (authorization, state) = ("ephemeral", "granted")
-            #endif
-            default: (authorization, state) = ("authorized", "granted")
+        Self.center { center in
+            center.getNotificationSettings { settings in
+                let authorization: String, state: String
+                switch settings.authorizationStatus {
+                case .notDetermined: (authorization, state) = ("notDetermined", "prompt")
+                case .denied: (authorization, state) = ("denied", "denied")
+                case .provisional: (authorization, state) = ("provisional", "granted")
+                #if os(iOS)
+                case .ephemeral: (authorization, state) = ("ephemeral", "granted")
+                #endif
+                default: (authorization, state) = ("authorized", "granted")
+                }
+                let word = { (s: UNNotificationSetting) -> String in
+                    switch s { case .enabled: "enabled"; case .disabled: "disabled"; default: "notSupported" }
+                }
+                answer(["available": true, "state": state, "badge": true,
+                        "apple": ["authorizationStatus": authorization, "alertSetting": word(settings.alertSetting),
+                                  "soundSetting": word(settings.soundSetting), "badgeSetting": word(settings.badgeSetting)]])
             }
-            let word = { (s: UNNotificationSetting) -> String in
-                switch s { case .enabled: "enabled"; case .disabled: "disabled"; default: "notSupported" }
-            }
-            answer(["available": true, "state": state, "badge": true,
-                    "apple": ["authorizationStatus": authorization, "alertSetting": word(settings.alertSetting),
-                              "soundSetting": word(settings.soundSetting), "badgeSetting": word(settings.badgeSetting)]])
         }
     }
 

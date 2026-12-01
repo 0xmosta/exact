@@ -389,6 +389,12 @@ enum AudioClaims {
         let events: (String) -> Void
         init(_ events: @escaping (String) -> Void) { self.events = events }
     }
+    /// Whether a capture's claim changes the session after it returns (AudioSession.swift).
+    #if os(iOS) || os(tvOS)
+    static let defersActivation = true
+    #else
+    static let defersActivation = false
+    #endif
     /// `AVAudioSession.CategoryOptions` by name, as the host's bits read them.
     static let options = ["mixWithOthers", "duckOthers", "allowBluetoothHFP", "allowBluetoothA2DP", "defaultToSpeaker",
                           "bluetoothHighQualityRecording", "farFieldInput", "overrideMutedMicrophoneInterruption"]
@@ -396,7 +402,10 @@ enum AudioClaims {
     /// The release, or nil when the host refused the claim; a host with no
     /// audio session owner composes nothing, and the claim is empty.
     static func claim(_ h: ExactHatches, mode: String?, options: [String], background: Bool, events: @escaping (String) -> Void) -> (() -> Void)? {
-        guard let claimFn = h.audioClaimFn, let releaseFn = h.audioReleaseFn else { return {} }
+        guard let claimFn = h.audioClaimFn, let releaseFn = h.audioReleaseFn else {
+            if defersActivation { DispatchQueue.main.async { events("active") } }
+            return {}
+        }
         let bits = options.reduce(UInt64(0)) { bits, name in Self.options.firstIndex(of: name).map { bits | 1 << UInt64($0) } ?? bits }
         let box = Unmanaged.passRetained(Box(events)), word = Array((mode ?? "").utf8)
         let id = word.withUnsafeBufferPointer { claimFn(h.host, $0.baseAddress, UInt32($0.count), bits, background ? 1 : 0, audioEvent, box.toOpaque()) }
@@ -442,7 +451,7 @@ private let invokeReply: Invocations.ReplyFn = { ctx, bytes, length in
 private let audioEvent: AudioClaims.EventFn = { ctx, code in
     guard let ctx else { return }
     let box = Unmanaged<AudioClaims.Box>.fromOpaque(ctx).takeUnretainedValue()
-    box.events(["", "interrupted", "resumed", "reset", "route"][Int(min(code, 4))])
+    box.events(["", "interrupted", "resumed", "reset", "route", "active", "refused"][Int(min(code, 6))])
 }
 
 #if canImport(ExactPackage)
@@ -478,7 +487,7 @@ extension ExactExtensions {
             file: { [weak module] path in module.flatMap { file(path, $0) } },
             directory: { [weak module] path in module.flatMap { directory(path, $0) } },
             replaceDirectory: { [weak module] path in module.flatMap { replaceDirectory(path, $0) } },
-            audioSession: ExactAudioSession { [weak m] mode, options, background, events in
+            audioSession: ExactAudioSession(defersActivation: AudioClaims.defersActivation) { [weak m] mode, options, background, events in
                 m?.hatches.flatMap { AudioClaims.claim($0, mode: mode, options: options, background: background, events: events) }
             },
             picture: { [weak m] kind, source in m?.hatches?.picture(kind, source) },

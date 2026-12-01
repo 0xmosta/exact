@@ -43,6 +43,14 @@
 // own sound use the call's configuration. The claim lasts while any call
 // does; when the last ends, the app's category comes back at the deactivation
 // that follows, or at once, without activating, when already inactive.
+//
+// Every category and activation change runs on one serial queue, in the
+// order the owner decided it on the main thread. Activating can take hundreds
+// of milliseconds (Apple flags it as a hang risk on the main thread), so a
+// capture's claim made `deferred` returns at once and changes the session on
+// that queue; its claimant hears 5 once the session is active, or 6 when it
+// would not activate, before starting its engine. Every other change waits
+// on the queue from the main thread, as it always waited for the session.
 #if os(iOS) || os(tvOS)
 import AVFoundation
 import Foundation
@@ -61,6 +69,11 @@ extension AVAudioSession: AudioSessionBackend {}
 
 package enum AudioSession {
     nonisolated(unsafe) static var session: any AudioSessionBackend = AVAudioSession.sharedInstance()
+    /// Where the session is changed, in order (file doc).
+    static let queue = DispatchQueue(label: "exact.audio-session", qos: .userInitiated)
+    /// Tracks whether the latest deferred capture activation failed, shared by claims that join it.
+    private final class DeferredActivation { var failed = false }
+    nonisolated(unsafe) private static var pendingActivation: DeferredActivation?
     /// `app.json`'s `audio_session`, baked into the Info.plist as
     /// `ExactAudioSession`. Both playback values ignore the ring/silent
     /// switch; `playback-mix` also leaves other apps' audio at its level.
@@ -341,11 +354,15 @@ package enum AudioSession {
         }
     }
 
+    private static func change(_ work: () throws -> Void) throws {
+        try queue.sync(execute: work)
+    }
+
     private static func activate() throws {
         if let failure = nextHoldFailure { nextHoldFailure = nil; throw failure }
         if !active || activatedConfiguration != applied {
             active = false
-            try session.setActive(true, options: [])
+            try change { try session.setActive(true, options: []) }
             active = true
             activatedConfiguration = applied
         }
@@ -357,37 +374,110 @@ package enum AudioSession {
         // https://developer.apple.com/documentation/avfaudio/avaudiosession/setactive(_:options:)
         active = false
         activated.removeAll()
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        try? change { try session.setActive(false, options: .notifyOthersOnDeactivation) }
     }
 
     /// A capture claims the session (LLP 1133.009 D7): `.playAndRecord`
     /// from the first claim, activated. 0 when the session would not
-    /// activate (a call), and then nothing is held.
+    /// activate (a call), and then nothing is held. A `deferred` claim
+    /// returns before the session changes (file doc): it hears 5 once the
+    /// session is active, or 6 and `failure` when it would not activate.
     package static func claimCapture(mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions, background: Bool,
-                                     failure: (Error) -> Void = { _ in },
+                                     deferred: Bool = false,
+                                     failure: @escaping (Error) -> Void = { _ in },
                                      events: @escaping (UInt32) -> Void) -> UInt64 {
         defer { playbackChanged() }
         observe()
         let claim = Capture(mode: mode, options: options, background: background, events: events)
+        let id = nextCapture + 1
+        var startedDeferred = false
         if captures.isEmpty {
             if !inCall {
-                do {
-                    if let failure = nextHoldFailure { nextHoldFailure = nil; throw failure }
-                    // The session is the capture's now: speech after it applies its own configuration again.
+                let want = Configuration(category: .playAndRecord, mode: mode, options: options)
+                if deferred {
+                    if let held = nextHoldFailure {
+                        nextHoldFailure = nil
+                        failure(held)
+                        restoreAfterCaptures()
+                        return 0
+                    }
+                    let token = DeferredActivation()
+                    pendingActivation = token
+                    let checkCategory = applied == nil
+                    let needsApply = applied != want
+                    let needsActivate = !active || activatedConfiguration != want
                     spoken = nil
-                    try apply(.init(category: .playAndRecord, mode: mode, options: options))
-                    try activate()
-                } catch {
-                    failure(error)
-                    restoreAfterCaptures()
-                    return 0
+                    applied = want
+                    active = true
+                    activatedConfiguration = want
+                    activated = holders
+                    configuring = claim
+                    nextCapture = id
+                    captures[id] = claim
+                    startedDeferred = true
+                    queue.async {
+                        var caught: Error?
+                        do {
+                            if needsApply {
+                                let matches = checkCategory && session.category == want.category && session.mode == want.mode
+                                    && (session.category == .ambient ? session.categoryOptions.subtracting(.mixWithOthers) : session.categoryOptions) == want.options
+                                if !matches {
+                                    try session.setCategory(want.category, mode: want.mode, options: want.options)
+                                }
+                            }
+                            if needsActivate {
+                                try session.setActive(true, options: [])
+                            }
+                        } catch {
+                            caught = error
+                        }
+                        DispatchQueue.main.async {
+                            if pendingActivation === token { pendingActivation = nil }
+                            if let caught {
+                                token.failed = true
+                                active = false
+                                applied = nil
+                                activatedConfiguration = nil
+                                failure(caught)
+                                if captures[id] != nil { events(6) }
+                            } else if captures[id] != nil {
+                                events(5)
+                            }
+                        }
+                    }
+                } else {
+                    do {
+                        if let failure = nextHoldFailure { nextHoldFailure = nil; throw failure }
+                        // The session is the capture's now: speech after it applies its own configuration again.
+                        spoken = nil
+                        try apply(want)
+                        try activate()
+                    } catch {
+                        failure(error)
+                        restoreAfterCaptures()
+                        return 0
+                    }
+                    configuring = claim
+                }
+            } else {
+                configuring = claim
+            }
+        }
+        if !startedDeferred {
+            nextCapture = id
+            captures[id] = claim
+            if deferred {
+                // After every change queued so far, so a claim joining one still activating hears the outcome once settled.
+                let token = pendingActivation
+                queue.async {
+                    DispatchQueue.main.async {
+                        guard captures[id] != nil else { return }
+                        events(token?.failed == true ? 6 : 5)
+                    }
                 }
             }
-            configuring = claim
         }
-        nextCapture += 1
-        captures[nextCapture] = claim
-        return nextCapture
+        return id
     }
 
     /// A capture's claim ends; with none left the session goes back to what
@@ -396,6 +486,7 @@ package enum AudioSession {
         defer { playbackChanged() }
         guard captures.removeValue(forKey: id) != nil, captures.isEmpty else { return }
         configuring = nil
+        pendingActivation = nil
         restoreAfterCaptures()
     }
 
@@ -505,10 +596,11 @@ package enum AudioSession {
         configuring = nil
         speeches.removeAll()
         spoken = nil
+        pendingActivation = nil
         idlers.removeAll()
         listeners.removeAll()
         nextHoldFailure = nil
-        try? session.setCategory(.ambient, mode: .default, options: [])
+        try? change { try session.setCategory(.ambient, mode: .default, options: []) }
         applied = nil
         activatedConfiguration = nil
     }
@@ -534,7 +626,7 @@ package enum AudioSession {
         }
         // A failed setter leaves no configuration we can safely reuse.
         applied = nil
-        try session.setCategory(configuration.category, mode: configuration.mode, options: configuration.options)
+        try change { try session.setCategory(configuration.category, mode: configuration.mode, options: configuration.options) }
         applied = configuration
     }
 

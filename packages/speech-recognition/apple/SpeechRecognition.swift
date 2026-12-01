@@ -48,6 +48,14 @@ public final class SpeechRecognitionModule: ExactPackage {
     private var phrases: [(text: String, words: [String], at: Double)] = []
     private var overlay: [String: Any] = [:], heard: String?
     private var next = 0
+    /// One recognizer per language: constructing one queries the speech service synchronously.
+    private var recognizers: [String: SFSpeechRecognizer] = [:]
+    func recognizer(_ locale: Locale) -> SFSpeechRecognizer? {
+        if let made = recognizers[locale.identifier] { return made }
+        let made = SFSpeechRecognizer(locale: locale)
+        recognizers[locale.identifier] = made
+        return made
+    }
 
     public init(context: ExactPackageContext) { self.context = context }
     deinit { context.holdReplacement(false, key: "speech-recognition") }
@@ -117,7 +125,7 @@ public final class SpeechRecognitionModule: ExactPackage {
     func status(_ args: [String: Any]) -> [String: Any] {
         if context.agent { return Self.agentStatus.merging(overlay) { $1 } }
         let engine = Self.engine(args), local = args["processLocally"] as? Bool == true
-        let sf = SFSpeechRecognizer(locale: Self.locale(args))
+        let sf = recognizer(Self.locale(args))
         var out: [String: Any] = ["inputs": Self.inputs, "android": NSNull()]
         let auth = Self.authorization()
         if engine == "sfSpeechRecognizer" {
@@ -247,7 +255,7 @@ public final class SpeechRecognitionModule: ExactPackage {
 
     private func makeEngine(_ word: String, _ r: Recognition, _ args: [String: Any], _ file: URL?) -> RecognitionEngine? {
         if word != "sfSpeechRecognizer", #available(iOS 26, macOS 26, *) { return AnalyzerEngine(word, r, args, file: file) }
-        return RecognizerEngine(r, args, file: file)
+        return RecognizerEngine(r, args, recognizer: recognizer(Self.locale(args)), file: file)
     }
 
     // MARK: the agent's hearing (§9)
@@ -827,36 +835,53 @@ final class RecognizerEngine: RecognitionEngine {
     /// next request.
     private var seaming = false
     private var held: [AVAudioPCMBuffer] = []
+    /// Under `lock`: aborted before its first request began or while creating its task.
+    private var cancelled = false
+    private let interim: Bool
+    /// Where the first request and its task are created, off the main thread.
+    private static let starts = DispatchQueue(label: "exact.speech-recognition.start", qos: .userInitiated)
 
-    init(_ r: Recognition, _ args: [String: Any], file: URL?) {
-        self.r = r; self.args = args; self.file = file
-        recognizer = SFSpeechRecognizer(locale: SpeechRecognitionModule.locale(args))
+    init(_ r: Recognition, _ args: [String: Any], recognizer: SFSpeechRecognizer?, file: URL?) {
+        self.r = r; self.args = args; self.file = file; interim = r.interimResults
+        self.recognizer = recognizer
         guard recognizer?.isAvailable == true else {
             DispatchQueue.main.async { r.engineEnded("language-not-supported", "SFSpeechRecognizer is not available for this language") }
             return
         }
-        begin()
-        if let file { DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.read(file) } }
+        // Hold buffers arriving before the first request begins on `starts`.
+        seaming = true
+        Self.starts.async { [self] in
+            begin()
+            if let file { DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.read(file) } }
+        }
     }
 
     private func begin() {
         let request = SFSpeechAudioBufferRecognitionRequest()
         let apple = args["apple"] as? [String: Any] ?? [:]
-        request.shouldReportPartialResults = r?.interimResults ?? false
+        request.shouldReportPartialResults = interim
         request.requiresOnDeviceRecognition = args["processLocally"] as? Bool == true
         request.contextualStrings = (args["phrases"] as? [[String: Any]] ?? []).compactMap { $0["phrase"] as? String }
         if let punctuation = apple["addsPunctuation"] as? Bool { request.addsPunctuation = punctuation }
         let hints: [String: SFSpeechRecognitionTaskHint] = ["unspecified": .unspecified, "dictation": .dictation, "search": .search, "confirmation": .confirmation]
         if let hint = (apple["taskHint"] as? String).flatMap({ hints[$0] }) { request.taskHint = hint }
         lock.lock()
+        guard !cancelled else { lock.unlock(); return }
         self.request = request
         for buffer in held { request.append(buffer) }
         held = []; seaming = false
-        let offset = segmentStart
+        let offset = segmentStart, stopped = halted && file == nil
         lock.unlock()
-        task = recognizer?.recognitionTask(with: request) { [weak self] result, error in
+        let task = recognizer?.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async { self?.answered(result, error, offset) }
         }
+        lock.lock()
+        let cancelNow = cancelled
+        self.task = cancelNow ? nil : task
+        lock.unlock()
+        if cancelNow { task?.cancel(); return }
+        // Stopped before its first request began: what was held is all it hears.
+        if stopped { request.endAudio() }
     }
 
     private func answered(_ result: SFSpeechRecognitionResult?, _ error: Error?, _ offset: Double) {
@@ -966,6 +991,7 @@ final class RecognizerEngine: RecognitionEngine {
         aborted = true
         halt()
         tap?.cancel(); tap = nil
+        lock.lock(); cancelled = true; let task = task; self.task = nil; lock.unlock()
         task?.cancel()
     }
 }

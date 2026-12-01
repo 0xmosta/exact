@@ -328,6 +328,11 @@ public final class MediaCaptureModule: ExactPackage, ExactTrackOwner {
                 if t.leased && (!context.foreground || !t.enabled || !hasAppConsumer(t)) { deactivate(t) }
                 continue
             case "interrupted": t.platformMute = "interrupted"
+            case "opened":
+                // The format is the running engine's only now.
+                if t.leased, let process { t.settings = t.options.settings(process.format) }
+                announce()
+                continue
             case "resumed", "reopened":
                 if t.platformMute == "interrupted" {
                     t.platformMute = nil
@@ -680,10 +685,19 @@ private final class LiveCaptureEngine: CaptureAudioEngine {
 }
 
 /// The process's one capture (D3): an engine whose input tap fans every
-/// buffer out to each tap, running while any lease is held.
+/// buffer out to each tap, running while any lease is held. Where the host
+/// activates the session after a claim returns (`defersActivation`), the
+/// engine is made, started, restarted and stopped on `queue`, off the main
+/// thread, since starting one takes hundreds of milliseconds: a lease returns
+/// at once, and the modules hear `opened` once it runs, or `interrupted`.
 final class ProcessCapture: ExactAudioSource {
     static let shared = ProcessCapture()
+    /// The engine and its configuration-change observer: under `queue` while `defers`, else on the main thread.
     private var engine: CaptureAudioEngine?
+    private var defers = false
+    private let queue = DispatchQueue(label: "exact.media-capture.engine", qos: .userInitiated)
+    /// Which claim an engine opens for: a later claim or the last unlease makes an earlier opening stale.
+    private var claims = 0
     private let openEngine: ((CaptureOptions) throws -> Void)?
     private let makeEngine: ((CaptureOptions) throws -> CaptureAudioEngine)?
     private let isInCall: () -> Bool
@@ -709,7 +723,12 @@ final class ProcessCapture: ExactAudioSource {
     private let lock = NSLock()
     private var taps: [Int: (AVAudioPCMBuffer, AVAudioTime) -> Void] = [:]
     private var nextTap = 0
-    private(set) var format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    private var opened = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    /// The running engine's input format, under the lock: the engine's queue sets it.
+    var format: AVAudioFormat {
+        get { lock.lock(); defer { lock.unlock() }; return opened }
+        set { lock.lock(); opened = newValue; lock.unlock() }
+    }
 
     private static func defaultInCall() -> Bool {
         #if os(iOS)
@@ -739,28 +758,76 @@ final class ProcessCapture: ExactAudioSource {
         }
     }
 
-    /// A lease: the first claims the session and starts the engine with its options.
+    /// A lease: the first claims the session and opens the engine with its
+    /// options once the session is active.
     func lease(_ options: CaptureOptions, session: ExactAudioSession, log: @escaping (String) -> Void) throws {
         if claim == nil {
             if leases > 0 { tell("reopening") }
             let options = leases > 0 ? self.options ?? options : options
             self.log = log
+            claims += 1
+            let current = claims, reopening = leases > 0
             guard let claim = session.claim(mode: options.mode, options: options.categoryOptions, background: options.background,
-                                            events: { [weak self] in self?.tell($0) }) else { throw CaptureError("NotReadableError: the audio session would not activate") }
+                                            events: { [weak self] in self?.claimHeard($0, current, reopening: reopening) }) else { throw CaptureError("NotReadableError: the audio session would not activate") }
             self.claim = claim
             self.options = options
-            do { try start(options) } catch { claim.cancel(); self.claim = nil; throw error }
-            if leases > 0 { tell("reopened") }
+            defers = session.defersActivation
+            if !defers {
+                do { try start(options, log: log) } catch { claim.cancel(); self.claim = nil; throw error }
+                if reopening { tell("reopened") }
+            }
         }
         leases += 1
+    }
+
+    private func claimHeard(_ event: String, _ claimed: Int, reopening: Bool) {
+        switch event {
+        case "active":
+            if claimed == claims, claim != nil, let options { open(options, claimed, reopening: reopening) }
+        case "refused":
+            if claimed == claims { failed(CaptureError("NotReadableError: the audio session would not activate")) }
+        default: tell(event)
+        }
+    }
+
+    /// The engine started on `queue`; the modules hear how on the main thread.
+    private func open(_ options: CaptureOptions, _ claimed: Int, reopening: Bool) {
+        let log = log
+        queue.async { [self] in
+            let began = Date()
+            let error: Error?
+            do { try start(options, log: log); error = nil } catch let e { error = e }
+            DispatchQueue.main.async { [self] in
+                guard claimed == claims, claim != nil else { return }
+                if let error { return failed(error) }
+                log("media-capture: capture opened, \(Int(Date().timeIntervalSince(began) * 1000)) ms, \(Int(format.sampleRate)) Hz, \(format.channelCount) ch")
+                tell(reopening ? "reopened" : "opened")
+            }
+        }
+    }
+
+    private func failed(_ error: Error) {
+        log("media-capture: the capture did not open: \(error)")
+        letGo()
+        tell("interrupted")
+    }
+
+    /// The engine stopped, then the claim given up.
+    private func letGo() {
+        let claim = claim
+        self.claim = nil
+        guard defers else { stop(); claim?.cancel(); return }
+        queue.async { [self] in
+            stop()
+            DispatchQueue.main.async { claim?.cancel() }
+        }
     }
 
     func unlease() {
         leases = max(0, leases - 1)
         guard leases == 0 else { return }
-        stop()
-        claim?.cancel()
-        claim = nil
+        claims += 1
+        letGo()
     }
 
     private func installInputTap(on engine: CaptureAudioEngine, format: AVAudioFormat) throws {
@@ -771,23 +838,24 @@ final class ProcessCapture: ExactAudioSource {
         }
     }
 
-    private func buildLiveEngine(_ options: CaptureOptions) throws -> LiveCaptureEngine {
+    private func buildLiveEngine(_ options: CaptureOptions, log: @escaping (String) -> Void) throws -> LiveCaptureEngine {
         let engine = AVAudioEngine()
         let input = try ExactMediaCaptureBridge.inputNode(for: engine)
         if Self.wantsVoiceProcessing(options, inCall: isInCall()) {
             try ExactMediaCaptureBridge.setVoiceProcessing(true, for: engine)
         }
+        let emit: (String) -> Void = defers ? { line in DispatchQueue.main.async { log(line) } } : log
         #if os(iOS)
         let s = AVAudioSession.sharedInstance()
         if let d = options.preferredIOBufferDuration { try? s.setPreferredIOBufferDuration(d) }
         if let id = options.deviceId, let port = s.availableInputs?.first(where: { $0.uid == id }) { try? s.setPreferredInput(port) }
         if options.prefersNoInterruptions { try? s.setPrefersNoInterruptionsFromSystemAlerts(true) }
-        if options.inputDataSource != nil || options.polarPattern != nil { Self.chooseDataSource(options, s, log) }
+        if options.inputDataSource != nil || options.polarPattern != nil { Self.chooseDataSource(options, s, emit) }
         #else
         // A `deviceId` is ideal, not exact (Media Capture): one the Mac does not have leaves the default input.
         if let id = options.deviceId, let unit = input.audioUnit, var device = Self.device(uid: id) {
             let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout<AudioDeviceID>.size))
-            if status != noErr { log("media-capture: the input \(id) was not chosen (\(status))") }
+            if status != noErr { emit("media-capture: the input \(id) was not chosen (\(status))") }
         }
         #endif
         let live = LiveCaptureEngine(engine)
@@ -806,9 +874,10 @@ final class ProcessCapture: ExactAudioSource {
         return live
     }
 
-    private func start(_ options: CaptureOptions) throws {
+    /// On `queue` while `defers`.
+    private func start(_ options: CaptureOptions, log: @escaping (String) -> Void) throws {
         if let openEngine { return try openEngine(options) }
-        let engine: CaptureAudioEngine = if let makeEngine { try makeEngine(options) } else { try buildLiveEngine(options) }
+        let engine: CaptureAudioEngine = if let makeEngine { try makeEngine(options) } else { try buildLiveEngine(options, log: log) }
         let wantVP = Self.wantsVoiceProcessing(options, inCall: isInCall())
         if engine.voiceProcessingEnabled != wantVP { try engine.setVoiceProcessing(wantVP) }
         let format = try engine.inputFormat()
@@ -838,8 +907,15 @@ final class ProcessCapture: ExactAudioSource {
                     let current = self.activeGeneration == generation
                     if current { self.pendingReopenGeneration = nil }
                     self.lock.unlock()
-                    guard current, self.engine === engine else { return }
-                    self.reopen()
+                    guard current else { return }
+                    guard self.defers else {
+                        guard self.engine === engine else { return }
+                        return self.reopen()
+                    }
+                    self.queue.async {
+                        guard self.engine === engine else { return }
+                        DispatchQueue.main.async { self.reopen() }
+                    }
                 }
             }
         }
@@ -884,6 +960,7 @@ final class ProcessCapture: ExactAudioSource {
     }
     #endif
 
+    /// On `queue` while `defers`.
     private func stop() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
@@ -898,7 +975,8 @@ final class ProcessCapture: ExactAudioSource {
     /// Restart the existing engine on its current input format when it can keep running.
     /// Rebuilding a fresh engine re-selects a non-default device and can loop configuration changes.
     /// An engine that previously raised an Obj-C exception (`needsRebuild`) is always discarded.
-    private func tryRestartInPlace(_ options: CaptureOptions) -> Bool {
+    /// On `queue` while `defers`.
+    private func tryRestartInPlace(_ options: CaptureOptions, log: @escaping (String) -> Void) -> Bool {
         guard openEngine == nil, let engine, !engine.needsRebuild else { return false }
         do {
             try engine.removeInputTap()
@@ -914,7 +992,7 @@ final class ProcessCapture: ExactAudioSource {
             try engine.start()
             return true
         } catch {
-            log("media-capture: in-place restart failed, rebuilding engine: \(error)")
+            DispatchQueue.main.async { log("media-capture: in-place restart failed, rebuilding engine: \(error)") }
             return false
         }
     }
@@ -923,11 +1001,33 @@ final class ProcessCapture: ExactAudioSource {
     func reopen() {
         tell("reopening")
         guard leases > 0, let options else { return }
+        if defers {
+            guard claim != nil else { return }
+            let claimed = claims, log = log
+            queue.async { [self] in
+                let began = Date()
+                let error: Error?
+                do {
+                    if !tryRestartInPlace(options, log: log) {
+                        stop()
+                        try start(options, log: log)
+                    }
+                    error = nil
+                } catch let e { error = e }
+                DispatchQueue.main.async { [self] in
+                    guard claimed == claims, claim != nil else { return }
+                    if let error { return failed(error) }
+                    log("media-capture: capture reopened, \(Int(Date().timeIntervalSince(began) * 1000)) ms, \(Int(format.sampleRate)) Hz, \(format.channelCount) ch")
+                    tell("reopened")
+                }
+            }
+            return
+        }
         let began = Date()
         do {
-            if !tryRestartInPlace(options) {
+            if !tryRestartInPlace(options, log: log) {
                 stop()
-                try start(options)
+                try start(options, log: log)
             }
             log("media-capture: capture reopened, \(Int(Date().timeIntervalSince(began) * 1000)) ms, \(Int(format.sampleRate)) Hz, \(format.channelCount) ch")
             tell("reopened")

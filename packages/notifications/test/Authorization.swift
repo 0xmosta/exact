@@ -14,17 +14,40 @@ private final class Center: UNUserNotificationCenter {
     static var reads: [(UNNotificationSettings) -> Void] = []
     static var asks: [(UNAuthorizationOptions, (Bool, Error?) -> Void)] = []
     static var posts: [(UNNotificationRequest, ((Error?) -> Void)?)] = []
+    static var removedPending: [String] = []
+    static var removedDelivered: [String] = []
+    static var calledOnMain = false
+    static var stallEntered: DispatchSemaphore?
+    static var stallRelease: DispatchSemaphore?
 
     override func getNotificationSettings(completionHandler: @escaping (UNNotificationSettings) -> Void) {
+        if Thread.isMainThread { Self.calledOnMain = true }
         Self.reads.append(completionHandler)
     }
 
     override func requestAuthorization(options: UNAuthorizationOptions, completionHandler: @escaping (Bool, Error?) -> Void) {
+        if Thread.isMainThread { Self.calledOnMain = true }
         Self.asks.append((options, completionHandler))
     }
 
     override func add(_ request: UNNotificationRequest, withCompletionHandler completionHandler: ((Error?) -> Void)? = nil) {
+        if Thread.isMainThread { Self.calledOnMain = true }
         Self.posts.append((request, completionHandler))
+    }
+
+    override func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
+        if Thread.isMainThread { Self.calledOnMain = true }
+        if let entered = Self.stallEntered, let release = Self.stallRelease {
+            Self.stallEntered = nil
+            entered.signal()
+            _ = release.wait(timeout: .now() + 5)
+        }
+        Self.removedPending.append(contentsOf: identifiers)
+    }
+
+    override func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {
+        if Thread.isMainThread { Self.calledOnMain = true }
+        Self.removedDelivered.append(contentsOf: identifiers)
     }
 }
 
@@ -42,15 +65,22 @@ private extension NotificationsModule {
         func check(_ ok: Bool, _ message: String) {
             if !ok { failures += 1; print("FAIL: \(message)") }
         }
-        func background(_ body: @escaping () -> Void) {
-            let done = DispatchSemaphore(value: 0)
-            DispatchQueue(label: "notification-answer").async { body(); done.signal() }
-            check(done.wait(timeout: .now() + 5) == .success, "background callback completed")
+        func drainQueue() {
+            NotificationsModule.queue.sync {}
+        }
+        func drainMain() {
             var drained = false
             DispatchQueue.main.async { drained = true }
             let deadline = Date().addingTimeInterval(5)
             while !drained, Date() < deadline { _ = RunLoop.main.run(mode: .default, before: deadline) }
             check(drained, "main queue completed")
+        }
+        func background(_ body: @escaping () -> Void) {
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue(label: "notification-answer").async { body(); done.signal() }
+            check(done.wait(timeout: .now() + 5) == .success, "background callback completed")
+            drainQueue()
+            drainMain()
         }
         func read(_ authorization: UNAuthorizationStatus) {
             check(Center.reads.count == 1, "one pending settings read, got \(Center.reads.count)")
@@ -82,6 +112,7 @@ private extension NotificationsModule {
                 check(Thread.isMainThread, "\(name): reply on main thread")
                 replies.append($0)
             }
+            drainQueue()
             check(Center.asks.isEmpty && Center.posts.isEmpty && replies.isEmpty, "\(name): read authorization before asking or posting")
             guard Center.reads.count == 1 else {
                 check(false, "\(name): posting must read authorization first")
@@ -138,6 +169,24 @@ private extension NotificationsModule {
         let error = NSError(domain: "notifications-test", code: 1, userInfo: [NSLocalizedDescriptionKey: "posting failed"])
         run("permission request failed", .notDetermined, previous: "prompt", grant: false, permissionError: error)
         run("posting failed under provisional", .provisional, previous: "denied", postError: error)
+        // Stalled centre leaves main free, never touches UNUserNotificationCenter on main, and orders closes.
+        Center.removedPending = []; Center.removedDelivered = []
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        Center.stallEntered = entered; Center.stallRelease = release
+        let module = NotificationsModule(context: ExactPackageContext(agent: false, session: "stall", changed: { _ in }, log: { _ in }, now: { 0 }, activation: { _, _, _ in [:] }))
+        var closed: [String] = []
+        module.close("first") { _ in check(Thread.isMainThread, "close reply 1 on main"); closed.append("first") }
+        module.close("second") { _ in check(Thread.isMainThread, "close reply 2 on main"); closed.append("second") }
+        check(entered.wait(timeout: .now() + 5) == .success, "stalled remove entered off main")
+        drainMain()
+        check(closed.isEmpty, "stalled close does not reply before removal completes")
+        release.signal()
+        drainQueue()
+        drainMain()
+        check(Center.removedPending == ["first", "second"], "pending removals ordered")
+        check(Center.removedDelivered == ["first", "second"], "delivered removals ordered")
+        check(closed == ["first", "second"], "close replies ordered after removals")
+        check(!Center.calledOnMain, "UNUserNotificationCenter is never called on the main thread")
         return failures
     }
 }

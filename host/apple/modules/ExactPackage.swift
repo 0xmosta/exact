@@ -1391,12 +1391,19 @@ public final class ExactPads {
 public final class ExactAudioSession {
     public typealias Claim = (_ mode: String?, _ options: [String], _ background: Bool, _ events: @escaping (String) -> Void) -> (() -> Void)?
     private let claimFn: Claim
-    public init(_ claim: @escaping Claim) { claimFn = claim }
+    /// A capture's claim returns before the session is active: start the
+    /// engine on `active`, and give the claim up on `refused`. False where
+    /// the host has no session to activate (macOS) or composes none.
+    public let defersActivation: Bool
+    public init(defersActivation: Bool, _ claim: @escaping Claim) { self.defersActivation = defersActivation; claimFn = claim }
+    public convenience init(_ claim: @escaping Claim) { self.init(defersActivation: false, claim) }
     /// A capture's claim: the session records (`.playAndRecord`) while any
     /// is held. `events` hears `interrupted`, `resumed` (an interruption
     /// ended, the session active again), `reset` (media services were
-    /// reset) and `route`. Nil when the host refused it (the session would
-    /// not activate). Release it with `cancel()`.
+    /// reset) and `route`; where `defersActivation`, also `active` (the
+    /// session is active: the claim's engine may start) or `refused` (it
+    /// would not activate), once. Nil when the host refused it. Release it
+    /// with `cancel()`.
     ///
     /// `mode` `speech-transient`, `speech-transient-solo` or
     /// `speech-playback` is a queue's speech claim instead (LLP 1133.012 D4):

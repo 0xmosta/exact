@@ -381,7 +381,58 @@ private struct AudioTests {
         check(pcm.queue.sync { pcm.taps.isEmpty }, "session destruction removes all audio subscriptions")
         replacementLease.cancel()
         try testProcessCaptureReopen()
+        try testDeferredCaptureLifecycle()
         print("audio tracks: \(failures) failures")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    private static func testDeferredCaptureLifecycle() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+        let lock = NSLock()
+        var engine: FakeCaptureEngine?
+        var startedOnMain = true
+        let capture = ProcessCapture(makeEngine: { _ in
+            let made = FakeCaptureEngine(format: format)
+            made.onStart = { _ in
+                lock.lock()
+                startedOnMain = Thread.isMainThread
+                lock.unlock()
+            }
+            lock.lock()
+            engine = made
+            lock.unlock()
+            return made
+        }, isInCall: { false })
+        var deliver: ((String) -> Void)?
+        var released = false
+        var opened = false
+        let deferredSession = ExactAudioSession(defersActivation: true) { _, _, _, events in
+            deliver = events
+            return { released = true }
+        }
+        let options = CaptureOptions(constraints: [:], apple: [:])
+        try capture.lease(options, session: deferredSession, log: { line in
+            if line.contains("capture opened") { opened = true }
+        })
+        check(lock.withLock { engine == nil }, "a deferred claim waits for active before opening the engine")
+        deliver?("active")
+        check(runMain(until: { opened }), "engine opens after active")
+        let started = lock.withLock { engine }
+        check(started?.startCount == 1, "engine started once after active")
+        check(lock.withLock { !startedOnMain }, "a deferred claim opens the engine off the main thread")
+        capture.unlease()
+        check(runMain(until: { released }), "unlease releases the claim after stopping the engine")
+        check(started?.stopCount == 1, "engine stopped before releasing deferred claim")
+
+        var immediateEngine: FakeCaptureEngine?
+        let immediate = ProcessCapture(makeEngine: { _ in
+            let made = FakeCaptureEngine(format: format)
+            immediateEngine = made
+            return made
+        }, isInCall: { false })
+        let syncSession = ExactAudioSession(defersActivation: false) { _, _, _, _ in return {} }
+        try immediate.lease(options, session: syncSession, log: { _ in })
+        check(immediateEngine?.startCount == 1, "without deferral the engine opens inside lease")
+        immediate.unlease()
     }
 }
