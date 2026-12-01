@@ -487,6 +487,8 @@
     & body { height: auto; min-height: 100%; }
     &[data-exact-scroll-locked] { overflow: hidden !important; overscroll-behavior: none; }
     &[data-exact-scroll-locked] body { padding-right: var(--exact-scroll-gutter, 0px); }
+    &[data-exact-scroll-locked] [data-exact-scroll-clip] { clip-path: inset(-100vh -100vw var(--exact-scroll-clip-bottom, 0px) -100vw); }
+    &[data-exact-scroll-locked] [data-scroll="true"]:not([data-scrolldocument="true"], [data-exact-page-scroller]) { overscroll-behavior: contain; }
     & #exact-root { height: auto; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(100vh, max-content); grid-template-rows: minmax(100svh, max-content); }
     & [data-exact-frame] { position: relative !important; max-height: none !important; min-height: auto !important; }
     & [data-exact-frame][navigationKey] { min-height: 100% !important; }

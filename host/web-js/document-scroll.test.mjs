@@ -358,10 +358,29 @@ component App
       }));
       expect(await lockState()).toEqual({ locked: false, overflowY: 'visible', scrollY: 600 });
 
-      // 1. Native modal <dialog>: locks document, keeps scrollY=600, allows inner scroll, guards touchmove, unlocks on Escape.
+      // 1. Native modal <dialog>: locks document, keeps scrollY=600, clips below viewport,
+      // allows inner scroll with overscroll-behavior: contain, guards boundary touchmove, unlocks on Escape.
       await page.click('[data-testid="open-dialog"]');
       await page.waitForFunction(() => document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
       expect(await lockState()).toEqual({ locked: true, overflowY: 'hidden', scrollY: 600 });
+
+      const clipOnDialog = await page.evaluate(() => {
+        const sc = document.querySelector('[data-testid="home-scroll"]');
+        const dlgSc = document.querySelector('[data-testid="dlg-scroll"]');
+        const expected = Math.max(0, Math.ceil(sc.getBoundingClientRect().bottom - window.innerHeight));
+        return {
+          clipped: sc.hasAttribute('data-exact-scroll-clip'),
+          clipBottom: sc.style.getPropertyValue('--exact-scroll-clip-bottom'),
+          expected: `${expected}px`,
+          innerOverscroll: getComputedStyle(dlgSc).overscrollBehaviorY,
+        };
+      });
+      expect(clipOnDialog).toEqual({
+        clipped: true,
+        clipBottom: clipOnDialog.expected,
+        expected: clipOnDialog.expected,
+        innerOverscroll: 'contain',
+      });
 
       // Wheel on dialog header must not scroll the locked background document.
       const hdrBox = await page.locator('[data-testid="dlg-header"]').boundingBox();
@@ -370,13 +389,40 @@ component App
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       expect(Math.round(await page.evaluate(() => window.scrollY))).toBe(600);
 
-      // Inner dialog scroller still scrolls normally.
-      const dlgScrollTop = await page.evaluate(() => {
+      // Inner dialog scroller still scrolls normally and prevents touch chaining at its top/bottom edges.
+      const boundaryTouch = await page.evaluate(() => {
         const el = document.querySelector('[data-testid="dlg-scroll"]');
+        const drag = (y0, y1) => {
+          const start = new Event('touchstart', { bubbles: true, cancelable: true });
+          Object.defineProperty(start, 'touches', { value: [{ clientX: 100, clientY: y0 }] });
+          el.dispatchEvent(start);
+          const move = new Event('touchmove', { bubbles: true, cancelable: true });
+          Object.defineProperty(move, 'touches', { value: [{ clientX: 100, clientY: y1 }] });
+          el.dispatchEvent(move);
+          el.dispatchEvent(new Event('touchend', { bubbles: true }));
+          return move.defaultPrevented;
+        };
+        el.scrollTop = 0;
+        const atTopDown = drag(100, 140); // pulling down at top -> blocked
+        const atTopUp = drag(100, 60);    // pulling up at top -> allowed
         el.scrollTop = 180;
-        return Math.round(el.scrollTop);
+        const midDown = drag(100, 140);
+        const midUp = drag(100, 60);
+        el.scrollTop = el.scrollHeight - el.clientHeight;
+        const atBottomUp = drag(100, 60);   // pulling up at bottom -> blocked
+        const atBottomDown = drag(100, 140); // pulling down at bottom -> allowed
+        el.scrollTop = 180;
+        return { scrollTop: Math.round(el.scrollTop), atTopDown, atTopUp, midDown, midUp, atBottomUp, atBottomDown };
       });
-      expect(dlgScrollTop).toBe(180);
+      expect(boundaryTouch).toEqual({
+        scrollTop: 180,
+        atTopDown: true,
+        atTopUp: false,
+        midDown: false,
+        midUp: false,
+        atBottomUp: true,
+        atBottomDown: false,
+      });
 
       // Touchmove guard blocks drags on non-scrollable dialog header and allows drags inside inner scroller.
       const touchPrevented = await page.evaluate(() => {
@@ -389,10 +435,11 @@ component App
       });
       expect(touchPrevented).toEqual({ header: true, inner: false });
 
-      // Escape dismisses dialog and unlocks document at scrollY=600.
+      // Escape dismisses dialog, clears clip, and unlocks document at scrollY=600.
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
       expect(await lockState()).toEqual({ locked: false, overflowY: 'visible', scrollY: 600 });
+      expect(await page.evaluate(() => document.querySelectorAll('[data-exact-scroll-clip]').length)).toBe(0);
 
       // 2. Modal sheet route (`navigationPresentation="modal"`): covered route becomes inert, locking document at scrollY=600.
       await page.click('[data-testid="open-sheet"]');
@@ -411,14 +458,28 @@ component App
       await page.waitForFunction(() => location.pathname === '/' && !document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
       expect(await lockState()).toEqual({ locked: false, overflowY: 'visible', scrollY: 600 });
 
-      // 3. Custom `inert` drawer overlay: locks while inert, unlocks with scrollY preserved.
+      // 3. Custom `inert` drawer overlay: locks and clips the covered inert wrapper while keeping sticky header and scrollY intact.
       await page.click('[data-testid="open-drawer"]');
       await page.waitForFunction(() => document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
       expect(await lockState()).toEqual({ locked: true, overflowY: 'hidden', scrollY: 600 });
+      const drawerCheck = await page.evaluate(() => {
+        const wrap = document.querySelector('[data-testid="page-wrap"]');
+        const stickyBtn = document.querySelector('[data-testid="open-dialog"]');
+        const drawer = document.querySelector('[data-testid="drawer"]');
+        return {
+          wrapClipped: wrap.hasAttribute('data-exact-scroll-clip'),
+          drawerClipped: drawer.hasAttribute('data-exact-scroll-clip'),
+          stickyTop: Math.round(stickyBtn.closest('[style*="sticky"], [class]')?.getBoundingClientRect().top ?? -1),
+        };
+      });
+      expect(drawerCheck.wrapClipped).toBe(true);
+      expect(drawerCheck.drawerClipped).toBe(false);
+      expect(drawerCheck.stickyTop).toBe(0);
 
       await page.click('[data-testid="close-drawer"]');
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
       expect(await lockState()).toEqual({ locked: false, overflowY: 'visible', scrollY: 600 });
+      expect(await page.evaluate(() => document.querySelectorAll('[data-exact-scroll-clip]').length)).toBe(0);
 
       // Document scrolling still works after unlock.
       await page.evaluate(() => new Promise(done => {

@@ -454,9 +454,9 @@ const SCROLLING = ['[style*="overflow"]', '[data-exact-safe-area~="scroller"]'];
  * and an alert's message. `host-scrollers.test.mjs` keeps it in step with the sheets. */
 export const HOST_SCROLLERS = ['[data-scroll="true"]', '[role="tablist"][data-exact-sidebar-tabs]', '[role="tablist"][data-exact-tab-bar]',
   "[data-exact-route-popover]", 'dialog[role="alertdialog"] > [data-alertpart="message"]'];
-/** The boxes the host's sheets give an `overflow` of `hidden`, which a script can scroll: a route header's heading.
- * `host-scrollers.test.mjs` keeps it in step with the sheets. */
-export const HOST_CLIPPED = ['header :is(h1, h2, h3, h4, h5, h6, [role="heading"])'];
+/** The boxes the host's sheets give an `overflow` of `hidden`, which a script can scroll: a route header's heading and
+ * the scroll-locked document root. `host-scrollers.test.mjs` keeps it in step with the sheets. */
+export const HOST_CLIPPED = ['header :is(h1, h2, h3, h4, h5, h6, [role="heading"])', 'html[data-scrolldocument][data-exact-scroll-locked]'];
 const SCROLLER = [...SCROLLING, ...HOST_SCROLLERS].join(", ");
 /** A scroller, or the top layer, which ends the search for one above. */
 const BOUNDED = [SCROLLER, TOP].filter(Boolean).join(", ");

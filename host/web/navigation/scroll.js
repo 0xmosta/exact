@@ -148,6 +148,9 @@ export const isDocumentScroll = (event) => {
 let scrollLocked = false;
 let lockedScroll = null;
 let lockWatchInstalled = false;
+let lockedTouch = null;
+let lockedActive = [];
+let clippedEls = new Set();
 
 /** Whether `scroll document` is currently locked behind a modal or inert layer. */
 export const isDocumentScrollLocked = () => scrollLocked;
@@ -157,7 +160,25 @@ const openModals = () =>
     ? [...document.querySelectorAll('dialog:modal, [role="alertdialog"]:popover-open')]
     : [];
 
-function hasLiveInnerScroller(target, modals) {
+function canScrollInDirection(node, oy, ox, dx, dy) {
+  const canY = (oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1;
+  const canX = (ox === "auto" || ox === "scroll") && node.scrollWidth > node.clientWidth + 1;
+  if (!canY && !canX) return false;
+  if (dx === null || dy === null || (dx === 0 && dy === 0)) return true;
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    if (!canY) return false;
+    return dy > 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1;
+  }
+  if (!canX) return false;
+  const maxLeft = node.scrollWidth - node.clientWidth;
+  if (getComputedStyle(node).direction === "rtl") {
+    const left = Math.abs(node.scrollLeft);
+    return dx < 0 ? left > 0 : left < maxLeft - 1;
+  }
+  return dx > 0 ? node.scrollLeft > 0 : node.scrollLeft < maxLeft - 1;
+}
+
+function hasLiveInnerScroller(target, modals, dx, dy) {
   let node = typeof Element === "function" && target instanceof Element ? target : target?.parentElement;
   if (!node) return false;
   if (modals.length) {
@@ -170,20 +191,82 @@ function hasLiveInnerScroller(target, modals) {
   while (node && node !== body && node !== docEl) {
     if (!pageScroller(node)) {
       const style = getComputedStyle(node);
-      const oy = style.overflowY, ox = style.overflowX;
-      if (((oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1)
-        || ((ox === "auto" || ox === "scroll") && node.scrollWidth > node.clientWidth + 1)) {
-        return true;
-      }
+      if (canScrollInDirection(node, style.overflowY, style.overflowX, dx, dy)) return true;
     }
     node = node.parentElement;
   }
   return false;
 }
 
+function onLockedTouchStart(event) {
+  if (!scrollLocked) return;
+  const t = event.touches?.length === 1 ? event.touches[0] : null;
+  lockedTouch = t ? [t.clientX, t.clientY] : null;
+}
+
+function clearLockedTouch() {
+  lockedTouch = null;
+}
+
 function onLockedTouchMove(event) {
   if (!scrollLocked || !event.cancelable || (event.touches?.length ?? 0) > 1) return;
-  if (!hasLiveInnerScroller(event.target, openModals())) event.preventDefault();
+  let dx = null, dy = null;
+  const t = event.touches?.length === 1 ? event.touches[0] : null;
+  if (t) {
+    if (lockedTouch) {
+      dx = t.clientX - lockedTouch[0];
+      dy = t.clientY - lockedTouch[1];
+    }
+    lockedTouch = [t.clientX, t.clientY];
+  }
+  if (!hasLiveInnerScroller(event.target, openModals(), dx, dy)) event.preventDefault();
+}
+
+function clearLockedClips() {
+  for (const el of clippedEls) {
+    el.removeAttribute?.("data-exact-scroll-clip");
+    el.style?.removeProperty?.("--exact-scroll-clip-bottom");
+  }
+  clippedEls.clear();
+}
+
+// Clip covered document content below the layout viewport while locked so iPhone Safari
+// does not draw it under its floating bottom toolbar (keeping scrollY and sticky boxes intact).
+function syncLockedClips(active = lockedActive, modals = openModals()) {
+  const doc = globalThis.document, docEl = doc?.documentElement;
+  if (!docEl || !scrollLocked) {
+    clearLockedClips();
+    return;
+  }
+  const bottom = globalThis.innerHeight || docEl.clientHeight || 0;
+  const next = new Set();
+  if (bottom > 0) {
+    for (const e of active) {
+      if (!e?.isConnected) continue;
+      const root = inertAncestor(e);
+      const target = root && root !== docEl && root !== doc.body && root.id !== "exact-root"
+        && !modals.some((m) => root.contains(m))
+        ? root : e;
+      if (typeof target.getBoundingClientRect !== "function") continue;
+      const below = Math.max(0, Math.ceil(target.getBoundingClientRect().bottom - bottom));
+      if (below > 0) {
+        target.setAttribute?.("data-exact-scroll-clip", "");
+        target.style?.setProperty?.("--exact-scroll-clip-bottom", `${below}px`);
+        next.add(target);
+      }
+    }
+  }
+  for (const el of clippedEls) {
+    if (!next.has(el)) {
+      el.removeAttribute?.("data-exact-scroll-clip");
+      el.style?.removeProperty?.("--exact-scroll-clip-bottom");
+    }
+  }
+  clippedEls = next;
+}
+
+function onLockedResize() {
+  if (scrollLocked) syncLockedClips();
 }
 
 function onLayerChange(event) {
@@ -209,7 +292,13 @@ export function syncDocumentScrollLock(live) {
   const shouldLock = active.length > 0
     && (modals.some((m) => !active.some((e) => m.contains(e)))
       || active.every((e) => inertAncestor(e) !== null));
-  if (shouldLock === scrollLocked) return;
+  if (shouldLock === scrollLocked) {
+    if (shouldLock) {
+      lockedActive = active;
+      syncLockedClips(active, modals);
+    }
+    return;
+  }
   const scrolls = typeof globalThis.scrollTo === "function" && typeof globalThis.scrollY === "number";
   if (shouldLock) {
     lockedScroll = scrolls ? [globalThis.scrollX || 0, globalThis.scrollY || 0] : null;
@@ -220,14 +309,29 @@ export function syncDocumentScrollLock(live) {
     if (gutter > 0) docEl.style?.setProperty?.("--exact-scroll-gutter", `${gutter}px`);
     else docEl.style?.removeProperty?.("--exact-scroll-gutter");
     scrollLocked = true;
+    lockedActive = active;
+    syncLockedClips(active, modals);
+    doc.addEventListener?.("touchstart", onLockedTouchStart, { passive: true });
     doc.addEventListener?.("touchmove", onLockedTouchMove, { passive: false });
+    doc.addEventListener?.("touchend", clearLockedTouch, { passive: true });
+    doc.addEventListener?.("touchcancel", clearLockedTouch, { passive: true });
+    globalThis.addEventListener?.("resize", onLockedResize);
+    globalThis.visualViewport?.addEventListener?.("resize", onLockedResize);
   } else {
     const saved = lockedScroll;
     scrollLocked = false;
     lockedScroll = null;
+    lockedTouch = null;
+    lockedActive = [];
+    clearLockedClips();
     docEl.removeAttribute("data-exact-scroll-locked");
     docEl.style?.removeProperty?.("--exact-scroll-gutter");
+    doc.removeEventListener?.("touchstart", onLockedTouchStart, { passive: true });
     doc.removeEventListener?.("touchmove", onLockedTouchMove, { passive: false });
+    doc.removeEventListener?.("touchend", clearLockedTouch, { passive: true });
+    doc.removeEventListener?.("touchcancel", clearLockedTouch, { passive: true });
+    globalThis.removeEventListener?.("resize", onLockedResize);
+    globalThis.visualViewport?.removeEventListener?.("resize", onLockedResize);
     if (saved && active.length > 0 && scrolls && (globalThis.scrollX !== saved[0] || globalThis.scrollY !== saved[1])) {
       globalThis.scrollTo(saved[0], saved[1]);
     }

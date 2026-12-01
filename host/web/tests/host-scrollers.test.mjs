@@ -21,6 +21,8 @@ const COVERS = {
 const CLIPS = {
   ':where(#exact-root :is([navigationkey], :is([navigationpresentation="modal"], [navigationpresentation="popover"]), :is([navigationkey], :is([navigationpresentation="modal"], [navigationpresentation="popover"])) > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) :where(h1, h2, h3, h4, h5, h6, [role="heading"])':
     'header :is(h1, h2, h3, h4, h5, h6, [role="heading"])',
+  ':is(html[data-scrolldocument])[data-exact-scroll-locked]':
+    'html[data-scrolldocument][data-exact-scroll-locked]',
 };
 
 test("every rule of the host's sheets that makes a box scroll is found by the executor", async () => {
