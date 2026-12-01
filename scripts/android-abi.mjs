@@ -9,6 +9,18 @@ import { androidBakeBlobs } from './linked-plan.mjs';
 
 export const ANDROID_TARGET = 'aarch64-linux-android';
 export const ANDROID_ABIS = { 'arm64-v8a': ANDROID_TARGET, x86_64: 'x86_64-linux-android' };
+/** Production Cargo profiles for Android (LLP 1047.001 D9): speed (`release`), `balanced` and `size`. */
+export const ANDROID_RELEASE_PROFILES = ['release', 'balanced', 'size'];
+/** Production compiler policy for Android, matching `appleProduction` (LLP 1047.001 D9). */
+export function androidProduction(app, flagValue = undefined) {
+  const game = !!app.manifest?.game;
+  const optimize = flagValue ?? app.manifest?.host?.android?.optimize ?? (game ? 'speed' : 'balanced');
+  if (!['speed', 'size', 'balanced'].includes(optimize))
+    throw new Error(`agent-android: --optimize is speed, size or balanced, not ${optimize}`);
+  if (game && optimize !== 'speed')
+    throw new Error(`agent-android: games cannot optimize for ${optimize} because their generated Cargo workspace has no ${optimize} profile; use speed`);
+  return { optimize, profile: optimize === 'speed' ? 'release' : optimize };
+}
 export function androidAbis(value = 'arm64-v8a') {
   const abis = [...new Set(value.split(','))];
   if (abis.some(abi => !Object.hasOwn(ANDROID_ABIS, abi))) throw new Error('--abis takes arm64-v8a, x86_64, or arm64-v8a,x86_64');

@@ -51,6 +51,7 @@ import { fileURLToPath } from 'node:url';
 import { checkoutOf } from './paths.mjs';
 import { buildRust, publishedSignature, rustBundle, rustPackage } from './rust.mjs';
 import { appleProduction } from '../host/apple/link.mjs';
+import { androidProduction } from './android-abi.mjs';
 import { assertOwnTarget, bakedEntryAssets, bakeOutput, cargoReproducibilityFlags, readManifest, buildBake, bakeTarget, readBake, readBuilds, classifyArtifacts, resolveApp, shaderWatchRoots } from './app.mjs';
 import { gameShells } from "../game/app/shells.mjs";
 import { streamBundle, unbundledTextures } from './texture-families.mjs';
@@ -798,7 +799,8 @@ export function buildFor(app, platform, sourceRoot, run) {
     env[apple === 'ios' ? 'IPHONEOS_DEPLOYMENT_TARGET' : 'MACOSX_DEPLOYMENT_TARGET'] = apple === 'ios' ? '17.0' : '14.0';
     env.EXACT_APPLE_LINK = 'plan'; // a compatibility input: link as the production archive does (host/apple/link.mjs)
   }
-  const build = buildBake(app, platform, target, {env, analysis:true, profile: ['ios', 'macos'].includes(platform) ? appleProduction(app, platform).profile : 'release'});
+  const profile = ['ios', 'macos'].includes(platform) ? appleProduction(app, platform).profile : platform === 'android' ? androidProduction(app).profile : 'release';
+  const build = buildBake(app, platform, target, {env, analysis:true, profile});
   copyBake(app, run, build, env.EXACT_BAKE_OUTPUT);
   return build;
 }

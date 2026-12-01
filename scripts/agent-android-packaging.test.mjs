@@ -45,11 +45,20 @@ test('Compose follows the plan and the Kotlin source directories Gradle compiles
 });
 
 test('only development-trust APKs at the dev profile request shrink-only packaging', async () => {
-  const {developmentApkArgs} = await import('./agent-android.mjs');
+  const {developmentApkArgs, androidProduction} = await import('./agent-android.mjs');
   expect(developmentApkArgs(true, 'host-dev', false)).toEqual(['-PdevelopmentApk=1']);
-  expect(developmentApkArgs(true, 'release', false)).toEqual([]);
+  for (const profile of ['release', 'balanced', 'size']) expect(developmentApkArgs(true, profile, false)).toEqual([]);
   expect(developmentApkArgs(false, 'host-dev', false)).toEqual([]);
   expect(developmentApkArgs(true, 'host-dev', true)).toEqual([]);
+
+  expect(androidProduction({manifest: {}})).toEqual({optimize: 'balanced', profile: 'balanced'});
+  expect(androidProduction({manifest: {host: {android: {optimize: 'speed'}}}})).toEqual({optimize: 'speed', profile: 'release'});
+  expect(androidProduction({manifest: {host: {android: {optimize: 'size'}}}})).toEqual({optimize: 'size', profile: 'size'});
+  expect(androidProduction({manifest: {host: {android: {optimize: 'size'}}}}, 'speed')).toEqual({optimize: 'speed', profile: 'release'});
+  expect(androidProduction({manifest: {game: {entry: 'game.rs'}}})).toEqual({optimize: 'speed', profile: 'release'});
+  expect(() => androidProduction({manifest: {game: {entry: 'game.rs'}}}, 'balanced')).toThrow(/games cannot optimize for balanced/);
+  expect(() => androidProduction({manifest: {game: {entry: 'game.rs'}, host: {android: {optimize: 'size'}}}})).toThrow(/games cannot optimize for size/);
+  expect(() => androidProduction({manifest: {}}, 'fast')).toThrow(/--optimize is speed, size or balanced/);
 });
 
 test('an APK carries each GPU library the bake built, by the name Cargo gave it, unstripped (#306)', async () => {

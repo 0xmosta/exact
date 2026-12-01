@@ -7922,15 +7922,16 @@ Debug assertions and overflow checks remain enabled; the normal development
 profile still leaves app and engine code unoptimized. Tests keep their full frame
 counts. Use release builds when comparing application frame costs.
 
-Production Apple builds are balanced on iOS and tvOS, and optimize for speed on
-macOS. Embeds default to size on every Apple platform; a game keeps speed.
-`host.ios.optimize` (also used by tvOS) or `host.macos.optimize` in app.json
-selects `"speed"`, `"size"` or `"balanced"`; `--optimize speed|size|balanced`
-overrides it. Size uses Cargo's `size` profile and Swift `-Osize
--internalize-at-link`; speed uses `release` and `-O`; balanced uses the
-`balanced` profile (size, with the engine's hot crates at opt-level 3) and
-`-O`. Games refuse size and balanced because their generated Cargo workspace
-has neither profile.
+Production iOS, tvOS and Android builds default to `balanced`, and macOS
+defaults to `speed`. Embeds default to `size` on every Apple platform; games
+keep `speed` on every platform. `host.ios.optimize` (also used by tvOS),
+`host.macos.optimize` or `host.android.optimize` in app.json selects `"speed"`,
+`"size"` or `"balanced"`; `--optimize speed|size|balanced` overrides it. Size
+uses Cargo's `size` profile (and Swift `-Osize -internalize-at-link` on Apple);
+speed uses `release` (and `-O`); balanced uses the `balanced` profile (size,
+with the engine's hot crates at opt-level 3; `-O` on Apple). Games refuse
+`size` and `balanced` because their generated Cargo workspace has neither
+profile.
 Development builds keep `host-dev` (LLP 1047.001 D9).
 
 An unset `EXACT_UPDATE_TRUST` bakes development trust. A development binary

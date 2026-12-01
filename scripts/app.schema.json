@@ -1009,13 +1009,17 @@
           "additionalProperties": false
         },
         "android": {
-          "description": "Android: the package `id` (default app.id), the painter, `minimumOS` (default 12), `iconBackgroundColor`, `notificationChannels`, `certificates` for the origin's `assetlinks.json`, and `maven` libraries for the app's Kotlin.",
+          "description": "Android: the package `id` (default app.id), the painter, `minimumOS` (default 12), `optimize`, `iconBackgroundColor`, `notificationChannels`, `certificates` for the origin's `assetlinks.json`, and `maven` libraries for the app's Kotlin.",
           "type": "object",
           "properties": {
             "id": {
               "description": "The Android package name (Gradle applicationId), independent of the Apple bundle identifier. Defaults to app.id with hyphens replaced by underscores. Set it before publishing; a store package name is permanent.",
               "type": "string",
               "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$"
+            },
+            "optimize": {
+              "enum": ["speed", "size", "balanced"],
+              "description": "What a production Android build (--release, --bundle, deploy) optimizes the Rust library for (LLP 1047.001 D9): \"speed\" (opt-level 3), \"size\" (opt-level z) or \"balanced\" (size, with the hot engine crates at opt-level 3). Absent: balanced for an app, speed for a game. Games refuse size and balanced because their generated Cargo workspace has neither profile. `exact android --optimize` overrides it."
             },
             "iconBackgroundColor": {
               "description": "An opaque #RRGGBB colour for the Android adaptive launcher icon's background plate, overriding both the artwork-derived bleed on opaque icons and `background_color` on translucent icons (LLP 1163 D6). Single light colour only; changing it requires a new Android build.",
