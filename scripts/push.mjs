@@ -2,7 +2,7 @@ import { requireReleasePins } from '../game/inputs.mjs';
 // `exact push` — the dogfood publisher: an edit to an app's Contract, TypeScript or Rust
 // reaches its installed release binaries in seconds, as a signed update.
 //
-//   bun scripts/push.mjs <app> [--origin <dir|url>] [--channel <name>] [--keys <dir>] [--seq-above <n>] [--watch]
+//   bun scripts/push.mjs <app> [--origin <dir|url>] [--channel <name>] [--keys <dir>] [--seq-above <n>] [--stream <compat id>] [--check] [--watch]
 //
 // `exact deploy` (deploy.mjs) is the publisher of record: it snapshots the
 // source closure and classifies everything per platform. Push publishes the
@@ -31,15 +31,16 @@ import { RustBaker } from './rust.mjs';
 import { channelOf, channelOrigin, openOrigin, validateChannel } from './origin.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const USAGE = 'usage: bun scripts/push.mjs <app> [--origin <dir|url>] [--channel <name>] [--variant <name>] [--keys <dir>] [--seq-above <n>] [--watch]';
+const USAGE = 'usage: bun scripts/push.mjs <app> [--origin <dir|url>] [--channel <name>] [--variant <name>] [--keys <dir>] [--seq-above <n>] [--stream <compat id>] [--check] [--watch]';
 
 function parseArgs(argv) {
   const opts = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--watch') opts.watch = true;
+    else if (a === '--check') opts.check = true;
     else if (a === '--help' || a === '-h') opts.help = true;
-    else if (['--origin', '--channel', '--variant', '--keys', '--seq-above'].includes(a)) {
+    else if (['--origin', '--channel', '--variant', '--keys', '--seq-above', '--stream'].includes(a)) {
       const value = argv[++i];
       if (!value || value.startsWith('-')) refuse(`${a} needs a value\n${USAGE}`);
       if (a === '--seq-above') {
@@ -76,8 +77,10 @@ export async function pusher(opts) {
   const channel = validateChannel(opts.channel ?? channelOf(app.manifest));
   const spec = opts.origin ?? channelOrigin(app.manifest, channel);
   if (!spec) refuse(`no origin for the channel ${channel}: pass --origin <dir>, or name deploy.channels.${channel} ("appdrop" needs no server)`);
+  const check = Boolean(opts.check || process.env.EXACT_PUSH_CHECK === '1');
+  if (check && opts.watch) refuse('--check cannot be combined with --watch');
   const origin = openOrigin(spec);
-  if (!origin.writable) refuse(`${origin.describe()} is read-only: pass --origin <the directory it serves>`);
+  if (!check && !origin.writable) refuse(`${origin.describe()} is read-only: pass --origin <the directory it serves>`);
   const signer = loadSigner(app, opts.keys ?? process.env.EXACT_SIGNING_KEY_DIR ?? resolve(homedir(), '.config/exact/keys'));
   origin.useSigner?.(signer);
   const signingKey = { id: signer.keyId, public: app.manifest.deploy?.signing?.keys?.[signer.keyId] };
@@ -89,7 +92,15 @@ export async function pusher(opts) {
   async function push() {
     requireReleasePins(app);
     const started = performance.now();
-    const found = await streams(origin, app, channel, { builds: readBuilds(app, env) });
+    const all = await streams(origin, app, channel, { builds: readBuilds(app, env) });
+    // --stream (or EXACT_PUSH_STREAM) keeps one stream by compatibility id or prefix so other binaries on a shared channel stay untouched.
+    const only = opts.stream ?? (process.env.EXACT_PUSH_STREAM || undefined);
+    const found = only ? all.filter((s) => s.stream.compatibilityId.startsWith(only)) : all;
+    if (only && found.length !== 1) {
+      const available = all.length ? all.map((s) => s.stream.compatibilityId.slice(0, 8)).join(', ') : 'none';
+      refuse(`--stream ${only} matches ${found.length} of the channel's streams (${available})`);
+    }
+    if (only) console.log(`  only ${found[0].platform} ${found[0].stream.compatibilityId.slice(0, 8)}: ${all.length - 1} other stream(s) left as they are`);
     const updates = await streamCandidates(app, origin, found, env, { baker, tools });
     const bakedIn = seconds(started);
     const release = defaultRelease(gitHead()).replace(/^r-/, 'p-');
@@ -101,8 +112,8 @@ export async function pusher(opts) {
     const frozen = updates.filter((update) => update.superseded?.length);
     const current = updates.filter((update) => !update.superseded?.length);
     const why = (update) => `its binary predates these sources (${listed(update.superseded)}); ${binaryCommand(app, update.row.platform)} starts a new stream`;
-    if (!current.length) refuse(`no stream on the channel ${channel} can take this as an update: ${frozen.map((update) => `${name(update.row)}: ${why(update)}`).join('; ')}`);
-    for (const update of frozen) console.log(`  ${name(update.row)} — frozen: ${why(update)}`);
+    if (!check && !current.length) refuse(`no stream on the channel ${channel} can take this as an update: ${frozen.map((update) => `${name(update.row)}: ${why(update)}`).join('; ')}`);
+    if (!check) for (const update of frozen) console.log(`  ${name(update.row)} — frozen: ${why(update)}`);
     // Every current stream is checked before any is published.
     // One whose binary provably cannot run the update is left as a superseded stream is (LLP 1156.006.000 D25,
     // amending LLP 1030.007 D3): the proof is a `requires` miss against the cohort's own receipt, or module grants
@@ -115,6 +126,14 @@ export async function pusher(opts) {
       return { update, problems, proven };
     });
     const unfit = judged.filter((j) => j.problems.length), fit = judged.filter((j) => !j.problems.length).map((j) => j.update);
+    // --check (or EXACT_PUSH_CHECK=1) classifies every kept stream without publishing and exits 0 only if all can take it.
+    if (check) {
+      for (const update of frozen) console.log(`  ${name(update.row)} — check: cannot take this update (${why(update)})`);
+      for (const update of fit) console.log(`  ${name(update.row)} — check: can take this update`);
+      for (const { update, problems } of unfit) console.log(`  ${name(update.row)} — check: cannot take this update (${listed(problems)})`);
+      console.log(`check only: nothing published (${fit.length} of ${updates.length} stream(s) can take it)`);
+      return updates.length > 0 && fit.length === updates.length ? 0 : 1;
+    }
     if (unfit.some((j) => !j.proven) || unfit.length && !fit.length) {
       const said = unfit.map((j) => `${name(j.update.row)} cannot take this as an update — ${j.problems.join('; ')}. It needs ${binaryCommand(app, j.update.row.platform)}`);
       refuse(said.length === 1 ? said[0] : `${said.length} streams on the channel ${channel} cannot take this as an update, and nothing is published until each can:\n  ${said.join('\n  ')}`);
@@ -135,8 +154,8 @@ export async function pusher(opts) {
   }
 
   try {
-    await push();
-    if (!opts.watch) return 0;
+    const code = await push();
+    if (!opts.watch) return code ?? 0;
     console.log(`watching ${app.dir} — save to push`);
     let timer = null, running = null, again = false;
     const kick = () => {

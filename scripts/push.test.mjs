@@ -398,8 +398,8 @@ test('refused stream candidates preserve the evidence diagnostic', () => {
   const start = source.indexOf('    // Every current stream is checked before any is published.');
   const end = source.indexOf('    const results = [];', start);
   const update = { reason: 'the binary input receipt is missing or does not match', row: { platform: 'ios', compatibilityId: 'a'.repeat(32) } };
-  const check = new Function('current', 'classifyArtifacts', 'signingKey', 'refuse', 'app', 'binaryCommand', 'name', source.slice(start, end));
-  expect(() => check([update], () => ({ bundle: false, binary: true, missing: ['unrelated'] }), {}, message => { throw Error(message); }, { name: 'fixture' }, () => 'a new binary', row => `${row.platform} ${row.compatibilityId.slice(0, 8)}`))
+  const check = new Function('current', 'classifyArtifacts', 'signingKey', 'refuse', 'app', 'binaryCommand', 'name', 'check', source.slice(start, end));
+  expect(() => check([update], () => ({ bundle: false, binary: true, missing: ['unrelated'] }), {}, message => { throw Error(message); }, { name: 'fixture' }, () => 'a new binary', row => `${row.platform} ${row.compatibilityId.slice(0, 8)}`, false))
     .toThrow(/binary input receipt is missing or does not match.*needs a new binary/);
 });
 

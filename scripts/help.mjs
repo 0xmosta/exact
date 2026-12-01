@@ -342,11 +342,13 @@ Ports    none. Runs to completion.`,
       ['--channel <name>', 'the channel, else app.json deploy.channel'],
     ],
     more: [
+      ['--stream <compat id>', 'keep one stream by compatibility id or prefix (or EXACT_PUSH_STREAM)'],
+      ['--check', 'classify kept streams without publishing; exit 0 if all fit (or EXACT_PUSH_CHECK=1)'],
       ['--keys <dir>', 'signing keys; else EXACT_SIGNING_KEY_DIR or ~/.config/exact/keys'],
       ['--seq-above <n>', 'start above the old origin’s sequence when moving a stream'],
       ['--variant <name>', "select app.json variants.<name> (or EXACT_VARIANT)"],
     ],
-    body: `Publishes the working tree immediately, including uncommitted changes. There is no dry run.
+    body: `Publishes the working tree immediately, including uncommitted changes; --check classifies without publishing.
 Needs a production build receipt or existing stream and the manifest's signing key.
 Refuses an edit that needs a new binary. Publishes no web root; deploy handles that.
 Ports    none. Runs to completion, or until Ctrl-C with --watch.`,
