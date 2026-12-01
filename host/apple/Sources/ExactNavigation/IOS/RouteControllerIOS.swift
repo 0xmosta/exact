@@ -57,7 +57,11 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     weak var shownHeader: NodeView?
     var itemNodes: [ObjectIdentifier: UInt32] = [:]
     #endif
-    weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     /// The cover follows UIKit's layout pass, where its transition's animation is installed.
     private(set) var safeAreaNeedsLayout = false
     weak var ownedScroll: NodeView?

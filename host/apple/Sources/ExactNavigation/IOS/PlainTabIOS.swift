@@ -16,7 +16,11 @@ import ExactKit
 /// controller of its own.
 final class PlainTab: UIViewController {
     private(set) var route: RouteController?
-    weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     /// At launch only the content is mounted here. Its controller receives
     /// its first containment and appearance from the real owner.
     var bootContent = false
@@ -237,8 +241,8 @@ extension NavigationHost {
     func syncNextTurn() {
         guard !resyncOwed else { return }
         resyncOwed = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+        DispatchQueue.main.async { [weak self, weak presenter = livePresenter] in
+            guard let self, let presenter else { return }
             let held = pendingSync
             // Let UIKit first apply what it deferred to layout (More shows a tab selected in code in a later turn,
             // LLP 1075.003 §9.16), so More's delegate calls and the press they make run before this sync, not inside

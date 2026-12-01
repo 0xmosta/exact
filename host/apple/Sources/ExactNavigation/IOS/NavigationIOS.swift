@@ -10,7 +10,10 @@ import ExactKit
 
 final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
     weak var scrollsToTopSelection: UIScrollView?
-    unowned let presenter: Presenter
+    private weak var presenterRef: Presenter?
+    /// The presenter while allocated; nil if UIKit or a queued block outlived it.
+    var livePresenter: Presenter? { presenterRef }
+    var presenter: Presenter { presenterRef! }
     /// The first frame's route, before a barless launch installs its navigation owner (NavigationBootIOS).
     var bootOwner: PlainTab?
     var bootOwnerReady: (() -> Void)?
@@ -76,11 +79,12 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             #if os(iOS)
             (oldValue as? TabController)?.mark.stop()
             #endif
+            tabProxy?.host = nil
             tabProxy?.retire()
             tabProxy = tabController.map { tabs in
                 let proxy = TabDelegateProxy()
                 proxy.host = self
-                proxy.fill(tabs) { [weak self] in self?.presenter.session?.log("hatch tabs: \($0)") }
+                proxy.fill(tabs) { [weak presenter = presenterRef] in presenter?.session?.log("hatch tabs: \($0)") }
                 return proxy
             }
         }
@@ -294,7 +298,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         return key == refusedKey ? fallbackKey ?? key : key
     }
 
-    init(presenter: Presenter) { self.presenter = presenter }
+    init(presenter: Presenter) { self.presenterRef = presenter }
 
     /// The node a route is a child of in the tree, where UIKit holds its
     /// view elsewhere: the root or, with tabs, its tabpanel.
@@ -492,23 +496,6 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         nav.didMove(toParent: parent)
     }
 
-    /// A hidden navigation bar needs its availability check here. The
-    /// recognizer, competing scroll views and transition stay UIKit's.
-    /// UIKit gives both recognizers its own delegate when the controller's
-    /// view loads: a tab's stack, built before its tab controller shows it,
-    /// is loaded first, or the swipe never asks Exact.
-    func watchPops(_ nav: UINavigationController) {
-        nav.loadViewIfNeeded()
-        if nav.view.accessibilityIdentifier == nil {
-            nav.view.accessibilityIdentifier = "exact-navigation-\(UUID().uuidString)"
-        }
-        // tvOS has no interactive pop gesture.
-        #if !os(tvOS)
-        nav.interactivePopGestureRecognizer?.delegate = self
-        if #available(iOS 26.0, tvOS 26.0, *) { nav.interactiveContentPopGestureRecognizer?.delegate = self }
-        #endif
-    }
-
     /// Install containment before child frames. The batch's final sync
     /// projects held requests and can present sheets and flush focus.
     func installInitialOwner(_ batch: Batch) {
@@ -616,8 +603,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             next = held
         }
         heldSync = next
-        let continuation = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+        let continuation = DispatchWorkItem { [weak self, weak presenter = presenterRef] in
+            guard let self, let presenter, presenter.session?.state != .destroyed else { return }
             syncContinuation = nil
             guard let held = heldSync else { return }
             heldSync = nil
@@ -852,8 +839,11 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             func waitForOwner() {
                 modalWaiting = true
                 if let transition = owner.transitionCoordinator ?? owner.presentedViewController?.transitionCoordinator {
-                    transition.animate(alongsideTransition: nil) { [weak self] _ in
-                        DispatchQueue.main.async { self?.presentationCleared() }
+                    transition.animate(alongsideTransition: nil) { [weak self, weak presenter = presenterRef] _ in
+                        DispatchQueue.main.async { [weak self, weak presenter] in
+                            guard let self, presenter != nil else { return }
+                            self.presentationCleared()
+                        }
                     }
                 }
             }
@@ -899,7 +889,10 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         }
         settled = true
         // Read each search's results again once UIKit has shown what the stacks now hold
-        DispatchQueue.main.async { [weak self] in self?.settleSearches() }
+        DispatchQueue.main.async { [weak self, weak presenter = presenterRef] in
+            guard let self, presenter != nil else { return }
+            settleSearches()
+        }
     }
 
     /// A route's controller leaves for good: its header paints again and the
@@ -949,8 +942,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // whose batch syncs.
         guard !syncing, tapping == nil, !coversPending else { return }
         coversPending = true
-        presenter.afterBatch { [weak self] in
-            guard let self else { return }
+        presenter.afterBatch { [weak self, weak presenter = presenterRef] in
+            guard let self, presenter != nil else { return }
             coversPending = false
             reportCovers()
         }
@@ -1181,11 +1174,12 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     let popTouchDown = NSMapTable<UIGestureRecognizer, NSValue>.weakToStrongObjects()
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+        guard livePresenter != nil else { return }
         #if os(iOS)
         if let split, split.paired, split.holds(navigationController) {
             observeSplitPop(in: split, from: navigationController, to: viewController)
             if let transition = pushOrPop(on: navigationController) {
-                transition.animate(alongsideTransition: { [weak self] _ in self?.presenter.paintVisibleText() })
+                transition.animate(alongsideTransition: { [weak presenter = presenterRef] _ in presenter?.paintVisibleText() })
                 startRevealing()
             }
             if !split.writing && !split.adapting { scheduleSplitProjection() }
@@ -1202,8 +1196,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         if adaptingSplit(holding: navigationController) != nil {
             if let transition = pushOrPop(on: navigationController), transition.viewController(forKey: .to) === viewController {
                 let swipe: Swipe? = transition.initiallyInteractive ? popSource(transition, on: navigationController) : nil
-                endingSwipe(transition, on: navigationController) { [weak self, weak navigationController] cancelled in
-                    guard let self, let navigationController else { return }
+                endingSwipe(transition, on: navigationController) { [weak self, weak presenter = presenterRef, weak navigationController] cancelled in
+                    guard let self, presenter != nil, let navigationController else { return }
                     transitionEnded(navigationController, swipe: swipe, cancelled: cancelled)
                 }
             }
@@ -1212,7 +1206,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // Run a sync this stack's transition held at its end, whichever stack navigation follows by then, after the
         // end of a swipe this call follows (below), whose Back comes first: a nested stack (a collapsed split's detail
         // column) has no coordinator left in its transition's completion, so the held sync would write the stack first
-        defer { navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in self?.runHeldSync() } }
+        defer { navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self, weak presenter = presenterRef] _ in if presenter != nil { self?.runHeldSync() } } }
         guard follows(navigationController) else { return }
         HostLog.note(presenter.session, {
             let by = navigationController.transitionCoordinator?.isInteractive == true ? "the edge swipe" : "UIKit or the app"
@@ -1221,7 +1215,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         // The route coming into view was out of the window while it was
         // covered, so no scroll asked for its text; paint what shows of it
         // as the transition starts, not when the reader next scrolls.
-        navigationController.transitionCoordinator?.animate(alongsideTransition: { [weak self] _ in self?.presenter.paintVisibleText() })
+        navigationController.transitionCoordinator?.animate(alongsideTransition: { [weak presenter = presenterRef] _ in presenter?.paintVisibleText() })
         // @ref LLP 1038 D6/D11; LLP 1035.001 D2 — a cancelled swipe calls
         // willShow again for its source, in the transition already begun.
         guard let transition = pushOrPop(on: navigationController), transition.viewController(forKey: .to) === viewController else { return }
@@ -1242,8 +1236,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             NavigationRules.poppedTop(selected: key, inspecting: key, shownKeys: shownKeys) {
             split.closeInspector(along: transition)
         }
-        endingSwipe(transition, on: navigationController) { [weak self, weak navigationController] cancelled in
-            guard let self, let navigationController else { return }
+        endingSwipe(transition, on: navigationController) { [weak self, weak presenter = presenterRef, weak navigationController] cancelled in
+            guard let self, presenter != nil, let navigationController else { return }
             transitionEnded(navigationController, swipe: swipe, cancelled: cancelled)
         }
         #if os(iOS)
@@ -1258,7 +1252,10 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
 
     private func startRevealing() {
         guard !FrameClock.shared.wants(self) else { return }
-        FrameClock.shared.want(self, .navigationReveal, rate: FrameClock.full(on: presenter.viewport.window?.screen)) { [weak self] _ in self?.revealTick() }
+        FrameClock.shared.want(self, .navigationReveal, rate: FrameClock.full(on: presenter.viewport.window?.screen)) { [weak self, weak presenter = presenterRef] _ in
+            guard let self, presenter != nil else { return }
+            self.revealTick()
+        }
     }
 
     private func revealTick() {
@@ -1271,6 +1268,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     }
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        guard livePresenter != nil else { return }
         #if os(iOS)
         if let split, split.paired, split.holds(navigationController) {
             observeSplitPop(in: split, from: navigationController, to: viewController)
@@ -1325,8 +1323,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             for route in poppedByUIKit() where pops(route, on: navigationController) {
                 // Its edit can end during a later move of the split: the end is tested again then, in the swipe's act
                 let carried = CarriedAct(in: presenter.session)
-                if route.search?.endEditing(completion: { [weak self, weak navigationController] in
-                    guard let self, let navigationController else { return }
+                if route.search?.endEditing(completion: { [weak self, weak presenter = presenterRef, weak navigationController] in
+                    guard let self, presenter != nil, let navigationController else { return }
                     carried.run { self.transitionEnded(navigationController, swipe: swipe, cancelled: cancelled) }
                 }) == true { return }
             }
@@ -1372,10 +1370,11 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             // transition (its own bar restoration included), a root whose
             // arrival no projection has handled yet reconciles the bar with
             // its tablist (§3.7).
-            DispatchQueue.main.async { [weak self, weak navigationController] in
-                if let navigationController { self?.settleTablist(navigationController) }
-                self?.settleSearches()
-                self?.presenter.menus.resumeAfterRouteDismissal()
+            DispatchQueue.main.async { [weak self, weak presenter = presenterRef, weak navigationController] in
+                guard let self, let presenter, presenter.session?.state != .destroyed else { return }
+                if let navigationController { settleTablist(navigationController) }
+                settleSearches()
+                presenter.menus.resumeAfterRouteDismissal()
             }
             // At rest: a large title's insets are sampled now (§9.10).
             coversChanged()
@@ -1424,13 +1423,16 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         let id = ObjectIdentifier(nav)
         stackWriteRefusals.removeValue(forKey: id)
         exhaustedStackWrites.removeValue(forKey: id)
+        unwatchPops(nav)
         guard let stack = stacks.removeValue(forKey: id) else { return }
+        stack.proxy.host = nil
         stack.proxy.retire()
         guard stack.hatched else { return }
         _ = presenter.session?.natives.navigationHatch(nav, built: false, showsBar: stack.showsBar, label: stack.label)
     }
 
     func reset(clearFocus: Bool = true) {
+        stopRevealing()
         retireBeside()
         #if os(iOS)
         retireBootOwner()
@@ -1460,7 +1462,10 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             // Clearing the covers or local insets changes them as a report does, and is answered as one
             if covers != kept || !localInsets.wanted.isEmpty { countReport() }
             covers = kept; localInsets.wanted = [:]
-            presenter.afterBatch { [weak self] in self?.deliverCovers() }
+            presenter.afterBatch { [weak self, weak presenter = presenterRef] in
+                guard let self, presenter != nil else { return }
+                deliverCovers()
+            }
         }
         primaryNavigation?.willMove(toParent: nil)
         primaryNavigation?.view.removeFromSuperview()

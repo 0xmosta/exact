@@ -150,8 +150,8 @@ extension NavigationHost {
     func observeHeaderTypography(in nav: UINavigationController) {
         guard let stack = stacks[ObjectIdentifier(nav)], !stack.observesHeaderFonts else { return }
         stack.observesHeaderFonts = true
-        let refresh = { [weak self, weak nav, weak stack] in
-            guard let self, let nav, let stack, stacks[ObjectIdentifier(nav)] === stack else { return }
+        let refresh = { [weak self, weak presenter = livePresenter, weak nav, weak stack] in
+            guard let self, presenter != nil, let nav, let stack, stacks[ObjectIdentifier(nav)] === stack else { return }
             for case let route as RouteController in nav.stackRoutes where route.titleInk.hasHeaderFamily && controllers[route.node.id] === route {
                 guard let shape = HeaderShape.bar(of: route.node, back: container?.props["navigationBack"], backIsUIKits: route.pushed),
                       let family = HeaderFamily(shape) else { continue }

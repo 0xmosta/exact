@@ -46,6 +46,15 @@ public enum AgentLink {
     }
 }
 
+extension ExactSession {
+    /// Release the cached agent so its strong `session` reference does not retain a destroyed session.
+    func endAgent() {
+        #if EXACT_AGENT
+        agentBox = nil
+        #endif
+    }
+}
+
 #if os(macOS)
 extension NSWindow.Level {
     /// A driven window's level, below every other app's ordinary windows.

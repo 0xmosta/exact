@@ -100,7 +100,10 @@ extension NavigationHost {
         splitRest.owed = true
         guard !splitRest.scheduled else { return }
         splitRest.scheduled = true
-        DispatchQueue.main.async { [weak self] in self?.reconcileSplits() }
+        DispatchQueue.main.async { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            reconcileSplits()
+        }
     }
 
     /// The pass after a move, on a fresh turn: once every split in the window is at rest, each record in order
@@ -152,10 +155,16 @@ extension NavigationHost {
         var waits = false
         for case let coordinator? in running {
             // A coordinator that queues nothing answers false and runs no completion (`animate(alongsideTransition:completion:)`)
-            waits = coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in self?.requestSplitReconcile() }) || waits
+            waits = coordinator.animate(alongsideTransition: nil, completion: { [weak self, weak presenter = livePresenter] _ in
+                guard let self, presenter != nil else { return }
+                requestSplitReconcile()
+            }) || waits
         }
         if !waits, !running.allSatisfy({ $0 == nil }) {
-            DispatchQueue.main.async { [weak self] in self?.requestSplitReconcile() }
+            DispatchQueue.main.async { [weak self, weak presenter = livePresenter] in
+                guard let self, presenter != nil else { return }
+                requestSplitReconcile()
+            }
         }
     }
 }

@@ -253,7 +253,11 @@ extension HeaderShape {
 /// authored font or the bar's headline over a footnote subtitle, a tap
 /// pressing the group.
 final class HeaderTitleView: UIControl {
-    private weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    private var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     private var tap: UInt32?
     #if os(iOS)
     /// The pressable group the title stands for, as mounted when the title last updated
@@ -279,7 +283,7 @@ final class HeaderTitleView: UIControl {
     }
 
     init(host: NavigationHost) {
-        self.host = host
+        self.hostRef = host
         super.init(frame: CGRect(x: 0, y: 0, width: 200, height: 44))
         title.textColor = .label
         title.font = .preferredFont(forTextStyle: .headline)
@@ -629,8 +633,8 @@ extension NavigationHost {
         // first screen's opens; left to UIKit, it came back inline.
         #if !os(tvOS)
         guard shows, !inSearch, let c, c.navigationItem.largeTitleDisplayMode == .always else { return }
-        let open = { [weak self, weak c] in
-            guard let self, let c, let sv = self.contentScrollView(of: c), sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+        let open = { [weak self, weak presenter = livePresenter, weak c] in
+            guard let self, presenter != nil, let c, let sv = self.contentScrollView(of: c), sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
             self.restAtTop(sv, in: c)
         }
         if let transition = nav.transitionCoordinator { transition.animate(alongsideTransition: nil) { _ in open() } } else { DispatchQueue.main.async(execute: open) }
@@ -808,8 +812,8 @@ extension NavigationHost {
         // However the transition ends (a custom interactive pop's cancel tells
         // the delegate nothing), the stack it leaves takes its wish then.
         if let coordinator = nav.transitionCoordinator {
-            coordinator.animate(alongsideTransition: nil) { [weak self, weak nav] _ in
-                guard let self, let nav, nav.transitionCoordinator == nil, let top = nav.topViewController else { return }
+            coordinator.animate(alongsideTransition: nil) { [weak self, weak presenter = livePresenter, weak nav] _ in
+                guard let self, presenter != nil, let nav, nav.transitionCoordinator == nil, let top = nav.topViewController else { return }
                 self.followTabBarWish(nav, for: top, animated: false)
             }
         }
@@ -875,8 +879,8 @@ extension NavigationHost {
     func refollowTabBarWish() {
         guard let tabs = tabController, let nav = selectedTabStack(tabs), nav.topViewController != nil else { return }
         if let resizing = tabs.transitionCoordinator ?? nav.transitionCoordinator {
-            let taken = resizing.animate(alongsideTransition: nil) { [weak self, weak nav] _ in
-                guard let self, let nav, nav.transitionCoordinator == nil, let top = nav.topViewController else { return }
+            let taken = resizing.animate(alongsideTransition: nil) { [weak self, weak presenter = livePresenter, weak nav] _ in
+                guard let self, presenter != nil, let nav, nav.transitionCoordinator == nil, let top = nav.topViewController else { return }
                 self.followTabBarWish(nav, for: top, animated: false)
             }
             if taken { return }

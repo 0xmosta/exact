@@ -230,7 +230,11 @@ extension HeaderSearch {
 final class SubtitleSegments: NSObject {
     let large = LabelledSegmentedControl(), inline = LabelledSegmentedControl()
     private(set) var tabs: [UInt32] = []
-    private weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    private var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     private weak var list: NodeView?
     /// The segment last chosen or set (LLP 1134 D3).
     private var settled = UISegmentedControl.noSegment
@@ -244,7 +248,7 @@ final class SubtitleSegments: NSObject {
     /// Whether the filter is that item rather than the subtitle views; nil before it is placed.
     private(set) var onBar: Bool?
     init(host: NavigationHost, route: RouteController) {
-        self.host = host
+        self.hostRef = host
         super.init()
         for control in [large, inline] { control.addTarget(self, action: #selector(changed(_:)), for: .valueChanged) }
         // A text size or Bold Text changes their height, and so the bar's.

@@ -5,7 +5,11 @@ import UIKit
 
 #if os(iOS)
 final class HeaderSearchResults: UIViewController {
-    weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     weak var owner: RouteController?
     private(set) weak var root: NodeView?
     private(set) var visible = false
@@ -16,7 +20,7 @@ final class HeaderSearchResults: UIViewController {
     private weak var movingAccessibilityFocus: UIView?
 
     init(host: NavigationHost, owner: RouteController) {
-        self.host = host
+        self.hostRef = host
         self.owner = owner
         super.init(nibName: nil, bundle: nil)
     }

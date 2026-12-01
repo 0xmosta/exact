@@ -67,33 +67,46 @@ extension NavigationHost {
     func makeSplit(first: [RouteController], rule: StackSplit) -> SplitIOS {
         let list = makeNavigation(first: first.first?.node)
         let detail = makeNavigation(first: nil)
-        let split = SplitIOS(list: list, detail: detail) { [weak self] routes, nav, animated in
-            self?.writeStack(routes, in: nav, animated: animated, visible: true) ?? false
+        let split = SplitIOS(list: list, detail: detail) { [weak self, weak presenter = livePresenter] routes, nav, animated in
+            guard let self, presenter != nil else { return false }
+            return writeStack(routes, in: nav, animated: animated, visible: true)
         }
         split.listNode = rule.list
         split.rule = rule
-        split.keepsOnPop = { [weak self, weak split] in split.map { self?.popOnlyShowsList($0) ?? true } ?? true }
-        split.changed = { [weak self, weak split] in
-            guard let self, let split else { return }
+        split.keepsOnPop = { [weak self, weak presenter = livePresenter, weak split] in
+            guard let self, presenter != nil, let split else { return true }
+            return popOnlyShowsList(split)
+        }
+        split.changed = { [weak self, weak presenter = livePresenter, weak split] in
+            guard let self, presenter != nil, let split else { return }
             // What UIKit's move shows is projected by the pass after it
             if split.adapting { return requestSplitReconcile() }
             if self.split === split { splitChanged() } else { paintSidebar(split); runHeldSync() }
         }
-        split.readPops = { [weak self] in self?.recordPops() }
-        split.mayRest = { [weak self] in self?.splitMayRest() }
-        split.inspectorClosed = { [weak self, weak split] in
-            guard let self, let split, self.split === split,
+        split.readPops = { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            recordPops()
+        }
+        split.mayRest = { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            splitMayRest()
+        }
+        split.inspectorClosed = { [weak self, weak presenter = livePresenter, weak split] in
+            guard let self, presenter != nil, let split, self.split === split,
                   split.inspecting?.key == selectedKey else { return }
             goBack()
         }
-        split.columnsMove = { [weak self, weak split] in
-            guard let self, let split, self.split === split else { return }
+        split.columnsMove = { [weak self, weak presenter = livePresenter, weak split] in
+            guard let self, let presenter, let split, self.split === split else { return }
             coversChanged()
             presenter.owners.publish()
         }
-        split.columnsWillChange = { [weak self] in self?.focusAcrossColumns = self?.presenter.focusedNode }
-        split.columnsDidChange = { [weak self] in
-            guard let self, let node = focusAcrossColumns else { return }
+        split.columnsWillChange = { [weak self, weak presenter = livePresenter] in
+            guard let self, let presenter else { return }
+            focusAcrossColumns = presenter.focusedNode
+        }
+        split.columnsDidChange = { [weak self, weak presenter = livePresenter] in
+            guard let self, let presenter, let node = focusAcrossColumns else { return }
             focusAcrossColumns = nil
             guard presenter.views[node.id] === node, presenter.focusedNode !== node,
                   !isInactiveRoute(containing: node) else { return }
@@ -101,17 +114,20 @@ extension NavigationHost {
         }
         #if os(iOS)
         if let root = first.first { split.setSearchOwner(root, children: searchChildIDs(of: root.node)) }
-        split.stageForExpansion = { [weak self, weak split] in
-            guard let self, let split, self.split === split else { return }
+        split.stageForExpansion = { [weak self, weak presenter = livePresenter, weak split] in
+            guard let self, presenter != nil, let split, self.split === split else { return }
             split.stageExpansion(committedSplitRoutes, awaitingCommit: split.searchState.pop != nil)
         }
         #endif
         split.listWillBeCovered = { [weak split] in
             (split?.list.stackRoutes.first as? RouteController)?.search?.resign()
         }
-        split.willPush = { [weak self] route, beneath in self?.prepareRoutePush(route, beneath: beneath) }
-        split.baseChanged = { [weak self, weak split] base in
-            guard let self, let split else { return }
+        split.willPush = { [weak self, weak presenter = livePresenter] route, beneath in
+            guard let self, presenter != nil else { return }
+            prepareRoutePush(route, beneath: beneath)
+        }
+        split.baseChanged = { [weak self, weak presenter = livePresenter, weak split] base in
+            guard let self, presenter != nil, let split else { return }
             self.prepareColumnTransition(base, in: split)
         }
         return split
@@ -542,7 +558,12 @@ extension NavigationHost {
     private func endPress(_ split: SplitIOS, poll: Bool = true) {
         guard !split.presses.isEmpty else { return }
         if presenter.session?.batchesWaiting == true {
-            if poll { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self, weak split] in if let split { self?.endPress(split) } } }
+            if poll {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self, weak presenter = livePresenter, weak split] in
+                    guard let self, presenter != nil, let split else { return }
+                    endPress(split)
+                }
+            }
             return
         }
         split.presses = []

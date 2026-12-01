@@ -136,9 +136,17 @@ extension NavigationHost {
     func sheetBack(from route: NodeView) -> (() -> Void)? {
         guard let key = route.props["navigationKey"], let at = shownKeys.firstIndex(of: key), at > 0,
               let top = selectedKey, shownKeys.last == top, back != nil else { return nil }
-        if top == key { return { [weak self] in self?.invokeBack(from: route) } }
+        if top == key {
+            return { [weak self, weak presenter = livePresenter] in
+                guard let self, presenter != nil else { return }
+                invokeBack(from: route)
+            }
+        }
         let beneath = shownKeys[at - 1]
-        return { [weak self] in self?.goBack(from: top, to: beneath) }
+        return { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            goBack(from: top, to: beneath)
+        }
     }
 
     /// D1: resolved at use, by HTML id, among live enabled press controls —
@@ -189,8 +197,8 @@ extension NavigationHost {
         let existing = route.navigationItem.backAction
         if wants {
             guard existing == nil else { return }
-            route.navigationItem.backAction = UIAction(title: "", identifier: Self.exactBackActionID) { [weak self, weak route] _ in
-                guard let self, let route else { return }
+            route.navigationItem.backAction = UIAction(title: "", identifier: Self.exactBackActionID) { [weak self, weak presenter = livePresenter, weak route] _ in
+                guard let self, presenter != nil, let route else { return }
                 self.backActionTriggered(from: route)
             }
         } else if existing?.identifier == Self.exactBackActionID {
@@ -205,11 +213,11 @@ extension NavigationHost {
     private func backActionTriggered(from route: RouteController) {
         guard !syncing, !changing, !presenter.modalHost.inTransition, !backActionPending else { return }
         backActionPending = true
-        presenter.enqueueBarWork { [weak self, weak route] in
-            guard let self else { return }
+        presenter.enqueueBarWork { [weak self, weak presenter = livePresenter, weak route] in
+            guard let self, let presenter else { return }
             self.backActionPending = false
             guard let route,
-                  !self.syncing, !self.changing, !self.presenter.modalHost.inTransition,
+                  !self.syncing, !self.changing, !presenter.modalHost.inTransition,
                   let nav = route.navigationController,
                   nav.topViewController === route,
                   self.follows(nav) else { return }

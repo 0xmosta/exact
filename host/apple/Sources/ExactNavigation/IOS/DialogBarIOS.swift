@@ -197,7 +197,10 @@ extension NavigationHost {
         guard covers[id] != cover else { return }
         covers[id] = cover
         countReport()
-        presenter.afterBatch { [weak self] in self?.deliverCovers() }
+        presenter.afterBatch { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            deliverCovers()
+        }
     }
 
     /// The headers the dialogs' bars stand for: each takes no room.

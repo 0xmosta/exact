@@ -1495,6 +1495,6 @@ public final class ExactSession {
         cancelStage(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills()
         ExactSession.live.removeValue(forKey: runtime.rt); forgetDocuments()
         rasters?.shutdown(); sound.shutdown(); midi.shutdown(); webviews.endSession()
-        textPressure?.cancel(); textPressure = nil; runtime.destroy(); natives.destroyModule(); app.forget(self)
+        textPressure?.cancel(); textPressure = nil; endAgent(); windowStateDidChange = nil; openPanel = nil; openWindow = nil; storeRefresh.activated = nil; runtime.destroy(); natives.destroyModule(); app.forget(self)
     }
 }

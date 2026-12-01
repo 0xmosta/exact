@@ -91,7 +91,10 @@ extension NavigationHost {
         if recorded == nil, splitRest.replaying { return false }
         let popped = recorded?.filter { $0.held && (withDetail || !$0.inStack) } ?? poppedByUIKit()
         guard !popped.isEmpty else { return false }
-        for route in popped where route.search?.endEditing(completion: { [weak self] in self?.followPops(recorded: recorded, withDetail: withDetail) }) == true { return false }
+        for route in popped where route.search?.endEditing(completion: { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            self.followPops(recorded: recorded, withDetail: withDetail)
+        }) == true { return false }
         for shown in popped.compactMap({ $0.lastStack?.topViewController }) { followSelection(showing: shown) }
         for route in popped { route.held = false }
         guard let top = selectedKey,
@@ -182,9 +185,10 @@ extension NavigationHost {
     func followPopsNextTurn() {
         guard !followOwed else { return }
         followOwed = true
-        DispatchQueue.main.async { [weak self] in
-            self?.followOwed = false
-            self?.followPops()
+        DispatchQueue.main.async { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            followOwed = false
+            followPops()
         }
     }
 
@@ -295,8 +299,8 @@ extension NavigationHost {
     /// a write declined while a series runs shares what is left of it. Keep
     /// the debt on exhaustion so the next batch can make another attempt.
     private func retryStackWrite(remaining: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
-            guard let self else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self, weak presenter = livePresenter] in
+            guard let self, let presenter else { return }
             if !syncing, !presenter.applying, stackWriteCanRetry { resync() }
             if !stackWriteCanRetry {
                 stackWriteRetry = false
@@ -327,8 +331,8 @@ extension NavigationHost {
     func runHeld(after transition: UIViewControllerTransitionCoordinator) {
         guard !heldTransitions.contains(transition) else { return }
         heldTransitions.add(transition)
-        let run = { [weak self] in
-            guard let self else { return }
+        let run = { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
             runHeldSync()
             guard let stack = routesStack(routerTab) else { return }
             followTablist(stack.stackRoutes.compactMap { $0 as? RouteController }, in: stack)

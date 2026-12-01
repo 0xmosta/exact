@@ -504,7 +504,10 @@ extension NavigationHost {
         }
         // Never inside a batch: the stack is installed partway through the
         // first one, whose remaining frames would overwrite the covered ones.
-        presenter.afterBatch { [weak self] in self?.deliverCovers() }
+        presenter.afterBatch { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            deliverCovers()
+        }
     }
 
     #if os(iOS)
@@ -527,7 +530,10 @@ extension NavigationHost {
         guard !deliveringCovers else { deliverAgain = true; return }
         // A callback the runtime waits on can make no runtime call: deliver once it returns
         if Owner.shared.isServingMain {
-            DispatchQueue.main.async { [weak self] in self?.deliverCovers() }
+            DispatchQueue.main.async { [weak self, weak presenter = livePresenter] in
+                guard let self, presenter != nil else { return }
+                deliverCovers()
+            }
             return
         }
         deliveringCovers = true
@@ -545,7 +551,10 @@ extension NavigationHost {
         }
         // A chain a slice landed meanwhile started is told on the main queue's next turn, so one call holds main for
         // eight passes at most and leaves no counted report untold
-        DispatchQueue.main.async { [weak self] in self?.deliverCovers() }
+        DispatchQueue.main.async { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            deliverCovers()
+        }
     }
 
     /// Count a report that changed the covers or the local insets, in the chain of the work making it
@@ -589,7 +598,10 @@ extension NavigationHost {
             let liftWaited = liftHeld
             writeCarriedScrollsWhenAnswered(through: told)
             if liftWaited {
-                let answered: () -> Void = { [weak self] in self?.liftAnswered() }
+                let answered: () -> Void = { [weak self, weak presenter = livePresenter] in
+                    guard let self, presenter != nil else { return }
+                    liftAnswered()
+                }
                 if let session = presenter.session { session.whenIdle(bound: true, answered, cancelled: answered) } else { answered() }
             }
         }
@@ -610,15 +622,15 @@ extension NavigationHost {
     /// none and answers nothing. While a report is unanswered a batch's restore leaves the positions
     /// (`coversAnswerOwed`), a fill's among them; inside a batch with none unanswered, the batch's restore writes them.
     func writeCarriedScrollsWhenAnswered(through report: Int? = nil) {
-        let answered = { [weak self] in
-            guard let self, let report else { return }
+        let answered = { [weak self, weak presenter = livePresenter] in
+            guard let self, let presenter, let report else { return }
             coversAnswered = max(coversAnswered, report)
             // The boxes now come from the covers held: a side kept while they did not is read again
             if !coversAnswerOwed { presenter.releaseHeldSides() }
         }
-        let write = { [weak self] in
+        let write = { [weak self, weak presenter = livePresenter] in
             answered()
-            guard let self, !coversAnswerOwed, !presenter.applying else { return }
+            guard let self, let presenter, !coversAnswerOwed, !presenter.applying else { return }
             presenter.writeCarriedScrolls()
         }
         // Covers that changed nothing, with no answer owed, have nothing to wait for: written now, before work waiting

@@ -159,8 +159,8 @@ extension NavigationHost {
         let press = SplitSearchState.Press(kind, revision: routerRevision, visits: visits)
         let previous = state.press
         state.press = press
-        return { [weak self, weak split] in
-            guard let self, let split, self.split === split, split.searchState.press === press else { return }
+        return { [weak self, weak presenter = livePresenter, weak split] in
+            guard let self, presenter != nil, let split, self.split === split, split.searchState.press === press else { return }
             let committed = committedSplitRoutes
             recordPairedActivation(in: split, hasPresenter: selectedStack.last !== committed.last)
             split.searchState.press = previous
@@ -268,8 +268,8 @@ extension NavigationHost {
             transition.notifyWhenInteractionChanges { [weak pop] context in pop?.cancelled = context.isCancelled }
         }
         if pop.navigation === split.detail, inspectorKey == pop.origin { split.closeInspector(along: transition) }
-        transition.animate(alongsideTransition: nil) { [weak self, weak split, weak pop] context in
-            guard let self, let split, let pop, self.split === split, split.searchState.pop === pop else { return }
+        transition.animate(alongsideTransition: nil) { [weak self, weak presenter = livePresenter, weak split, weak pop] context in
+            guard let self, presenter != nil, let split, let pop, self.split === split, split.searchState.pop === pop else { return }
             pop.cancelled = context.isCancelled
             scheduleSplitProjection()
         }
@@ -315,12 +315,12 @@ extension NavigationHost {
         let state = split.searchState
         state.pending = true
         if !FrameClock.shared.wants(state) {
-            FrameClock.shared.want(state, .navigationReveal, rate: FrameClock.full(on: presenter.viewport.window?.screen)) { [weak self, weak split, weak state] _ in
-                guard let self, let split, let state, self.split === split, split.searchState === state else { return }
+            FrameClock.shared.want(state, .navigationReveal, rate: FrameClock.full(on: presenter.viewport.window?.screen)) { [weak self, weak presenter = livePresenter, weak split, weak state] _ in
+                guard let self, presenter != nil, let split, let state, self.split === split, split.searchState === state else { return }
                 drainSplitProjection(split)
             }
-            DispatchQueue.main.async { [weak self, weak split] in
-                guard let self, let split, self.split === split, split.searchState === state, state.pending else { return }
+            DispatchQueue.main.async { [weak self, weak presenter = livePresenter, weak split] in
+                guard let self, presenter != nil, let split, self.split === split, split.searchState === state, state.pending else { return }
                 drainSplitProjection(split)
             }
         }

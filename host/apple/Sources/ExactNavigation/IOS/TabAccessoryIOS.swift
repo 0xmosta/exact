@@ -128,9 +128,10 @@ extension NavigationHost {
             guard tabAccessory != nil || container.flatMap({ presenter.rootTabs[$0.id]?.accessory }) != nil else { return }
             guard !tabAccessoryOwed else { return }
             tabAccessoryOwed = true
-            presenter.afterBatch { [weak self] in
-                self?.tabAccessoryOwed = false
-                self?.reportCovers()
+            presenter.afterBatch { [weak self, weak presenter = livePresenter] in
+                guard let self, presenter != nil else { return }
+                tabAccessoryOwed = false
+                reportCovers()
             }
             return
         }
@@ -167,8 +168,8 @@ extension NavigationHost {
               let home = node.authoredLine.first(where: { $0 !== node }) else { return }
         let content = TabAccessoryContent(node: node, home: home, order: siblings.placedIDs(of: home), controller: tabs, presenter: presenter)
         // The block is told once UIKit lays the content view out
-        content.layoutChanged = { [weak self, weak content] in
-            guard let self, let content, content === tabAccessory else { return }
+        content.layoutChanged = { [weak self, weak presenter = livePresenter, weak content] in
+            guard let self, let presenter, let content, content === tabAccessory else { return }
             sampleTabAccessory(content)
             presenter.owners.publish()
         }

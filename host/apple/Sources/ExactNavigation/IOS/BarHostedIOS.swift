@@ -321,8 +321,8 @@ final class BarHosted: LiftedNodes {
         route.projected = nil
         let id = ObjectIdentifier(route)
         guard owed.insert(id).inserted else { return }
-        let project = { [weak self, weak route] in
-            guard let self, owed.remove(id) != nil, let route, route.projectedSource == nil else { return }
+        let project = { [weak self, weak presenter = navigation.livePresenter, weak route] in
+            guard let self, presenter != nil, owed.remove(id) != nil, let route, route.projectedSource == nil else { return }
             route.projected = nil // so the hatch runs after this projection, though one ran since (a call from `show`)
             navigation.projectBar(of: route)
         }

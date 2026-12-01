@@ -137,11 +137,15 @@ extension RouteController {
 
 /// A title-view segment's tap presses its authored tab.
 final class SegmentPress: NSObject {
-    weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     var tabs: [UInt32] = []
     /// The selection last reported or applied (`ExactSegmentedControl.settled`).
     var settled = UISegmentedControl.noSegment
-    init(host: NavigationHost) { self.host = host }
+    init(host: NavigationHost) { self.hostRef = host }
     @objc func changed(_ control: UISegmentedControl) {
         let i = control.selectedSegmentIndex
         settled = i
@@ -153,10 +157,14 @@ final class SegmentPress: NSObject {
 /// What a projected bar item presses: its authored button, as a tap would.
 final class BarPress: NSObject {
     let id: UInt32
-    weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     struct SavedForeground { let value: Any? }
     var activeForeground: SavedForeground?
-    init(_ id: UInt32, _ host: NavigationHost) { self.id = id; self.host = host }
+    init(_ id: UInt32, _ host: NavigationHost) { self.id = id; self.hostRef = host }
     @objc func press() {
         guard let host, let node = host.presenter.views[id] else { return }
         // A popover that is no menu, named with no press of its own, opens
@@ -390,9 +398,9 @@ extension NavigationHost {
         stack.controller = nav
         stack.proxy.host = self
         stacks[ObjectIdentifier(nav)] = stack
-        stack.proxy.fill(nav) { [weak self, label = stack.label] in self?.presenter.session?.log("hatch navigation \(label): \($0)") }
-        stack.faceTint.changed = { [weak self, weak nav] in
-            if let nav { self?.retintBarFaces(in: nav) }
+        stack.proxy.fill(nav) { [weak presenter = livePresenter, label = stack.label] in presenter?.session?.log("hatch navigation \(label): \($0)") }
+        stack.faceTint.changed = { [weak self, weak presenter = livePresenter, weak nav] in
+            if presenter != nil, let nav { self?.retintBarFaces(in: nav) }
         }
         nav.navigationBar.addSubview(stack.faceTint)
         return stack
@@ -660,7 +668,10 @@ extension NavigationHost {
         // A lift changes the covers as a report does, and is answered as one (`writeCarriedScrollsWhenAnswered`)
         countReport()
         liftReport = coversReported
-        presenter.afterBatch { [weak self] in self?.deliverCovers() }
+        presenter.afterBatch { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            deliverCovers()
+        }
     }
 
     /// What the bar's projection covers `node` with: a header or a node the
@@ -727,8 +738,8 @@ extension NavigationHost {
         // On the next turn: before UIKit lays the bar out for the new mode,
         // pulling the scroller opens nothing.
         if opens, let sv = contentScrollView(of: c), sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top {
-            DispatchQueue.main.async { [weak self, weak c, weak sv] in
-                guard let self, let c, let sv, sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+            DispatchQueue.main.async { [weak self, weak presenter = livePresenter, weak c, weak sv] in
+                guard let self, presenter != nil, let c, let sv, sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
                 self.restAtTop(sv, in: c)
             }
         }
@@ -866,8 +877,8 @@ extension NavigationHost {
            search.results?.owner !== resultsOwner || (search.field !== field && (field != nil || !covered || search.paired)) {
             c.detachSearch()
             let transition = search.controller.transitionCoordinator ?? c.navigationController?.transitionCoordinator
-            transition?.animate(alongsideTransition: nil) { [weak self, weak c] _ in
-                guard let self, let c, let nav = c.navigationController else { return }
+            transition?.animate(alongsideTransition: nil) { [weak self, weak presenter = livePresenter, weak c] _ in
+                guard let self, presenter != nil, let c, let nav = c.navigationController else { return }
                 self.showBar(nav, animated: false)
                 self.coversChanged()
             }

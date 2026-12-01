@@ -36,7 +36,11 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     var hasDeferredPostureRestore: Bool { restoreActivation || restoreEditing || savedSelection != nil }
     package var shownField: UITextField { bindEditor() }
     #endif
-    weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     /// The field's placeholder is drawn in an authored colour, not UIKit's.
     var paintsPlaceholder = false
     /// The field's `value` the bar last showed: one that differs is the app's write.
@@ -135,7 +139,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// The host closes the search itself (`close()`) until UIKit has dismissed it: no `cancel`, and the text stays.
     private var closingItself = false
     init(host: NavigationHost, resultsOwner: RouteController? = nil, detailPlacement: Bool = false) {
-        self.host = host
+        self.hostRef = host
         #if os(iOS)
         let results = resultsOwner.map { HeaderSearchResults(host: host, owner: $0) }
         self.results = results

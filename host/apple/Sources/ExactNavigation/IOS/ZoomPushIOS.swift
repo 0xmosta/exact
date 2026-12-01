@@ -23,15 +23,15 @@ extension NavigationHost {
         let landing = ZoomLanding()
         // The zoom's own swipe back pops the route (`transitionEnded`
         // dispatches it); it begins only where an edge swipe may.
-        options.interactiveDismissShouldBegin = { [weak self, weak pushed] context in
-            guard let self, let pushed, context.willBegin else { return false }
+        options.interactiveDismissShouldBegin = { [weak self, weak presenter = livePresenter, weak pushed] context in
+            guard let self, presenter != nil, let pushed, context.willBegin else { return false }
             return landing.dismissal(begins: zoomDismissalBegins(pushed))
         }
         // A collapsed split's base can hold two landings, its own and its column's
         let appeared = top.appeared
         top.appeared = { appeared?(); landing.appeared() }
-        let resolve: (UIView, NodeView?) -> CGRect? = { [weak self, weak route] zoomed, sourceView in
-            guard let self, let route, let name = route.props["navigationSource"],
+        let resolve: (UIView, NodeView?) -> CGRect? = { [weak presenter = livePresenter, weak route] zoomed, sourceView in
+            guard let presenter, let route, let name = route.props["navigationSource"],
                   let target = presenter.views.values.filter({
                       $0.props["id"] == name && $0.window != nil && $0.isDescendant(of: route)
                   }).min(by: { $0.id < $1.id }) else { return nil }
@@ -41,8 +41,8 @@ extension NavigationHost {
         options.alignmentRectProvider = { context in
             landing.answer(context.zoomedViewController.viewIfLoaded.flatMap { resolve($0, context.sourceView as? NodeView) })
         }
-        pushed.preferredTransition = .zoom(options: options, sourceViewProvider: { [weak self, weak route, weak preceding, weak pushed] _ in
-            guard let self, let route, let preceding, presenter.views[preceding.id] === preceding,
+        pushed.preferredTransition = .zoom(options: options, sourceViewProvider: { [weak self, weak presenter = livePresenter, weak route, weak preceding, weak pushed] _ in
+            guard let self, let presenter, let route, let preceding, presenter.views[preceding.id] === preceding,
                   let name = route.props["navigationSource"] else { return nil }
             // A split's detail column zooms from its base's source only while it holds just that base, should UIKit
             // play a transition it took before the base changed or a route was pushed over it

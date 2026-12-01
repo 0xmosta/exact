@@ -3,7 +3,36 @@ import ExactKit
 import UIKit
 
 extension NavigationHost {
+    /// A hidden navigation bar needs its availability check here. The
+    /// recognizer, competing scroll views and transition stay UIKit's.
+    /// UIKit gives both recognizers its own delegate when the controller's
+    /// view loads: a tab's stack, built before its tab controller shows it,
+    /// is loaded first, or the swipe never asks Exact.
+    func watchPops(_ nav: UINavigationController) {
+        nav.loadViewIfNeeded()
+        if nav.view.accessibilityIdentifier == nil {
+            nav.view.accessibilityIdentifier = "exact-navigation-\(UUID().uuidString)"
+        }
+        // tvOS has no interactive pop gesture.
+        #if !os(tvOS)
+        nav.interactivePopGestureRecognizer?.delegate = self
+        if #available(iOS 26.0, tvOS 26.0, *) { nav.interactiveContentPopGestureRecognizer?.delegate = self }
+        #endif
+    }
+
+    /// Clear Exact's pop-gesture delegate slots when retiring a stack so a surviving navigation
+    /// controller cannot call back into this host after its presenter has gone.
+    func unwatchPops(_ nav: UINavigationController) {
+        #if !os(tvOS)
+        if nav.interactivePopGestureRecognizer?.delegate === self { nav.interactivePopGestureRecognizer?.delegate = nil }
+        if #available(iOS 26.0, tvOS 26.0, *), nav.interactiveContentPopGestureRecognizer?.delegate === self {
+            nav.interactiveContentPopGestureRecognizer?.delegate = nil
+        }
+        #endif
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard livePresenter != nil else { return false }
         // The first finger of each gesture replaces the last gesture's; a second finger does not.
         if gestureRecognizer.numberOfTouches == 0 { notePopTouchDown(gestureRecognizer, at: touch.location(in: gestureRecognizer.view)) }
         return true
@@ -18,6 +47,7 @@ extension NavigationHost {
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard livePresenter != nil else { return false }
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else {
             return popMayBegin(gestureRecognizer, from: nil, in: nil, velocity: .zero)
         }

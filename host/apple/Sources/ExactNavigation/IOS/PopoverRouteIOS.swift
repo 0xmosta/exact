@@ -9,7 +9,11 @@ import ExactKit
 import UIKit
 
 final class PopoverRoute: NSObject, UIPopoverPresentationControllerDelegate {
-    private weak var host: ModalHost?
+    private weak var hostRef: ModalHost?
+    private var host: ModalHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     private weak var route: NodeView?
     /// Whether its anchor has left since it was presented, so it closes once.
     private var lost = false
@@ -17,7 +21,7 @@ final class PopoverRoute: NSObject, UIPopoverPresentationControllerDelegate {
     private var platformMargins: UIEdgeInsets?
 
     init(host: ModalHost, route: NodeView) {
-        self.host = host
+        self.hostRef = host
         self.route = route
     }
 

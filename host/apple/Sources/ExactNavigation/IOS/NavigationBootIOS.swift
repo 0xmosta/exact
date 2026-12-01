@@ -61,12 +61,15 @@ extension NavigationHost {
         holder.host = self
         holder.bootContent = true
         bootOwner = holder
-        presenter.session?.runtime.beforeEvent = { [weak self] in self?.finishBootOwner() }
+        presenter.session?.runtime.beforeEvent = { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
+            self.finishBootOwner()
+        }
         // The draw receipt schedules a run-loop block after the content flush;
         // this prearmed observer after CA also catches a draw in its observer pass.
         // Exact's activation stays held until either opportunity installs the owner.
-        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue, true, 2_000_001) { [weak self] _, _ in
-            guard let self, self.presenter.session?.firstDrawMs != nil else { return }
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue, true, 2_000_001) { [weak self, weak presenter = livePresenter] _, _ in
+            guard let self, let presenter, presenter.session?.firstDrawMs != nil else { return }
             self.finishBootOwner()
         }
         bootOwnerFallback = observer
@@ -93,8 +96,8 @@ extension NavigationHost {
         guard bootOwner === holder else { return false }
         let center = NotificationCenter.default
         for name in [UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification, UIWindow.didBecomeHiddenNotification] {
-            bootOwnerNotifications.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self, weak window = view.window] note in
-                guard let self, let window, (note.object as? UIWindow) === window || (note.object as? UIScene) === window.windowScene else { return }
+            bootOwnerNotifications.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self, weak presenter = livePresenter, weak window = view.window] note in
+                guard let self, presenter != nil, let window, (note.object as? UIWindow) === window || (note.object as? UIScene) === window.windowScene else { return }
                 self.finishBootOwner()
             })
         }
@@ -124,8 +127,8 @@ extension NavigationHost {
         bootOwnerReady = ready
         let mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain())?.rawValue ?? CFRunLoopMode.commonModes.rawValue
         let holder = bootOwner
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), mode) { [weak self, weak holder] in
-            guard let self, let holder, self.bootOwner === holder else { return }
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), mode) { [weak self, weak presenter = livePresenter, weak holder] in
+            guard let self, presenter != nil, let holder, self.bootOwner === holder else { return }
             self.finishBootOwner()
         }
         CFRunLoopWakeUp(CFRunLoopGetMain())

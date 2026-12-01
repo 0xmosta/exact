@@ -13,7 +13,11 @@ import ExactKit
 /// swipe, in its coordinator's completion, after both have heard `didShow`
 /// (LLP 1035.001 D1, D2).
 final class NavigationDelegateProxy: ForwardingDelegate, UINavigationControllerDelegate {
-    weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     var app: UINavigationControllerDelegate? { appDelegate as? UINavigationControllerDelegate }
 
     func navigationController(_ nav: UINavigationController, willShow controller: UIViewController, animated: Bool) {

@@ -489,7 +489,10 @@ final class PanelSiblings: LiftedNodes {
     /// order by their own frames (one with no area read through to its children), so the stands'
     /// frames, which take their parents' clips, do not order them. The mount lists those before the
     /// routes ahead of the container, and the layer after it.
-    func readAfter() -> [Any] { NodeView.accessibilityOrder(reading().after.filter(Self.shown)) }
+    func readAfter() -> [Any] {
+        guard navigation.livePresenter != nil else { return [] }
+        return NodeView.accessibilityOrder(reading().after.filter(Self.shown))
+    }
 
     /// Whether a lifted node's stand shows it to VoiceOver.
     private static func shown(_ node: NodeView) -> Bool {

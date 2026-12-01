@@ -69,7 +69,10 @@ extension NavigationHost {
         // Ask for that projection now, so that it need not wait for the sync the root's move owes in the next turn
         if tabs.left.dropped {
             tabs.left.dropped = false
-            presenter.afterBatch { [weak self] in self?.resync() }
+            presenter.afterBatch { [weak self, weak presenter = livePresenter] in
+                guard let self, presenter != nil else { return }
+                resync()
+            }
         }
     }
 

@@ -27,7 +27,11 @@ import ExactKit
 /// straight to the app's delegate. Each call goes to the app's delegate it
 /// came to, even when Exact's handling retires the container.
 final class TabDelegateProxy: ForwardingDelegate, UITabBarControllerDelegate {
-    weak var host: NavigationHost?
+    private weak var hostRef: NavigationHost?
+    var host: NavigationHost? {
+        get { hostRef?.livePresenter != nil ? hostRef : nil }
+        set { hostRef = newValue }
+    }
     var app: UITabBarControllerDelegate? { appDelegate as? UITabBarControllerDelegate }
 
     func tabBarController(_ tabs: UITabBarController, shouldSelect controller: UIViewController) -> Bool {
@@ -48,7 +52,7 @@ final class TabDelegateProxy: ForwardingDelegate, UITabBarControllerDelegate {
         app?.tabBarController?(tabs, willBeginCustomizing: controllers)
         // (An app's native code can have an image of its own come to the bar)
         (tabs as? TabController)?.mark.watch(tabs) { [weak host, weak tabs] in
-            host?.tabController === tabs && host?.presenter.session?.natives.hasAppModule == false
+            host?.tabController === tabs && host?.livePresenter?.session?.natives.hasAppModule == false
         }
     }
 
@@ -140,20 +144,22 @@ extension NavigationHost {
             if ExactEnv.authoredChrome || tablistAppearanceNone { hideTabBar(container) }
             // A path's glyph is sized by the idiom and the size class: the items again as either changes (and
             // once the bar is in its window, whose traits it then has).
-            container.tabBar.registerForTraitChanges([UITraitUserInterfaceIdiom.self, UITraitHorizontalSizeClass.self]) { [weak self] (_: UITabBar, _: UITraitCollection) in
-                self?.resyncTabItems()
+            container.tabBar.registerForTraitChanges([UITraitUserInterfaceIdiom.self, UITraitHorizontalSizeClass.self]) { [weak self, weak presenter = livePresenter] (_: UITabBar, _: UITraitCollection) in
+                guard let self, presenter != nil else { return }
+                resyncTabItems()
             }
             // A width becoming regular on an iPad makes the bar the floating one, which the stack's wish then hides.
             // A size class change on either axis moves tabs between the bar and More, their routes with them, which
             // the routes' moves report (`moved(into:)`, LLP 1075.003 §9.16); a sync in the next turn follows them and
             // builds the rows a More list on screen gains.
-            container.registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { [weak self] (tabs: UITabBarController, previous: UITraitCollection) in
+            container.registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { [weak self, weak presenter = livePresenter] (tabs: UITabBarController, previous: UITraitCollection) in
+                guard let self, presenter != nil else { return }
                 let now = tabs.traitCollection
                 // (Only an iPad's bar changes with the width, between floating and not)
-                if previous.horizontalSizeClass != now.horizontalSizeClass, now.userInterfaceIdiom == .pad { self?.refollowTabBarWish() }
+                if previous.horizontalSizeClass != now.horizontalSizeClass, now.userInterfaceIdiom == .pad { refollowTabBarWish() }
                 // Skip the change UIKit reports as the container enters or leaves a window, from or to unspecified
                 let known = [previous.horizontalSizeClass, previous.verticalSizeClass, now.horizontalSizeClass, now.verticalSizeClass].allSatisfy { $0 != .unspecified }
-                if known { self?.syncNextTurn() }
+                if known { syncNextTurn() }
             }
             #if os(iOS)
             adoptMore(container.moreNavigationController)
@@ -283,8 +289,8 @@ extension NavigationHost {
         let term = tabOwnerTerm
         switch kind {
         case 0:
-            return presenter.elements.later("tabs", "back()") { [weak self] in
-                guard let self, inTerm(term) else { return }
+            return presenter.elements.later("tabs", "back()") { [weak self, weak presenter = livePresenter] in
+                guard let self, let presenter, inTerm(term) else { return }
                 if inTransition || presenter.modalHost.inTransition { return backRefused("a transition is running") }
                 switch agentBack() {
                 case nil: backRefused("nothing is beneath the top of the stack in front")
@@ -296,14 +302,14 @@ extension NavigationHost {
             let call = "open(\(Self.urlName(text)))", bytes = text.utf8.count
             if presenter.elements.refusedOverBound("tabs", call, bytes: bytes) { return false }
             guard !text.isEmpty, let url = URL(string: text) else { return false }
-            return presenter.elements.later("tabs", call, bytes: bytes) { [weak self] in
-                guard let self, inTerm(term), let session = presenter.session else { return }
+            return presenter.elements.later("tabs", call, bytes: bytes) { [weak self, weak presenter = livePresenter] in
+                guard let self, let presenter, inTerm(term), let session = presenter.session else { return }
                 if !session.openURL(url) { session.log("hatch tabs: \(call) refused: the session did not take it") }
             }
         case 2:
             guard let index = Int(text) else { return false }
-            return presenter.elements.later("tabs", "select(\(index))") { [weak self] in
-                guard let self, inTerm(term) else { return }
+            return presenter.elements.later("tabs", "select(\(index))") { [weak self, weak presenter = livePresenter] in
+                guard let self, let presenter, inTerm(term) else { return }
                 guard let tab = authoredTab(index), tab.handlers.contains("press"), !tab.disabled else {
                     presenter.session?.log("hatch tabs: select(\(index)) refused: the tab is gone, disabled or has no press")
                     return
@@ -398,8 +404,8 @@ extension NavigationHost {
     func askSplitNextTurn() {
         guard !splitAskOwed else { return }
         splitAskOwed = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+        DispatchQueue.main.async { [weak self, weak presenter = livePresenter] in
+            guard let self, presenter != nil else { return }
             splitAskOwed = false
             resync()
         }
@@ -1042,7 +1048,12 @@ extension NavigationHost {
         // ancestors or free a named element another host held, and no picture drawn for a batch outlives it: while
         // an accessory is claimed or named, unless the covers already owe a pass, one runs once the batch ends
         let named = container.flatMap { presenter.rootTabs[$0.id]?.accessory } != nil
-        if tabAccessory != nil || named, !tabAccessoryOwed { presenter.afterBatch { [weak self] in self?.projectTabAccessory() } }
+        if tabAccessory != nil || named, !tabAccessoryOwed {
+            presenter.afterBatch { [weak self, weak presenter = livePresenter] in
+                guard let self, presenter != nil else { return }
+                projectTabAccessory()
+            }
+        }
         #endif
     }
 
