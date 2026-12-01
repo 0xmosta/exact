@@ -265,6 +265,44 @@ final class PageEdgesIOSTests: XCTestCase {
         XCTAssertEqual((p.root.subviews.first as? NodeView)?.groundIsSessionCanvas, true)
     }
 
+    /// What is fixed to the viewport is laid out in the page's area and drawn there, not from the bands' corner
+    /// (LLP 1130 D1).
+    func testAFixedBoxIsDrawnInThePagesArea() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the status bar and the safe area are a scene window's") }
+        let (session, view) = try fixture("PAGE_EDGES_TALL")
+        let p = session.presenter, m = p.pageMargins
+        guard m != .zero else { throw XCTSkip("this screen's safe area leaves the page no margins: \(view.safeAreaInsets)") }
+        let bar = try node(session, "bar"), window = try XCTUnwrap(view.window), drawn = bar.convert(bar.laidOutBox, to: nil)
+        XCTAssertEqual(drawn.maxY, window.bounds.maxY - m.bottom, accuracy: 0.5, "the bar sits on the area's foot")
+        XCTAssertEqual(drawn.minX, m.left, accuracy: 0.5)
+        XCTAssertEqual(drawn.width, window.bounds.width - m.left - m.right, accuracy: 0.5)
+    }
+
+    /// Under the owner layout, on a page longer than its area, a list at the page's top reaches the margins it meets
+    /// at the page's offset zero and keeps them, with its adjusted insets and offset, as the page scrolls; a fixed
+    /// bar at the page's foot reaches the margins where it is drawn, though the document runs on past the foot
+    /// (LLP 1123 D13, "The session's margins").
+    func testUnderTheOwnerLayoutAScrolledPageKeepsItsListsMarginsAndAFixedBarReachesItsOwn() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the status bar and the safe area are a scene window's") }
+        let (session, view) = try fixture("PAGE_EDGES_TALL", ownerLayout: true)
+        let p = session.presenter, m = p.pageMargins
+        guard m != .zero else { throw XCTSkip("this screen's safe area leaves the page no margins: \(view.safeAreaInsets)") }
+        let list = try node(session, "list"), window = try XCTUnwrap(view.window)
+        until("the list reaches the margins it meets") { list.reach == UIEdgeInsets(top: m.top, left: m.left, bottom: 0, right: m.right) }
+        until("the bar reaches the margins it meets") { (try? node(session, "bar"))?.reach == UIEdgeInsets(top: 0, left: m.left, bottom: m.bottom, right: m.right) }
+        let bar = try node(session, "bar"), sv = try XCTUnwrap(list.scroll)
+        XCTAssertGreaterThan(p.viewport.contentSize.height, p.viewport.bounds.height, "the page scrolls")
+        XCTAssertEqual(bar.convert(bar.laidOutBox, to: nil).maxY, window.bounds.maxY - m.bottom, accuracy: 0.5, "the bar is laid out at the area's foot")
+        XCTAssertEqual(bar.convert(bar.bounds, to: nil).maxY, window.bounds.maxY, accuracy: 0.5, "and runs to the screen's foot")
+        let insets = sv.adjustedContentInset, offset = sv.contentOffset, drawn = bar.convert(bar.bounds, to: nil)
+        p.viewport.setContentOffset(CGPoint(x: 0, y: 200), animated: false)
+        waitForMainQueue("the page's scroll handled")
+        XCTAssertEqual(list.reach, UIEdgeInsets(top: m.top, left: m.left, bottom: 0, right: m.right), "judged at the page's offset zero")
+        XCTAssertEqual(sv.adjustedContentInset, insets)
+        XCTAssertEqual(sv.contentOffset, offset)
+        XCTAssertEqual(bar.convert(bar.bounds, to: nil), drawn, "the page does not scroll the bar")
+    }
+
     func testARouteWithNoBarRunsItsScrollerUnderTheStatusBar() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the status bar and the safe area are a scene window's") }
         let (session, view) = try fixture("BARLESS_ROUTE")

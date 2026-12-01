@@ -198,6 +198,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['caret-reveal', 'CARET_REVEAL'],
     ['cover-scroll', 'COVER_SCROLL'],
     ['page-edges', 'PAGE_EDGES'],
+    ['page-edges-tall', 'PAGE_EDGES_TALL'],
     ['barless-route', 'BARLESS_ROUTE'],
     ['page-edges-grouped', 'PAGE_EDGES_GROUPED'],
     ['control-bars', 'CONTROL_BARS'],

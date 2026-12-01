@@ -1090,7 +1090,8 @@ fn reach_into_the_sessions_margins_stops_where_reach_stops() {
 fn a_box_the_page_scrolls_reaches_a_far_margin_only_while_the_document_fits() {
     // The page overflows by 300: the box 2 ending at the fold meets the page's area's bottom at
     // the page's offset zero, but the document runs on past it, so only its side reaches; the
-    // fixed bar 4, which the page does not scroll, reaches the bottom where it is drawn
+    // fixed bar 4 and the popover 5 filling the viewport, a document top-layer box as a modal
+    // dialog's backdrop is, which the page does not scroll, reach every margin where they are drawn
     let fill = (StyleId::BackgroundColor, "#336699");
     let fold = vec![fill, (StyleId::Height, "644"), (StyleId::FlexShrink, "0")];
     let below = vec![(StyleId::Height, "300"), (StyleId::FlexShrink, "0")];
@@ -1102,9 +1103,23 @@ fn a_box_the_page_scrolls_reaches_a_far_margin_only_while_the_document_fits() {
         (StyleId::Bottom, "0"),
         (StyleId::Height, "50"),
     ];
-    let k = page(MARGINS, &[], &[(2, fold.clone()), (3, below), (4, bar)]);
+    let layer = vec![fill, (StyleId::Width, "100%"), (StyleId::Height, "100%")];
+    let mut k = page(
+        MARGINS,
+        &[],
+        &[(2, fold.clone()), (3, below), (4, bar), (5, layer)],
+    );
+    let popover = Op::SetProp {
+        id: 5,
+        prop: crate::PropId::Popover,
+        value: "auto".into(),
+    };
+    k.apply(0, 2, &[popover]).unwrap();
+    k.compute_layout(1, Offer::definite(382.0, 644.0)).unwrap();
+    assert_eq!(frame(&k, 5), (0.0, 0.0, 382.0, 644.0));
     assert_eq!(box_reach(&k, 2), Some([0.0, 84.0, 0.0, 0.0]));
     assert_eq!(box_reach(&k, 4), Some(MARGINS));
+    assert_eq!(box_reach(&k, 5), Some(MARGINS));
     // With nothing below it the document fits, and the box at its foot reaches the bottom too
     let k = page(MARGINS, &[], &[(2, fold)]);
     assert_eq!(box_reach(&k, 2), Some(MARGINS));

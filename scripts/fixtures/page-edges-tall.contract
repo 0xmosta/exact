@@ -1,0 +1,10 @@
+// LLP 1123 D13, "The session's margins": a page longer than its area, with a list at its top and a
+// fixed bar at its foot (PageEdgesIOSTests). The page scrolls the list and not the bar.
+component PageEdgesTall
+  view
+    main testId="app" display="flex" flex-direction="column"
+      scroll testId="list" height=300 flex-shrink=0
+        text "list top" testId="list-top"
+        column height=1600
+      column testId="below" height=1600 flex-shrink=0
+      column testId="bar" position="fixed" left=0 right=0 bottom=0 height=50 background-color="-exact-fill"
