@@ -350,7 +350,7 @@ final class NodePool {
             && v.field == nil && v.textArea == nil && v.video == nil && v.web == nil && v.metal == nil
             && v.overlay == nil && v.canvasInput == nil
             && idle(v)
-            && v.swipeHold == nil && v.heightHold == nil && v.reorderHold == nil && v.transformHold == nil
+            && v.swipeHold == nil && v.heightHold == nil && v.reorderHold == nil && v.transformHold == nil && v.transformRecognizer == nil
             && !v.pressed && !v.hasPressContact && (v.gestureRecognizers ?? []).allSatisfy({ ($0 as? PointerRecognizer)?.idle == true || reportingPinchIdle($0) || contextual($0, of: v) || lookAtRest($0, of: v) })
             && v.interactions.allSatisfy({ contextual($0, of: v) })
             && v.flowShapes.isEmpty && v.contextTransform.isIdentity

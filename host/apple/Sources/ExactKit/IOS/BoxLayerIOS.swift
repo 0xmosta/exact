@@ -412,7 +412,12 @@ extension NodeView {
             corners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
         }
         let border = !onLayer || away || cssVisibilityHidden ? nil : edges ? sideColor : width > 0 ? colors[0] : nil
-        applyShadow(outline: roundedPath(in: bounds).cgPath)
+        // A vibrant fill is its vibrancy view's (`VibrancyIOS.swift`).
+        let bg = onLayer && !away && !cssVisibilityHidden && (vibrancyView == nil || isParagraph) ? fill : nil
+        // A backing store (`paintsContent`) paints under sublayers, so a sublayer fill would cover it.
+        let cover = bg.flatMap { $0.alpha >= 1 && !gradient && !paintsContent && backgroundClip == "border-box" && widths.allSatisfy { $0 == 0 }
+            && materialView == nil && glassBody == nil && extras?.lentFill == nil && !animatesBackground && flightLook == nil ? $0 : nil }
+        applyShadow(outline: roundedPath(in: bounds).cgPath, cover: cover)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if let box = clipBox {
@@ -422,8 +427,6 @@ extension NodeView {
         }
         if layer.cornerCurve != curve { layer.cornerCurve = curve }
         syncScrollCorner()
-        // A vibrant fill is its vibrancy view's (`VibrancyIOS.swift`).
-        let bg = onLayer && !away && !cssVisibilityHidden && (vibrancyView == nil || isParagraph) ? fill : nil
         applyCornerFill(shapedRadii ? bg : nil)
         let layerFill = shapedRadii ? nil : bg
         let picture = boxExtension?.picture?.layer

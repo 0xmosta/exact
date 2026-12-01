@@ -333,6 +333,37 @@ final class TabsIOSTests: XCTestCase {
         }
     }
 
+    /// The system Back of a pushed route is named wherever UIKit draws it:
+    /// on an iPhone by the route beneath's title, and in the iPhone Duo's
+    /// vertical bar (iOS 27.1), whose Back had no label at all, the same.
+    /// Its accessibility elements exist only with UIKit's accessibility
+    /// runtime, so this runs hosted.
+    func testAPushedRoutesSystemBackIsNamedWhereverTheBarIs() throws {
+        // Vertical bar fills `backButtonTitle` from the route's heading when unauthored;
+        // horizontal bars leave it nil so UIKit uses its own default.
+        XCTAssertEqual(BackHistory(authored: nil, heading: "Home", head: nil, fillFromHeading: true).title, "Home")
+        XCTAssertNil(BackHistory(authored: nil, heading: "Home", head: nil, fillFromHeading: false).title)
+        XCTAssertNil(BackHistory(authored: "", heading: "Home", head: nil, fillFromHeading: true).title)
+        guard Presenter.axRuntimeLoaded else { throw missing("accessibility", "UIKit's bar items are elements only with its accessibility runtime") }
+        let session = try fixture("EXACT_SEARCH_TABS_PLAN")
+        try tapNode(session, "open-plain-detail")
+        until("the detail route is visible") { self.topRoute(session) == "route-detail" }
+        spin(1)
+        var backs: [NSObject] = []
+        func collect(_ object: NSObject) {
+            if let view = object as? UIView, view.isHidden || view.alpha < 0.01 || view.accessibilityElementsHidden { return }
+            // UIKit's back-button trait (not public), which its Back carries in either bar.
+            if object.isAccessibilityElement { if object.accessibilityTraits.rawValue & (1 << 27) != 0 { backs.append(object) }; return }
+            if let elements = object.accessibilityElements as? [NSObject] { elements.forEach(collect); return }
+            let count = object.accessibilityElementCount()
+            if count != NSNotFound, count > 0 { for i in 0..<count { if let e = object.accessibilityElement(at: i) as? NSObject { collect(e) } }; return }
+            (object as? UIView)?.subviews.forEach(collect)
+        }
+        collect(try XCTUnwrap(window))
+        let vertical = try XCTUnwrap(session.presenter.navigationHost.tabController).tabBar.traitCollection.placesVerticalBar
+        XCTAssertEqual(backs.map { $0.accessibilityLabel ?? "" }, ["Home"], "one Back, named by the route beneath (vertical bar: \(vertical))")
+    }
+
     func testThePhonesTabBarHidesTheSidebarFooterAndReturnsItsControls() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the phone's bottom tab bar") }
         let session = try fixture("EXACT_SEARCH_TABS_PLAN")

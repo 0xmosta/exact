@@ -785,11 +785,19 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         guard animated, controller.viewIfLoaded?.window?.windowScene != nil, controller.presentingViewController != nil else {
             ended(entry, cancelled: cancelled)
             if controller.presentingViewController != nil {
-                leave { owner?.dismiss(animated: false) { [weak self] in self?.presenter?.menus.resumeAfterRouteDismissal() } }
+                leave { owner?.dismiss(animated: false) { [weak self] in self?.sheetGone() } }
             }
             return
         }
         leave { owner?.dismiss(animated: animated) { [weak self] in self?.ended(entry, cancelled: cancelled) } }
+    }
+    /// Its owner presents nothing now: a held confirmation shows, and a
+    /// route presentation the sheet held back goes ahead at once rather
+    /// than at the next batch (a top-layer dialog's dismissal has no
+    /// transition for the route to wait on).
+    private func sheetGone() {
+        presenter?.menus.resumeAfterRouteDismissal()
+        presenter?.navigation.presentationCleared()
     }
     /// The sheet has gone: the dialog goes back under its authored parent,
     /// hidden, at its kernel frame, and the focus goes back where it was.
@@ -801,7 +809,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         defer {
             DispatchQueue.main.async { [weak self] in
                 guard entry.presented.presentingViewController == nil else { return }
-                self?.presenter?.menus.resumeAfterRouteDismissal()
+                self?.sheetGone()
             }
         }
         let dialog = entry.dialog

@@ -411,6 +411,9 @@ component NativeFixture
               // scroller below each header drives its large title (LLP 1115.000
               // D11.1). The other routes name theirs.
               column navigationKey=`${e.id}` navigationBar=(e.name == "photo" ? "none" : "auto") navigationPresentation=(e.name == "sheet" or e.name == "menu" or e.name == "note" ? "modal" : "") navigationDetent=(e.name == "sheet" ? "300 large" : (e.name == "menu" ? (menuLarge ? "fit-content large" : "fit-content") : "")) navigationScroll=(e.name == "second" or e.name == "home" ? "" : (e.name == "plain" ? "plain-form" : (e.name == "chat" ? "list-chat" : "list-detail"))) data-screen=e.name data-menu="compose" data-violate=violate data-transition=transition testId=`route-${e.name}` position="absolute" top=0 right=0 bottom=0 left=0 display="flex" flex-direction="column" background-color="#ffffff"
+                // With Transition on, Plain declares an entrance that plays nothing.
+                ::view-transition-new
+                  animation=(e.name == "plain" and transition ? "none" : none)
                 // Photo is a full-bleed viewer that draws its own Close: it
                 // says it has no bar (`navigationBar="none"`, LLP 1115.000
                 // D5.2). Menu, a sheet's first route, has nothing to go back to.

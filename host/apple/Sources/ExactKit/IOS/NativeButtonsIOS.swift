@@ -266,10 +266,31 @@ package final class NativeButtonIOS: UIButton {
     /// No menu shows from it, nor is one still leaving.
     var menuAtRest: Bool { !isMenuOpen && menuConfiguration == nil }
     func dismissMenu() {
-        guard isMenuOpen else { return }
+        let wasOpen = isMenuOpen
+        guard wasOpen || menuConfiguration != nil else { return }
         isMenuOpen = false
-        toggled?(false)
+        if !wasOpen || window == nil {
+            menuConfiguration = nil
+            if wasOpen { menuFocus?.restore() }
+        }
+        if wasOpen { toggled?(false) }
         contextMenuInteraction?.dismissMenu()
+    }
+    package override func willMove(toWindow newWindow: UIWindow?) {
+        if newWindow == nil {
+            let wasOpen = isMenuOpen
+            isMenuOpen = false
+            menuConfiguration = nil
+            if wasOpen { toggled?(false); menuFocus?.restore() }
+            contextMenuInteraction?.dismissMenu()
+        }
+        super.willMove(toWindow: newWindow)
+    }
+    package override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard window != nil else { return nil }
+        guard let configuration = super.contextMenuInteraction(interaction, configurationForMenuAtLocation: location) else { return nil }
+        menuConfiguration = configuration
+        return configuration
     }
     package override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)

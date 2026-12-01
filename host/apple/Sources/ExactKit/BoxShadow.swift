@@ -52,6 +52,7 @@ package struct BoxShadowSpec: Equatable {
 /// casting sublayer per shadow.
 package final class ShadowCaster: CALayer {
     private let outside = CAShapeLayer()
+    private var fill: CAShapeLayer?
 
     package override init() {
         super.init()
@@ -70,7 +71,7 @@ package final class ShadowCaster: CALayer {
     /// border box's, each shadow's shape its outline grown by its spread, and
     /// `extended` the box's extension (LLP 1123 D13), outside which the shadows
     /// paint as they do outside its outline.
-    package func cast(box: CGRect, outline: CGPath, shadows: [(shape: CGPath, spec: BoxShadowSpec)], extended: CGRect? = nil) {
+    package func cast(box: CGRect, outline: CGPath, shadows: [(shape: CGPath, spec: BoxShadowSpec)], extended: CGRect? = nil, cover: CGColor? = nil) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let reach = shadows.map(\.spec.reach).max() ?? 1
@@ -86,20 +87,39 @@ package final class ShadowCaster: CALayer {
         }
         // One shadow (most boxes) this layer casts itself, its mask clipping
         // its own shadow as it would a sublayer's: a layer fewer a box.
+        var casts = (sublayers ?? []).filter { $0 !== fill }
         if shadows.count == 1 {
-            for layer in sublayers ?? [] { layer.removeFromSuperlayer() }
+            for layer in casts { layer.removeFromSuperlayer() }
             cast(self, shadows[0].shape, shadows[0].spec)
         } else {
             if shadowOpacity != 0 { shadowOpacity = 0; shadowPath = nil }
-            // The first shadow on top: the last sublayer.
-            var casts = sublayers ?? []
+            // The first shadow on top: the last cast.
             while casts.count > shadows.count { casts.removeLast().removeFromSuperlayer() }
-            while casts.count < shadows.count { let l = CALayer(); addSublayer(l); casts.append(l) }
+            while casts.count < shadows.count {
+                let l = CALayer()
+                if let fill, fill.superlayer === self { insertSublayer(l, below: fill) } else { addSublayer(l) }
+                casts.append(l)
+            }
             for (layer, (shape, spec)) in zip(casts, shadows.reversed()) {
                 if layer.frame != bounds { layer.frame = bounds }
                 cast(layer, shape, spec)
             }
         }
+        // The box's opaque fill painted again over the shadows, unmasked, in
+        // place of the mask, an offscreen pass every frame: the shadow is
+        // the host layer's sublayer, over its own fill.
+        if let cover, extended == nil {
+            if mask != nil { mask = nil }
+            let f = fill ?? CAShapeLayer()
+            fill = f
+            if f.superlayer !== self { addSublayer(f) }
+            if f.frame != bounds { f.frame = bounds }
+            f.path = outline.copy(using: &local)
+            if f.fillColor != cover { f.fillColor = cover }
+            return
+        }
+        fill?.removeFromSuperlayer(); fill = nil
+        if mask !== outside { mask = outside }
         let hole = CGMutablePath()
         hole.addRect(CGRect(origin: .zero, size: extent.size))
         if let extended {
@@ -113,7 +133,7 @@ package final class ShadowCaster: CALayer {
     }
 
     /// The first shadow's colour, as a single caster's was (tests, captures).
-    var firstColor: CGColor? { shadowOpacity > 0 ? shadowColor : sublayers?.last?.shadowColor }
+    var firstColor: CGColor? { shadowOpacity > 0 ? shadowColor : sublayers?.last { $0 !== fill }?.shadowColor }
 }
 
 /// The inset shadows: a container masked to the padding box, one sublayer
@@ -263,7 +283,9 @@ extension NodeView {
 
     /// The casters onto the layer: the outer ones at its bottom, cast from
     /// the border box; the inset ones over the box's paint; or gone.
-    func applyShadow(outline makeOutline: @autoclosure () -> CGPath) {
+    /// `cover` is the box's opaque fill over its whole border box, which the
+    /// outer shadows then paint over themselves instead of a mask.
+    func applyShadow(outline makeOutline: @autoclosure () -> CGPath, cover: CGColor? = nil) {
         #if os(macOS)
         let hadShadow = shadowCaster != nil || insetCaster != nil
         defer { if materialView != nil, hadShadow != (shadowCaster != nil || insetCaster != nil) { applyTransform() } }
@@ -327,7 +349,7 @@ extension NodeView {
                 let radii = sizes.map { CGSize(width: BoxShadowSpec.spreadRadius($0.width, spec.spread),
                                                 height: BoxShadowSpec.spreadRadius($0.height, spec.spread)) }
                 return (BorderPaint.roundedRect(grown, radii, shape: shape), spec)
-            }, extended: extended)
+            }, extended: extended, cover: cover)
         } else {
             shadowCaster?.removeFromSuperlayer(); shadowCaster = nil
             #if os(macOS)

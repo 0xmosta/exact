@@ -42,5 +42,21 @@ final class GroupedCarriedRowsIOSTests: GroupedListFixture {
         host(p).prepare(wireBatch([["op": "style", "id": 21, "style": ["opacity": 0.5]]]).ops)
         XCTAssertFalse(row.superview === shown.contentView, "another op on the row still takes it home")
     }
+
+    /// An ancestor's `present` or `animations` op (a sliding drawer stage) moves no
+    /// row out of its cell, so carried rows stay mounted across every frame of the drag.
+    func testAnAncestorsPresentAndAnimationsOpsLeaveCarriedRowsInTheirCells() throws {
+        let p = presenter { self.model(custom: true) }
+        let row = try XCTUnwrap(p.views[21])
+        let shown = try cell(p, 21)
+        XCTAssertTrue(row.superview === shown.contentView)
+        host(p).prepare(wireBatch([
+            ["op": "present", "id": 1, "property": "translate", "x": 40.0, "y": 0.0],
+            ["op": "animations", "id": 1, "animations": []],
+        ]).ops)
+        XCTAssertTrue(row.superview === shown.contentView, "present and animations on an ancestor leave rows carried")
+        host(p).prepare(wireBatch([["op": "style", "id": 1, "style": ["opacity": 0.5]]]).ops)
+        XCTAssertFalse(row.superview === shown.contentView, "a style op on an ancestor still restores carried rows")
+    }
 }
 #endif

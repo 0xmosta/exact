@@ -153,6 +153,7 @@ final class NodeExtras {
     var transformRecognizer: UIPanGestureRecognizer?
     var transformHold: DragInput?
     var transformContact: TransformPinchContact?
+    weak var passingTouch: UITouch?
     var swipeOrigin: Double = 0
     var contextRecognizer: UILongPressGestureRecognizer?
     var doubleRecognizer: UITapGestureRecognizer?
@@ -407,6 +408,7 @@ extension NodeView {
     package var transformRecognizer: UIPanGestureRecognizer? { get { extras?.transformRecognizer } set { if newValue != nil || extras != nil { more.transformRecognizer = newValue } } }
     package var transformHold: DragInput? { get { extras?.transformHold } set { if newValue != nil || extras != nil { more.transformHold = newValue } } }
     package var transformContact: TransformPinchContact? { get { extras?.transformContact } set { if newValue != nil || extras != nil { more.transformContact = newValue } } }
+    var passingTouch: UITouch? { get { extras?.passingTouch } set { if newValue != nil || extras != nil { more.passingTouch = newValue } } }
     /// A projection's transform over its layout (PresenterIOS), identity for every other node.
     package var contextTransform: CGAffineTransform {
         get { extras?.contextTransform ?? .identity }

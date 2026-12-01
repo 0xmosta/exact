@@ -803,5 +803,48 @@ final class ModalStackIOSTests: XCTestCase {
         }
     }
 
+    /// A press that closes a painted (top-layer) dialog and opens a
+    /// full-screen route in one turn: the dialog leaves with no transition,
+    /// and the route presents as soon as it is gone, with no later batch.
+    func testFullScreenRoutePresentsAtOnceAfterATopLayerDialogCloses() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "modal presentation needs a window scene") }
+        let session = ExactApp.shared.makeSession(label: "fullscreen-after-top-layer")
+        sessions.append(session)
+        XCTAssertNotNil(session.boot(plan: Data(), size: CGSize(width: 402, height: 874)).error)
+        let view = ExactView(session: session), host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        view.frame = host.view.bounds
+        self.window = window
+        self.host = host
+        let p = session.presenter
+        p.viewport.frame = host.view.bounds
+        session.firstDrawMs = ExactEnv.wall()
+        func frame(_ id: Int, _ height: Double = 874) -> [String: Any] {
+            ["op": "frame", "id": id, "x": 0.0, "y": 0.0, "w": 402.0, "h": height]
+        }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["navigationBack": "back", "navigationKey": "home"]], frame(1),
+            ["op": "create", "id": 2, "kind": "view", "props": ["navigationKey": "home"]], frame(2),
+            ["op": "create", "id": 20, "kind": "view", "props": ["semanticTag": "dialog", "id": "menu"]], frame(20, 180),
+            ["op": "style", "id": 20, "style": ["background_color": [255, 255, 255, 255], "written": ["background_color"]]],
+            ["op": "children", "id": 1, "ids": [2, 20]], ["op": "roots", "ids": [1]],
+        ]))
+        p.dialogCommand("showModal", "menu")
+        until("the top-layer dialog is presented") { presented().count == 1 && !p.menus.inTransition }
+
+        p.dialogCommand("close", "menu")
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "view", "props": ["navigationKey": "food", "navigationPresentation": "fullscreen"]], frame(5),
+            ["op": "children", "id": 1, "ids": [2, 20, 5]],
+            ["op": "props", "id": 1, "set": ["navigationKey": "food"]],
+        ]))
+        until("the full-screen route presents once the dialog is gone", 2) {
+            p.modalHost.routes.last?.node.id == 5 && !p.modalHost.inTransition
+        }
+    }
+
 }
 #endif

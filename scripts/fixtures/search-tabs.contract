@@ -5,6 +5,7 @@
 // iOS 26 activates the field when the tab is selected. Home pushes Detail;
 // Strip takes away the search tab's symbol, label and field; with Hold on,
 // Saved's press leaves the router where it is: the app declines Saved.
+// Open with UIKit's Back pushes Detail with no authored Back: the system's.
 routes nav
   tab home "/"
     detail "/detail"
@@ -16,11 +17,15 @@ component SearchTabs
   state bare = false
   state holding = false
   state ownBar = false
+  state plain = false
   action pick(name: string)
     nav = (holding and name == "saved") ? nav : select(nav, name)
   action follow(url: string)
     nav = go(nav, url)
   action open
+    nav = push(nav, "/detail")
+  action openPlain
+    plain = true
     nav = push(nav, "/detail")
   action back
     nav = back(nav)
@@ -42,7 +47,7 @@ component SearchTabs
               column navigationKey=`${e.id}` testId=`route-${e.name}` position="absolute" inset=0
                 display="flex" flex-direction="column"
                 header display="flex" align-items="center" padding="8px 16px"
-                  if e.name == "detail"
+                  if e.name == "detail" and not plain
                     button id="back" press=back testId="back-detail" aria-label="Back"
                       text "Back"
                   text (e.name == "home" ? "Home" : e.name == "saved" ? "Saved" : e.name == "find" ? "Speakers" : "Detail")
@@ -64,6 +69,8 @@ component SearchTabs
                   if e.name == "home"
                     button press=open testId="open-detail"
                       text "Open"
+                    button press=openPlain testId="open-plain-detail"
+                      text "Open with UIKit's Back"
                     button press=strip testId="strip"
                       text "Strip"
                     button press=hold testId="hold"

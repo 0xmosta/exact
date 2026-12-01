@@ -819,6 +819,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                 #endif
                 let animated = (pushOrPop || arrives) && index == owners.count - 1 && mounted.count == boundaries.count
                     && !ExactEnv.agentFreezes && !unanimated && !crossFading && canAnimate(in: nav.view)
+                    && !cutsByItsPart(from: routes, to: stack, in: nav)
                 guard writeStack(nav.stackFront + stack, in: nav, animated: animated, visible: true) else { continue }
                 lastTransition = "idle"
                 // A press that pushed may hand its control's focus to the arriving route's first autofocus (PressHandoffIOS).

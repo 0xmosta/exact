@@ -74,6 +74,34 @@ class BoxShadowTests: XCTestCase {
         XCTAssertTrue(mask.path!.contains(outside, using: .evenOdd))
     }
 
+    #if os(iOS)
+    func testAnOpaqueBoxCastsUnmaskedAndATranslucentOneMasked() throws {
+        var opaque = raised
+        opaque["background_color"] = [255, 255, 255, 255]
+        let caster = try XCTUnwrap(node(opaque).shadowCaster)
+        XCTAssertNotNil(caster.shadowPath)
+        XCTAssertNil(caster.mask, "an opaque border box hides the shadow under it: no offscreen mask")
+        let fill = try XCTUnwrap(caster.sublayers?.last as? CAShapeLayer, "the box's fill paints over the shadow under it")
+        XCTAssertEqual(fill.fillColor?.components, [1, 1, 1, 1])
+        var translucent = raised
+        translucent["background_color"] = [255, 255, 255, 128]
+        XCTAssertNotNil(try XCTUnwrap(node(translucent).shadowCaster).mask)
+        var bordered = opaque
+        bordered["border_width"] = 1
+        XCTAssertNotNil(try XCTUnwrap(node(bordered).shadowCaster).mask, "a border may be translucent")
+        // A node that paints into its layer backing store keeps the mask so a sublayer fill cannot cover its content.
+        let prevCapturing = Capture.capturing
+        Capture.capturing = true
+        defer { Capture.capturing = prevCapturing }
+        let textNode = NodeView(id: 99, kind: "text", presenter: Presenter())
+        textNode.props["text"] = "Hello"
+        textNode.frame = CGRect(x: 0, y: 0, width: 100, height: 40)
+        textNode.applyStyle(opaque)
+        textNode.layer.setNeedsDisplay(); textNode.layer.displayIfNeeded()
+        XCTAssertNotNil(try XCTUnwrap(textNode.shadowCaster).mask, "backing-store content stays masked")
+    }
+    #endif
+
     func testNoneAndATransparentColourCastNothing() {
         var none = raised
         none["box_shadow"] = nil

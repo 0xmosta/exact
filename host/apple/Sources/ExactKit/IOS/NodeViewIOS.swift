@@ -223,6 +223,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     package func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if CanvasInputs.owns(touch.view) { return false }
+        if let passing = passingReceive(gestureRecognizer, touch) { return passing }
         if gestureRecognizer === swipeRecognizer, gestureRecognizer.numberOfTouches == 0 { swipeDownX = touch.location(in: window).x }
         if stopsAtPress(gestureRecognizer), pressBoundary(touch, presses: gestureRecognizer !== layoutPanRecognizer) { return false } // LLP 1057.001 rule 3
         #if os(iOS)
@@ -572,6 +573,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         cancelPressContact()
         let previousTransform = transformHold; transformHold = nil
         DispatchQueue.main.async { previousTransform?.cancel() }
+        detachTransformGestures()
         let previousHeight = heightHold; heightHold = nil
         DispatchQueue.main.async { previousHeight?.cancel() }
         let prior = swipeHold; swipeHold = nil
@@ -673,6 +675,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         if window == nil, pressContact?.routesBubbledPress == true { cancelPressContact() }
         presenter?.transformGeometry.changed()
+        hostTransformGestures()
         presenter?.videoVisibility?.changed(); presenter?.unshown(self)
         if window != nil {
             presenter?.flushPendingFocus(); presenter?.elementScrolls.flush(); materializeJoiningGlass(); refreshTextForAppearance()
@@ -897,7 +900,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // target, so a touch goes to what is under it — a header's blur
             // over a list must not stop the list scrolling. A descendant
             // that sets `auto` again is still a target.
-            if passesThrough { return nil }
+            if passesThrough || passesHit { return nil }
             guard hitBounds.contains(point) else { return nil }
             if kind == "native", presenter?.session?.natives.declined(self, at: point, with: event) == true { return nil }
             if event?.type == .touches, isParagraph {

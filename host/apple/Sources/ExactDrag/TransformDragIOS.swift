@@ -27,12 +27,11 @@ extension NodeView {
             pinch.delegate = self
             addGestureRecognizer(pan); addGestureRecognizer(pinch)
             transformRecognizer = pan; contact = TransformContact(pinch)
-        } else if presenter?.transformBindings[id]?.target == nil, let pan = transformRecognizer {
+            hostTransformGestures()
+        } else if presenter?.transformBindings[id]?.target == nil, transformRecognizer != nil {
             let previous = transformHold; transformHold = nil
             DispatchQueue.main.async { previous?.cancel() }
-            removeGestureRecognizer(pan); transformRecognizer = nil
-            if let pinch = contact?.pinch { removeGestureRecognizer(pinch) }
-            contact = nil
+            detachTransformGestures()
         }
         #endif
     }

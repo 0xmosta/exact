@@ -72,6 +72,21 @@ final class RoutePresenting: NSObject, UIViewControllerTransitioningDelegate {
 }
 
 extension NavigationHost {
+    /// Whether the change from `routes` to `stack` adds or removes a route
+    /// whose part plays nothing (`animation: none`, a cut): it is written
+    /// without animation, since UIKit's bar does not follow a transition
+    /// whose animator ends before UIKit's own work begins.
+    func cutsByItsPart(from routes: [UIViewController], to stack: [UIViewController], in nav: UINavigationController) -> Bool {
+        if let top = stack.last, !routes.contains(where: { $0 === top }), let route = pushedRoute(top),
+           let part = presenter.session?.routePart(route.node, exit: false, size: nav.view.bounds.size) {
+            return !part.plays
+        }
+        if let leaving = routes.last, !stack.contains(where: { $0 === leaving }), let part = pushedRoute(leaving)?.exitPart {
+            return !part.plays
+        }
+        return false
+    }
+
     /// The animator for a push or a pop of one route whose owner declares
     /// the part, or nil for UIKit's own: its push, its pop, and the swipe.
     func routeTransition(_ nav: UINavigationController, operation: UINavigationController.Operation,

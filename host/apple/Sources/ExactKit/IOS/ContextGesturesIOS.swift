@@ -35,6 +35,7 @@ extension NodeView {
             doubleRecognizer = nil
         }
         syncPointerRecognizer()
+        hostTransformGestures()
     }
     @objc func openContext(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, !formDisabled else { return }
@@ -113,6 +114,7 @@ extension NodeView {
     /// Dynamic failure ordering follows the current row, including a menu
     /// added or removed after this paragraph took its text interaction.
     package func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        if passingRequiresFailure(of: gesture, by: other) { return true }
         guard gesture === contextRecognizer, let paragraph = other.view as? NodeView,
               paragraph.contextMenuSource(at: other.location(in: paragraph)) === self else { return false }
         return presenter?.textSelection.interactionHolds(other, on: paragraph) == true

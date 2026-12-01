@@ -195,7 +195,61 @@ final class PullDownPreviewIOSTests: XCTestCase {
         let interaction = try XCTUnwrap(button.contextMenuInteraction)
         let configuration = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in button.menu }
         invoker.removeFromSuperview()
+        XCTAssertNil(button.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero))
         XCTAssertNil(button.contextMenuInteraction(interaction, previewForDismissingMenuWithConfiguration: configuration))
+        XCTAssertNil(button.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration))
+    }
+
+    func testMenuChildrenChangingDuringPresentationKeepsTheMenuButtonInWindow() throws {
+        let p = presenter()
+        defer { p.menus.reset() }
+        let invoker = try XCTUnwrap(p.views[2])
+        let button = try XCTUnwrap(invoker.subviews.compactMap { $0 as? MenuButton }.first)
+        let interaction = try XCTUnwrap(button.contextMenuInteraction)
+        let configuration = try XCTUnwrap(button.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero))
+        XCTAssertTrue(button.isPresentingMenu)
+        // Menu temporarily clears (e.g. while a resource reloads) and then grows a second item.
+        p.apply(wireBatch([["op": "children", "id": 3, "ids": []]]))
+        XCTAssertTrue(invoker.subviews.contains(button), "an empty role=menu popover keeps its MenuButton")
+        XCTAssertTrue(button.window === window)
+        // Even a temporary non-menu loading child while presenting keeps MenuButton attached.
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "text", "props": ["text": "Loading..."]],
+            ["op": "children", "id": 3, "ids": [5]],
+        ]))
+        XCTAssertTrue(invoker.subviews.contains(button), "an in-flight presentation keeps its MenuButton")
+        XCTAssertTrue(button.window === window)
+        // New menu item arrives before UIKit finishes presenting.
+        p.apply(wireBatch([
+            ["op": "create", "id": 6, "kind": "button", "handlers": ["press"], "props": ["role": "menuitem", "popovertarget": "m", "popovertargetaction": "hide"]],
+            ["op": "children", "id": 3, "ids": [4, 6]],
+        ]))
+        XCTAssertTrue(invoker.subviews.contains(button))
+        XCTAssertTrue(button.window === window)
+        let preview = try XCTUnwrap(button.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration))
+        XCTAssertTrue(preview.view === invoker)
+        button.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: nil)
+        button.contextMenuInteraction(interaction, willEndFor: configuration, animator: nil)
+        XCTAssertFalse(button.isPresentingMenu)
+    }
+
+    func testDetachingAMenuButtonMidPresentationCancelsBeforeLeavingWindow() throws {
+        let p = presenter(glass: false)
+        defer { p.menus.reset() }
+        let invoker = try XCTUnwrap(p.views[2])
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["appearance": "none", "border_radius": 22, "background_color": [255, 0, 0, 255]]]]))
+        invoker.layer.displayIfNeeded()
+        let button = try XCTUnwrap(invoker.subviews.compactMap { $0 as? MenuButton }.first)
+        let interaction = try XCTUnwrap(button.contextMenuInteraction)
+        let configuration = try XCTUnwrap(button.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero))
+        XCTAssertTrue(button.isPresentingMenu)
+        XCTAssertFalse(button.isMenuOpen)
+        _ = try XCTUnwrap(button.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration))
+        XCTAssertNotNil(invoker.extras?.lentFill)
+        // Removing the invoker before `willDisplayMenuFor` cancels the in-flight presentation and returns the fill.
+        invoker.removeFromSuperview()
+        XCTAssertFalse(button.isPresentingMenu)
+        XCTAssertNil(invoker.extras?.lentFill)
         XCTAssertNil(button.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration))
     }
 }

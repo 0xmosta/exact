@@ -475,7 +475,7 @@ extension NavigationHost {
                 }
             }
             // Let a root under More go back: UIKit's Back returns to More's list
-            let canGoBack = (index > 0 || detail ? canInvokeBack : front > 0) && shape?.authoredBack != true
+            let canGoBack = (index > 0 || detail ? canInvokeBack(from: c.node) : front > 0) && shape?.authoredBack != true
             #if os(iOS)
             let naturallyPopsRouter = shows && routerOwnsBack(at: index, in: columns)
             projectBackAction(c, wants: naturallyPopsRouter && canGoBack)

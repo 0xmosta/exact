@@ -17,6 +17,11 @@ extension NavigationHost {
     /// Whether the platform's Back goes from the selected route (LLP 1115 D5).
     var canInvokeBack: Bool { back != nil }
 
+    /// Whether Back goes from `route` once it is on top: a covered route's
+    /// bar item shows the Back its own control allows, so a pop does not
+    /// bring in the Back of the route it leaves.
+    func canInvokeBack(from route: NodeView) -> Bool { back(from: route) != nil }
+
     /// The agent's `back` from a pushed route (LLP 1116.006 D4): UIKit's
     /// Back button, ending where its pop ends (`goBack`), as tvOS's Menu
     /// does; over a tab's root or a plain tab that More shows, More's Back
@@ -151,8 +156,7 @@ extension NavigationHost {
 
     /// D1: resolved at use, by HTML id, among live enabled press controls —
     /// never captured at a gesture's start (`NavigationBack.control`).
-    private var backControl: NodeView? {
-        guard let route = selectedRoute else { return nil }
+    private func backControl(in route: NodeView) -> NodeView? {
         let routes = routeIDs.compactMap { presenter.views[$0] }
         return NavigationBack.control(named: container?.props["navigationBack"], among: presenter.carrying("id"),
                                            id: \.id, htmlID: { $0.props["id"] }, pressable: { $0.handlers.contains("press") }, disabled: \.disabled,
@@ -167,9 +171,11 @@ extension NavigationHost {
 
     /// How Back goes from the selected route, resolved at use as its
     /// control is (`NavigationBack.way`, LLP 1115 D5).
-    var back: NavigationBack.Way? {
-        guard let root = container, let route = selectedRoute else { return nil }
-        return NavigationBack.way(control: backControl?.id, declared: declaresBack(route), hearsNavigate: root.handlers.contains("navigate"),
+    var back: NavigationBack.Way? { selectedRoute.flatMap { back(from: $0) } }
+
+    private func back(from route: NodeView) -> NavigationBack.Way? {
+        guard let root = container else { return nil }
+        return NavigationBack.way(control: backControl(in: route)?.id, declared: declaresBack(route), hearsNavigate: root.handlers.contains("navigate"),
                                     beneath: { [presenter] in route.props["navigationKey"].flatMap { presenter.session?.locationBeneath($0) } })
     }
 

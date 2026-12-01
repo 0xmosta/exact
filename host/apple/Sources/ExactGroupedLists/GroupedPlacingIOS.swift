@@ -89,7 +89,8 @@ extension GroupedListView {
             }
             guard above.contains(op.id), !op.isGeometry else { continue }
             switch op.op {
-            case .children: continue
+            // An ancestor's presentation (a drawer's stage sliding) moves no row out of its cell.
+            case .children, .present, .animations: continue
             case .props where op.props["inert"] == nil && !op.clear.contains("inert"): continue
             default: return restore()
             }

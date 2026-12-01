@@ -13,9 +13,12 @@ struct BackHistory {
         return label
     }
 
-    init(authored: String?, heading: String?, head: String?) {
+    init(authored: String?, heading: String?, head: String?, fillFromHeading: Bool = false) {
         if authored == "" { mode = .minimal }
-        else { title = authored }
+        // The iPhone Duo's vertical bar (iOS 27.1) reads only `backButtonTitle`
+        // for its Back's accessibility label; elsewhere UIKit reads the route's
+        // title itself and `backButtonTitle` stays nil until authored.
+        else { title = authored ?? (fillFromHeading ? Self.usable(heading) : nil) }
         if Self.usable(heading) == nil, Self.usable(authored) == nil, let head = Self.usable(head) {
             title = head
             if mode == .default { mode = .generic }
@@ -33,8 +36,11 @@ extension NavigationHost {
             } : nil
         }
         control?.rejectNativeActiveProperties(on: "UIKit back button")
+        let vertical = route.inVerticalBar || nav.traitCollection.placesVerticalBar
+            || (tabController?.tabBar.traitCollection.placesVerticalBar ?? false)
         let desired = BackHistory(authored: control.map { HeaderShape.Item($0).title },
-                                  heading: heading, head: route.node.props["headTitle"])
+                                  heading: heading, head: route.node.props["headTitle"],
+                                  fillFromHeading: vertical)
         let old = route.backHistory
         // Leave UIKit's item alone until there is a title or mode to project.
         let titleChanged = old?.title != desired.title

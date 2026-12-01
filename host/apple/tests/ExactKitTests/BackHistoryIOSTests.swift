@@ -154,5 +154,44 @@ extension NavigationBarIOSTests {
         XCTAssertEqual(home.navigationItem.backButtonTitle, "Hook override")
         XCTAssertEqual(changes(), before + 1)
     }
+
+    /// LLP 1115 D5: a covered route's item keeps the Back its own route
+    /// allows. Detail's Back control turned off, then Plain pushed over it:
+    /// Plain goes back by the root's `navigate`, but Detail's item still
+    /// hides Back, so popping to Detail does not bring a Back in with it.
+    func testACoveredRouteKeepsItsOwnBackWhileTheRouteAboveCanGoBack() throws {
+        let session = try fixture("bar-back-covered", module: false)
+        let p = session.presenter
+        XCTAssertNil(Agent(session: session).tap(["id": Int(try node(session, "detail").id)])["error"])
+        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
+        until("Detail is pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+        let detail = try XCTUnwrap(nav.topViewController)
+        p.apply(wireBatch([["op": "props", "id": Int(try node(session, "back").id), "set": ["disabled": "true"]]]))
+        until("Detail refuses Back") { detail.navigationItem.hidesBackButton }
+        p.press(try node(session, "open-plain").id)
+        until("Plain is pushed over Detail") { nav.viewControllers.count == 3 && nav.transitionCoordinator == nil }
+        XCTAssertTrue(p.navigationHost.canInvokeBack, "Plain goes back")
+        XCTAssertTrue(detail.navigationItem.hidesBackButton, "Detail's own Back stays off while it is covered")
+        XCTAssertFalse(try XCTUnwrap(nav.topViewController).navigationItem.hidesBackButton)
+    }
+
+    /// LLP 1013.001: a route whose entrance plays nothing (`animation: none`)
+    /// arrives without UIKit's animation, and UIKit's bar keeps following
+    /// the stack after it: the next push shows its own item, not the last one's.
+    func testARouteWhosePartPlaysNothingArrivesAtOnceAndTheBarFollowsTheStack() throws {
+        let session = try fixture("bar-cut-part", module: false)
+        let p = session.presenter
+        p.press(try node(session, "transition").id)
+        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
+        p.press(try node(session, "open-plain").id)
+        until("Plain is pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+        XCTAssertTrue(nav.navigationBar.topItem === nav.topViewController?.navigationItem, "the bar shows Plain's item")
+        nav.popViewController(animated: true)
+        until("Home again") { nav.viewControllers.count == 1 && nav.transitionCoordinator == nil }
+        XCTAssertNil(Agent(session: session).tap(["id": Int(try node(session, "detail").id)])["error"])
+        until("Detail is pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+        XCTAssertTrue(nav.navigationBar.topItem === nav.topViewController?.navigationItem, "the bar follows the next push")
+        XCTAssertEqual(nav.navigationBar.topItem?.title, "Detail")
+    }
 }
 #endif
