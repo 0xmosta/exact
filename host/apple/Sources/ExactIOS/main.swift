@@ -218,6 +218,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         ExactComposition.installNotificationClicks(on: exact, boot: { $0.bootForWake() }, activate: nil)
         // A wake that launched the app with no scene boots it with none (LLP 1133.017 D7).
         ExactComposition.installWakes(on: exact) { session.bootForWake() }
+        // Host-owned CallKit & PushKit carrier (LLP 1133.033 D9, D12).
+        ExactComposition.installCalls(on: exact) { session.bootForWake(allowingInactive: true) }
         // A tool call that launched the app with no scene boots it the same way (LLP 1133.023 D7).
         ExactComposition.installReach(on: exact) { session.bootForWake() }
         #endif

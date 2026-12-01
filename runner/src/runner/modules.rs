@@ -76,7 +76,7 @@ mod views;
 use super::event::absent_is_none;
 use admit::Route;
 pub use declared::AppState;
-pub(super) use declared::CHOSEN;
+pub(super) use declared::{CHOSEN, HYDRATED};
 pub(super) use disclosed::STATED;
 pub(super) use events::EMITTED;
 pub(super) use services::CLAIMED;

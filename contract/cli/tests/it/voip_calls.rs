@@ -453,3 +453,87 @@ fn a_bound_implementation_is_handed_the_list_and_reports_a_choice() {
         logs(&r)
     );
 }
+
+/// Host-hydrated cold VoIP call (LLP 1133.033 D12): `exact-hydrate:` seeds the
+/// runner's list before choices or wakes run; a matching `reportIncomingCall`
+/// is idempotent; `updateCall` updates only supplied fields; and on bound iOS
+/// `answer` leaves `audio: false` until CallKit's `activated` choice arrives.
+#[test]
+fn a_host_hydrated_voip_call_adopts_updates_and_waits_for_ios_activation() {
+    use exact_runner::{Outcome, Reply, Response};
+    use std::sync::Arc;
+    let app = App::new("voip-hydrate");
+    std::fs::write(
+        app.0.join("app.contract"),
+        r#"use reportIncomingCall, updateCall, calls, callsPushSubscription, callincoming, callanswer, Call, CallsPushSubscription from "@exact/calls"
+
+component App
+  state incoming = ""
+  state answered = ""
+  resource list = calls() as shape Call[]
+  resource pushSub = callsPushSubscription() as shape option<CallsPushSubscription>
+  action ringAgain
+    reportIncomingCall(id="v1", handle="+15555550199", handleType="phoneNumber", displayName="AfterWS")
+  action rename
+    updateCall(id="v1", displayName="Decrypted Alice")
+  action onIncoming(call: Call, data: string)
+    incoming = call.id + ":" + data
+  action onAnswer(call: Call)
+    answered = call.id + ":" + (call.audio ? "audio" : "silent")
+  view
+    column callincoming=onIncoming callanswer=onAnswer
+      text testId="incoming" incoming
+      text testId="answered" answered
+"#,
+    )
+    .unwrap();
+    let mut r = boot(&app);
+    r.set_module_target("ios");
+    r.native_slot()
+        .host(Some(Arc::new(move |_body: Vec<u8>, reply: Reply| {
+            reply.send(Outcome::Response(Response {
+                status: 200,
+                headers: Vec::new(),
+                body: b"{}".to_vec(),
+            }));
+        })));
+    r.bind_extensions(&["calls"], &[]);
+    // Cold VoIP call hydrated by host carrier before runner knows about it.
+    r.native_slot().changed(
+        r#"exact-hydrate:{"extension":"calls","state":"calls","source":"reportIncomingCall","entry":{"id":"v1","handle":"+15555550199","handleType":"phoneNumber","displayName":"Encrypted…","video":false,"startedAt":1700000000000}}"#,
+    );
+    settle(&mut r);
+    assert_eq!(state(&r)["calls"].as_array().unwrap().len(), 1);
+    assert_eq!(state(&r)["calls"][0]["displayName"], "Encrypted…");
+    assert_eq!(state(&r)["calls"][0]["state"], "ringing");
+    // Duplicate `reportIncomingCall` with same incoming id is idempotent (no duplicate, no refusal).
+    r.act("ringAgain", Vec::new()).unwrap();
+    settle(&mut r);
+    assert_eq!(state(&r)["calls"].as_array().unwrap().len(), 1);
+    assert_eq!(state(&r)["calls"][0]["displayName"], "AfterWS");
+    // `updateCall` updates displayName while keeping handle & video intact.
+    r.act("rename", Vec::new()).unwrap();
+    settle(&mut r);
+    let call = &state(&r)["calls"][0];
+    assert_eq!(call["displayName"], "Decrypted Alice");
+    assert_eq!(call["handle"], "+15555550199");
+    assert_eq!(call["video"], false);
+    // Lock-screen answer on bound iOS sets state=connected while keeping audio=false until didActivate.
+    r.native_slot().changed(
+        r#"exact-choice:{"extension":"calls","state":"calls","key":"v1","choice":"answer"}"#,
+    );
+    settle(&mut r);
+    assert_eq!(state(&r)["calls"][0]["state"], "connected");
+    assert_eq!(state(&r)["calls"][0]["audio"], false);
+    assert!(
+        slot(&r, "answered").contains("v1:silent"),
+        "{}",
+        slot(&r, "answered")
+    );
+    // CallKit `didActivate` flips `audio` to true.
+    r.native_slot().changed(
+        r#"exact-choice:{"extension":"calls","state":"calls","key":"v1","choice":"activated"}"#,
+    );
+    settle(&mut r);
+    assert_eq!(state(&r)["calls"][0]["audio"], true);
+}

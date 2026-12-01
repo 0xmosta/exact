@@ -2,6 +2,7 @@
   "kind": "interface",
   "name": "@exact/calls",
   "version": "1.0.0",
+  "start": "load",
   "grants": [
     "device.calls"
   ],
@@ -27,6 +28,11 @@
     "CallsStatus": {
       "available": "bool",
       "systemUI": "bool"
+    },
+    "CallsPushSubscription": {
+      "token": "string",
+      "appId": "string",
+      "installationId": "string"
     }
   },
   "names": [
@@ -76,7 +82,12 @@
                 },
                 "set": {
                   "state": "connected",
-                  "audio": true,
+                  "audio": {
+                    "value": true,
+                    "unlessBound": [
+                      "ios"
+                    ]
+                  },
                   "connectedAt": {
                     "now": true
                   }
@@ -273,6 +284,9 @@
               "activated": {
                 "when": {
                   "state": [
+                    "ringing",
+                    "dialing",
+                    "connecting",
                     "connected",
                     "held"
                   ]
@@ -323,6 +337,9 @@
           "state": "calls",
           "key": "id",
           "refuse": "InvalidStateError",
+          "idempotent": {
+            "direction": "incoming"
+          },
           "with": {
             "direction": "incoming",
             "state": "ringing",
@@ -352,7 +369,12 @@
                 },
                 "set": {
                   "state": "connected",
-                  "audio": true,
+                  "audio": {
+                    "value": true,
+                    "unlessBound": [
+                      "ios"
+                    ]
+                  },
                   "connectedAt": {
                     "now": true
                   }
@@ -549,6 +571,9 @@
               "activated": {
                 "when": {
                   "state": [
+                    "ringing",
+                    "dialing",
+                    "connecting",
                     "connected",
                     "held"
                   ]
@@ -600,9 +625,59 @@
           },
           "set": {
             "state": "connected",
-            "audio": true,
+            "audio": {
+              "value": true,
+              "unlessBound": [
+                "ios"
+              ]
+            },
             "connectedAt": {
               "now": true
+            }
+          },
+          "else": "InvalidStateError"
+        }
+      }
+    },
+    {
+      "send": "updateCall",
+      "options": {
+        "id": "string",
+        "handle": "option<string>",
+        "handleType": "option<enum<phoneNumber|emailAddress|generic>>",
+        "displayName": "option<string>",
+        "video": "option<bool>"
+      },
+      "answers": null,
+      "substitute": {
+        "update": {
+          "state": "calls",
+          "key": "id",
+          "when": {
+            "state": [
+              "ringing",
+              "dialing",
+              "connecting",
+              "connected",
+              "held"
+            ]
+          },
+          "set": {
+            "handle": {
+              "from": "handle",
+              "keep": true
+            },
+            "handleType": {
+              "from": "handleType",
+              "keep": true
+            },
+            "displayName": {
+              "from": "displayName",
+              "keep": true
+            },
+            "video": {
+              "from": "video",
+              "keep": true
             }
           },
           "else": "InvalidStateError"
@@ -633,7 +708,12 @@
             "audio": {
               "from": "state",
               "map": {
-                "connected": true
+                "connected": {
+                  "value": true,
+                  "unlessBound": [
+                    "ios"
+                  ]
+                }
               }
             },
             "connectedAt": {
@@ -785,6 +865,29 @@
           "systemUI": false
         }
       }
+    },
+    {
+      "source": "callsPushSubscription",
+      "live": true,
+      "grants": [
+        "device.calls-push"
+      ],
+      "answers": "option<CallsPushSubscription>",
+      "substitute": {
+        "default": null,
+        "ungranted": null
+      }
+    },
+    {
+      "event": "callincoming",
+      "on": "root",
+      "raised": "wake",
+      "args": [
+        "Call",
+        "string"
+      ],
+      "hold": 8,
+      "budget": 30000
     },
     {
       "event": "callanswer",

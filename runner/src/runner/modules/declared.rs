@@ -53,7 +53,7 @@ mod region_list;
 mod update;
 mod wake_list;
 
-pub(in crate::runner) use handed::CHOSEN;
+pub(in crate::runner) use handed::{CHOSEN, HYDRATED};
 
 /// The host's app-wide state: one per app, shared by its sessions.
 pub type AppState = Arc<Mutex<BTreeMap<String, Json>>>;
@@ -431,9 +431,16 @@ impl<D: DataSource> Runner<D> {
             if android_groups {
                 fields.insert("android".into(), notification_group::listed(args));
             }
-            if let Err(code) = self.listing(&extension, list, &mut fields) {
-                self.log(format!("{declared}: refused: {code}"));
-                return Err(json!({ "error": code }));
+            let insert = match self.listing(&extension, list, &mut fields) {
+                Ok(insert) => insert,
+                Err(code) => {
+                    self.log(format!("{declared}: refused: {code}"));
+                    return Err(json!({ "error": code }));
+                }
+            };
+            if !insert {
+                self.log(format!("{declared}: already listed"));
+                return Ok(());
             }
             let state = list["state"].as_str().unwrap_or("listed").to_owned();
             let key = list["key"].as_str().unwrap_or_default().to_owned();

@@ -7,7 +7,7 @@
 // action it lacks, and the call works without that control.
 // The page runtime (host/web-js/modules.js) loads this with the page, under the agent too.
 
-const NAMES = ['startCall', 'reportIncomingCall', 'answerCall', 'reportCallState', 'setCallHeld', 'setCallMuted', 'endCall'];
+const NAMES = ['startCall', 'reportIncomingCall', 'answerCall', 'updateCall', 'reportCallState', 'setCallHeld', 'setCallMuted', 'endCall'];
 
 export function implementation({ declared, listed, mediaAction, log }) {
   let call = null; // the connected call the controls act on: the last listed
@@ -30,6 +30,7 @@ export function implementation({ declared, listed, mediaAction, log }) {
   const out = {
     async calls() { return declared('calls', {}); },
     async callsStatus() { return declared('callsStatus', {}); },
+    async callsPushSubscription() { return null; },
   };
   for (const name of NAMES) out[name] = async args => declared(name, args);
   return out;

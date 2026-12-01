@@ -366,6 +366,8 @@ public final class ExactPackageContext {
     /// The app's remote-notification registration, kept by the host (LLP
     /// 1133.004 §9 P3).
     public let push: ExactPushRegistration
+    /// The host-owned CallKit & VoIP PushKit carrier (LLP 1133.033 D9, D12).
+    public let calls: ExactCallsCarrier
     /// The host events held for this session (LLP 1133.001.000 D2).
     public let hostEvents: ExactHostEvents
     /// The package's configuration (LLP 1133.021 §9 item 7): each key its
@@ -401,6 +403,7 @@ public final class ExactPackageContext {
                 },
                 regions: ExactRegions = ExactRegions { _, _ in nil },
                 push: ExactPushRegistration = ExactPushRegistration { nil },
+                calls: ExactCallsCarrier = ExactCallsCarrier { _, _ in nil },
                 hostEvents: ExactHostEvents = ExactHostEvents { _ in [] },
                 expireWake: @escaping (String) -> Void = { _ in },
                 state: @escaping ([String: Any]) -> Void = { _ in }, config: [String: Any] = [:]) {
@@ -413,7 +416,7 @@ public final class ExactPackageContext {
         self.audioSession = audioSession; pictureFn = picture
         self.surfaces = surfaces; orientationFn = orientation; viewFn = view; invokeFn = invoke
         emitFn = emit; activationFn = activation; wakeFn = wake; self.wakes = wakes; self.transfers = transfers
-        self.pads = pads; afterFn = after; self.regions = regions; self.push = push; self.hostEvents = hostEvents; expireWakeFn = expireWake; stateFn = state
+        self.pads = pads; afterFn = after; self.regions = regions; self.push = push; self.calls = calls; self.hostEvents = hostEvents; expireWakeFn = expireWake; stateFn = state
         self.config = config
     }
 
@@ -832,6 +835,45 @@ public final class ExactPushRegistration {
     /// `{token?, error?, answers}`: the last device token in lowercase hex,
     /// or the last failure's message, and how many answers this process had.
     public var current: [String: Any] { readFn() ?? ["answers": 0] }
+}
+
+#if os(iOS)
+/// Sticky synchronous CallKit audio lifecycle events delivered to app-own call
+/// transports (e.g. WebRTC `RTCAudioSession` with `useManualAudio = true`; LLP 1133.033 D12).
+public enum ExactCallAudioEvent {
+    case activated(AVAudioSession)
+    case deactivated(AVAudioSession)
+    case reset
+}
+#endif
+
+/// Bridge to the host-owned CallKit & VoIP PushKit carrier (`ExactCalls`, LLP 1133.033 D9, D12).
+public final class ExactCallsCarrier {
+    public static let pushTokenChanged = Notification.Name("exact.calls.pushToken")
+    private let callFn: (String, [String: Any]) -> Any?
+    public init(_ call: @escaping (String, [String: Any]) -> Any?) { callFn = call }
+    @discardableResult
+    public func call(_ op: String, _ args: [String: Any] = [:]) -> Any? { callFn(op, args) }
+    #if os(iOS)
+    /// Observe CallKit `AVAudioSession` activation/deactivation/reset synchronously.
+    /// Immediately replays `.activated(session)` when call audio is already live.
+    public static func observeAudio(_ handler: @escaping (ExactCallAudioEvent) -> Void) -> ExactSubscription {
+        let wrapped: (String, AVAudioSession?) -> Void = { kind, session in
+            switch kind {
+            case "activated": if let session { handler(.activated(session)) }
+            case "deactivated": if let session { handler(.deactivated(session)) }
+            case "reset": handler(.reset)
+            default: break
+            }
+        }
+        let box = NSMutableDictionary(dictionary: ["op": "observeAudio", "handler": wrapped])
+        NotificationCenter.default.post(name: Notification.Name("exact.calls"), object: box)
+        return ExactSubscription((box["reply"] as? () -> Void) ?? {})
+    }
+    public func observeAudio(_ handler: @escaping (ExactCallAudioEvent) -> Void) -> ExactSubscription {
+        Self.observeAudio(handler)
+    }
+    #endif
 }
 
 /// The host events the app's delegates received for one session (LLP

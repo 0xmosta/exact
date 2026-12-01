@@ -263,11 +263,14 @@ pub enum Capability {
     /// The Mac takes them in its core ([`Uses::MAC_CORE`]), the web in its
     /// documents glue ([`Capability::Documents`]).
     DragIn,
+    /// Host-owned CallKit & PushKit carrier on iOS (LLP 1133.033 D9, D12):
+    /// linked when `device.calls` or `device.calls-push` is granted.
+    Calls,
 }
 
 impl Capability {
     /// Every capability, in bit order.
-    pub const ALL: [Capability; 63] = [
+    pub const ALL: [Capability; 64] = [
         Capability::Markdown,
         Capability::Motion,
         Capability::Collections,
@@ -331,6 +334,7 @@ impl Capability {
         Capability::Dialogs,
         Capability::DragOut,
         Capability::DragIn,
+        Capability::Calls,
     ];
 
     /// The name an entry, a refusal and a report use.
@@ -399,6 +403,7 @@ impl Capability {
             Capability::Dialogs => "dialogs",
             Capability::DragOut => "drag_out",
             Capability::DragIn => "drag_in",
+            Capability::Calls => "calls",
         }
     }
 
@@ -449,7 +454,8 @@ impl Uses {
         .with(Capability::Widgets)
         .with(Capability::ContentIndex)
         .with(Capability::Dialogs)
-        .with(Capability::DragIn);
+        .with(Capability::DragIn)
+        .with(Capability::Calls);
 
     /// The native roster's entries the Mac's core presents itself, which a
     /// macOS set never names: a `dialog` is an entry of the top-layer stack
@@ -457,7 +463,8 @@ impl Uses {
     /// (`FileDragMac.swift`).
     pub const MAC_CORE: Uses = Uses::NONE
         .with(Capability::Dialogs)
-        .with(Capability::DragIn);
+        .with(Capability::DragIn)
+        .with(Capability::Calls);
 
     /// What every Android APK ships whatever its plan uses, so a later
     /// generation may use it: the root's drag adapters, `DragIn.kt` and

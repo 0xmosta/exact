@@ -447,3 +447,22 @@ test('host.ios.adAttribution writes SKAdNetworkItems and NSAdvertisingAttributio
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('host.ios.calls writes ExactCallsConfiguration to iOS only and refuses direct infoPlist entry', () => {
+  const calls = {
+    supportsVideo: false,
+    includesCallsInRecents: false,
+    maximumCallGroups: 2,
+    maximumCallsPerCallGroup: 1,
+    supportedHandleTypes: ['phoneNumber'],
+    ringtoneSound: 'ring.caf',
+  };
+  const app = { id: 'dev.exact.calls', displayName: 'Calls', name: 'calls', manifest: { host: { ios: { calls } } } };
+  const ios = flat(infoPlist(app));
+  assert.match(ios, /<key>ExactCallsConfiguration<\/key><dict>.*<key>ringtoneSound<\/key><string>ring\.caf<\/string>/);
+  for (const other of [infoPlist(app, false, { tv: true }), infoPlist(app, false, { clip: true }), macInfoPlist(app)]) {
+    assert.doesNotMatch(other, /ExactCallsConfiguration/);
+  }
+  assert.match(appleMetadataProblem('host.ios.infoPlist.ExactCallsConfiguration: not a known key'), /Exact writes this key itself/);
+  assert.match(appleMetadataProblem('host.ios.entitlements.aps-environment: not a known key'), /device\.calls-push/);
+});

@@ -410,6 +410,14 @@ pub trait Modules<D: DataSource> {
         r.log(format!("{extension}.{state}: a choice from an implementation whose list the runner does not keep here, refused"));
     }
 
+    /// Hydrate an entry reported by the host before the session booted (LLP 1133.033 D12).
+    fn listed_hydrate(&self, r: &mut Runner<D>, body: &str) {
+        r.log(format!(
+            "{} refused without linked modules: {body}",
+            super::modules::HYDRATED
+        ));
+    }
+
     /// The next local presentation on the session clock.
     fn next_list_show(&self, r: &Runner<D>) -> Option<f64> {
         None

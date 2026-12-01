@@ -125,6 +125,9 @@ package enum AudioSession {
     /// The calls' claims, and whether the system has activated their session.
     nonisolated(unsafe) private static var calls: Set<UInt64> = []
     nonisolated(unsafe) private(set) static var callActive = false
+    /// Whether any call is ringing, active, or on hold (keeps `PageFacts.frozen`
+    /// false from `reportNewIncomingCall` until the last call ends; LLP 1133.033 D12).
+    nonisolated(unsafe) private(set) static var callAlive = false
     /// Kept through system deactivation so a media-services reset can restore it.
     nonisolated(unsafe) private static var callMode: AVAudioSession.Mode?
     /// The call owns the session until its last claim ends and the system deactivates it.
@@ -147,7 +150,7 @@ package enum AudioSession {
     /// owners report timeControlStatus == .playing, never waiting or merely unpaused.
     static func backgroundExecutionEligible() -> Bool {
         guard (Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []).contains("audio") else { return false }
-        if callActive { return true }
+        if callActive || callAlive { return true }
         guard active, !inCall else { return false }
         let category = applied?.category
         guard category == .playback || category == .playAndRecord else { return false }
@@ -444,6 +447,15 @@ package enum AudioSession {
         if calls.isEmpty && !callActive { restoreAfterCall() }
     }
 
+    /// The host calls carrier reports whether any call is alive (ringing,
+    /// dialing, connecting, connected, or held) so `PageFacts.frozen` stays
+    /// false throughout the call lifecycle (LLP 1133.033 D12).
+    package static func setCallAlive(_ alive: Bool) {
+        guard callAlive != alive else { return }
+        callAlive = alive
+        playbackChanged()
+    }
+
     /// The system activated (`provider(_:didActivate:)`) or deactivated the
     /// calls' session: every claim hears it, as an interruption's end (2) or
     /// beginning (1) would tell it.
@@ -488,6 +500,7 @@ package enum AudioSession {
         calls.removeAll()
         callEvents.removeAll()
         callActive = false
+        callAlive = false
         callMode = nil
         configuring = nil
         speeches.removeAll()

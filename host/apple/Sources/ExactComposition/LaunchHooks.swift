@@ -10,6 +10,9 @@ import Foundation
 #if EXACT_LINK_CONTENT_INDEX
 import ExactIndexMirror
 #endif
+#if EXACT_LINK_CALLS && os(iOS)
+import ExactCalls
+#endif
 #if !os(tvOS)
 import UserNotifications
 #endif
@@ -67,6 +70,14 @@ extension ExactComposition {
     public static func installWakes(on app: ExactApp, boot: (() -> Void)? = nil) {
         #if EXACT_LINK_WAKES
         app.installWakes(boot: boot)
+        #endif
+    }
+
+    /// The host-owned CallKit & VoIP PushKit carrier (LLP 1133.033 D9, D12);
+    /// `boot` opens a headless session when a VoIP push arrives before any view.
+    public static func installCalls(on app: ExactApp, boot: (() -> Void)? = nil) {
+        #if os(iOS) && EXACT_LINK_CALLS
+        app.installCalls(boot: boot)
         #endif
     }
 

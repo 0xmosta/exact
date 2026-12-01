@@ -377,6 +377,7 @@ impl<D: DataSource> Runner<D> {
             super::wakes::EXPIRED,
             super::wakes::TOLD,
             super::modules::CHOSEN,
+            super::modules::HYDRATED,
             super::modules::STATED,
             super::modules::CLAIMED,
             SOURCE_CHANGED,
@@ -416,6 +417,12 @@ impl<D: DataSource> Runner<D> {
             // A wake a bound implementation raised (LLP 1133.017 D8).
             if let Some(wake) = topic.strip_prefix(super::wakes::TOLD) {
                 self.raise_told_wake(wake);
+                continue;
+            }
+            // A host-reported entry hydrated into a runner-kept list before
+            // follow-up wakes or choices arrive (LLP 1133.033 D12).
+            if let Some(entry) = topic.strip_prefix(super::modules::HYDRATED) {
+                self.listed_hydrate(entry);
                 continue;
             }
             // A person's act on a bound implementation's own screen, on a

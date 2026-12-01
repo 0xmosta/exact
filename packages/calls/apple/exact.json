@@ -12,7 +12,8 @@
   "views": [],
   "hatches": [
     "providerConfiguration",
-    "callUpdate"
+    "callUpdate",
+    "callAudio"
   ],
   "sources": {
     "swift": [

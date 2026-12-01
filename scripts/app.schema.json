@@ -897,6 +897,23 @@
                 "reportEndpoint": {"type": "string", "pattern": "^https://[^\\s/?#]+/?$"}
               }
             },
+            "calls": {
+              "description": "Static CallKit CXProviderConfiguration defaults written to the main iOS/iPadOS bundle Info.plist (`ExactCallsConfiguration`) so cold VoIP push launches configure the system incoming-call screen before app Swift hatches load (LLP 1133.033 D12).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "supportsVideo": { "type": "boolean" },
+                "includesCallsInRecents": { "type": "boolean" },
+                "maximumCallGroups": { "type": "integer", "minimum": 1 },
+                "maximumCallsPerCallGroup": { "type": "integer", "minimum": 1 },
+                "supportedHandleTypes": {
+                  "type": "array",
+                  "items": { "enum": ["generic", "phoneNumber", "emailAddress"] }
+                },
+                "ringtoneSound": { "type": "string", "minLength": 1 },
+                "iconTemplateImage": { "type": "string", "minLength": 1 }
+              }
+            },
             "team": { "type": "string" }
           },
           "additionalProperties": false

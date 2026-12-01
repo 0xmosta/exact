@@ -234,6 +234,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         ExactComposition.installHostEvents(on: exact, applicationDelegate: nil, sceneDelegate: SceneDelegate.self)
         #if !os(tvOS)
         ExactComposition.installNotificationClicks(on: exact, boot: { $0.bootForWake() }, activate: nil)
+        ExactComposition.installCalls(on: exact) { a.bootForWake(allowingInactive: true) }
         #endif
         if ExactEnv.agentFreezes { a.clock = 0; b.clock = 0 }
         sessions = [("a", a), ("b", b)]

@@ -251,6 +251,11 @@ impl<D: DataSource> Runner<D> {
         };
         let into = list["due"]["into"].as_str().unwrap_or_default().to_owned();
         let now = self.epoch();
+        let bound_target = self
+            .extensions
+            .bound
+            .contains(extension)
+            .then(|| self.host_target().to_owned());
         let done = self.with_list(extension, state, |entries| {
             let Some(at) = entries.iter().position(|e| e.reference == reference) else {
                 return (Err(format!("@{reference} is no listed entry")), false);
@@ -286,7 +291,13 @@ impl<D: DataSource> Runner<D> {
             }
             let e = &mut entries[at];
             if !does["after"].is_string() {
-                Self::set_fields(&mut e.fields, &does["set"], &Map::new(), now);
+                Self::set_fields(
+                    &mut e.fields,
+                    &does["set"],
+                    &Map::new(),
+                    now,
+                    bound_target.as_deref(),
+                );
                 return (Ok(()), true);
             }
             let after = does["after"]
@@ -358,6 +369,11 @@ impl<D: DataSource> Runner<D> {
             .unwrap_or_default()
             .to_owned();
         let now = self.epoch();
+        let bound_target = self
+            .extensions
+            .bound
+            .contains(&extension)
+            .then(|| self.host_target().to_owned());
         let given = args.as_object().cloned().unwrap_or_default();
         self.with_list(&extension, &state, |entries| {
             if let Some(e) = entries
@@ -374,7 +390,13 @@ impl<D: DataSource> Runner<D> {
                     e.fields.insert(into.clone(), ms(now + remaining));
                     e.fields.insert(left.into(), Json::Null);
                 }
-                Self::set_fields(&mut e.fields, &update["set"], &given, now);
+                Self::set_fields(
+                    &mut e.fields,
+                    &update["set"],
+                    &given,
+                    now,
+                    bound_target.as_deref(),
+                );
             }
             ((), true)
         });

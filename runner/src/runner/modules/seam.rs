@@ -226,6 +226,10 @@ impl<D: DataSource> Modules<D> for LinkedModules {
         r.listed_choice_linked(body)
     }
 
+    fn listed_hydrate(&self, r: &mut Runner<D>, body: &str) {
+        r.listed_hydrate_linked(body)
+    }
+
     fn next_list_show(&self, r: &Runner<D>) -> Option<f64> {
         r.next_list_show()
     }

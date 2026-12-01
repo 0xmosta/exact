@@ -207,6 +207,7 @@ pub const DEVICES: &[Device] = &[
     Device {
         name: "calls",
         sandbox: Some(sandbox::NONE),
+        ios_flags: &["ExactCalls"],
         ios_modes: &["audio", "voip"],
         android: &[
             "android.permission.MANAGE_OWN_CALLS",
@@ -217,6 +218,20 @@ pub const DEVICES: &[Device] = &[
         ],
         android_services: &["call:phoneCall", "call:microphone"],
         needs: Some("microphone"),
+        tvos: false,
+        ..ROW
+    },
+    // @ref LLP 1133.033 D12 (amended 2026-12-01; expo/exact#2348) — VoIP push
+    // wakes for `@exact/calls`. Requires `device.calls` (not `device.notifications`
+    // or `device.push`), names no purpose, derives `aps-environment`, and
+    // registers `.voIP` `PKPushRegistry` at launch on iOS.
+    Device {
+        name: "calls-push",
+        sandbox: Some(sandbox::NONE),
+        purpose: false,
+        needs: Some("calls"),
+        ios_flags: &["ExactCallsPush"],
+        ios_entitlements: &["aps-environment"],
         tvos: false,
         ..ROW
     },
@@ -1064,6 +1079,30 @@ mod tests {
         let alone = device_grants("device.push").unwrap_err();
         assert!(alone[0].contains("(grant-needs)"), "{alone:?}");
         let named = device_grants("device.notifications n\ndevice.push purpose.push").unwrap_err();
+        assert!(named[0].contains("names no purpose"), "{named:?}");
+    }
+
+    /// LLP 1133.033 D12 (amended 2026-12-01): `device.calls-push` needs
+    /// `device.calls`, names no purpose, requires no `device.notifications`,
+    /// and derives `aps-environment` + `ExactCallsPush` on iOS only.
+    #[test]
+    fn calls_push_needs_calls_and_names_no_purpose() {
+        let ok = device_grants(
+            "device.microphone purpose.mic\ndevice.calls purpose.calls\ndevice.calls-push",
+        )
+        .unwrap();
+        let calls = ok.iter().find(|g| g.device.name == "calls").unwrap();
+        assert_eq!(calls.device.ios_flags, ["ExactCalls"]);
+        let push = ok.iter().find(|g| g.device.name == "calls-push").unwrap();
+        assert!(push.purpose.is_empty());
+        assert_eq!(push.device.ios_flags, ["ExactCallsPush"]);
+        assert_eq!(push.device.ios_entitlements, ["aps-environment"]);
+        assert!(!push.device.tvos && push.device.macos_profile.is_empty());
+        let alone = device_grants("device.calls-push").unwrap_err();
+        assert!(alone[0].contains("(grant-needs)"), "{alone:?}");
+        let named =
+            device_grants("device.microphone m\ndevice.calls c\ndevice.calls-push purpose.push")
+                .unwrap_err();
         assert!(named[0].contains("names no purpose"), "{named:?}");
     }
 

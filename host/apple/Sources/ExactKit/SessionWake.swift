@@ -18,8 +18,9 @@ extension ExactSession {
     /// On first activation, `firstDrawMs` records its time, and the
     /// update store's after-pixel check runs in the wake. In front, a wake
     /// waits for first pixel, as every event of a launch with a view does.
-    public func bootForWake() {
-        guard state != .destroyed, UIApplication.shared.applicationState == .background else { return }
+    public func bootForWake(allowingInactive: Bool = false) {
+        let appState = UIApplication.shared.applicationState
+        guard state != .destroyed, appState == .background || (allowingInactive && appState == .inactive && view == nil) else { return }
         let started = ExactEnv.wall()
         if !booted {
             boot(size: UIScreen.main.bounds.size)

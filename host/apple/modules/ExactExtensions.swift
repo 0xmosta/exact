@@ -539,6 +539,12 @@ extension ExactExtensions {
                 NotificationCenter.default.post(name: Notification.Name("exact.push"), object: box)
                 return box["reply"] as? [String: Any]
             },
+            calls: ExactCallsCarrier { op, args in
+                let box = NSMutableDictionary(dictionary: args)
+                box["op"] = op
+                NotificationCenter.default.post(name: Notification.Name("exact.calls"), object: box)
+                return box["reply"]
+            },
             hostEvents: ExactHostEvents { event in
                 let box = NSMutableDictionary(dictionary: ["event": event, "session": label ?? session])
                 NotificationCenter.default.post(name: Notification.Name("exact.hostEvents"), object: box)

@@ -126,3 +126,23 @@ fn a_loopback_callback_claims_no_webcredentials() {
         );
     }
 }
+
+#[test]
+fn calls_push_derives_aps_environment_and_requires_callincoming_handler() {
+    let dir = app(&[("en", r#"{"mic": "Mic.", "calls": "Voice calls."}"#)]);
+    let grants = "device.microphone mic\ndevice.calls calls\ndevice.calls-push";
+    let mut ios = compat(grants);
+    derive(&dir.0, "ios", None, &mut ios).unwrap();
+    assert_eq!(ios.reach["entitlements"], json!(["aps-environment"]));
+    assert_eq!(ios.reach["tvOmits"], json!(["aps-environment"]));
+    assert_eq!(ios.reach["flags"], json!(["ExactCalls", "ExactCallsPush"]));
+    assert_eq!(ios.reach["backgroundModes"], json!(["audio", "voip"]));
+    // A plan lacking a root `callincoming` handler from `@exact/calls` is refused.
+    let plan = contract::compile("component A\n  view\n    text \"hi\"\n").unwrap();
+    let mut missing = compat(grants);
+    let err = derive(&dir.0, "ios", Some(&plan), &mut missing).unwrap_err();
+    assert!(
+        err.contains("grant-calls-push") && err.contains("callincoming"),
+        "{err}"
+    );
+}

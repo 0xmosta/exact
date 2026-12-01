@@ -310,5 +310,9 @@ export function helperClassifications(group) {
     ["runner:runner/src/runner/picker/shared.rs", "Claims::claim_inner#tokens:2"],
     ["runner:runner/src/share_ack.rs", "AckRequest::from_json AckRequest::to_json arm begin_claim bind_id canonical_uuid clear_token complete conflicts_with_live finish_claim forgotten has_live_uuid has_visit is_live_ticket requeue_settled revoke stage_id take_any_settled"],
   ]),
+  group("declared list hydration", ["one-shot"], "session-scoped entry reference for a host-reported call hydrated into a runner-kept list", "UI-owned",
+    "runner/src/runner/modules/declared/handed.rs allocates a session-scoped list entry reference (matching Runner::apply_effect#next_ticket:1) when the host hydrates a cold incoming call into the runner's calls list (LLP 1133.033 D12).", [
+    ["runner:runner/src/runner/modules/declared/handed.rs", "Runner::listed_hydrate_linked#next_ticket:1"],
+  ]),
   ];
 }

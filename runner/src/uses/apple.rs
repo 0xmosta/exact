@@ -278,6 +278,8 @@ pub fn apple_grant_uses(grants: &str) -> Uses {
                 | "device.periodic-background-sync"
                 | "device.geolocation-background",
             ) => uses.with(Capability::Wakes),
+            Some("device.calls") => uses.with(Capability::Calls),
+            Some("device.calls-push") => uses.with(Capability::Calls).with(Capability::Wakes),
             _ => uses,
         };
     }

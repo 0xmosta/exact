@@ -13,7 +13,7 @@ import { packageActivityArm } from './activities.mjs';
 import { assertArchiveFrameworks, bakedAssetInputs, copyNativeResources, iosAssets, wrapFramework } from './assets.mjs';
 import { controlWidgetsSource, offeredControls } from './controls.mjs';
 import { appleFaces, intentsSource, pressesTools, searchKeys } from './intents.mjs';
-import { alarmKeys, backgroundKeys, mediaPlistKeys, declaredOrigin, nfcKeys, startLocation, storeKeys, updateActivation } from './plist.mjs';
+import { alarmKeys, backgroundKeys, callsKeys, mediaPlistKeys, declaredOrigin, nfcKeys, startLocation, storeKeys, updateActivation } from './plist.mjs';
 import { associatedDomains, entitlementValue, grantEntitlements, grantEntitlementValues, merchantEntitlement, signInEntitlement } from './presence.mjs';
 import { writeEmbedPrivacyManifest, writePrivacyManifest } from './privacy.mjs';
 import { activityEntries, copyWidgetFonts, hasEntries, platformWidgetEntries, widgetAppKeys, widgetBundleSource, widgetGroup, widgetReload, widgetSwiftSources } from './widgets.mjs';
@@ -84,6 +84,11 @@ export function generateEmbedComposition({ products = [], composition = 'embedde
       `    public static func handleTransferEvents(on app: ExactApp, _ identifier: String, completion: @escaping () -> Void) {\n        app.handleTransferEvents(identifier, completion: completion)\n    }`,
     );
   }
+  if (has('ExactCalls')) {
+    hooks.push(
+      `    #if os(iOS)\n    public static func installCalls(on app: ExactApp, boot: (() -> Void)? = nil) {\n        app.installCalls(boot: boot)\n    }\n    #endif`,
+    );
+  }
   if (has('ExactIndexMirror') || has('ExactToolDoor')) {
     const body = ['        app.installReach()'];
     if (has('ExactIndexMirror')) body.push('        app.installContentIndex()');
@@ -149,7 +154,7 @@ export function embedInfoPlist({ app, reach, usageKeys, rosterKeys = {}, launchP
   Object.assign(dict, mediaPlistKeys(app.manifest, ios));
   if (launchParts.length) dict.ExactLaunchParts = launchParts;
   if (ios) {
-    Object.assign(dict, backgroundKeys(app.manifest.host?.ios ?? {}, reach, app.id, false), nfcKeys(app.manifest.host?.ios ?? {}, false), startLocation(app), declaredOrigin(app), updateActivation(app), storeKeys(app, 'ios'), alarmKeys(alarm, false));
+    Object.assign(dict, backgroundKeys(app.manifest.host?.ios ?? {}, reach, app.id, false), callsKeys(app.manifest.host?.ios ?? {}, false, false), nfcKeys(app.manifest.host?.ios ?? {}, false), startLocation(app), declaredOrigin(app), updateActivation(app), storeKeys(app, 'ios'), alarmKeys(alarm, false));
     if (hasWidgets) {
       Object.assign(dict, widgetAppKeys(app, 'ios', { group: widgetGroup(app), keychain: `$(AppIdentifierPrefix)${app.id}`, generation }));
       if (activityEntries(app).length) {

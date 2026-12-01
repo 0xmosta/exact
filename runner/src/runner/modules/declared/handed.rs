@@ -27,6 +27,11 @@ use serde_json::json;
 /// (module doc).
 pub(in crate::runner) const CHOSEN: &str = "exact-choice:";
 
+/// The prefix of a `changed` topic that hydrates a host-reported entry into a
+/// bound runner-kept list (LLP 1133.033 D12: cold VoIP push call reported to
+/// CallKit before the session booted).
+pub(in crate::runner) const HYDRATED: &str = "exact-hydrate:";
+
 impl<D: DataSource> Runner<D> {
     /// Whether the runner answers `row` though its extension is bound: a
     /// list form of an interface the runner keeps (module doc).
@@ -121,5 +126,109 @@ impl<D: DataSource> Runner<D> {
         if let Err(why) = self.tap_choice(extension, state, reference, Some(choice)) {
             self.log(format!("{extension}.{state}: `{choice}` refused: {why}"));
         }
+    }
+
+    /// Hydrate an entry reported by the host before the session booted
+    /// (LLP 1133.033 D12), idempotent on existing live keys.
+    pub(in crate::runner::modules) fn listed_hydrate_linked(&mut self, body: &str) {
+        let v: Json = serde_json::from_str(body).unwrap_or_default();
+        let (Some(extension), Some(state), Some(entry_obj)) = (
+            v["extension"].as_str(),
+            v["state"].as_str(),
+            v["entry"].as_object(),
+        ) else {
+            self.log(format!("{HYDRATED} not an entry: {body}"));
+            return;
+        };
+        let at = (extension.to_owned(), state.to_owned());
+        if !self.handed_lists().contains(&at) {
+            self.log(format!(
+                "{extension}.{state}: hydration from an implementation whose list the runner does not keep here, refused"
+            ));
+            return;
+        }
+        let wanted_source = v["source"].as_str();
+        let row = (self.plan.modules.iter())
+            .find(|r| {
+                self.plan.str(r.extension) == extension
+                    && self.substitute(r)["list"]["state"].as_str() == Some(state)
+                    && wanted_source.is_none_or(|s| self.plan.str(r.declared) == s)
+            })
+            .cloned();
+        let Some(row) = row else {
+            self.log(format!(
+                "{extension}.{state}: no list declaration for hydration"
+            ));
+            return;
+        };
+        let list = self.substitute(&row)["list"].clone();
+        let Some(list_map) = list.as_object() else {
+            return;
+        };
+        if let Some(ends) = list_map.get("ends").filter(|e| e.is_object()) {
+            self.with_list(extension, state, |entries| {
+                let before = entries.len();
+                entries.retain(|e| !Self::matches(&e.fields, ends));
+                ((), entries.len() != before)
+            });
+        }
+        let key = list_map
+            .get("key")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        let value = entry_obj.get(key).cloned().unwrap_or(Json::Null);
+        if (self.entries(extension, state).iter()).any(|e| e.fields.get(key) == Some(&value)) {
+            return;
+        }
+        let mut fields = entry_obj.clone();
+        for (k, d) in list_map
+            .get("absent")
+            .and_then(Json::as_object)
+            .into_iter()
+            .flatten()
+        {
+            if fields.get(k).is_none_or(Json::is_null) {
+                fields.insert(k.clone(), d.clone());
+            }
+        }
+        for (k, d) in list_map
+            .get("with")
+            .and_then(Json::as_object)
+            .into_iter()
+            .flatten()
+        {
+            fields.insert(k.clone(), d.clone());
+        }
+        if let Some(stamp) = list_map.get("stamp").and_then(Json::as_str) {
+            if fields.get(stamp).and_then(Json::as_f64).is_none() {
+                fields.insert(stamp.into(), json!(self.epoch_now()));
+            }
+        }
+        let reference = if list_map.get("scope").and_then(Json::as_str) == Some("app") {
+            self.app_reference()
+        } else {
+            self.next_ticket += 1;
+            self.next_ticket - 1
+        };
+        let source = self
+            .plan
+            .str(self.plan.sources[row.source.0 as usize].name)
+            .to_owned();
+        let listed = super::Listed {
+            registered_by: None,
+            reference,
+            source,
+            fields,
+        };
+        self.with_list(extension, state, |entries| {
+            entries.push(listed);
+            ((), true)
+        });
+        let named = value
+            .as_str()
+            .map(|k| format!(" ({k})"))
+            .unwrap_or_default();
+        self.log(format!("{extension}.{state}: hydrated{named} @{reference}"));
+        self.announce_listed(state);
     }
 }

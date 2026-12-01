@@ -283,6 +283,12 @@ impl<D: DataSource> Runner<D> {
         m.listed_choice(self, body)
     }
 
+    /// Hydrate an entry reported by the host before the session booted (LLP 1133.033 D12).
+    pub(in crate::runner) fn listed_hydrate(&mut self, body: &str) {
+        let m = self.seams.modules;
+        m.listed_hydrate(self, body)
+    }
+
     /// The agent clock reached `now_ms`: each entry of a list with a due
     /// time that is now due fires, once; a list another session changed is
     /// announced to this one's readers.

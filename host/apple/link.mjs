@@ -106,7 +106,7 @@ const PLAYED = ['animations', 'motion', 'drag', 'timelines', 'transitions'];
  * (LLP 1047.001.000 F): each links a framework that costs every iOS launch
  * its images (PhotosUI, AuthenticationServices, ~300 each; SwiftUI; TipKit),
  * and the agent's substitutes answer without the first two. */
-const BY_USE_IN_DEVELOPMENT = ['media_picker', 'auth_session', 'numerals', 'tips'];
+const BY_USE_IN_DEVELOPMENT = ['media_picker', 'auth_session', 'numerals', 'tips', 'calls'];
 
 /** What the archive links (LLP 1047.001 D2, D4, D6; LLP 1047 D8): for a
  * production build, the bake's `inputs.linked`, which the Rust entry also
@@ -124,8 +124,10 @@ const BY_USE_IN_DEVELOPMENT = ['media_picker', 'auth_session', 'numerals', 'tips
  * pays their launch time and size. */
 export function appleComposition(graph, production, ahead = [], compat = null, developmentArchive = false) {
   const uses = developmentArchive && experimental() ? null : graph?.uses;
+  const callsGranted = compat?.reach?.flags?.includes('ExactCalls')
+    || String(compat?.inputs?.grantCeiling ?? '').split('\n').some((line) => /^device\.calls(?:-push)?(?:\s|$)/.test(line.trim()));
   const byUse = production ? compat?.inputs?.linked
-    : Array.isArray(uses) ? [...uses, ...ahead, ...(compat?.reach?.auth?.sessions === true ? ['auth_session'] : [])] : null;
+    : Array.isArray(uses) ? [...uses, ...ahead, ...(compat?.reach?.auth?.sessions === true ? ['auth_session'] : []), ...(callsGranted ? ['calls'] : [])] : null;
   const link = !Array.isArray(byUse) ? 'all'
     : production ? [...new Set(byUse)].join(',') || 'none'
     : SWIFT_CAPABILITIES.map(([name]) => name).filter((name) => !BY_USE_IN_DEVELOPMENT.includes(name) || byUse.includes(name)).join(',');
@@ -139,7 +141,7 @@ export function appleComposition(graph, production, ahead = [], compat = null, d
  * composition links none of them (LLP 1047.001.000 §6, the check's first
  * form). SafariServices belongs to @exact/in-app-browser in ExactAppModules,
  * not a SwiftPM capability product. */
-const CAPABILITY_FRAMEWORKS = [['SafariServices', ['@exact/in-app-browser']], ['PhotosUI', ['ExactMediaPicker']], ['AuthenticationServices', ['ExactAuthSession']], ['SwiftUI', ['ExactNumerals', 'ExactTips']], ['TipKit', ['ExactTips']], ['WidgetKit', ['ExactSnapshot']], ['ActivityKit', ['ExactSnapshot']]];
+const CAPABILITY_FRAMEWORKS = [['SafariServices', ['@exact/in-app-browser']], ['PhotosUI', ['ExactMediaPicker']], ['AuthenticationServices', ['ExactAuthSession']], ['SwiftUI', ['ExactNumerals', 'ExactTips']], ['TipKit', ['ExactTips']], ['WidgetKit', ['ExactSnapshot']], ['ActivityKit', ['ExactSnapshot']], ['CallKit', ['ExactCalls']], ['PushKit', ['ExactCalls']]];
 
 export function appleLaunchFrameworks(destination, product) {
   return destination === 'ios' && ['ExactIOS', 'ExactHostIOS'].includes(product) ? ['SafariServices'] : [];

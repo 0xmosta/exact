@@ -220,6 +220,22 @@ export function adAttributionKeys(ios, tv = false, clip = false) {
   };
 }
 
+/** Static CallKit `CXProviderConfiguration` defaults from `host.ios.calls` (LLP 1133.033 D12): written only to the
+ * main iOS/iPadOS app bundle so cold VoIP push launches configure CallKit before app Swift hatches load. */
+export function callsKeys(ios, tv = false, clip = false) {
+  const calls = tv || clip ? null : ios?.calls;
+  if (!calls || typeof calls !== 'object' || Array.isArray(calls)) return {};
+  const config = {};
+  if (typeof calls.supportsVideo === 'boolean') config.supportsVideo = calls.supportsVideo;
+  if (typeof calls.includesCallsInRecents === 'boolean') config.includesCallsInRecents = calls.includesCallsInRecents;
+  if (Number.isInteger(calls.maximumCallGroups)) config.maximumCallGroups = calls.maximumCallGroups;
+  if (Number.isInteger(calls.maximumCallsPerCallGroup)) config.maximumCallsPerCallGroup = calls.maximumCallsPerCallGroup;
+  if (Array.isArray(calls.supportedHandleTypes) && calls.supportedHandleTypes.length) config.supportedHandleTypes = calls.supportedHandleTypes;
+  if (typeof calls.ringtoneSound === 'string' && calls.ringtoneSound) config.ringtoneSound = calls.ringtoneSound;
+  if (typeof calls.iconTemplateImage === 'string' && calls.iconTemplateImage) config.iconTemplateImage = calls.iconTemplateImage;
+  return Object.keys(config).length ? { ExactCallsConfiguration: config } : {};
+}
+
 /** The Info.plist keys a package's Apple implementation may declare in its `exact.json` `"plistKeys"`, by name, with
  * the one value each may take and the platforms whose plist takes it, as Android's `METADATA`
  * (scripts/android-manifest.mjs) bounds a manifest fragment's meta-data. Only a named key passes, so a package can set
@@ -417,7 +433,7 @@ export function appleMetadataOwners() {
     for (const [, { platforms, writes }] of HOST_EVENTS) if (platforms.includes(platform)) add(infoPlist, ['ExactHostEvents', ...Object.keys(writes)]);
   }
   add(hosts.macos.infoPlist, ['ExactWidgetSecretsAvailable']);
-  add(hosts.ios.infoPlist, ['ExactAlarmCountdown', 'NSSupportsLiveActivities']);
+  add(hosts.ios.infoPlist, ['ExactAlarmCountdown', 'NSSupportsLiveActivities', 'ExactCallsConfiguration']);
   for (const [platform, keys] of [
     ['ios', ['application-identifier', 'com.apple.developer.team-identifier', 'keychain-access-groups', 'get-task-allow',
       'com.apple.security.application-groups', 'com.apple.developer.parent-application-identifiers',
@@ -444,6 +460,7 @@ export function appleMetadataOwners() {
     add(hosts.macos.entitlements, [...keys('macos_profile'), ...[...row.matchAll(/hardened: Some\("([^"\n]+)"\)/g)].map(m => m[1])]);
   }
   add(hosts.ios.entitlements, ['aps-environment'], advice('device.push'));
+  add(hosts.ios.entitlements, ['aps-environment'], advice('device.calls-push'));
   add(hosts.ios.entitlements, ['com.apple.developer.applesignin'], advice('auth.apple'));
   add(hosts.ios.infoPlist, ['SKAdNetworkItems', 'NSAdvertisingAttributionReportEndpoint'], 'write `host.ios.adAttribution`');
   const hardened = readFileSync(new URL('../../runner/src/hardened.rs', import.meta.url), 'utf8');

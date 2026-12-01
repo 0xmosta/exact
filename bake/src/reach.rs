@@ -54,6 +54,17 @@ pub(crate) fn derive(
         }
     };
     privacy_policy(app_dir, platform, &devices)?;
+    // `device.calls-push` wakes the app on a VoIP push and requires a root
+    // `callincoming` handler from `@exact/calls` (LLP 1133.033 D12).
+    if let Some(plan) = plan {
+        if devices.iter().any(|g| g.device.name == "calls-push")
+            && !plan.module_events.iter().any(|e| {
+                plan.str(e.package) == "@exact/calls" && plan.str(e.declared) == "callincoming"
+            })
+        {
+            return Err("grant-calls-push: `device.calls-push` rings the app from a VoIP push and requires a root `callincoming` handler from `@exact/calls` (LLP 1133.033 D12)".into());
+        }
+    }
     // The tables give a grant's purpose and are the Apple bundle's localizations (#486).
     let read = devices.iter().any(|g| g.device.purpose) || app_dir.join("strings").is_dir();
     let tables = read.then(|| contract::strings_tables(app_dir));

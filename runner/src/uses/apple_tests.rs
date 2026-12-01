@@ -416,9 +416,12 @@ fn widgets_are_an_entry_plan_or_activities() {
 #[test]
 fn notifications_host_events_and_wakes_are_their_grants() {
     use super::apple_grant_uses as grants;
-    use Capability::{HostEvents, Notifications, Wakes};
+    use Capability::{Calls, HostEvents, Notifications, Wakes};
     assert!(grants("device.notifications purpose.n\ndevice.push").has(Notifications));
     assert!(grants("device.cloudkit").has(HostEvents));
+    assert!(grants("device.calls purpose.c").has(Calls));
+    let calls_push = grants("device.calls-push");
+    assert!(calls_push.has(Calls) && calls_push.has(Wakes));
     for line in [
         "device.background-sync",
         "device.periodic-background-sync",

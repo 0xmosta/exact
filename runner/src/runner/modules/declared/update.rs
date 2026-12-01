@@ -41,13 +41,15 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// The listing's own forms (module doc) over the call's `fields`,
-    /// before it is listed: `Err` with the refusal's code.
+    /// before it is listed: `Ok(true)` to insert a new entry, `Ok(false)` when
+    /// an `idempotent` match already exists (updated in place), or `Err` with
+    /// the refusal's code.
     pub(super) fn listing(
         &mut self,
         extension: &str,
         list: &Map<String, Json>,
         fields: &mut Map<String, Json>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let state = list
             .get("state")
             .and_then(Json::as_str)
@@ -60,13 +62,44 @@ impl<D: DataSource> Runner<D> {
                 ((), entries.len() != before)
             });
         }
-        if let (Some(code), Some(key)) = (
-            list.get("refuse").and_then(Json::as_str),
-            list.get("key").and_then(Json::as_str),
-        ) {
+        if let Some(key) = list.get("key").and_then(Json::as_str) {
             let value = fields.get(key).cloned().unwrap_or(Json::Null);
-            if (self.entries(extension, &state).iter()).any(|e| e.fields.get(key) == Some(&value)) {
-                return Err(code.to_owned());
+            let existing = self
+                .entries(extension, &state)
+                .into_iter()
+                .find(|e| e.fields.get(key) == Some(&value));
+            if let Some(found) = existing {
+                if let Some(rule) = list.get("idempotent").filter(|r| r.is_object()) {
+                    if Self::matches(&found.fields, rule) {
+                        let given = fields.clone();
+                        let updated = self.with_list(extension, &state, |entries| {
+                            let Some(e) = entries
+                                .iter_mut()
+                                .find(|e| e.fields.get(key) == Some(&value))
+                            else {
+                                return (false, false);
+                            };
+                            let mut changed = false;
+                            for (k, v) in &given {
+                                if k == key || v.is_null() {
+                                    continue;
+                                }
+                                if e.fields.get(k) != Some(v) {
+                                    e.fields.insert(k.clone(), v.clone());
+                                    changed = true;
+                                }
+                            }
+                            (changed, changed)
+                        });
+                        if updated {
+                            self.announce_listed(&state);
+                        }
+                        return Ok(false);
+                    }
+                }
+                if let Some(code) = list.get("refuse").and_then(Json::as_str) {
+                    return Err(code.to_owned());
+                }
             }
         }
         for (k, v) in list
@@ -90,37 +123,57 @@ impl<D: DataSource> Runner<D> {
         if let Some(stamp) = list.get("stamp").and_then(Json::as_str) {
             fields.insert(stamp.into(), json!(self.epoch_now()));
         }
-        Ok(())
+        Ok(true)
     }
 
     /// `set`'s fields, with the call's `args` and the agent clock's date
-    /// `now`, onto `fields`.
+    /// `now`, onto `fields`. `bound_target` is `Some(target)` when the
+    /// extension is bound on that target (so `"unlessBound"` can defer fields
+    /// owned by a real platform delegate, such as CallKit `didActivate`).
     pub(super) fn set_fields(
         fields: &mut Map<String, Json>,
         set: &Json,
         args: &Map<String, Json>,
         now: f64,
+        bound_target: Option<&str>,
     ) {
         for (field, value) in set.as_object().into_iter().flatten() {
-            if let Some(v) = Self::set_value(value, args, now) {
+            if let Some(v) = Self::set_value(value, args, now, bound_target) {
                 fields.insert(field.clone(), v);
             }
         }
     }
 
     /// One value of `set`; `None` leaves the field as it was.
-    fn set_value(value: &Json, args: &Map<String, Json>, now: f64) -> Option<Json> {
+    fn set_value(
+        value: &Json,
+        args: &Map<String, Json>,
+        now: f64,
+        bound_target: Option<&str>,
+    ) -> Option<Json> {
         let Some(form) = value.as_object() else {
             return Some(value.clone());
         };
+        if let (Some(target), Some(skip)) = (
+            bound_target,
+            form.get("unlessBound").and_then(Json::as_array),
+        ) {
+            if skip.iter().any(|t| t.as_str() == Some(target)) {
+                return None;
+            }
+        }
         if form.get("now") == Some(&Json::Bool(true)) {
             return Some(json!(now.round() as i64));
+        }
+        if let Some(literal) = form.get("value") {
+            return Some(literal.clone());
         }
         let Some(from) = form.get("from").and_then(Json::as_str) else {
             return Some(value.clone());
         };
         let given = match args.get(from) {
             Some(v) if !v.is_null() => v.clone(),
+            _ if form.get("keep") == Some(&Json::Bool(true)) => return None,
             _ => form.get("absent").cloned().unwrap_or(Json::Null),
         };
         match form.get("map").and_then(Json::as_object) {
@@ -130,7 +183,8 @@ impl<D: DataSource> Runner<D> {
                     Json::String(s) => s.clone(),
                     other => other.to_string(),
                 };
-                map.get(&word).and_then(|v| Self::set_value(v, args, now))
+                map.get(&word)
+                    .and_then(|v| Self::set_value(v, args, now, bound_target))
             }
         }
     }
