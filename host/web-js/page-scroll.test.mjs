@@ -171,7 +171,9 @@ component Split
 
 // A split's detail scrolls the page beside its list, which stays where it is as the page scrolls; a resize into the split
 // and out of it keeps the page's place, since the same scroller is the page's in both: its content stays where it was in
-// the window as the bar's height changes. The bar spans the detail, fixed to the window (page-scroll.js `hold`).
+// the window as the bar's height changes. The bar is fixed to the window (page-scroll.js `hold`), and in the split it
+// reaches under the list to the window's start, so Safari colors its toolbar from it, while its title stays in the
+// detail and the list takes a tap at its own top.
 chromeTest('a split\'s detail scrolls the page beside its list, through a resize', async () => {
   await splitPage(async (page, server) => {
     const state = () => page.evaluate(() => {
@@ -183,6 +185,8 @@ chromeTest('a split\'s detail scrolls the page beside its list, through a resize
         list: box('route-home'),
         detailLeft: box('route-alpha')[0],
         bar: box('route-alpha', ' > header[data-exact-page-held]'),
+        title: box('route-alpha', ' > header [role="heading"]')[0],
+        listTop: document.elementFromPoint(100, 10)?.closest('[data-testid^="route-"]')?.getAttribute('data-testid'),
         content: box('scroll-alpha')[1],
         wide: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       };
@@ -196,9 +200,9 @@ chromeTest('a split\'s detail scrolls the page beside its list, through a resize
     await page.setViewportSize({ width: 1100, height: 600 });
     await page.waitForFunction(() => document.querySelector('[data-testid="route-alpha"]').getAttribute('data-exact-split') === 'detail', null, { timeout: 5000 });
     const split = await state();
-    expect(split).toMatchObject({ page: 'scroll-alpha', split: 'detail', list: [0, 0, 320, 600], detailLeft: 320, bar: [320, 0, 780, expect.any(Number)], content: phone.content, wide: false });
+    expect(split).toMatchObject({ page: 'scroll-alpha', split: 'detail', list: [0, 0, 320, 600], detailLeft: 320, bar: [0, 0, 1100, expect.any(Number)], title: 320 + phone.title, listTop: 'route-home', content: phone.content, wide: false });
     await page.evaluate(() => scrollTo(0, 300));
-    expect(await state()).toMatchObject({ page: 'scroll-alpha', y: 300, list: [0, 0, 320, 600], detailLeft: 320, bar: [320, 0, 780, split.bar[3]], content: phone.content + split.y - 300 });
+    expect(await state()).toMatchObject({ page: 'scroll-alpha', y: 300, list: [0, 0, 320, 600], detailLeft: 320, bar: [0, 0, 1100, split.bar[3]], listTop: 'route-home', content: phone.content + split.y - 300 });
     await page.setViewportSize({ width: 390, height: 600 });
     await page.waitForFunction(() => !document.querySelector('[data-testid="route-alpha"]').hasAttribute('data-exact-split'), null, { timeout: 5000 });
     expect(await state()).toMatchObject({ page: 'scroll-alpha', split: null, detailLeft: 0, bar: phone.bar, content: phone.content + split.y - 300, wide: false });

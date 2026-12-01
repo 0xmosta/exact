@@ -508,6 +508,13 @@
   /* A split's detail that scrolls the page lies in flow from where the detail starts, beside its list, which the rule
      above pins to the window as the stack's other route; at a fold it moves as the column does (split-motion.js). */
   html[data-scrolldocument="route"] #exact-root [data-exact-split="detail"][data-exact-frame] { --exact-page-start: calc(var(--exact-split-detail, var(--exact-split, 320px)) + var(--exact-split-move)); margin-inline-start: var(--exact-page-start) !important; inset-inline-start: auto !important; }
+  /* Safari 26 colors the strip under its toolbar from a bar fixed across at least 90% of the window's top and shows
+     the page there otherwise (WebKit `LocalFrameView::fixedContainerEdges`). A lone route's bar spans the window; a
+     split's detail bar reaches under the list to the window's start with a transparent border as wide as the list,
+     clipped back to the detail, so an opaque bar gives the toolbar its color there too and the list draws and takes
+     its taps as before (iPhone Duo simulator, iOS 27.1, light and dark). */
+  html[data-scrolldocument="route"] #exact-root [data-exact-split="detail"][data-exact-frame] > header[data-exact-page-held] { border-inline-start: var(--exact-page-start) solid transparent !important; clip-path: inset(-100vh -100vw -100vh var(--exact-page-start)) !important; }
+  html[data-scrolldocument="route"] #exact-root [data-exact-split="detail"][data-exact-frame]:dir(rtl) > header[data-exact-page-held] { clip-path: inset(-100vh var(--exact-page-start) -100vh -100vw) !important; }
   :where(html[data-scrolldocument="route"] [data-exact-frame] > [data-exact-page-held]:not(header)) { background-color: var(--exact-background); }
   [data-itemheight], [data-estimateditemheight] { overflow-anchor: none; } /* List keys own the reading anchor. */
   /* LLP 1055 D3: an `svg` is a block, as every node is (declared deviation from HTML's inline replaced svg). */

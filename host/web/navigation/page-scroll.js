@@ -189,12 +189,13 @@ function measure(route, scroller, start) {
 
 /** Holds the boxes of `offer` (null for none) fixed to the window, each at its place under the bar (`--exact-page-top`),
  * moved by as much as the boxes above it have grown since, and between the inline edges of the box it lies in, which
- * follow the route's start (`--exact-page-start`, a split's detail column's). Fixed, not sticky: while Safari pulls the
- * page past its end, WebKit drops the backing store of each layer that is not fixed and falls outside the rect it then
- * draws, which blanked a sticky bar for several frames (iPhone Duo simulator, iOS 27.1; WebKit bug 298709, whose fix
- * was reverted for its memory cost, bug 301145). A transform on the route, which no shell motion writes, would carry
- * them with it. The route keeps their room in flow above the scroller (`--exact-page-room`): as much as places the
- * scroller where it was, moved by as much as the boxes have grown. */
+ * follow the route's start (`--exact-page-start`, a split's detail column's); the bar's start is the window's, where
+ * the shell reaches it under a split's list so that Safari colors its toolbar from it. Fixed, not sticky: while Safari
+ * pulls the page past its end, WebKit drops the backing store of each layer that is not fixed and falls outside the
+ * rect it then draws, which blanked a sticky bar for several frames (iPhone Duo simulator, iOS 27.1; WebKit bug 298709,
+ * whose fix was reverted for its memory cost, bug 301145). A transform on the route, which no shell motion writes,
+ * would carry them with it. The route keeps their room in flow above the scroller (`--exact-page-room`): as much as
+ * places the scroller where it was, moved by as much as the boxes have grown. */
 function hold(offer) {
   for (const { el } of holding?.held.boxes ?? []) {
     el.removeAttribute(HELD);
@@ -211,8 +212,9 @@ function hold(offer) {
   if (!offer?.held.boxes.length) {
     return;
   }
-  const { route, scroller, held } = offer, start = "var(--exact-page-start, 0px)";
+  const { route, scroller, held } = offer;
   for (const { el, left, right } of held.boxes) {
+    const start = el.parentElement === route && el.localName === "header" ? "0px" : "var(--exact-page-start, 0px)";
     el.setAttribute(HELD, "");
     el.style.setProperty("--exact-page-left", held.rtl ? `${left}px` : `calc(${start} + ${left}px)`);
     el.style.setProperty("--exact-page-right", held.rtl ? `calc(${start} + ${right}px)` : `${right}px`);
