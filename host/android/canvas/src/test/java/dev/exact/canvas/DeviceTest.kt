@@ -1,5 +1,6 @@
 package dev.exact.canvas
 
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.provider.Settings
 import android.view.Surface
@@ -67,5 +68,24 @@ class DeviceTest {
         assertEquals("en-US-u-hc-h23", Device.read(context).formatLocale)
         Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
         assertEquals("", Device.read(context).formatLocale)
+    }
+
+    @Test fun tvReadsConfigurationUiModeWithoutSystemService() {
+        val context = RuntimeEnvironment.getApplication()
+        val config = context.resources.configuration
+        val previous = config.uiMode
+        try {
+            config.uiMode = (previous and Configuration.UI_MODE_TYPE_MASK.inv()) or Configuration.UI_MODE_TYPE_NORMAL
+            assertEquals(false, Device.tv(context))
+            config.uiMode = (previous and Configuration.UI_MODE_TYPE_MASK.inv()) or Configuration.UI_MODE_TYPE_TELEVISION
+            assertEquals(true, Device.tv(context))
+            assertEquals(
+                minOf(context.resources.displayMetrics.widthPixels, context.resources.displayMetrics.heightPixels) / 1080f,
+                Device.scale(context),
+                0.0001f,
+            )
+        } finally {
+            config.uiMode = previous
+        }
     }
 }

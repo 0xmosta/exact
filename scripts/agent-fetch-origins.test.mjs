@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { faultRequest, fetchOrigins, nativeFetchOrigins, resolveFaultPrefix } from './agent-test.mjs';
+import { faultGrants, faultRequest, fetchOrigins, nativeFetchOrigins, resolveFaultPrefix } from './agent-test.mjs';
 
 test('net.fetch loopback grants match loopback fault prefixes without warning and diagnose path aliases (#2298)', () => {
   const warnings = [], dir = mkdtempSync(join(tmpdir(), 'exact-loopback-origins-'));
@@ -53,6 +53,21 @@ test('net.fetch self resolves relative path and self aliases on web and refuses 
     expect(() => resolveFaultPrefix('/api/items', ['self', 'https://api.example.com'], () => {}, { host: 'web' })).toThrow(/ambiguous between net\.fetch self/);
     expect(resolveFaultPrefix('self/api/items', ['self', 'https://api.example.com'], () => {}, { host: 'web' })).toBe('/api/items');
     expect(() => resolveFaultPrefix('self/api', ['https://api.example.com'], () => {}, { host: 'web' })).toThrow(/requires a net\.fetch self grant/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('faultGrants reads net.fetch grants under --url when webDist or EXACT_WEB_DIST names a build (#2569)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-url-grants-'));
+  try {
+    mkdirSync(join(dir, '.gen'), { recursive: true });
+    writeFileSync(join(dir, '.gen/admission-data.js'), 'export const tsGrantSet = { entries: [[1, "net.fetch self", ["fetch-self"]]] };');
+    expect(faultGrants({ host: 'web', url: undefined, webDist: dir, env: {} })).toEqual(['self']);
+    expect(faultGrants({ host: 'web', url: 'http://127.0.0.1:4123/', webDist: dir, env: {} })).toEqual(['self']);
+    expect(faultGrants({ host: 'web', url: 'http://127.0.0.1:4123/', webDist: undefined, env: { EXACT_WEB_DIST: dir } })).toEqual(['self']);
+    expect(faultGrants({ host: 'web', url: 'http://127.0.0.1:4123/', webDist: undefined, env: {} })).toEqual([]);
+    expect(faultGrants({ host: 'ios', url: undefined, webDist: dir, env: { EXACT_WEB_DIST: dir } })).toEqual([]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

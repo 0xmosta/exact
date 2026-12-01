@@ -92,7 +92,7 @@ internal data class Device(
 
         /** The device is a television: its UI mode's type, which a TV's launcher sets (LLP 1115.001.003 D2). */
         fun tv(context: Context) =
-            context.getSystemService(UiModeManager::class.java)?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+            context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
 
         /**
          * How many pixels a CSS pixel is: the display's density, except on a TV (LLP 1115.001.003 D6), where the page is

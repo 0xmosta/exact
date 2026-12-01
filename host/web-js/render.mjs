@@ -308,7 +308,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     };
     // `SubtleCrypto`'s own operations, the calls `salted` judges; what it inherits, such as `toString`, passes through
     const operations = new Set(Object.getOwnPropertyNames(SubtleCrypto.prototype).filter(name => name !== 'constructor'));
-    const owner = new AbortController(), timers = new Set(), errors = [];
+    const owner = new AbortController(), timers = new Set(), errors = [], missingOrigin = new Set();
     let disposed = false;
     const dispose = () => { disposed = true; owner.abort(); for (const timer of timers) clearTimeout(timer); timers.clear(); };
     const failedCallback = error => { if (!disposed) errors.push(`callback: ${error?.message ?? error}`); };
@@ -333,8 +333,10 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
           const value = String(input);
           try { input = new URL(value, document.URL).href; }
           catch (error) {
-            if (!document.URL && URL.canParse(value, 'https://render.invalid/'))
+            if (!document.URL && URL.canParse(value, 'https://render.invalid/')) {
+              missingOrigin.add(value);
               throw Object.assign(new TypeError("relative fetch has no page origin: set app.origin in app.json, pass an absolute HTTP(S) page URL to the renderer, or write an absolute fetch URL"), {kind: 'Refused'});
+            }
             throw error;
           }
         }
@@ -459,7 +461,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     };
     const mount = new URL(base, 'http://render.invalid');
     at(mount.pathname + mount.search);
-    return { ctx, at, read, prefers, dispose, errors };
+    return { ctx, at, read, prefers, dispose, errors, missingOrigin };
   };
   // The next render's realm, made once the last render is done and nothing waits (`render.ahead` false turns it off).
   let ahead = null, making = false;
@@ -478,6 +480,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     try { url = made.at(location); } catch (error) { made.dispose(); throw error; }
     Object.assign(made.ctx, { innerWidth: viewport.width, innerHeight: viewport.height });
     made.prefers.clear();
+    made.missingOrigin.clear();
     for (const [on, query] of [[fixedScheme ? fixedScheme === 'dark' : viewport.dark, '(prefers-color-scheme:dark)'], [viewport.reducedMotion, '(prefers-reduced-motion:reduce)'], [viewport.reducedTransparency, '(prefers-reduced-transparency:reduce)']]) if (on) made.prefers.add(query);
     // The capture script imports the entry by the policy; an interaction
     // page drops the head's modulepreloads, and an undeclared one adds them
@@ -530,7 +533,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // at most 60 s (LLP 1048.007 D8).
         const drew = read.random || read.moduleRandom, clocked = read.clock || read.moduleClock;
         const keep = status === 200 && settled && !out.failed?.length && out.activation?.kept === false && !out.rust && !drew && !clocked && read.fresh > 0 && read.fresh < Infinity ? Math.min(read.fresh, 60000) : 0;
-        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin };
+        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], missingOrigin: [...made.missingOrigin], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin };
       } finally { made.dispose(); }
     } };
   }
@@ -796,6 +799,9 @@ if (import.meta.main) {
         writeFileSync(resolve(dist, file), page.html);
         console.log(`${p.location} → ${file} (${page.html.length} B${page.settled ? '' : ', at the deadline'})`);
         for (const failure of page.failed) console.log(`  ${p.location}: resource ${failure}`);
+        if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {
+          console.log(`  ${p.location}: relative fetch (${page.missingOrigin.join(', ')}) had no page origin at build; set app.origin in app.json or answer from local data when the request fails`);
+        }
         for (const refused of page.refused) console.log(`  ${p.location}: ${refusedLine(refused)}`);
       }
       if (failed) process.exitCode = 1;
@@ -803,6 +809,9 @@ if (import.meta.main) {
     } else for (const location of args.slice(1)) {
       const page = await render(withBase(location, buildBase(dist)));
       for (const failure of page.failed) console.error(`${location}: resource ${failure}`);
+      if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {
+        console.error(`${location}: relative fetch (${page.missingOrigin.join(', ')}) had no page origin at build; set app.origin in app.json or answer from local data when the request fails`);
+      }
       process.stdout.write(page.html);
     }
   }

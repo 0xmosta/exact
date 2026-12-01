@@ -700,15 +700,24 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
  * `atLine({ name, index, line, last, op })` runs before each step of a test, `atResult(result)` as each test's result
  * lands: a run's caller says where a long test is and what each test did as it goes, not only at the run's end.
  */
+/** The net.fetch grants used to resolve rooted fault prefixes: on web, read the build's grants; under `--url`, read
+ * them only when a build path was explicitly named (`webDist` or `EXACT_WEB_DIST`). */
+export function faultGrants({ host, url, webDist, env = process.env } = {}) {
+  if (host !== 'web') return [];
+  const dist = url ? (webDist ?? env?.EXACT_WEB_DIST) : webDist;
+  return dist ? fetchOrigins(resolve(dist)) : [];
+}
+
 export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax } = {}) {
   const selected = resolveApp(app);
   // The APK carrier runs at the phone's size (agent-stdio.mjs reads `reader` the same way).
   const apk = host === 'android' && (reader ?? !!process.env.EXACT_ANDROID_READER);
   if (apk && size) throw new Error('test android: --size does not reach the APK, which runs at the phone\'s size; --headless takes it');
+  const explicitWebDist = webDist;
   webDist ??= defaultWebDist(selected);
   if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
   // A fetch prefix outside every grant fails nothing (sb4 farm wave 4, lane 070: an origin moved in app.ts only).
-  const granted = host === 'web' && !url ? fetchOrigins(resolve(webDist)) : [];
+  const granted = faultGrants({ host, url, webDist: url ? explicitWebDist : webDist, env: { ...process.env, ...(env ?? {}) } });
   // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
   const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
   const shared = host === 'web' && !url && snapback ? loopbackOrigins(resolve(webDist)) : [];
