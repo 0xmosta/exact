@@ -32,7 +32,9 @@ test('supports answers the declared types where an implementation is, and none e
     expect((await load(target)).ClipboardItem.supports('text/html')).toBe(['macos', 'ios', 'web'].includes(target));
   }
   expect((await load('tvos')).ClipboardItem.supports('text/plain')).toBe(false);
-  for (const type of ['text/plain', 'image/png']) expect((await load('android')).ClipboardItem.supports(type)).toBe(false);
+  // Android writes text/plain; text/html and image/png follow (expo/exact#1588).
+  expect((await load('android')).ClipboardItem.supports('text/plain')).toBe(true);
+  expect((await load('android')).ClipboardItem.supports('image/png')).toBe(false);
 });
 
 test('text over 1 MiB refuses before it is sent, as a key and as writeText', async () => {

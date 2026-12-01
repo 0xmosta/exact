@@ -18,10 +18,10 @@ export const run = (cmd, args, cwd, env = process.env) => {
 const kept = process.env.EXACT_CLIPBOARD_FIXTURE;
 
 /** The fixture app's directory and its bundle id. */
-export function makeFixture() {
+export function makeFixture({ android = false } = {}) {
   const reuse = kept && existsSync(join(kept, 'app.json'));
   const app = reuse ? resolve(kept) : kept ? resolve(kept) : join(mkdtempSync(join(tmpdir(), 'exact-clipboard-')), 'clipfixture');
-  if (!reuse) run('bun', [resolve(root, 'scripts/exact.mjs'), 'new', app, '--with', 'ios,mac'], root);
+  if (!reuse) run('bun', [resolve(root, 'scripts/exact.mjs'), 'new', app, '--with', android ? 'ios,mac,android' : 'ios,mac'], root);
   for (const f of ['app.contract', 'app.ts', 'strings']) cpSync(join(here, 'fixture', f), join(app, f), { recursive: true });
   rmSync(join(app, 'app.test.contract'), { force: true });
   const id = JSON.parse(readFileSync(join(app, 'app.json'), 'utf8')).app.id;
