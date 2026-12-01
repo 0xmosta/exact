@@ -136,5 +136,26 @@ final class RegionCarrierTests: XCTestCase {
         XCTAssertEqual(monitored[key]?.latitude, 33.0)
         XCTAssertEqual(monitored[key]?.radius, 250.0)
     }
+
+    func testMonitorNameIsAlwaysNonEmptyASCIIAlphanumeric() {
+        let cases: [(String?, String)] = [
+            ("com.example.repro", "exactcomexamplereproRegions"),
+            ("com.foo-bar.app_1", "exactcomfoobarapp1Regions"),
+            ("123.456", "exact123456Regions"),
+            (nil, "exactAppRegions"),
+            ("", "exactAppRegions"),
+            ("...-_", "exactAppRegions"),
+            ("日本語.app", "exactappRegions"),
+        ]
+        for (bundleId, expected) in cases {
+            let name = RegionCarrier.Monitor.monitorName(for: bundleId)
+            XCTAssertEqual(name, expected)
+            XCTAssertFalse(name.isEmpty)
+            XCTAssertTrue(name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }, "CLMonitor refuses non-alphanumeric names: \(name)")
+        }
+        let current = RegionCarrier.Monitor.name
+        XCTAssertFalse(current.isEmpty)
+        XCTAssertTrue(current.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) })
+    }
     #endif
 }

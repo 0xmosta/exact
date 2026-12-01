@@ -1,6 +1,6 @@
-// The region carrier (LLP 1133.021 D14): one `CLMonitor` named
-// `<bundle id>.regions` and the store of regions and their undelivered
-// transitions. On iOS a relaunch for a region event must "recreate the
+// The region carrier (LLP 1133.021 D14): one `CLMonitor` named with an ASCII
+// alphanumeric identifier derived from the bundle id, and the store of regions
+// and their undelivered transitions. On iOS a relaunch for a region event must "recreate the
 // monitor with the same identifier" before anything else, which is before a
 // package's Swift loads with the app's module, so the carrier is the
 // host's, made at install when the store holds a region, and a package
@@ -193,7 +193,15 @@ public enum RegionCarrier {
         nonisolated(unsafe) private static var reconcileID: UInt64 = 0
         nonisolated(unsafe) static var reconciling: Task<Void, Never>?
 
-        private static var name: String { (Bundle.main.bundleIdentifier ?? "app") + ".regions" }
+        /// `CLMonitor` requires a non-empty ASCII alphanumeric identifier
+        /// (`[A-Za-z0-9]+`); reverse-DNS bundle identifiers contain dots and
+        /// hyphens that CoreLocation rejects with `NSInternalInconsistencyException` (#2437).
+        static func monitorName(for bundleIdentifier: String?) -> String {
+            let cleaned = (bundleIdentifier ?? "").filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+            return "exact" + (cleaned.isEmpty ? "App" : cleaned) + "Regions"
+        }
+
+        static var name: String { monitorName(for: Bundle.main.bundleIdentifier) }
 
         static let liveDriver = Driver(
             open: {
