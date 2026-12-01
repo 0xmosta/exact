@@ -956,6 +956,15 @@ extension NavigationHost {
     /// with no bar in containers that take the whole view puts its first
     /// scroller under the status bar the same way (LLP 1130 D3).
     private func collapse(_ c: RouteController, shape: HeaderShape?, shows: Bool, scroller: NodeView?) {
+        #if os(iOS)
+        // Under the owner layout the title collapses with the scroller the route registers on its top edge
+        // (`registerEdges`), and no control bar rides the bar: the route's content root lays them out clear of it
+        if presenter.session?.ownerLayout == true {
+            ride(c, with: [])
+            reselectTop(c)
+            return
+        }
+        #endif
         let kids = Self.orderedChildren(of: c.node)
         // In flow by layout: a popover a context preview lays out is hidden
         // here while it pushes the scroller down (`MenusIOS`), and a title
@@ -983,9 +992,7 @@ extension NavigationHost {
             riders = bands.top
         }
         #endif
-        for old in c.ridingBars where !riders.contains(where: { $0 === old }) { old.controlRide = 0; old.applyTransform() }
-        c.ridingBars = riders
-        c.rideBars()
+        ride(c, with: riders)
         let covered: Bool
         if case .edges(let edges)? = covers[c.node.id] { covered = edges.top > 0.5 } else { covered = false }
         let fullyLifted = shape.map { c.lifted === $0.header } ?? true
@@ -1008,16 +1015,7 @@ extension NavigationHost {
             let adjustment: UIScrollView.ContentInsetAdjustmentBehavior = RouteGeometry.insetsNoTop(c.node) ? .never : .automatic
             if sv.contentInsetAdjustmentBehavior != adjustment { sv.contentInsetAdjustmentBehavior = adjustment }
         }
-        guard c.collapseScroll !== target || c.collapseScrollView !== physical else {
-            // Select it again where the route's selection differs (an app gave the edge back with
-            // nil), as `reachBottom` does for the bottom edge, and lay the bar out for a pushed large
-            // title as below
-            if c.contentScrollView(for: .top) !== c.automaticTopScroll {
-                c.projectContentScrollView(c.automaticTopScroll, for: .top)
-                c.navigationController?.navigationBar.setNeedsLayout()
-            }
-            return
-        }
+        guard c.collapseScroll !== target || c.collapseScrollView !== physical else { return reselectTop(c) }
         let old = c.collapseScroll, oldView = c.collapseScrollView
         // Carry the leaving scroller's position across the change, unless it is moving itself
         if let old, let sv = oldView, !old.scrollUnderWay(sv) { old.retainScrollPosition(from: sv) }
@@ -1054,6 +1052,21 @@ extension NavigationHost {
         c.navigationController?.navigationBar.setNeedsLayout()
         let under = shape?.level == 1 ? "collapses its title with its scroller" : "scrolls its content under the bar"
         presenter.session?.log("navigation: route \(c.key) \(target == nil ? "keeps its title still" : under)")
+    }
+
+    /// Let `riders` ride the route's bar as its title collapses, and give every other bar that rode it its laid-out place.
+    private func ride(_ c: RouteController, with riders: [NodeView]) {
+        for old in c.ridingBars where !riders.contains(where: { $0 === old }) { old.controlRide = 0; old.applyTransform() }
+        c.ridingBars = riders
+        c.rideBars()
+    }
+
+    /// Select the top edge's scroller again where the route's selection differs (an app gave the edge back with nil), as
+    /// `reachBottom` does for the bottom edge, and lay the bar out for a pushed large title (`collapse`).
+    private func reselectTop(_ c: RouteController) {
+        guard c.contentScrollView(for: .top) !== c.automaticTopScroll else { return }
+        c.projectContentScrollView(c.automaticTopScroll, for: .top)
+        c.navigationController?.navigationBar.setNeedsLayout()
     }
 
     /// The bar's appearance at a scroller's top edge for a transparent bar:

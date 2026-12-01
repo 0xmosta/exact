@@ -7,6 +7,14 @@ extension NavigationHost {
     /// (LLP 1116 D2). Its bottom inset takes the route's cover so in-flow content clears
     /// the bar once. The cover still places an absolute footer above the bar.
     func reachBottom(_ c: RouteController, in stack: UIViewController, presented: Bool) {
+        #if os(iOS)
+        // Under the owner layout the bottom edge follows the scroller the route registers there (`registerEdges`), and
+        // the writer holds its insets and policy
+        if presenter.session?.ownerLayout == true {
+            if c.contentScrollView(for: .bottom) !== c.automaticBottomScroll { c.projectContentScrollView(c.automaticBottomScroll, for: .bottom) }
+            return
+        }
+        #endif
         let target = bottomEdgeScroller(of: c, in: stack, presented: presented)
         let projects = !c.nativeContentScrollEdges.contains(.bottom)
         // Collapse has already chosen the adjustment for a shared scroll view. A bottom-only scroller takes UIKit's

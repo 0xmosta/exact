@@ -69,8 +69,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     weak var collapseScroll: NodeView?
     /// The physical scroller bound to UIKit; a node can replace its backend.
     var collapseScrollView: UIScrollView?
-    /// A scroller drawn through control bars at the top or the foot (LLP 1131 D2), the content scroll view there; under
-    /// the owner layout the scroller the route registers there.
+    /// A scroller drawn through control bars at the top or the foot (LLP 1131 D2), the content scroll view there.
     weak var bandedTop: UIScrollView?, bandedBottom: UIScrollView?
     /// Its insets were last taken with no bar shown (LLP 1130 D3), so a title's are measured afresh.
     var insetsBarless = false
@@ -660,16 +659,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         return owner.flatMap { $0 === node || $0.isDescendant(of: node) ? $0 : nil }
     }
 
-    /// Exact's selection for the top edge: under the owner layout the scroller the route registers
-    /// there (`bandEdges`; LLP 1123, the insets model's rule 4), which UIKit collapses the title
-    /// with; else the scroller the title collapses with, else one drawn through control bars there
-    /// (LLP 1131 D2).
-    var automaticTopScroll: UIScrollView? { ownerLayout ? bandedTop : collapseScrollView ?? bandedTop }
-    /// Exact's selection for the bottom edge: under the owner layout the scroller the route
-    /// registers there; else the scroller at the route's bottom edge, else one drawn through control
-    /// bars there.
-    var automaticBottomScroll: UIScrollView? { ownerLayout ? bandedBottom : edgeScroll?.scrollView ?? bandedBottom }
-    private var ownerLayout: Bool { host?.presenter.session?.ownerLayout == true }
+    /// Exact's selection for the top edge: the scroller the title collapses with (under the owner
+    /// layout the one the route registers there, `registerEdges`), else one drawn through control bars
+    /// there (LLP 1131 D2).
+    var automaticTopScroll: UIScrollView? { collapseScrollView ?? bandedTop }
+    /// Exact's selection for the bottom edge: the scroller at the route's bottom edge (under the owner
+    /// layout the one the route registers there), else one drawn through control bars there.
+    var automaticBottomScroll: UIScrollView? { edgeScroll?.scrollView ?? bandedBottom }
 
     /// Select Exact's scroller for an edge the app leaves automatic. UIKit
     /// makes an automatic selection by finding the scroll view itself, and it

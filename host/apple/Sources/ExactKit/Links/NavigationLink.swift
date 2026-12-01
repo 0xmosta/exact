@@ -39,7 +39,8 @@ package protocol RouteSurface: UIViewController {
     var surface: UIView { get }
     var bootSurface: UIView? { get }
     var contentViewport: Viewport? { get }
-    /// The scrollers the bar's collapse and the bottom edge follow.
+    /// The scrollers the bar's collapse and the bottom edge follow: under the owner layout the ones the route registers
+    /// on its top and bottom edges (`registerEdges`).
     var collapseScroll: NodeView? { get }
     var edgeScroll: NodeView? { get }
     /// A node lifted out of the content to float over the route.
@@ -56,9 +57,11 @@ package protocol RouteSurface: UIViewController {
     /// where the caller found it already, `nil` to find it.
     func fitContentViewport(in block: CGRect?, editor: UIView??)
     #if os(iOS)
-    /// Point the bar's and the bottom bar's edge effects at the scrollers banded under them, or under the owner layout
-    /// at the scrollers the route registers on its top and bottom (LLP 1123, the insets model's rule 4).
+    /// Point the bar's and the bottom bar's edge effects at the scrollers banded under them.
     func bandEdges(top: UIScrollView?, bottom: UIScrollView?)
+    /// Under the owner layout, select for the route's top and bottom edges the scrollers it registers there (LLP 1123,
+    /// the insets model's rule 4): its title collapses with the top one, and each edge's bar follows its own.
+    func registerEdges(top: NodeView?, bottom: NodeView?)
     #endif
 }
 
@@ -174,7 +177,9 @@ package enum RouteGeometry {
         var out: [String] = []
         // A native backend owns layout/footer insets, composed with the
         // refresh control and keyboard; zero is only the plain-scroll baseline.
-        if s === node.scroll {
+        // D14's writer reports what another setter changes of a scroll view it
+        // holds (`ScrollInsetsIOS.claimed`).
+        if s === node.scroll, !s.writerHolds {
             let expected = node.bandInset.adding(node.sideInset).adding(node.presenter?.navigation.clearanceInset(of: s) ?? .zero)
             #if os(tvOS)
             if s.contentInset != expected { out.append("contentInset") }
@@ -182,7 +187,7 @@ package enum RouteGeometry {
             if s.contentInset != expected, s.refreshControl?.isRefreshing != true { out.append("contentInset") }
             #endif
         }
-        if s.contentInsetAdjustmentBehavior != (insetByUIKit ? .automatic : .never) { out.append("contentInsetAdjustmentBehavior") }
+        if !s.writerHolds, s.contentInsetAdjustmentBehavior != (insetByUIKit ? .automatic : .never) { out.append("contentInsetAdjustmentBehavior") }
         if s !== node.scrollView || !node.ownsScrollDelegate { out.append("delegate") }
         if s.keyboardDismissMode != node.keyboardDismissal { out.append("keyboardDismissMode") }
         return out

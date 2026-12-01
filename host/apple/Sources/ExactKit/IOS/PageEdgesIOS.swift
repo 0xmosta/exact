@@ -138,7 +138,7 @@ extension Presenter {
         for c in navigation.routeSurfaces.values {
             if ownerLayout {
                 let registered = owners.edgeScrollers[c.node.id]
-                c.bandEdges(top: registered?.top.flatMap { views[$0]?.scrollView }, bottom: registered?.bottom.flatMap { views[$0]?.scrollView })
+                c.registerEdges(top: registered?.top.flatMap { views[$0] }, bottom: registered?.bottom.flatMap { views[$0] })
             } else {
                 let r = routes[ObjectIdentifier(c)]
                 c.bandEdges(top: r?.top, bottom: r?.bottom)

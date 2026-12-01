@@ -278,10 +278,36 @@ final class PageEdgesIOSTests: XCTestCase {
             route.contentScrollView(for: .top) === short && route.contentScrollView(for: .bottom) === long
         }
         XCTAssertNotNil(p.owners.edgeScrollers[routeNode.id], "the kernel registers the route's edges")
+        XCTAssertTrue(route.collapseScroll?.scrollView === short, "the title collapses with the short list")
+        XCTAssertTrue(route.edgeScroll?.scrollView === long, "the bottom edge is the long list's")
         p.press(try node(session, "name").id)
         until("both edges follow the long list the route names") {
             route.contentScrollView(for: .top) === long && route.contentScrollView(for: .bottom) === long
         }
+        XCTAssertTrue(route.collapseScroll?.scrollView === long, "the title collapses with the long list")
+    }
+
+    /// Under the owner layout the route's content root clears the bar's band, so a control bar above a large title's list
+    /// is laid out below the bar and no ride moves it; the list's top lies below the band, so the route registers no
+    /// scroller on its top edge for the title to collapse with (LLP 1123 D3, the insets model's rule 4).
+    func testUnderTheOwnerLayoutAControlBarUnderALargeTitleIsLaidOutBelowTheBarAndRidesNothing() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the title belongs to a scene window") }
+        guard #available(iOS 26.0, *) else { throw XCTSkip("control bars require iOS 26") }
+        let (session, _) = try fixture("CONTROL_BARS", ownerLayout: true)
+        let p = session.presenter
+        p.press(try node(session, "pick-large").id)
+        let filter = try node(session, "filter"), list = try node(session, "list")
+        p.apply(wireBatch([["op": "props", "id": Int(filter.id), "set": ["accessibilityRole": "group"]]]))
+        let route = try XCTUnwrap(p.navigationHost.activeRoute), bar = try XCTUnwrap(route.navigationController?.navigationBar)
+        let gap = { filter.convert(filter.bounds, to: nil).minY - bar.convert(bar.bounds, to: nil).maxY }
+        until("the filter is laid out 8 points below the large title's bar, its margin") {
+            route.scoped == nil && !Agent(session: session).nativeInFlight() && route.edgeScroll === list && abs(gap() - 8) <= 0.5
+        }
+        XCTAssertEqual(route.navigationItem.largeTitleDisplayMode, .always)
+        XCTAssertTrue(route.ridingBars.isEmpty)
+        XCTAssertEqual(filter.controlRide, 0)
+        XCTAssertTrue(filter.transform.isIdentity)
+        XCTAssertNil(route.collapseScroll, "no scroller meets the bar's band")
     }
 
     /// What is fixed to the viewport is laid out in the page's area and drawn there, not from the bands' corner

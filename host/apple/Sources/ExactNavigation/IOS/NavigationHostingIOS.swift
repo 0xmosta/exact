@@ -30,6 +30,24 @@ extension RouteController: RouteSurface {
         // A batch that restyled the node can change what its viewport's top follows
         refollowTopEdge()
     }
+
+    func registerEdges(top: NodeView?, bottom: NodeView?) {
+        let log = { (edge: String, node: NodeView?) in
+            self.host?.presenter.session?.log("navigation: route \(self.key) registers \(node.map { "scroller \($0.id)" } ?? "no scroller") on its \(edge) edge")
+        }
+        if collapseScroll !== top || collapseScrollView !== top?.scrollView {
+            if collapseScroll !== top { log("top", top) }
+            (collapseScroll, collapseScrollView) = (top, top?.scrollView)
+            projectContentScrollView(automaticTopScroll, for: .top)
+            // UIKit moves a pushed route's large title into the scroller the bar follows only on the bar's next layout
+            navigationController?.navigationBar.setNeedsLayout()
+        }
+        if edgeScroll !== bottom { log("bottom", bottom) }
+        edgeScroll = bottom
+        // A node that replaced its backend gives the edge its new scroll view
+        if contentScrollView(for: .bottom) !== automaticBottomScroll { projectContentScrollView(automaticBottomScroll, for: .bottom) }
+        refollowTopEdge()
+    }
     #endif
 }
 
