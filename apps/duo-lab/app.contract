@@ -1,36 +1,36 @@
 use ArrangementScreen, PaneViewport, foldBand, foldFirst, foldSpring from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 
-// Duo Lab (LLP 1078 D8): the first consumer of `device-posture` and the
-// viewport segments, and the iPhone Duo's stress fixture — what
-// `bun scripts/smoke.mjs duo` drives fully open, partially folded and closed.
+// Duo Lab (LLP 1078 D8): the iPhone Duo's layout cases, the first consumer of `device-posture` and the viewport
+// segments, and what `bun scripts/smoke.mjs duo` drives fully open, partially folded and closed. Five tabs:
 //
-// Fold reads the three fields `exactViewport` gained and lays two panes on the segments with `env(viewport-segment-*)`,
-// the fold band empty between them. Images is a virtualized list of a few
-// hundred image rows over four bundled PNGs (the raster budget's stress).
-// Reflow is a long Markdown document, one text per block
-// (docs/recipes/long-text.md), and a dense feed (the text caches' stress from
-// 951 to 466 points and back). Combinations pushes a route with
-// an absolutely positioned sheet holding a textarea, so keyboard + sheet +
-// pushed screen + fold is one sequence of taps. Keyboard adds physical-device
-// checks with an app-local geometry recorder and a native share sheet.
-// Arrangement is a UIKit app's arrangement screen: two scrolling panes in a
-// `UIArrangementViewController`, with the bar's options.
+// - Fold: what a fold does to a layout, as twelve claims in a list and its detail laid on the segments with
+//   `env(viewport-segment-*)`, the fold band empty between them, under a card that reads the posture out. A claim
+//   another screen shows links there.
+// - Panes: two panes that keep their draft and place as the layout switches between UIKit's split and overlay and an
+//   authored one, and as the device folds.
+// - Arrange: a UIKit app's arrangement screen, two scrolling panes in a `UIArrangementViewController` with the bar's
+//   options.
+// - Scroll: a virtualized list of a few hundred pictures over four bundled PNGs (the raster budget's stress), and a long
+//   Markdown document, one text per block (docs/recipes/long-text.md), with a dense feed (the text caches' stress, from
+//   951 to 466 points and back), each to fold mid-scroll.
+// - Keyboard: a pushed screen whose sheet holds fields, so keyboard, sheet, pushed screen and fold are one sequence of
+//   taps, and checks run by hand on a phone with an app-local geometry recorder and a native share sheet.
 
 routes nav
   tab fold "/"
   tab panes "/panes"
     panes-next "/panes/next"
-  tab images "/images"
-  tab reflow "/reflow"
-  tab combos "/combos"
-    note "/combos/note"
+  tab arrangement "/arrangement"
+    arrangement-next "/arrangement/:depth"
+  tab scroll "/scroll"
+    images "/images"
+    reflow "/reflow"
   tab keyboard "/keyboard"
+    note "/keyboard/note"
     keyboard-editor "/keyboard/editor"
     keyboard-form "/keyboard/form"
     keyboard-search "/keyboard/search"
-  tab arrangement "/arrangement"
-    arrangement-next "/arrangement/:depth"
 
 // The web's vocabulary, exactly (LLP 1078 D1, D2): two postures, two counts.
 shape Viewport
@@ -45,6 +45,9 @@ shape Item
   title: string
   summary: string
   body: string[]
+  // The location of the screen that shows it, "sheet" for the sheet this screen opens, or "" where this screen does
+  demo: string
+  demoLabel: string
 shape ImageRow
   id: number
   asset: string
@@ -126,6 +129,15 @@ style Card
 // A sheet snaps between a peek and a reading height from where it was let go.
 fn sheetStop(projected: number): number = projected < 300 ? 200 : 400
 
+// A fold's segments for the Fold screen's panes, each falling back to the last segments reported, then to the halves
+fn firstWidth(v: PaneViewport): string = match v.segments.at(0) { case some(a) => `env(viewport-segment-width 0 0, ${a.width}px)`, case none => "calc(50% - 20px)" }
+fn firstHeight(v: PaneViewport): string = match v.segments.at(0) { case some(a) => `env(viewport-segment-height 0 0, ${a.height}px)`, case none => "calc(50% - 20px)" }
+fn secondLeft(v: PaneViewport): string = match v.segments.at(1) { case some(b) => `env(viewport-segment-left 1 0, ${b.x}px)`, case none => "calc(50% + 20px)" }
+fn secondTop(v: PaneViewport): string = match v.segments.at(1) { case some(b) => `env(viewport-segment-top 0 1, ${b.y}px)`, case none => "calc(50% + 20px)" }
+
+// The posture in words, as a person holds the device
+fn postureSaid(v: Viewport): string = v.devicePosture == "folded" ? (v.horizontalViewportSegments == 2 ? "Folded like a book: two segments side by side" : v.verticalViewportSegments == 2 ? "Folded like a laptop: one segment above the other" : "Folded") : "Flat: one segment"
+
 component DuoLab
   resource paneSupport = arrangementSupport() as shape ArrangementSupport
   resource viewport = exactViewport() as shape Viewport
@@ -156,7 +168,18 @@ component DuoLab
   derive current = top(nav)
   derive twoAcross = viewport.horizontalViewportSegments == 2
   derive twoDown = viewport.verticalViewportSegments == 2
-  // Combinations and the note screen are each a pane that does not scroll, so a fold
+  // The Fold screen's list and detail sit side by side across a book fold and on a flat display at least 700 points wide
+  // (the inner display on its side, 951), else one above the other (upright, 669, as a laptop fold stacks them); width
+  // alone decides, so a keyboard that shortens the viewport changes nothing. Flat, they take the halves the segments
+  // would, the Duo's 40-point band between them, so a fold of the whole panel moves nothing and rewraps no line; a
+  // window smaller than the panel, or a hinge off its centre, still moves them at once. Folded, a browser drops `env(viewport-segment-*)` a frame before it
+  // reports the posture, so each length falls back to the last segments `exactViewport()` gave.
+  derive across = twoAcross or (not twoDown and viewport.width >= 700)
+  derive listWidth = twoAcross ? firstWidth(paneViewport) : across ? "calc(50% - 20px)" : "100%"
+  derive listHeight = across ? "100%" : twoDown ? firstHeight(paneViewport) : "calc(50% - 20px)"
+  derive detailLeft = twoAcross ? secondLeft(paneViewport) : across ? "calc(50% + 20px)" : "0px"
+  derive detailTop = across ? "0px" : twoDown ? secondTop(paneViewport) : "calc(50% + 20px)"
+  // The note screen is a pane that does not scroll, so a fold
   // moves it (docs/recipes/foldables.md). On a book fold (two segments across) it takes
   // the trailing segment, as Apple's talk moves an alert there, near the outer display as
   // the device closes. On one segment it is a column at most 480 points wide, about one
@@ -165,7 +188,7 @@ component DuoLab
   // not clear.
   // The tablist's tabs, on a book fold, keep off the band between the segments, as Apple keeps
   // controls off the hinge: the first three share the first segment inside the bar's left
-  // padding, the fourth starts after the band, and the rest share the second segment with it.
+  // padding, and the last two the second, the fourth starting after the band.
   // The bar writes that padding itself, since the web drops its own where Safari's keyboard
   // lifts the bar. Duo Lab is left to right (it has no strings table), so the first segment is
   // the left one, and each segment holds its tabs, as the Duo's do; one too narrow for them
@@ -178,7 +201,7 @@ component DuoLab
   derive paneRight = twoAcross ? "0px" : gutter
   derive panePadLeft = `max(0px, calc(env(-exact-readable-content-corners-inset-left) - 16px - ${paneLeft}))`
   derive panePadRight = twoAcross ? safeRight : `max(0px, calc(env(-exact-readable-content-corners-inset-right) - 16px - ${gutter}))`
-  // Fold, Combinations and the note screen clear no edge of their routes and pad as `Safe` does
+  // Fold and the note screen clear no edge of their routes and pad as `Safe` does
   derive safeTop = "max(env(-exact-safe-area-corners-inset-top), var(--exact-safe-area-inset-top))"
   derive safeRight = "max(env(-exact-safe-area-corners-inset-right), var(--exact-safe-area-inset-right))"
   derive safeBottom = "var(--exact-safe-area-inset-bottom)"
@@ -196,6 +219,8 @@ component DuoLab
     nav = select(nav, name)
   action openNote
     nav = push(nav, path("note"))
+  action showSheet
+    showModal("fold-sheet")
   action openPanesNext
     nav = push(nav, path("panes-next"))
   action openArrangement(settings: ArrangementSettings, depth: number)
@@ -258,10 +283,10 @@ component DuoLab
         for t in nav.tabs key=t.name
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
             for entry, i in t.stack key=entry.id
-              if t.name == "keyboard"
+              if t.name == "keyboard" and entry.name != "note"
                 column navigationKey=`${entry.id}` navigationSplit="none" navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" -exact-safe-area="left right" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" and returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" or entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`
                   header class=Head display="flex" align-items="center" gap=8
-                    text (entry.name == "keyboard" ? "Keyboard Check" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading" aria-level=2
+                    text (entry.name == "keyboard" ? "Keyboard" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading" aria-level=2
                     if entry.name == "keyboard-form"
                       button press=checkFocusFirst retainFocus=true testId="keyboard-focus-first"
                         text "First"
@@ -271,9 +296,18 @@ component DuoLab
                     list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 appearance="auto" listStyle="inset-grouped" class=ReadableList testId="keyboard-checks"
                       section
                         header
-                          text "Start here"
+                          text "A sheet through a fold"
+                        button press=openNote testId="open-note"
+                          text "Open the note sheet"
                         row
-                          text "Tap Record in the bar. Run one check, then tap Share to send diagnostics. Use sample text, not a real password."
+                          text `Draft so far: ${title == "" and draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo"
+                        footer
+                          text "Type in the sheet, then fold. Folded like a laptop it keeps to the lower segment; like a book it moves to the trailing one; your text stays, though the system may end editing as the device moves between its displays. The note screen hides the tab bar on purpose."
+                      section
+                        header
+                          text "Checks by hand, on a phone"
+                        row
+                          text "The sections below are checks to run by hand. Tap Record in the bar, run one, then tap Share to send diagnostics. Use sample text, not a real password."
                       section
                         header
                           text "Back and keyboard"
@@ -338,15 +372,38 @@ component DuoLab
                     scroll id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 width="100%" box-sizing="border-box" testId="keyboard-search-scroll"
                       column class=ReadingBody
                         text "Type sample text in the header, then use Back. The previous screen should show the final committed text and one blur. Repeat with a swipe. Check the committed text after Back, then Share from that screen; recording continues through Back." testId="keyboard-search-description"
-              // Reflow and Images scroll the whole width under a header that is
+              // Scroll's screens scroll the whole width under a header that is
               // UIKit's navigation bar, whose large title UIKit takes away as the
-              // scroller immediately following the header moves. Fold, Combinations
-              // and the note screen draw their own headers, which move with their
-              // panes when the device folds (LLP 1115.000 D5.2).
+              // scroller immediately following the header moves. Fold and the note
+              // screen draw their own headers, which move with their panes when the
+              // device folds (LLP 1115.000 D5.2).
+              if entry.name == "scroll"
+                column navigationKey=`${entry.id}` navigationScroll="scroll-cases" -exact-safe-area="left right" class=Screen testId="screen-scroll"
+                  header class=Head
+                    text "Scroll" role="heading" aria-level=1 testId="scroll-title"
+                  list id="scroll-cases" appearance="auto" listStyle="inset-grouped" class=ReadableList flex=1 min-height=0 testId="scroll-cases"
+                    section
+                      header
+                        text "This display"
+                      row
+                        text postureSaid(viewport) testId="scroll-posture"
+                    section
+                      header
+                        text "Fold while scrolling"
+                      link href="/images" testId="open-images"
+                        image "symbol:photo" aria-hidden=true
+                        text "Pictures"
+                        image "symbol:forward-chevron"
+                      link href="/reflow" testId="open-reflow"
+                        image "symbol:document" aria-hidden=true
+                        text "A long document"
+                        image "symbol:forward-chevron"
+                      footer
+                        text "Scroll partway, then fold or unfold. The pictures keep the row under the top edge where it was; the document reflows to the new width and keeps your place inside it."
               if entry.name == "images"
                 column navigationKey=`${entry.id}` navigationScroll="image-list" -exact-safe-area="left right" class=Screen testId="screen-images"
                   header class=Head
-                    text "Images" role="heading" aria-level=1 testId="images-title"
+                    text "Pictures" role="heading" aria-level=1 testId="images-title"
                     text `${rows.length} ${rows.length == 1 ? "row" : "rows"} over four pictures; fold mid-scroll.`
                   list id="image-list" appearance="none" virtualized=true estimated-item-height=236 flex=1 min-height=0 width="100%" box-sizing="border-box" overflow-x="hidden" testId="image-list"
                     for row in rows key=row.id
@@ -356,7 +413,7 @@ component DuoLab
               if entry.name == "reflow"
                 column navigationKey=`${entry.id}` navigationScroll="reflow-scroll" -exact-safe-area="left right" class=Screen testId="screen-reflow"
                   header class=Head
-                    text "Reflow" role="heading" aria-level=1 testId="reflow-title"
+                    text "A long document" role="heading" aria-level=1 testId="reflow-title"
                   scroll id="reflow-scroll" flex=1 min-height=0 width="100%" box-sizing="border-box" testId="reflow-scroll"
                     column class=ReadingBody gap=16
                       // The gap is the blank line one Markdown text would leave between
@@ -376,48 +433,36 @@ component DuoLab
                   ArrangementScreen(routeKey=`${entry.id}`, routeName=entry.name, prefix="pushed", title="Pushed panes", nextTitle="Back", openNext=back, nativeArrangement=paneSupport.available)
               if t.name == "arrangement"
                 ArrangementView(routeKey=`${entry.id}`, depth=(match parseNumber(entry.params.depth) { case some(n) => n, case none => i + 1 }), native=paneSupport.available, seed=arrangementSeed, openNext=openArrangement)
-              if entry.name != "images" and entry.name != "reflow" and t.name != "keyboard" and t.name != "panes" and t.name != "arrangement"
+              if entry.name == "fold" or entry.name == "note"
                 column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area="none" class=Screen testId=`screen-${entry.name}`
                   // Back's history names each screen by its tab's label, or the note's
-                  head title=(entry.name == "fold" ? "Fold" : entry.name == "note" ? "Note" : "Combos")
+                  head title=(entry.name == "fold" ? "Fold" : "Note")
                   if entry.name == "fold"
                     // Two segments across: the list on the first, the detail on the
                     // second, each inset on its own side by the safe area kept clear
-                    // of the panel's corners (LLP 1123 D10); two down
-                    // (the Duo's inner panel upright): the list on the upper, the
-                    // detail on the lower. A pane reaching the bottom ends where the
-                    // route does: under UIKit's tab bar along the bottom by the home
-                    // indicator's inset, which its padding takes; at the bottom beside
-                    // UIKit's rail; above the web's tablist. The band
-                    // belongs to neither (LLP 1078 D1, D3); one segment stacks the panes.
-                    if twoAcross
-                      column testId="pane-list" width="env(viewport-segment-width 0 0)" height="100%" box-sizing="border-box" padding-top=safeTop padding-bottom=safeBottom padding-left=safeLeft
+                    // of the panel's corners (LLP 1123 D10); two down (the Duo's inner
+                    // panel upright): the list on the upper, the detail on the lower.
+                    // A pane reaching the bottom ends where the route does: under
+                    // UIKit's tab bar along the bottom by the home indicator's inset,
+                    // which its padding takes; at the bottom beside UIKit's rail; above
+                    // the web's tablist. The band belongs to neither (LLP 1078 D1, D3).
+                    // The two panes stay the same views in every posture, so the list
+                    // keeps its place, and have no layout transition: a pane that moves
+                    // rewraps its text at once, and a transition would show both wraps.
+                    column testId="pane-list" width=listWidth height=listHeight box-sizing="border-box" padding-top=safeTop padding-right=(across ? "0px" : safeRight) padding-bottom=(across ? safeBottom : "0px") padding-left=safeLeft
+                      // The title and the readout scroll with the claims, so a short pane shows more of them
+                      scroll flex=1 min-height=0 width="100%" testId="item-list"
                         Facts(viewport=viewport)
                         ItemList(items=items, selected=selected, choose=choose)
-                      column testId="pane-detail" position="absolute" top=0 left="env(viewport-segment-left 1 0)" width="env(viewport-segment-width 1 0)" height="100%" box-sizing="border-box" padding-top=safeTop padding-right=safeRight padding-bottom=safeBottom background-color="-exact-secondary-background"
-                        Detail(items=items, selected=selected)
-                    else
-                      if twoDown
-                        column testId="pane-list" width="100%" height="env(viewport-segment-height 0 0)" box-sizing="border-box" padding-top=safeTop padding-right=safeRight padding-left=safeLeft
-                          Facts(viewport=viewport)
-                          ItemList(items=items, selected=selected, choose=choose)
-                        column testId="pane-detail" position="absolute" left=0 top="env(viewport-segment-top 0 1)" bottom=0 width="100%" box-sizing="border-box" padding-right=safeRight padding-bottom=safeBottom padding-left=safeLeft background-color="-exact-secondary-background"
-                          Detail(items=items, selected=selected)
-                      else
-                        column testId="pane-list" flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top=safeTop padding-right=safeRight padding-left=safeLeft
-                          Facts(viewport=viewport)
-                          ItemList(items=items, selected=selected, choose=choose)
-                        column testId="pane-detail" flex=1 min-height=0 width="100%" box-sizing="border-box" padding-right=safeRight padding-bottom=safeBottom padding-left=safeLeft background-color="-exact-secondary-background"
-                          Detail(items=items, selected=selected)
-                  if entry.name == "combos"
-                    scroll flex=1 min-height=0 testId="combos-scroll"
-                      column margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight
-                        text "Combinations" class=Title testId="combos-title"
-                        text "Push a screen, open its sheet, raise the keyboard, then fold. The note screen hides the tab bar on purpose; going back shows it again." class=Note
-                        column padding=16 gap=12
-                          button press=openNote testId="open-note" padding=14 border-radius=10 background-color="AccentColor"
-                            text "Push the note screen" font-size=16 font-weight=600 color="AccentColorText"
-                          text `Draft so far: ${title == "" and draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo" font-size=14 color="-exact-secondary-label"
+                    column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" padding-top=(across ? safeTop : "0px") padding-right=safeRight padding-bottom=safeBottom padding-left=(across ? "0px" : safeLeft) background-color="-exact-secondary-background"
+                      Detail(items=items, selected=selected, show=navigate, showSheet=showSheet)
+                    // The sheet a claim opens, which UIKit places
+                    dialog id="fold-sheet" testId="fold-sheet" width="100%" box-sizing="border-box"
+                      header
+                        text "A sheet" role="heading" aria-level=2
+                        button command="close" commandfor="fold-sheet" testId="fold-sheet-done"
+                          text "Done"
+                      text "On iOS, UIKit places this sheet: centred along the bottom of the display opened flat, on the leading segment folded like a book." padding=20
                   if entry.name == "note"
                     column flex=1 min-height=0 margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight
                       row align-items="center" gap=12 padding-left=16 padding-right=16 padding-top=12
@@ -450,43 +495,41 @@ component DuoLab
           image "symbol:book"
           text "Fold"
         button role="tab" aria-controls="panel-panes" aria-selected=(nav.tab == "panes") press=selectTab("panes") testId="tab-panes" -exact-layout-transition=spring flex-grow=(twoAcross ? 0 : 1) flex-shrink=(twoAcross ? 0 : 1) flex-basis=tabBasis
-          image "symbol:layers"
+          image "symbol:icon.split"
           text "Panes"
-        button role="tab" aria-controls="panel-images" aria-selected=(nav.tab == "images") press=selectTab("images") testId="tab-images" -exact-layout-transition=spring flex-grow=(twoAcross ? 0 : 1) flex-shrink=(twoAcross ? 0 : 1) flex-basis=tabBasis
-          image "symbol:photo"
-          text "Images"
-        button role="tab" aria-controls="panel-reflow" aria-selected=(nav.tab == "reflow") press=selectTab("reflow") testId="tab-reflow" -exact-layout-transition=spring flex=1 margin-left=tabBand
-          image "symbol:document"
-          text "Reflow"
-        button role="tab" aria-controls="panel-combos" aria-selected=(nav.tab == "combos") press=selectTab("combos") testId="tab-combos" -exact-layout-transition=spring flex=1
+        button role="tab" aria-controls="panel-arrangement" aria-selected=(nav.tab == "arrangement") press=selectTab("arrangement") testId="tab-arrangement" -exact-layout-transition=spring flex-grow=(twoAcross ? 0 : 1) flex-shrink=(twoAcross ? 0 : 1) flex-basis=tabBasis
           image "symbol:layers"
-          text "Combos"
+          text "Arrange"
+        button role="tab" aria-controls="panel-scroll" aria-selected=(nav.tab == "scroll") press=selectTab("scroll") testId="tab-scroll" -exact-layout-transition=spring flex=1 margin-left=tabBand
+          image "symbol:photo"
+          text "Scroll"
         button role="tab" aria-controls="panel-keyboard" aria-selected=(nav.tab == "keyboard") press=selectTab("keyboard") testId="tab-keyboard" -exact-layout-transition=spring flex=1
           image "symbol:icon.keyboard"
           text "Keyboard"
-        button role="tab" aria-controls="panel-arrangement" aria-selected=(nav.tab == "arrangement") press=selectTab("arrangement") testId="tab-arrangement" -exact-layout-transition=spring flex=1
-          image "symbol:icon.split"
-          text "Arrange"
 
-// The three facts and the viewport, printed so a screenshot is its own evidence.
+// The posture in words, then the three facts and the viewport, so a screenshot is its own evidence. Each line keeps to
+// one line whatever it says, so the claims below never move when a fact changes.
 component Facts
   props
     viewport: Viewport
   view
-    column padding-left=16 padding-right=16 padding-top=12 gap=2
-      text "Fold" class=Title padding=0 testId="fold-title"
-      row gap=8 align-items="baseline"
-        text "device-posture" class=Note padding=0
-        text viewport.devicePosture class=Fact testId="fact-posture"
-      row gap=8 align-items="baseline"
-        text "horizontal-viewport-segments" class=Note padding=0
-        text `${viewport.horizontalViewportSegments}` class=Fact testId="fact-h"
-      row gap=8 align-items="baseline"
-        text "vertical-viewport-segments" class=Note padding=0
-        text `${viewport.verticalViewportSegments}` class=Fact testId="fact-v"
-      row gap=8 align-items="baseline"
-        text "viewport" class=Note padding=0
-        text `${viewport.width}×${viewport.height}` class=Fact testId="fact-size"
+    column padding-left=12 padding-right=12 padding-top=12 padding-bottom=6 gap=10
+      text "Fold" class=Title padding=0 padding-left=12 testId="fold-title"
+      column class=Card gap=4 testId="fold-readout"
+        text postureSaid(viewport) font-size=15 font-weight=600 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="fact-said"
+        row gap=4 align-items="baseline" white-space="nowrap" overflow="hidden"
+          text "posture" class=Note font-size=12 padding=0
+          text viewport.devicePosture class=Fact font-size=13 testId="fact-posture"
+        row gap=12 align-items="baseline" white-space="nowrap" overflow="hidden"
+          row gap=4 align-items="baseline" flex-shrink=0
+            text "across" class=Note font-size=12 padding=0
+            text `${viewport.horizontalViewportSegments}` class=Fact font-size=13 testId="fact-h"
+          row gap=4 align-items="baseline" flex-shrink=0
+            text "down" class=Note font-size=12 padding=0
+            text `${viewport.verticalViewportSegments}` class=Fact font-size=13 testId="fact-v"
+        row gap=4 align-items="baseline" white-space="nowrap" overflow="hidden"
+          text "viewport" class=Note font-size=12 padding=0
+          text `${viewport.width}×${viewport.height}` class=Fact font-size=13 testId="fact-size"
 
 component ItemList
   props
@@ -494,17 +537,19 @@ component ItemList
     selected: number
     choose: action
   view
-    scroll flex=1 min-height=0 width="100%" testId="item-list"
-      column padding=12 gap=8
-        for item in items key=item.id
-          button press=choose(item.id) testId=`item-${item.id}` class=Card display="flex" flex-direction="column" gap=3 align-items="flex-start" background-color=(item.id == selected ? "AccentColor" : "-exact-secondary-background") text-align="start"
-            text item.title font-size=16 font-weight=600 color=(item.id == selected ? "AccentColorText" : "-exact-label")
-            text item.summary font-size=13 color=(item.id == selected ? "AccentColorText" : "-exact-secondary-label")
+    column padding=12 gap=8
+      for item in items key=item.id
+        button press=choose(item.id) testId=`item-${item.id}` class=Card display="flex" flex-direction="column" gap=3 align-items="flex-start" background-color=(item.id == selected ? "AccentColor" : "-exact-secondary-background") text-align="start"
+          text item.title font-size=16 font-weight=600 color=(item.id == selected ? "AccentColorText" : "-exact-label")
+          text item.summary font-size=13 color=(item.id == selected ? "AccentColorText" : "-exact-secondary-label")
 
+// The chosen claim: what to look for, why, and a way to the screen that shows it
 component Detail
   props
     items: Item[]
     selected: number
+    show: action
+    showSheet: action
   view
     scroll flex=1 min-height=0 width="100%" testId="detail-scroll"
       column padding=16 gap=10
@@ -515,3 +560,9 @@ component Detail
             column gap=12 testId="detail-body"
               for paragraph, i in item.body key=i
                 text paragraph font-size=16 line-height="24px"
+            if item.demo == "sheet"
+              button press=showSheet buttonStyle="tinted" testId="detail-demo" align-self="flex-start" margin-top=6
+                text item.demoLabel
+            if item.demo != "" and item.demo != "sheet"
+              button press=show(item.demo) buttonStyle="tinted" testId="detail-demo" align-self="flex-start" margin-top=6
+                text item.demoLabel

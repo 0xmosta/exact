@@ -1,4 +1,4 @@
-// Duo Lab's data module (LLP 1078 D8): the words and rows behind the four
+// Duo Lab's data module (LLP 1078 D8): the words and rows behind its
 // screens. Everything is generated deterministically here — no network, no
 // storage, no clock — so the bake answers every resource once and the app is
 // the same on every host and at every pose.
@@ -48,54 +48,54 @@ function paragraph(next: () => number, sentences: number): string {
 }
 
 // ------------------------------------------------------------- Fold's items
-// What a fold does to a layout, each a title, a one-line summary and a body
-// of short paragraphs (docs/recipes/foldables.md, Apple's iPhone Duo talks).
-const ITEMS: [string, string, string[]][] = [
-  ['Book and laptop', 'Folded partway, the inner display becomes two segments.', [
+// What a fold does to a layout (docs/recipes/foldables.md, Apple's iPhone Duo talks): each a claim the app shows, a line
+// on what to look for, a body of short paragraphs, and where the app shows it ("" where this screen does)
+const ITEMS: [string, string, string[], string, string][] = [
+  ['Folding makes two segments', 'Folded partway, the inner display becomes two segments.', [
     'Held like a book, the two segments sit side by side. Held like a laptop, one sits above the other.',
-    'An app learns which from its viewport: the posture is folded, and two segments count across or down. Opened flat, the display is one segment again.',
-  ]],
-  ['The band at the hinge', 'Keep controls off the fold.', [
+    'An app learns which from its viewport: the posture is folded, and two segments count across or down. Opened flat, the display is one segment again. The card at the top of the list says which this is.',
+  ], '', ''],
+  ['Controls keep off the band', 'Nothing to tap sits on the band at the hinge.', [
     'Between the segments runs a band that is hard to read and to touch.',
     'Scrolling content, such as this list or a long document, may run across it. A button, a field or a pane of controls should not.',
-  ]],
-  ['A list and its detail', 'This screen is one: the list on one segment, its detail on the other.', [
-    'On a book fold the list takes the leading segment and the detail the trailing one. On a laptop fold the list sits above and the detail below.',
+  ], '/panes', 'Panes tab'],
+  ['The list and its detail take a segment each', 'This screen is one: the list on one segment, its detail on the other.', [
+    'On a book fold the list takes the leading segment and the detail the trailing one. On a laptop fold the list sits above and the detail below. On a wide display opened flat they sit side by side.',
     'The chosen item stays chosen as the device folds and unfolds.',
-  ]],
-  ['Reading order', 'The first pane goes on the leading segment.', [
-    'Segments count from the left. In a right-to-left language the leading segment is the right one, so the first pane goes there.',
-  ]],
-  ['A pane of controls moves', 'A form keeps its width and moves as a whole.', [
+  ], '', ''],
+  ['The first pane goes on the leading segment', 'Segments count from the left; in a right-to-left language the first pane goes on the right.', [
+    'The leading segment is the one a reader starts from. Duo Lab reads left to right, so its list takes the left segment.',
+  ], '', ''],
+  ['A pane of controls moves as a whole', 'A form keeps its width: centred on one segment, on the trailing one on a book fold.', [
     'A pane of controls keeps about one panel\'s width. On one segment it is centred; on a book fold it moves to the trailing segment, near the outer display as the device closes, where the system moves an alert.',
     'It scrolls only where its controls do not fit.',
-  ]],
-  ['Controls below the fold', 'On a laptop fold, controls go on the bottom segment.', [
+  ], '/keyboard/note', 'Note sheet in Keyboard'],
+  ['Controls go on the lower segment', 'On a laptop fold, a sheet keeps to the bottom segment.', [
     'The bottom segment rests on the table, where the fingers are. A sheet there is capped at the top of that segment.',
-  ]],
-  ['Typing across a fold', 'A fold keeps what a field holds.', [
+  ], '/keyboard/note', 'Note sheet in Keyboard'],
+  ['A fold keeps what a field holds', 'Type, then fold: the text stays.', [
     'Folded like a laptop, the keyboard covers the bottom segment.',
     'The text of a field survives a change of posture. The system may still end editing as the device moves between its displays.',
-  ]],
-  ['The outer display', 'Closed, the Duo is a narrow phone.', [
-    'The outer display is one segment. The same screens lay out for it, with their bars along its side.',
-  ]],
-  ['Bars on the side', 'Bars that sit at the top and bottom of an iPhone move to the side.', [
+  ], '/keyboard/note', 'Note sheet in Keyboard'],
+  ['Closed, the Duo is a narrow phone', 'The outer display is one segment, as narrow as a phone.', [
+    'The same screens lay out for the outer display, with their bars along its side.',
+  ], '', ''],
+  ['Bars move to the side', 'On the outer display and in landscape, the bars run along the side.', [
     'On the outer display and on the inner display in landscape, navigation and tab bars move into a strip along the side of the device, where they are easier to reach.',
     'The strip stays on the same side of the device in right-to-left languages, and the content adapts around it.',
-  ]],
-  ['Safe areas', 'Content stays clear of the bars and the display\'s corners.', [
-    'The side strip and the bars inset the safe area. A background may reach under them; text and controls stay inside.',
-  ]],
-  ['Sheets on the inner display', 'A sheet is centred on the inner display.', [
-    'On the inner display a sheet is centred by default and its toolbar stays horizontal. On the outer display a sheet\'s toolbar runs down its side.',
-  ]],
-  ['The margins are the system\'s', 'Content keeps to the layout margins of the column it is in.', [
+  ], '/arrangement', 'Arrange tab'],
+  ['Content stays clear of the bars and corners', 'A background may reach under the bars; text and controls stay inside.', [
+    'The side strip, the bars and the display\'s rounded corners inset the safe area.',
+  ], '/images', 'Pictures in Scroll'],
+  ['A sheet moves to one side on a book fold', 'Flat, a sheet is centred along the bottom; folded like a book, it rises on the leading segment.', [
+    'The system places a sheet. On the inner display opened flat it is centred, its toolbar horizontal; folded like a book it moves to the leading segment.',
+  ], 'sheet', 'Open a sheet'],
+  ['Content keeps to the column\'s margins', 'Text and rows keep to the margins of the column they are in.', [
     'On a book fold the detail column keeps the system\'s 20-point margin from the band, and a screen\'s title and content keep to the same margins.',
-  ]],
+  ], '/keyboard', 'Keyboard tab'],
 ];
 function items() {
-  return ITEMS.map(([title, summary, body], i) => ({ id: i + 1, title, summary, body }));
+  return ITEMS.map(([title, summary, body, demo, demoLabel], i) => ({ id: i + 1, title, summary, body, demo, demoLabel }));
 }
 
 // ---------------------------------------------------------- Images' rows

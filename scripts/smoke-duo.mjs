@@ -402,6 +402,9 @@ async function suite({ open: openSession, check: record }, reset) {
     const list = box(l, 'pane-list'), detail = box(l, 'pane-detail'), end = await routesEnd(s, l, tag);
     const on = (pane, r, full) => pane && (full ? near(pane.x, r[0]) && near(pane.w, l.viewport.w) && onGrid(pane.y, r[1]) && onGrid(pane.h, Math.min(r[1] + r[3], end) - r[1]) : onGrid(pane.x, r[0]) && onGrid(pane.w, r[2]) && near(pane.y, r[1]) && near(pane.h, end - r[1]));
     if (segs?.length === 2 && (h === 2 || v === 2)) check(on(list, segs[0], v === 2) && on(detail, segs[1], v === 2), `${tag}: the panes sit on the segments ${JSON.stringify(segs)} (${h}×${v}) above ${end}: list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`);
+    // One segment: side by side where the window is at least 700 points wide, in the halves the Duo's segments take (the
+    // 40-point band between them), else the list above the detail
+    else if (l.viewport.w >= 700) check(list && detail && near(list.x, 0) && onGrid(list.w, l.viewport.w / 2 - 20) && onGrid(detail.x, l.viewport.w / 2 + 20) && onGrid(detail.x + detail.w, l.viewport.w) && near(detail.y, list.y) && onGrid(detail.y + detail.h, end), `${tag}: the list beside the detail, the halves of a book fold, ending with the routes at ${end}: list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`);
     else check(list && detail && near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && detail.y >= list.y + list.h - 0.01 && onGrid(detail.y + detail.h, end), `${tag}: one pane, the list above the detail, ending with the routes at ${end}: list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`);
     check(text('detail-title') === chosen, `${tag}: the selection survived: ${text('detail-title')} (was ${chosen})`);
   };
@@ -431,7 +434,7 @@ async function suite({ open: openSession, check: record }, reset) {
     });
     check(on.length === 0, `${tag}: no control on the band ${JSON.stringify(band)}: ${JSON.stringify(on.map((m) => ({ id: m.testId ?? m.id, x: m.x, y: m.y, w: m.w, h: m.h })))}`);
   };
-  /** Combinations and the note screen are each one pane that does not scroll, which a fold moves
+  /** The note screen is one pane that does not scroll, which a fold moves
    * (docs/recipes/foldables.md): in layout `l` at hinge `deg`, box `id` keeps to the trailing segment on a book fold,
    * and fully open it is centred. */
   const paneMoves = (l, id, tag, deg) => {
@@ -770,7 +773,7 @@ async function suite({ open: openSession, check: record }, reset) {
       try {
         where = `reading-${tag}`;
         await pose(s, deg);
-        await s.tap('tab-images'); await settle(s);
+        await s.type('root', '/images'); await settle(s);
         const imageGutters = async (phase) => {
           const l = await s.layout(), list = box(l, 'image-list');
           const top = list?.port?.[1] ?? list?.y ?? 0, end = top + (list?.port?.[3] ?? list?.h ?? 0);
@@ -784,7 +787,7 @@ async function suite({ open: openSession, check: record }, reset) {
         await imageGutters(`${where}-images`);
         await s.tap('image-list', { wheel: [0, 800] }); await settle(s);
         await imageGutters(`${where}-images-scrolled`);
-        await s.tap('tab-reflow'); await settle(s);
+        await s.type('root', '/reflow'); await settle(s);
         gutter((await facts(s, where)).l, 'document', 'reflow-scroll', where);
         // Open the route after choosing its pose to measure gutters independently of panel-switch navigation
         await s.type('root', '/keyboard'); await settle(s);
@@ -800,6 +803,10 @@ async function suite({ open: openSession, check: record }, reset) {
 
   // 3. Duo Lab's authored fold, image, text and combination screens.
   if (leg('lab')) {
+    // Duo Lab's authored cases across folds, each from the device opened flat; then upright and open for the drive below
+    const authored = await runTests({ host: 'ios', app: 'duo-lab', chrome: 'platform', file: resolve(ROOT, 'scripts/duo/fold.test.contract') });
+    check(authored.passed === authored.results.length, `Duo Lab's fold cases: ${authored.results.flatMap(t => t.failures).join(', ')}`);
+    reset.hinge();
     const s = await open({ host: 'ios', app: 'duo-lab' });
     try {
       where = 'lab';
@@ -812,9 +819,11 @@ async function suite({ open: openSession, check: record }, reset) {
         await foldScreen(s, l, tag, deg, chosen);
         if (folded(deg)) await offBand(s, l, tag);
       });
-      // Images: a virtualized list of image rows, folded mid-scroll, twice.
-      await s.tap('tab-images'); await settle(s);
-      check(byTestId(await s.tree(), 'screen-images') != null, 'the Images tab opened');
+      // Pictures: a virtualized list of image rows, folded mid-scroll, twice, opened from the Scroll tab's list.
+      await s.tap('tab-scroll'); await settle(s);
+      check(byTestId(await s.tree(), 'screen-scroll') != null, 'the Scroll tab opened');
+      await s.tap('open-images'); await settle(s);
+      check(byTestId(await s.tree(), 'screen-images') != null, 'the Pictures screen opened');
       // The row under the list's top edge, where its port begins below UIKit's bar, and how far up it sits: a fold keeps both.
       const edge = (l) => box(l, 'image-list')?.port?.[1];
       const anchor = (l) => {
@@ -846,9 +855,10 @@ async function suite({ open: openSession, check: record }, reset) {
         }
         await s.tap('image-list', { wheel: [0, -100000] }); await settle(s);
       });
-      // Reflow: the document reflows to each panel's width; the offset survives.
-      await s.tap('tab-reflow'); await settle(s);
-      check(byTestId(await s.tree(), 'screen-reflow') != null, 'the Reflow tab opened');
+      // The long document: it reflows to each panel's width; the offset survives. Back to the Scroll tab's list, and on.
+      await s.back(); await settle(s);
+      await s.tap('open-reflow'); await settle(s);
+      check(byTestId(await s.tree(), 'screen-reflow') != null, 'the long document opened');
       await eachPose(s, 'reflow', async ({ l }, tag, deg) => {
         const doc = box(l, 'document');
         check(doc && doc.w > 0 && doc.w <= l.viewport.w - l.env['safe-area-inset-right'] && doc.h > l.viewport.h, `${tag}: the document fills its panel's width ${JSON.stringify(doc)} in ${JSON.stringify(l.viewport)}`);
@@ -866,12 +876,11 @@ async function suite({ open: openSession, check: record }, reset) {
         }
         await s.tap('reflow-scroll', { wheel: [0, -100000] }); await settle(s);
       });
-      // Combinations: a pushed route, its sheet, the keyboard, then a fold.
-      await s.tap('tab-combos'); await settle(s);
-      check(byTestId(await s.tree(), 'screen-combos') != null, 'the Combinations tab opened');
-      await eachPose(s, 'combos', async ({ l: l0 }, tag, deg) => {
+      // The note sheet, from the Keyboard tab: a pushed route, its sheet, the keyboard, then a fold.
+      await s.tap('tab-keyboard'); await settle(s);
+      check(byTestId(await s.tree(), 'screen-keyboard') != null, 'the Keyboard tab opened');
+      await eachPose(s, 'note', async ({ l: l0 }, tag, deg) => {
         if (folded(deg)) await offBand(s, l0, tag);
-        paneMoves(l0, 'combos-title', tag, deg);
         await s.tap('open-note'); await settle(s);
         let t = await s.tree();
         check(byTestId(t, 'screen-note') != null && byTestId(t, 'note-sheet') != null, `${tag}: the note screen pushed with its sheet`);
@@ -913,9 +922,9 @@ async function suite({ open: openSession, check: record }, reset) {
         check((await s.state()).slots.noteFocused === false, `${tag}: dismiss ended editing`);
         await s.tap('note-back'); await settle(s);
         t = await s.tree();
-        check(byTestId(t, 'screen-combos') != null && byTestId(t, 'screen-note') == null, `${tag}: back popped the note screen`);
+        check(byTestId(t, 'screen-keyboard') != null && byTestId(t, 'screen-note') == null, `${tag}: back popped the note screen`);
         const echo = byTestId(t, 'draft-echo')?.props.text;
-        check(echo === `Draft so far: ${title} / ${draft}`, `${tag}: the draft is echoed on the Combinations screen: ${echo}`);
+        check(echo === `Draft so far: ${title} / ${draft}`, `${tag}: the draft is echoed on the Keyboard screen: ${echo}`);
       });
     } catch (e) { check(false, `duo-lab: ${e.message}`); } finally { await s.close(); }
   }
@@ -1269,8 +1278,8 @@ async function suite({ open: openSession, check: record }, reset) {
    * the band; the sheet stops at the lower segment's top and ends with the routes, then rides on the keyboard below the
    * header; and a fold to 90° with the keyboard up keeps the title's text and focus and the sheet's place. */
   const laptop = async (s, tag) => {
-    await s.tap('tab-combos'); await settle(s);
-    await offBand(s, await s.layout(), `${tag} combos`);
+    await s.tap('tab-keyboard'); await settle(s);
+    await offBand(s, await s.layout(), `${tag} keyboard`);
     await s.tap('open-note'); await settle(s);
     let l = await s.layout();
     const lower = l.env['viewport-segments'][1], sheet = box(l, 'note-sheet'), end = await routesEnd(s, l, tag);

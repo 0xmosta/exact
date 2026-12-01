@@ -1,0 +1,110 @@
+// Duo Lab's cases that need no fold, each named for what the app shows. A fold needs an iPhone Duo simulator's hinge,
+// so the cases across folds are `scripts/duo/fold.test.contract`, which `bun scripts/smoke.mjs duo` runs with the rest
+// of its checks at every pose. The claims of reading order, bars, corners and margins have no test of their own.
+
+test "the Fold screen says the posture, flat"
+  expect text "fact-said" == "Flat: one segment"
+  expect text "fact-posture" == "continuous"
+  expect text "fact-h" == "1"
+  expect text "fact-v" == "1"
+
+test "flat and wide, the list and its detail take a book fold's halves" on web
+  size 951x669
+  expect layout "pane-list" left == 0
+  expect layout "pane-list" right == 455.5 within 0.5
+  expect layout "pane-detail" left == 495.5 within 0.5
+  expect layout "pane-detail" right == 951
+  expect layout "pane-detail" top == layout "pane-list" top
+
+// Upright, 669 points wide, as a laptop fold stacks them, so that fold moves neither
+test "flat and upright or narrow, the list sits above its detail" on web
+  size 466x678
+  expect layout "pane-list" width == 466
+  expect layout "pane-detail" width == 466
+  expect layout "pane-list" bottom <= layout "pane-detail" top
+  resize 669x951
+  clock settle
+  expect layout "pane-list" width == 669
+  expect layout "pane-list" bottom <= layout "pane-detail" top
+
+test "each claim's link opens the screen that shows it"
+  tap "item-2"
+  tap "detail-demo"
+  clock settle
+  expect state nav.tab == "panes"
+  expect tree has "screen-panes"
+  tap "tab-fold"
+  tap "item-6"
+  expect text "detail-title" == "Controls go on the lower segment"
+  tap "detail-demo"
+  clock settle
+  expect state nav.tab == "keyboard"
+  expect tree has "note-sheet"
+  tap "note-back"
+  clock settle
+  tap "tab-fold"
+  tap "item-9"
+  tap "detail-demo"
+  clock settle
+  expect state nav.tab == "arrangement"
+  expect tree has "arrangement-1-screen"
+  tap "tab-fold"
+  tap "item-10"
+  tap "detail-demo"
+  clock settle
+  expect state nav.tab == "scroll"
+  expect tree has "image-list"
+  tap "tab-fold"
+  tap "item-12"
+  tap "detail-demo"
+  clock settle
+  expect state nav.tab == "keyboard"
+  expect tree has "keyboard-checks"
+
+// The link under the sheet takes a tap again only once Done has closed it
+test "the sheet claim opens a sheet that Done closes"
+  tap "item-11"
+  expect text "detail-title" == "A sheet moves to one side on a book fold"
+  tap "detail-demo"
+  clock settle
+  expect layout "fold-sheet-done" width >= 1
+  tap "fold-sheet-done"
+  clock settle
+  tap "detail-demo"
+  clock settle
+  expect layout "fold-sheet-done" width >= 1
+  tap "fold-sheet-done"
+  clock settle
+
+test "five tabs, each with its screen"
+  tap "tab-panes"
+  expect tree has "screen-panes"
+  tap "tab-arrangement"
+  expect tree has "arrangement-1-screen"
+  tap "tab-scroll"
+  expect tree has "screen-scroll"
+  tap "tab-keyboard"
+  expect tree has "screen-keyboard"
+  tap "tab-fold"
+  expect tree has "screen-fold"
+
+test "Scroll's list opens the pictures and the long document"
+  tap "tab-scroll"
+  tap "open-images"
+  clock settle
+  expect tree has "image-list"
+  back
+  clock settle
+  tap "open-reflow"
+  clock settle
+  expect tree has "document"
+
+test "the note sheet's draft comes back to the Keyboard tab"
+  tap "tab-keyboard"
+  tap "open-note"
+  clock settle
+  type "note-title-input" "Fold"
+  type "note-textarea" "keeps this"
+  tap "note-back"
+  clock settle
+  expect text "draft-echo" == "Draft so far: Fold / keeps this"
