@@ -38,14 +38,14 @@ package final class KeyboardSampleIOS {
         return sampler
     }
 
-    /// The scrollers whose interactive drags hold this window's dismiss padding, oldest first, each with what gives its
-    /// padding in the window's points (`hold`).
+    /// The scrollers whose pans are under way in this window, oldest first, each with what gives its padding in the
+    /// window's points (`hold`): those in an interactive mode hold its dismiss padding and the keys follow them.
     private var holds: [(scroll: Held, padding: () -> CGFloat)] = []
     private struct Held { weak var scroll: UIScrollView? }
     /// Whether a drag holds the padding now, holders that left the window dropped first: while one does, the keys may
     /// be following it.
     package func holdsNow() -> Bool {
-        prune()
+        if prune() { settlePadding() }
         return !holds.isEmpty
     }
     /// The bar's field the keys carried as this window's drags began (`KeyboardDrag.Carried`): decided by the first of
@@ -90,6 +90,34 @@ package final class KeyboardSampleIOS {
     /// The dismiss padding Exact last wrote for this window.
     package var dismissPadding: CGFloat { following.keyboardLayoutGuide.keyboardDismissPadding }
 
+    /// Whether a pan under way here is on a scroll view whose mode the keys follow.
+    package var followsFinger: Bool {
+        if prune() { settlePadding() }
+        return holds.contains { $0.scroll.scroll.map(KeyboardDrag.interactive) ?? false }
+    }
+
+    /// Writes the padding again from the pans under way, their modes and paddings as they are now: at a batch's end,
+    /// once per window, with every change the batch made. Nothing while no pan is under way.
+    package func settle() {
+        guard !holds.isEmpty || !waiting.isEmpty else { return }
+        settlePadding()
+    }
+
+    /// Runs `work` on the main queue's next turn once no pan here is one the keys follow, after UIKit has ended the
+    /// drag and set the keyboard's end; on the next turn too if none is now.
+    package func whenFree(_ work: @escaping () -> Void) {
+        waiting.append(work)
+        releaseWaiting()
+    }
+    private var waiting: [() -> Void] = []
+
+    private func releaseWaiting() {
+        guard !waiting.isEmpty, !followsFinger else { return }
+        let work = waiting
+        waiting = []
+        DispatchQueue.main.async { work.forEach { $0() } }
+    }
+
     /// Writes the newest holder's padding, dropping holders that left the window; a write only on change, as one that
     /// leaves the guide's value as it was does nothing.
     private func settlePadding() {
@@ -99,11 +127,16 @@ package final class KeyboardSampleIOS {
         let padding = holds.last(where: { $0.scroll.scroll.map(KeyboardDrag.interactive) ?? false })?.padding() ?? 0
         let guide = following.keyboardLayoutGuide
         if guide.keyboardDismissPadding != padding { guide.keyboardDismissPadding = padding }
+        releaseWaiting()
     }
 
-    private func prune() {
-        let window = following.window
+    /// Drops the pans whose scroll views left the window, saying whether there were any: whoever drops one settles the
+    /// padding after it, so the last one's goes with it.
+    @discardableResult
+    private func prune() -> Bool {
+        let window = following.window, count = holds.count
         holds.removeAll { $0.scroll.scroll.map { $0.window !== window } ?? true }
+        return holds.count != count
     }
 
     /// The keyboard now, `nil` while none shows or the sampler is out of its window.

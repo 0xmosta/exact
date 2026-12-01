@@ -67,11 +67,25 @@ final class KeyboardDismissIOSTests: XCTestCase {
         XCTAssertTrue(sampler.holdsNow(), "the drag keeps its place among the window's")
         p.apply(wireBatch([["op": "props", "id": 2, "set": ["keyboardDismissMode": "interactive-with-accessory"], "clear": []]]))
         XCTAssertEqual(sampler.dismissPadding, 150, "and takes it back as the mode returns")
+        // A padding committed under the finger settles with its batch, alone or with the mode it comes with
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["overflow_y": "scroll", "keyboard_dismiss_padding": 60.0]]]))
+        XCTAssertEqual(sampler.dismissPadding, 60, "a new padding under the finger")
         p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["keyboardDismissMode"]]]))
         XCTAssertEqual(scroll.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "cleared: UIKit's")
         XCTAssertEqual(sampler.dismissPadding, 0, "cleared under the finger")
-        drag.track(.ended)
-        XCTAssertFalse(sampler.holdsNow())
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["keyboardDismissMode": "interactive"], "clear": []],
+                           ["op": "style", "id": 2, "style": ["overflow_y": "scroll", "keyboard_dismiss_padding": 90.0]]]))
+        XCTAssertEqual(sampler.dismissPadding, 90, "a mode and a padding in one batch: the new padding")
+        // The scroller removed mid-drag: its window lets go of it, and a reveal the drag held is paid, though the node
+        // has left the presenter
+        p.holdReveal()
+        p.apply(wireBatch([["op": "children", "id": 1, "ids": []], ["op": "destroy", "id": 2]]))
+        XCTAssertEqual(sampler.dismissPadding, 0, "the batch that took the scroller out of the window lets go of its padding")
+        XCTAssertTrue(p.revealOwed, "the reveal waits for the main queue's next turn")
+        drag.track(.cancelled)
+        XCTAssertFalse(sampler.holdsNow(), "the drag lets go of the padding")
+        XCTAssertFalse(p.interactiveKeyboardDrag, "no drag the keys follow is under way")
+        waitFor("the reveal the drag held is paid", cap: 3) { !p.revealOwed }
     }
 
     private final class Tops: NSObject {
@@ -225,18 +239,18 @@ final class KeyboardDismissIOSTests: XCTestCase {
         olderDrag.track(.began)
         newerDrag.track(.began)
         sampler.carried = KeyboardDrag.Carried(field: field, offset: 50)
-        newerDrag.track(.changed)
+        sampler.settle()
         XCTAssertEqual(sampler.dismissPadding, 50, "the newest drag's, the carried field's top outside its scroller")
         older.keyboardDismissMode = .none
-        olderDrag.track(.changed)
+        sampler.settle()
         older.keyboardDismissMode = .interactive
-        olderDrag.track(.changed)
+        sampler.settle()
         XCTAssertEqual(sampler.dismissPadding, 50, "a drag whose dismissal changed and came back keeps its place")
         newer.keyboardDismissMode = .onDrag
-        newerDrag.track(.changed)
+        sampler.settle()
         XCTAssertEqual(sampler.dismissPadding, 0, "the drag before, whose scroller holds the field, takes only its own padding")
         older.keyboardDismissMode = .none
-        olderDrag.track(.changed)
+        sampler.settle()
         XCTAssertEqual(sampler.dismissPadding, 0, "none whose drags the keys follow")
         XCTAssertNotNil(sampler.carried, "kept while the drags hold the padding")
         XCTAssertTrue(field.resignFirstResponder())

@@ -201,8 +201,8 @@ final class KeyboardSheetIOSTests: XCTestCase {
 
     /// A dialog sheet's editor: the page is not avoided under it (the sheet
     /// ends at the keys itself), and the app still reads what they cover. The
-    /// sheet's scroller keeps UIKit's `.none` while the editor holds the keys
-    /// (LLP 1115.000 D9.1).
+    /// sheet's scroller takes the dialog's `keyboardDismissMode`, UIKit's
+    /// `.none` unsaid (LLP 1115.000 D9.1).
     func testADialogSheetsEditorStillTellsTheKeyboardHeight() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "a sheet and the system keyboard need the hosted app's window scene")
@@ -219,8 +219,12 @@ final class KeyboardSheetIOSTests: XCTestCase {
             ((try? self.viewport()["keyboardHeight"] as? Double) ?? 0) > 100
         }
         XCTAssertEqual(p.keyboardInset, 0, "the page under a dialog sheet is not avoided")
-        let sheet = try XCTUnwrap(p.dialogHost.top as? DialogSheetController)
-        XCTAssertEqual(sheet.scroller.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "the sheet's scroller: UIKit's")
+        let sheet = try XCTUnwrap(p.dialogHost.top as? DialogSheetController), dialog = try XCTUnwrap(sheet.dialog)
+        XCTAssertEqual(sheet.scroller.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "the sheet's scroller, unsaid: UIKit's")
+        p.apply(wireBatch([["op": "props", "id": Int(dialog.id), "set": ["keyboardDismissMode": "interactive"], "clear": []]]))
+        XCTAssertEqual(sheet.scroller.keyboardDismissMode, .interactive, "the dialog's mode")
+        p.apply(wireBatch([["op": "props", "id": Int(dialog.id), "set": [:], "clear": ["keyboardDismissMode"]]]))
+        XCTAssertEqual(sheet.scroller.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "cleared: UIKit's")
         let hidden = expectation(forNotification: UIResponder.keyboardDidHideNotification, object: nil)
         field.resignFirstResponder()
         wait(for: [hidden], timeout: 10)

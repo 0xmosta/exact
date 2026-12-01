@@ -99,6 +99,9 @@ final class NodePaintExtras {
 }
 
 final class NodeExtras {
+    /// The scroll view that scrolls its overflow other than its own: the page's, a route's page or a dialog's sheet
+    /// (`KeyboardDrag.bind`).
+    weak var pageScroller: UIScrollView?
     var nativeActiveRefusals: [String: String] = [:]
     /// The tint its authored `accent-color` gives its subtree (`applyAccentTint`)
     var authoredAccentTint: UIColor?
@@ -590,6 +593,11 @@ extension NodeView {
     package var reach: UIEdgeInsets { extras?.reach ?? .zero }
     /// Its extension (`setExtension`), nil while its picture is not mirrored.
     package var boxExtension: BoxExtension? { extras?.boxExtension }
+    /// The scroll view that scrolls its overflow other than its own (`NodeExtras.pageScroller`).
+    var pageScroller: UIScrollView? {
+        get { extras?.pageScroller }
+        set { if newValue !== pageScroller { more.pageScroller = newValue } }
+    }
     /// Whether the kernel has given its reach (`NodeExtras.reachGiven`).
     package var reachGiven: Bool { extras?.reachGiven ?? false }
     /// Whether it reaches past its top or bottom.

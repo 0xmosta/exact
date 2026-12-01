@@ -690,6 +690,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         #endif
         presenter.session?.natives.leaving(dialog)
         controller.scroller.addSubview(dialog)
+        KeyboardDrag.bind(controller.scroller, to: dialog) // It scrolls the dialog's overflow
         presenter.session?.natives.moved(dialog)
         controller.paintBackdrop()
         dialog.isHidden = false
@@ -742,6 +743,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         dismiss(entry, animated: animated, cancelled: false)
     }
     private func dismiss(_ entry: Entry, animated: Bool, cancelled: Bool) {
+        KeyboardDrag.bind(entry.controller.scroller, to: nil) // retired: no longer the dialog's
         // The top layer leaves as HTML's does, at once: the author's exit is its motion.
         let animated = animated && !entry.controller.topLayer
         if entry.dialog.pressContact?.responderContact?.routesBubbledPress == true { entry.dialog.cancelPressContact() }

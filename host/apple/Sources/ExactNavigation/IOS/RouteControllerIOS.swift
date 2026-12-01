@@ -435,6 +435,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             followTopEdge(contentScrollView(for: .top))
         } else if !usesPageViewport, let scroll = contentViewport {
             contentViewport = nil
+            KeyboardDrag.bind(scroll, to: nil) // retired: no longer the route's
             keyboardInset.apply(0, to: scroll)
             node.movingRoute(into: view) { view.addSubview(node) }
             scroll.removeFromSuperview()

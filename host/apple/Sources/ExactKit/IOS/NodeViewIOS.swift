@@ -566,6 +566,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// The view is gone: no load in flight may report for it.
     package func forget() {
         layoutHits = nil
+        if let outer = pageScroller { KeyboardDrag.bind(outer, to: nil) } // the scroller that scrolled for it is no longer its
         ControlBars.detach(self)
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
         cancelPressContact()

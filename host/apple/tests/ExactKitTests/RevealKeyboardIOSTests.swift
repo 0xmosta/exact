@@ -559,8 +559,9 @@ final class RevealKeyboardIOSTests: XCTestCase {
         p.viewport.addSubview(scroll)
         scroll.addSubview(node)
         owner.scroll = scroll
-        // The presenter counts the drags of scroll views bound to its nodes
-        KeyboardDrag.bind(scroll, to: owner)
+        // The window follows the pans under way on its scroll views
+        KeyboardSampleIOS.install(in: window)
+        let drag = KeyboardDrag.bind(scroll, to: owner)
         let field = UITextField(frame: node.bounds)
         node.addSubview(field)
         window.makeKeyAndVisible()
@@ -571,22 +572,23 @@ final class RevealKeyboardIOSTests: XCTestCase {
         while Date() < until { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         for dismissal in [UIScrollView.KeyboardDismissMode.interactive, .interactiveWithAccessory] {
             scroll.keyboardDismissMode = dismissal
-            for (tracking, dragging) in [(true, false), (false, true)] {
-                scroll.simulatedTracking = tracking
-                scroll.simulatedDragging = dragging
-                scroll.contentOffset = .zero
-                p.revealEditorAsTheKeysMove()
-                p.revealSettledEditor()
-                XCTAssertEqual(scroll.contentOffset, .zero, "mode \(dismissal.rawValue), tracking \(tracking), dragging \(dragging): the finger owns the offset")
-            }
+            drag.track(.began)
+            scroll.contentOffset = .zero
+            p.revealEditorAsTheKeysMove()
+            p.revealSettledEditor()
+            XCTAssertEqual(scroll.contentOffset, .zero, "mode \(dismissal.rawValue): the finger owns the offset")
         }
-        scroll.simulatedTracking = false
-        scroll.simulatedDragging = false
-        p.keyboardDragEnded()
+        drag.track(.ended)
         XCTAssertEqual(scroll.contentOffset, .zero, "the reveal the drag held waits for the main queue's next turn")
         waitFor("the reveal the drag held runs as it ends", cap: 5) { scroll.contentOffset.y > 0 }
+        // A touch that rests and lifts without a pan is no drag, as UIKit's keys follow only a pan: the reveal runs
         scroll.contentOffset = .zero
         scroll.simulatedTracking = true
+        p.revealEditorAsTheKeysMove()
+        XCTAssertGreaterThan(scroll.contentOffset.y, 0, "a touch that never pans holds no reveal")
+        scroll.simulatedTracking = false
+        drag.track(.began)
+        scroll.contentOffset = .zero
         scroll.keyboardDismissMode = .onDrag
         p.revealEditorAsTheKeysMove()
         XCTAssertGreaterThan(scroll.contentOffset.y, 0, "a scroller that dismisses the keyboard on drag does not stop the reveal")
@@ -599,7 +601,19 @@ final class RevealKeyboardIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset, .zero, "the finger owns the offset again")
         p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["keyboardDismissMode"]]]))
         XCTAssertEqual(scroll.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "cleared: UIKit's")
-        XCTAssertGreaterThan(scroll.contentOffset.y, 0, "the held reveal runs after the batch that cleared the mode")
+        XCTAssertEqual(scroll.contentOffset, .zero, "the reveal the drag held waits for the main queue's next turn")
+        waitFor("the held reveal runs after the batch that cleared the mode", cap: 5) { scroll.contentOffset.y > 0 }
+        // A mode cleared and restored before the main queue's next turn: the reveal waits for the pan's end, and runs then
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["keyboardDismissMode": "interactive"], "clear": []]]))
+        scroll.contentOffset = .zero
+        p.revealEditorAsTheKeysMove()
+        p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["keyboardDismissMode"]]]))
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["keyboardDismissMode": "interactive"], "clear": []]]))
+        waitForMainQueue("the reveal queued as the mode was cleared has had its turn")
+        XCTAssertEqual(scroll.contentOffset, .zero, "the finger owns the offset while the restored mode follows it")
+        XCTAssertTrue(p.revealOwed, "the reveal still waits")
+        drag.track(.ended)
+        waitFor("the reveal runs as the pan ends", cap: 5) { scroll.contentOffset.y > 0 && !p.revealOwed }
     }
 
     func testAHostedNativeEditorIsRevealedWhenTheKeyboardMoves() throws {
@@ -729,9 +743,7 @@ private final class KeyboardGuideFixture {
 
 private final class KeyboardDragScroll: ScrollView {
     var simulatedTracking = false
-    var simulatedDragging = false
     override var isTracking: Bool { simulatedTracking }
-    override var isDragging: Bool { simulatedDragging }
 }
 
 #endif

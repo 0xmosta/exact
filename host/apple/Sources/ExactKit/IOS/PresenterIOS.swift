@@ -237,8 +237,6 @@ package final class Presenter {
     package var keyboardEndFrame: CGRect?
     /// A reveal of the focused editor an interactive keyboard drag held (`payOwedReveal`).
     var revealOwed = false
-    /// The scroll views bound to this presenter's nodes (`KeyboardDrag.bind`), each held by its scroll view.
-    let keyboardDrags = NSHashTable<KeyboardDrag>.weakObjects()
     /// The first root, as of the last batch, whose overflow the session's page scrolls.
     private(set) weak var documentRoot: NodeView? {
         didSet { KeyboardDrag.bind(viewport, to: documentRoot) } // A destroyed root has already read nil
@@ -1279,6 +1277,7 @@ package final class Presenter {
         navigation.batchApplied(batch, rowsOnly: rowsOnly)
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.sync() }
+        keyboardSampler?.settle() // the window's padding, from the pans under way, once the batch's scrollers stand
         #endif
         keyboardToolbars.finishBackendChange()
         afterBatch { [weak self] in
