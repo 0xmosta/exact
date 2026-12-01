@@ -1,27 +1,33 @@
 #!/usr/bin/env bun
-// The scroll render bench (LLP 1144 D6, D7), on an iOS simulator.
+// The scroll render bench (LLP 1144 D6, D7), on an iOS simulator. README.md says what each job holds.
 //   bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]
-// `known` holds the scroll-feel recorder's render inventory (host/apple/feel/render.m) and a stopped recording's
-// (RenderInventoryIOS.swift) to one vocabulary on the screen of known counts (app.contract): it launches the app
-// with the recorder taking inventories at rest, waits for the trace of the recording the screen makes of itself,
-// reads the recorder's inventory, and fails unless the two agree with each other and with the screen's features.
-// Without --sim it makes a simulator on the pinned device and runtime and deletes it after; without --bundle it
-// builds the app from this checkout. It writes trace.jsonl, recording.json and known.json to its output directory.
+//   bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]
+// Without --sim it makes a simulator on the pinned device and runtime and deletes it after.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { recorderEnv } from '../../host/apple/feel/probe.mjs';
+import { readTree } from '../../host/apple/elements.mjs';
+import { openTouches } from '../../host/apple/touches.mjs';
+import { cases, HOURLY, inks, MIN_FLING_TRAVEL, REPLACE_AT, spec } from './cases.mjs';
 
 const HERE = import.meta.dirname, ROOT = resolve(HERE, '../..');
-const USAGE = 'usage: bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]';
+const USAGE = 'usage: bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]\n'
+  + '       bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]';
 /** The device and runtime the baselines are for */
 export const PINNED = { device: 'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-1' };
-const APP_ID = JSON.parse(readFileSync(join(HERE, 'app.json'), 'utf8')).id;
+export const APPS = {
+  exact: { id: JSON.parse(readFileSync(join(HERE, 'app.json'), 'utf8')).id, label: 'Exact' },
+  uikit: { id: 'dev.exact.scrollrender.uikit', label: 'UIKit' },
+};
+const PICTURES = join(HERE, 'assets/pictures');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The features the screen of known counts has (app.contract): the box shadow's mask beside the mask image, and no
- * `shadow`, since Exact casts a box shadow through a path */
+// ---- known counts (D6) ---------------------------------------------------------------------------------------------
+
+/** The features the screen of known counts has (app.contract, `Known`): the box shadow's mask beside the mask image,
+ * and no `shadow`, since Exact casts a box shadow through a path */
 export const KNOWN_FEATURES = { mask: 2, group: 1, shadow: 0, corner: 1, filter: 0, rasterize: 0, material: 1 };
 
 /** Where the recorder's inventory and the stopped recording's differ, and where either differs from the screen's
@@ -47,29 +53,537 @@ export function agreement(recorded, stopped, known = KNOWN_FEATURES) {
   return out;
 }
 
-function run(bin, args, { env, timeout = 60_000, allowFailure = false } = {}) {
-  const r = spawnSync(bin, args, { encoding: 'utf8', env: { ...process.env, ...env }, timeout });
+async function known(bench) {
+  const app = bench.apps.exact;
+  // The screen of known counts is the Exact app's alone: it holds Exact's two inventories to each other
+  const tmp = join(simctl(['get_app_container', bench.udid, app.id, 'data']), 'tmp');
+  for (const name of existsSync(tmp) ? readdirSync(tmp) : []) if (name.startsWith('trace-recording-')) rmSync(join(tmp, name));
+  const recorder = await launch(bench, 'exact', { name: 'known', screen: 'known' }, 'rest', 'known');
+  // The screen records itself from 1.5 s to 3 s after it shows; its trace is saved as the recording stops
+  const saved = await until('the screen saved no recording', 30_000, () => existsSync(tmp) && readdirSync(tmp).find((n) => n.startsWith('trace-recording-')));
+  const recording = await until('the recording\'s trace was not whole', 5_000, () => { try { return JSON.parse(readFileSync(join(tmp, saved), 'utf8')); } catch { return null; } });
+  writeFileSync(join(bench.out, 'recording.json'), JSON.stringify(recording, null, 1));
+  if (!recording.render) throw new Error('the stopped recording has no render inventory: was its view in a window?');
+  const inventory = await recorder.ask({ label: 'known' });
+  const differences = inventory.settled ? agreement(inventory, recording.render) : [`the recorder's inventory did not settle in ${inventory.tries} reads`];
+  writeFileSync(join(bench.out, 'known.json'), JSON.stringify({ recorder: inventory, stopped: recording.render, differences }, null, 1));
+  console.log(differences.length ? `the inventories disagree:\n  ${differences.join('\n  ')}` : `the inventories agree: ${inventory.mounted} mounted, ${inventory.layers} shown, features ${JSON.stringify(inventory.features)}`);
+  return differences.length ? 1 : 0;
+}
+
+// ---- the cases (D7) ------------------------------------------------------------------------------------------------
+
+/** The fields of an inventory a baseline holds: its structure, never a walk's time or an object's identity */
+export function structural(inv) {
+  const { k, t, ms, tries, label, why, settled, pending, pendingSeen, visited, scroller, ...held } = inv;
+  return held;
+}
+
+/** The top, three offsets inside and the end of `scroller`'s range, in points */
+export function offsets(scroller) {
+  const top = -scroller.inset[0], end = rangeEnd(scroller);
+  return [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(top + (end - top) * f));
+}
+const rangeEnd = ({ contentSize, size, inset }) => Math.max(-inset[0], contentSize[1] + inset[2] - size[1]);
+
+/** Whether `scroller` stands at offset `y`, or at its end where `y` lies past it: a list whose rows refine their
+ * estimated heights as they show moves its end, and the recorder keeps a move within the range */
+export function reached(scroller, y) {
+  const at = scroller?.offset?.[1], end = scroller && rangeEnd(scroller);
+  return at != null && (Math.abs(at - y) <= 0.5 || (y > end && Math.abs(at - end) <= 0.5));
+}
+
+/** The rendition each source is shown as on the pinned simulator, whose display has no headroom above SDR white: an
+ * HDR one (`sdr`) as an SDR picture, or as one tagged above SDR white on a layer of standard range, which Core Animation
+ * renders in SDR (CALayer.h) */
+export const RENDITIONS = {
+  srgb: { space: 'kCGColorSpaceSRGB', bitsPerComponent: 8 },
+  p3: { space: 'kCGColorSpaceDisplayP3', bitsPerComponent: 8 },
+  deep: { space: 'kCGColorSpaceDisplayP3', bitsPerComponent: 16 },
+  gainmap: { space: 'kCGColorSpaceDisplayP3', bitsPerComponent: 8, sdr: true },
+  pq: { sdr: true },
+  hlg: { sdr: true },
+};
+
+/** The size a row's picture is shown at, in points, by the row's kind (`PictureRow` in app.contract, `rebuild` in
+ * uikit/App.swift) */
+export const PICTURE_SIZES = { large: [160, 107], cover: [96, 96] };
+const pictureSize = (kind) => PICTURE_SIZES[kind] ?? [80, 53];
+
+/** The elements of `tree` the scroller in `inv` shows, and the rows of the case whose text they show */
+function onScreen(rows, inv, tree) {
+  const [x, y, w, h] = inv.scroller.frame;
+  const inside = (e) => { const [ex, ey, ew, eh] = e.frame; return ex < x + w && ex + ew > x && ey < y + h && ey + eh > y; };
+  const byLabel = new Map(rows.map((r) => [r.label, r]));
+  const shown = tree.elements.filter(inside);
+  const texts = shown.filter((e) => e.type === 'StaticText' && e.label);
+  return { shown, texts, byLabel, rowsShown: texts.filter((e) => byLabel.has(e.label)).map((e) => ({ row: byLabel.get(e.label), element: e })) };
+}
+
+/** What a screen at one offset shows that its case does not: no row of it, rows that are not one run filling the port,
+ * text no row of it has, rows whose text no layer draws, and pictures missing from their rows, at another size or not
+ * as their intended rendition; also a tree the touch runner cut short. `tree` is the touch runner's elements, `inv` the
+ * recorder's inventory there, `rows` the case's (app.ts). Empty when the screen shows its case. */
+export function qualify(rows, inv, tree, pictures) {
+  const problems = [];
+  if (!inv.scroller) return ['no scroller is shown'];
+  if (tree.truncated) problems.push(`the accessibility tree was cut at ${tree.elements.length} elements`);
+  const { shown, texts, byLabel, rowsShown } = onScreen(rows, inv, tree);
+  if (!rowsShown.length) problems.push('no row of the case shows');
+  else problems.push(...gaps(rows, rowsShown, inv.scroller.frame));
+  for (const e of texts) if (!byLabel.has(e.label)) problems.push(`shows text no row has: ${JSON.stringify(e.label)}`);
+  // A layer of text for each row whose text shows: an accessibility label shows even where nothing is drawn
+  const drawn = inv.kinds?.text ?? 0;
+  if (drawn < rowsShown.length) problems.push(`shows ${rowsShown.length} rows' text and draws ${drawn} layers of text`);
+  const columns = inv.storage?.imageColumns ?? [];
+  const col = (name) => columns.indexOf(name);
+  for (const { row, element: caption } of rowsShown.filter(({ row }) => row.file)) {
+    // The picture labelled with its file on the caption's line
+    const e = shown.find((p) => p.type === 'Image' && p.label === row.file && p.frame[1] < caption.frame[1] + caption.frame[3] && p.frame[1] + p.frame[3] > caption.frame[1]);
+    if (!e) { problems.push(`${JSON.stringify(row.label)} shows no ${row.file}`); continue; }
+    const [w, h] = pictureSize(row.kind);
+    if (Math.abs(e.frame[2] - w) > 0.5 || Math.abs(e.frame[3] - h) > 0.5) problems.push(`${row.file} is shown at ${e.frame[2]} by ${e.frame[3]}, not ${w} by ${h}`);
+    const want = RENDITIONS[pictures.find((p) => p.file === row.file)?.space];
+    if (!want) continue;
+    // The picture's layer: of the inventory's pictures, the one its element overlaps most
+    const [ex, ey, ew, eh] = e.frame;
+    const overlap = (img) => Math.max(0, Math.min(ex + ew, img[col('x')] + img[col('width')]) - Math.max(ex, img[col('x')]))
+      * Math.max(0, Math.min(ey + eh, img[col('y')] + img[col('height')]) - Math.max(ey, img[col('y')]));
+    const layer = (inv.storage?.images ?? []).toSorted((a, b) => overlap(b) - overlap(a))[0];
+    if (!layer || overlap(layer) <= 0) { problems.push(`${row.file} has no picture under it`); continue; }
+    const got = { space: layer[col('space')], bitsPerComponent: layer[col('bitsPerComponent')], headroom: layer[col('headroom')], range: layer[col('range')] };
+    if (want.space && got.space !== want.space) problems.push(`${row.file} is shown in ${got.space}, not ${want.space}`);
+    if (want.bitsPerComponent && got.bitsPerComponent !== want.bitsPerComponent) problems.push(`${row.file} is shown at ${got.bitsPerComponent} bits, not ${want.bitsPerComponent}`);
+    if (want.sdr && got.headroom > 1 && got.range !== 'standard') problems.push(`${row.file} is shown above SDR white (headroom ${got.headroom}, range ${got.range}) on a display with none`);
+  }
+  return problems;
+}
+
+/** Where the rows shown are not one run that fills the port: a row missing between two shown, or an edge of the port
+ * with no row near it while the case has rows beyond that edge */
+function gaps(rows, rowsShown, [, y, , h]) {
+  const problems = [], shown = rowsShown.toSorted((a, b) => a.row.index - b.row.index);
+  for (let i = 1; i < shown.length; i++) {
+    const a = shown[i - 1].row.index, b = shown[i].row.index;
+    if (b !== a + 1) problems.push(a === b ? `shows row ${a} twice` : `shows rows ${a} and ${b} and none between`);
+  }
+  const top = Math.min(...shown.map(({ element: e }) => e.frame[1])), bottom = Math.max(...shown.map(({ element: e }) => e.frame[1] + e.frame[3]));
+  if (shown[0].row.index > rows[0].index && top - y > EDGE) problems.push(`shows no row in the top ${Math.round(top - y)} pt of the port`);
+  if (shown.at(-1).row.index < rows.at(-1).index && y + h - bottom > EDGE) problems.push(`shows no row in the bottom ${Math.round(y + h - bottom)} pt of the port`);
+  return problems;
+}
+/** The most room, in points, between a port's edge and the nearest caption where rows fill the port: a large picture's
+ * row, the tallest at 123 pt, centres its caption, which leaves at most about 103 */
+const EDGE = 120;
+
+/** Where the text rows a capture read (`read`: each row's `near` and `hue` counts of the case's three inks,
+ * {"op":"inks"}) do not show their inks: one ink in a single-ink case and no pixel of the others' hues, each of the
+ * three in a case of runs. Through a path that reads the case's space a row's ink must show as itself (`near`); else
+ * its hue must, which tells coloured text from black, and the inks are reported unverified. Emoji rows are left out:
+ * their glyphs carry colours of their own. */
+export function inkProblems(c, read, path) {
+  const exact = reads(path, c.space);
+  const used = c.ink === 'runs' ? [0, 1, 2] : [0], problems = [];
+  for (const [label, { near, hue }] of Object.entries(read)) {
+    for (const k of used) if ((exact ? near : hue)[k] < MIN_INK_PIXELS) problems.push(`${JSON.stringify(label)} shows too little of ink ${k}`);
+    if (c.ink !== 'runs') for (const k of [1, 2]) if (hue[k] > 0) problems.push(`${JSON.stringify(label)} shows ink ${k} in a single-ink case`);
+  }
+  return exact ? { problems } : { unverified: `the capture path does not read ${c.space}`, problems };
+}
+/** Whether a capture path that read the controls as `path` reads colours in the case's `space` */
+const reads = (path, space) => (space === 'hdr' ? path.hdr : space === 'p3' ? path.p3 : path.srgb);
+/** The pixels of an ink a text row must show: glyph strokes at 17 pt hold hundreds at 3× */
+const MIN_INK_PIXELS = 20;
+
+/** A case's five offsets at rest after one warming pass over them, each qualified where its screen settled at the
+ * offset asked; the warming pass's inventories, the first reveal, are kept apart */
+async function atRest(bench, app, c) {
+  const recorder = await launch(bench, app, c, 'rest', `${c.name}-rest`);
+  const first = await recorder.ask({ label: 'launch' });
+  if (!first.scroller) return { qualified: false, problems: ['no scroller is shown'] };
+  const firstReveal = [], measured = [], heights = [first.scroller.contentSize[1]];
+  let last = first;
+  for (const y of offsets(first.scroller)) {
+    last = await recorder.ask({ offset: [0, y], label: `warm ${y}` });
+    firstReveal.push({ offset: y, settled: last.settled, inventory: last.settled ? structural(last) : null });
+    heights.push(last.scroller?.contentSize[1]);
+  }
+  const sized = await holdSize(recorder, last.scroller ?? first.scroller, heights);
+  if (!sized.scroller) return { qualified: false, problems: [`the content's size did not hold over ${SIZING_PASSES} passes: ${sized.heights.join(', ')} pt`], firstReveal };
+  const at = offsets(sized.scroller);
+  const rows = bench.rows(c), pictures = bench.pictures;
+  let colours, inks;
+  for (const y of at) {
+    const inv = await recorder.ask({ offset: [0, y], label: `at ${y}` });
+    const stood = inv.scroller?.offset?.[1];
+    const tree = inv.settled ? await readTree((r) => bench.touches.ask(r)) : null;
+    // What the screen showed at the top, for comparing the twins' layouts
+    if (tree && y === at[0]) writeFileSync(join(bench.out, `${app}-${c.name}-tree.json`), JSON.stringify(tree.elements, null, 1));
+    const problems = !tree ? [`did not settle within 5 s at ${y}`] : !reached(inv.scroller, y) ? [`reached ${stood}, not ${y}`] : qualify(rows, inv, tree, pictures);
+    if (tree && y === at.at(-1) && Math.abs(stood - rangeEnd(inv.scroller)) > 0.5) problems.push(`stood at ${stood}, ${Math.round(rangeEnd(inv.scroller) - stood)} pt before the content's end`);
+    if (app === 'exact' && inv.pending === 'unreported') problems.push(UNREPORTED);
+    if (tree && y === at[0] && c.screen === 'colours') {
+      // The solid swatches wholly shown at the top, through the capture path the controls qualified
+      const [sx, sy, sw, sh] = inv.scroller.frame;
+      const whole = ([x, y, w, h]) => w > 0 && h > 0 && x >= sx && y >= sy && x + w <= sx + sw && y + h <= sy + sh;
+      const swatches = tree.elements.filter((e) => /^swatch-\d+$/.test(e.label ?? '') && whole(e.frame));
+      const answer = await recorder.ask({ op: 'capture', rects: swatches.map((e) => e.frame) }, 'capture');
+      colours = answer.error ? { problems: [`the capture: ${answer.error}`] }
+        : colourProblems(c, Object.fromEntries(swatches.map((e, i) => [e.label, { read: answer.patches[i], painted: answer.painted[i] }])), bench.capture[app]);
+      problems.push(...colours.problems);
+    }
+    if (tree && y === at[0] && c.screen === 'text') {
+      // The rows' inks at the top, emoji rows aside
+      const shown = onScreen(rows, inv, tree).rowsShown.filter(({ row }) => row.kind !== 'emoji');
+      const answer = await recorder.ask({ op: 'inks', rects: shown.map(({ element }) => element.frame), inks: spec(c).inks.map((i) => i.linear) }, 'inks');
+      const read = answer.error ? null : Object.fromEntries(shown.map(({ row }, i) => [row.label, { near: answer.near[i], hue: answer.hue[i] }]));
+      inks = read ? { read, ...inkProblems(c, read, bench.capture[app]) } : { problems: [`the capture: ${answer.error}`] };
+      problems.push(...inks.problems);
+    }
+    measured.push({ offset: y, reached: stood, settled: inv.settled, problems, ms: inv.ms, visited: inv.visited, pendingSeen: inv.pendingSeen, inventory: structural(inv) });
+  }
+  return { qualified: measured.every((m) => !m.problems.length), offsets: at, measured, firstReveal, colours, inks };
+}
+
+/** `scroller` once its content's size holds (LLP 1144 D7): as it stands where the warming pass saw one size
+ * (`heights`); else after passes through its whole range, a viewport at a time, until one pass sees one size, since a
+ * list that sizes its rows only as they show changes its size as they first show. No scroller where no pass does. */
+export async function holdSize(recorder, scroller, heights) {
+  for (let pass = 0; new Set(heights).size > 1; pass++) {
+    if (pass === SIZING_PASSES) return { heights };
+    heights = [scroller.contentSize[1]];
+    const step = Math.max(1, scroller.size[1] - scroller.inset[0] - scroller.inset[2]);
+    for (let y = -scroller.inset[0]; ; y += step) {
+      scroller = (await recorder.ask({ offset: [0, y], label: `size ${y}` })).scroller ?? scroller;
+      heights.push(scroller.contentSize[1]);
+      if (y >= rangeEnd(scroller)) break;
+    }
+  }
+  return { scroller };
+}
+const SIZING_PASSES = 3;
+
+/** An Exact inventory or idle check that had no count of the app's pending work */
+const UNREPORTED = 'the Exact app reported no count of its pending work, so a screen could settle before its pictures and text '
+  + 'show; build it with EXACT_INSPECT, as host/apple/build.mjs builds a development build, and check PendingWorkIOS.swift';
+
+/** The changing screen's rows once it has made `versions` replacements: each row's text and picture at that version
+ * (`BenchRow` in app.contract, `show` in uikit/App.swift) */
+export function changedRows(rows, versions) {
+  return rows.map((r) => ({ ...r, label: `${r.label}, version ${versions}`, file: `srgb-small-${(r.index + versions) % 4}.png` }));
+}
+
+/** One scripted fling from the top, up the screen, marked for churn from once the app has settled until it settles
+ * again: qualified by its travel and deceleration short of the content's end, and on the changing screen by every
+ * replacement made and shown as a screen at rest is; retried once when it does not qualify */
+async function overGesture(bench, app, c) {
+  const tries = [];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const recorder = await launch(bench, app, c, 'churn', `${c.name}-churn-${attempt}`);
+    const idle = await recorder.ask({ op: 'idle' }, 'idle');
+    const screen = await bench.touches.ask({ op: 'screen' });
+    const [w, h] = screen.displays?.[0] ?? bench.screen;
+    const from = [Math.round(w / 2), Math.round(h * 0.8)], to = [Math.round(w / 2), Math.round(h * 0.3)];
+    await recorder.mark(true);
+    const drag = await bench.touches.ask({ op: 'drag', point: from, to, press: 0.05, hold: 0, velocity: FLING_SPEED, screen: from, screenTo: to, display: [w, h] }, 30_000);
+    if (drag.error) throw new Error(`the fling: ${drag.error}`);
+    // Ended once the scroller neither tracks nor decelerates and the recorder has written nothing for 400 ms
+    const rested = await until('', 10_000, () => { const m = recorder.lines('m').at(-1); return m && !m.tr && !m.de && recorder.quiet(400); }).catch(() => false);
+    // The mark ends once the app has done what the fling started: a raster or picture set late is the fling's churn
+    const after = await recorder.ask({ op: 'idle' }, 'idle');
+    const churn = await recorder.mark(false);
+    const motion = recorder.lines('m');
+    const travel = motion.length ? Math.abs(motion.at(-1).y - motion[0].y) : 0;
+    const problems = [];
+    if (!idle.settled) problems.push(`did not settle before the fling (${idle.pending} pending)`);
+    if (app === 'exact' && idle.pending === 'unreported') problems.push(UNREPORTED);
+    if (!rested) problems.push('did not come to rest within 10 s');
+    if (!after.settled) problems.push(`did not settle after the fling (${after.pending} pending)`);
+    if (travel < MIN_FLING_TRAVEL) problems.push(`travelled ${Math.round(travel)} pt, under ${MIN_FLING_TRAVEL}`);
+    if (!motion.some((m) => m.de)) problems.push('did not decelerate');
+    // A fling that runs into the content's end bounces back from it, and its travel is the content's, not the fling's
+    const furthest = Math.max(...motion.map((m) => m.y));
+    if (motion.length && furthest > motion.at(-1).y + 0.5) problems.push(`ran into the content's end at ${Math.round(furthest)} pt and came back to ${Math.round(motion.at(-1).y)}`);
+    let replaced = null;
+    if (c.screen === 'changing') {
+      const inv = await recorder.ask({ label: 'flung' });
+      const tree = inv.settled ? await readTree((r) => bench.touches.ask(r)) : null;
+      const label = tree?.elements.find((e) => /^Replacements: \d+$/.test(e.label ?? ''))?.label;
+      replaced = label ? Number(label.split(': ')[1]) : null;
+      if (!tree) problems.push('did not settle within 5 s after the fling');
+      else {
+        if (replaced !== REPLACE_AT.length) problems.push(`made ${replaced} of ${REPLACE_AT.length} replacements`);
+        problems.push(...qualify(changedRows(bench.rows(c), REPLACE_AT.length), inv, tree, bench.pictures));
+      }
+    }
+    tries.push({ attempt, travel: Math.round(travel), updates: churn.updates, replaced, problems, churn: structuralChurn(churn) });
+    if (!problems.length) break;
+  }
+  const last = tries.at(-1);
+  return { qualified: !last.problems.length, ...last, attempts: tries.length, earlier: tries.slice(0, -1) };
+}
+/** The fling's speed at the lift, in points a second: fast enough to travel `MIN_FLING_TRAVEL` on the pinned device */
+const FLING_SPEED = 4000;
+const structuralChurn = ({ k, t, ...held }) => held;
+
+// ---- colours ---------------------------------------------------------------------------------------------------------
+
+/** The controls' colours in extended linear sRGB (app.contract, `controls`): inside sRGB, outside it (Display P3's
+ * red), SDR white and twice its luminance */
+export const CONTROLS = { 'srgb-red': [1, 0, 0], 'p3-red': [1.22494, -0.042057, -0.019638], 'sdr-white': [1, 1, 1], 'hdr-white': [2, 2, 2] };
+/** The least tolerance a capture path is given: its error on the controls inside sRGB, if larger, is its own */
+export const TOLERANCE = 0.01;
+
+/** What a capture path can tell from the controls it read (`read`: each control's red, green and blue): its tolerance,
+ * its error on the in-sRGB controls or `TOLERANCE`, whichever is larger; whether it reads colours inside sRGB, outside
+ * it (P3's red within twice that tolerance), and above SDR white (white within the tolerance of 1, the HDR control
+ * above 1 by more than it) */
+export function qualifyCapture(read) {
+  const error = (name) => Math.max(...CONTROLS[name].map((v, i) => Math.abs(read[name][i] - v)));
+  const tolerance = Math.max(TOLERANCE, error('srgb-red'), error('sdr-white'));
+  const srgb = tolerance <= 2 * TOLERANCE;
+  return { tolerance: Number(tolerance.toFixed(4)), srgb, p3: srgb && error('p3-red') <= 2 * tolerance,
+    hdr: srgb && Math.min(...read['hdr-white']) > 1 + tolerance, read };
+}
+
+/** The capture path (README.md, "Colours") qualified on the controls in `app`: the recorder's render of the window
+ * into an extended-range context, read at each control, each shown whole at 100 by 100 points */
+async function controls(bench, app) {
+  const recorder = await launch(bench, app, { name: 'controls', screen: 'controls' }, 'rest', 'controls');
+  await recorder.ask({ op: 'idle' }, 'idle');
+  const tree = await readTree((r) => bench.touches.ask(r));
+  writeFileSync(join(bench.out, `${app}-controls-tree.json`), JSON.stringify(tree.elements, null, 1));
+  const names = Object.keys(CONTROLS), patches = names.map((n) => tree.elements.find((e) => e.label === n));
+  const problems = names.flatMap((n, i) => (!patches[i] ? [`${n} is not shown`]
+    : patches[i].frame.slice(2).some((v) => Math.abs(v - 100) > 0.5) ? [`${n} is shown at ${patches[i].frame[2]} by ${patches[i].frame[3]}, not 100 by 100`] : []));
+  if (problems.length) return { problems };
+  const answer = await recorder.ask({ op: 'capture', rects: patches.map((p) => p.frame), file: join(bench.out, `${app}-controls.png`) }, 'capture');
+  if (answer.error) return { problems: [`the capture: ${answer.error}`] };
+  return { space: answer.space, ...qualifyCapture(Object.fromEntries(names.map((n, i) => [n, answer.patches[i]]))) };
+}
+
+/** Where the solid swatches shown whole (`swatches`: by label, each one's capture, `read`, and the colour its layer
+ * paints, `painted`, from {"op":"capture"}) do not show their ink; a screen must show one. Through a path that reads the
+ * case's space each must read as its ink within the path's tolerance. In a space the path cannot read, each must paint
+ * a colour in a Display P3 space, or one tagged above SDR white, and the output is reported unverified. */
+export function colourProblems(c, swatches, path) {
+  const shown = Object.entries(swatches);
+  if (!shown.length) return { problems: ['shows no swatch whole'] };
+  if (!path.srgb) return { problems: ['the capture path does not read the controls\' sRGB colours, so no colour is checked'] };
+  if (!reads(path, c.space)) {
+    const p3 = c.space === 'p3', kind = p3 ? 'in Display P3' : 'tagged above SDR white';
+    const wrong = shown.filter(([, { painted }]) => !(p3 ? painted?.[0].includes('DisplayP3') : Number(painted?.[1]) > 1));
+    return { unverified: `the capture path does not read ${c.space}`,
+      problems: wrong.map(([name, { painted }]) => `${name} paints ${painted ? `${painted[0]} at headroom ${painted[1]}` : 'no colour of its own'}, not a colour ${kind}`) };
+  }
+  const want = inks(c.space)[0].linear, problems = [];
+  for (const [name, { read }] of shown) {
+    const off = Math.max(...want.map((v, i) => Math.abs(read[i] - v)));
+    if (off > path.tolerance) problems.push(`${name} reads ${JSON.stringify(read)}, not ${JSON.stringify(want)}`);
+  }
+  return { problems };
+}
+
+/** What the calibration screen adds to its base at the top (README.md, "Calibration"): a box of 100 by 50 points and a
+ * 96 by 96 sRGB picture shown at 32 by 32. Each app must show exactly one more picture of that description; the UIKit
+ * twin, where a view is one layer, exactly two more layers and the two rectangles' pixels; Exact at least those pixels.
+ * Exact's layers for them are its own structure, reported in `added`. */
+export function calibration(base, screen, scale, app) {
+  const problems = [], added = { layers: screen.layers - base.layers, bounds: screen.bounds - base.bounds };
+  const box = 100 * 50 * scale * scale, picture = 32 * 32 * scale * scale;
+  const column = (inv, name) => inv.storage.imageColumns.indexOf(name);
+  const pictures = (inv) => inv.storage.images.filter((i) => i[column(inv, 'pixelsWide')] === 96 && i[column(inv, 'pixelsHigh')] === 96);
+  const shown = pictures(screen);
+  if (shown.length !== 1 || pictures(base).length) problems.push(`shows ${shown.length - pictures(base).length} pictures of 96 by 96 pixels more, not 1`);
+  else {
+    const c = (name) => shown[0][column(screen, name)];
+    if (c('space') !== 'kCGColorSpaceSRGB' || c('bitsPerComponent') !== 8) problems.push(`shows the picture at ${c('bitsPerComponent')} bits in ${c('space')}`);
+  }
+  if (app === 'uikit') {
+    if (added.layers !== 2) problems.push(`shows ${added.layers} layers more, not 2`);
+    if (Math.abs(added.bounds - box - picture) > 1) problems.push(`shows ${added.bounds} pixels of bounds more, not ${box + picture}`);
+  } else if (added.bounds < box + picture) problems.push(`shows ${added.bounds} pixels of bounds more, under the ${box + picture} the box and picture cover`);
+  return { problems, added };
+}
+
+async function run(bench, names) {
+  const report = { device: bench.device, cases: {}, capture: {} };
+  bench.capture = {};
+  for (const app of Object.keys(bench.apps)) {
+    bench.touches = await openTouches({ udid: bench.udid, appId: bench.apps[app].id });
+    try {
+      // The colour capture is qualified on the controls before any colour or text ink is checked
+      if (names.some((n) => n === 'controls' || n.startsWith('colours') || n.startsWith('text'))) {
+        const path = report.capture[app] = await controls(bench, app);
+        bench.capture[app] = path.problems ? { srgb: false, p3: false, hdr: false, tolerance: 0 } : path;
+        console.log(`controls · ${APPS[app].label}: ${path.problems?.join('; ') ?? `the capture (${path.space}) reads sRGB ${path.srgb}, P3 ${path.p3}, HDR ${path.hdr}, ±${path.tolerance}`}`);
+      }
+      for (const name of names.filter((n) => n !== 'controls')) {
+        const c = cases().find((x) => x.name === name);
+        const result = (report.cases[name] ??= {})[app] = {};
+        try {
+          if (c.screen !== 'changing') result.rest = await atRest(bench, app, c);
+          if (!c.screen.startsWith('calibration')) result.gesture = await overGesture(bench, app, c);
+        } catch (e) {
+          // A launch, request or touch that failed leaves this case unmeasured, and the run goes on to the next
+          result.error = e.message;
+        }
+        console.log(line(name, app, result));
+      }
+    } finally { await bench.touches.close(); }
+  }
+  for (const app of Object.keys(bench.apps)) {
+    const base = report.cases['calibration-base']?.[app]?.rest?.measured?.[0], screen = report.cases.calibration?.[app]?.rest?.measured?.[0];
+    if (base && screen) report.calibration = { ...report.calibration, [app]: calibration(base.inventory, screen.inventory, bench.scale, app) };
+  }
+  // The twins compare the same screen only where they lay its rows out alike
+  for (const name of names) {
+    const [exact, uikit] = ['exact', 'uikit'].map((app) => join(bench.out, `${app}-${name}-tree.json`));
+    if (!existsSync(exact) || !existsSync(uikit)) continue;
+    const differences = layoutDifferences(JSON.parse(readFileSync(exact, 'utf8')), JSON.parse(readFileSync(uikit, 'utf8')));
+    if (differences.length) (report.layout ??= {})[name] = differences;
+  }
+  writeFileSync(join(bench.out, 'report.json'), JSON.stringify(report, null, 1));
+  for (const [app, { problems, added }] of Object.entries(report.calibration ?? {})) {
+    console.log(`calibration · ${APPS[app].label}: ${problems.length ? problems.join('; ') : 'shows the picture added'}; ${added.layers} layers and ${added.bounds} pixels of bounds more`);
+  }
+  for (const [name, differences] of Object.entries(report.layout ?? {})) console.log(`layout · ${name}: ${differences.join('; ')}`);
+  const unqualified = Object.values(report.cases).flatMap((r) => Object.values(r)).filter((r) => r.error || r.rest?.qualified === false || r.gesture?.qualified === false);
+  const failed = Object.values(report.calibration ?? {}).some((c) => c.problems.length) || Object.values(report.capture).some((c) => c.problems) || report.layout;
+  return unqualified.length || failed ? 1 : 0;
+}
+
+/** Where the two apps place a row's text differently at the top of a case: at another x or width (their accessibility
+ * frames). Heights and line breaks are left out: the apps' line pitches differ (QUEUE.md). */
+export function layoutDifferences(exact, uikit) {
+  const texts = (elements) => new Map(elements.filter((e) => e.type === 'StaticText' && e.label).map((e) => [e.label, e.frame]));
+  const theirs = texts(uikit), out = [];
+  for (const [label, [x, , w]] of texts(exact)) {
+    const other = theirs.get(label);
+    if (other && (Math.abs(other[0] - x) > 0.5 || Math.abs(other[2] - w) > 0.5)) {
+      out.push(`${JSON.stringify(label.length > 32 ? `${label.slice(0, 32)}…` : label)} is at x ${x}, ${w} wide in Exact and at x ${other[0]}, ${other[2]} wide in UIKit`);
+    }
+  }
+  return out;
+}
+
+/** One case's line of the report */
+function line(name, app, { rest, gesture, error }) {
+  const top = rest?.measured?.[0]?.inventory;
+  const at = top ? `${top.mounted} mounted, ${top.layers} shown, ${top.boundsPerViewport}× the viewport` : '';
+  const churn = gesture ? `fling: ${gesture.churn.sets} sets of ${gesture.churn.sources} sources, ${gesture.travel} pt` : '';
+  const problems = [...(rest?.measured ?? []).flatMap((m) => m.problems), ...(rest?.problems ?? []), ...(gesture?.problems ?? []), ...(error ? [error] : [])];
+  return `${name} · ${APPS[app].label}: ${[at, churn].filter(Boolean).join('; ')}${problems.length ? ` · unqualified: ${[...new Set(problems)].join('; ')}` : ''}`;
+}
+
+// ---- the apps, the simulator and the recorder --------------------------------------------------------------------
+
+function command(bin, args, { env, timeout = 60_000, allowFailure = false, cwd = ROOT } = {}) {
+  const r = spawnSync(bin, args, { cwd, encoding: 'utf8', env: { ...process.env, ...env }, timeout });
   if (r.status !== 0 && !allowFailure) {
     throw new Error(`${bin} ${args.slice(0, 2).join(' ')} failed: ${(r.stderr || r.stdout || r.error?.message || `exit ${r.status}`).trim().split('\n').slice(-3).join(' ')}`);
   }
   return r.stdout?.trim() ?? '';
 }
-const simctl = (args, options) => run('xcrun', ['simctl', ...args], options);
+const simctl = (args, options) => command('xcrun', ['simctl', ...args], options);
 
-/** The app built for the simulator from this checkout: its bundle's path */
-function build(out) {
-  const log = join(out, 'build.log');
+/** The pictures, made again when the generator is newer than them */
+function pictures() {
+  const listing = join(PICTURES, 'pictures.json'), generator = join(HERE, 'fixture/pictures.swift');
+  if (!existsSync(listing) || statSync(listing).mtimeMs < statSync(generator).mtimeMs) command('xcrun', ['swift', generator, PICTURES], { timeout: 300_000 });
+  return JSON.parse(readFileSync(listing, 'utf8')).pictures;
+}
+
+/** The Exact app built for the simulator from this checkout: its bundle's path */
+function buildExact(out) {
+  const log = join(out, 'build-exact.log');
   const r = spawnSync('bun', ['host/apple/build.mjs', '--ios', '--no-install', '--extensions', 'none', '--json'], {
     cwd: ROOT, encoding: 'utf8', timeout: 20 * 60_000, env: { ...process.env, EXACT_APP_DIR: HERE, EXACT_FEEDBACK: '0' },
   });
   writeFileSync(log, `${r.stdout ?? ''}${r.stderr ?? ''}`);
-  const line = (r.stdout ?? '').split('\n').findLast((l) => l.startsWith('{"path":'));
-  if (r.status !== 0 || !line) throw new Error(`building the bench app failed; see ${log}`);
-  return JSON.parse(line).path;
+  const json = (r.stdout ?? '').split('\n').findLast((l) => l.startsWith('{"path":'));
+  if (r.status !== 0 || !json) throw new Error(`building the Exact app failed; see ${log}`);
+  return JSON.parse(json).path;
 }
 
-/** The trace lines of `kind` so far */
-const lines = (path, kind) => existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.k === kind) : [];
+/** The UIKit twin built for the simulator: one Swift file, the fixture and the pictures, ad hoc signed */
+function buildTwin(out) {
+  const bundle = join(out, 'ScrollRenderUIKit.app');
+  rmSync(bundle, { recursive: true, force: true });
+  mkdirSync(bundle, { recursive: true });
+  copyFileSync(join(HERE, 'fixture/rows.json'), join(bundle, 'rows.json'));
+  cpSync(PICTURES, join(bundle, 'pictures'), { recursive: true });
+  writeFileSync(join(bundle, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>ScrollRenderUIKit</string>
+<key>CFBundleIdentifier</key><string>${APPS.uikit.id}</string>
+<key>CFBundleName</key><string>Scroll Render UIKit</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
+<key>MinimumOSVersion</key><string>18.0</string>
+<key>UIDeviceFamily</key><array><integer>1</integer></array>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+<key>CADisableMinimumFrameDurationOnPhone</key><true/>
+</dict></plist>
+`);
+  const log = join(out, 'build-uikit.log');
+  const r = spawnSync('xcrun', ['-sdk', 'iphonesimulator', 'swiftc', '-parse-as-library', '-O', '-target', 'arm64-apple-ios18.0-simulator',
+    join(HERE, 'uikit/App.swift'), '-o', join(bundle, 'ScrollRenderUIKit')], { encoding: 'utf8', timeout: 10 * 60_000 });
+  writeFileSync(log, `${r.stdout ?? ''}${r.stderr ?? ''}`);
+  if (r.status !== 0) throw new Error(`building the UIKit twin failed; see ${log}`);
+  command('codesign', ['-s', '-', '-f', bundle]);
+  return bundle;
+}
+
+/** The recorder in a launched app: requests answered by the next line of their kind, and marks */
+class Recorder {
+  constructor(trace) { this.trace = trace; }
+  all() {
+    // Up to the last newline: the recorder may be writing the line after it
+    const text = existsSync(this.trace) ? readFileSync(this.trace, 'utf8') : '';
+    return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  }
+  lines(kind) { return this.all().filter((l) => l.k === kind); }
+  /** Whether the recorder has written nothing for `ms` (it writes each line as it happens) */
+  quiet(ms) { return existsSync(this.trace) && Date.now() - statSync(this.trace).mtimeMs > ms; }
+  async ask(request, kind = 'inventory', ms = 15_000) {
+    const before = this.lines(kind).length;
+    // Renamed into place whole: the recorder reads the request as soon as the file exists
+    writeFileSync(`${this.trace}.render.part`, JSON.stringify(request));
+    renameSync(`${this.trace}.render.part`, `${this.trace}.render`);
+    return until(`the recorder answered no ${JSON.stringify(request)}`, ms, () => this.lines(kind)[before]);
+  }
+  /** A gesture's mark begun, once the recorder says so; ended, with its run's last line */
+  async mark(on) {
+    const marks = this.lines('mark').length, churns = this.lines('churn').length;
+    if (on) writeFileSync(`${this.trace}.mark`, ''); else rmSync(`${this.trace}.mark`, { force: true });
+    await until('the recorder took no mark', 5_000, () => this.lines('mark')[marks]);
+    return on ? null : until('the recorder ended no churn', 5_000, () => this.lines('churn')[churns]);
+  }
+}
+
+/** `app` launched on `c` with the recorder in `mode`, once it has written its first line */
+async function launch(bench, app, c, mode, label) {
+  const id = bench.apps[app].id, trace = join(bench.out, `${app}-${label}.jsonl`);
+  for (const f of [trace, `${trace}.render`, `${trace}.mark`]) rmSync(f, { force: true });
+  simctl(['terminate', bench.udid, id], { allowFailure: true });
+  const caseJSON = JSON.stringify(spec(c));
+  if (app === 'exact') {
+    const data = join(simctl(['get_app_container', bench.udid, id, 'data']), 'Library/Application Support/exact', id, 'data');
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, 'case.json'), caseJSON);
+  }
+  const env = { ...recorderEnv(trace, { render: mode }), ...(app === 'uikit' ? { SCROLL_RENDER_CASE: caseJSON } : {}) };
+  simctl(['launch', bench.udid, id], { env: Object.fromEntries(Object.entries(env).map(([k, v]) => [`SIMCTL_CHILD_${k}`, v])) });
+  const recorder = new Recorder(trace);
+  const hello = await until(`${APPS[app].label}'s recorder wrote nothing in 20 s`, 20_000, () => recorder.lines('hello')[0]);
+  bench.scale = hello.scale; bench.screen = hello.screen;
+  return recorder;
+}
 
 async function until(what, ms, read) {
   for (const end = Date.now() + ms; ; await sleep(100)) {
@@ -79,48 +593,53 @@ async function until(what, ms, read) {
   }
 }
 
-async function known({ sim, bundle }) {
-  const out = resolve(ROOT, 'target/scroll-render', `known-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+async function main(args) {
+  const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  const job = args[0];
+  if (!['known', 'run'].includes(job) || args.includes('--help')) {
+    console.log(USAGE);
+    return args.includes('--help') ? 0 : 2;
+  }
+  const asked = job === 'known' ? [] : args.includes('--hourly') ? HOURLY : flag('--cases')?.split(',') ?? cases().map((c) => c.name);
+  // The calibration screen is read against its base, so either brings the other
+  const names = asked.some((n) => n.startsWith('calibration')) ? [...new Set([...asked, 'calibration-base', 'calibration'])] : asked;
+  const unknown = names.filter((n) => !cases().some((c) => c.name === n));
+  if (unknown.length) { console.error(`scroll-render: no case ${unknown.join(', ')}; the cases are ${cases().map((c) => c.name).join(', ')}`); return 2; }
+  const out = resolve(ROOT, 'target/scroll-render', `${job}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   mkdirSync(out, { recursive: true });
-  const made = !sim;
-  const udid = sim ?? simctl(['create', 'Exact Scroll Render', PINNED.device, PINNED.runtime]);
+  const made = !flag('--sim');
+  const udid = flag('--sim') ?? simctl(['create', 'Exact Scroll Render', PINNED.device, PINNED.runtime]);
+  const device = () => Object.entries(JSON.parse(simctl(['list', 'devices', '-j'])).devices).flatMap(([runtime, list]) => list.map((d) => ({ ...d, runtime }))).find((d) => d.udid === udid);
+  const wasBooted = !made && device()?.state === 'Booted';
+  const want = job === 'known' ? ['exact'] : (flag('--apps') ?? 'exact,uikit').split(',');
   try {
     simctl(['boot', udid], { allowFailure: true });
     simctl(['bootstatus', udid, '-b'], { timeout: 300_000 });
-    const app = bundle ?? build(out);
-    simctl(['install', udid, app], { timeout: 120_000 });
-    const tmp = join(simctl(['get_app_container', udid, APP_ID, 'data']), 'tmp');
-    for (const name of existsSync(tmp) ? readdirSync(tmp) : []) if (name.startsWith('trace-recording-')) rmSync(join(tmp, name));
-    const trace = join(out, 'trace.jsonl');
-    const env = Object.fromEntries(Object.entries(recorderEnv(trace, { render: 'rest' })).map(([k, v]) => [`SIMCTL_CHILD_${k}`, v]));
-    simctl(['launch', '--terminate-running-process', udid, APP_ID], { env });
-    // The screen records itself from 1.5 s to 3 s after it mounts; its trace is saved as the recording stops
-    const saved = await until('the screen saved no recording', 30_000, () => existsSync(tmp) && readdirSync(tmp).find((n) => n.startsWith('trace-recording-')));
-    const recording = await until('the recording\'s trace was not whole', 5_000, () => { try { return JSON.parse(readFileSync(join(tmp, saved), 'utf8')); } catch { return null; } });
-    writeFileSync(join(out, 'recording.json'), JSON.stringify(recording, null, 1));
-    if (!recording.render) throw new Error('the stopped recording has no render inventory: was its view in a window?');
-    writeFileSync(`${trace}.render`, JSON.stringify({ label: 'known' }));
-    const inventory = await until('the recorder took no inventory', 15_000, () => lines(trace, 'inventory').at(-1));
-    const differences = inventory.settled ? agreement(inventory, recording.render) : [`the recorder's inventory did not settle in ${inventory.tries} reads`];
-    writeFileSync(join(out, 'known.json'), JSON.stringify({ udid, recorder: inventory, stopped: recording.render, differences }, null, 1));
-    console.log(differences.length ? `the inventories disagree:\n  ${differences.join('\n  ')}` : `the inventories agree: ${inventory.mounted} mounted, ${inventory.layers} shown, features ${JSON.stringify(inventory.features)}`);
+    const listed = pictures();
+    const apps = {};
+    for (const app of want) {
+      const bundle = app === 'exact' ? flag('--bundle') ?? buildExact(out) : buildTwin(out);
+      simctl(['install', udid, bundle], { timeout: 120_000 });
+      apps[app] = { ...APPS[app], bundle };
+    }
+    const entry = device();
+    // The rows the Exact app's data module builds, which the UIKit twin builds the same
+    const { rows } = await import('./app.ts');
+    const bench = { out, udid, apps, pictures: listed, rows: (c) => rows(spec(c)), device: { type: entry?.deviceTypeIdentifier, runtime: entry?.runtime } };
+    const code = job === 'known' ? await known(bench) : await run(bench, names);
     console.log(out);
-    return differences.length ? 1 : 0;
+    return code;
   } finally {
-    simctl(['terminate', udid, APP_ID], { allowFailure: true });
-    if (made) { simctl(['shutdown', udid], { allowFailure: true }); simctl(['delete', udid], { allowFailure: true }); }
+    for (const app of want) simctl(['terminate', udid, APPS[app].id], { allowFailure: true });
+    // A simulator the bench made is deleted, and one it booted is shut down
+    if (made || !wasBooted) simctl(['shutdown', udid], { allowFailure: true });
+    if (made) simctl(['delete', udid], { allowFailure: true });
   }
 }
 
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-  if (args[0] !== 'known' || args.includes('--help')) {
-    console.log(USAGE);
-    process.exit(args.includes('--help') ? 0 : 2);
-  }
   try {
-    process.exit(await known({ sim: flag('--sim'), bundle: flag('--bundle') }));
+    process.exit(await main(process.argv.slice(2)));
   } catch (e) {
     console.error(`scroll-render: ${e.message}`);
     process.exit(1);

@@ -1,10 +1,43 @@
-// The scroll render bench (LLP 1144 D6, D7). The screen of known counts holds the scroll-feel recorder's render
+// The scroll render bench (LLP 1144 D6, D7). Each launch shows the case `run.mjs` wrote (`app.ts`): a screen of rows
+// in a plain scroll, a virtualized list or an inset-grouped list, built from the fixture the UIKit twin
+// (`uikit/App.swift`) builds the same screen from. The screen of known counts holds the scroll-feel recorder's render
 // inventory (host/apple/feel/render.m) and a stopped recording's (RenderInventoryIOS.swift) to one vocabulary: it
-// records itself from 1.5 s to 3 s after it mounts, and `run.mjs known` reads the recorder's inventory after that
+// records itself from 1.5 s to 3 s after it shows, and `run.mjs known` reads the recorder's inventory after that
 // recording's trace is saved, when neither the recording's own layers nor a touch's are on screen.
+
+shape Row
+  id: string
+  index: number
+  kind: string
+  parts: string[]
+  label: string
+  picture: string
+  file: string
+
+shape Bench
+  ready: bool
+  name: string
+  screen: string
+  container: string
+  variant: string
+  single: bool
+  inks: string[]
+  rows: Row[]
+  replaceAt: number[]
+
+fn part(parts: string[], i: number): string = match parts.at(i) { case some(p) => p, case none => "" }
+fn ink(inks: string[], i: number): string = match inks.at(i) { case some(c) => c, case none => "black" }
+
 component ScrollRender
+  resource bench = benchCase() as shape Bench else empty(ready=false)
   state recording = false
-  task record mount
+  // The changing screen's travel since launch: one replacement at each of `replaceAt`'s distances, at most one a
+  // scroll event, so each is made however fast the screen moves
+  state lastTop = 0
+  state travelled = 0
+  state replaced = 0
+  derive nextReplacement = match bench.replaceAt.at(replaced) { case some(d) => d, case none => -1 }
+  task record when bench.screen == "known"
     after(1500, start)
   task stopping when recording
     after(1500, stop)
@@ -14,6 +47,170 @@ component ScrollRender
   action stop
     recording = false
     stopTrace_EXPERIMENTAL()
+  action moved(scrollLeft: number, scrollTop: number)
+    let total = travelled + max(scrollTop - lastTop, lastTop - scrollTop)
+    travelled = total
+    lastTop = scrollTop
+    if nextReplacement >= 0 and nextReplacement <= total
+      replaced = replaced + 1
+  view
+    column width="100%" height="100%" position="relative"
+      if bench.screen == "known"
+        Known()
+      if bench.ready and bench.screen != "known"
+        if bench.screen == "changing"
+          text `Replacements: ${replaced}` testId="replacements" padding=16 font-variant-numeric="tabular-nums" flex-shrink=0
+        if bench.screen == "controls"
+          // The colour capture's controls: inside sRGB, outside it, SDR white and twice its luminance
+          row flex-wrap="wrap" gap=16 padding=16
+            view aria-label="srgb-red" role="img" width=100 height=100 background-color="rgb(255 0 0)"
+            view aria-label="p3-red" role="img" width=100 height=100 background-color="color(display-p3 1 0 0)"
+            view aria-label="sdr-white" role="img" width=100 height=100 background-color="rgb(255 255 255)"
+            view aria-label="hdr-white" role="img" width=100 height=100 background-color="color(rec2100-linear 2 2 2)"
+        if bench.container == "list"
+          list testId="rows" virtualized=true appearance="none" flex=1 min-height=0 estimated-item-height=64
+            for r in bench.rows key=r.id
+              BenchRow(r=r, bench=bench, replaced=replaced)
+        if bench.container == "grouped"
+          list testId="rows" listStyle="inset-grouped" appearance="auto" flex=1 min-height=0
+            section
+              for r in bench.rows key=r.id
+                BenchRow(r=r, bench=bench, replaced=replaced)
+        // Only the changing screen's scroller has a `scroll` handler: Exact sends a handler the offset of every frame
+        // its scroller moves, work the other screens have no use for
+        if bench.container == "scroll" and bench.screen == "changing"
+          scroll testId="rows" flex=1 min-height=0 scroll=moved
+            for r in bench.rows key=r.id
+              BenchRow(r=r, bench=bench, replaced=replaced)
+        if bench.container == "scroll" and bench.screen != "changing"
+          scroll testId="rows" flex=1 min-height=0
+            for r in bench.rows key=r.id
+              BenchRow(r=r, bench=bench, replaced=replaced)
+        if bench.screen == "mixed"
+          // A material over the rows as they scroll under it
+          view testId="mixed-material" position="absolute" top=0 left=0 right=0 height=64 backdrop-filter="blur(20px)"
+        if bench.screen == "calibration"
+          // One layer of known bounds and one picture of known size and format (96 by 96 sRGB pixels), over the rows
+          view testId="calibration-box" position="absolute" top=16 left=16 width=100 height=50 background-color="#34c759"
+          image "assets/pictures/calibration.png" aria-label="calibration.png" position="absolute" top=16 left=132 width=32 height=32
+
+component BenchRow
+  props
+    r: Row
+    bench: Bench
+    replaced: number
+  view
+    column
+      if bench.screen == "pictures" or (bench.screen == "mixed" and r.kind == "picture")
+        PictureRow(r=r)
+      if bench.screen == "colours"
+        ColourRow(r=r, inks=bench.inks)
+      if bench.screen == "effects"
+        EffectRow(r=r, inks=bench.inks)
+      if bench.screen == "changing"
+        row gap=12 padding-left=16 padding-right=16 padding-top=8 padding-bottom=8 align-items="center"
+          image `assets/pictures/srgb-small-${(r.index + replaced) % 4}.png` aria-label=`srgb-small-${(r.index + replaced) % 4}.png` width=80 height=53
+          text `${r.label}, version ${replaced}` flex=1
+      if bench.screen == "text" or bench.screen == "calibration-base" or bench.screen == "calibration" or (bench.screen == "mixed" and r.kind != "picture")
+        TextRow(r=r, inks=bench.inks, single=bench.single, variant=bench.variant)
+
+// A row of the fixture's text in three runs: one ink, or one each
+component TextRow
+  props
+    r: Row
+    inks: string[]
+    single: bool
+    variant: string
+  view
+    column padding-left=16 padding-right=16 padding-top=10 padding-bottom=10
+      if variant == "clamped"
+        text line-clamp=2
+          text part(r.parts, 0) color=ink(inks, 0)
+          text part(r.parts, 1) color=ink(inks, single ? 0 : 1)
+          text part(r.parts, 2) color=ink(inks, single ? 0 : 2)
+      if variant == "masked"
+        text mask-image="linear-gradient(to right, black 60%, transparent)"
+          text part(r.parts, 0) color=ink(inks, 0)
+          text part(r.parts, 1) color=ink(inks, single ? 0 : 1)
+          text part(r.parts, 2) color=ink(inks, single ? 0 : 2)
+      if variant == "" and r.kind == "weights"
+        text
+          text part(r.parts, 0) color=ink(inks, 0) font-weight=700
+          text part(r.parts, 1) color=ink(inks, single ? 0 : 1) font-size=15
+          text part(r.parts, 2) color=ink(inks, single ? 0 : 2) font-weight=600 font-size=20
+      if variant == "" and r.kind == "shadow"
+        text text-shadow="0 1px 2px rgba(0, 0, 0, 0.4)"
+          text part(r.parts, 0) color=ink(inks, 0)
+          text part(r.parts, 1) color=ink(inks, single ? 0 : 1)
+          text part(r.parts, 2) color=ink(inks, single ? 0 : 2)
+      if variant == "" and r.kind == "tabular"
+        text font-variant-numeric="tabular-nums"
+          text part(r.parts, 0) color=ink(inks, 0)
+          text part(r.parts, 1) color=ink(inks, single ? 0 : 1)
+          text part(r.parts, 2) color=ink(inks, single ? 0 : 2)
+      if variant == "" and r.kind != "weights" and r.kind != "shadow" and r.kind != "tabular"
+        text
+          text part(r.parts, 0) color=ink(inks, 0)
+          text part(r.parts, 1) color=ink(inks, single ? 0 : 1)
+          text part(r.parts, 2) color=ink(inks, single ? 0 : 2)
+
+// A picture shown smaller than its pixels, or rounded and cropped to cover a square, beside its caption
+component PictureRow
+  props
+    r: Row
+  view
+    row gap=12 padding-left=16 padding-right=16 padding-top=8 padding-bottom=8 align-items="center"
+      if r.kind == "large"
+        image r.picture aria-label=r.file width=160 height=107
+      if r.kind == "cover"
+        image r.picture aria-label=r.file width=96 height=96 border-radius=16 object-fit="cover"
+      if r.kind != "large" and r.kind != "cover"
+        image r.picture aria-label=r.file width=80 height=53
+      text r.label flex=1
+
+// A solid colour, a linear gradient or a conic one in the case's inks
+component ColourRow
+  props
+    r: Row
+    inks: string[]
+  view
+    column gap=6 padding-left=16 padding-right=16 padding-top=8 padding-bottom=8
+      text r.label
+      if r.kind == "solid"
+        view aria-label=`swatch-${r.index}` role="img" height=64 background-color=ink(inks, 0)
+      if r.kind == "linear"
+        view height=64 background-image=`linear-gradient(to right, ${ink(inks, 0)}, ${ink(inks, 1)})`
+      if r.kind == "conic"
+        view height=64 background-image=`conic-gradient(${ink(inks, 0)}, ${ink(inks, 1)}, ${ink(inks, 2)}, ${ink(inks, 0)})`
+
+// A box shadow, a rounded card with a shadow, a hairline border, a material over colour, or opacity on a group
+component EffectRow
+  props
+    r: Row
+    inks: string[]
+  view
+    column padding-left=16 padding-right=16 padding-top=8 padding-bottom=8
+      if r.kind == "box-shadow"
+        view padding=16 background-color="#ffffff" box-shadow="0 2px 8px rgba(0, 0, 0, 0.3)"
+          text r.label
+      if r.kind == "card"
+        view padding=16 border-radius=14 background-color="#ffffff" box-shadow="0 4px 12px rgba(0, 0, 0, 0.25)"
+          text r.label
+      if r.kind == "hairline"
+        view padding=16 border-width="0.5px" border-style="solid" border-color="#8e8e93"
+          text r.label
+      if r.kind == "material"
+        view padding=8 background-color=ink(inks, 0)
+          view padding=8 backdrop-filter="blur(12px)"
+            text r.label
+      if r.kind == "group"
+        row gap=8 padding=8 opacity=0.6 align-items="center"
+          view width=40 height=40 background-color=ink(inks, 1)
+          text r.label
+
+// Known counts (D6): one each of group opacity, a rounded corner that clips, a mask image and a material, a box shadow,
+// text, and content below the port
+component Known
   view
     column testId="known" width="100%" height="100%" overflow-y="scroll" padding=16 gap=16 box-sizing="border-box"
       text "Known counts" font="-exact-title2" flex-shrink=0

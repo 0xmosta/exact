@@ -236,12 +236,15 @@ it is private, so an inventory says what the render server was given, not what i
 link of its own, no stack sampler and no blank check, and it reads its switches off the main thread, so the main
 run loop wakes only for what a request asks. One mode a launch:
 
-- `rest`: a request written to `$FEEL_OUT.render`, `{"offset": [x, y], "at": [x, y], "label": "…"}`, moves the
-  scroll view at window point `at` (else the largest shown one) to `offset` (else leaves it) and reads the tree
-  every 100 ms until it **settles**: two reads in a row are equal, the main run loop woke between them only for the
-  second, and the app reports no work pending. An app reports its own text rasters, picture loads and decodes by
-  exporting `int FeelPendingWork(void)`; without it `pending` is `unreported` and equality alone settles. A read
-  that has not settled in 5 s is written with `settled: false`.
+- `rest`: a request written whole to `$FEEL_OUT.render` (renamed into place: the recorder reads it once it exists),
+  `{"offset": [x, y], "at": [x, y], "label": "…"}`, moves the scroll view at window point `at` (else the largest shown
+  one that scrolls) to `offset`, within its range (else leaves it), and reads the tree every 100 ms until it
+  **settles**: two reads in a row are equal, the main run loop woke between them only for the second, and the app
+  reports no work pending. An app reports its own text rasters, picture loads and decodes through a class it names
+  `FeelPendingWork` in the Objective-C runtime, whose class method `pending` returns their count, or -1 when it has
+  none to give (Exact's development build has one, `PendingWorkIOS.swift`); without a count `pending` is `unreported`
+  and equality alone settles, and `pendingSeen` is the most the reads saw. A read that has not settled in 5 s is
+  written with `settled: false`. The inventory names the scroller's frame, offset, content size and insets.
 - `moving`: while `$FEEL_OUT.mark` exists, a passive `UIUpdateLink` (iOS 18 and later; it asks for no update and
   no frame rate) reads the tree after each update's commit and after its low-latency commit. Both phase callbacks
   of one update carry its number (`update`), and a read after a flush may already hold edits for the next update.
@@ -252,6 +255,16 @@ run loop wakes only for what a request asks. One mode a launch:
   not seen. The mark's pictures and surfaces are held until it ends, so a freed source's address, reused, is not
   taken for one already seen.
 
+In any mode, `{"op":"idle"}` waits, reading no tree, until the main run loop woke only for the check and no work is
+pending, twice 100 ms apart (`{"k":"idle"}`), and `{"op":"capture", "rects": […]}` reads the screen's colours: the
+window as it shows (`drawViewHierarchyInRect:afterScreenUpdates:`) drawn into an extended-range context, each
+rectangle's mean over its middle half in extended linear sRGB, and the background colour of the frontmost layer at its
+middle that paints one, as its space and headroom tag (`{"k":"capture", patches, painted}`; `"file"` also saves the
+capture), and `{"op":"inks", "rects": […], "inks": […]}` counts in each rectangle the pixels within 0.02 of each ink
+and those of its hue, its strongest channel at least 0.1 and twice each other (`{"k":"inks"}`). Either answers
+`{k, error}` where no window shows or it does not draw. A mark writes `{"k":"mark", on}` as it takes, and while it
+lasts one `{"k":"m"}` per update: the followed scroller's offset and whether it is tracking, dragging or decelerating.
+
 An inventory counts the layers in the key window, from its layer down:
 
 | Field | What it counts |
@@ -261,8 +274,8 @@ An inventory counts the layers in the key window, from its layer down:
 | `kinds` | the shown layers by what they draw, several per layer: `contents`, `background`, `border`, `gradient`, `shape`, `text` (a `CATextLayer`, a label's, a text view's, Exact's ink), `metal`, `material` |
 | `features` | `[count, pixels]` of the shown layers with each feature that can need an offscreen pass: `mask`, `group` (opacity below 1 over sublayers, with `allowsGroupOpacity`), `shadow` (without a `shadowPath`), `corner` (a rounded corner that clips sublayers), `filter` (filters, or a compositing filter that blends), `rasterize`, `material` (a `UIVisualEffectView`, counted once: its own layers count as nothing else) |
 | `private` | `[count, pixels]` of the backdrop (`CABackdropLayer`) and portal (`CAPortalLayer`) layers, which only a class name tells; `unavailable` where this runtime has no such class |
-| `storage` | each picture a shown layer or its mask shows (`images`, by `imageColumns`: where, its pixels, depth, bytes per row, colour space (`none` for an alpha-only mask, such as Exact's single-ink text), headroom, decoded footprint, source, and `sourceScale`, its pixels over the pixels it is shown at after its crop and `contentsGravity`), each surface (`surfaces`), and the drawing stores' `contentsFormat`s (`drawn`). `bytes` keeps a surface's allocation (`IOSurfaceGetAllocSize`), which is observed, apart from an image source's estimate, the largest footprint among the pictures shown from it; `unknown` counts the sources it cannot size. A source is a data provider or a surface, which several pictures can share. The walk never reads a picture's pixels, which could decode one that ImageIO decodes lazily |
-| `range` | how many shown layers have each `preferredDynamicRange` and `contentsHeadroom` (iOS 26) and `toneMapMode` (iOS 18), and the headroom tags of their contents and, apart, of the colours they paint |
+| `storage` | each picture a shown layer or its mask shows (`images`, by `imageColumns`: where, its pixels, depth, bytes per row, colour space (`none` for an alpha-only mask, such as Exact's single-ink text), headroom, decoded footprint, source, `sourceScale`, its pixels over the pixels it is shown at after its crop and `contentsGravity`, and its layer's `preferredDynamicRange`), each surface (`surfaces`), and the drawing stores' `contentsFormat`s (`drawn`). `bytes` keeps a surface's allocation (`IOSurfaceGetAllocSize`), which is observed, apart from an image source's estimate, the largest footprint among the pictures shown from it; `unknown` counts the sources it cannot size. A source is a data provider or a surface, which several pictures can share. The walk never reads a picture's pixels, which could decode one that ImageIO decodes lazily |
+| `range` | how many shown layers have each `preferredDynamicRange` and `contentsHeadroom` (iOS 26) and `toneMapMode` (iOS 18), the headroom tags of their contents and, apart, of the colours they paint, and those colours' spaces |
 
 `visited` counts the layers the walk read and `ms` how long it took; `animating` counts the layers read from their
 own presentation values, the only ones so read. A stopped recording's render inventory (`RenderInventoryIOS.swift`)

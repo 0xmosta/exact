@@ -91,7 +91,8 @@ extension FrameSampler {
         let kept = collapsed(order.compactMap { rows[$0] }).prefix(renderRowsKept)
         func count(_ kind: String) -> [Double] { [Double(tally[kind]?.count ?? 0), (tally[kind]?.pixels ?? 0).rounded()] }
         var hidden: [String: Any] = [:]
-        for (kind, cls) in [("backdrop", backdropClass), ("portal", portalClass)] { hidden[kind] = cls == nil ? "unavailable" : count(kind) }
+        let classes: [(String, AnyClass?)] = [("backdrop", backdropClass), ("portal", portalClass)]
+        for (kind, cls) in classes { hidden[kind] = cls == nil ? "unavailable" : count(kind) }
         return ["mounted": mounted, "layers": layers, "bounds": bounds.rounded(),
                 "features": Dictionary(uniqueKeysWithValues: renderFeatures.map { ($0, count($0)) }), "private": hidden,
                 "rows": kept.map { [$0.kind, $0.place, $0.node, ($0.top * 10).rounded() / 10, (($0.bottom - $0.top) * 10).rounded() / 10, $0.count] as [Any] }]

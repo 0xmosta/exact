@@ -1,0 +1,869 @@
+{
+ "version": 1,
+ "rows": [
+  {
+   "id": "r0",
+   "kind": "label",
+   "parts": [
+    "Row 0: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r1",
+   "kind": "paragraph",
+   "parts": [
+    "Row 1: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r2",
+   "kind": "weights",
+   "parts": [
+    "Row 2: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r3",
+   "kind": "emoji",
+   "parts": [
+    "Row 3: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r4",
+   "kind": "cjk",
+   "parts": [
+    "第4行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r5",
+   "kind": "arabic",
+   "parts": [
+    "الصف 5: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r6",
+   "kind": "shadow",
+   "parts": [
+    "Row 6: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r7",
+   "kind": "tabular",
+   "parts": [
+    "Row 7: ",
+    "1,259.07 ",
+    " 8,638"
+   ]
+  },
+  {
+   "id": "r8",
+   "kind": "label",
+   "parts": [
+    "Row 8: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r9",
+   "kind": "paragraph",
+   "parts": [
+    "Row 9: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r10",
+   "kind": "weights",
+   "parts": [
+    "Row 10: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r11",
+   "kind": "emoji",
+   "parts": [
+    "Row 11: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r12",
+   "kind": "cjk",
+   "parts": [
+    "第12行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r13",
+   "kind": "arabic",
+   "parts": [
+    "الصف 13: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r14",
+   "kind": "shadow",
+   "parts": [
+    "Row 14: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r15",
+   "kind": "tabular",
+   "parts": [
+    "Row 15: ",
+    "1,555.15 ",
+    "18,510"
+   ]
+  },
+  {
+   "id": "r16",
+   "kind": "label",
+   "parts": [
+    "Row 16: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r17",
+   "kind": "paragraph",
+   "parts": [
+    "Row 17: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r18",
+   "kind": "weights",
+   "parts": [
+    "Row 18: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r19",
+   "kind": "emoji",
+   "parts": [
+    "Row 19: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r20",
+   "kind": "cjk",
+   "parts": [
+    "第20行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r21",
+   "kind": "arabic",
+   "parts": [
+    "الصف 21: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r22",
+   "kind": "shadow",
+   "parts": [
+    "Row 22: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r23",
+   "kind": "tabular",
+   "parts": [
+    "Row 23: ",
+    "1,851.23 ",
+    "28,382"
+   ]
+  },
+  {
+   "id": "r24",
+   "kind": "label",
+   "parts": [
+    "Row 24: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r25",
+   "kind": "paragraph",
+   "parts": [
+    "Row 25: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r26",
+   "kind": "weights",
+   "parts": [
+    "Row 26: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r27",
+   "kind": "emoji",
+   "parts": [
+    "Row 27: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r28",
+   "kind": "cjk",
+   "parts": [
+    "第28行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r29",
+   "kind": "arabic",
+   "parts": [
+    "الصف 29: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r30",
+   "kind": "shadow",
+   "parts": [
+    "Row 30: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r31",
+   "kind": "tabular",
+   "parts": [
+    "Row 31: ",
+    "2,147.31 ",
+    "38,254"
+   ]
+  },
+  {
+   "id": "r32",
+   "kind": "label",
+   "parts": [
+    "Row 32: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r33",
+   "kind": "paragraph",
+   "parts": [
+    "Row 33: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r34",
+   "kind": "weights",
+   "parts": [
+    "Row 34: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r35",
+   "kind": "emoji",
+   "parts": [
+    "Row 35: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r36",
+   "kind": "cjk",
+   "parts": [
+    "第36行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r37",
+   "kind": "arabic",
+   "parts": [
+    "الصف 37: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r38",
+   "kind": "shadow",
+   "parts": [
+    "Row 38: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r39",
+   "kind": "tabular",
+   "parts": [
+    "Row 39: ",
+    "2,443.39 ",
+    "48,126"
+   ]
+  },
+  {
+   "id": "r40",
+   "kind": "label",
+   "parts": [
+    "Row 40: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r41",
+   "kind": "paragraph",
+   "parts": [
+    "Row 41: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r42",
+   "kind": "weights",
+   "parts": [
+    "Row 42: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r43",
+   "kind": "emoji",
+   "parts": [
+    "Row 43: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r44",
+   "kind": "cjk",
+   "parts": [
+    "第44行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r45",
+   "kind": "arabic",
+   "parts": [
+    "الصف 45: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r46",
+   "kind": "shadow",
+   "parts": [
+    "Row 46: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r47",
+   "kind": "tabular",
+   "parts": [
+    "Row 47: ",
+    "2,739.47 ",
+    "57,998"
+   ]
+  },
+  {
+   "id": "r48",
+   "kind": "label",
+   "parts": [
+    "Row 48: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r49",
+   "kind": "paragraph",
+   "parts": [
+    "Row 49: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r50",
+   "kind": "weights",
+   "parts": [
+    "Row 50: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r51",
+   "kind": "emoji",
+   "parts": [
+    "Row 51: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r52",
+   "kind": "cjk",
+   "parts": [
+    "第52行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r53",
+   "kind": "arabic",
+   "parts": [
+    "الصف 53: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r54",
+   "kind": "shadow",
+   "parts": [
+    "Row 54: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r55",
+   "kind": "tabular",
+   "parts": [
+    "Row 55: ",
+    "3,035.55 ",
+    "67,870"
+   ]
+  },
+  {
+   "id": "r56",
+   "kind": "label",
+   "parts": [
+    "Row 56: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r57",
+   "kind": "paragraph",
+   "parts": [
+    "Row 57: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r58",
+   "kind": "weights",
+   "parts": [
+    "Row 58: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r59",
+   "kind": "emoji",
+   "parts": [
+    "Row 59: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r60",
+   "kind": "cjk",
+   "parts": [
+    "第60行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r61",
+   "kind": "arabic",
+   "parts": [
+    "الصف 61: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r62",
+   "kind": "shadow",
+   "parts": [
+    "Row 62: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r63",
+   "kind": "tabular",
+   "parts": [
+    "Row 63: ",
+    "3,331.63 ",
+    "77,742"
+   ]
+  },
+  {
+   "id": "r64",
+   "kind": "label",
+   "parts": [
+    "Row 64: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r65",
+   "kind": "paragraph",
+   "parts": [
+    "Row 65: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r66",
+   "kind": "weights",
+   "parts": [
+    "Row 66: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r67",
+   "kind": "emoji",
+   "parts": [
+    "Row 67: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r68",
+   "kind": "cjk",
+   "parts": [
+    "第68行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r69",
+   "kind": "arabic",
+   "parts": [
+    "الصف 69: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r70",
+   "kind": "shadow",
+   "parts": [
+    "Row 70: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r71",
+   "kind": "tabular",
+   "parts": [
+    "Row 71: ",
+    "3,627.71 ",
+    "87,614"
+   ]
+  },
+  {
+   "id": "r72",
+   "kind": "label",
+   "parts": [
+    "Row 72: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r73",
+   "kind": "paragraph",
+   "parts": [
+    "Row 73: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r74",
+   "kind": "weights",
+   "parts": [
+    "Row 74: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r75",
+   "kind": "emoji",
+   "parts": [
+    "Row 75: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r76",
+   "kind": "cjk",
+   "parts": [
+    "第76行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r77",
+   "kind": "arabic",
+   "parts": [
+    "الصف 77: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r78",
+   "kind": "shadow",
+   "parts": [
+    "Row 78: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r79",
+   "kind": "tabular",
+   "parts": [
+    "Row 79: ",
+    "3,923.79 ",
+    "97,486"
+   ]
+  },
+  {
+   "id": "r80",
+   "kind": "label",
+   "parts": [
+    "Row 80: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r81",
+   "kind": "paragraph",
+   "parts": [
+    "Row 81: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r82",
+   "kind": "weights",
+   "parts": [
+    "Row 82: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r83",
+   "kind": "emoji",
+   "parts": [
+    "Row 83: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r84",
+   "kind": "cjk",
+   "parts": [
+    "第84行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r85",
+   "kind": "arabic",
+   "parts": [
+    "الصف 85: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r86",
+   "kind": "shadow",
+   "parts": [
+    "Row 86: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r87",
+   "kind": "tabular",
+   "parts": [
+    "Row 87: ",
+    "4,219.87 ",
+    " 7,359"
+   ]
+  },
+  {
+   "id": "r88",
+   "kind": "label",
+   "parts": [
+    "Row 88: ",
+    "a label in ",
+    "the system font"
+   ]
+  },
+  {
+   "id": "r89",
+   "kind": "paragraph",
+   "parts": [
+    "Row 89: Scrolling a long list hands the render server every row it shows, ",
+    "and each row it draws again costs time on the phone, ",
+    "so the bench counts what each screen gives it."
+   ]
+  },
+  {
+   "id": "r90",
+   "kind": "weights",
+   "parts": [
+    "Row 90: bold ",
+    "regular and smaller ",
+    "semibold and larger"
+   ]
+  },
+  {
+   "id": "r91",
+   "kind": "emoji",
+   "parts": [
+    "Row 91: ",
+    "colour glyphs 🙂🚀 ",
+    "and flags 🇯🇵🇫🇷"
+   ]
+  },
+  {
+   "id": "r92",
+   "kind": "cjk",
+   "parts": [
+    "第92行：",
+    "日本語のテキスト、",
+    "中文文本和한국어"
+   ]
+  },
+  {
+   "id": "r93",
+   "kind": "arabic",
+   "parts": [
+    "الصف 93: ",
+    "نص عربي ",
+    "من اليمين إلى اليسار"
+   ]
+  },
+  {
+   "id": "r94",
+   "kind": "shadow",
+   "parts": [
+    "Row 94: ",
+    "a label ",
+    "with a text shadow"
+   ]
+  },
+  {
+   "id": "r95",
+   "kind": "tabular",
+   "parts": [
+    "Row 95: ",
+    "4,515.95 ",
+    "17,231"
+   ]
+  }
+ ]
+}
