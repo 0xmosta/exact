@@ -73,6 +73,12 @@ extension NavigationHost {
     /// Whether Exact's tab bar shows: not under the agent's own chrome,
     /// which sees the authored tablist (LLP 1021 D4's one presentation).
     package var tabBarShows: Bool { tabController != nil && tabOwner === tabController && !ExactEnv.authoredChrome && !tablistAppearanceNone }
+    /// Whether the app's own `tabContainer` hatch owns the tabs (neither Exact's
+    /// `UITabBarController` nor its drawn container for >5 `appearance="none"` tabs).
+    var hasAppTabContainer: Bool { tabController == nil && tabOwner != nil && !(tabOwner is DrawnTabContainer) }
+    private static func needsDrawnTabContainer(_ tabs: NavigationTabs) -> Bool {
+        tabs.tablist.wrote("appearance") && tabs.tablist.style["appearance"]?.string == "none" && tabs.panels.count > 5
+    }
     /// Whether UIKit's tab bar stands for `node`: a root tab, or what it holds, while the bar shows.
     func tabBarStands(for node: NodeView) -> Bool {
         guard tabBarShows, let tabs = container.flatMap({ NavigationTabs.of($0, presenter) }) else { return false }
@@ -114,7 +120,14 @@ extension NavigationHost {
         syncItems(tabs)
         let owned = askTabContainer(tabs, selected: p.at)
         tabContainerAsked = presenter.session?.natives.hatchesConnected == true
+        let authored = tabs.tablist.wrote("appearance") && tabs.tablist.style["appearance"]?.string == "none"
+        tablistAppearanceNone = authored
         let holder: UIViewController = owned ?? {
+            if authored && navs.count > 5 {
+                let drawn = DrawnTabContainer()
+                drawn.setViewControllers(navs, selected: p.at)
+                return drawn
+            }
             let container = TabController()
             container.host = self
             if #available(iOS 18.0, tvOS 18.0, *), buildsTabs(tabs) {
@@ -124,7 +137,6 @@ extension NavigationHost {
                 container.selectedIndex = p.at
             }
             tabController = container
-            tablistAppearanceNone = tabs.tablist.wrote("appearance") && tabs.tablist.style["appearance"]?.string == "none"
             if ExactEnv.authoredChrome || tablistAppearanceNone { hideTabBar(container) }
             // A path's glyph is sized by the idiom and the size class: the items again as either changes (and
             // once the bar is in its window, whose traits it then has).
@@ -158,7 +170,8 @@ extension NavigationHost {
             presenter.session?.natives.tabsHatch(container, event: 0)
             tabsHatched = true
         }
-        presenter.session?.log("navigation: \(navs.count) tabs in \(owned.map { "the app's \(type(of: $0))" } ?? "a UITabBarController")\(ExactEnv.authoredChrome ? " (the authored tablist shows)" : "")")
+        let ownerKind = owned.map { "the app's \(type(of: $0))" } ?? (holder is DrawnTabContainer ? "a drawn tab container" : "a UITabBarController")
+        presenter.session?.log("navigation: \(navs.count) tabs in \(ownerKind)\(ExactEnv.authoredChrome ? " (the authored tablist shows)" : "")")
     }
 
     private func mount(_ holder: UIViewController, in parent: UIViewController, at root: NodeView) {
@@ -266,7 +279,7 @@ extension NavigationHost {
     /// `URL(string:)` does not parse (such as one with a malformed host), a
     /// full queue. Its refusals name a URL as `urlName` does.
     func tabIntent(_ kind: UInt32, _ text: String) -> Bool {
-        guard tabController == nil, tabOwner != nil else { return false }
+        guard hasAppTabContainer else { return false }
         let term = tabOwnerTerm
         switch kind {
         case 0:
@@ -358,7 +371,8 @@ extension NavigationHost {
     func reshape(_ p: Projection) {
         let panels = p.tabs?.panels.map(\.id) ?? []
         guard primaryOwner != nil else { return }
-        let tabsChanged = panels != tabPanels || builtTabsChanged(p)
+        let drawnMismatch = p.tabs.map { !hasAppTabContainer && (tabOwner is DrawnTabContainer) != Self.needsDrawnTabContainer($0) } ?? false
+        let tabsChanged = panels != tabPanels || builtTabsChanged(p) || drawnMismatch
         var startsOrStops = false
         if !tabsChanged, p.tabs == nil {
             guard let rule = splitRule(p.chosen.first) else { return askSplitNextTurn() }
@@ -398,7 +412,7 @@ extension NavigationHost {
         if adoptedTablist != tabs.tablist.id {
             adoptedTablist = tabs.tablist.id
             measuredTablist = nil
-            if tabController == nil { presenter.session?.natives.tabNodesChanged(tabs.tabs.map(\.id)) }
+            if hasAppTabContainer { presenter.session?.natives.tabNodesChanged(tabs.tabs.map(\.id)) }
             presenter.segments.sync()
         }
         let authored = tabs.tablist.wrote("appearance") && tabs.tablist.style["appearance"]?.string == "none"
@@ -462,8 +476,10 @@ extension NavigationHost {
             if let container = tabController, container.selectedViewController !== navs[p.at], navs[p.at] !== tapping {
                 selectInUIKit(p.at, in: container)
                 refollowTabBarWish() // (no push or pop: the stack it shows keeps its wish)
+            } else if let drawn = tabOwner as? DrawnTabContainer {
+                drawn.select(p.at)
             }
-            if tabController == nil { presenter.session?.natives.tabsHatch(nil, event: 2, index: p.at) }
+            if hasAppTabContainer { presenter.session?.natives.tabsHatch(nil, event: 2, index: p.at) }
         }
         // Follow More's stack for a tab under More: selecting it moved its routes there
         primaryNavigation = split?.list ?? ((routesStack(p.at) ?? navs[p.at]) as? UINavigationController)
@@ -976,7 +992,7 @@ extension NavigationHost {
         }
         releaseMore()
         if tabsHatched, tabController != nil { presenter.session?.natives.tabsHatch(tabController, event: 1) }
-        if tabController == nil, tabOwner != nil { presenter.session?.natives.tabsHatch(nil, event: 3) }
+        if hasAppTabContainer { presenter.session?.natives.tabsHatch(nil, event: 3) }
         // Let the selected tab's stack, which `primaryNavigation` names while there are tabs, go with its container,
         // as the other tabs' stacks do: until a projection installs a new primary owner, `fitOwner` has none to take
         // out of the retired container

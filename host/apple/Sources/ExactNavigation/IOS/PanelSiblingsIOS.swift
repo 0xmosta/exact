@@ -44,7 +44,7 @@ extension NavigationHost {
     func panelSiblings(in area: CGRect, routes: [CGRect], drawn: [CGRect], skipping owned: Set<UInt32>, hidden: Bool? = nil)
         -> (bottom: CGFloat, raised: CGFloat, rows: [NodeView], lifts: [PanelSiblings.Lift], promote: [UInt32]) {
         guard !ExactEnv.authoredChrome, let root = container, tabOwner != nil, !routes.isEmpty else { return (0, 0, [], [], []) }
-        var barHidden = false
+        var barHidden = tabOwner is DrawnTabContainer
         if let tabs = tabController, tabOwner === tabs {
             if #available(iOS 18.0, tvOS 18.0, *) { barHidden = hidden ?? tabs.isTabBarHidden } else { barHidden = hidden ?? tabs.tabBar.isHidden }
         }
