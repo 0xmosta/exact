@@ -76,7 +76,7 @@ component SmallGame
           // bottom: the on-screen controls, a strip along the bottom edge.
           if touch
             row testId="hud-bottom" position="absolute" bottom=(portrait ? 0 : 24) left=(portrait ? 0 : 24) right=(portrait ? 0 : 24) padding=(portrait ? 12 : 0) align-items="end" justify-content="space-between"
-              button action="move" role="slider" aria-label="Move" testId="move" width=96 height=96 border-radius=48 background-color="#354751"
+              button action="move" role="slider" aria-label="Move" testId="move" width="6rem" height="6rem" border-radius="3rem" background-color="#354751"
                 text "Move" color="#ffffff"
               row gap=12
                 button action="jump" testId="jump" padding=16 border-radius=12 background-color="#354751"
@@ -107,7 +107,7 @@ component SmallGame
       else
         column width="100%" height="100%" box-sizing="border-box" padding=24 align-items="center" justify-content="center" gap=24
           text "Small game" font-size=48 color="#ffffff"
-          column width="100%" max-width=320 align-items="center" gap=8
+          column width="100%" max-width="20rem" align-items="center" gap=8
             text "Move with WASD or arrow keys" width="100%" text-align="center"
             text "Space jumps · E lights" width="100%" text-align="center"
             text "Walk to the critter: it drops coins · 1 feeds it · 2 buys shoes" width="100%" text-align="center"
