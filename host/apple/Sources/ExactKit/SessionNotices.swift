@@ -118,6 +118,18 @@ extension ExactSession {
     /// paints nor measures with stale fonts or line breaks.
     func tellPreferences() {
         guard booted, state != .destroyed else { return }
+        // A callback main serves for the owner can tell the owner nothing (LLP 1072 T5): the preferences wait for the
+        // main queue's next turn, and are told as they are then
+        if Owner.shared.isServingMain {
+            guard !preferencesOwed else { return }
+            preferencesOwed = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                preferencesOwed = false
+                tellPreferences()
+            }
+            return
+        }
         text.invalidatePreferences()
         if let measurer = text.measurer { Owner.shared.sync { measurer.invalidatePreferences() } }
         apply(runtime.setPreferences(preferenceBits()))

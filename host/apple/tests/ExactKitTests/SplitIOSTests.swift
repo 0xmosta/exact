@@ -370,25 +370,38 @@ final class SplitIOSTests: XCTestCase {
 
     /// A runner that cannot say at install whether the stack splits (a call
     /// inside a callback it waits on) leaves the stack pushed and is asked
-    /// again on the main queue's next turn, which makes the split.
+    /// again on the main queue's next turn, which makes the split. The view's
+    /// scheme and preferences, which the runner cannot take then either, are
+    /// told on that turn too.
     func testAnInstallTheRunnerCannotAnswerAsksAgain() throws {
         let session = try boot(mounted: false)
         let navigation = session.presenter.navigationHost, agent = Agent(session: session)
         let view = try XCTUnwrap(session.view), host = try XCTUnwrap(window?.rootViewController)
         XCTAssertNil(navigation.primaryOwner, "out of a window, the stack is not installed")
-        var installed: (split: Bool, pushed: Bool, owed: Bool)?
+        // A dark window, so the view's report differs from the light scheme the session has before it
+        XCTAssertNotEqual(session.schemeDark, true)
+        let before = session.schemeDark
+        let shown = try XCTUnwrap(host.view.window)
+        shown.overrideUserInterfaceStyle = .dark
+        shown.updateTraitsIfNeeded()
+        defer { shown.overrideUserInterfaceStyle = .unspecified }
+        var installed: (split: Bool, pushed: Bool, owed: Bool, scheme: Bool?, dark: Bool)?
         Owner.shared.sync {
             Owner.shared.callMain {
                 // The view enters its window inside a callback the runner waits on, and its mount's sync installs the stack
                 host.view.addSubview(view)
                 navigation.mounted()
-                installed = (navigation.split != nil, navigation.primaryNavigation != nil, navigation.splitAskOwed)
+                installed = (navigation.split != nil, navigation.primaryNavigation != nil, navigation.splitAskOwed, session.schemeDark,
+                             view.traitCollection.userInterfaceStyle == .dark)
             }
         }
         XCTAssertEqual(installed?.split, false)
         XCTAssertEqual(installed?.pushed, true, "pushed while the runner cannot say")
         XCTAssertEqual(installed?.owed, true, "and asked again on the main queue's next turn")
+        XCTAssertEqual(installed?.dark, true, "the view is dark as it enters the window")
+        XCTAssertEqual(installed?.scheme, before, "its scheme waits for that turn")
         until("asked again: a split") { navigation.split != nil && !navigation.splitAskOwed && !agent.nativeInFlight() }
+        XCTAssertEqual(session.schemeDark, true, "the view's dark scheme is told")
     }
 
     /// Nested in N0, the detail's top shows its header's items in N0's bar,

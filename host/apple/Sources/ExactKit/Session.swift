@@ -1414,7 +1414,7 @@ public final class ExactSession {
     var schemeDark: Bool?
     var viewDark: [UInt32: Bool] = [:]
     var pendingViewDark: [(UInt32, Bool)] = []
-    var colorsOwed = false
+    var colorsOwed = false, preferencesOwed = false // preferences: told on the main queue's next turn (`tellPreferences`)
     fileprivate(set) var awaitingTree = false // committed to a new runner whose tree is not in: a report would reach the old views
     private func treeIsIn() { awaitingTree = false; replayHeld(); reportNativeTargets(); if colorsOwed { colorsOwed = false; reportColors() } } // only the replacement batch, not a reset's cleanup
     /// A boot's or a restart's new kernel holds no registered target: tell it every live one (LLP 1123 D9).

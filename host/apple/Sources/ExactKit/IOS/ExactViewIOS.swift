@@ -84,6 +84,8 @@ public final class ExactView: UIView {
     private var sceneObservers: [NSObjectProtocol] = []
     /// The appearance traits `reportScheme` last told the session.
     private var reportedTraits: (UIUserInterfaceStyle, CGFloat, UIAccessibilityContrast)?
+    /// A report of the scheme waits for the main queue's next turn (`reportScheme`).
+    private var schemeOwed = false
     /// The adapter's hook for the first root's `viewport-fit` and its
     /// canvas colour (the window's background under the safe areas is the
     /// window's business).
@@ -248,6 +250,18 @@ public final class ExactView: UIView {
     /// `prefers-color-scheme` is told again (LLP 1069.000 D1), and the bars'
     /// drawn items are drawn again in it.
     private func reportScheme() {
+        // A callback main serves for the owner can tell the runtime nothing (LLP 1072 T5): the report waits for the
+        // main queue's next turn, as a fit does, and tells the traits as they are then
+        if Owner.shared.isServingMain {
+            guard !schemeOwed else { return }
+            schemeOwed = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                schemeOwed = false
+                if window != nil, session.state != .destroyed { reportScheme() }
+            }
+            return
+        }
         reportedTraits = (traitCollection.userInterfaceStyle, traitCollection.displayScale, traitCollection.accessibilityContrast)
         fitAheadOfLayout()
         session.scheme(dark: traitCollection.userInterfaceStyle == .dark)
