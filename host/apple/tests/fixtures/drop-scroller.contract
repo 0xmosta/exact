@@ -1,0 +1,19 @@
+// KeyboardDismissIOSTests' box that stops scrolling under a finger (LLP
+// 1115.000 D9.1): its overflow scrolls in the keys' interactive mode, with an
+// editor at its top; `stop` makes the overflow visible, which takes the box's
+// scroll view away and keeps the editor.
+component DropScroller
+  state scrolls = true
+  state note = ""
+  action stop()
+    scrolls = false
+  action write(v: string)
+    note = v
+  view
+    column testId="app" width="100%" height="100%" display="flex" flex-direction="column"
+      column testId="box" overflow-y=(scrolls ? "scroll" : "visible") keyboardDismissMode="interactive" display="flex" flex-direction="column" flex=1 min-height=0
+        input value=note input=write placeholder="Note" testId="note" margin=16 flex-shrink=0
+        for i in range(60) key=i
+          text `Row ${i}` padding=16 flex-shrink=0
+      button press=stop testId="stop" position="absolute" left=0 top=0
+        text "stop"

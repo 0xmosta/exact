@@ -20,6 +20,17 @@
 //                                at 3x), hold, lift; `to` equal to `point` is
 //                                a still press for `press + hold`
 //                                → {"done":true,"injected":{"start":ms,"end":ms,"via":…}}
+//                                A drag with `screen` may give `path`, one to eight
+//                                legs {"to":[x,y],"over":s,"hold":s} in place of `to`
+//   {"op":"fingers","fingers":[{"screen":[x,y],"press":s,"path":[leg,…]},…],"display":[w,h]}
+//                                one to five fingers down together, each then
+//                                on its own clock: still for `press`, along its
+//                                legs as a drag's path, and lifted at their end,
+//                                all within 10 s. A finger that should begin
+//                                later waits still: XCTest's synthesizer plays one
+//                                put down later in the record as an instant tap at
+//                                the record's start first (Xcode 27.1)
+//                                → {"done":true,"injected":{"start":ms,"end":ms,"via":"synthesizer"}}
 //   {"op":"foreground"}          → {"state":"runningForeground"|…}
 //   {"op":"orientation","to":O}  turns the device (portrait, portraitUpsideDown,
 //                                landscapeLeft, landscapeRight) → {"device":O}
@@ -143,16 +154,9 @@ final class ExactTouches: XCTestCase {
                 catch { session.send(["error": String(describing: error)]); continue }
                 let fixed = { (key: String) in (req[key] as? [Double]).flatMap { $0.count == 2 && $0.allSatisfy(\.isFinite) ? CGPoint(x: $0[0], y: $0[1]) : nil } }
                 let size = (req["display"] as? [Double]).flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil }
-                if let legs = req["path"] as? [[String: Any]] {
-                    guard let destination, !legs.isEmpty, legs.count <= 8 else { session.send(["error": "path needs a screen start and one to eight legs"]); continue }
-                    var points: [(CGPoint, Double, Double)] = []
-                    for leg in legs {
-                        guard let to = leg["to"] as? [Double], to.count == 2, to.allSatisfy(\.isFinite),
-                              let over = leg["over"] as? Double, let held = leg["hold"] as? Double,
-                              [over, held].allSatisfy({ $0.isFinite && $0 >= 0 }) else { break }
-                        points.append((CGPoint(x: to[0], y: to[1]), over, held))
-                    }
-                    guard points.count == legs.count, press + points.reduce(0, { $0 + $1.1 + $1.2 }) <= 10 else { session.send(["error": "invalid path or duration past 10 s"]); continue }
+                if req["path"] != nil {
+                    guard let destination else { session.send(["error": "path needs a screen start and one to eight legs"]); continue }
+                    guard let points = Self.legs(req["path"]), press + points.reduce(0, { $0 + $1.1 + $1.2 }) <= 10 else { session.send(["error": "invalid path or duration past 10 s"]); continue }
                     let outcome = Synthesizer.path(from: destination.point, legs: points, press: press, display: destination.id, bounds: size)
                     guard outcome == .injected else { session.send(["error": "XCTest's synthesizer did not inject the complete path; no fallback was injected"]); continue }
                     session.send(["done": true, "injected": ["start": start, "end": Date().timeIntervalSince1970 * 1000, "via": "synthesizer"]]); continue
@@ -169,16 +173,41 @@ final class ExactTouches: XCTestCase {
                 if p == q { from.press(forDuration: press + hold) }
                 else { from.press(forDuration: press, thenDragTo: zero.withOffset(CGVector(dx: q[0], dy: q[1])), withVelocity: XCUIGestureVelocity(velocity), thenHoldForDuration: hold) }
                 session.send(["done": true, "injected": ["start": start, "end": Date().timeIntervalSince1970 * 1000, "via": "coordinate"]])
+            case "fingers":
+                guard target.state == .runningForeground else { session.send(["error": "the app is \(Self.name(target.state)), not in the foreground"]); continue }
+                guard let list = req["fingers"] as? [[String: Any]], (1...5).contains(list.count),
+                      let dimensions = req["display"] as? [Double], dimensions.count == 2, dimensions.allSatisfy({ $0.isFinite && $0 > 0 }) else {
+                    session.send(["error": "fingers needs one to five fingers and the display's size"]); continue
+                }
+                let size = CGSize(width: dimensions[0], height: dimensions[1])
+                guard let display = Displays.showing(size) else { session.send(["error": "the gesture's display does not match exactly one XCTest display; no touch was injected"]); continue }
+                let fingers = list.compactMap { finger -> Synthesizer.Finger? in
+                    guard let at = Displays.points(finger["screen"]), at.count == 1, let press = finger["press"] as? Double,
+                          press.isFinite, press >= 0, let legs = Self.legs(finger["path"]) else { return nil }
+                    return Synthesizer.Finger(at: at[0], press: press, legs: legs)
+                }
+                guard fingers.count == list.count, fingers.allSatisfy({ $0.end <= 10 }) else {
+                    session.send(["error": "each finger needs one finite screen point, a non-negative press and one to eight legs, the gesture ending within 10 s; no touch was injected"]); continue
+                }
+                let start = Date().timeIntervalSince1970 * 1000
+                switch Synthesizer.fingers(fingers, display: display, bounds: size) {
+                case .injected: session.send(["done": true, "injected": ["start": start, "end": Date().timeIntervalSince1970 * 1000, "via": "synthesizer"]])
+                case .unfinished: session.send(["error": "XCTest's event synthesizer did not finish the fingers' gesture in time; nothing more was injected"])
+                case .missing, .refused: session.send(["error": "XCTest could not inject the fingers' gesture on the requested display"])
+                }
             case "pinch":
                 // Two fingers, each from `screen` to `screenTo` (fixed screen points, as a drag's ends).
                 guard let from = req["screen"] as? [[Double]], let to = req["screenTo"] as? [[Double]], from.count == 2, to.count == 2,
                       (from + to).allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isFinite) }),
                       let over = req["over"] as? Double, over.isFinite, over > 0, over <= 2 else { session.send(["error": "pinch needs two fingers' finite screen and screenTo points and over in (0, 2] s"]); continue }
                 guard target.state == .runningForeground else { session.send(["error": "the app is \(Self.name(target.state)), not in the foreground"]); continue }
+                let destination: (points: [CGPoint], id: Int)?
+                do { destination = try Displays.fingers(req) }
+                catch { session.send(["error": String(describing: error)]); continue }
                 let start = Date().timeIntervalSince1970 * 1000
                 let size = (req["display"] as? [Double]).flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil }
                 let point = { (p: [Double]) in CGPoint(x: p[0], y: p[1]) }
-                switch Synthesizer.pinch(from: from.map(point), to: to.map(point), press: 0.05, over: over, hold: 0.05, display: req["display"] as? Int, bounds: size) {
+                switch Synthesizer.pinch(from: from.map(point), to: to.map(point), press: 0.05, over: over, hold: 0.05, display: destination?.id, bounds: size) {
                 case .injected: session.send(["done": true, "injected": ["start": start, "end": Date().timeIntervalSince1970 * 1000, "via": "synthesizer"]])
                 case .unfinished: session.send(["error": "XCTest's event synthesizer did not finish the pinch in time; nothing more was injected"])
                 case .missing, .refused: session.send(["error": "XCTest could not inject the pinch on the requested display"])
@@ -221,6 +250,19 @@ final class ExactTouches: XCTestCase {
                 session.send(["error": "unknown op \(op)"])
             }
         }
+    }
+
+    /// A path's legs, one to eight `{"to":[x,y],"over":s,"hold":s}` in fixed screen points, each finite with
+    /// non-negative times; nil for anything else.
+    static func legs(_ value: Any?) -> [(CGPoint, Double, Double)]? {
+        guard let legs = value as? [[String: Any]], (1...8).contains(legs.count) else { return nil }
+        let points = legs.compactMap { leg -> (CGPoint, Double, Double)? in
+            guard let to = leg["to"] as? [Double], to.count == 2, to.allSatisfy(\.isFinite),
+                  let over = leg["over"] as? Double, let held = leg["hold"] as? Double,
+                  [over, held].allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+            return (CGPoint(x: to[0], y: to[1]), over, held)
+        }
+        return points.count == legs.count ? points : nil
     }
 
     static func name(_ s: XCUIApplication.State) -> String {
@@ -387,6 +429,30 @@ enum Synthesizer {
 
     /// All legs share one pointer path and one lift. Every hold ends with the same resting samples as a straight drag.
     static func path(from: CGPoint, legs: [(CGPoint, Double, Double)], press: Double, display: Int?, bounds: CGSize?) -> Outcome {
+        fingers([Finger(at: from, press: press, legs: legs)], display: display, bounds: bounds)
+    }
+
+    /// A finger of a gesture: down at `at` (portrait screen points) as the gesture starts, still for `press`, then along
+    /// `legs` as `path` moves one, and lifted at their end.
+    struct Finger {
+        let at: CGPoint, press: Double, legs: [(CGPoint, Double, Double)]
+        /// When it lifts, in seconds from the gesture's start.
+        var end: Double { press + legs.reduce(0) { $0 + $1.1 + $1.2 } }
+    }
+
+    /// Fingers that go down together, then move and lift each on its own clock, in one record, so UIKit sees them on
+    /// the glass together. Each goes down at the record's start: XCTest's synthesizer plays a path that begins later
+    /// as an instant tap at the record's start before the touch itself (Xcode 27.1).
+    static func fingers(_ fingers: [Finger], display: Int?, bounds: CGSize?) -> Outcome {
+        let paths = fingers.map { finger -> (at: CGPoint, down: Double, moves: [(to: CGPoint, offset: Double)], lift: Double) in
+            let moves = waypoints(from: finger.at, legs: finger.legs, press: finger.press, bounds: bounds)
+            return (finger.at, 0, moves.map { (to: $0.0, offset: $0.1) }, finger.end)
+        }
+        return touches(paths, display: display, bounds: bounds, within: 5 + (fingers.map(\.end).max() ?? 0))
+    }
+
+    /// The waypoints of `path`'s finger, in seconds from its touch down.
+    private static func waypoints(from: CGPoint, legs: [(CGPoint, Double, Double)], press: Double, bounds: CGSize?) -> [(CGPoint, Double)] {
         // A stationary leg extends the preceding hold, including its resting samples before the lift.
         var segments: [(CGPoint, Double, Double)] = []
         for (to, travel, hold) in legs {
@@ -411,7 +477,7 @@ enum Synthesizer {
             if hold > 0 && index < segments.count - 1 { moves.append((to, lift)) }
             start = to; offset = lift
         }
-        return touch(from, moves: moves, lift: offset, display: display, bounds: bounds, within: 5 + offset)
+        return moves
     }
 
     /// `text` as key presses to whatever has keyboard focus, 60 characters a second, as XCUIElement.typeText
@@ -438,17 +504,6 @@ enum Synthesizer {
         return result.map { $0 ? .injected : .refused } ?? .unfinished
     }
 
-    /// One touch: down at `at`, moved to each point at its offset in seconds,
-    /// and lifted at `lift`. `injected` or `refused` by the completion,
-    /// `unfinished` when none came `within` seconds (it may still land),
-    /// `missing` when this Xcode has no such SPI. The completion comes once the
-    /// touch has played. Offsets go in whole milliseconds: at unrounded
-    /// sixtieths of a second the synthesizer played none of a drag's hold and
-    /// lifted 50 ms after its move (Xcode 27.1).
-    private static func touch(_ at: CGPoint, moves: [(to: CGPoint, offset: Double)], lift: Double, display: Int?, bounds: CGSize?, within: Double) -> Outcome {
-        touches([(at, 0, moves, lift)], display: display, bounds: bounds, within: within)
-    }
-
     /// Two fingers down together at `from`, held `press` seconds, moved
     /// straight to `to` over `over` seconds in sixtieths, held `hold` seconds
     /// and lifted together: a pinch, which UIKit's own recognizers read
@@ -464,7 +519,11 @@ enum Synthesizer {
         return touches(paths, display: display, bounds: bounds, within: 5 + press + over + hold)
     }
 
-    /// Several touches in one record, each down at its point at its offset.
+    /// Several touches in one record, each down at its point at its offset, moved to each point at its offset in
+    /// seconds, and lifted at `lift`. `injected` or `refused` by the completion, `unfinished` when none came `within`
+    /// seconds (it may still land), `missing` when this Xcode has no such SPI. The completion comes once the touches
+    /// have played. Offsets go in whole milliseconds: at unrounded sixtieths of a second the synthesizer played none of
+    /// a drag's hold and lifted 50 ms after its move (Xcode 27.1).
     private static func touches(_ fingers: [(at: CGPoint, down: Double, moves: [(to: CGPoint, offset: Double)], lift: Double)], display: Int?, bounds: CGSize?, within: Double) -> Outcome {
         let pathClass: AnyClass? = NSClassFromString("XCPointerEventPath"), recordClass: AnyClass? = NSClassFromString("XCSynthesizedEventRecord")
         guard let alloc = imp(pathClass, "alloc", Alloc.self, classMethod: true), let recordAlloc = imp(recordClass, "alloc", Alloc.self, classMethod: true),

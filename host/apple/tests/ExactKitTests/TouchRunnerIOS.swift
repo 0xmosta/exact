@@ -29,7 +29,11 @@ final class TouchRunner {
                 "display": [window.screen.bounds.width, window.screen.bounds.height]]
     }
 
-    func ask(_ request: [String: Any]) throws -> [String: Any] {
+    func ask(_ request: [String: Any]) throws -> [String: Any] { try begin(request)() }
+
+    /// Sends `request` and returns what waits for its answer: a test acts while the gesture plays, the main run loop
+    /// turning as it waits for what it acts on.
+    func begin(_ request: [String: Any]) throws -> () throws -> [String: Any] {
         var reply: [String: Any]?, failure: Error?, bytes = Data()
         var data = try JSONSerialization.data(withJSONObject: request)
         data.append(10)
@@ -46,11 +50,13 @@ final class TouchRunner {
             }
         }
         receive()
-        test.waitFor("XCTest answers \(request["op"] ?? "hello")", cap: 150) { reply != nil || failure != nil }
-        if let failure { throw failure }
-        let result = try XCTUnwrap(reply)
-        XCTAssertNil(result["error"], "\(result)")
-        return result
+        return { [test] in
+            test.waitFor("XCTest answers \(request["op"] ?? "hello")", cap: 150) { reply != nil || failure != nil }
+            if let failure { throw failure }
+            let result = try XCTUnwrap(reply)
+            XCTAssertNil(result["error"], "\(result)")
+            return result
+        }
     }
 }
 #endif

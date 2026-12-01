@@ -365,27 +365,12 @@ final class KeyboardDismissIOSTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
             throw missing("touch", "the keys follow a real drag of the scroller")
         }
-        let plan = try fixturePlan("BAR_FIELD_DRAG")
-        let touch = try TouchRunner(self)
-        let session = ExactApp.shared.makeSession(label: "bar-field-drag")
-        let view = ExactView(session: session), host = UIViewController()
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { touch.connection.cancel(); window.endEditing(true); window.isHidden = true; session.destroy() }
-        host.view.addSubview(view)
-        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
-        view.frame = host.view.bounds
-        view.layoutIfNeeded()
-        let p = session.presenter
-        let route = { p.navigationHost.primaryNavigation?.topViewController as? RouteController }
-        waitFor("the route's search is the bar's", cap: 5) { route()?.search != nil }
-        let item = try XCTUnwrap(route()).navigationItem
+        let (session, window, sampler, touch) = try booted("BAR_FIELD_DRAG", in: scene)
+        let p = session.presenter, item = try barSearch(p)
         // The field that edits, which the search bar may replace as its search opens (`focus`)
         var field: UITextField = try XCTUnwrap(item.searchController).searchBar.searchTextField
-        let list = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "list" }?.scroll)
+        let list = try scroller(p, "list")
         XCTAssertEqual(list.keyboardDismissMode, .interactive)
-        let sampler = KeyboardSampleIOS.install(in: window)
         var held: CGFloat = 0, lowestKeys: CGFloat = 0, fieldThen: CGFloat = 0
         // The keys' top, the padding held, and the field's top on the last frame the keys were at their lowest, as the
         // finger holds still
@@ -395,7 +380,6 @@ final class KeyboardDismissIOSTests: XCTestCase {
             if top >= lowestKeys { (lowestKeys, fieldThen) = (top, field.convert(field.bounds, to: window).minY) }
             return top
         }
-        waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
         // How far the keys' top goes down, and the padding the window held, while a finger drags the scroller from
         // 200 points above the field to 2 points above its bottom, which is above the keys
         func dragged() throws -> (followed: CGFloat, held: CGFloat, offset: CGFloat, crossed: CGFloat, fieldFollowed: CGFloat) {
@@ -428,6 +412,155 @@ final class KeyboardDismissIOSTests: XCTestCase {
         XCTAssertEqual(padded.held, 300, accuracy: 0.5, "its own padding, the larger, is the window's (\(padded))")
     }
 
+    /// Two real fingers beside a route bar's search field UIKit carried onto the keys (LLP 1123 D7, LLP 1115.000
+    /// D9.1): one drags a strip in UIKit's mode, whose pan the window counts though the keys do not follow it, and while
+    /// that pan is under way a second finger, resting on the list since the first went down, starts dragging the list.
+    /// The strip's pan decides nothing; the list's, the first the keys follow, decides the carried field from the keys
+    /// at rest then, and the window holds the field's top, as with one finger.
+    func testAPanTheKeysDoNotFollowLeavesTheCarriedFieldToTheFirstTheyDo() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "real drags reach UIKit") }
+        guard #available(iOS 26.0, *) else { throw XCTSkip("integrated search is iOS 26's") }
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "two real fingers drag two scrollers")
+        }
+        let (session, window, sampler, touch) = try booted("BAR_FIELD_DRAG", in: scene)
+        let p = session.presenter, item = try barSearch(p), list = try scroller(p, "list"), strip = try scroller(p, "strip")
+        XCTAssertEqual(strip.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "unsaid: UIKit's")
+        item.searchController?.isActive = true
+        let field = try focusSearch(try XCTUnwrap(item.searchController), within: window, in: window, sampler: sampler, touch: touch)
+        let keys = try XCTUnwrap(sampler.sample).frame, shown = field.convert(field.bounds, to: window)
+        XCTAssertTrue(KeyboardDrag.carriedOnKeys(field, keys: keys, in: window), "field \(shown), keys \(keys)")
+        let gap = keys.minY - shown.minY, across = strip.convert(strip.bounds, to: window), x = window.bounds.midX, stop = shown.maxY - 2
+        XCTAssertLessThan(across.maxY, shown.minY - 200, "the strip is above where the list's finger rests")
+        // The strip's finger drags it across and holds until after the list's finger lifts; the list's rests 200 points
+        // above the field for 0.6 s, then drags to 2 points above its bottom and holds
+        let listOver = Double(stop - (shown.minY - 200)) / 150, listEnd = 0.6 + listOver + 0.6
+        let fingers = [
+            try finger(from: CGPoint(x: across.maxX - 40, y: across.midY), to: CGPoint(x: across.minX + 40, y: across.midY), press: 0.05, over: 0.3, hold: listEnd + 0.3 - 0.35, in: window),
+            try finger(from: CGPoint(x: x, y: shown.minY - 200), to: CGPoint(x: x, y: stop), press: 0.6, over: listOver, hold: 0.6, in: window),
+        ]
+        // What the window held on each frame, with which pans were under way
+        struct Moment { let strip: Bool, list: Bool, follows: Bool, holds: Bool, carried: CGFloat?, padding: CGFloat }
+        var moments: [Moment] = []
+        let tops = Tops {
+            moments.append(Moment(strip: strip.isDragging, list: list.isDragging, follows: sampler.followsFinger, holds: sampler.holdsNow(),
+                                  carried: sampler.carried?.offset, padding: sampler.dismissPadding))
+            return sampler.sample?.frame.minY
+        }
+        tops.start(at: keys.minY)
+        XCTAssertEqual(try touch.ask(["op": "fingers", "fingers": fingers, "display": [window.screen.bounds.width, window.screen.bounds.height]])["done"] as? Bool, true)
+        tops.stop()
+        // Before the list's pan, and while both are under way; the strip's finger lifts last
+        let listBegan = moments.firstIndex { $0.list } ?? moments.endIndex
+        let alone = moments[..<listBegan].filter(\.strip), both = moments.filter { $0.strip && $0.list }
+        XCTAssertFalse(alone.isEmpty, "the strip's pan was under way alone first: \(moments)")
+        for moment in alone {
+            XCTAssertTrue(moment.holds && !moment.follows, "the window counts the strip's pan, which the keys do not follow: \(moment)")
+            XCTAssertNil(moment.carried, "a pan the keys do not follow decides no carried field: \(moment)")
+            XCTAssertEqual(moment.padding, 0, "nor holds a padding: \(moment)")
+        }
+        XCTAssertFalse(both.isEmpty, "the two pans were under way together: \(moments)")
+        for moment in both {
+            XCTAssertTrue(moment.follows, "\(moment)")
+            XCTAssertEqual(moment.carried ?? -1, gap, accuracy: 0.5, "the field's top above the keys at rest, decided as the list's pan began: \(moment)")
+            XCTAssertEqual(moment.padding, gap, accuracy: 0.5, "the window holds the field's top: \(moment)")
+        }
+        XCTAssertGreaterThan(tops.lowest - keys.minY, (stop - shown.minY) / 2, "the keys follow the list's finger from the field's top")
+        waitFor("the drags' ends let the padding and the field go", cap: 5) { sampler.dismissPadding == 0 && sampler.carried == nil && !sampler.holdsNow() }
+    }
+
+    /// A real finger drags a box's scroller in the keys' interactive mode, the keys following it, and while it is still
+    /// down the box stops scrolling, its overflow visible, which takes the scroll view away and keeps the editor it held
+    /// (LLP 1115.000 D9.1). The reveal the drag held is paid once, after the batch that took the scroller, with the
+    /// finger still down. UIKit then dismisses the keyboard, as it does for a hand-built interactive `UIScrollView` taken
+    /// out from under a finger (measured on iOS 27.1, with and without `.none` written first).
+    func testAnEditorWhoseScrollerGoesUnderAFingerIsRevealedOnce() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a real drag reaches UIKit") }
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "a real finger holds the scroller as it goes")
+        }
+        let (session, window, sampler, touch) = try booted("DROP_SCROLLER", in: scene)
+        let p = session.presenter, box = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "box" })
+        let scroll = try XCTUnwrap(box.scroll), field = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "note" }?.field)
+        XCTAssertEqual(scroll.keyboardDismissMode, .interactive)
+        _ = field.becomeFirstResponder()
+        waitFor("the keys rest under the editor", cap: 10) { field.isFirstResponder && sampler.sample?.docked == true && !p.revealOwed }
+        waitForRunLoop(seconds: 0.5)
+        let keys = try XCTUnwrap(sampler.sample).frame
+        // The order of what happens, and each reveal a drag held and paid, read on every turn of the main run loop
+        var events: [String] = [], owed = false, paid = 0
+        let note = { (event: String) in events.append("\(event) (keys \(sampler.sample.map { "\($0.frame.minY)" } ?? "gone"), fingers \(window.fingers))") }
+        let turns = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, _ in
+            guard p.revealOwed != owed else { return }
+            owed = p.revealOwed
+            if !owed { paid += 1 }
+            note(owed ? "reveal held" : "reveal paid")
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), turns, .commonModes)
+        defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), turns, .commonModes) }
+        let pans = PanStates { note("pan \($0.rawValue)") }
+        scroll.panGestureRecognizer.addTarget(pans, action: #selector(PanStates.changed(_:)))
+        // From 150 points above the keys to 120 points into them, then held
+        let x = window.bounds.midX
+        let drag = try finger(from: CGPoint(x: x, y: keys.minY - 150), to: CGPoint(x: x, y: keys.minY + 120), press: 0.05, over: 0.9, hold: 1.5, in: window)
+        let lifted = try touch.begin(["op": "fingers", "fingers": [drag], "display": [window.screen.bounds.width, window.screen.bounds.height]])
+        waitFor("the keys follow the finger, and the editor's reveal waits for it", cap: 5) {
+            sampler.followsFinger && p.revealOwed && (sampler.sample?.frame.minY ?? 0) > keys.minY + 10
+        }
+        note("the box stops scrolling")
+        p.press(try XCTUnwrap(p.views.values.first { $0.props["testId"] == "stop" }).id)
+        waitFor("the box's scroll view is gone", cap: 5) { box.scroll == nil && scroll.window == nil }
+        note("the scroll view is gone")
+        waitFor("the reveal the drag held is paid", cap: 5) { !p.revealOwed }
+        XCTAssertEqual(window.fingers, 1, "with the finger still down: \(events)")
+        XCTAssertFalse(sampler.followsFinger || sampler.holdsNow(), "no pan holds the window: \(events)")
+        XCTAssertEqual(sampler.dismissPadding, 0)
+        XCTAssertEqual(try lifted()["done"] as? Bool, true)
+        note("lifted")
+        waitFor("the keyboard settles", cap: 5) { window.fingers == 0 && sampler.sample?.docked != false }
+        waitForRunLoop(seconds: 0.5)
+        XCTAssertEqual(paid, 1, "one reveal held and paid: \(events)")
+        XCTAssertFalse(p.revealOwed, "\(events)")
+    }
+
+    /// `fixture`'s plan booted in a window of its own in `scene`, with a touch runner and the window's keyboard sampler,
+    /// all ended with the test.
+    private func booted(_ fixture: String, in scene: UIWindowScene) throws -> (ExactSession, Fingers, KeyboardSampleIOS, TouchRunner) {
+        let plan = try fixturePlan(fixture)
+        let touch = try TouchRunner(self)
+        let session = ExactApp.shared.makeSession(label: fixture.lowercased())
+        let view = ExactView(session: session), host = UIViewController()
+        let window = Fingers(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        addTeardownBlock { touch.connection.cancel(); window.endEditing(true); window.isHidden = true; session.destroy() }
+        host.view.addSubview(view)
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        view.frame = host.view.bounds
+        view.layoutIfNeeded()
+        let sampler = KeyboardSampleIOS.install(in: window)
+        waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
+        return (session, window, sampler, touch)
+    }
+
+    /// The navigation item of the route on top, once its search is the bar's.
+    private func barSearch(_ p: Presenter) throws -> UINavigationItem {
+        let route = { p.navigationHost.primaryNavigation?.topViewController as? RouteController }
+        waitFor("the route's search is the bar's", cap: 5) { route()?.search != nil }
+        return try XCTUnwrap(route()).navigationItem
+    }
+
+    private func scroller(_ p: Presenter, _ testId: String) throws -> UIScrollView {
+        try XCTUnwrap(p.views.values.first { $0.props["testId"] == testId }?.scroll, "no scroller \(testId)")
+    }
+
+    /// A finger of a `fingers` request, from `start` to `end` in `window`: down as the gesture starts, still for
+    /// `press` seconds, then moved over `over` and held for `hold`.
+    private func finger(from start: CGPoint, to end: CGPoint, press: Double, over: Double, hold: Double, in window: UIWindow) throws -> [String: Any] {
+        let a = try TouchRunner.aim(start, in: window), b = try TouchRunner.aim(end, in: window)
+        return ["screen": a["screen"]!, "press": press, "path": [["to": b["screen"]!, "over": over, "hold": hold]]]
+    }
+
     private func waitForRunLoop(seconds: TimeInterval) {
         let until = Date().addingTimeInterval(seconds)
         while Date() < until { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
@@ -435,5 +568,21 @@ final class KeyboardDismissIOSTests: XCTestCase {
 }
 private final class Dragging: UIScrollView {
     override var isDragging: Bool { true }
+}
+
+/// A window that counts the fingers down on it, as UIKit sends them.
+private final class Fingers: UIWindow {
+    private(set) var fingers = 0
+    override func sendEvent(_ event: UIEvent) {
+        if event.type == .touches { fingers = event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? 0 }
+        super.sendEvent(event)
+    }
+}
+
+/// Tells each state a pan recognizer reports.
+private final class PanStates: NSObject {
+    let told: (UIGestureRecognizer.State) -> Void
+    init(_ told: @escaping (UIGestureRecognizer.State) -> Void) { self.told = told }
+    @objc func changed(_ pan: UIPanGestureRecognizer) { told(pan.state) }
 }
 #endif

@@ -1,6 +1,7 @@
 // KeyboardDismissIOSTests' bar field (LLP 1123 D7): a route whose header's
 // search UIKit lays on the keys on an iPhone, over a scroller a finger
-// drags. `pad` gives the scroller a dismiss padding of its own.
+// drags. `pad` gives the scroller a dismiss padding of its own. `strip`
+// scrolls its buttons across in UIKit's mode, which the keys do not follow.
 routes nav
   start "/"
 
@@ -18,6 +19,10 @@ component BarFieldDrag
           header
             text "Chats" role="heading" aria-level=1
             input type="search" value=query input=search placeholder="Search" testId="search"
+          row testId="strip" overflow-x="scroll" flex-shrink=0
+            for i in range(12) key=i
+              button padding=16 flex-shrink=0
+                text `Tag ${i}`
           scroll id="list" testId="list" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=pad flex=1 min-height=0
             for i in range(60) key=i
               text `Row ${i}` padding=16 border-bottom="1px solid -exact-separator"
