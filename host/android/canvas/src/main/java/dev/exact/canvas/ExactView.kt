@@ -527,7 +527,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (owner?.awaitingColdDraw == true) viewTreeObserver.addOnPreDrawListener(bootDraw)
-        presents.attach()
+        presents.attach(); viewTreeObserver.addOnDrawListener(warmer)
     }
     internal fun stopMainWakes() {
         owner?.endColdDraw()
@@ -537,7 +537,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(bootDraw)
-        presents.detach()
+        presents.detach(); viewTreeObserver.removeOnDrawListener(warmer)
         running(false, host = false)
         stopMainWakes()
         scrolling.stopped()

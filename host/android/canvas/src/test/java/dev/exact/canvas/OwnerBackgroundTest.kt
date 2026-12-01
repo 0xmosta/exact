@@ -220,7 +220,7 @@ class OwnerBackgroundTest {
             drain.countDown()
         }
         assertEquals(
-            listOf(Triple(2, 40f, 108_000_000L), Triple(2, 50f, 116_000_000L), Triple(1, 52f, 118_000_000L)),
+            listOf(Triple(5, 40f, 108_000_000L), Triple(5, 50f, 116_000_000L), Triple(1, 52f, 118_000_000L)),
             owner.ask { Host.touches.toList() },
         )
     }

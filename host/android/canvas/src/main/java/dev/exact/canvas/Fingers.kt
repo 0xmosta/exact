@@ -114,13 +114,13 @@ internal class Fingers(private val view: ExactView) {
     }
 }
 
-private fun MotionEvent.historyNanos(h: Int) =
+internal fun MotionEvent.historyNanos(h: Int) =
     if (Build.VERSION.SDK_INT >= 34) getHistoricalEventTimeNanos(h) else getHistoricalEventTime(h) * 1_000_000L
 
-/** Replay a single finger's batch on the thread that owns the presenter, before sending its current position. */
+/** Replay a single finger's batch as velocity samples on the thread that owns the presenter, before its current position. */
 internal fun MotionEvent.forwardHistory(tool: Int) {
     for (h in 0 until historySize) {
         val at = historyNanos(h)
-        Native.touch(2, getHistoricalX(0, h), getHistoricalY(0, h), tool, at)
+        Native.touch(5, getHistoricalX(0, h), getHistoricalY(0, h), tool, at)
     }
 }

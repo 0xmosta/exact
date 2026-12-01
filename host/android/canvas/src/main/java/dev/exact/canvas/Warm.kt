@@ -20,25 +20,53 @@ import android.os.Handler
  * first frame's GPU work takes 7-10 ms more on the Nothing Phone (4a) Pro (the GPU wakes and clocks up), and a
  * response frame that pays that misses its deadline. Nothing of the window is drawn: no frame of the app's, no damage.
  */
-internal class Warm {
+internal class Warm : android.view.ViewTreeObserver.OnDrawListener {
     private var renderer: HardwareRenderer? = null
     private var reader: ImageReader? = null
     private val node = RenderNode("exact warm").apply { setPosition(0, 0, 1, 1) }
     private var shade = 0
+    @Volatile private var lastDrawNs = Long.MIN_VALUE
+    @Volatile private var destroyed = false
+    private val queued = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /** Its images are let go here: taking one waits for its fence, the GPU's work (not on the main thread). */
+    /** Off-main worker that wakes the GPU and drains its 1x1 frames so syncAndDraw never stalls the UI thread. */
     private var drain: android.os.HandlerThread? = null
+    private var worker: Handler? = null
+
+    /** The window draws a frame, whichever of its views changed: the GPU is awake while frames come. */
+    override fun onDraw() { lastDrawNs = System.nanoTime() }
+
+    private fun activeRecently(): Boolean {
+        val last = lastDrawNs
+        return last != Long.MIN_VALUE && System.nanoTime() - last < IDLE_NS
+    }
 
     /** Made before the first press (after first content): the renderer and its first frame cost ~15 ms. */
-    fun prepare() { if (renderer == null) poke() }
+    fun prepare() { if (worker == null && !destroyed) poke(force = true) }
 
-    fun poke() {
+    fun poke(force: Boolean = false) {
+        if (destroyed) return
+        if (!force && activeRecently()) return
+        if (!queued.compareAndSet(false, true)) return
+        val h = synchronized(this) {
+            if (destroyed) { queued.set(false); return }
+            worker ?: run {
+                val d = android.os.HandlerThread("exact warm").apply { start() }.also { drain = it }
+                Handler(d.looper).also { worker = it }
+            }
+        }
+        h.post {
+            queued.set(false)
+            if (!destroyed && (force || !activeRecently())) pokeNow(h)
+        }
+    }
+
+    private fun pokeNow(h: Handler) {
         try {
             val r = renderer ?: run {
                 val ir = ImageReader.newInstance(1, 1, PixelFormat.RGBA_8888, 2,
                     HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
-                val d = android.os.HandlerThread("exact warm").apply { start() }.also { drain = it }
-                ir.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, Handler(d.looper))
+                ir.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, h)
                 reader = ir
                 HardwareRenderer().apply { setSurface(ir.surface); setContentRoot(node) }.also { renderer = it }
             }
@@ -55,12 +83,28 @@ internal class Warm {
     }
 
     fun destroy() {
-        renderer?.destroy(); renderer = null
-        reader?.close(); reader = null
-        drain?.quitSafely(); drain = null
+        val h: Handler?
+        val d: android.os.HandlerThread?
+        synchronized(this) {
+            destroyed = true
+            h = worker; worker = null
+            d = drain; drain = null
+        }
+        if (h != null) {
+            h.post {
+                renderer?.destroy(); renderer = null
+                reader?.close(); reader = null
+                d?.quitSafely()
+            }
+        } else {
+            renderer?.destroy(); renderer = null
+            reader?.close(); reader = null
+            d?.quitSafely()
+        }
     }
 
     companion object {
+        private const val IDLE_NS = 40_000_000L
         /** Set as the host makes its first picture: a frame of this then would hold the RenderThread from it, and the main
          * thread's own calls into it. */
         @Volatile var stop = false

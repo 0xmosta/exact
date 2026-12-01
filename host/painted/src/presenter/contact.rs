@@ -1397,6 +1397,30 @@ impl<D: DataSource> Presenter<D> {
         self.hatch_pointer(mark, crate::hatches::Phase::Cancel, at.0, at.1);
         result
     }
+    /// Record an intermediate historical or coalesced touch sample for pan release
+    /// velocity without dispatching a redundant `Event::Pan` commit. Returns `false`
+    /// before a pan is recognized or when a canvas, pinch, hold, group, or drag
+    /// surface wants every raw point.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn record_pan_sample(&mut self, x: f32, y: f32, at_ms: f64) -> bool {
+        if self.field_drag.is_some()
+            || self.range_drag.is_some()
+            || self.mouse_selection.anchor_held()
+            || self.stage_contact().is_some()
+        {
+            return false;
+        }
+        let Some(c) = self.contact.as_mut() else {
+            return true;
+        };
+        if !c.panning || c.canvas.is_some() || c.pinch.is_some() || c.hold.is_some() || c.group {
+            return false;
+        }
+        c.pan_velocity
+            .push(at_ms / 1000., Value::new(x as f64, y as f64));
+        true
+    }
+
     fn pointer_abandon(&mut self, now_ms: f64) -> Result<(), String> {
         #[cfg(any(target_os = "android", test))]
         self.cancel_fingers(now_ms);

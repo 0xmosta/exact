@@ -63,6 +63,15 @@ impl<D: DataSource + Default> CanvasHost<D> {
         at_ns: i64,
     ) -> Option<[i32; 4]> {
         let _s = Section::begin(c"exact touch");
+        if action == 5 {
+            let now = self.now();
+            let at = self.input_clock.android(false, at_ns, now);
+            let (px, py) = (x / self.scale, y / self.scale);
+            if self.p.record_pan_sample(px, py, at) {
+                return None;
+            }
+            return self.touch(2, x, y, tool, at_ns);
+        }
         self.scroll_hold.touch(action);
         self.p.set_pointer_kind(match tool {
             3 => PointerKind::Mouse,
