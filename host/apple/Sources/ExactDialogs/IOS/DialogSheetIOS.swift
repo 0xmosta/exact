@@ -57,6 +57,9 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     private var authoredDetents: String?
     private var grabber: String?
     private var fitContentHeight: CGFloat?
+    /// A batch resized the box: the fitted detent follows it as the batch's
+    /// sync configures the sheet (`updateSheet(for:)`).
+    private var fittedOwed = false
     private var lastTerminalSync: (CGFloat?, CGFloat?, CGFloat, UIUserInterfaceSizeClass, UIUserInterfaceSizeClass)?
     #endif
     /// A content-fitted sheet measures against its maximum. A sheet with
@@ -141,7 +144,9 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         let selectFitted = value == nil && !initial.isEmpty && sheet.selectedDetentIdentifier == nil
         let newHeights = value != authoredDetents || selectFitted
         let newContentHeight = dialog.fitContentHeight != fitContentHeight
-        guard newHeights || nextGrabber != grabber || newContentHeight else { return }
+        let fitted = fittedOwed
+        fittedOwed = false
+        guard newHeights || nextGrabber != grabber || newContentHeight || fitted else { return }
         authoredDetents = value
         grabber = nextGrabber
         fitContentHeight = dialog.fitContentHeight
@@ -178,6 +183,8 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
                     )
                     activeCount = SheetDetents.activeSummary(for: dialog, on: sheet, maximum: self.maximumDetentHeight, above: self.barHeight).activeCount
                 }
+                sheet.invalidateDetents()
+            } else if fitted {
                 sheet.invalidateDetents()
             } else if value != nil {
                 activeCount = SheetDetents.activeSummary(for: dialog, on: sheet, maximum: self.maximumDetentHeight, above: self.barHeight).activeCount
@@ -426,7 +433,10 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     }
 
     /// The dialog's box is `size` now: the sheet follows it, in UIKit's own
-    /// animation of a detent change.
+    /// animation of a detent change. A batch places the box with UIKit's
+    /// animations off (`Presenter.moveOrPlace`), which would put the sheet at
+    /// its new height at once, so in a batch the sheet follows as the batch's
+    /// sync configures it.
     func fit(_ size: CGSize) {
         let resized = size != box
         box = size
@@ -436,8 +446,9 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         guard resized, !topLayer else { return }
         #if !os(tvOS)
         if authoredDetents == nil, let sheet = presentedSheet {
-            if viewIfLoaded?.window != nil, !ExactEnv.agentFreezes { sheet.animateChanges { sheet.invalidateDetents() } }
-            else { sheet.invalidateDetents() }
+            if viewIfLoaded?.window == nil || ExactEnv.agentFreezes { sheet.invalidateDetents() }
+            else if host?.applying == true { fittedOwed = true }
+            else { sheet.animateChanges { sheet.invalidateDetents() } }
         }
         #endif
     }
@@ -494,6 +505,8 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
     private weak var presenter: Presenter?
     /// Its presenter's root: what a sheet's surface resolves the theme by.
     var root: UIView? { presenter?.root }
+    /// Whether its presenter is applying a batch, whose sync configures each sheet.
+    var applying: Bool { presenter?.applying == true }
     #if os(iOS)
     /// Its presenter's orientation lock, which each sheet answers.
     var orientationLock: OrientationLock? { presenter?.orientationLock }
