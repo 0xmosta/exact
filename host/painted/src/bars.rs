@@ -366,6 +366,11 @@ impl<D: DataSource> Host<D> {
             };
             wanted.insert(*id, cover);
         }
+        // Under the owner layout each route's update carries the band its bars take, which its content root clears
+        // (LLP 1123 D2, D3): no cover pads an owner, and what a bar or the shell takes whole stays taken
+        if self.runner.kernel().owner_layout() {
+            wanted.retain(|_, cover| *cover == HostCover::Whole);
+        }
         let bars = &mut self.navigation.bars;
         (bars.root, bars.routes, bars.tabs, bars.stacks) = (root, routes, tabs, stacks);
         bars.bands = bands;

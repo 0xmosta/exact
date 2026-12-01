@@ -13,7 +13,9 @@
 use super::Presenter;
 use crate::navigation::{sheet_of, Presented};
 use exact_kernel::style::env::SegmentGrid;
-use exact_kernel::{Keyboard, KeyboardReport, OwnerUpdate, PropId, Rect, ViewId, WindowMap};
+use exact_kernel::{
+    BlockAxis, HostBlock, Keyboard, KeyboardReport, OwnerUpdate, PropId, Rect, ViewId, WindowMap,
+};
 use exact_runner::DataSource;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -79,6 +81,71 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         updates
+    }
+
+    /// Under the owner layout (LLP 1123, stage 5): each route the shell shows in the page, neither in a sheet nor in a
+    /// split's pane, which give it theirs, takes a block of its parent's size, the page's area it fills, as a route a
+    /// UIKit stack holds is laid out in its controller's view; so every route is an owner, and the kernel takes each
+    /// one's update, whose band its content root clears (D2, D3). Whether a block or an update changed, which a layout
+    /// follows here.
+    pub(crate) fn sync_owners(&mut self) -> bool {
+        if !self.host.kernel().owner_layout() {
+            return false;
+        }
+        let kernel = self.host.kernel();
+        let split = self.host.navigation.split.active.as_ref();
+        let mut blocks = Vec::new();
+        if let Some(root) = (kernel.preorder_where(&self.host.roots(), |_, props| {
+            props.str(PropId::NavigationBack).is_some()
+        }))
+        .first()
+        .copied()
+        {
+            for stack in &crate::navigation::stacks(kernel, root).1 {
+                let kinds: Vec<Presented> = (stack.iter())
+                    .map(|r| {
+                        kernel
+                            .node(*r)
+                            .map_or(Presented::Pushed, |n| Presented::of(&n))
+                    })
+                    .collect();
+                for (index, route) in stack.iter().enumerate() {
+                    if sheet_of(&kinds, index).is_some() || split.is_some_and(|s| s.block(*route)) {
+                        continue;
+                    }
+                    let parent = kernel
+                        .node(*route)
+                        .and_then(|n| n.parent)
+                        .and_then(|p| kernel.node(p));
+                    if let Some(parent) = parent {
+                        let block = HostBlock {
+                            tactic: Default::default(),
+                            width: BlockAxis::Is(parent.frame.width),
+                            height: BlockAxis::Is(parent.frame.height),
+                        };
+                        blocks.push((*route, block));
+                    }
+                }
+            }
+        }
+        let updates = self.owner_updates();
+        let kernel = self.host.runner_mut().kernel_mut();
+        let mut changed = false;
+        for (id, block) in blocks {
+            if kernel.host_block(id) != Some(block) {
+                changed |= kernel.set_host_block(id, Some(block)).is_ok();
+            }
+        }
+        for (id, update) in updates {
+            changed |= kernel.update_owner(id, update).unwrap_or(false);
+        }
+        if changed {
+            if let Err(e) = self.host.layout_unauthored() {
+                self.host.log(e);
+            }
+            self.dirty = true;
+        }
+        changed
     }
 
     /// The window's software keyboard in the space of an owner at `origin` in the window: shown while the window's

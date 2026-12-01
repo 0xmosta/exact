@@ -988,6 +988,7 @@ impl<D: DataSource> Presenter<D> {
         self.sync_split();
         let top = self.stage_top();
         self.sync_stage();
+        self.sync_owners();
         // A resource refused, a request or a send failed (LLP 1142 D4): on
         // stderr as well as in the journal. The runner queues none unless it
         // measures, so a production binary prints none.

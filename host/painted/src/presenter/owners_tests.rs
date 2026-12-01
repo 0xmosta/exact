@@ -381,3 +381,41 @@ fn a_routes_keyboard_follows_the_keyboards_animation() {
     p.set_keyboard_progress(None);
     assert_eq!(depth(&p), 300., "the window's once it ends");
 }
+
+/// Under the owner layout every route the page shows is an owner: it takes a block of the page's area and the kernel
+/// its update, whose band its content root clears, and no cover pads it (LLP 1123 D2, D3). Its list stays where the
+/// cover put it without the owner layout, below the room its bars take.
+#[test]
+fn under_the_owner_layout_a_route_is_an_owner_its_band_cleared_with_no_cover() {
+    let (mut p, _) = barred(APP);
+    let id = |p: &Presenter<Nothing>, name: &str| {
+        let kernel = p.host().kernel();
+        kernel
+            .node_by_key(kernel.find_by_test_id(name)[0])
+            .unwrap()
+            .id
+    };
+    let (route, list) = (id(&p, "route-home"), id(&p, "list"));
+    let cover = |p: &Presenter<Nothing>| {
+        let arena = p.host().kernel().arena();
+        arena.slot_of(route).and_then(|slot| arena.cover(slot))
+    };
+    assert!(
+        cover(&p).is_some(),
+        "without the owner layout a cover pads the route"
+    );
+    let before = p.rect_of(list).unwrap();
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
+    let _ = p.after_commit();
+    assert_eq!(cover(&p), None, "no cover pads an owner");
+    assert!(
+        p.host().kernel().host_block(route).is_some(),
+        "the route has a block of its own"
+    );
+    assert_eq!(
+        p.rect_of(list),
+        Some(before),
+        "its content root clears the room its bars take"
+    );
+}
