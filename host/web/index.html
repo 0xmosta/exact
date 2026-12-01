@@ -498,6 +498,10 @@
      window, as they were of the stack that filled it, and stay where they
      are as the page scrolls. */
   html[data-scrolldocument="route"] :is([data-exact-page-stack] > [navigationKey], [data-exact-page-stack] > [data-exact-list-item] > [navigationKey]):not([data-exact-frame]) { position: fixed !important; }
+  /* Each keeps its scrolls: one that reaches the end of a layer's scroller goes no further, where the browser would
+     hand it to the page and move the route beside it, as a split's list would its detail. UIKit's columns are separate
+     scroll views. Its outermost scroller only, so a carousel in it still hands a scroll on to it. */
+  :where(html[data-scrolldocument="route"] :is([data-exact-page-stack] > [navigationKey], [data-exact-page-stack] > [data-exact-list-item] > [navigationKey]):not([data-exact-frame]) [data-scroll="true"]:not([data-scroll="true"] *)) { overscroll-behavior: contain; }
   /* Its bar stays over the content that scrolls under it, as a clear bar does, and so does each box between the bar
      and the scroller, where it was under the bar, on the bar's ground unless it has its own. The bar and the boxes are
      fixed to the window where they were, between the edges of the box each lies in (navigation/page-scroll.js `hold`),

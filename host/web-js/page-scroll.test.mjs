@@ -203,6 +203,13 @@ chromeTest('a split\'s detail scrolls the page beside its list, through a resize
     expect(split).toMatchObject({ page: 'scroll-alpha', split: 'detail', list: [0, 0, 320, 600], detailLeft: 320, bar: [0, 0, 1100, expect.any(Number)], title: 320 + phone.title, listTop: 'route-home', content: phone.content, wide: false });
     await page.evaluate(() => scrollTo(0, 300));
     expect(await state()).toMatchObject({ page: 'scroll-alpha', y: 300, list: [0, 0, 320, 600], detailLeft: 320, bar: [0, 0, 1100, split.bar[3]], listTop: 'route-home', content: phone.content + split.y - 300 });
+    // A wheel over the list scrolls it to its end, and one more there goes no further: the detail keeps its place
+    await page.mouse.move(160, 300);
+    await page.mouse.wheel(0, 5000);
+    await page.waitForFunction(() => { const list = document.querySelector('[data-testid="scroll-home"]'); return list.scrollTop + list.clientHeight >= list.scrollHeight - 1; }, null, { timeout: 5000 });
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(500);
+    expect(await state()).toMatchObject({ y: 300 });
     await page.setViewportSize({ width: 390, height: 600 });
     await page.waitForFunction(() => !document.querySelector('[data-testid="route-alpha"]').hasAttribute('data-exact-split'), null, { timeout: 5000 });
     expect(await state()).toMatchObject({ page: 'scroll-alpha', split: null, detailLeft: 0, bar: phone.bar, content: phone.content + split.y - 300, wide: false });
