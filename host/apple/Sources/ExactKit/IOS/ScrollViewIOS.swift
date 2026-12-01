@@ -48,6 +48,9 @@ package protocol SafeIndicators: UIScrollView {
     /// D14's writer writes the indicator insets whole (`ScrollInsetsIOS.write`), the side bands among its terms, and
     /// the term is none of them.
     var writtenWhole: Bool { get set }
+    /// D14's writer with the inputs it last wrote the scroll view with (`ScrollInsetsIOS.write`), which it runs again in
+    /// its layout after UIKit moves the band over it.
+    var rewrite: (() -> Void)? { get set }
     /// The safe area its indicators keep within: UIKit's, and a grouped list's sides it reaches over too.
     var indicatorSafeArea: UIEdgeInsets { get }
 }
@@ -251,36 +254,21 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override var automaticallyAdjustsScrollIndicatorInsets: Bool {
         didSet {
             safeIndicators.sync(self)
-            claimed("automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets)
+            ScrollInsetsIOS.claimed(self, of: scrollingNode, "automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets)
         }
     }
     #if EXACT_INSPECT
-    package override var contentInset: UIEdgeInsets { didSet { claimed("contentInset", oldValue != contentInset) } }
+    package override var contentInset: UIEdgeInsets { didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "contentInset", oldValue != contentInset) } }
     package override var contentInsetAdjustmentBehavior: UIScrollView.ContentInsetAdjustmentBehavior {
-        didSet { claimed("contentInsetAdjustmentBehavior", oldValue != contentInsetAdjustmentBehavior) }
+        didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "contentInsetAdjustmentBehavior", oldValue != contentInsetAdjustmentBehavior) }
     }
     package override var verticalScrollIndicatorInsets: UIEdgeInsets {
-        didSet { claimed("verticalScrollIndicatorInsets", oldValue != verticalScrollIndicatorInsets) }
+        didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "verticalScrollIndicatorInsets", oldValue != verticalScrollIndicatorInsets) }
     }
     package override var horizontalScrollIndicatorInsets: UIEdgeInsets {
-        didSet { claimed("horizontalScrollIndicatorInsets", oldValue != horizontalScrollIndicatorInsets) }
+        didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "horizontalScrollIndicatorInsets", oldValue != horizontalScrollIndicatorInsets) }
     }
-    /// The writes to a property D14's writer holds that another setter made (`UIScrollView.writerHolds`), each its
-    /// property's name; a development build keeps them for tests and logs them to the session's log. A refresh control's
-    /// room is UIKit's.
-    nonisolated(unsafe) package static var foreignWrites: [String] = []
     #endif
-    /// Reports a change to the claimed `property` made outside D14's writer, in a development build.
-    private func claimed(_ property: String, _ changed: Bool) {
-        #if EXACT_INSPECT
-        guard changed, writtenWhole, ScrollInsetsIOS.writing == 0 else { return }
-        #if os(iOS)
-        if refreshControl?.isRefreshing == true { return }
-        #endif
-        Self.foreignWrites.append(property)
-        scrollingNode?.presenter?.session?.log("\(property) of a scroll view D14's writer holds was written by another setter")
-        #endif
-    }
     package override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)

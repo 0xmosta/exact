@@ -899,7 +899,14 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
                 + (model.sections.last?.footer != nil ? model.spaceBelow ?? 0 : 0), right: 0)
         let roomChanged = added != addedInsets
         owner.mountNativeScrollView(collection, contentInsets: added)
-        if roomChanged {
+        #if os(iOS)
+        // D14's writer holds the collection: the room is its held term, written again with it (LLP 1123 D14)
+        let held = roomChanged && collection.writerHolds
+        if held { addedInsets = added; owner.writeTerms() }
+        #else
+        let held = false
+        #endif
+        if roomChanged, !held {
             let delta = UIEdgeInsets(top: added.top - addedInsets.top, left: 0,
                                      bottom: added.bottom - addedInsets.bottom, right: 0)
             addedInsets = added

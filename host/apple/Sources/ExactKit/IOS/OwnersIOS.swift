@@ -331,7 +331,7 @@ package final class OwnerBlocks {
         let given = ScrollTerms(reply: op.payload)
         v.more.scrollTerms = given
         if v.scrollView != nil { v.setReach(given.map { ScrollInsetsIOS.edgeInsets($0.reach) } ?? .zero) }
-        if given != nil { termsCame.append(op.id) } else { (v.scrollView as? ScrollView)?.rewrite = nil }
+        if given != nil { termsCame.append(op.id) } else { (v.scrollView as? any SafeIndicators)?.rewrite = nil }
     }
     #endif
 

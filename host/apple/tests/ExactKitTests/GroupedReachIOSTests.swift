@@ -212,6 +212,34 @@ final class GroupedReachIOSTests: GroupedListFixture {
         XCTAssertNil(GroupedListView.maskCoverage(turned), "a transform, whose frame's corners it leaves clear")
     }
 
+    /// A grouped list's padding is room around its sections, which D14's writer holds as a held term once it holds the
+    /// collection: a change of the padding writes the collection again through the writer, the list's own inset
+    /// writes leaving it (LLP 1123 D14).
+    func testTheWriterHoldsAGroupedListsPaddingAsItsHeldTerm() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the band is a scene window's safe area") }
+        let p = presenter { self.model() }
+        _ = inScene(p, scene)
+        let node = try XCTUnwrap(p.views[1]), l = try list(p), collection = l.collection
+        let pad = { (top: CGFloat) in
+            node.applyKernelContentBox(node.bounds, padding: [top, 0, 0, 0])
+            l.mount()
+        }
+        pad(24)
+        ScrollInsetsIOS.foreignWrites = []
+        node.more.scrollTerms = ScrollTerms()
+        node.writeTerms()
+        XCTAssertTrue(collection.writerHolds)
+        let room = { collection.adjustedContentInset.top - collection.safeAreaInsets.top }
+        XCTAssertEqual(room(), 24, accuracy: 0.5, "UIKit's adjustment holds the band, the writer the padding")
+        pad(40)
+        XCTAssertEqual(room(), 40, accuracy: 0.5, "the new padding, through the writer")
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "the list leaves the collection the writer holds")
+        // UIKit moving the band writes it again with the room it holds now
+        collection.rewrite?()
+        XCTAssertEqual(room(), 40, accuracy: 0.5)
+        ScrollInsetsIOS.foreignWrites = []
+    }
+
     private func inScene(_ p: Presenter, _ scene: UIWindowScene) -> UIViewController {
         window.isHidden = true
         window = UIWindow(windowScene: scene)

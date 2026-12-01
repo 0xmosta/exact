@@ -64,10 +64,31 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// Its indicators take its safe area while UIKit's adjustment is off, as a plain scroller's do (`SafeIndicatorTerm`).
     private var safeIndicators = SafeIndicatorTerm()
     var writtenWhole = false { didSet { safeIndicators.sync(self) } }
-    override var automaticallyAdjustsScrollIndicatorInsets: Bool { didSet { safeIndicators.sync(self) } }
+    var rewrite: (() -> Void)?
+    private var rewriteOwed = false
+    override var automaticallyAdjustsScrollIndicatorInsets: Bool {
+        didSet {
+            safeIndicators.sync(self)
+            ScrollInsetsIOS.claimed(self, of: owner, "automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets)
+        }
+    }
+    #if EXACT_INSPECT
+    override var contentInset: UIEdgeInsets { didSet { ScrollInsetsIOS.claimed(self, of: owner, "contentInset", oldValue != contentInset) } }
+    override var contentInsetAdjustmentBehavior: UIScrollView.ContentInsetAdjustmentBehavior {
+        didSet { ScrollInsetsIOS.claimed(self, of: owner, "contentInsetAdjustmentBehavior", oldValue != contentInsetAdjustmentBehavior) }
+    }
+    override var verticalScrollIndicatorInsets: UIEdgeInsets {
+        didSet { ScrollInsetsIOS.claimed(self, of: owner, "verticalScrollIndicatorInsets", oldValue != verticalScrollIndicatorInsets) }
+    }
+    override var horizontalScrollIndicatorInsets: UIEdgeInsets {
+        didSet { ScrollInsetsIOS.claimed(self, of: owner, "horizontalScrollIndicatorInsets", oldValue != horizontalScrollIndicatorInsets) }
+    }
+    #endif
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)
+        // UIKit moved the band over it: D14's writer measures it anew in its layout, as a plain scroller's does
+        if writtenWhole, rewrite != nil, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
         // Once Exact's own writes to a controller above settle (LLP 1123 D11), so the list reads the settled band
         SafeAreaSteps.react(self) { [weak self] in self?.placementChanged() }
     }
@@ -90,6 +111,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         } else {
             super.layoutSubviews()
         }
+        if rewriteOwed { rewriteOwed = false; rewrite?() }
         var paintsShadows = hasCardShadowStyle
         #if os(iOS)
         // Reordering defers projection sync while card styles can still change.

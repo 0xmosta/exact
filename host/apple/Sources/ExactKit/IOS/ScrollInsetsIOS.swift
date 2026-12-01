@@ -46,7 +46,7 @@ package struct ScrollInsetsIOS: Equatable {
     package static func write(_ scroll: UIScrollView, in owner: UIView, terms: Terms, rows: Rows,
                               held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil, title: CGFloat? = nil) {
         guard let window = scroll.window, scroll.isDescendant(of: owner) else { return }
-        (scroll as? ScrollView)?.rewrite = { [weak scroll, weak owner] in
+        (scroll as? any SafeIndicators)?.rewrite = { [weak scroll, weak owner] in
             guard let scroll, let owner else { return }
             write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title)
         }
@@ -143,8 +143,26 @@ package struct ScrollInsetsIOS: Equatable {
     /// The kernel's terms for one scroller, shared with AppKit's writer.
     package typealias Terms = ScrollTerms
 
-    /// How many writes are under way, which the claim's report leaves out (`ScrollView`).
+    /// How many writes are under way, which the claim's report leaves out (`claimed`).
     nonisolated(unsafe) static var writing = 0
+    #if EXACT_INSPECT
+    /// The writes to a property D14's writer holds that another setter made (`UIScrollView.writerHolds`), each its
+    /// property's name, which a development build keeps for tests and logs to the session's log.
+    nonisolated(unsafe) package static var foreignWrites: [String] = []
+    #endif
+
+    /// Reports a change to the held `property` of `scroll`, the scroll view of `node`, made outside the writer, in a
+    /// development build; a refresh control's room is UIKit's. Exact's scroll views call it from their setters.
+    package static func claimed(_ scroll: some SafeIndicators, of node: NodeView?, _ property: String, _ changed: Bool) {
+        #if EXACT_INSPECT
+        guard changed, scroll.writtenWhole, writing == 0 else { return }
+        #if os(iOS)
+        if scroll.refreshControl?.isRefreshing == true { return }
+        #endif
+        foreignWrites.append(property)
+        node?.presenter?.session?.log("\(property) of a scroll view D14's writer holds was written by another setter")
+        #endif
+    }
 
     /// What an author wrote on the scroller (D14's rows), each length top right bottom left.
     package struct Rows: Equatable {
@@ -201,12 +219,15 @@ extension UIScrollView {
 #if os(iOS)
 extension NodeView {
     /// D14's writer for its scroll view, from the kernel's terms (`OwnerBlocks.applyReach`) and its rows, in the view
-    /// of the controller that presents it, its owner's (`ViewPresentation.controller`). Nothing without terms, out of a
-    /// window or under no controller.
+    /// of the controller that presents it, its owner's (`ViewPresentation.controller`), the room a native list keeps
+    /// around its sections, its padding and footer space (`mountNativeScrollView`), held. Nothing without terms, out of
+    /// a window or under no controller.
     package func writeTerms() {
         guard let sv = scrollView, let terms = extras?.scrollTerms, let owner = ViewPresentation.controller(for: self, layout: true)?.view
         else { return }
-        ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style), title: inlineTitleDepth)
+        let room = extras?.nativeScrollContentInsets ?? .zero
+        ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
+                              held: ScrollInsetsIOS.edges(room), title: inlineTitleDepth)
     }
 
     /// The depth of the inline bar of the large title its route's navigation bar collapses with it, projected into its

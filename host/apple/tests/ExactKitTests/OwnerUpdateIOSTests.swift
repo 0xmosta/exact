@@ -168,7 +168,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
     /// it from the kernel's terms: its scroll view runs to the route view's top, and its adjusted top inset is the band
     /// it lies under (LLP 1123 D13, D14).
     func testUnderTheOwnerLayoutARoutesTopScrollerReachesUnderItsBarAndIsWritten() throws {
-        ScrollView.foreignWrites = []
+        ScrollInsetsIOS.foreignWrites = []
         let session = try fixture(ownerLayout: true)
         let (_, view) = try firstRoute(session)
         let written = { () -> UIScrollView? in
@@ -184,10 +184,10 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(sv.adjustedContentInset.top, view.safeAreaInsets.top, accuracy: 0.5, "its content starts below the bar")
         // The writer holds it: no other setter wrote what it holds as the route settled, and one that does is reported
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertEqual(ScrollView.foreignWrites, [], "only the writer writes a scroller it holds")
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "only the writer writes a scroller it holds")
         sv.contentInset.bottom += 1
-        XCTAssertEqual(ScrollView.foreignWrites, ["contentInset"])
-        ScrollView.foreignWrites = []
+        XCTAssertEqual(ScrollInsetsIOS.foreignWrites, ["contentInset"])
+        ScrollInsetsIOS.foreignWrites = []
     }
 
     /// Under the owner layout the top indicator of the scroller a route collapses its large title with clears the title's
