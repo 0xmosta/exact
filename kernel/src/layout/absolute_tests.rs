@@ -185,9 +185,9 @@ fn a_dot_made_moved_and_dropped_lays_out_only_its_cells() {
     assert_eq!((strip.held(), strip.placed()), (1, 1));
 }
 
-/// A wrapping row (2) of fixed 17 by 17 cells (10..14) that clip, each a
-/// column with `cell` rows holding a 5 by 3 bar (30..34).
-fn cells(cell: &[(StyleId, StyleValue<'static>)]) -> Strip {
+/// A wrapping row (2) of fixed 17 by 17 cells (10..14), which `clip` or
+/// not, each a column with `cell` rows holding a 5 by 3 bar (30..34).
+fn cells(clip: bool, cell: &[(StyleId, StyleValue<'static>)]) -> Strip {
     let mut ops = vec![
         Op::CreateView {
             id: 1,
@@ -212,9 +212,11 @@ fn cells(cell: &[(StyleId, StyleValue<'static>)]) -> Strip {
             (StyleId::FlexDirection, text("column")),
             (StyleId::Width, StyleValue::Number(17.0)),
             (StyleId::Height, StyleValue::Number(17.0)),
-            (StyleId::OverflowX, text("hidden")),
-            (StyleId::OverflowY, text("hidden")),
         ];
+        if clip {
+            rows.push((StyleId::OverflowX, text("hidden")));
+            rows.push((StyleId::OverflowY, text("hidden")));
+        }
         rows.extend_from_slice(cell);
         ops.extend([
             Op::CreateView {
@@ -268,7 +270,7 @@ fn cells(cell: &[(StyleId, StyleValue<'static>)]) -> Strip {
 fn an_item_resized_across_its_line_is_placed_alone() {
     let wide = |w: f64| style(31, &[(StyleId::Width, StyleValue::Number(w))]);
     for align in ["center", "flex-start", "flex-end", "stretch", "end"] {
-        let mut grid = cells(&[(StyleId::AlignItems, text(align))]);
+        let mut grid = cells(true, &[(StyleId::AlignItems, text(align))]);
         grid.apply(&[style(31, &[(StyleId::MarginLeft, StyleValue::Number(1.5))])]);
         grid.apply(&[wide(9.0)]);
         assert_eq!((grid.held(), grid.placed()), (1, 1), "{align}");
@@ -302,16 +304,55 @@ fn an_item_resized_across_its_line_is_placed_alone() {
     );
     grid.apply(&[style(31, &[(StyleId::Height, StyleValue::Number(9.0))])]);
     assert_eq!(grid.placed(), 1, "the first item, the row's baseline");
-    let mut grid = cells(&[]);
+    let mut grid = cells(true, &[]);
     grid.apply(&[style(31, &[(StyleId::MinWidth, StyleValue::Number(2.0))])]);
     grid.apply(&[wide(9.0)]);
     assert_eq!(grid.placed(), 0, "a bounded width");
-    let mut grid = cells(&[(StyleId::FlexWrap, text("wrap"))]);
+    let mut grid = cells(true, &[(StyleId::FlexWrap, text("wrap"))]);
     grid.apply(&[wide(9.0)]);
     assert_eq!(grid.placed(), 0, "a wrapping cell");
-    let mut grid = cells(&[]);
+    let mut grid = cells(true, &[]);
     grid.apply(&[style(31, &[(StyleId::Height, StyleValue::Number(9.0))])]);
     assert_eq!(grid.placed(), 0, "along its line");
+}
+
+/// Cells fixed in size that do not clip, as bench/props lays them out, are
+/// replayed while what their row reads of them stands: a bar resized inside
+/// its cell is placed alone; one resized past the cell's edge, its border
+/// counted, moves the overflow its row adds, and the row is laid out from
+/// the root. In a row
+/// aligned by baselines, a bar resized across keeps its cell's baseline and
+/// one resized along its column moves it.
+#[test]
+fn a_fixed_cell_that_does_not_clip_replays_while_its_reach_stands() {
+    let wide = |w: f64| style(31, &[(StyleId::Width, StyleValue::Number(w))]);
+    let mut grid = cells(
+        false,
+        &[
+            (StyleId::PositionType, text("relative")),
+            (StyleId::AlignItems, text("center")),
+            (StyleId::JustifyContent, text("center")),
+        ],
+    );
+    grid.apply(&[wide(9.0)]);
+    assert_eq!((grid.held(), grid.placed()), (1, 1), "inside its cell");
+    grid.apply(&[wide(25.0)]);
+    assert_eq!(grid.held(), 0, "past its cell's edge");
+    // A left border of 4 makes the cell 21 wide: a bar 19 wide ends 19 from
+    // its padding box's edge, inside 21, but 23 from its border box's.
+    let border = [
+        (StyleId::BorderStyleLeft, text("solid")),
+        (StyleId::BorderWidthLeft, StyleValue::Number(4.0)),
+    ];
+    let mut grid = cells(false, &border);
+    grid.apply(&[wide(19.0)]);
+    assert_eq!(grid.held(), 0, "past its cell's edge by its border");
+    let mut grid = cells(false, &[]);
+    grid.apply(&[style(2, &[(StyleId::AlignItems, text("baseline"))])]);
+    grid.apply(&[wide(9.0)]);
+    assert_eq!(grid.held(), 1, "its cell's baseline stands");
+    grid.apply(&[style(31, &[(StyleId::Height, StyleValue::Number(9.0))])]);
+    assert_eq!(grid.held(), 0, "its cell's baseline moves");
 }
 
 /// A change under the second of two roots waits for that root's layout.

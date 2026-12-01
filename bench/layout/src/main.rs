@@ -393,9 +393,9 @@ fn grid(n: usize, frames: usize) -> Vec<Row> {
     });
 
     // Each changed cell laid out alone from the input Taffy kept for it, as the kernel replays a boundary, or from the
-    // root where it kept none. The kernel replays only a box that clips both axes (`boundary_style` in
-    // kernel/src/layout.rs). `width-cell-visible`'s cells do not clip, so Taffy keeps an input for one only while its
-    // row has not probed it for its automatic minimum size.
+    // root where it kept none. The kernel replays a box that clips both axes, or a flex or grid box of fixed size that
+    // does not (`replays` in kernel/src/layout/replay.rs). `width-cell-visible`'s cells do not clip, so Taffy keeps an
+    // input for one only while its row has not probed it for its automatic minimum size.
     for (name, clip) in [("width-cell", true), ("width-cell-visible", false)] {
         if !wanted("grid", name) {
             continue;

@@ -1,6 +1,41 @@
 //! The boundaries a layout's changes stay inside (`prepare_boundaries`), replayed deepest first.
 use super::*;
 
+// A non-visible overflow on both axes establishes a formatting context and
+// prevents descendants' scrollable overflow/margins from escaping the box.
+// Whether its size depends on its content is the engine's record to prove.
+pub(super) fn boundary_style(s: &taffy::Style) -> bool {
+    s.display != taffy::Display::None
+        && !s.position.is_out_of_flow()
+        && matches!(
+            s.overflow.x,
+            taffy::Overflow::Hidden | taffy::Overflow::Scroll
+        )
+        && matches!(
+            s.overflow.y,
+            taffy::Overflow::Hidden | taffy::Overflow::Scroll
+        )
+}
+
+/// Whether `s` is a box that does not clip whose replay may stand for its
+/// layout (`boundary_for`): in flow, a flex or grid container, so its
+/// children's margins stay inside it, its width and height lengths and its
+/// bounds none of its parent's percentages or a keyword. Its replay is kept
+/// only where its size, baselines and overflow reach stand (`replay`), and
+/// not while columns or pages fragment boxes (`boundary_for`), which a
+/// replay would not.
+pub(super) fn fixed(s: &taffy::Style) -> bool {
+    let length = |d: taffy::Dimension| d.into_option().is_some();
+    let bound = |d: taffy::Dimension| d.is_auto() || length(d);
+    matches!(s.display, taffy::Display::Flex | taffy::Display::Grid)
+        && !s.position.is_out_of_flow()
+        && length(s.size.width)
+        && length(s.size.height)
+        && [s.min_size, s.max_size]
+            .iter()
+            .all(|b| bound(b.width) && bound(b.height))
+}
+
 /// Replay each boundary from its saved input. Where a replay's parent-facing
 /// output changed, its parent is marked and the root pass lays it out. A
 /// boundary no other change reached (`placing`, `resizing`) keeps its flow's
@@ -87,6 +122,10 @@ where
         } else {
             held += 1;
             kept += usize::from(placed.is_some());
+            #[cfg(debug_assertions)]
+            if taffy.style(node).is_ok_and(|s| !boundary_style(s)) {
+                changes.kept_fixed.push(node);
+            }
         }
     }
     #[cfg(test)]
@@ -98,4 +137,54 @@ where
     changes.resized.clear();
     changes.resizing.clear();
     Ok(held)
+}
+
+/// In debug, each box that does not clip kept as its replay left it, in a
+/// tree of up to 512 boxes, against its tree laid out from nothing, after
+/// the root pass.
+pub(super) fn check<F>(
+    taffy: &TaffyTree<MeasureContext>,
+    (root, available): (NodeId, taffy::Size<taffy::AvailableSpace>),
+    changes: &mut absolute::Changes,
+    measure: &mut F,
+) where
+    F: FnMut(
+        LayoutInput,
+        NodeId,
+        Option<&mut MeasureContext>,
+        &taffy::Style,
+    ) -> taffy::tree::LayoutOutput,
+{
+    #[cfg(debug_assertions)]
+    {
+        let kept = std::mem::take(&mut changes.kept_fixed);
+        if kept.is_empty() || taffy.total_node_count() > 512 {
+            return;
+        }
+        let mut general = taffy.clone();
+        let mut boxes = vec![root];
+        while let Some(n) = boxes.pop() {
+            let _ = general.mark_dirty(n);
+            boxes.extend(general.child_ids(n));
+        }
+        let _ = general.compute_layout_with_measure(root, available, &mut *measure);
+        let shown = |c: &NodeId| {
+            taffy
+                .style(*c)
+                .is_ok_and(|s| s.display != taffy::Display::None)
+        };
+        for node in kept {
+            let mut boxes = vec![node];
+            while let Some(n) = boxes.pop() {
+                assert_eq!(
+                    taffy.unrounded_layout(n),
+                    general.unrounded_layout(n),
+                    "a replay kept where a layout from nothing puts it"
+                );
+                boxes.extend(taffy.child_ids(n).filter(shown));
+            }
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (taffy, root, available, changes, measure);
 }

@@ -33,6 +33,10 @@ pub(super) struct Changes {
     /// The boundaries the last layout replayed that kept their flow.
     #[cfg(test)]
     pub(super) placed_alone: usize,
+    /// The boxes that do not clip which this layout kept as their replays
+    /// left them, for `replay::check`.
+    #[cfg(debug_assertions)]
+    pub(super) kept_fixed: Vec<NodeId>,
 }
 
 /// Whether two layouts of one box, of `border`, reach as far in its parent's

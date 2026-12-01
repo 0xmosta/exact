@@ -179,26 +179,10 @@ pub struct LayoutTree {
     tables: table::Tables,
 }
 
-// A non-visible overflow on both axes establishes a formatting context and
-// prevents descendants' scrollable overflow/margins from escaping the box.
-// Whether its size depends on its content is the engine's record to prove.
-fn boundary_style(s: &taffy::Style) -> bool {
-    s.display != taffy::Display::None
-        && !s.position.is_out_of_flow()
-        && matches!(
-            s.overflow.x,
-            taffy::Overflow::Hidden | taffy::Overflow::Scroll
-        )
-        && matches!(
-            s.overflow.y,
-            taffy::Overflow::Hidden | taffy::Overflow::Scroll
-        )
-}
-
-/// Whether the engine keeps a box's final layout to replay: a clipping box's,
+/// Whether the engine keeps a box's final layout to replay: a boundary's,
 /// and a positioned one's, which contains absolutely positioned boxes.
 fn replayable(s: &taffy::Style) -> bool {
-    boundary_style(s) || s.position != taffy::Position::Static
+    replay::boundary_style(s) || replay::fixed(s) || s.position != taffy::Position::Static
 }
 
 impl Default for LayoutTree {
@@ -687,6 +671,7 @@ impl LayoutTree {
         root: NodeId,
         deferred: &IdMap<NodeId, bool>,
         walks: &mut IdMap<NodeId, Option<Option<NodeId>>>,
+        unfragmented: bool,
     ) -> Option<NodeId> {
         let restyled = |n| deferred.get(&n) == Some(&true);
         let start = if restyled(node) {
@@ -718,7 +703,10 @@ impl LayoutTree {
         };
         for n in path.into_iter().rev() {
             if above.is_some()
-                && boundary_style(self.taffy.style(n).expect("walked"))
+                && self
+                    .taffy
+                    .style(n)
+                    .is_ok_and(|s| replay::boundary_style(s) || unfragmented && replay::fixed(s))
                 && !self.hoist_paths.contains(&n)
                 && !self.hoist_paths_prior.contains(&n)
                 && !restyled(n)
@@ -780,6 +768,7 @@ impl LayoutTree {
         // leave that box's ancestors clean.
         let mut boundaries = IdSet::default();
         let mut blocks = IdSet::default();
+        let unfragmented = arena.frag.is_empty();
         let mut contained = Vec::new();
         // A source under another root waits for that root's layout, where it
         // may stay local, unless the hoists moved (their prior paths go now).
@@ -791,7 +780,7 @@ impl LayoutTree {
                 continue;
             }
             let held = local
-                .then(|| self.boundary_for(node, root, &deferred, &mut walks))
+                .then(|| self.boundary_for(node, root, &deferred, &mut walks, unfragmented))
                 .flatten();
             // The block keeps its flow where it is the box that holds the
             // change anyway.
@@ -1351,6 +1340,12 @@ impl LayoutTree {
             .taffy
             .compute_layout_with_measure(root, available, &mut measure);
         result.map_err(|e| LayoutError::Engine(format!("compute_layout: {e:?}")))?;
+        replay::check(
+            &self.taffy,
+            (root, available),
+            &mut self.absolute,
+            &mut measure,
+        );
         self.fitting.extend(fitted);
         self.provisional_chrome |= provisional_button;
         if let Some(view) = invalid_button {
