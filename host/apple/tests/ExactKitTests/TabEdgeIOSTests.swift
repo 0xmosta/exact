@@ -25,10 +25,10 @@ final class TabEdgeIOSTests: XCTestCase {
 
     private func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
-    private func fixture(wholeScreen: Bool = false) throws -> ExactSession {
+    func fixture(wholeScreen: Bool = false, ownerLayout: Bool = false) throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_TAB_EDGE_PLAN"], "build.mjs --test --ios compiles the tab-edge fixture")
         ExactGroupedLists.install()
-        let session = ExactApp.shared.makeSession(label: "tab-edge")
+        let session = ExactApp.shared.makeSession(label: "tab-edge", ownerLayout: ownerLayout)
         self.session = session
         let view = ExactView(session: session)
         let host = UIViewController()
@@ -46,7 +46,7 @@ final class TabEdgeIOSTests: XCTestCase {
         return session
     }
 
-    private func node(_ testId: String) throws -> NodeView {
+    func node(_ testId: String) throws -> NodeView {
         try XCTUnwrap(session?.presenter.views.values.first { $0.props["testId"] == testId && $0.window != nil }
             ?? session?.presenter.views.values.first { $0.props["testId"] == testId }, "no \(testId)")
     }
@@ -64,7 +64,7 @@ final class TabEdgeIOSTests: XCTestCase {
         XCTAssertTrue(ready(), "route \(name) is shown and settled")
     }
 
-    private func tap(_ testId: String, route: String) throws {
+    func tap(_ testId: String, route: String) throws {
         let reply = Agent(session: try XCTUnwrap(session)).tap(["id": Int(try node(testId).id)])
         XCTAssertNil(reply["error"], "\(reply)")
         try waitForRoute(route)
@@ -72,12 +72,12 @@ final class TabEdgeIOSTests: XCTestCase {
 
     /// A grid header button, pressed with `Presenter.press`, where UIKit's bar item action ends: the bar has fewer places
     /// than the header has buttons, and UIKit keeps the rest in its overflow menu, where the agent does not tap.
-    private func press(_ testId: String, route: String) throws {
+    func press(_ testId: String, route: String) throws {
         try XCTUnwrap(session).presenter.press(try node(testId).id)
         try waitForRoute(route)
     }
 
-    private func box(_ v: UIView) -> CGRect { v.convert(v.bounds, to: nil) }
+    func box(_ v: UIView) -> CGRect { v.convert(v.bounds, to: nil) }
 
     /// The node a view is under in the authored tree, wherever UIKit holds it.
     private func nodeParent(_ v: UIView) -> NodeView? {

@@ -268,6 +268,13 @@ package final class OwnerBlocks {
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
     package private(set) var blockRects: [UInt32: CGRect] = [:]
+    /// The block of the owner whose root `id` is laid out at `laid`, in the same coordinates: under the owner layout the
+    /// root lies at its content root, the block less what its host clears (LLP 1123 D3), and the block is where layout
+    /// places the owner; otherwise the root fills its block, which is `laid`
+    package func block(of id: UInt32, laid: CGRect) -> CGRect {
+        guard presenter.session?.ownerLayout == true, let block = blockRects[id] else { return laid }
+        return block.offsetBy(dx: laid.minX, dy: laid.minY)
+    }
     #if os(iOS)
     /// Whether each take also samples the shown owners' updates in the pass that takes their blocks,
     /// after UIKit's layout, so a resize step's blocks, placements, bands and targets describe one
