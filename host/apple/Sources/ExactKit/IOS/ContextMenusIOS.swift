@@ -656,7 +656,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
                 return UITargetedPreview(view: cell, parameters: parameters, target: target)
             }
         }
-        let parameters = LiftTarget.parameters(of: shown, source: source)
+        let parameters = liftParameters(of: shown, source: source)
         // In its parent, which moves, fades and clips it as it is (over the controller's view where a box already cuts
         // it, `LiftTarget.target`), unless a box that clips would cut it as UIKit grows it (a strip as tall as its
         // cards) and a stage can take its parent's space
@@ -685,9 +685,17 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
               // view inside a cell may stand for another row by then, which its node cannot tell, and UIKit's own return serves it
               view === source || (view as? GroupedMenuSurface)?.menuSource === source || lift.lifted.map({ $0.node === view && $0.still(view) }) == true else { return nil }
         // Where a stage can no longer carry it, where the highlight would stand without one (`LiftStage.carries`)
-        let parameters = LiftTarget.parameters(of: view, source: source), around = parameters.visiblePath?.bounds
+        let parameters = liftParameters(of: view, source: source), around = parameters.visiblePath?.bounds
         guard let target = LiftStage.carries(view) ? LiftTarget.target(view, around: around, on: lift.stage) : LiftTarget.target(view, around: around) else { return nil }
         return UITargetedPreview(view: view, parameters: parameters, target: target)
+    }
+
+    /// `view` lifted as its own preview (`LiftTarget.parameters`), or, where it is the menu's node and a painted list's
+    /// row, as its cell across the list (`RowCells.liftCell`)
+    private func liftParameters(of view: UIView, source: NodeView) -> UIPreviewParameters {
+        let parameters = LiftTarget.parameters(of: view, source: source)
+        if view === source, let cell = presenter?.rowCells.liftCell(of: source) { parameters.visiblePath = UIBezierPath(rect: cell) }
+        return parameters
     }
 
     /// Whether a title's menu lifts its avatar alone: its popover holds no

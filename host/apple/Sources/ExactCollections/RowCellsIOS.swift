@@ -10,9 +10,16 @@
 //   row of text; past a leading image, not under it) to 16 points short of
 //   the trailing edge;
 // - a pressed row's ground is `systemGray4`, edge to edge with square
-//   corners, the same when it is selected, shown and taken away with no
-//   animation of its own; text keeps its colours; the separators above and
-//   below a highlighted or selected row are hidden;
+//   corners, across the whole list and under a side's safe area where the
+//   list reaches there, the same when it is selected, shown and taken away
+//   with no animation of its own; text keeps its colours; the separators
+//   above and below a highlighted or selected row are hidden;
+// - a row's menu lifts the whole cell, grey while the press holds and on
+//   the preview's own ground once the menu shows. The lifted cell keeps
+//   square corners, as a `UITableView`'s does (folded iPhone Duo, iOS
+//   27.1); the collection view rounds them, which UIKit does for a preview
+//   with no visible path whose view is the whole cell, and a row is
+//   narrower than its cell;
 // - a tapped row stays selected while the screen it pushed is up, and
 //   fades as the reader comes back, clocked by the pop's progress; with no
 //   transition to ride, it fades as a spring of 0.3 s (no bounce), and the
@@ -69,10 +76,12 @@ extension NodeView {
         guard let root = authoredRow else { return nil }
         if root.presses { return root }
         guard let name = root.props["swipeContent"], !name.isEmpty else { return nil }
+        // Through every view, not only nodes: while a touch is on the row its content is in its swipe's one-row table
+        // (`SwipeActionsHost.touch`)
         func find(_ view: UIView) -> NodeView? {
-            for case let node as NodeView in (view as? NodeView)?.container.subviews ?? view.subviews {
-                if node.props["id"] == name { return node.presses ? node : nil }
-                if let found = find(node) { return found }
+            for child in view.subviews {
+                if let node = child as? NodeView, node.props["id"] == name { return node.presses ? node : nil }
+                if let found = find(child) { return found }
             }
             return nil
         }
@@ -186,6 +195,8 @@ final class RowCells: RowCellsHosting {
     private var shown: (row: NodeView, list: UInt32, ground: RowGroundView, selected: Bool, since: CFTimeInterval)?
     /// The selected row's ground is fading with a pop: its separators are back.
     private var fading = false
+    /// The held row's ground inside its press, while the press holds it, for UIKit's preview (`liftCell`)
+    private weak var lifted: RowGroundView?
     init(_ presenter: Presenter) { self.presenter = presenter }
 
     func reset() {
@@ -197,6 +208,7 @@ final class RowCells: RowCellsHosting {
         sent.removeAll()
         shown?.ground.removeFromSuperview()
         shown = nil
+        lifted?.removeFromSuperview()
     }
     func inspectionOwns(_ view: UIView) -> Bool { view is RowLinesView || view is RowGroundView }
 
@@ -223,7 +235,7 @@ final class RowCells: RowCellsHosting {
         if let held = shown {
             let nativePress = held.row.rowPress.map { usesGround($0, in: held.row) } == true
             if presenter.views[held.row.id] !== held.row || (!held.selected && !nativePress) { drop() }
-            else { held.row.moveOrPlace { held.ground.frame = held.row.frame } }
+            else if let list = presenter.listViews[held.list] { held.row.moveOrPlace { held.ground.frame = cell(of: held.row, in: list) } }
         }
         // The margins first, so a list's separators end at the one it now has.
         let moved = tell()
@@ -359,6 +371,8 @@ final class RowCells: RowCellsHosting {
         if down {
             show(row, in: list, selected: false)
         } else if let held = shown, held.row === row, !held.selected {
+            // A press that ends with no tap, as a menu lifting the row ends it: its copy goes at once, as a cell unhighlights
+            lifted?.removeFromSuperview()
             letGo(animated: true)
         }
         return true
@@ -401,6 +415,8 @@ final class RowCells: RowCellsHosting {
     func appearing(_ route: NodeView, alongside coordinator: UIViewControllerTransitionCoordinator?) {
         guard let held = shown, held.selected, held.row.isDescendant(of: route) else { return }
         guard let coordinator, !ExactEnv.agentFreezes else { return drop() }
+        // The list's ground alone fades: the press's copy matches it, and UIKit's preview went long ago
+        lifted?.removeFromSuperview()
         let ground = held.ground, list = held.list
         // The separators beside it are back as the fade begins, as UIKit's are.
         fading = true
@@ -420,7 +436,7 @@ final class RowCells: RowCellsHosting {
             return
         }
         drop()
-        let ground = RowGroundView(frame: row.frame)
+        let ground = RowGroundView(frame: cell(of: row, in: list))
         list.container.insertSubview(ground, at: 0)
         shown = (row, list.id, ground, selected, CACurrentMediaTime())
         redraw(list.id)
@@ -429,17 +445,54 @@ final class RowCells: RowCellsHosting {
     /// The ground goes: faded as a deselected cell's, after it has shown
     /// long enough to be seen, or at once under the agent's clock.
     private func letGo(animated: Bool) {
-        guard let held = shown else { return }
+        let copy = lifted
+        lifted = nil
+        guard let held = shown else { copy?.removeFromSuperview(); return }
         shown = nil
         fading = false
         // The separators beside it are back at once, as UIKit's are.
         redraw(held.list)
         let ground = held.ground
-        guard animated, !ExactEnv.agentFreezes else { ground.removeFromSuperview(); return }
+        guard animated, !ExactEnv.agentFreezes else { ground.removeFromSuperview(); copy?.removeFromSuperview(); return }
         let wait = max(0, Self.hold - (CACurrentMediaTime() - held.since))
-        UIView.animate(springDuration: Self.fade, bounce: 0, initialSpringVelocity: 0, delay: wait, options: [.beginFromCurrentState, .allowUserInteraction], animations: { ground.alpha = 0 }, completion: { _ in ground.removeFromSuperview() })
+        // A tap's copy fades with it: UIKit's preview may still stand in for the press as the tap ends
+        UIView.animate(springDuration: Self.fade, bounce: 0, initialSpringVelocity: 0, delay: wait, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            ground.alpha = 0
+            copy?.alpha = 0
+        }, completion: { _ in
+            ground.removeFromSuperview()
+            copy?.removeFromSuperview()
+        })
     }
     private func drop() { letGo(animated: false) }
+
+    /// The cell `row` stands in, in its list's content: the row across the list's scroll view, as a plain list's cell
+    /// spans its collection view, which reaches past the list's box under a side's safe area (`Presenter.sideReach`)
+    private func cell(of row: NodeView, in list: NodeView) -> CGRect {
+        let content = list.container
+        let port = list.scroll.map { content.convert($0.bounds, from: $0) } ?? content.convert(list.bounds, from: list)
+        return CGRect(x: port.minX, y: row.frame.minY, width: port.width, height: row.frame.height)
+    }
+
+    /// The cell a menu on `node` lifts, in `node`'s space, when `node` is a row's press that a cell's ground shows: a
+    /// collection view lifts its cell (`cell`), not the row's content. UIKit's preview stands in for `node` from the
+    /// press's start and draws only what `node` holds, so a held press's ground is in `node` too until the press ends,
+    /// as a cell's preview draws its highlighted background; the lifted cell then shows the preview's own ground.
+    func liftCell(of node: NodeView) -> CGRect? {
+        #if os(iOS)
+        guard let (row, list) = node.rowCell.map({ ($0.row, $0.list) }), usesGround(node, in: row) else { return nil }
+        let rect = node.convert(cell(of: row, in: list), from: list.container)
+        if let held = shown, held.row === row, !held.selected, lifted?.superview !== node {
+            lifted?.removeFromSuperview()
+            let ground = RowGroundView(frame: rect)
+            node.insertSubview(ground, at: 0)
+            lifted = ground
+        }
+        return rect
+        #else
+        return nil
+        #endif
+    }
 
     // MARK: The agent
 

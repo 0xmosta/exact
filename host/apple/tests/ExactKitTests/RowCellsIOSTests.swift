@@ -212,6 +212,56 @@ final class RowCellsIOSTests: XCTestCase {
         XCTAssertNil(p.rowCellsHost.observation(swipe)?["ground"], "a cancelled touch lets the cell go")
     }
 
+    /// A finger on a swipe row projects its content into the swipe's one-row table (`SwipeActionsHost.touch`): pressed
+    /// there, the content is still the row's press, and the row's cell shows its ground.
+    func testASwipeRowsContentPressedInItsSwipesTableShowsTheCellsGround() throws {
+        let p = try fixture(rows: [12: ["props": ["swipeContent": "content", "swipeTrailing": "delete"]]])
+        var holder = BatchOp(op: .create, nodeID: 34); holder.kind = "view"
+        var delete = BatchOp(op: .create, nodeID: 33); delete.kind = "button"; delete.props = ["id": "delete", "accessibilityLabel": "Delete"]
+        delete.handlers = ["press"]
+        var into = BatchOp(op: .children, nodeID: 34); into.ids = [32, 33]
+        var under = BatchOp(op: .children, nodeID: 12); under.ids = [34]
+        func frame(_ id: UInt32, _ x: Double, _ w: Double) -> BatchOp { var op = BatchOp(op: .frame, nodeID: id); op.x = x; op.w = w; op.h = 44; return op }
+        var content = BatchOp(op: .content, nodeID: 12); content.w = 490; content.h = 44
+        p.apply(Batch(ops: [holder, delete, into, under, frame(34, 0, 490), frame(32, 0, 400), frame(33, 400, 90), content], timers: false, motion: false, clock: nil, error: nil))
+        let swipe = try XCTUnwrap(p.views[12]), pressed = try XCTUnwrap(p.views[32])
+        p.swipeHost.touch(swipe)
+        let cell = try XCTUnwrap(p.swipeHost.cell(of: swipe))
+        XCTAssertTrue(pressed.isDescendant(of: cell.contentView), "the content is in the swipe's table")
+        pressed.pressed = true
+        XCTAssertEqual(ground(p)?.frame, swipe.frame, "the row's cell shows its ground")
+        pressed.touchesCancelled([], with: nil)
+        XCTAssertNil(p.rowCellsHost.observation(swipe)?["ground"])
+    }
+
+    /// A row's cell spans its list's scroll view, which reaches past the list's box under a side's safe area, as a plain
+    /// list's cell spans its collection view. A menu on the row lifts that cell, and while the press holds, the cell's
+    /// ground is in the row too, for UIKit's preview, which stands in for the row and draws only what it holds: a press
+    /// cancelled, as the menu lifting the row cancels it, lets that copy go at once; a tap keeps it until the ground goes.
+    func testARowsMenuLiftsItsCellAcrossTheListWithThePressesGround() throws {
+        let p = try fixture()
+        let list = try XCTUnwrap(p.views[2]), row = try XCTUnwrap(p.views[11])
+        list.setSideReach(UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84))
+        let cell = CGRect(x: 0, y: 0, width: 484, height: 44)
+        XCTAssertNil(p.rowCellsHost.liftCell(of: try XCTUnwrap(p.views[10])), "a row that does not press lifts as itself")
+        row.pressed = true
+        XCTAssertEqual(ground(p)?.frame, cell.offsetBy(dx: 0, dy: 44), "the ground spans the list's reach")
+        XCTAssertEqual(p.rowCellsHost.liftCell(of: row), cell)
+        let lifted = try XCTUnwrap(row.subviews.first as? RowGroundView, "the press's ground in the row")
+        XCTAssertEqual(lifted.frame, cell)
+        row.pressed = false
+        XCTAssertNil(lifted.superview, "a cancelled press lets it go at once")
+
+        row.pressed = true
+        _ = p.rowCellsHost.liftCell(of: row)
+        let tapped = try XCTUnwrap(row.subviews.first as? RowGroundView)
+        XCTAssertTrue(p.rowCellsHost.select(row) === row)
+        row.pressed = false
+        XCTAssertNotNil(tapped.superview, "a tap keeps it: UIKit's preview may still stand in for the row as the tap ends")
+        p.rowCellsHost.ran(row, on: nil)
+        waitFor("the tapped cell's ground fading out") { tapped.superview == nil && self.ground(p) == nil }
+    }
+
     func testTheAuthorsOwnPressAndGroundAndAListThatIsNoCellListKeepTheirOwn() throws {
         // The author's press: a written scale, or pointer handlers of its own.
         let scaled = try fixture(rows: [11: ["style": ["press_scale": 0.96]]])
