@@ -55,13 +55,14 @@ final class SplitIOSTests: XCTestCase {
 
     /// `fixture` booted in a window of `size` at the size class `width`
     /// (compact collapses the split, regular expands it); `link` starts the
-    /// launch.
+    /// launch; `ownerLayout` lays it out as LLP 1123's stage 5 does.
     func boot(_ fixture: String = "SPLIT_BACK", size: CGSize = CGSize(width: 402, height: 874),
-                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil) throws -> ExactSession {
+                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil,
+                      ownerLayout: Bool = false) throws -> ExactSession {
         if ExactEnv.authoredChrome { throw XCTSkip("under the agent's chrome the stack is not split") }
         let plan = try fixturePlan(fixture)
         ExactGroupedLists.install() // split-back's list is a grouped list
-        let session = ExactApp.shared.makeSession(label: "split-\(UUID().uuidString)")
+        let session = ExactApp.shared.makeSession(label: "split-\(UUID().uuidString)", ownerLayout: ownerLayout)
         self.session = session
         let view = ExactView(session: session), host = UIViewController()
         let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene

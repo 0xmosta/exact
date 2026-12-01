@@ -234,6 +234,8 @@ package final class OwnerBlocks {
     /// The given blocks told as a navigation bar's items (LLP 1141.004 D3).
     private var toldBarItems: Set<UInt32> = []
     private var toldSideBars: [UInt32: UIEdgeInsets] = [:]
+    /// The stacks last told they show their detail in place (`NavigationHosting.stacksInPlace`).
+    private var toldInPlace: Set<UInt32> = []
     private var resetting = false, revealOwed = false
     /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
     private var awaiting: [PersonAct] = []
@@ -633,13 +635,29 @@ package final class OwnerBlocks {
         #else
         let updates = Data()
         #endif
+        let (inPlace, nowInPlace) = stacksInPlace()
         guard withShown else {
-            if !shownChanges().isEmpty { publish() }
+            if !shownChanges().isEmpty || !inPlace.isEmpty { publish() }
             return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges) + updates
         }
         let shown = shownChanges()
         toldShown = visibilityClaims()
-        return Runtime.blockRecords(blocks, placements: placements, shown: shown, barItems: barItems, sideBars: sideChanges) + updates
+        toldInPlace = nowInPlace
+        return Runtime.blockRecords(blocks, placements: placements, shown: shown, inPlace: inPlace, barItems: barItems, sideBars: sideChanges) + updates
+    }
+
+    /// The stacks that show their detail in place, and how that changed since it was last told, a stack no split holds
+    /// any more told off. Told under the owner layout alone, which alone holds such a route for its block (LLP 1123, "A
+    /// route in place of another").
+    private func stacksInPlace() -> (changes: [(UInt32, Bool)], now: Set<UInt32>) {
+        #if os(iOS)
+        guard samplesOwners, presenter.session?.ownerLayout == true else { return ([], []) }
+        let now = presenter.navigation.stacksInPlace.filter { presenter.views[$0] != nil }
+        let changes = toldInPlace.symmetricDifference(now).filter { presenter.views[$0] != nil }.map { ($0, now.contains($0)) }
+        return (changes, now)
+        #else
+        return ([], [])
+        #endif
     }
 
     /// How the routes with a block show against their stacks' tops, where
@@ -700,6 +718,7 @@ package final class OwnerBlocks {
         toldShown = [:]
         toldBarItems = []
         toldSideBars = [:]
+        toldInPlace = []
         blockRects = [:]
         rootOffsets = [:]
         #if os(iOS)

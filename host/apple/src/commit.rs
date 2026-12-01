@@ -213,6 +213,18 @@ impl<D: DataSource> Host<D> {
         self.repaint_renewed(&repaint, &mut batch);
         let seek = self.engine.advance(self.engine_time(self.now_ms));
         debug_assert!(seek.is_ok(), "the clock never runs backwards here");
+        // A route the commits show in place of another waits for the block its host gives it once the platform has
+        // placed its controller, so it is laid out once, in that block (LLP 1123, "A route in place of another")
+        if !receipts.is_empty() {
+            let keys = |pick: fn(&CommitReceipt) -> &Vec<NodeKey>| {
+                receipts
+                    .iter()
+                    .flat_map(|t| pick(&t.receipt).iter().copied())
+                    .collect::<Vec<_>>()
+            };
+            let (created, touched) = (keys(|r| &r.created), keys(|r| &r.touched));
+            self.runner.kernel_mut().hold_in_place(&created, &touched);
+        }
         // An advance, a list's feedback or an action whose commits changed no
         // node (state nothing shows; a `sent` reader answered at each MIDI
         // message's time, LLP 1125 D6, read by nothing on screen; a scroll

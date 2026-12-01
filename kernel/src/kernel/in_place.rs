@@ -1,0 +1,114 @@
+//! @ref LLP 1123, the bullet "A route in place of another" (the amendment of 2026-11-27, "a presented owner waits for
+//! its block") and the amendment of 2026-12-01 that describes this build (expo/exact-llp#549): a route a commit shows
+//! without a transition in place of another in its native container waits for the block its host gives it once the
+//! platform has placed its controller. The commit's layout leaves it out, and the block's layout lays it out once, with
+//! the band the platform gave it. A route the same commit made under it waits too, until the platform shows it, as a
+//! pop does. The host says which stacks show their detail in place (a split's, while it is expanded and not moving its
+//! columns). A telling that comes late costs layouts: a stack told in place late leaves its route laid out as it was
+//! before this rule; one told out of place late keeps its route waiting until the next telling or its block. A wait
+//! always ends: with the route's block, its removal, the next commit that changes its stack, or its stack told out of
+//! place.
+
+use super::Kernel;
+use crate::error::{KernelError, LayoutError};
+use crate::generated::PropId;
+use crate::id::{NodeKey, ViewId};
+
+impl Kernel {
+    /// Records whether the stack whose root route is `root` shows the route above it in place (`on`): a split's
+    /// detail column while the split is expanded and not moving its columns, where a route that replaces the detail
+    /// arrives with no transition. A host says so as that changes; the next commit reads it (`hold_in_place`). Said
+    /// off, the stack's route that waits stops waiting and is laid out in flow, since its host could not place it.
+    /// Returns whether a wait ended, which the next layout lays out.
+    pub fn set_stack_in_place(&mut self, root: ViewId, on: bool) -> Result<bool, KernelError> {
+        let slot = self
+            .arena
+            .slot_of(root)
+            .ok_or(LayoutError::UnknownView(root))?;
+        if on {
+            self.arena.blocks.in_place.insert(slot);
+            return Ok(false);
+        }
+        self.arena.blocks.in_place.remove(slot);
+        let mut ended = false;
+        for route in self.column(slot) {
+            if self.arena.blocks.arriving.remove(route) {
+                ended |= self.set_pending(self.arena.local_id(route), false)?;
+            }
+        }
+        Ok(ended)
+    }
+
+    /// After a commit and before its layout, under the owner layout: where the commit made (`created`) the route
+    /// above the root of a stack shown in place, each route of the stack's column the commit made waits for its block
+    /// (`set_pending`) unless it has one: the platform places the column's top without a transition, and a route under
+    /// it only as it shows it. A route that waits from an earlier commit stops where this one changed its stack
+    /// (`touched`), to be laid out in flow as a route its host never placed is. The routes that now wait.
+    pub fn hold_in_place(&mut self, created: &[NodeKey], touched: &[NodeKey]) -> Vec<ViewId> {
+        if !self.owner_layout() {
+            return Vec::new();
+        }
+        let waiting: Vec<u32> = self.arena.blocks.arriving.iter().collect();
+        for slot in waiting {
+            let changed = self
+                .arena
+                .parent(slot)
+                .is_some_and(|parent| touched.contains(&self.arena.key(parent)));
+            if !self.arena.blocks.pending(slot) || changed {
+                self.arena.blocks.arriving.remove(slot);
+                let _ = self.set_pending(self.arena.local_id(slot), false);
+            }
+        }
+        let mut held = Vec::new();
+        let stacks: Vec<u32> = self.arena.blocks.in_place.iter().collect();
+        for root in stacks {
+            let column = self.column(root);
+            let made: Vec<u32> = (column.iter().copied())
+                .filter(|slot| created.contains(&self.arena.key(*slot)))
+                .collect();
+            if column.first() != made.first() {
+                continue;
+            }
+            for route in made {
+                let view = self.arena.local_id(route);
+                if self.set_pending(view, true).unwrap_or(false) {
+                    self.arena.blocks.arriving.insert(route);
+                    held.push(view);
+                }
+            }
+        }
+        held
+    }
+
+    /// The routes in the column above the stack's root `root`, base first: its following siblings that are routes, as
+    /// the runner reads a stack (`pane_locations`), up to the first one presented over the column.
+    fn column(&self, root: u32) -> Vec<u32> {
+        let Some(parent) = self.arena.parent(root) else {
+            return Vec::new();
+        };
+        let props = |slot: u32| self.arena.props(slot);
+        (self.arena.children(parent).iter().copied())
+            .skip_while(|s| *s != root)
+            .skip(1)
+            .filter(|s| props(*s).str(PropId::NavigationKey).is_some())
+            .take_while(|s| props(*s).presentation().is_none())
+            .collect()
+    }
+
+    /// Whether `view` lies in a subtree that waits for its block (`set_pending`): no layout reaches it until then, so a
+    /// claim on it moves nothing.
+    pub fn inside_pending(&self, view: ViewId) -> bool {
+        let mut slot = self.arena.slot_of(view);
+        while let Some(s) = slot {
+            if self.arena.blocks.pending(s) {
+                return true;
+            }
+            slot = self.arena.parent(s);
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+#[path = "in_place_tests.rs"]
+mod tests;

@@ -314,6 +314,10 @@ pub(crate) struct Blocks {
     /// The routes their host will present with a block of its own and has not yet placed (LLP 1123, "a presented
     /// owner waits for its block"), laid out nowhere until it gives one (`set_pending`).
     pending: crate::sorted::SlotSet,
+    /// The root routes of the stacks that show the route above the root in place, and the routes of theirs that
+    /// wait in `pending` for their first block (`in_place.rs`).
+    pub(super) in_place: crate::sorted::SlotSet,
+    pub(super) arriving: crate::sorted::SlotSet,
 }
 
 /// One node's block: the one in force, the host's or else the one the
@@ -458,6 +462,8 @@ impl Blocks {
         self.set_local(slot, None);
         self.shown.retain(|(s, _)| *s != slot);
         self.pending.remove(slot);
+        self.in_place.remove(slot);
+        self.arriving.remove(slot);
     }
 
     /// Whether `slot` waits for the block its host will present it in (`Kernel::set_pending`).

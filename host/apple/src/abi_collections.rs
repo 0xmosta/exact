@@ -87,12 +87,17 @@ impl<D: DataSource> Bridge<D> {
     /// a navigation bar's item (LLP 1141.004 D3): its first f32 1 for one,
     /// 0 for none. Kind 28 reports the widths of navigation beside the route
     /// on its physical left and right (LLP 1123 D9), two nonnegative floats.
+    /// Kind 32 says whether the stack whose root route is the view shows the
+    /// route above it in place (LLP 1123, "A route in place of another"):
+    /// its first f32 1 where it does (a split's detail while the split is
+    /// expanded and not moving its columns), 0 where it does not; the next
+    /// commit reads it.
     pub fn covers(&mut self, len: usize) -> u32 {
         let bytes = self.input.get(..len).unwrap_or(&[]);
         let out = if let Ok(records) = records(bytes) {
             let (mut covers, mut margins, mut lists, mut restyles) =
                 (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-            let (mut locals, mut shown) = (Vec::new(), Vec::new());
+            let (mut locals, mut shown, mut in_place) = (Vec::new(), Vec::new(), Vec::new());
             let mut owners = BlockChanges::default();
             for r in records {
                 match owners.push(r) {
@@ -134,6 +139,7 @@ impl<D: DataSource> Bridge<D> {
                             _ => exact_kernel::BlockShown::InStack,
                         },
                     )),
+                    32 => in_place.push((view, edge(8) == 1.0)),
                     24 => {
                         let width = edge(8);
                         restyles.push((
@@ -175,6 +181,7 @@ impl<D: DataSource> Bridge<D> {
                     &restyles,
                     &locals,
                     &shown,
+                    &in_place,
                     owners.reports,
                 )
             })

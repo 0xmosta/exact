@@ -443,6 +443,10 @@ extension NavigationHost {
         return routes
     }
 
+    var stacksInPlace: Set<UInt32> {
+        Set(allSplits.filter { !$0.controller.isCollapsed && !$0.adapting }.compactMap { ($0.list.stackRoutes.first as? RouteController)?.node.id })
+    }
+
     /// Whether `view` is in the split's list column while the split is
     /// expanded: UIKit's sidebar, which keeps its look while UIKit hides it.
     /// A fold or an unfold changes the look once, as UIKit asks about it.

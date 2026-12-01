@@ -32,6 +32,7 @@ mod environment;
 mod geometry;
 mod height_targets;
 mod history;
+mod in_place;
 use history::RetainedReceipt;
 pub(crate) mod ignore;
 mod intrinsic;
