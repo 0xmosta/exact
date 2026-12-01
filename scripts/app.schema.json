@@ -853,8 +853,8 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "pattern": "^(?!(remote-notification|fetch|processing|bluetooth-central)$).*$",
-                "description": "remote-notification is refused: a visible push and ActivityKit update tokens need no background mode, and a data-only push is refused (LLP 1133.004 §9 P8). fetch and processing come from the grant lines device.background-sync and device.periodic-background-sync (LLP 1133.017 D14). bluetooth-central comes from device.bluetooth-background beside device.bluetooth."
+                "pattern": "^(?!(remote-notification|fetch|processing|bluetooth-central|voip)$).*$",
+                "description": "remote-notification is refused: a visible push and ActivityKit update tokens need no background mode, and a data-only push is refused (LLP 1133.004 §9 P8). fetch and processing come from the grant lines device.background-sync and device.periodic-background-sync (LLP 1133.017 D14). bluetooth-central comes from device.bluetooth-background beside device.bluetooth. voip comes from device.calls beside device.microphone (LLP 1133.033)."
               }
             },
             "associatedDomains": {

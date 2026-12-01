@@ -37,6 +37,7 @@ test('Bluetooth usage is localized on Apple and its background mode is iOS only'
   assert.doesNotMatch(infoPlist(app, false, { reach: { ...reach, backgroundModes: [] } }), /UIBackgroundModes/);
   assert.doesNotMatch(infoPlist(app), /NSBluetoothAlwaysUsageDescription|bluetooth-central/);
   assert.throws(() => infoPlist({ ...app, manifest: { host: { ios: { backgroundModes: ['bluetooth-central'] } } } }), /device.bluetooth-background.*device.bluetooth purpose/);
+  assert.throws(() => infoPlist({ ...app, manifest: { host: { ios: { backgroundModes: ['voip'] } } } }), /device.calls purpose.*device.microphone purpose/);
   for (const platform of ['ios', 'macos']) {
     const path = `host.${platform}.infoPlist.NSBluetoothAlwaysUsageDescription`;
     assert.equal(appleMetadataProblem(`${path}: not a known key`), `${path}: refused; write \`device.bluetooth purpose.<key>\``);

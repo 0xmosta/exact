@@ -54,14 +54,6 @@ pub(crate) fn derive(
         }
     };
     privacy_policy(app_dir, platform, &devices)?;
-    // No call transport exists yet, so a call is a test call, and App Review
-    // reads one with no real calls beside it as no intended use of the
-    // `audio` mode (2.5.4): it stays in development builds (LLP 1133.033
-    // §13 question 4).
-    if compat.embedded["trust"] == "production" && devices.iter().any(|g| g.device.name == "calls")
-    {
-        return Err("grant-device: `device.calls` stays out of production builds until exact2 has a call transport: a call is a test call until then (LLP 1133.033 §13 question 4); begin the line in app.ts with `development` (`development device.calls purpose.calls`), which a production bake leaves out".into());
-    }
     // The tables give a grant's purpose and are the Apple bundle's localizations (#486).
     let read = devices.iter().any(|g| g.device.purpose) || app_dir.join("strings").is_dir();
     let tables = read.then(|| contract::strings_tables(app_dir));
@@ -1040,25 +1032,22 @@ mod tests {
     }
 
     #[test]
-    fn calls_stay_out_of_a_production_build() {
-        let dir = app(&[("en", r#"{"mic": "Records.", "calls": "Test calls."}"#)]);
+    fn calls_are_admitted_in_production_and_derive_modes() {
+        let dir = app(&[("en", r#"{"mic": "Records.", "calls": "Voice calls."}"#)]);
         let grants = "device.microphone mic\ndevice.calls calls";
-        let mut development = compat(grants);
-        derive(&dir.0, "ios", None, &mut development).unwrap();
-        assert_eq!(
-            development.reach["backgroundModes"],
-            json!(["audio", "voip"])
-        );
+        for trust in ["development", "production"] {
+            let mut ios = compat(grants);
+            ios.embedded = json!({ "trust": trust });
+            derive(&dir.0, "ios", None, &mut ios).unwrap();
+            assert_eq!(ios.reach["backgroundModes"], json!(["audio", "voip"]));
+        }
         let mut android = compat(grants);
+        android.embedded = json!({ "trust": "production" });
         derive(&dir.0, "linux", None, &mut android).unwrap();
         assert_eq!(
             android.reach["androidServices"],
-            json!({"call": {"purpose": "Test calls.", "types": ["phoneCall", "microphone"]}})
+            json!({"call": {"purpose": "Voice calls.", "types": ["phoneCall", "microphone"]}})
         );
-        let mut production = compat(grants);
-        production.embedded = json!({ "trust": "production" });
-        let refused = derive(&dir.0, "ios", None, &mut production).unwrap_err();
-        assert!(refused.contains("§13 question 4"), "{refused}");
     }
 
     #[test]
