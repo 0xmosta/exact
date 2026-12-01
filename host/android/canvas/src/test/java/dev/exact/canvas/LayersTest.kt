@@ -204,6 +204,218 @@ class LayersTest {
         assertEquals(0, recorded)
     }
 
+    private fun identityLayer(
+        dashWord: Int = -1,
+        tx: Float = 0f,
+        alpha: Float = 1f,
+        scaleY: Float = 1f,
+        drawing: IntArray = background,
+    ) = intArrayOf(
+        1f.toRawBits(), 0, 0, 0, 1f.toRawBits(), 0, 0, 0,
+        tx.toRawBits(), 0, 1f.toRawBits(), 0, alpha.toRawBits(), 0, 1f.toRawBits(), scaleY.toRawBits(), dashWord,
+    ) + drawing
+
+    private fun simpleTrack(
+        code: Int,
+        from: Float,
+        to: Float,
+        iterations: Float = 1f,
+        fill: Int = 3,
+        held: Boolean = false,
+        hold: Float = 0f,
+    ) = intArrayOf(
+        code, 0, if (held) 1 else 0, hold.toRawBits(), 0, 1f.toRawBits(), iterations.toRawBits(), 0, fill, 0, 2,
+        0, from.toRawBits(), 0, 1f.toRawBits(), to.toRawBits(), 0,
+    )
+
+    @Test fun transformEndsWhileOpacityContinuesResetsNodeTransformToBase() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        val both = simpleTrack(0, 1f, 0.5f, Float.POSITIVE_INFINITY) + simpleTrack(1, 0f, 100f)
+        layers.tracks(7, IntBuffer.wrap(both), 0, both.size)
+        assertTrue(layers.sample(500_000_000L))
+        assertEquals(50f, layers.node(7).translationX, 1e-3f)
+        assertEquals(0.75f, layers.node(7).alpha, 1e-3f)
+
+        // Transform track ends while opacity keeps running; node transform resets to base and opacity stays live.
+        val opacityOnly = simpleTrack(0, 1f, 0.5f, Float.POSITIVE_INFINITY)
+        layers.tracks(7, IntBuffer.wrap(opacityOnly), 0, opacityOnly.size)
+        assertTrue(layers.sample(600_000_000L))
+        assertTrue(layers.playing())
+        assertEquals(0f, layers.node(7).translationX, 1e-3f)
+        assertEquals(0.7f, layers.node(7).alpha, 1e-3f)
+    }
+
+    @Test fun emptyTrackUpdateResetsAlphaTransformColorDashAndCompositingLayer() {
+        val seen = ArrayList<IntArray>()
+        val layers = Layers({ _, words, _, _, _, _ -> seen.add(words.copyOf()) })
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.place(7, android.graphics.Rect(0, 0, 100, 100))
+        layers.clock(0, 0)
+        val playing = simpleTrack(0, 1f, 0.2f) + simpleTrack(3, 1f, 2f) + simpleTrack(17, 1f, 2.5f)
+        layers.tracks(7, IntBuffer.wrap(playing), 0, playing.size)
+        assertTrue(layers.sample(500_000_000L))
+        assertEquals(0.6f, layers.node(7).alpha, 1e-3f)
+        assertEquals(1.5f, layers.node(7).scaleX, 1e-3f)
+        assertEquals(1.75f, layers.node(7).scaleY, 1e-3f)
+        assertTrue(layers.node(7).useCompositingLayer)
+
+        // Move-tracks clears every track without repainting the layer.
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        assertTrue(layers.playing())
+        assertFalse(layers.sample(600_000_000L))
+        assertEquals(1f, layers.node(7).alpha, 1e-3f)
+        assertEquals(1f, layers.node(7).scaleX, 1e-3f)
+        assertEquals(1f, layers.node(7).scaleY, 1e-3f)
+        assertFalse(layers.node(7).useCompositingLayer)
+        assertFalse(layers.playing())
+
+        // Colour layer resets back to target background colour on empty tracks.
+        val colorWords = identityLayer(dashWord = -2)
+        layers.set(8, IntBuffer.wrap(colorWords), 0, colorWords.size)
+        val colorTracks = simpleTrack(13, 0f, 255f) + simpleTrack(14, 0f, 0f) + simpleTrack(15, 0f, 0f) + simpleTrack(16, 255f, 255f)
+        layers.tracks(8, IntBuffer.wrap(colorTracks), 0, colorTracks.size)
+        layers.sample(500_000_000L)
+        assertNotEquals(0xff0000ff.toInt(), seen.last()[1])
+        layers.tracks(8, IntBuffer.wrap(IntArray(0)), 0, 0)
+        layers.sample(600_000_000L)
+        assertEquals(0xff0000ff.toInt(), seen.last()[1])
+
+        // Dash layer restores its resting dash phase on empty tracks and when a fill:none track finishes.
+        val dashDrawing = background.copyOf().also { it[2] = 4f.toRawBits() }
+        val dashWords = identityLayer(dashWord = 2, drawing = dashDrawing)
+        layers.set(9, IntBuffer.wrap(dashWords), 0, dashWords.size)
+        val dashTrack = simpleTrack(6, 0f, 20f, fill = 0)
+        layers.tracks(9, IntBuffer.wrap(dashTrack), 0, dashTrack.size)
+        layers.sample(500_000_000L)
+        assertEquals(10f, Float.fromBits(seen.last()[2]), 1e-3f)
+        layers.sample(2_000_000_000L)
+        assertEquals(4f, Float.fromBits(seen.last()[2]), 1e-3f)
+        layers.tracks(9, IntBuffer.wrap(dashTrack), 0, dashTrack.size)
+        layers.sample(500_000_000L)
+        assertEquals(10f, Float.fromBits(seen.last()[2]), 1e-3f)
+        layers.tracks(9, IntBuffer.wrap(IntArray(0)), 0, 0)
+        layers.sample(600_000_000L)
+        assertEquals(4f, Float.fromBits(seen.last()[2]), 1e-3f)
+    }
+
+    @Test fun pendingResetSurvivesSetAndRepeatedEmptyTracks() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        val opacity = simpleTrack(0, 1f, 0.2f)
+        layers.tracks(7, IntBuffer.wrap(opacity), 0, opacity.size)
+        layers.sample(500_000_000L)
+        assertEquals(0.6f, layers.node(7).alpha, 1e-3f)
+
+        // Clearing tracks followed by a repeated empty tracks() and a set() before sample() must not drop the reset.
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        assertTrue(layers.playing())
+        layers.sample(600_000_000L)
+        assertEquals(1f, layers.node(7).alpha, 1e-3f)
+
+        // After a prior transform settled with non-zero base, a later set() updating base must sync the node.
+        val shifted = identityLayer(tx = 20f)
+        layers.set(8, IntBuffer.wrap(shifted), 0, shifted.size)
+        val move = simpleTrack(1, 0f, 40f)
+        layers.tracks(8, IntBuffer.wrap(move), 0, move.size)
+        layers.sample(500_000_000L)
+        layers.tracks(8, IntBuffer.wrap(IntArray(0)), 0, 0)
+        layers.sample(600_000_000L)
+        assertEquals(20f, layers.node(8).translationX, 1e-3f)
+        layers.set(8, IntBuffer.wrap(words), 0, words.size)
+        assertTrue(layers.playing())
+        layers.sample(700_000_000L)
+        assertEquals(0f, layers.node(8).translationX, 1e-3f)
+    }
+
+    @Test fun aDashWordPastTheDrawingIsNotWritten() {
+        var recorded = 0
+        val layers = Layers({ _, _, _, _, _, _ -> recorded++ })
+        val words = identityLayer(dashWord = background.size, alpha = 0.5f)
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        val dash = simpleTrack(6, 0f, 20f)
+        layers.tracks(7, IntBuffer.wrap(dash), 0, dash.size)
+        layers.sample(500_000_000L)
+        assertEquals(0.5f, layers.node(7).alpha, 1e-3f)
+        assertEquals(0, recorded)
+    }
+
+    @Test fun aNewLayerWithoutTracksShowsItsBaseTransform() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer(scaleY = 0.5f)
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        assertTrue(layers.playing())
+        layers.sample(0L)
+        assertEquals(0.5f, layers.node(7).scaleY, 0f)
+        assertFalse(layers.playing())
+    }
+
+    @Test fun colourTracksEndingLeaveEachTextRunItsOwnColour() {
+        val seen = ArrayList<IntArray>()
+        val layers = Layers({ _, words, _, _, _, _ -> seen.add(words.copyOf()) })
+        fun run(color: Int) = intArrayOf(9, 0, 14f.toRawBits(), color, 0, 0)
+        val red = 0xffff0000.toInt(); val blue = 0xff0000ff.toInt(); val green = 0xff00ff00.toInt()
+        val words = identityLayer(dashWord = -2, drawing = background + run(red) + run(blue))
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        fun colour(first: Int, from: Float, to: Float) =
+            simpleTrack(first, 0f, 0f) + simpleTrack(first + 1, from, to) + simpleTrack(first + 2, 0f, 0f) +
+                simpleTrack(first + 3, 255f, 255f)
+        fun runs() = seen.last().let { listOf(it[background.size + 3], it[background.size + 9]) }
+
+        // A background transition leaves the runs as they are.
+        val backgroundTracks = colour(13, 0f, 255f)
+        layers.tracks(7, IntBuffer.wrap(backgroundTracks), 0, backgroundTracks.size)
+        layers.sample(500_000_000L)
+        assertEquals(listOf(red, blue), runs())
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        layers.sample(600_000_000L)
+        assertEquals(blue, seen.last()[1])
+        assertEquals(listOf(red, blue), runs())
+
+        // A text colour transition sets every run, and each takes its own back when it ends.
+        val textTracks = colour(9, 255f, 255f)
+        layers.tracks(7, IntBuffer.wrap(textTracks), 0, textTracks.size)
+        layers.sample(700_000_000L)
+        assertEquals(listOf(green, green), runs())
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        layers.sample(800_000_000L)
+        assertEquals(listOf(red, blue), runs())
+    }
+
+    @Test fun settledForwardsAndHeldTracksReportNotPlaying() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        layers.set(7, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        layers.clock(0, 0)
+        val forwards = simpleTrack(0, 0f, 0.5f, fill = 1)
+        layers.tracks(7, IntBuffer.wrap(forwards), 0, forwards.size)
+        assertTrue(layers.playing())
+        assertTrue(layers.sample(500_000_000L))
+        assertEquals(0.25f, layers.node(7).alpha, 1e-3f)
+        assertTrue(layers.playing())
+        // Sampled at its end, it shows its last value and asks for no further frame.
+        assertFalse(layers.sample(1_000_000_000L))
+        assertEquals(0.5f, layers.node(7).alpha, 1e-3f)
+        assertFalse(layers.playing())
+
+        // A held track samples once and settles immediately without requesting another frame.
+        val held = simpleTrack(0, 0f, 1f, held = true, hold = 0.4f)
+        layers.tracks(7, IntBuffer.wrap(held), 0, held.size)
+        assertTrue(layers.playing())
+        assertFalse(layers.sample(2_500_000_000L))
+        assertEquals(0.4f, layers.node(7).alpha, 1e-3f)
+        assertFalse(layers.playing())
+    }
+
     @Test fun loweredColorTracksApplyWholeTrackEasing() {
         val seenBg = ArrayList<Int>()
         val layers = Layers({ _, words, _, _, _, _ -> seenBg.add(words[1]) })

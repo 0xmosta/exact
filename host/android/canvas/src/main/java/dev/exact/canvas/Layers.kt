@@ -32,7 +32,7 @@ internal class Layers(
     /** A recoloured text layer's glyph run, read once from its ops: recorded again each frame of a colour transition
      * without walking the stream (the matrix, ids and positions as the Canvas takes them). */
     private class Run(val values: FloatArray, val font: android.graphics.fonts.Font, val size: Float, val skew: Float,
-                      val ids: IntArray, val positions: FloatArray) {
+                      val ids: IntArray, val positions: FloatArray, val colorAt: Int) {
         val matrix = Matrix()
         var ox = Float.NaN; var oy = Float.NaN
     }
@@ -48,8 +48,8 @@ internal class Layers(
         val active = if (duration == 0.0 || iterations == 0.0) 0.0 else duration * iterations
         val end = Math.max(delay + active, 0.0)
 
-        /** Whether it still changes at local time [t] (an endless or unfinished one). */
-        fun live(t: Double) = hold == null && t <= end
+        /** Whether it still changes after local time [t] (an endless or unfinished one). */
+        fun live(t: Double) = hold == null && t < end
 
         /** Its value at local time [t], or NaN when it has no effect then (not a `Float?`: that is a boxed Float a
          * track a frame). */
@@ -108,6 +108,7 @@ internal class Layers(
         var nativeIds = IntArray(0)
         var children = IntArray(0)
         var dashAt = -1
+        var dashTarget = Float.NaN
         var phase = Float.NaN
         /** The row whose recording draws it (0: none, or not known). */
         var row = 0
@@ -122,17 +123,23 @@ internal class Layers(
         /** Its drawing as runs, when it is nothing but glyph runs under matrices (a text). */
         var runs: Array<Run>? = null
         var glyphColors: IntArray? = null
+        /** Each glyph run's own colour, the one it shows without a text colour track. */
+        var glyphTargets = IntArray(0)
         var backgroundAt = -1
-        var textTarget = 0; var backgroundTarget = 0
+        var backgroundTarget = 0
+        /** Whether a text colour track set every run to [textNow]. */
+        var textSampled = false
         var textNow = 0; var backgroundNow = 0
         /** Its path, read once per [ops]. */
         var memo = PathMemo()
         /** Whether it plays a transform (else only its opacity). */
         var turns = false
+        /** A transform track ended while the layer stayed alive: write [base] back onto [node] once. */
+        var resetTurns = false
         /** [ts]'s values (scaleX, skewX, transX, skewY, scaleY, transY): mapped here, not through JNI arrays. */
         val m = FloatArray(6)
         /** Every track ended (or held) and its values are applied: nothing to sample until new tracks. */
-        var settled = false
+        var settled = true
         /** What was last set on [node], so an unchanged value is not set again. */
         var alpha = Float.NaN; var pivX = Float.NaN; var pivY = Float.NaN; var tx = Float.NaN; var ty = Float.NaN
         var rot = Float.NaN; var sc = Float.NaN; var scY = Float.NaN
@@ -252,19 +259,26 @@ internal class Layers(
         fun f(k: Int) = java.lang.Float.intBitsToFloat(b.get(at + k))
         l.ts.setValues(floatArrayOf(f(0), f(2), f(4), f(1), f(3), f(5), 0f, 0f, 1f))
         l.m[0] = f(0); l.m[1] = f(2); l.m[2] = f(4); l.m[3] = f(1); l.m[4] = f(3); l.m[5] = f(5)
-        l.settled = false
         l.px = f(6); l.py = f(7)
         for (k in 0 until 8) l.base[k] = f(8 + k)
         val dash = b.get(at + 16)
         val recolored = dash == -2
-        l.dashAt = if (dash == -1 || recolored) -1 else dash
+        // Only a word of the drawing: [sample] writes the phase there.
+        l.dashAt = if (dash in 0 until len - HEADER_WORDS) dash else -1
         contents(l, b, at + HEADER_WORDS, at + len)
         l.recordedScale = 1f
         l.ops = IntArray(len - HEADER_WORDS) { b.get(at + HEADER_WORDS + it) }
-        l.glyphColors = null; l.backgroundAt = -1; l.runs = null
+        l.glyphColors = null; l.backgroundAt = -1; l.runs = null; l.textSampled = false
         if (recolored) colors(l)
         l.memo = PathMemo()
-        l.phase = Float.NaN
+        l.dashTarget = if (l.dashAt >= 0) java.lang.Float.intBitsToFloat(l.ops!![l.dashAt]) else Float.NaN
+        l.phase = l.dashTarget
+        val hadTransform = !l.tx.isNaN()
+        val baseTurns = l.base[0] != 0f || l.base[1] != 0f || l.base[2] != 1f || l.base[3] != 0f || l.base[7] != 1f
+        if ((hadTransform || baseTurns) && !l.turns) l.resetTurns = true
+        val needsAlphaSync = if (l.alpha.isNaN()) l.base[4] != 1f else l.alpha != l.base[4]
+        val needsSync = !l.settled || l.tracks.isNotEmpty() || l.resetTurns || hadTransform || needsAlphaSync || l.composited
+        l.settled = !needsSync
     }
 
     private fun contents(l: Layer, b: IntBuffer, from: Int, to: Int) {
@@ -310,19 +324,19 @@ internal class Layers(
                     val n = ops[i + 5]; val face = font(ops[i + 1]); val m = values
                     if (face == null || m == null) plain = false
                     else if (n > 0) runs.add(Run(m, face, fl(i + 2), fl(i + 4), IntArray(n) { ops[i + 6 + 3 * it] },
-                        FloatArray(2 * n) { fl(i + 6 + 3 * (it / 2) + 1 + it % 2) }))
+                        FloatArray(2 * n) { fl(i + 6 + 3 * (it / 2) + 1 + it % 2) }, i + 3))
                 }
             }
         }
-        if (glyphs.isNotEmpty()) { l.glyphColors = glyphs.toIntArray(); l.textTarget = ops[glyphs[0]]; l.textNow = l.textTarget }
+        if (glyphs.isNotEmpty()) { l.glyphColors = glyphs.toIntArray(); l.glyphTargets = IntArray(glyphs.size) { ops[glyphs[it]] } }
         l.runs = if (plain && runs.isNotEmpty()) runs.toTypedArray() else null
     }
 
-    /** [l]'s runs again in [color]: what Player draws for them, without the walk. */
-    private fun recolor(l: Layer, runs: Array<Run>, color: Int) {
+    /** [l]'s runs again in their colours in [ops]: what Player draws for them, without the walk. */
+    private fun recolor(l: Layer, runs: Array<Run>, ops: IntArray) {
         val c = l.node.beginRecording()
-        runPaint.color = color
         for (r in runs) {
+            runPaint.color = ops[r.colorAt]
             if (r.ox != l.ox || r.oy != l.oy) { r.ox = l.ox; r.oy = l.oy; r.matrix.setValues(r.values); r.matrix.postTranslate(-l.ox, -l.oy) }
             c.setMatrix(r.matrix)
             runPaint.textSize = r.size; runPaint.textSkewX = r.skew
@@ -332,9 +346,11 @@ internal class Layers(
         l.node.endRecording()
     }
 
+    private fun sampled(at: Int) = !(v[at].isNaN() || v[at + 1].isNaN() || v[at + 2].isNaN() || v[at + 3].isNaN())
+
     /** Straight channels 0-255 at [at] in [v] (red, green, blue, alpha) as ARGB, or [target] when none is sampled. */
     private fun argb(at: Int, target: Int): Int {
-        if (v[at].isNaN() || v[at + 1].isNaN() || v[at + 2].isNaN() || v[at + 3].isNaN()) return target
+        if (!sampled(at)) return target
         fun c(k: Int) = Math.round(v[at + k]).coerceIn(0, 255)
         return (c(3) shl 24) or (c(0) shl 16) or (c(1) shl 8) or c(2)
     }
@@ -365,10 +381,13 @@ internal class Layers(
             for (k in 0 until n) { offsets[k] = f(i); values[k] = f(i + 1).toFloat(); i += 2; easings[k] = easing() }
             out.add(Track(prop, start, if (held) hold else null, delay, duration, iterations, direction, fill, e, offsets, values, easings))
         }
+        val wasPending = !l.settled
+        val hadTracks = l.tracks.isNotEmpty()
+        val hadTurns = l.turns || l.resetTurns
         l.tracks = out.toTypedArray()
         l.turns = l.tracks.any { it.prop in 1..5 || it.prop == 7 || it.prop == 8 || it.prop == 17 }
-        l.phase = Float.NaN
-        l.settled = false
+        l.resetTurns = hadTurns && !l.turns
+        l.settled = l.tracks.isEmpty() && !hadTracks && !wasPending && !l.resetTurns
     }
 
     /** Op 32: freed with the next stream (a row recorded before may still draw it this frame). */
@@ -395,7 +414,7 @@ internal class Layers(
         val now = (nanos - origin) / 1e9
         var moving = false
         for (l in layers.values) {
-            if (l.tracks.isEmpty() || l.settled) continue
+            if (l.settled) continue
             var live = false
             var scaling = false
             for (k in 0 until 6) v[k] = l.base[k]
@@ -414,26 +433,29 @@ internal class Layers(
             if (alpha != l.alpha) { l.alpha = alpha; l.node.alpha = alpha }
             // A dash offset: the path again with the phase (author units × path units per unit), when it moved.
             val ops = l.ops
-            if (ops != null && l.dashAt >= 0 && !v[6].isNaN()) {
-                val phase = v[6] * l.base[6]
-                if (phase != l.phase && (!live || l.row == 0 || rowShows?.shows(l.row) != false)) {
+            if (ops != null && l.dashAt >= 0) {
+                val phase = if (v[6].isNaN()) l.dashTarget else v[6] * l.base[6]
+                if (!phase.isNaN() && phase != l.phase && (!live || l.row == 0 || rowShows?.shows(l.row) != false)) {
                     l.phase = phase
                     ops[l.dashAt] = java.lang.Float.floatToRawIntBits(phase)
                     again(l, ops)
                 }
             }
-            // A colour transition: the layer again in this frame's colour (the target once it ended), when it changed.
+            // A colour transition: the layer again in this frame's colour (the targets once it ended, each run its
+            // own), when it changed.
             if (ops != null && (l.glyphColors != null || l.backgroundAt >= 0)) {
-                val text = argb(9, l.textTarget); val background = argb(13, l.backgroundTarget)
-                if (text != l.textNow || background != l.backgroundNow) {
-                    l.textNow = text; l.backgroundNow = background
-                    l.glyphColors?.let { for (at in it) ops[at] = text }
+                val textSampled = sampled(9)
+                val text = argb(9, 0); val background = argb(13, l.backgroundTarget)
+                if (textSampled != l.textSampled || textSampled && text != l.textNow || background != l.backgroundNow) {
+                    l.textSampled = textSampled; l.textNow = text; l.backgroundNow = background
+                    l.glyphColors?.let { at -> for (k in at.indices) ops[at[k]] = if (textSampled) text else l.glyphTargets[k] }
                     if (l.backgroundAt >= 0) ops[l.backgroundAt] = background
                     val runs = l.runs
-                    if (runs != null) recolor(l, runs, text) else again(l, ops)
+                    if (runs != null) recolor(l, runs, ops) else again(l, ops)
                 }
             }
-            if (l.turns) {
+            if (l.turns || l.resetTurns) {
+                l.resetTurns = false
                 // In points about the pivot: translate, rotate, scale (a radius as a scale). Into the stream's pixels
                 // through the layer's matrix: the pivot mapped, the translation as a vector; rotation and scale
                 // carry over unchanged when that matrix is a similarity (no skew, one scale), which rows are.
@@ -468,8 +490,8 @@ internal class Layers(
         return moving
     }
 
-    /** Whether any layer has tracks. */
-    fun playing() = layers.values.any { it.tracks.isNotEmpty() }
+    /** Whether any layer still has a pending sample or live track. */
+    fun playing() = layers.values.any { !it.settled }
 
     companion object {
         const val HEADER_WORDS = 17

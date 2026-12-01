@@ -100,12 +100,19 @@ impl Painter {
             return Opened { lowered: 0 };
         }
         let [dx, dy, ..] = p.layout;
-        let (tx, ty) = p.translate_at(w, h);
+        // Transform base slots only where the reader plays the transform: else
+        // the painter already baked `p.transform(...)` into the layer's ops.
+        let (tx, ty, sx, rot, sy) = if p.lowered & LOWER_TRANSFORM != 0 {
+            let (tx, ty) = p.translate_at(w, h);
+            (tx, ty, p.scale.0 * p.press, p.rotate, p.scale.1 * p.press)
+        } else {
+            (0.0, 0.0, 1.0, 0.0, 1.0)
+        };
         let base = [
             tx,
             ty,
-            p.scale.0 * p.press,
-            p.rotate,
+            sx,
+            rot,
             // The layer's alpha only where its reader plays the opacity: else
             // the painter draws it into the layer's content (`Painter::node`).
             if p.lowered & LOWER_OPACITY != 0 {
@@ -115,7 +122,7 @@ impl Painter {
             },
             0.0,
             0.0,
-            p.scale.1 * p.press,
+            sy,
         ];
         let pivot = (x + origin.0 + dx, y + origin.1 + dy);
         let taken = self
@@ -162,6 +169,12 @@ impl Painter {
         }
         let (cx, cy, r) = circle.unwrap_or((0.0, 0.0, 0.0));
         let dash = shape.map_or(0.0, |s| s.dash_scale);
+        // As `box_layer`'s: the drawing carries the opacity the reader does not play.
+        let opacity = if p.lowered & LOWER_OPACITY != 0 {
+            item.opacity
+        } else {
+            1.0
+        };
         let (space, pivot, reference, drawn, base) = match item.transform {
             Some(t) if p.lowered & LOWER_TRANSFORM != 0 => {
                 // The individual properties are the layer's; the list stays drawn.
@@ -174,7 +187,7 @@ impl Painter {
                     t.translate.1,
                     t.scale.0,
                     t.rotate,
-                    item.opacity,
+                    opacity,
                     r,
                     dash,
                     t.scale.1,
@@ -186,7 +199,7 @@ impl Painter {
                 (cx, cy),
                 (0., 0.),
                 own,
-                [0.0, 0.0, 1.0, 0.0, item.opacity, r, dash, 1.0],
+                [0.0, 0.0, 1.0, 0.0, opacity, r, dash, 1.0],
             ),
         };
         let taken = self

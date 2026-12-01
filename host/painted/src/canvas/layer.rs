@@ -63,6 +63,9 @@ pub(super) struct Layers {
 struct Open {
     id: u32,
     dash: Option<u32>,
+    /// Opened inside a row. One opened outside may draw a row, whose body
+    /// leaves the layer's ops once the row is kept.
+    in_row: bool,
     header: Vec<u32>,
     ops: Vec<u32>,
     matrix: Option<[f32; 6]>,
@@ -129,9 +132,11 @@ impl Layers {
     }
 
     /// A dash phase is written at `at` (an index into the recording ops):
-    /// the innermost open layer's first is the one its reader moves.
-    pub(super) fn note_dash(&mut self, at: usize) {
-        if let Some(open) = self.open.last_mut() {
+    /// the innermost open layer's first is the one its reader moves, unless
+    /// it is in a row that layer draws (`in_row`, the layer opened outside
+    /// one), which is not in the layer's ops once kept.
+    pub(super) fn note_dash(&mut self, at: usize, in_row: bool) {
+        if let Some(open) = self.open.last_mut().filter(|o| o.in_row || !in_row) {
             open.dash.get_or_insert(at as u32);
         }
     }
@@ -165,7 +170,8 @@ impl Recorder {
             l.next
         });
         l.info.insert(id, (key, Basis { base, reference }));
-        if self.row.is_some() {
+        let in_row = self.row.is_some();
+        if in_row {
             l.row.push(id);
         } else {
             l.frame.push(id);
@@ -192,6 +198,7 @@ impl Recorder {
         self.layers.open.push(Open {
             id,
             dash: None,
+            in_row,
             header,
             ops,
             matrix,
@@ -208,6 +215,7 @@ impl Recorder {
             ops,
             matrix,
             emitted,
+            ..
         }) = self.layers.open.pop()
         else {
             return;
@@ -638,5 +646,177 @@ component App
         assert_eq!(draw(true, false), (0, 10));
         assert_eq!(draw(false, true), (0, 0));
         assert_eq!(draw(true, true), (0, 1));
+    }
+
+    #[test]
+    fn opacity_only_box_layer_emits_identity_transform_base() {
+        use crate::presenter::{PainterChoice, Presenter};
+        use exact_motion::Property;
+        use exact_runner::Event;
+        let source = r##"component App
+  state faded = false
+  action fade
+    faded = true
+  view
+    column
+      box testId="fade" press=fade width=8 height=8
+      box testId="card" width=80 height=40 translate="40px 12px" scale="2" background-color="#2563eb" opacity=(faded ? 0.3 : 1) transition="opacity 1s linear"
+"##;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (200., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.host_mut().lowering = true;
+        p.host_mut().engine.set_lowered_properties(&[
+            Property::Opacity,
+            Property::Translate,
+            Property::Scale,
+        ]);
+        let fade_key = p.host().kernel().find_by_test_id("fade")[0];
+        let fade_id = p.host().kernel().node_by_key(fade_key).unwrap().id;
+        assert!(p
+            .host_mut()
+            .dispatch_at(fade_id, Event::Press, 0.)
+            .is_none());
+        p.after_commit();
+        let card = p.host().kernel().find_by_test_id("card")[0];
+        assert_eq!(
+            p.host().lowered_mask(card),
+            crate::host::lower::LOWER_OPACITY
+        );
+        p.frame();
+        let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        let mut found = false;
+        let mut at = 0;
+        while at < ops.len() {
+            let next = end(&ops, at).unwrap();
+            if ops[at] == LAYER_SET {
+                found = true;
+                let base: [f32; 8] = std::array::from_fn(|k| f32::from_bits(ops[at + 3 + 8 + k]));
+                assert_eq!(base[0], 0.0, "tx must be 0 when transform is baked");
+                assert_eq!(base[1], 0.0, "ty must be 0 when transform is baked");
+                assert_eq!(base[2], 1.0, "sx must be 1 when transform is baked");
+                assert_eq!(base[3], 0.0, "rot must be 0 when transform is baked");
+                assert!((base[4] - 0.3).abs() < 1e-5, "opacity base must be 0.3");
+                assert_eq!(base[7], 1.0, "sy must be 1 when transform is baked");
+            }
+            at = next;
+        }
+        assert!(found, "expected LAYER_SET for lowered opacity card");
+    }
+
+    /// Each `LAYER_SET` in `ops`: its base values, dash word and drawing's length.
+    fn sets(ops: &[u32]) -> Vec<([f32; 8], u32, usize)> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < ops.len() {
+            let next = end(ops, at).unwrap();
+            if ops[at] == LAYER_SET {
+                let base = std::array::from_fn(|k| f32::from_bits(ops[at + 3 + 8 + k]));
+                out.push((
+                    base,
+                    ops[at + 2 + HEADER_WORDS],
+                    next - at - 3 - HEADER_WORDS,
+                ));
+            }
+            at = next;
+        }
+        out
+    }
+
+    /// An opacity layer drawing a row with a dashed stroke: the dash is the
+    /// row's, whose body leaves the layer's drawing once the row is kept.
+    #[test]
+    fn a_dash_in_a_row_a_layer_draws_is_not_the_layers() {
+        use crate::paint::{Ink, SvgPaint};
+        use exact_kernel::svg::{Path, Seg};
+        let path = Path(vec![Seg::Move(0., 10.), Seg::Line(40., 10.)]);
+        let paint = SvgPaint {
+            path: &path,
+            fill: None,
+            even_odd: false,
+            stroke: Some(Ink::Solid([0, 0, 255, 255])),
+            order: [0, 1, 2],
+            width: 4.,
+            cap: 0,
+            join: 0,
+            miter: 4.,
+            dash: vec![4., 4.],
+            phase: 0.,
+        };
+        let mut r = Recorder::new();
+        let mut previous = None;
+        // The second frame records the row again unchanged.
+        for id in [7, 8] {
+            r.begin(400., 400., 1.);
+            let base = [0., 0., 1., 0., 0.5, 0., 0., 1.];
+            assert!(r.layer_begin(42, Transform::identity(), (0., 0.), (0., 0.), base));
+            r.row_begin(id, (0., 0.), previous);
+            r.svg_path(&paint, Transform::identity());
+            let row = r.row_end((0., 0., 40., 20.));
+            r.row_draw(row, (0., 0.), (0., 0., 40., 20.));
+            r.layer_end();
+            previous = Some(row);
+            let _ = r.finish();
+            let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+            let dashes: Vec<u32> = sets(&ops).into_iter().map(|s| s.1).collect();
+            assert_eq!(dashes, [u32::MAX], "row {id}");
+        }
+    }
+
+    /// A dashed path playing only its dash offset draws its authored opacity
+    /// into its drawing, so the layer's base opacity is 1.
+    #[test]
+    fn an_svg_layer_without_its_opacity_has_an_opaque_base() {
+        use crate::presenter::{PainterChoice, Presenter};
+        use exact_motion::Property;
+        use exact_runner::Event;
+        let source = r##"keyframes draw
+  from stroke-dashoffset=100
+  to stroke-dashoffset=0
+component App
+  state shown = false
+  action show
+    shown = true
+  view
+    column
+      box testId="show" press=show width=8 height=8
+      if shown
+        svg width=100 height=40
+          path testId="line" d="M0 10H100" stroke="#ff0000" stroke-width=4 stroke-dasharray="100" opacity=0.5 animation="draw 1s linear both"
+"##;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (200., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.host_mut().lowering = true;
+        p.host_mut()
+            .engine
+            .set_lowered_properties(&[Property::Opacity, Property::StrokeDashoffset]);
+        let key = p.host().kernel().find_by_test_id("show")[0];
+        let id = p.host().kernel().node_by_key(key).unwrap().id;
+        assert!(p.host_mut().dispatch_at(id, Event::Press, 0.).is_none());
+        p.after_commit();
+        let line = p.host().kernel().find_by_test_id("line")[0];
+        assert_eq!(p.host().lowered_mask(line), crate::host::lower::LOWER_DASH);
+        p.frame();
+        let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        let sets = sets(&ops);
+        assert_eq!(sets.len(), 1);
+        let (base, dash, len) = sets[0];
+        assert!((dash as usize) < len);
+        assert_eq!(base[4], 1.0);
     }
 }

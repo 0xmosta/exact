@@ -996,7 +996,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         nativeLayerRows.clear()
         shared.finish()
         shared.releaseImages { id -> ingest(IntBuffer.wrap(intArrayOf(12, id)), 0, 2) }
-        if (layers.playing()) { layers.sample(System.nanoTime()); playLayers() }
+        if (layers.playing() && layers.sample(System.nanoTime())) playLayers()
         // After the stream: a row drawn again under a new id names its elements before the old row lets them go.
         natives?.let { n -> for (id in freed) n.rowFreed(id); n.unrowed(unrowedSeen) }
         feedRows()
