@@ -246,6 +246,26 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(sv.verticalScrollIndicatorInsets.top, depth, accuracy: 0.5, "the top indicator clears the inline bar")
     }
 
+    /// A call the runtime refuses changes nothing, so what it carried, blocks and updates, is told again at the next
+    /// telling (LLP 1123 D2): here a view change the runtime refuses for its empty size, which carries every block, the
+    /// owners' updates and the session's, as the first telling to a new runtime does.
+    func testWhatARefusedCallCarriedIsToldAgain() throws {
+        let session = try fixture(ownerLayout: true)
+        let owners = session.presenter.owners
+        owners.reset {}
+        let records = owners.takeChanges(), told = owners.told.keys.sorted()
+        XCTAssertFalse(told.isEmpty, "the take tells the routes' blocks")
+        XCTAssertFalse(owners.toldUpdates.isEmpty, "and their owners' updates")
+        var change = Runtime.ViewChange()
+        change.size = .zero
+        change.blocks = records
+        XCTAssertTrue(session.view(change), "the runtime refuses the change whole")
+        owners.callRefused()
+        XCTAssertTrue(owners.told.isEmpty && owners.toldUpdates.isEmpty, "the runtime was told none of it")
+        XCTAssertEqual(owners.takeChanges().count, records.count, "the next take tells it all again")
+        XCTAssertEqual(owners.told.keys.sorted(), told)
+    }
+
     /// The session's update is the session view's in the document's space (LLP 1123 D2): its band is the safe area
     /// where the document takes the whole view, as under the fixture's native container; its chain starts at the
     /// controller holding the session view, the window's root a relation; the keyboard and the regions are where a

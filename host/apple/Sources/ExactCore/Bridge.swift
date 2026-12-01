@@ -59,6 +59,8 @@ public struct Batch {
     public var canvasOwed = false
     /// A control's viewless contents changed (LLP 1069.011 §9).
     public var layoutProvisional = false
+    /// The call changed nothing: what it carried is to be sent again (LLP 1123 D2).
+    public var refused = false
     /// This batch applies over the previous generation’s presented tree.
     public var replacesTree = false
     public var controls = false

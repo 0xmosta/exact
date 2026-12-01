@@ -278,7 +278,7 @@ impl<D: DataSource> Host<D> {
             env = env.with_regions(regions);
         }
         if !env.is_finite() {
-            return self.finish(Batch::new(), Some("view: invalid environment".into()));
+            return self.refuse_call("view: invalid environment".into());
         }
         if size.is_some() || keyboard.is_some() {
             let now = self.runner.viewport();
@@ -291,18 +291,18 @@ impl<D: DataSource> Host<D> {
                 ..now
             };
             if let Err(e) = candidate.validate() {
-                return self.finish(Batch::new(), Some(format!("viewport: {e:?}")));
+                return self.refuse_call(format!("viewport: {e:?}"));
             }
         }
         // Rects off the kernel's grid are refused before anything changes.
         if let Some(rects) = &segments {
             let next = env.with_segments(env.cols, env.rows, rects.clone());
             if !next.segments_consistent() || !next.is_finite() {
-                return self.finish(Batch::new(), Some("view: segments off the grid".into()));
+                return self.refuse_call("view: segments off the grid".into());
             }
         }
         if let Some(why) = self.refused_report(&owners) {
-            return self.finish(Batch::new(), Some(why));
+            return self.refuse_call(why);
         }
         // The window's aspect-fit guide for the first root (LLP 1123 D16): the kernel refuses a
         // malformed rectangle before it changes anything, and so before the blocks are applied
@@ -310,10 +310,8 @@ impl<D: DataSource> Host<D> {
             (Some(fit), Some(root)) => match self.runner.kernel_mut().set_root_fit(root, fit) {
                 Ok(fitted) => fitted,
                 Err(e) => {
-                    return self.finish(
-                        Batch::new(),
-                        Some(format!("view: the aspect-fit guide is refused: {e:?}")),
-                    )
+                    return self
+                        .refuse_call(format!("view: the aspect-fit guide is refused: {e:?}"))
                 }
             },
             _ => false,

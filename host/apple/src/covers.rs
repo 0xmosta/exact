@@ -135,7 +135,7 @@ impl<D: DataSource> Host<D> {
         owners: OwnerReports,
     ) -> String {
         if let Some(why) = self.refused_report(&owners) {
-            return self.finish(crate::batch::Batch::new(), Some(why));
+            return self.refuse_call(why);
         }
         self.presence.unauthored = true;
         let (mut local_layout, mut released) = (false, false);
@@ -319,6 +319,14 @@ impl<D: DataSource> Host<D> {
             self.height_targets_dirty = true;
         }
         (error, owed)
+    }
+
+    /// The batch of a call refused before it changed anything, which says so: the host sends what the call carried
+    /// again (LLP 1123 D2).
+    pub(super) fn refuse_call(&mut self, why: String) -> String {
+        let mut batch = crate::batch::Batch::new();
+        batch.refused = true;
+        self.finish(batch, Some(why))
     }
 
     /// Why a call carrying `owners` is refused before it changes anything,

@@ -774,7 +774,8 @@ public final class ExactView: UIView {
             change.aspectFit = .some(fit)
         }
         change.blocks = presenter.owners.takeChanges()
-        session.view(change, fold: keyed)
+        // The runtime took none of the blocks a refused change carried
+        if session.view(change, fold: keyed) { presenter.owners.callRefused() }
         // Scale reports also lay out the native container, so size goes first.
         fitDisplay()
         if change.insets != nil || resized { session.natives.scopesChanged() }

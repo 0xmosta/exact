@@ -89,6 +89,7 @@ fn an_owner_update_rides_the_covers_door_after_its_block() {
     let bytes = [block(route, 390.0), record(route, &update().encode())].concat();
     let batch = covers(&mut bridge, &bytes);
     assert!(batch.contains("\"error\":null"), "{batch}");
+    assert!(!batch.contains("\"refused\""), "{batch}");
     assert_eq!(
         read(&bridge, route, readers),
         ([210.0, KEYBOARD], Some(390.0))
@@ -111,6 +112,7 @@ fn a_bad_update_refuses_the_whole_call() {
         &[block(route, 300.0), record(route, &[2])].concat(),
     );
     assert!(refused.contains("presence byte"), "{refused}");
+    assert!(refused.contains("\"refused\":true"), "{refused}");
     assert_eq!(read(&bridge, route, readers), before);
     // One the kernel refuses, a nonfinite keyboard frame, beside another block
     let mut bad = update();
@@ -123,6 +125,7 @@ fn a_bad_update_refuses_the_whole_call() {
         refused.contains("nothing in the call was applied"),
         "{refused}"
     );
+    assert!(refused.contains("\"refused\":true"), "{refused}");
     assert_eq!(read(&bridge, route, readers), before);
     // Two for one owner
     let twice = [
@@ -132,6 +135,7 @@ fn a_bad_update_refuses_the_whole_call() {
     .concat();
     let refused = covers(&mut bridge, &[block(route, 300.0), twice].concat());
     assert!(refused.contains("two for view"), "{refused}");
+    assert!(refused.contains("\"refused\":true"), "{refused}");
     assert_eq!(read(&bridge, route, readers), before);
 }
 
@@ -192,6 +196,7 @@ fn an_owner_update_rides_exact_views_trailer_beside_its_block() {
         refused.contains("nothing in the call was applied"),
         "{refused}"
     );
+    assert!(refused.contains("\"refused\":true"), "{refused}");
     assert_eq!(
         read(&bridge, route, readers),
         ([210.0, KEYBOARD], Some(390.0))
@@ -207,6 +212,7 @@ fn an_owner_update_rides_exact_views_trailer_beside_its_block() {
     let len = bridge.view(len);
     let refused = String::from_utf8_lossy(bridge.output_bytes(len as usize)).into_owned();
     assert!(refused.contains("view: an owner update"), "{refused}");
+    assert!(refused.contains("\"refused\":true"), "{refused}");
 }
 
 /// `update()` with its keyboard dismissed.
@@ -257,6 +263,7 @@ fn an_update_for_a_view_that_is_gone_refuses_only_itself() {
         &[block(route, 300.0), record(gone, &update().encode())].concat(),
     );
     assert!(batch.contains("UnknownView"), "{batch}");
+    assert!(!batch.contains("\"refused\""), "{batch}");
     assert_eq!(read(&bridge, route, readers).1, Some(300.0));
 }
 

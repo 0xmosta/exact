@@ -130,6 +130,7 @@ impl<D: DataSource> Host<D> {
     /// An empty batch, which has no geometry to hold: a refusal's.
     pub(crate) fn refused(&self, error: Option<String>) -> String {
         let mut batch = Batch::new();
+        batch.refused = true;
         self.state_onto(&mut batch);
         let (timers, motion) = (
             self.route_overflow_due(self.runner.timer_due_ms()),

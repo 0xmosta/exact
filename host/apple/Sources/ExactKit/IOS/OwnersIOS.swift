@@ -236,6 +236,9 @@ package final class OwnerBlocks {
     private var toldSideBars: [UInt32: UIEdgeInsets] = [:]
     /// The stacks last told they show their detail in place (`NavigationHosting.stacksInPlace`).
     private var toldInPlace: Set<UInt32> = []
+    /// What the runtime had been told before the last take that found something to tell, put back where the runtime
+    /// refuses the call carrying that take's records (`callRefused`).
+    private var beforeTake: Told?
     private var resetting = false, revealOwed = false
     /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
     private var awaiting: [PersonAct] = []
@@ -509,7 +512,9 @@ package final class OwnerBlocks {
         session.resumeAct(act) {
             let records = takeChanges(shown: true)
             if !records.isEmpty {
-                session.applyUnlessEmpty(session.runtime.blocks(records), scrolled: true)
+                let batch = session.runtime.blocks(records)
+                if batch.refused { callRefused() }
+                session.applyUnlessEmpty(batch, scrolled: true)
             }
         }
         revealIfOwed()
@@ -521,16 +526,61 @@ package final class OwnerBlocks {
     /// `exact_host_covers` takes and `exact_view` refuses; without, a change
     /// of it is told at the next publication.
     func takeChanges(shown withShown: Bool = false) -> Data {
+        let before = toldState
+        var records = Data()
         #if os(iOS)
         // Exact's reactions to the owners' ledgers, which sampling applies, wait until the take has
         // recorded what it sampled, so one that publishes takes again after it, never within it
         if samplesOwners {
-            var records = Data()
             SafeAreaSteps.stepping { records = take(shown: withShown) }
-            return records
+        } else {
+            records = take(shown: withShown)
         }
+        #else
+        records = take(shown: withShown)
         #endif
-        return take(shown: withShown)
+        beforeTake = records.isEmpty ? nil : before
+        return records
+    }
+
+    /// The call that carried the last take's records was refused before it changed anything (`Batch.refused`; LLP 1123
+    /// D2): the runtime was told none of them, so what had been told before the take stands, and the next telling takes
+    /// them again. It is not told again at once: a refusal answers what the host sent, which sent again would be
+    /// refused again.
+    package func callRefused() {
+        guard let before = beforeTake else { return }
+        beforeTake = nil
+        toldState = before
+    }
+
+    /// Everything a take compares with what the runtime was last told.
+    private struct Told {
+        var blocks: [UInt32: (block: HostBlock, placement: BlockPlacement?)]
+        var shown: [UInt32: BlockShown]
+        var barItems: Set<UInt32>
+        var sideBars: [UInt32: UIEdgeInsets]
+        var inPlace: Set<UInt32>
+        #if os(iOS)
+        var updates: [UInt32: OwnerUpdateIOS]
+        var pending: [UInt32: OwnerUpdateIOS]
+        var session: SessionUpdateWire?
+        #endif
+    }
+    private var toldState: Told {
+        get {
+            #if os(iOS)
+            Told(blocks: told, shown: toldShown, barItems: toldBarItems, sideBars: toldSideBars, inPlace: toldInPlace,
+                 updates: toldUpdates, pending: pending, session: toldSession)
+            #else
+            Told(blocks: told, shown: toldShown, barItems: toldBarItems, sideBars: toldSideBars, inPlace: toldInPlace)
+            #endif
+        }
+        set {
+            (told, toldShown, toldBarItems, toldSideBars, toldInPlace) = (newValue.blocks, newValue.shown, newValue.barItems, newValue.sideBars, newValue.inPlace)
+            #if os(iOS)
+            (toldUpdates, pending, toldSession) = (newValue.updates, newValue.pending, newValue.session)
+            #endif
+        }
     }
 
     private func take(shown withShown: Bool) -> Data {
@@ -726,6 +776,7 @@ package final class OwnerBlocks {
         toldBarItems = []
         toldSideBars = [:]
         toldInPlace = []
+        beforeTake = nil
         blockRects = [:]
         rootOffsets = [:]
         edgeScrollers = [:]

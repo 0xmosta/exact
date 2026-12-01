@@ -6767,6 +6767,10 @@
           "member": "layoutProvisional",
           "codec": "bool"
         },
+        "refused": {
+          "member": "refused",
+          "codec": "bool"
+        },
         "canvasImages": {
           "member": "canvasImages",
           "codec": "strings"

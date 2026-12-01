@@ -69,6 +69,8 @@ pub struct Batch {
     pub controls: bool,
     /// Whether the batch used provisional field chrome; presenters count these batches.
     pub layout_provisional: bool,
+    /// The call changed nothing: the host sends what it carried again (LLP 1123 D2).
+    pub refused: bool,
     /// Image handles a 2D canvas asked for (LLP 1056 D9): the presenter
     /// decodes each and answers `exact_canvas_image`.
     images: Vec<String>,
@@ -1189,6 +1191,7 @@ impl Batch {
             ("canvasOwed", self.canvas_owed),
             ("replacesTree", self.replaces_tree),
             ("layoutProvisional", self.layout_provisional),
+            ("refused", self.refused),
             ("controls", self.controls),
             ("facts", self.facts),
             ("landing", self.landing),
