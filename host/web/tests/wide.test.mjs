@@ -295,6 +295,15 @@ check('a list whose rows push is beside its detail on a wide window, and pushes 
   expect(await evaluate(`[shown('r2'), document.getElementById('r1-ada').hasAttribute('data-exact-split-row'), document.getElementById('r1-bo').hasAttribute('data-exact-split-row')]`)).toEqual([true, true, false]);
 }), 60000);
 
+// LLP 1127 D22 (r43): the web splits from 840 px. Safari on an iPhone Duo held open, with its vertical tabs, gives the
+// page 867 points, where the native app splits in the same safe area; a window one point under 840 pushes.
+check('a list and its detail split from 840 px, as at an open iPhone Duo\'s 867, and push below it', () => inChrome(page(`<main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1)}${detail('r2', 2)}</main>`), async (evaluate, size) => {
+  await evaluate(`push('2', '/people/bo')`);
+  expect(await evaluate(`[document.getElementById('r1').getAttribute('data-exact-split'), shown('r1'), box('r1')[2], box('r2')[0], box('r2')[2]]`)).toEqual(['list', true, 320, 320, 547]);
+  await size(839);
+  expect(await evaluate(`[document.getElementById('r1').hasAttribute('data-exact-split'), shown('r1'), box('r2')[0], box('r2')[2]]`)).toEqual([false, false, 0, 839]);
+}, 867), 60000);
+
 // LLP 1127 D17 on the web: a split's list and detail bars are level, each as tall as the taller, again when one's own
 // content grows; pushed on a phone, each keeps its own height.
 check("a split's list and detail bars are level, each as tall as the taller", () => inChrome(page(tabs(BAR)), async (evaluate, size) => {

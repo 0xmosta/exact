@@ -251,7 +251,7 @@
   #exact-root :is(:is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"], :is([role="radiogroup"], [role="radiogroup"] > :where([data-exact-list-item])) > button[role="radio"]):is([data-button-style="bordered"], [data-button-style="gray"]) { background: none; }
   :where(#exact-root [role="tablist"]) { appearance: auto; }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]) { border-radius: 0; }
-  /* LLP 1116.004 D1: a wide window (900 px and up, the navigation glue's `WIDE`) adapts what the app left unsaid, as the
+  /* LLP 1116.004 D1: a wide window (840 px and up, the navigation glue's `WIDE`) adapts what the app left unsaid, as the
      projection marks it. A root tab bar whose placement is unsaid is a sidebar: the root's column turns, the tabs
      are rows beside their labels; neutral.css supplies their selected state. An authored colour
      still wins; the layout is the platform's. A stack whose root route asks for the split (LLP 1127 D1) shows that route

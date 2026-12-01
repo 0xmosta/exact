@@ -227,7 +227,7 @@ export function observe(views, inactive = () => false) {
         ? lo >= start && lo <= start + length : Math.min(hi, start + length) > Math.max(lo, start));
       if (!overlaps(b.left, b.right, clip.x, clip.w, !y) || !overlaps(b.top, b.bottom, clip.y, clip.h, y)) continue;
       const sheet = el.closest('[navigationPresentation="modal"], [navigationPresentation="popover"], [data-exact-in-sheet]');
-      if (y && sheet && W < 900 && H >= 480 && (sheet.getAnimations().some(a => a.playState === 'running') ||
+      if (y && sheet && W < 840 && H >= 480 && (sheet.getAnimations().some(a => a.playState === 'running') ||
           sheet.$sheetCanGrow && sheet.getBoundingClientRect().height < H - 12 && !fixedHeightBetween(el, sheet))) continue;
       // Only a measured row supports a claim about a positive port. A zero port hides even an unmounted row.
       let first;
@@ -642,7 +642,7 @@ export function observe(views, inactive = () => false) {
   // LLP 1116.004 D1.3: a phone's layout at a desktop width, as advice (never a finding): a root tab bar stretched along
   // the window's bottom. The advice for a list beside its detail is LLP 1127 D1's, held until its qualification (§3).
   const advice = [];
-  if (W >= 900) for (const nav of document.querySelectorAll('#exact-root [navigationBack]')) {
+  if (W >= 840) for (const nav of document.querySelectorAll('#exact-root [navigationBack]')) {
     const bar = [...nav.querySelectorAll('[role="tablist"]')].find((l) => l.parentElement?.closest('[navigationKey]') === nav && l.querySelector(':scope > [role="tab"][aria-controls]'));
     const bb = bar?.getBoundingClientRect();
     if (bb && !nav.hasAttribute('data-exact-sidebar') && bb.width >= W * 0.75 && bb.bottom >= H - 2 && bb.height * 4 < bb.width) advice.push({ kind: 'tabbar', id: viewOf(bar), w: r2(bb.width) });

@@ -81,7 +81,7 @@ const FAKE = `window.asked = 0;
   } }) });`;
 // A stack whose root route is a split's list (an explicit column width) holding
 // the lock, under its detail: hidden on a narrow window, shown beside the detail
-// on a wide one (navigation.js `splitOf`, 900 px). Projected by navigation.js.
+// on a wide one (navigation.js `splitOf`, 840 px). Projected by navigation.js.
 const navPage = `<div id="exact-root" style="position:relative;width:100vw;height:100vh">
   <main id="nav" navigationKey="detail" navigationBack="back" style="position:absolute;inset:0">
     <div navigationKey="list" navigationSplit="320" style="position:absolute;inset:0"><div id="player" data-exact-wakelock="screen">p</div></div>

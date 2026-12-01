@@ -287,7 +287,7 @@ component App
 ```
 
 - A wide window shows the list beside its detail, as a split view does, where the first route asks
-  with `navigationSplit="split"`: 900 px and up or across a hinge on the web, and on iOS UIKit's
+  with `navigationSplit="split"`: 840 px and up or across a hinge on the web, and on iOS UIKit's
   split view where UIKit shows both columns: an iPad, in a tab too, and the iPhone Duo open, outside
   a tab (LLP 1127); the Mac, the painted hosts and an iPad outside a tab split such a list unasked,
   and `"none"` pushes everywhere. The first route's rows push (a `link`, or a `press` that writes

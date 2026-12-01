@@ -2,7 +2,7 @@ use GalleryDemo, Display, SpaceRow, PicturePair, HdrPicture, NativeFeatures from
 use DragNote, DropPreview from "./drag.contract"
 
 // A list of the sections and the section shown: beside each other on a wide
-// window (UIKit's split view on iOS, LLP 1127; the web from 900 points; the
+// window (UIKit's split view on iOS, LLP 1127; the web from 840 points; the
 // Mac), and on a narrow one the list, which pushes a section with Back
 routes nav
   sections "/"

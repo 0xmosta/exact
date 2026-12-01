@@ -5314,7 +5314,7 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   route is measured the same way; its rows can keep the default `flex-shrink: 1`.
   The route does not pad `env(safe-area-inset-bottom)`: UIKit adds that band
   below the detent.
-  iOS sizes a sheet, and so does the web on a window narrower than 900 px: it opens
+  iOS sizes a sheet, and so does the web on a window narrower than 840 px: it opens
   at the same height, its foot on the window's, and stays there (no grabber, no
   drag between heights), with the bottom safe area below, and a route pushed inside
   it stays in it at that height. There it is the tallest sheet in a window under 480 px tall

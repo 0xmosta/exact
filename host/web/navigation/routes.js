@@ -113,7 +113,7 @@ const stacksOf = (nav) => {
   return panels.length ? panels.map(routesIn) : [nav ? routesIn(nav) : []];
 };
 // @ref LLP 1115.002 D4, LLP 1116.004 D1.2 — WIDE changes presentation; the list/outer-press rule stays shared.
-const WIDE_WIDTH = 900, WIDE = `(min-width: ${WIDE_WIDTH}px)`, wide = () => {
+const WIDE_WIDTH = 840, WIDE = `(min-width: ${WIDE_WIDTH}px)`, wide = () => {
   if (!globalThis.matchMedia?.(WIDE).matches) {
     return false;
   }

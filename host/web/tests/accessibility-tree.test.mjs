@@ -266,7 +266,7 @@ component App
       await session.tap('row-alpha');
       for (const width of [1000, 420, 1000]) {
         await session.resize(width, 800);
-        await read([width < 900, width < 900], width < 900 ? 'person' : 'items');
+        await read([width < 840, width < 840], width < 840 ? 'person' : 'items');
       }
       await session.tap('row-beta');
       expect((await session.state()).navigation.url, kind).toBe('/people/beta');

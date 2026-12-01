@@ -1,5 +1,5 @@
 import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
-// LLP 1115.000 D4.8: a sheet over a sheet in a window 900 px wide or more, in Chrome, Firefox and WebKit, held to
+// LLP 1115.000 D4.8: a sheet over a sheet in a window 840 px wide or more, in Chrome, Firefox and WebKit, held to
 // UIKit's form sheets on an iPad (iPadOS 27; the schema's `_metrics` holds the measurements). The neutral sheet and
 // the navigation projection, which both web targets run, over routes as the hosts write them.
 import { test, expect } from 'bun:test';

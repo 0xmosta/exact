@@ -331,7 +331,7 @@ check('a content-high wide sheet keeps its heading and actions visible while its
         [...sheet.querySelectorAll('h2, button')].every(visible),
         getComputedStyle(sheet).maxHeight];
     }`);
-    const wide = width >= 900, sheetHeight = wide ? Math.min(720, height - 64) : height - 12;
+    const wide = width >= 840, sheetHeight = wide ? Math.min(720, height - 64) : height - 12;
     const top = wide ? (height - sheetHeight) / 2 : 12;
     expect([width, height, geometry]).toEqual([width, height,
       [top, sheetHeight, true, true, true, wide ? sheetHeight + 'px' : 'none']]);

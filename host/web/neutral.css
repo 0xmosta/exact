@@ -567,7 +567,7 @@
 
   /* A modal route is a sheet (D4.8): the page's ground over a scrim, above its siblings and the tab bar (`z-index`:
      WebKit paints a sidebar that scrolls over the scrim otherwise). Narrow, it is iOS's sheet, from 12 px below the
-     window's safe area at the top to its bottom, its top corners rounded; wide (900 px, the navigation glue's
+     window's safe area at the top to its bottom, its top corners rounded; wide (840 px, the navigation glue's
      `WIDE`), a card as tall as iPad's form sheet (45rem, less with its 64 px margin in a short window), or, when it
      is a dialog (above), as tall as its content and the 20 px a sheet over a sheet gives up, up to that. It slides
      up as it opens and back down as it closes (navigation.js `sheetLeaves`), unless the person asks for less motion.
@@ -581,7 +581,7 @@
      at its bottom, as a sheet is fixed to the window whatever the bar beneath it clears (a full-screen route stays in
      its stack's box and keeps that box's); a wide window's card, clear of every edge, has none at all. */
   #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open))) { --exact-safe-area-inset-top: 0px; --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); }
-  @media (min-width: 900px) { #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open))) { --exact-safe-area-inset-right: 0px; --exact-safe-area-inset-bottom: 0px; --exact-safe-area-inset-left: 0px; } }
+  @media (min-width: 840px) { #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open))) { --exact-safe-area-inset-right: 0px; --exact-safe-area-inset-bottom: 0px; --exact-safe-area-inset-left: 0px; } }
   @starting-style { #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open))) { translate: 0 100vh; } }
   /* The scrim is one box under the stack's top sheet, fixed to the window: the routes' parent's, which navigation.js
      `project` marks `data-exact-scrim` while a sheet is presented (a sheet's own would slide with it, inside its
@@ -606,7 +606,7 @@
      each presented route there, which stands above both, under a second shade of its own. navigation.js `sheetStack`
      counts the sheets that dim each (`--exact-sheet-stack-page-dims` on the parent, `-dims` on a route), and a box
      is as dark as that many dims laid one over another, or as one where a browser cannot count them. */
-  @media (min-width: 900px) {
+  @media (min-width: 840px) {
     #exact-root [data-exact-scrim]::after { content: ""; position: fixed; inset: 0; z-index: 0; --exact-sheet-stack-dims: var(--exact-sheet-stack-page-dims, 0); }
     #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [navigationPresentation="fullscreen"], [data-exact-in-sheet]:where(:not(:popover-open)))::before { content: ""; position: absolute; inset: 0; z-index: 2147483647; }
     #exact-root [data-exact-scrim]::after, #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [navigationPresentation="fullscreen"], [data-exact-in-sheet]:where(:not(:popover-open)))::before { pointer-events: none; background-color: var(--exact-scrim); opacity: min(1, var(--exact-sheet-stack-dims, 0)); transition: opacity .4s cubic-bezier(.32, .72, 0, 1), background-color .4s cubic-bezier(.32, .72, 0, 1); }
@@ -617,7 +617,7 @@
   /* Narrow, a sheet another covers steps back, as UIKit's does on an iPhone (iOS 27): narrower about its top, which
      stays where it was, so its top edge shows above the tallest sheet over it, which stands lower by the stack's
      offset. */
-  @media (width < 900px) {
+  @media (width < 840px) {
     #exact-root [data-exact-scrim="on"] > :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open)))[data-exact-covered], #exact-root [data-exact-scrim="on"] > :where([data-exact-list-item]) > :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open)))[data-exact-covered] { scale: .93; transform-origin: 50% 0; }
     #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open)))[data-exact-sheet-stacked]:not([data-exact-covered], [data-exact-detent], [data-exiting]) { top: calc(env(safe-area-inset-top, 0px) + 12px + 10px) !important; }
   }
@@ -631,7 +631,7 @@
      the inset once. A window under 480 px tall is UIKit's compact height, where a sheet
      is always the tallest; and on a touch screen a field with the focus raises it to the tallest, as UIKit does for
      the keyboard, which would cover a shorter one. */
-  @media (width < 900px) { @media (min-height: 480px) {
+  @media (width < 840px) { @media (min-height: 480px) {
     #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open)))[data-exact-detent] { inset: auto 0 0 !important; height: calc(var(--exact-sheet-detent) + env(safe-area-inset-bottom, 0px)) !important; max-height: calc(100% - env(safe-area-inset-top, 0px) - 12px) !important; }
     #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open))):is([data-exact-detent="fit-content"], [data-exact-detent="fit-capped"]) { height: calc-size(fit-content, size + env(safe-area-inset-bottom, 0px)) !important; }
     @supports not (height: calc-size(fit-content, size)) { #exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open))):is([data-exact-detent="fit-content"], [data-exact-detent="fit-capped"]):not([data-exact-bottom-scroller]) { height: fit-content !important; border-bottom: env(safe-area-inset-bottom, 0px) solid transparent; } }
@@ -646,13 +646,13 @@
      padding, which it leaves alone. Unlike UIKit's inset, the content stops at the border rather than scrolling under
      the home indicator. An author's bottom border on that scroller replaces it. A wide window's card is clear of the
      edge. */
-  @media (width < 900px) { :where(#exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open))) [data-exact-bottom-inset]) { border-bottom: env(safe-area-inset-bottom, 0px) solid transparent; } }
+  @media (width < 840px) { :where(#exact-root :is([navigationPresentation="modal"], [navigationPresentation="popover"]:where(:not(:popover-open)), [data-exact-in-sheet]:where(:not(:popover-open))) [data-exact-bottom-inset]) { border-bottom: env(safe-area-inset-bottom, 0px) solid transparent; } }
   /* A full-screen route's ground where its author wrote none: clear, in a colour no author writes, which
      navigation.js `overPage` reads to tell that route from one whose author wrote a background. It stands on the
      sheets' level, so the stack's order, which is the routes' order in the document, decides which presented route is
      drawn above another, as UIKit presents each above the one it is presented from. */
   #exact-root [navigationPresentation="fullscreen"] { background-color: rgb(1 2 3 / 0); z-index: 1; }
-  @media (min-width: 900px) {
+  @media (min-width: 840px) {
     /* iPadOS 27 form sheets. A sheet presented over another is 20 pt shorter about its centre than it is alone,
        which for one with a preferred content size is that size: alone it is 20 pt taller. So a card here is 20 px
        shorter over a sheet, and a dialog, whose content's height is its preferred one, is as tall as its content
@@ -699,7 +699,7 @@
     &:not(:has(> header, > :where([data-exact-list-item]) > header)) { display: grid !important; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
       & > :first-child:where(:not([data-exact-list-item])), & > :where([data-exact-list-item]:first-child) > :first-child { min-height: 0; }
     }
-    @media (min-width: 900px) {
+    @media (min-width: 840px) {
       & { --exact-sheet-stack-fits: route; height: fit-content !important; max-height: calc(min(45rem, calc(100vh - 64px)) - 2 * var(--exact-sheet-stack-offset)) !important; }
       &:not(:has(> header, > :where([data-exact-list-item]) > header)) { --exact-sheet-stack-fits: box; }
       /* The frame's rows: its title, its content, the room, its buttons. */
