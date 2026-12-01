@@ -33,33 +33,32 @@ package final class TextArea: NSTextView {
     /// The source's length at the last selection change: a change that
     /// comes with a new length is an edit's.
     var markupLength = 0
-    /// Its inline atoms' accessibility elements, which the field's host lists
-    /// after the field, and the window and colour changes their pills are
-    /// drawn again for (FieldAtoms.swift, LLP 1045.000 D8).
+    /// Its inline atoms' and task checkboxes' accessibility elements, which the field's host lists
+    /// after the field, and the window and colour changes their attachments are drawn again for.
     var atomElements: [AtomElement] = []
+    var taskElements: [TaskElement] = []
     var atomLook: (window: ObjectIdentifier?, tokens: [NSObjectProtocol]) = (nil, [])
     /// Where the atom under the pointer starts, and the tracking that finds it, while a kind has `:hover` paint.
     package var hoveredAtom: Int?
     var atomHover: (AnyObject, NSTrackingArea)?
-    // A pill is its atom's element where assistive technology points (`atomElement(atScreen:)`).
+    // A pill or task box is its element where assistive technology points (`atomElement(atScreen:)`).
     package override func accessibilityHitTest(_ point: NSPoint) -> Any? { atomElement(atScreen: point) ?? super.accessibilityHitTest(point) }
-    // A press on a pill is the atom's (D7); the arrow over one, as over a token.
+    // A press on a pill or task box goes to `AtomCatcher`; the arrow over one, as over a token.
     package override func hitTest(_ point: NSPoint) -> NSView? { atomHit(point) ?? super.hitTest(point) }
     package override func resetCursorRects() { super.resetCursorRects(); addAtomCursorRects() }
-    // A pill is a picture drawn for one appearance: drawn again for another.
+    // Attachments are pictures drawn for one appearance: drawn again for another.
     package override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); if markup != nil { owner?.restyleMarkup() } }
-    package override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); observeAtomLook(!atomElements.isEmpty) }
-    // A new width rewraps the text: the pills' tooltip and cursor rectangles follow.
+    package override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); observeAtomLook(!atomElements.isEmpty || !taskElements.isEmpty) }
+    // A new width rewraps the text: attachment frames, tooltips and cursor rectangles follow.
     package override func setFrameSize(_ size: NSSize) {
         let rewraps = size.width != frame.width
         super.setFrameSize(size)
-        if rewraps, !atomElements.isEmpty { atomsChanged() }
+        if rewraps, !atomElements.isEmpty || !taskElements.isEmpty { atomsChanged() }
     }
-    // Typed text never takes a link's marks from the character before the
-    // caret (its closing parenthesis, or its `[`).
+    // Typed text never takes a link's, atom's or task's marks from the character before the caret.
     package override var typingAttributes: [NSAttributedString.Key: Any] {
         get { super.typingAttributes }
-        set { var shown = newValue; shown[.markupHidden] = nil; shown[.markupOpener] = nil; shown[.markupAtom] = nil; super.typingAttributes = shown }
+        set { var shown = newValue; shown[.markupHidden] = nil; shown[.markupOpener] = nil; shown[.markupAtom] = nil; shown[.markupTask] = nil; super.typingAttributes = shown }
     }
     // AppKit asks the first responder for the mask: the native bezel's
     // scroll view, or the bare node's whole authored box.
@@ -128,7 +127,7 @@ package final class TextArea: NSTextView {
             if let atom = attributes[.markupAtom] as? MarkupAtom {
                 let label = storage.atomRange(at: run.location)?.location == run.location ? atom.spokenName : ""
                 shown.replaceCharacters(in: local, with: label)
-            } else if attributes[.markupHidden] != nil { shown.deleteCharacters(in: local) }
+            } else if attributes[.markupHidden] != nil || attributes[.markupTask] != nil { shown.deleteCharacters(in: local) }
         }
         return shown
     }

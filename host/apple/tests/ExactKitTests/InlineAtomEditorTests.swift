@@ -806,7 +806,7 @@ final class InlineAtomEditorMacTests: XCTestCase {
     }
 
     func testTheTooltipIsAskedOfTheTextViewAndFollowsARewrap() throws {
-        let (_, f, window) = editor("Ask about this long line of words before it " + cite + " now")
+        let (node, f, window) = editor("Ask about this long line of words before it " + cite + " now")
         defer { window.close() }
         let element = try XCTUnwrap(f.atomElements.first)
         let old = try XCTUnwrap(f.atomFrames().first).frame
@@ -814,7 +814,8 @@ final class InlineAtomEditorMacTests: XCTestCase {
         XCTAssertEqual(tip(CGPoint(x: old.midX, y: old.midY)), "The quoted passage")
         XCTAssertEqual(tip(CGPoint(x: old.maxX + 40, y: old.midY)), "", "beside it, no tooltip")
         // A narrower width rewraps the line: the pill moves, the tooltip with it.
-        f.setFrameSize(NSSize(width: 160, height: f.frame.height))
+        node.frame.size.width = 160
+        node.layoutTextArea()
         let moved = try XCTUnwrap(f.atomFrames().first).frame
         XCTAssertNotEqual(moved.origin, old.origin, "rewrapped")
         XCTAssertEqual(tip(CGPoint(x: moved.midX, y: moved.midY)), "The quoted passage")

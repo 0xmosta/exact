@@ -24,23 +24,38 @@ extension MarkupEditor: NSTextContentStorageDelegate {
         guard let storage = textContentStorage.textStorage, storage.hidesSource(in: range) else { return nil }
         let shown = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
         let all = NSRange(location: 0, length: shown.length)
-        // Hidden runs, and each atom's first code unit (LLP 1045.000 §4): a
-        // U+FFFC carrying a new attachment whose picture is the pill.
-        var runs: [(NSRange, MarkupAtom?)] = []
+        // Hidden runs, inline atoms (LLP 1045.000 §4), and task checkboxes
+        // (LLP 1045 D5/D6): each atom/task draws its first code unit as U+FFFC
+        // with a picture-only attachment and the rest as word joiners.
+        enum Replaced { case hidden, atom(MarkupAtom), task(MarkupTask) }
+        var runs: [(NSRange, Replaced)] = []
         shown.enumerateAttribute(.markupHidden, in: all) { value, run, _ in
-            if value != nil { runs.append((run, nil)) }
+            if value != nil { runs.append((run, .hidden)) }
         }
         shown.enumerateAttribute(.markupAtom, in: all) { value, run, _ in
-            if let atom = value as? MarkupAtom { runs.append((run, atom)) }
+            if let atom = value as? MarkupAtom { runs.append((run, .atom(atom))) }
         }
-        for (run, atom) in runs.sorted(by: { $0.0.location > $1.0.location }) {
+        shown.enumerateAttribute(.markupTask, in: all) { value, run, _ in
+            if let task = value as? MarkupTask { runs.append((run, .task(task))) }
+        }
+        for (run, kind) in runs.sorted(by: { $0.0.location > $1.0.location }) {
             var attributes = shown.attributes(at: run.location, effectiveRange: nil)
             attributes[.markupAtom] = nil
+            attributes[.markupTask] = nil
             let piece = NSMutableAttributedString(string: String(repeating: "\u{2060}", count: run.length), attributes: attributes)
-            // An atom whose source began in an earlier paragraph has none here.
-            if let atom, storage.atomRange(at: range.location + run.location)?.location == range.location + run.location {
-                piece.replaceCharacters(in: NSRange(location: 0, length: 1), with: "\u{FFFC}")
-                piece.addAttribute(.attachment, value: AtomAttachment(atom), range: NSRange(location: 0, length: 1))
+            switch kind {
+            case .hidden: break
+            case .atom(let atom):
+                // An atom whose source began in an earlier paragraph has none here.
+                if storage.atomRange(at: range.location + run.location)?.location == range.location + run.location {
+                    piece.replaceCharacters(in: NSRange(location: 0, length: 1), with: "\u{FFFC}")
+                    piece.addAttribute(.attachment, value: AtomAttachment(atom), range: NSRange(location: 0, length: 1))
+                }
+            case .task(let task):
+                if storage.taskRange(at: range.location + run.location)?.location == range.location + run.location {
+                    piece.replaceCharacters(in: NSRange(location: 0, length: 1), with: "\u{FFFC}")
+                    piece.addAttribute(.attachment, value: TaskBoxAttachment(task), range: NSRange(location: 0, length: 1))
+                }
             }
             shown.replaceCharacters(in: run, with: piece)
         }
@@ -73,9 +88,17 @@ extension MarkupEditor {
     /// grapheme, as the web editor's caret does around `display: none`.
     func place(_ new: NSRange, from old: NSRange?, in s: NSAttributedString) -> NSRange {
         if let old, old == new { return new }
-        // An atom first (LLP 1045.000 D5): a caret inside one goes to its
-        // end, where those offsets draw; a range's ends go to its outer edges.
+        // An atom or task checkbox first: a caret inside one goes to its end;
+        // stepping backward from a task's content crosses to the previous line.
         let new = Self.outward(new, in: s)
+        if new.length == 0, let task = s.taskRange(at: new.location) {
+            let a = task.location, b = NSMaxRange(task)
+            let o = old.flatMap { $0.length == 0 ? $0.location : nil }
+            if o == b, new.location < b, a > 0 {
+                return NSRange(location: Self.step(a, backward: true, in: s), length: 0)
+            }
+            return NSRange(location: b, length: 0)
+        }
         if new.length == 0, let atom = s.atomRange(at: new.location), new.location > atom.location {
             return NSRange(location: NSMaxRange(atom), length: 0)
         }
@@ -113,20 +136,25 @@ extension MarkupEditor {
         return nil
     }
 
-    /// `range` with each end inside an atom moved to that atom's outer
-    /// edge, so an edit or a copy takes an atom whole or not at all.
+    /// `range` with each end inside an atom or task checkbox moved to its
+    /// outer edge, so an edit or a copy takes it whole or not at all.
     static func outward(_ range: NSRange, in s: NSAttributedString) -> NSRange {
         guard range.length > 0 else { return range }
         var start = range.location, end = NSMaxRange(range)
         if let atom = s.atomRange(at: start), start > atom.location { start = atom.location }
         if let atom = s.atomRange(at: end), end > atom.location { end = NSMaxRange(atom) }
+        if let task = s.taskRange(at: start), start > task.location { start = task.location }
+        if let task = s.taskRange(at: end), end > task.location { end = NSMaxRange(task) }
         return NSRange(location: start, length: end - start)
     }
 
     func rewrite(_ range: NSRange, with text: String, caret: Int?, in s: NSAttributedString) -> MarkupRewrite? {
-        // A native edit that would take part of an atom takes all of it:
-        // Backspace at its end, Delete at its start, a word or line deletion
-        // across it (LLP 1045.000 D5). Text typed inside one lands after it.
+        // A native edit that would take part of an atom or task prefix takes
+        // all of it; text typed inside one lands after it.
+        if range.length == 0, let task = s.taskRange(at: range.location) {
+            let at = NSMaxRange(task)
+            return MarkupRewrite(edits: [(NSRange(location: at, length: 0), text)], caret: at + text.utf16.count)
+        }
         if range.length == 0, let atom = s.atomRange(at: range.location), range.location > atom.location {
             let at = NSMaxRange(atom)
             return MarkupRewrite(edits: [(NSRange(location: at, length: 0), text)], caret: at + text.utf16.count)

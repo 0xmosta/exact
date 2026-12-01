@@ -248,17 +248,17 @@ package final class TextArea: UITextView {
     /// comes with a new length is an edit's.
     var markupSelection: NSRange?
     var markupLength = 0
-    /// Its inline atoms' accessibility elements, and the tap that presses one (FieldAtoms.swift, LLP 1045.000 D7, D8).
+    /// Its inline atoms' and task checkboxes' accessibility elements, and the tap that presses them (FieldAtoms.swift).
     var atomElements: [AtomElement] = []
+    var taskElements: [TaskElement] = []
     var atomTap: (AnyObject, UITapGestureRecognizer)?
     /// Where the atom under the pointer starts, and the hover that finds it, while a kind has `:hover` paint.
     package var hoveredAtom: Int?
     var atomHover: (AnyObject, UIGestureRecognizer)?
-    // Typed text never takes a link's marks from the character before the
-    // caret (its closing parenthesis, or its `[`).
+    // Typed text never takes a link's, atom's or task's marks from the character before the caret.
     package override var typingAttributes: [NSAttributedString.Key: Any] {
         get { super.typingAttributes }
-        set { var shown = newValue; shown[.markupHidden] = nil; shown[.markupOpener] = nil; shown[.markupAtom] = nil; super.typingAttributes = shown }
+        set { var shown = newValue; shown[.markupHidden] = nil; shown[.markupOpener] = nil; shown[.markupAtom] = nil; shown[.markupTask] = nil; super.typingAttributes = shown }
     }
     // VoiceOver reads the text without hidden link destinations (LLP 1045 D1).
     package override var accessibilityValue: String? {

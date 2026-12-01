@@ -12,6 +12,7 @@ extension NodeView {
             size: number("font_size", PageFacts.defaultRootFontSize), weight: Int(number("font_weight", 400)), family: Int(number("font_family")),
             italic: (style["font_style"]?.string) == "italic", lineHeight: usedLineHeight, ink: color("text_color", SystemColor.canvasText))
         look.secondaryOpacity = UIColor.secondaryLabel.resolvedColor(with: f.traitCollection).cgColor.alpha
+        look.accent = carriedAccent ?? f.window?.tintColor ?? .tintColor
         look.atoms = markdownAtoms
         look.atoms.hovered = f.hoveredAtom ?? -1
         look.node = self
@@ -54,6 +55,32 @@ extension NodeView {
         if edit != nil { textViewDidChange(f) }
         else { markdownRestyle(); markdownPublishSelection() }
         f.scrollRangeToVisible(f.selectedRange)
+        return true
+        #endif
+    }
+
+    @discardableResult func markdownToggleTask(at range: NSRange) -> Bool {
+        #if os(tvOS)
+        return false
+        #else
+        guard props["markup"] == "markdown", let f = textArea as? TextArea, let editor = f.markup as? MarkupEditor,
+              f.isEditable, !disabled, !inert, f.markedTextRange == nil, !editor.applying,
+              range.location >= 0, range.length > 0, NSMaxRange(range) <= f.textStorage.length,
+              f.textStorage.taskRange(at: range.location) == range,
+              let result = MarkupCommands.edit(f.text ?? "", selection: NSRange(location: range.location, length: 0), command: "toggleTask", argument: ""),
+              let edit = minimalTextEdit(from: f.text ?? "", to: result.source) else { return false }
+        let wasFirst = f.isFirstResponder
+        let prior = wasFirst ? f.selectedRange : (editor.bookmark ?? f.selectedRange)
+        editor.applying = true
+        f.undoManager?.beginUndoGrouping()
+        f.selectedRange = edit.range
+        f.insertText(edit.text)
+        f.selectedRange = prior
+        f.undoManager?.endUndoGrouping()
+        f.undoManager?.setActionName("Toggle Task")
+        editor.bookmark = wasFirst ? f.selectedRange : (editor.bookmark ?? prior)
+        editor.applying = false
+        textViewDidChange(f)
         return true
         #endif
     }

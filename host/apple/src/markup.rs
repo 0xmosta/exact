@@ -215,10 +215,13 @@ pub fn pieces(
 /// selection `sel_start..sel_end` (UTF-16; `u32::MAX` start for none), as one
 /// JSON document the editor reads: `{"p":[[start,end,kind,level,depth,quote]…],
 /// "s":[[start,end,flags,href]…],"h":[[start,end]…],"r":[[start,end,kind,text]…],
-/// "l":[[open,open_end,start,end]…]}`.
+/// "l":[[open,open_end,start,end]…],"t":[[start,end,done,line_end]…],"a":[…]}`.
 /// Kinds: paragraph 0 body 1 heading 2 bullet 3 ordered 4 task 5 rule 6 fence
 /// 7 code 8 footnote 9 table 10 embed 11 image 12 video; replaced 0 bullet
-/// 1 box 2 checked box 3 rule 4 footnote. `a` is each inline atom (LLP
+/// 1 box 2 checked box 3 rule 4 footnote. `t` is each task item's checkbox
+/// prefix (`start..end`, `done` 0/1, and the paragraph's `line_end`), emitted
+/// whatever the selection so the checkbox stays interactive even on the active
+/// line (LLP 1045 D5). `a` is each inline atom (LLP
 /// 1045.000): `[start,end,kind,label,icon,title,role,href,ink,background,
 /// direction,ariaLabel]`: its face's paint in the colour wire form (null for
 /// the kind's), its face's direction, `ltr`, `rtl` or empty for its line's,
@@ -266,6 +269,39 @@ pub fn style(
         }
         json.push_str(&format!("[{o},{oe},{c},{ce}]"));
     }
+    json.push_str("],\"t\":[");
+    let mut task_n = 0usize;
+    let mut cursor_byte = 0usize;
+    let mut cursor_utf16 = 0u32;
+    for p in &styled.paragraphs {
+        let exact_markdown::ParagraphKind::Task(done) = p.kind else {
+            continue;
+        };
+        let mut start = p.range.start;
+        if p.quote > 0 {
+            while cursor_utf16 < p.range.start {
+                let Some(ch) = source[cursor_byte..].chars().next() else {
+                    break;
+                };
+                cursor_byte += ch.len_utf8();
+                cursor_utf16 += ch.len_utf16() as u32;
+            }
+            start += quote_prefix_len(&source[cursor_byte..], p.quote);
+        }
+        if start >= p.content {
+            continue;
+        }
+        if task_n > 0 {
+            json.push(',');
+        }
+        task_n += 1;
+        json.push_str(&format!(
+            "[{start},{},{},{}]",
+            p.content,
+            u8::from(done),
+            p.range.end
+        ));
+    }
     json.push_str("],\"a\":");
     let rows: Vec<serde_json::Value> = styled
         .atoms
@@ -297,6 +333,26 @@ pub fn style(
     json.push_str(&serde_json::Value::Array(rows).to_string());
     json.push('}');
     hold_json(json, out, count)
+}
+
+fn quote_prefix_len(rest: &str, quote: u8) -> u32 {
+    let b = rest.as_bytes();
+    let (mut i, mut depth) = (0usize, 0u8);
+    while depth < quote {
+        let mut j = i;
+        while j < b.len() && b[j] == b' ' && j - i < 3 {
+            j += 1;
+        }
+        if j >= b.len() || b[j] != b'>' {
+            break;
+        }
+        i = j + 1;
+        if i < b.len() && b[i] == b' ' {
+            i += 1;
+        }
+        depth += 1;
+    }
+    i as u32
 }
 
 fn hold_json(json: String, out: *mut *const u8, count: *mut usize) -> u64 {
@@ -684,7 +740,7 @@ mod tests {
         let json = std::str::from_utf8(unsafe { std::slice::from_raw_parts(out, count) }).unwrap();
         assert_eq!(
             json,
-            r#"{"p":[[0,3,1,1,0,0],[5,21,0,0,0,0]],"s":[[7,8,1,""],[12,13,16,"u"]],"h":[[0,2],[5,7],[8,10],[11,12],[13,21]],"r":[],"l":[[11,12,13,21]],"a":[]}"#
+            r#"{"p":[[0,3,1,1,0,0],[5,21,0,0,0,0]],"s":[[7,8,1,""],[12,13,16,"u"]],"h":[[0,2],[5,7],[8,10],[11,12],[13,21]],"r":[],"l":[[11,12,13,21]],"t":[],"a":[]}"#
         );
         // The caret inside the bold reveals its markers as MARKER spans.
         let revealed = style(source.as_ptr(), source.len(), 0, 7, 7, &mut out, &mut count);
@@ -705,7 +761,10 @@ mod tests {
             &mut count,
         );
         let json = std::str::from_utf8(unsafe { std::slice::from_raw_parts(out, count) }).unwrap();
-        assert!(json.ends_with(r#""l":[[11,12,13,21]],"a":[]}"#), "{json}");
+        assert!(
+            json.ends_with(r#""l":[[11,12,13,21]],"t":[],"a":[]}"#),
+            "{json}"
+        );
         free(linked);
         free(handle);
         free(revealed);
@@ -763,7 +822,7 @@ mod tests {
         let json = read(out, count);
         assert!(
             json.ends_with(
-                r#""l":[],"a":[[2,20,"citation","Quote","i.png","T","button","t3-citation:1",[[213,44,54,255],[255,103,98,255]],null,"ltr","Quoted passage"]]}"#
+                r#""l":[],"t":[],"a":[[2,20,"citation","Quote","i.png","T","button","t3-citation:1",[[213,44,54,255],[255,103,98,255]],null,"ltr","Quoted passage"]]}"#
             ),
             "{json}"
         );
@@ -856,5 +915,34 @@ mod tests {
         );
         assert!(read(out, count).ends_with(r#""a":[]}"#));
         free(styled);
+    }
+
+    #[test]
+    fn task_prefixes_are_emitted_regardless_of_selection() {
+        let read = |p: *const u8, n: usize| unsafe {
+            std::str::from_utf8(std::slice::from_raw_parts(p, n))
+                .unwrap()
+                .to_string()
+        };
+        let source = "😀\n- [ ] first\n  - [x] nested\n> - [ ] quoted\n- [ ]";
+        let (mut out, mut count) = (std::ptr::null(), 0usize);
+        // Even with the caret inside the first task item, every task prefix stays in `t`.
+        let handle = style(source.as_ptr(), source.len(), 0, 6, 6, &mut out, &mut count);
+        let value: serde_json::Value = serde_json::from_str(&read(out, count)).unwrap();
+        free(handle);
+        let utf16 = |s: &str| s.encode_utf16().count() as u64;
+        let line1 = utf16("😀\n"); // 3
+        let line2 = line1 + utf16("- [ ] first\n"); // 15
+        let line3 = line2 + utf16("  - [x] nested\n"); // 30
+        let line4 = line3 + utf16("> - [ ] quoted\n"); // 45
+        assert_eq!(
+            value["t"],
+            serde_json::json!([
+                [line1, line1 + 6, 0, line1 + 11],
+                [line2, line2 + 8, 1, line2 + 14],
+                [line3 + 2, line3 + 8, 0, line3 + 14],
+                [line4, line4 + 5, 0, line4 + 5],
+            ])
+        );
     }
 }

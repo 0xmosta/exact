@@ -26,11 +26,10 @@ final class MarkdownHost: MarkdownCapability {
         MarkupCommands.plain(source, atoms: AtomHandle.of(MarkdownAtoms(kinds: atoms, faces: faces)), range: range, spoken: spoken)
     }
     func format(_ node: NodeView, command: String, argument: String, selection: NSRange?) -> Bool {
-        #if os(macOS)
-        node.markdownFormat(command, argument: argument)
-        #else
         node.markdownFormat(command, argument: argument, selection: selection)
-        #endif
+    }
+    func toggleTask(_ node: NodeView, at range: NSRange) -> Bool {
+        node.markdownToggleTask(at: range)
     }
     func editLink(_ node: NodeView) { node.markdownEditLink() }
     func publishSelection(_ node: NodeView, force: Bool) { node.markdownPublishSelection(force: force) }

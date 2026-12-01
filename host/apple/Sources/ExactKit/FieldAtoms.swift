@@ -22,30 +22,84 @@ extension TextArea {
     private var atomOrigin: CGPoint { CGPoint(x: textContainerInset.left, y: textContainerInset.top) }
     #endif
 
+    private func segmentFrame(_ range: NSRange, manager: NSTextLayoutManager, content: NSTextContentManager, origin: CGPoint) -> CGRect? {
+        guard let from = content.location(content.documentRange.location, offsetBy: range.location),
+              let to = content.location(from, offsetBy: range.length),
+              let text = NSTextRange(location: from, end: to) else { return nil }
+        manager.ensureLayout(for: text)
+        var frame = CGRect.null
+        manager.enumerateTextSegments(in: text, type: .standard, options: [.rangeNotRequired]) { _, rect, _, _ in
+            if rect.width > 0 { frame = frame.union(rect) }
+            return true
+        }
+        return frame.isNull ? nil : frame.offsetBy(dx: origin.x, dy: origin.y)
+    }
+
     /// Each atom, with its pill's frame in this view's coordinates.
     package func atomFrames() -> [(range: NSRange, atom: MarkupAtom, frame: CGRect)] {
         guard markup != nil, let storage = atomStorage, let manager = textLayoutManager, let content = manager.textContentManager else { return [] }
         let runs = storage.atomRuns
         guard !runs.isEmpty else { return [] }
-        var out: [(NSRange, MarkupAtom, CGRect)] = []
-        let start = content.documentRange.location, origin = atomOrigin
-        for (range, atom) in runs {
-            guard let from = content.location(start, offsetBy: range.location), let to = content.location(from, offsetBy: range.length),
-                  let text = NSTextRange(location: from, end: to) else { continue }
-            manager.ensureLayout(for: text)
-            var frame = CGRect.null
-            manager.enumerateTextSegments(in: text, type: .standard, options: [.rangeNotRequired]) { _, rect, _, _ in
-                if rect.width > 0 { frame = frame.union(rect) }
-                return true
-            }
-            if !frame.isNull { out.append((range, atom, frame.offsetBy(dx: origin.x, dy: origin.y))) }
+        let origin = atomOrigin
+        return runs.compactMap { range, atom in
+            segmentFrame(range, manager: manager, content: content, origin: origin).map { (range, atom, $0) }
         }
-        return out
+    }
+
+    /// Each task checkbox prefix, with its attachment's frame in this view's coordinates.
+    package func taskFrames() -> [(range: NSRange, task: MarkupTask, frame: CGRect)] {
+        guard markup != nil, let storage = atomStorage, let manager = textLayoutManager, let content = manager.textContentManager else { return [] }
+        let runs = storage.taskRuns
+        guard !runs.isEmpty else { return [] }
+        let origin = atomOrigin
+        return runs.compactMap { range, task in
+            segmentFrame(range, manager: manager, content: content, origin: origin).map { (range, task, $0) }
+        }
     }
 
     /// The atom whose pill holds `point`, in this view's coordinates.
     package func atom(at point: CGPoint) -> (range: NSRange, atom: MarkupAtom, frame: CGRect)? {
         atomFrames().first { $0.frame.contains(point) }
+    }
+
+    /// The task checkbox under `point`, in this view's coordinates. On touch
+    /// platforms the hit box expands vertically to 40 pt (picking the nearest
+    /// line on overlap) and slightly on the leading edge, never past the checkbox
+    /// into the task text.
+    package func task(at point: CGPoint) -> (range: NSRange, task: MarkupTask, frame: CGRect)? {
+        let frames = taskFrames()
+        guard !frames.isEmpty else { return nil }
+        #if os(macOS)
+        return frames.first { $0.frame.insetBy(dx: -3, dy: -3).contains(point) }
+        #else
+        var best: ((range: NSRange, task: MarkupTask, frame: CGRect), CGFloat)?
+        for item in frames {
+            let f = item.frame
+            let dy = min(0, (f.height - 40) / 2)
+            let hit = CGRect(x: f.minX - 10, y: f.minY + dy, width: f.width + 12, height: max(f.height, 40))
+            guard hit.contains(point) else { continue }
+            let d = abs(point.y - f.midY)
+            if best == nil || d < best!.1 { best = (item, d) }
+        }
+        return best?.0
+        #endif
+    }
+
+    /// Toggle the task checkbox at `range` via the Markdown editor's undoable
+    /// `toggleTask` path, emitting standard `input` without stealing focus (#2418).
+    @discardableResult
+    package func toggleTask(_ range: NSRange) -> Bool {
+        guard let owner, !owner.disabled, !owner.inert, isEditable else { return false }
+        return owner.toggleMarkupTask(at: range)
+    }
+
+    /// Interactive attachment accessibility elements (atoms and task checkboxes)
+    /// in document source order.
+    var interactiveElements: [Any] {
+        if taskElements.isEmpty { return atomElements }
+        if atomElements.isEmpty { return taskElements }
+        return (atomElements.map { ($0.range.location, $0 as Any) } + taskElements.map { ($0.range.location, $0 as Any) })
+            .sorted { $0.0 < $1.0 }.map(\.1)
     }
 
     /// The pointer is at `point` (nil: it left): a pill it moves onto or off
@@ -96,6 +150,7 @@ extension TextArea {
         let old = atomElements
         #if os(macOS)
         var renamed: [AtomElement] = []
+        var renamedTasks: [TaskElement] = [], toggledTasks: [TaskElement] = []
         #endif
         atomElements = frames.map { range, atom, _ in
             guard let kept = old.first(where: { $0.range == range && $0.atom.role == atom.role }) else {
@@ -107,24 +162,42 @@ extension TextArea {
             kept.atom = atom
             return kept
         }
+        let tasks = taskFrames()
+        let oldTasks = taskElements
+        taskElements = tasks.map { range, task, _ in
+            guard let kept = oldTasks.first(where: { $0.range == range }) else {
+                return TaskElement(field: self, range: range, task: task)
+            }
+            #if os(macOS)
+            if kept.task.spokenName != task.spokenName { renamedTasks.append(kept) }
+            if kept.task.checked != task.checked { toggledTasks.append(kept) }
+            #endif
+            kept.task = task
+            return kept
+        }
         let changed = old.count != atomElements.count || zip(old, atomElements).contains { $0 !== $1 }
+            || oldTasks.count != taskElements.count || zip(oldTasks, taskElements).contains { $0 !== $1 }
+        let anyInteractive = !frames.isEmpty || !tasks.isEmpty
         #if os(macOS)
         // The tooltip's text is asked of this view when it shows (below).
         removeAllToolTips()
         for (_, atom, frame) in frames where !atom.title.isEmpty { addToolTip(frame, owner: self, userData: nil) }
         window?.invalidateCursorRects(for: self)
-        observeAtomLook(!frames.isEmpty)
+        observeAtomLook(anyInteractive)
         trackAtomHover(!frames.isEmpty && atomsHover)
-        if frames.isEmpty { Self.atomFields.remove(self) } else { Self.atomFields.add(self) }
+        if anyInteractive { Self.atomFields.add(self) } else { Self.atomFields.remove(self) }
         if changed { NSAccessibility.post(element: owner?.atomParent ?? self, notification: .layoutChanged) }
         for element in renamed { NSAccessibility.post(element: element, notification: .titleChanged) }
+        for element in renamedTasks { NSAccessibility.post(element: element, notification: .titleChanged) }
+        for element in toggledTasks { NSAccessibility.post(element: element, notification: .valueChanged) }
         #else
-        installAtomTap(!frames.isEmpty)
+        installAtomTap(anyInteractive)
         #if os(iOS)
         trackAtomHover(!frames.isEmpty && atomsHover)
         #endif
         guard changed, let owner else { return }
-        owner.accessibilityElements = atomElements.isEmpty ? nil : [self] + atomElements
+        let listed = interactiveElements
+        owner.accessibilityElements = listed.isEmpty ? nil : [self] + listed
         UIAccessibility.post(notification: .layoutChanged, argument: nil)
         #endif
     }
@@ -177,23 +250,32 @@ extension TextArea: NSViewToolTipOwner {
         }
     }
 
-    /// The atom's element at a point in screen coordinates, where assistive
-    /// technology points: VoiceOver's cursor following the mouse, the
-    /// trackpad commander, Accessibility Inspector.
-    func atomElement(atScreen point: NSPoint) -> AtomElement? {
-        guard atomsAccessibilityExposed, !atomElements.isEmpty, let window,
-              let hit = atom(at: convert(window.convertPoint(fromScreen: point), from: nil)) else { return nil }
-        return atomElements.first { $0.range == hit.range }
+    /// The atom or task checkbox element at a point in screen coordinates,
+    /// where assistive technology points: VoiceOver's cursor following the
+    /// mouse, the trackpad commander, Accessibility Inspector.
+    func atomElement(atScreen point: NSPoint) -> NSAccessibilityElement? {
+        guard atomsAccessibilityExposed, let window else { return nil }
+        let local = convert(window.convertPoint(fromScreen: point), from: nil)
+        if !atomElements.isEmpty, let hit = atom(at: local) {
+            return atomElements.first { $0.range == hit.range }
+        }
+        if !taskElements.isEmpty, let hit = task(at: local) {
+            return taskElements.first { $0.range == hit.range }
+        }
+        return nil
     }
-    /// The arrow over a pill, as over a token; the I-beam elsewhere.
+    /// The arrow over a pill or task checkbox; the I-beam elsewhere.
     func addAtomCursorRects() {
         for (_, _, frame) in atomFrames() { addCursorRect(frame, cursor: .arrow) }
+        if isEditable { for (_, _, frame) in taskFrames() { addCursorRect(frame, cursor: .arrow) } }
     }
-    /// The view a click on a pill lands on: TextKit 2's text view takes a
-    /// click through its own gesture recognizers, before any `mouseDown`, so
-    /// a pill's click goes to a view of its own (`AtomCatcher`) instead.
+    /// The view a click on a pill or task checkbox lands on: TextKit 2's text
+    /// view takes clicks through its own gesture recognizers, before any
+    /// `mouseDown`, so they go to `AtomCatcher` instead.
     func atomHit(_ point: NSPoint) -> NSView? {
-        guard markup != nil, isSelectable, let owner, !owner.disabled, !owner.inert, atom(at: convert(point, from: superview)) != nil else { return nil }
+        guard markup != nil, let owner, !owner.disabled, !owner.inert else { return nil }
+        let local = convert(point, from: superview)
+        guard (isSelectable && atom(at: local) != nil) || (isEditable && task(at: local) != nil) else { return nil }
         if let catcher = subviews.first(where: { $0 is AtomCatcher }) { return catcher }
         let catcher = AtomCatcher(field: self)
         addSubview(catcher)
@@ -204,6 +286,12 @@ extension TextArea: NSViewToolTipOwner {
         guard markup != nil, isSelectable, let owner, !owner.disabled, !owner.inert, let hit = atom(at: convert(event.locationInWindow, from: nil)) else { return false }
         let flags = event.modifierFlags
         return pressAtom(hit.range, held: (flags.contains(.shift), flags.contains(.control), flags.contains(.option), flags.contains(.command)))
+    }
+    /// A click on a task checkbox: toggles the task without focusing or moving selection.
+    func pressTask(with event: NSEvent) -> Bool {
+        guard markup != nil, isEditable, let owner, !owner.disabled, !owner.inert,
+              let hit = task(at: convert(event.locationInWindow, from: nil)) else { return false }
+        return toggleTask(hit.range)
     }
 }
 
@@ -297,7 +385,7 @@ extension NodeView {
         guard let children, let window, TextArea.atomFields.count > 0 else { return children }
         let hosted = TextArea.atomFields.allObjects.filter { field in
             guard field.window === window, field.atomsAccessibilityExposed,
-                  !field.atomElements.isEmpty, let node = field.owner else { return false }
+                  !field.atomElements.isEmpty || !field.taskElements.isEmpty, let node = field.owner else { return false }
             let placement = node.atomPlacement
             return placement.host === self && placement.scrolled == inScroll
         }
@@ -308,7 +396,7 @@ extension NodeView {
                 guard let view = child as? NSView else { return false }
                 return view === node || node.isDescendant(of: view) || view.isDescendant(of: node)
             }) else { continue }
-            listed.insert(contentsOf: field.atomElements as [Any], at: at + 1)
+            listed.insert(contentsOf: field.interactiveElements, at: at + 1)
         }
         return listed
     }
@@ -322,8 +410,11 @@ final class AtomCatcher: NSView {
     required init?(coder: NSCoder) { fatalError("not coded") }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    // A press on a pill is the text area's node's `pointerdown` and `pointerup` too.
-    override func mouseDown(with event: NSEvent) { field?.owner?.pointerPressed(event); _ = field?.pressAtom(with: event) }
+    // A press on a pill or task box is the text area's node's `pointerdown` and `pointerup` too.
+    override func mouseDown(with event: NSEvent) {
+        field?.owner?.pointerPressed(event)
+        if field?.pressAtom(with: event) != true { _ = field?.pressTask(with: event) }
+    }
     override func mouseUp(with event: NSEvent) { field?.owner?.pointerReleased(event) }
     override func isAccessibilityElement() -> Bool { false }
     // The window's hit test lands here, on the pill (`TextArea.atomHit`): the atom's element, not the text view above.
@@ -361,6 +452,33 @@ package final class AtomElement: NSAccessibilityElement, InspectionOwned {
         return field.pressAtom(range)
     }
 }
+
+/// A Markdown task checkbox as AppKit assistive technology sees it: a `.checkBox`
+/// named by its task text, with value 1 when checked and 0 when unchecked (#2418).
+package final class TaskElement: NSAccessibilityElement, InspectionOwned {
+    weak var field: TextArea?
+    let range: NSRange
+    var task: MarkupTask
+    package var inspectionViewId: UInt32? { field?.owner?.id }
+    init(field: TextArea, range: NSRange, task: MarkupTask) {
+        (self.field, self.range, self.task) = (field, range, task)
+        super.init()
+    }
+    package override func accessibilityParent() -> Any? { field?.owner?.atomParent ?? field }
+    package override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
+    package override func accessibilityLabel() -> String? { task.spokenName }
+    package override func accessibilityValue() -> Any? { NSNumber(value: task.checked ? 1 : 0) }
+    package override func isAccessibilityEnabled() -> Bool { field.map { $0.isEditable && $0.owner?.disabled != true } ?? false }
+    package override func isAccessibilityElement() -> Bool { field?.atomsAccessibilityExposed ?? false }
+    package override func accessibilityFrame() -> NSRect {
+        guard let field, let window = field.window, let frame = field.taskFrames().first(where: { $0.range == range })?.frame else { return .zero }
+        return window.convertToScreen(field.convert(frame, to: nil))
+    }
+    package override func accessibilityPerformPress() -> Bool {
+        guard let field, field.atomsAccessibilityExposed else { return false }
+        return field.toggleTask(range)
+    }
+}
 #else
 extension TextArea {
     var atomsAccessibilityExposed: Bool {
@@ -377,20 +495,27 @@ extension TextArea {
         weak var field: TextArea?
         init(_ field: TextArea) { self.field = field }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let field, field.isSelectable, let owner = field.owner, !owner.disabled, !owner.inert else { return false }
-            return field.atom(at: g.location(in: field)) != nil
+            guard let field, let owner = field.owner, !owner.disabled, !owner.inert else { return false }
+            let pt = g.location(in: field)
+            return (field.isSelectable && field.atom(at: pt) != nil) || (field.isEditable && field.task(at: pt) != nil)
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
         @objc func tapped(_ g: UITapGestureRecognizer) {
-            guard let field, field.isSelectable, let owner = field.owner, !owner.disabled, !owner.inert,
-                  g.state == .ended, let hit = field.atom(at: g.location(in: field)) else { return }
-            guard field.pressAtom(hit.range) else { return }
-            // UIKit's own tap may place a caret after this: the atom stays
-            // selected, if it is still there.
-            DispatchQueue.main.async { [weak field] in
-                guard let field, field.isSelectable, let owner = field.owner, !owner.disabled, !owner.inert,
-                      field.selectedRange.length == 0, field.textStorage.atomRange(at: hit.range.location) == hit.range else { return }
-                field.selectedRange = hit.range
+            guard let field, let owner = field.owner, !owner.disabled, !owner.inert, g.state == .ended else { return }
+            let pt = g.location(in: field)
+            if field.isSelectable, let hit = field.atom(at: pt) {
+                guard field.pressAtom(hit.range) else { return }
+                // UIKit's own tap may place a caret after this: the atom stays
+                // selected, if it is still there.
+                DispatchQueue.main.async { [weak field] in
+                    guard let field, field.isSelectable, let owner = field.owner, !owner.disabled, !owner.inert,
+                          field.selectedRange.length == 0, field.textStorage.atomRange(at: hit.range.location) == hit.range else { return }
+                    field.selectedRange = hit.range
+                }
+                return
+            }
+            if field.isEditable, let hit = field.task(at: pt) {
+                _ = ExactSession.personAct(at: field) { field.toggleTask(hit.range) }
             }
         }
     }
@@ -453,6 +578,36 @@ package final class AtomElement: UIAccessibilityElement {
     package override func accessibilityActivate() -> Bool {
         guard let field, field.atomsAccessibilityExposed else { return false }
         return ExactSession.personAct(at: field) { field.pressAtom(range) }
+    }
+}
+
+/// A Markdown task checkbox as UIKit assistive technology sees it (LLP 1115.000
+/// D13.3, #2418): `.toggleButton` with localized UIKit value `"1"` / `"0"`.
+package final class TaskElement: UIAccessibilityElement {
+    weak var field: TextArea?
+    let range: NSRange
+    var task: MarkupTask { didSet { updateAccessibility() } }
+    init(field: TextArea, range: NSRange, task: MarkupTask) {
+        (self.field, self.range, self.task) = (field, range, task)
+        super.init(accessibilityContainer: field.owner ?? field)
+        updateAccessibility()
+    }
+    private func updateAccessibility() {
+        accessibilityLabel = task.spokenName
+        accessibilityValue = task.checked ? "1" : "0"
+        let enabled = field.map { $0.isEditable && $0.owner?.disabled != true } ?? false
+        accessibilityTraits = enabled ? [.button, .toggleButton] : [.button, .toggleButton, .notEnabled]
+    }
+    package override var accessibilityFrame: CGRect {
+        get {
+            guard let field, let frame = field.taskFrames().first(where: { $0.range == range })?.frame else { return .zero }
+            return UIAccessibility.convertToScreenCoordinates(frame, in: field)
+        }
+        set {}
+    }
+    package override func accessibilityActivate() -> Bool {
+        guard let field, field.atomsAccessibilityExposed else { return false }
+        return ExactSession.personAct(at: field) { field.toggleTask(range) }
     }
 }
 #endif

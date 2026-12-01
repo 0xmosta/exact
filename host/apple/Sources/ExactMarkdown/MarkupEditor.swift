@@ -42,6 +42,12 @@ final class MarkupEditor: NSObject, MarkdownEditing {
         let italic: Bool
         let lineHeight: CGFloat?
         let ink: PlatformColor
+        /// The checkbox fill when checked: authored `accent-color`, else platform accent.
+        #if canImport(UIKit)
+        var accent: PlatformColor = .tintColor
+        #else
+        var accent: PlatformColor = .controlAccentColor
+        #endif
         /// The device pixels a point its line boxes round to (`CSSLineBox`).
         var lineScale: CGFloat = 1
         /// The opacity of the platform's secondary label colour in the
@@ -186,8 +192,11 @@ final class MarkupEditor: NSObject, MarkdownEditing {
                 let scale: CGFloat = [1.6, 1.4, 1.2, 1.1, 1.0, 1.0][max(0, min(5, level - 1))]
                 attributes[.font] = look.font((look.size * scale).rounded(), 700, look.family, look.italic)
                 if look.lineHeight != nil { style.setLineHeight(nil, font: baseFont) }
-            case 2, 3, 4:
+            case 2, 3:
                 style.headIndent = indent + 20
+            case 4:
+                style.headIndent = indent + TaskBoxAttachment.width(for: baseFont)
+                if level != 0 { attributes[.foregroundColor] = look.ink.withAlphaComponent(look.secondaryOpacity) }
             case 6, 7, 9:
                 attributes[.font] = look.font((look.size * 0.92).rounded(), look.weight, MarkupRuns.monospaceFamily, false)
                 attributes[.backgroundColor] = look.ink.withAlphaComponent(0.06)
@@ -239,10 +248,10 @@ final class MarkupEditor: NSObject, MarkdownEditing {
             guard range.length > 0 else { continue }
             let kind = (r[2] as? Int) ?? 0
             switch kind {
-            case 0, 1, 2:
-                // The list marker, dimmed, until a drawn bullet or box replaces it.
+            case 0:
+                // The bullet marker, dimmed, until a drawn bullet replaces it.
                 storage.addAttribute(.foregroundColor, value: look.ink.withAlphaComponent(0.4), range: range)
-            case 3: break // a thematic break, below
+            case 1, 2, 3: break // task boxes are replaced via `t` below; thematic breaks via `rules`
             default:
                 // A footnote mark: the label in a small raised run.
                 storage.addAttributes([.font: look.font((look.size * 0.75).rounded(), look.weight, look.family, false), .baselineOffset: look.size * 0.33, .foregroundColor: look.ink.withAlphaComponent(0.62)], range: range)
@@ -269,6 +278,21 @@ final class MarkupEditor: NSObject, MarkdownEditing {
             guard let (range, atom) = MarkupAtom.of(row, paint: paint, metrics: metrics, selection: selection, atoms: look.atoms, node: look.node),
                   NSMaxRange(range) <= length else { continue }
             storage.addAttribute(.markupAtom, value: atom, range: range)
+        }
+        // Each task item's checkbox prefix (`- [ ] `, `- [x] `), drawn as a
+        // platform checkbox whatever the selection (LLP 1045 D5/D6, #2418).
+        let atomHandle = AtomHandle.of(look.atoms)
+        for row in object["t"] ?? [] where row.count >= 4 {
+            let range = clamp(row[0], row[1])
+            guard range.length > 0 else { continue }
+            let checked = ((row[2] as? Int) ?? 0) != 0
+            let lineEnd = min(max(NSMaxRange(range), (row[3] as? Int) ?? NSMaxRange(range)), length)
+            let content = NSRange(location: NSMaxRange(range), length: lineEnd - NSMaxRange(range))
+            let raw = content.length > 0 ? source.substring(with: content) : ""
+            let label = (raw.isEmpty ? "" : (MarkupCommands.plain(raw, atoms: atomHandle, range: nil, spoken: true) ?? storage.shownText(in: content)))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let task = MarkupTask(checked: checked, label: label, dark: look.atoms.dark, contrast: look.atoms.contrast, accent: look.accent, ink: look.ink)
+            storage.addAttribute(.markupTask, value: task, range: range)
         }
         storage.endEditing()
     }

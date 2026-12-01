@@ -12,6 +12,7 @@ extension NodeView {
             size: number("font_size", PageFacts.defaultRootFontSize), weight: Int(number("font_weight", 400)), family: Int(number("font_family")),
             italic: (style["font_style"]?.string) == "italic", lineHeight: usedLineHeight, ink: color("text_color", .textColor))
         f.effectiveAppearance.performAsCurrentDrawingAppearance { look.secondaryOpacity = NSColor.secondaryLabelColor.alphaComponent }
+        look.accent = channels("accent_color").map(TextEngine.color) ?? .controlAccentColor
         look.atoms = markdownAtoms
         look.atoms.hovered = f.hoveredAtom ?? -1
         look.node = self
@@ -26,10 +27,10 @@ extension NodeView {
         DispatchQueue.main.async { [weak f] in f?.atomsChanged() }
     }
 
-    @discardableResult func markdownFormat(_ command: String, argument: String = "") -> Bool {
+    @discardableResult func markdownFormat(_ command: String, argument: String = "", selection override: NSRange? = nil) -> Bool {
         guard props["markup"] == "markdown", let f = textArea as? TextArea, let editor = f.markup as? MarkupEditor, f.isEditable, !disabled,
               !f.hasMarkedText(), !editor.applying else { return false }
-        let selection = f.window?.firstResponder === f ? f.selectedRange() : (editor.bookmark ?? f.selectedRange())
+        let selection = override ?? (f.window?.firstResponder === f ? f.selectedRange() : (editor.bookmark ?? f.selectedRange()))
         // A link field can own the responder when its format arrives.
         // Capture its bookmark first, then return native editing ownership
         // before insertText so the command gets the editor's undo transaction.
@@ -52,6 +53,29 @@ extension NodeView {
         if edit != nil { textDidChange(Notification(name: NSText.didChangeNotification, object: f)) }
         else { markdownRestyle(); markdownPublishSelection() }
         f.scrollRangeToVisible(f.selectedRange())
+        return true
+    }
+
+    @discardableResult func markdownToggleTask(at range: NSRange) -> Bool {
+        guard props["markup"] == "markdown", let f = textArea as? TextArea, let editor = f.markup as? MarkupEditor,
+              f.isEditable, !disabled, !inert, !f.hasMarkedText(), !editor.applying,
+              let storage = f.textStorage, range.location >= 0, range.length > 0, NSMaxRange(range) <= storage.length,
+              storage.taskRange(at: range.location) == range,
+              let result = MarkupCommands.edit(f.string, selection: NSRange(location: range.location, length: 0), command: "toggleTask", argument: ""),
+              let edit = minimalTextEdit(from: f.string, to: result.source) else { return false }
+        let wasFirst = f.window?.firstResponder === f
+        let prior = wasFirst ? f.selectedRange() : (editor.bookmark ?? f.selectedRange())
+        editor.applying = true
+        f.breakUndoCoalescing()
+        f.undoManager?.beginUndoGrouping()
+        f.insertText(edit.text, replacementRange: edit.range)
+        f.setSelectedRange(prior)
+        f.undoManager?.endUndoGrouping()
+        f.undoManager?.setActionName("Toggle Task")
+        editor.bookmark = wasFirst ? f.selectedRange() : (editor.bookmark ?? prior)
+        editor.applying = false
+        f.breakUndoCoalescing()
+        textDidChange(Notification(name: NSText.didChangeNotification, object: f))
         return true
     }
 

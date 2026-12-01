@@ -140,7 +140,7 @@ enum MarkupRuns {
             let s = min(max((a as? Int) ?? 0, 0), n), e = min(max((b as? Int) ?? 0, 0), n)
             return s..<max(s, e)
         }
-        // Each code unit's run, and what it is drawn as: 0 text, 1 a word joiner, 2 a pill.
+        // Each code unit's run, and what it is drawn as: 0 text, 1 a word joiner, 2 a pill, 3 a task checkbox.
         var blank = base
         blank.text = ""
         var runs = [Run](repeating: blank, count: n), shown = [UInt8](repeating: 0, count: n)
@@ -174,6 +174,12 @@ enum MarkupRuns {
             for i in span(r[0], r[1]) { runs[i].size = (base.size * 0.75).rounded(); runs[i].family = base.family; runs[i].weight = base.weight; runs[i].italic = false }
         }
         for l in object["l"] ?? [] where l.count >= 4 { for i in span(l[2], l[3]) { shown[i] = 1 } }
+        for row in object["t"] ?? [] where row.count >= 4 {
+            let range = span(row[0], row[1])
+            guard !range.isEmpty else { continue }
+            for i in range { shown[i] = 1 }
+            shown[range.lowerBound] = 3
+        }
         let paint = AtomPaint.resolve(atoms), metrics = AtomPaint.metrics(atoms)
         for row in object["a"] ?? [] {
             guard let (range, atom) = MarkupAtom.of(row, paint: paint, metrics: metrics, selection: NSRange(location: 0, length: 0), atoms: atoms),
@@ -196,8 +202,17 @@ enum MarkupRuns {
                 out.append(pill)
                 i += 1; continue
             }
+            if shown[i] == 3 {
+                let face = font(runs[i])
+                let bounds = TaskBoxAttachment.bounds(for: face)
+                var box = runs[i]
+                box.text = "\u{FFFC}"; box.hidden = true
+                box.box = InlineBox(width: bounds.width, height: bounds.height, align: 0, shift: bounds.minY)
+                out.append(box)
+                i += 1; continue
+            }
             var j = i + 1
-            while j < n, shown[j] != 2, (shown[j] == 1) == (shown[i] == 1), runs[j] == runs[i] { j += 1 }
+            while j < n, shown[j] != 2, shown[j] != 3, (shown[j] == 1) == (shown[i] == 1), runs[j] == runs[i] { j += 1 }
             var run = runs[i]
             run.text = shown[i] == 1 ? String(repeating: "\u{2060}", count: j - i) : String(decoding: units[i..<j], as: UTF16.self)
             out.append(run)
