@@ -460,7 +460,8 @@ package final class AtomElement: UIAccessibilityElement {
 extension NodeView {
     /// An atom's press, as the field's or the text's `atompress` (host kind 59).
     package func pressAtom(kind: String, source: String, href: String, range: NSRange, held: (shift: Bool, ctrl: Bool, alt: Bool, meta: Bool)) {
-        guard handlers.contains("atompress"), !disabled, !inert, let session = presenter?.session else { return }
+        presenter?.fieldSelections.flush()
+        guard handlers.contains("atompress"), !disabled, !inert, presenter?.views[id] === self, let session = presenter?.session else { return }
         let mods = [(held.shift, "Shift+"), (held.ctrl, "Control+"), (held.alt, "Alt+"), (held.meta, "Meta+")].filter(\.0).map(\.1).joined()
         session.atomPress(node: id, payload: "\(range.location),\(NSMaxRange(range)),\(mods)\n\(kind)\n\(href)\n\(source)")
     }

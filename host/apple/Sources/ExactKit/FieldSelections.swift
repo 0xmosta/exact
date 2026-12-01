@@ -109,15 +109,20 @@ package final class FieldSelections {
     private var observer: NSObjectProtocol?
     #endif
 
+    #if os(macOS)
+    private static func owner(of editor: NSTextView) -> NodeView? {
+        (editor as? TextArea)?.owner ?? ((editor.delegate as? NSTextField)?.delegate as? NodeView)
+    }
+    #endif
+
     init(_ presenter: Presenter) {
         self.presenter = presenter
         #if os(macOS)
         // AppKit tells a field editor's selection to its field, not to the
         // field's delegate; every text view posts the notification.
         observer = NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: nil, queue: nil) { [weak self] note in
-            guard let self, let editor = note.object as? NSTextView else { return }
-            let owner = (editor as? TextArea)?.owner ?? ((editor.delegate as? NSTextField)?.delegate as? NodeView)
-            if let owner { changed(owner) }
+            guard let self, let editor = note.object as? NSTextView, let owner = Self.owner(of: editor) else { return }
+            changed(owner)
         }
         #endif
     }
@@ -160,6 +165,8 @@ package final class FieldSelections {
     /// The Markdown editor applying an edit of its own (a format, a range
     /// edit, its undo): asked about already, or a script's.
     static func applying(_ node: NodeView) -> Bool { (node.textArea as? TextArea)?.markup?.applying == true }
+    /// The Markdown editor restyling attributes: transient selection callbacks are ignored.
+    static func styling(_ node: NodeView) -> Bool { (node.textArea as? TextArea)?.markup?.styling == true }
 
     /// The field's selection now: the editor's, its direction the one last
     /// seen for that range; else the one waiting for its focus or last seen;
@@ -185,7 +192,8 @@ package final class FieldSelections {
 
     /// The editor's selection moved (the platform's notification).
     package func changed(_ node: NodeView) {
-        guard presenter.views[node.id] === node, Self.tracks(node), let range = node.liveSelection else { return }
+        guard presenter.views[node.id] === node, Self.tracks(node), !Self.applying(node), !Self.styling(node),
+              let range = node.liveSelection else { return }
         var next = FieldSelection(range)
         let before = last[node.id]
         guard !next.same(before) else { return }
@@ -216,6 +224,7 @@ package final class FieldSelections {
                 last[node.id] = s
             } else if let live = node.liveSelection.map(FieldSelection.init), !live.same(last[node.id]) {
                 last[node.id] = live
+                selectionChanged(node)
             }
         }
     }
@@ -312,6 +321,7 @@ package final class FieldSelections {
         if Self.markdown(node) {
             guard quietly({ node.replaceMarkdownSource(next, selecting: selection.range) }) else { refuse("this editor does not edit"); return }
             invalidateScriptedSelection(node)
+            if old != selection { selectionChanged(node) }
             set(node, selection, notify: false)
             replacementInput(node, next, selection, data: replacement)
             return
@@ -423,6 +433,25 @@ package final class FieldSelections {
             guard let self, changedTasks[id] == identity else { return }
             changedTasks[id] = nil
             guard let node, presenter.views[id] === node else { return }
+            onChange?(id, node.fieldText, current(node))
+        }
+    }
+
+    /// Synchronously deliver pending field `selectionchange` events before a
+    /// `press`, `key`, or `atompress` handler reads selection state (#2418).
+    package func flush() {
+        guard !applying else { return }
+        #if os(iOS) || os(tvOS)
+        if let editing = presenter.editing, !editing.composingText { changed(editing) }
+        #elseif os(macOS)
+        if let editor = presenter.viewport.window?.firstResponder as? NSTextView,
+           let owner = Self.owner(of: editor), !owner.composingText { changed(owner) }
+        #endif
+        guard !changedTasks.isEmpty else { return }
+        for (id, identity) in changedTasks.sorted(by: { $0.key < $1.key }) {
+            guard changedTasks[id] == identity else { continue }
+            changedTasks[id] = nil
+            guard let node = presenter.views[id], ObjectIdentifier(node) == identity else { continue }
             onChange?(id, node.fieldText, current(node))
         }
     }

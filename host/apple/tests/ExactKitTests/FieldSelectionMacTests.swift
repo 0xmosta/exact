@@ -470,5 +470,38 @@ final class FieldSelectionMacTests: XCTestCase {
         }
     }
 
+    /// Focusing an unfocused field reports its initial selection, and a toolbar
+    /// `press` flushes queued `selectionchange` synchronously before running (#2418).
+    func testSelectionChangeFlushesBeforePressAndFiresOnInitialFocus() throws {
+        let p = presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 5, "kind": "button", "props": ["id": "fmt", "text": "Bold", "retainFocus": "true"], "handlers": ["press"]],
+            ["op": "children", "id": 1, "ids": [2, 3, 4, 5]],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 180.0, "w": 80.0, "h": 30.0],
+        ]))
+        let node = try XCTUnwrap(p.views[2])
+        node.handlers.insert("selectionchange")
+        let editor = try XCTUnwrap(node.textArea)
+        var order: [String] = []
+        p.fieldSelections.onChange = { _, _, s in order.append("sel:\(s.start)-\(s.end)") }
+        p.onPress = { _ in order.append("press") }
+
+        window.makeFirstResponder(editor)
+        editor.setSelectedRange(NSRange(location: 1, length: 3))
+        p.press(5)
+        XCTAssertEqual(order, ["sel:1-4", "press"])
+        drainSelectTasks()
+        XCTAssertEqual(order, ["sel:1-4", "press"])
+
+        // Focusing an unfocused field with no subsequent move still reports its initial caret.
+        let line = try XCTUnwrap(p.views[3])
+        line.handlers.insert("selectionchange")
+        order.removeAll()
+        window.makeFirstResponder(line.field!)
+        p.fieldSelections.focused(line)
+        drainSelectTasks()
+        XCTAssertFalse(order.isEmpty)
+    }
+
 }
 #endif

@@ -796,19 +796,21 @@ extension NodeView {
     }
     package func textViewDidChangeSelection(_ textView: UITextView) {
         // A person's selection beside a hidden link destination (LLP 1045 D5).
-        if let f = textView as? TextArea, let editor = f.markup, !editor.applying, !editor.styling, f.markedTextRange == nil {
+        if let f = textView as? TextArea, let editor = f.markup {
+            guard !editor.applying, !editor.styling, f.markedTextRange == nil else { return }
             let live = f.selectedRange
             let edited = f.changingText || f.placingCaret || f.markupLength != f.textStorage.length
             let placed = edited ? live : editor.place(live, from: f.markupSelection, in: f.textStorage)
             f.markupSelection = placed
             f.markupLength = f.textStorage.length
             if placed != live { f.selectedRange = placed }
+            presenter?.fieldSelections.changed(self)
+            if f.isFirstResponder { editor.bookmark = f.selectedRange }
+            restyleMarkup()
+            publishMarkupSelection()
+            return
         }
         presenter?.fieldSelections.changed(self) // a plain textarea's `select` (x2apps codeedit #2)
-        guard let f = textView as? TextArea, let editor = f.markup, !editor.applying, !editor.styling, f.markedTextRange == nil else { return }
-        if f.isFirstResponder { editor.bookmark = f.selectedRange }
-        restyleMarkup()
-        publishMarkupSelection()
     }
     package func textViewDidBeginEditing(_ textView: UITextView) {
         presenter?.collections.pinsChanged()

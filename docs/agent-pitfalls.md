@@ -2694,3 +2694,10 @@ once, then reports it again only after its valid bindings disappear and return. 
   resource from launch bake and SSR caching. Sample the current timestamp or day key into
   `state` inside an action or timer task (`task` `every(...)`), then pass that state to
   the `resource`.
+
+- **A Markdown editor's `select` reports formatting state, not UTF-16 offsets.** On
+  `textarea markup="markdown"`, `select` delivers `MarkdownSelection` (active formats,
+  block type, link URL) rather than character indices. Listen to `selectionchange` (whose
+  `InputEvent` carries live UTF-16 `selectionStart`/`selectionEnd`, flushed before `press`,
+  `key`, and `atompress`) when you need source offsets, or call `format(id, ...)` and
+  `setRangeText(id, text)` with omitted offsets to edit the live selection directly.

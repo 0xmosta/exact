@@ -50,6 +50,7 @@ extension NodeView {
         } else { f.selectedRange = result.selection }
         editor.bookmark = f.selectedRange
         editor.applying = false
+        presenter?.fieldSelections.changed(self)
         if edit != nil { textViewDidChange(f) }
         else { markdownRestyle(); markdownPublishSelection() }
         f.scrollRangeToVisible(f.selectedRange)

@@ -772,5 +772,32 @@ final class FieldSelectionIOSTests: XCTestCase {
         XCTAssertTrue(node.field === field)
         XCTAssertEqual(p.fieldSelections.current(node), FieldSelection(start: 0, end: 4))
     }
+
+    /// Focusing an unfocused field reports its initial selection, and a toolbar
+    /// `press` flushes queued `selectionchange` synchronously before running (#2418).
+    func testSelectionChangeFlushesBeforePressAndFiresOnInitialFocus() throws {
+        let p = presenter()
+        p.apply(wireBatch([
+            ["op": "create", "id": 4, "kind": "button", "props": ["id": "fmt", "text": "Bold", "retainFocus": "true"], "handlers": ["press"]],
+            ["op": "children", "id": 1, "ids": [2, 3, 4]],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 150.0, "w": 80.0, "h": 30.0],
+        ]))
+        let node = try XCTUnwrap(p.views[2])
+        node.handlers.insert("selectionchange")
+        let editor = try XCTUnwrap(node.textArea)
+        var order: [String] = []
+        p.fieldSelections.onChange = { _, _, s in order.append("sel:\(s.start)-\(s.end)") }
+        p.onPress = { _ in order.append("press") }
+
+        // Initial focus sets the caret without needing a second move.
+        XCTAssertTrue(editor.becomeFirstResponder())
+        editor.selectedRange = NSRange(location: 2, length: 2)
+        // Pressing immediately flushes selectionchange before onPress runs.
+        p.press(4)
+        XCTAssertEqual(order, ["sel:2-4", "press"])
+        // The already-queued async task does not duplicate the flushed delivery.
+        drainSelectTasks()
+        XCTAssertEqual(order, ["sel:2-4", "press"])
+    }
 }
 #endif

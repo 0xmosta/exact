@@ -47,6 +47,7 @@ extension NodeView {
         } else { f.setSelectedRange(result.selection) }
         editor.bookmark = f.selectedRange()
         editor.applying = false
+        presenter?.fieldSelections.changed(self)
         f.breakUndoCoalescing()
         if edit != nil { textDidChange(Notification(name: NSText.didChangeNotification, object: f)) }
         else { markdownRestyle(); markdownPublishSelection() }

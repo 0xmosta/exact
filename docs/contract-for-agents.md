@@ -6585,7 +6585,10 @@ tests a height (`when viewport.keyboardHeight >= 120`). A `row role="toolbar"
 toolbarPlacement="keyboard"` at the bottom of the page or of a sheet route sits on
 the keys under every `interactive-widget`: a sheet's layout ends at the keys while
 its field has the focus, whatever the root says; on the page, `overlays-content`
-lifts the toolbar onto them and `resizes-content` ends the page there.
+lifts the toolbar onto them and `resizes-content` ends the page there. Because it lifts
+the authored row without painting a full-width strip of its own, author a floating glass
+capsule directly inside it (for example a transparent toolbar holding a pill with
+`backgroundMaterial="glass"` and `border-radius`).
 On iOS a scroller's `-exact-keyboard-dismiss-padding: <length>` starts the keyboard
 following a finger that drags the scroller in an interactive `keyboardDismissMode`
 that far above the keys: give a transcript its composer's height, and the keyboard
