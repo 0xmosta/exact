@@ -104,6 +104,11 @@ pub trait CoreStyle {
     fn is_compressible_replaced(&self) -> bool {
         false
     }
+    /// EXACT PATCH 84: is it a grid container?
+    #[inline(always)]
+    fn is_grid(&self) -> bool {
+        false
+    }
     /// EXACT PATCH 82: is it a form control (a text field or a native
     /// control)? Its natural size is a preferred size, never scrollable
     /// overflow past its box (CSS Overflow 3 §2.1).
@@ -972,6 +977,11 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
         self.item_is_replaced || self.item_is_compressible_replaced
     }
     #[inline(always)]
+    #[cfg(feature = "grid")]
+    fn is_grid(&self) -> bool {
+        matches!(self.display, Display::Grid)
+    }
+    #[inline(always)]
     fn is_replaced(&self) -> bool {
         self.item_is_replaced
     }
@@ -1103,6 +1113,10 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     #[inline(always)]
     fn is_compressible_replaced(&self) -> bool {
         (*self).is_compressible_replaced()
+    }
+    #[inline(always)]
+    fn is_grid(&self) -> bool {
+        (*self).is_grid()
     }
     #[inline(always)]
     fn is_form_control(&self) -> bool {

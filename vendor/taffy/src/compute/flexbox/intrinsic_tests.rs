@@ -722,3 +722,211 @@ fn bounded_column_width_sizes_content_and_max_content_grid_height() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+// EXACT PATCH 84: a single-line column's intrinsic width, taken from its items' contributions, is the width the
+// flex algorithm lays it out at under the same constraint: the largest outer contribution, the container's
+// padding and border, and neither an absolutely positioned nor a hidden child.
+#[test]
+fn a_column_s_intrinsic_width_is_its_largest_item_contribution() {
+    let mut tree = TaffyTree::<()>::new();
+    let leaf = |tree: &mut TaffyTree<()>, style: Style| tree.new_leaf(style).unwrap();
+    let narrow = leaf(&mut tree, Style {
+        size: Size { width: length(30.0), height: length(10.0) },
+        margin: crate::geometry::Rect { right: length(40.0), ..zero() },
+        ..Default::default()
+    });
+    let bounded = leaf(&mut tree, Style {
+        size: Size { width: length(50.0), height: length(10.0) },
+        min_size: Size { width: length(60.0), height: auto() },
+        ..Default::default()
+    });
+    let absolute = leaf(&mut tree, Style {
+        position: Position::Absolute,
+        size: Size { width: length(500.0), height: length(10.0) },
+        ..Default::default()
+    });
+    let hidden = leaf(&mut tree, Style {
+        display: Display::None,
+        size: Size { width: length(400.0), height: length(10.0) },
+        ..Default::default()
+    });
+    let column = tree.new_with_children(Style {
+        flex_direction: FlexDirection::Column,
+        padding: crate::geometry::Rect { left: length(2.0), right: length(2.0), ..zero() },
+        border: crate::geometry::Rect { left: length(1.0), right: length(1.0), ..zero() },
+        ..Default::default()
+    }, &[narrow, bounded, absolute, hidden]).unwrap();
+    for space in [Size::MIN_CONTENT, Size::MAX_CONTENT] {
+        tree.mark_dirty(column).unwrap();
+        let probed = tree.as_layout_tree().measure_child_size(
+            column, Size::NONE, Size::NONE, space, SizingMode::ContentSize, crate::AbsoluteAxis::Horizontal, Line::FALSE,
+        );
+        tree.mark_dirty(column).unwrap();
+        tree.compute_layout(column, space).unwrap();
+        assert_eq!((probed, tree.layout(column).unwrap().size.width), (76.0, 76.0), "{space:?}");
+    }
+}
+
+
+// EXACT PATCH 84: a column whose items' widths could read the heights the flex algorithm gives them keeps that
+// algorithm. Each tree is a column at `width: min-content` in a 500px block; `chrome` is Chrome 159's width where
+// it differs from the flex algorithm's.
+#[test]
+fn a_column_whose_items_could_read_their_heights_keeps_the_flex_algorithm() {
+    use crate::tree::{LayoutInput, LayoutOutput};
+    // A leaf with a context is `aaaa bbbb` at 10px a character: 40 wide on two lines, or 90 on one. Given a height
+    // of 100 or more, it is half that height wide, as a measure function may read the height.
+    fn measure(input: LayoutInput, _: NodeId, text: Option<&mut ()>, style: &Style) -> LayoutOutput {
+        let text = text.is_some();
+        crate::compute::compute_leaf_layout(input, style, |_, _| 0.0, |known, available| {
+            if !text {
+                return Size::ZERO;
+            }
+            let tall = known.height.filter(|height| *height >= 100.0).map(|height| height / 2.0);
+            let width = known.width.or(tall).unwrap_or(match available.width {
+                AvailableSpace::MaxContent => 90.0,
+                AvailableSpace::Definite(width) if width >= 90.0 => 90.0,
+                _ => 40.0,
+            });
+            Size { width, height: known.height.unwrap_or(if width >= 90.0 { 10.0 } else { 20.0 }) }
+        })
+    }
+    fn block(tree: &mut TaffyTree<()>, style: Style, children: &[NodeId]) -> NodeId {
+        tree.new_with_children(Style { display: Display::Block, ..style }, children).unwrap()
+    }
+    fn square(tree: &mut TaffyTree<()>, height: Dimension) -> NodeId {
+        let style = Style { size: Size { width: auto(), height }, aspect_ratio: Some(1.0), ..Default::default() };
+        tree.new_leaf(style).unwrap()
+    }
+    let cases: [(&str, fn(&mut TaffyTree<()>) -> (Style, Vec<NodeId>), f32, Option<f32>); 11] = [
+        ("an item that wraps its lines", |tree| {
+            let items: Vec<_> = (0..4)
+                .map(|_| tree.new_leaf(Style { size: length(40.0), flex_shrink: 0.0, ..Default::default() }).unwrap())
+                .collect();
+            let wrap = tree.new_with_children(Style {
+                flex_direction: FlexDirection::Column,
+                flex_wrap: FlexWrap::Wrap,
+                max_size: Size { width: auto(), height: length(80.0) },
+                ..Default::default()
+            }, &items).unwrap();
+            (Style::default(), vec![wrap])
+        }, 40.0, None),
+        ("a keyword width under a fit-content maximum", |tree| {
+            let text = tree.new_leaf_with_context(Style {
+                size: Size { width: Dimension::max_content(), height: auto() },
+                max_size: Size { width: Dimension::fit_content(), height: auto() },
+                ..Default::default()
+            }, ()).unwrap();
+            (Style::default(), vec![text])
+        }, 40.0, None),
+        ("a keyword minimum width over a definite height", |tree| {
+            let square = square(tree, percent(1.0));
+            let item = block(tree, Style {
+                size: Size { width: length(10.0), height: length(100.0) },
+                min_size: Size { width: Dimension::min_content(), height: auto() },
+                ..Default::default()
+            }, &[square]);
+            (Style::default(), vec![item])
+        }, 100.0, None),
+        ("a height its bounds fix", |tree| {
+            let square = square(tree, percent(1.0));
+            let item = block(tree, Style {
+                min_size: Size { width: auto(), height: length(100.0) },
+                max_size: Size { width: auto(), height: length(100.0) },
+                ..Default::default()
+            }, &[square]);
+            (Style::default(), vec![item])
+        }, 0.0, None),
+        ("a stretched height", |tree| {
+            let square = square(tree, percent(1.0));
+            let stretched = Style { size: Size { width: auto(), height: Dimension::stretch() }, ..Default::default() };
+            let item = block(tree, stretched, &[square]);
+            (Style { size: Size { width: auto(), height: length(200.0) }, ..Default::default() }, vec![item])
+        }, 200.0, None),
+        ("a grown height", |tree| {
+            let square = square(tree, percent(1.0));
+            let item = block(tree, Style { flex_grow: 1.0, ..Default::default() }, &[square]);
+            (Style { size: Size { width: auto(), height: length(200.0) }, ..Default::default() }, vec![item])
+        }, 200.0, Some(0.0)),
+        ("a flex basis that stretches a ratio", |tree| {
+            let square = tree.new_leaf(Style { aspect_ratio: Some(1.0), ..Default::default() }).unwrap();
+            let based = Style { flex_basis: length(100.0), flex_shrink: 0.0, ..Default::default() };
+            let row = tree.new_with_children(based, &[square]).unwrap();
+            (Style::default(), vec![row])
+        }, 100.0, Some(0.0)),
+        ("a grid whose row sizes a ratio", |tree| {
+            let cell = tree.new_leaf(Style { size: Size { width: zero(), height: length(40.0) }, ..Default::default() }).unwrap();
+            let square = tree.new_leaf(Style { aspect_ratio: Some(1.0), ..Default::default() }).unwrap();
+            let grid = tree.new_with_children(Style {
+                display: Display::Grid,
+                rare: crate::style::RareStyle {
+                    grid_template_columns: vec![auto(), auto()],
+                    grid_template_rows: vec![percent(1.0)],
+                    ..crate::style::RareStyle::DEFAULT
+                }
+                .into(),
+                ..Default::default()
+            }, &[cell, square]).unwrap();
+            (Style::default(), vec![grid])
+        }, 40.0, None),
+        ("a leaf's percentage height", |tree| {
+            let text = tree.new_leaf_with_context(Style { size: Size { width: auto(), height: percent(1.0) }, ..Default::default() }, ()).unwrap();
+            (Style { size: Size { width: auto(), height: length(200.0) }, ..Default::default() }, vec![text])
+        }, 100.0, None),
+        ("a growing leaf", |tree| {
+            let text = tree.new_leaf_with_context(Style { flex_grow: 1.0, ..Default::default() }, ()).unwrap();
+            (Style { size: Size { width: auto(), height: length(200.0) }, ..Default::default() }, vec![text])
+        }, 100.0, None),
+        ("a leaf's flex basis", |tree| {
+            let text = tree.new_leaf_with_context(Style { flex_basis: length(120.0), ..Default::default() }, ()).unwrap();
+            (Style::default(), vec![text])
+        }, 60.0, None),
+    ];
+    let mut failures = Vec::new();
+    for (name, build, expected, chrome) in cases {
+        let mut tree = TaffyTree::<()>::new();
+        let (style, items) = build(&mut tree);
+        let column = tree.new_with_children(Style {
+            flex_direction: FlexDirection::Column,
+            size: Size { width: Dimension::min_content(), ..style.size },
+            ..style
+        }, &items).unwrap();
+        let root = block(&mut tree, Style { size: length(500.0), ..Default::default() }, &[column]);
+        tree.compute_layout_with_measure(root, Size::MAX_CONTENT, measure).unwrap();
+        let width = tree.layout(column).unwrap().size.width;
+        if width != expected {
+            let chrome = chrome.unwrap_or(expected);
+            failures.push(std::format!("{name}: {width}, the flex algorithm's {expected}, Chrome's {chrome}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// EXACT PATCH 84: a column's intrinsic width asked alone is the same after a two-axis answer as before it. Here
+// the two differ: the flex algorithm resolves the square's percentage height against its row's content height.
+#[test]
+fn a_column_s_intrinsic_width_does_not_depend_on_the_axes_asked_first() {
+    let mut tree = TaffyTree::<()>::new();
+    let tall = tree.new_leaf(Style { size: Size { width: auto(), height: length(20.0) }, ..Default::default() }).unwrap();
+    let square = tree.new_with_children(Style {
+        flex_direction: FlexDirection::Column,
+        size: Size { width: auto(), height: percent(1.0) },
+        aspect_ratio: Some(1.0),
+        ..Default::default()
+    }, &[tall]).unwrap();
+    let row = tree.new_with_children(Style::default(), &[square]).unwrap();
+    let column_style = Style { flex_direction: FlexDirection::Column, ..Default::default() };
+    let column = tree.new_with_children(column_style, &[row]).unwrap();
+    let width = |tree: &mut TaffyTree<()>| {
+        let space = Size::MIN_CONTENT;
+        tree.as_layout_tree().measure_child_size(
+            column, Size::NONE, Size::NONE, space, SizingMode::InherentSize, crate::AbsoluteAxis::Horizontal, Line::FALSE,
+        )
+    };
+    let alone = width(&mut tree);
+    tree.mark_dirty(column).unwrap();
+    let both = tree.as_layout_tree().measure_child_size_both(
+        column, Size::NONE, Size::NONE, Size::MIN_CONTENT, SizingMode::InherentSize, Line::FALSE,
+    ).width;
+    assert_eq!((alone, both, width(&mut tree)), (0.0, 20.0, 0.0));
+}

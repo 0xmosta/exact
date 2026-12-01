@@ -311,7 +311,16 @@ impl<NodeContext> CacheTree for TaffyTree<NodeContext> {
             return None;
         }
         let node = &self.nodes[node_id.into()];
-        let output = node.cache.get(input, self.layout_pass, node.style.aspect_ratio.is_some());
+        let exact_axis = node.style.aspect_ratio.is_some();
+        // EXACT PATCH 84: a column's intrinsic width alone may differ from the width a two-axis answer holds.
+        #[cfg(feature = "flexbox")]
+        let exact_axis = exact_axis
+            || input.axis == RequestedAxis::Horizontal
+                && node.style.display == Display::Flex
+                && node.style.flex_direction.is_column()
+                && node.style.flex_wrap == crate::style::FlexWrap::NoWrap
+                && matches!(input.available_space.width, AvailableSpace::MinContent | AvailableSpace::MaxContent);
+        let output = node.cache.get(input, self.layout_pass, exact_axis);
         if let Some(output) = output {
             if self.size_counts_enabled {
                 self.size_counts.borrow_mut().stored(node_id, input, &output, node.cache.size_answers());

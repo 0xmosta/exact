@@ -2589,3 +2589,52 @@ a `progress`, a text field and a textarea at a 60px font in a 200px
 scroller, at `width: 100%` and narrower, against Chrome 159's
 `scrollWidth`. Before the repair the scroller's width was 610 or 730 where
 Chrome's is 220.
+
+## Patch 84: a column's intrinsic width is its items' largest contribution — to upstream
+
+The min-content or max-content cross size of a single-line flex container is
+the largest min-content or max-content contribution of its items (CSS
+Flexbox §9.9.2). Asked for that width alone, Taffy laid the column out: each
+item's flex base size first, a height at the column's width, then each
+item's width at that height. `intrinsic_column_width` (`compute/flexbox.rs`)
+measures each in-flow item's width once instead (`InherentSize`, no height
+constraint); the item's padding and border floor its width, and its margins
+add to it. It applies to a single-line column asked for its width alone
+under a min-content or max-content constraint, without a ratio, replaced
+content, an overflow other than visible, or containment. In `bench/layout`'s
+feed, rows of an avatar beside a `flex: 1` column of wrapping texts, a
+changed text was measured seven times a layout, now four, and the layout
+takes 0.64 of the time it did. Most of the grid's ops, whose cells are
+columns, take 0.65 to 0.74 of theirs.
+
+The flex algorithm measures each item's width at the height the item flexes
+to, and that height can change the width. So the probe reads its items'
+styles before it measures any, and leaves the column to the flex algorithm
+for an item with a ratio, replaced content, or a keyword width, minimum
+width or maximum width; an item whose height comes from a flex basis or a
+bound, or is neither `auto` nor a length; an item that grows, or has
+children, in a column whose height is known or bounded; and an item with
+children that wraps its lines, or is a grid, whose columns can depend on its
+height (CSS Grid §11.1, step 3). Otherwise a measure function is taken to
+give a childless item the same width at the height the flex algorithm gives
+it as with none. A box further inside can still read the item's height: the
+flex algorithm resolves a percentage height in an item's child against the
+item's content height, and a ratio carries it to a
+width. There the width asked alone and the width of a two-axis answer differ,
+so `TaffyTree::cache_get` answers a single-line flex column's width under an
+intrinsic constraint only from an entry for the same axes, as patch 73 does
+for a box with a ratio. Alternating rows and columns no longer ask any box more
+than nine sizes, so the tests of patch 72 that need such a box nest wrapping
+containers instead.
+
+**Held by** `compute/flexbox/intrinsic_tests.rs`:
+`a_column_s_intrinsic_width_is_its_largest_item_contribution` (the probe
+against the column laid out at both constraints),
+`a_column_whose_items_could_read_their_heights_keeps_the_flex_algorithm`
+(eleven trees in which the probe answered otherwise, against the flex
+algorithm and, where it applies, Chrome 159) and
+`a_column_s_intrinsic_width_does_not_depend_on_the_axes_asked_first`; and the
+"flex column in a squeezed row" cases of
+`kernel/tests/it/fixtures/browser_intrinsic.tsv` against Chrome 159: a
+percentage height under the column's height that reaches a ratio, and a
+nested wrapping column.
