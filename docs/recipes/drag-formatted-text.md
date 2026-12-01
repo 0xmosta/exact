@@ -27,7 +27,8 @@ row draggable=true dataTransfer=DataTransfer(text=c.name, html=`<h2>${escapeHtml
   With `files`, each picture is also a file that Photos, Files and a
   page's upload take, and Notes takes the pictures without the text.
   With `pictures`, the drag is one item, the text with its pictures
-  inside: Notes takes both, and Photos and Files take nothing.
+  inside: Notes takes both, Ask Siri shows it as a document, and Photos
+  and Files take nothing.
 
 ## On Android, `text=` is not used
 
