@@ -689,7 +689,7 @@ impl NavPlace {
             if !self.is_route(attrs) || !sheet {
                 return err(
                     "lower-attr-value",
-                    "`navigationInspector` belongs on a sheet route (a route with `navigationPresentation=\"modal\"`): an expanded split on iOS shows that sheet as its inspector column",
+                    "`navigationInspector` belongs on a sheet route (a route with `navigationPresentation=\"modal\"`): an expanded split on iOS, a wide web split, or macOS shows that sheet as a trailing inspector column",
                     a.span,
                 );
             }
@@ -820,13 +820,16 @@ impl NavPlace {
         if matches!(self, NavPlace::PanelChild(..)) && self.is_route(attrs) {
             if let Some(a) = attrs.iter().find(|a| {
                 a.name == "navigationSplit"
-                    && !matches!(split_text(&a.value).as_deref(), Some("split" | "none"))
+                    && !split_text(&a.value).as_deref().is_some_and(|w| {
+                        matches!(w, "split" | "none")
+                            || exact_kernel::props::split_width(w).is_some()
+                    })
             }) {
                 // A placeholder written on the route is told where the box goes, as off a tab
                 let placeholder = (split_text(&a.value).as_deref() == Some("placeholder"))
                     .then(|| format!(" `\"placeholder\"` marks a box, not a route, which it would hide. {PLACEHOLDER}"))
                     .unwrap_or_default();
-                return err("lower-tab-split", format!("a tab is a split or a stack by construction: write the literal \"split\" or \"none\" for `navigationSplit`, or leave it out. To offer both, declare two tabs or two routes.{placeholder}"), a.span);
+                return err("lower-tab-split", format!("a tab is a split or a stack by construction: write the literal \"split\", \"none\", or a width in px (for example, \"320\") for `navigationSplit`, or leave it out. To offer both, declare two tabs or two routes.{placeholder}"), a.span);
             }
         }
         // @ref LLP 1127 D12 — what a split shows again after a compact Back is one of two words, in a computed

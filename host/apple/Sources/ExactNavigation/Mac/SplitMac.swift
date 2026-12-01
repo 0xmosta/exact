@@ -94,6 +94,10 @@ final class SplitHost {
     }
     private(set) var shown: Shown?
     private var inspector: RouteInspector?
+    /// A `navigationPresentation="modal" navigationInspector=true` route projected into AppKit's trailing inspector column (LLP 1127 D14).
+    private(set) weak var presentedInspector: NodeView?
+    /// That inspector route while the window's split view controller holds this session.
+    var activeInspectorRoute: NodeView? { capable ? presentedInspector : nil }
     /// The selected stack's first route, which projects the page's split item (LLP 1123 D15); nil
     /// while that route is a sheet or there is no stack.
     private(set) weak var pageRoute: NodeView?
@@ -234,6 +238,7 @@ final class SplitHost {
     /// runner knows no block.
     func reset() {
         inspector = nil
+        presentedInspector = nil
         pageRoute = nil
         controller?.showInspector(nil, node: nil)
         for entry in held.values { entry.route.removeFromSuperview() }
@@ -246,6 +251,15 @@ final class SplitHost {
     }
 
     private static func sheet(_ route: NodeView) -> Bool { NavigationRules.presents(route.props["navigationPresentation"]) }
+
+    private func inspectorRoute(in routes: [NodeView], selected: Int) -> NodeView? {
+        guard !painted, capable || onWanted != nil, selected > 0, routes.indices.contains(selected) else { return nil }
+        let route = routes[selected]
+        guard route.props["navigationPresentation"] == "modal",
+              route.props["navigationInspector"] == "true",
+              !routes[..<selected].contains(where: Self.sheet) else { return nil }
+        return route
+    }
 
     /// A batch's split rule (`Batch.split`), as navigation projects it: the
     /// newest the runtime made is the one main keeps (LLP 1072 T2). The batch's
@@ -294,8 +308,13 @@ final class SplitHost {
     func read(root: NodeView, routes: [NodeView], selected: Int) {
         defer { schedule() }
         pageRoute = routes.first.flatMap { Self.sheet($0) ? nil : $0 }
+        presentedInspector = inspectorRoute(in: routes, selected: selected)
         let page = routes.prefix(max(0, selected + 1)).prefix(while: { !Self.sheet($0) }).last
-        inspector = painted ? nil : page.flatMap { presenter.routeInspectors[$0.id] }
+        if let route = presentedInspector {
+            inspector = RouteInspector(route: route.id, view: route.id, width: 320, minimum: 260, maximum: 480)
+        } else {
+            inspector = painted ? nil : page.flatMap { presenter.routeInspectors[$0.id] }
+        }
         if inspector != nil { wantController() }
         guard !painted, let list = routes.first, routes.indices.contains(selected), !Self.sheet(list),
               let rule = ask(list) else {
@@ -344,6 +363,7 @@ final class SplitHost {
     /// No navigation root, or no stack its key names: nothing splits.
     func readNone() {
         inspector = nil
+        presentedInspector = nil
         pageRoute = nil
         shown = nil
         schedule()
@@ -364,8 +384,8 @@ final class SplitHost {
         // The pane's routes, its placeholder and whether it splits: what the window's bar reads of it
         // (its beside header's buttons, the divider's separator). A change is presented with no batch.
         let before = paneState
-        let aside = capable ? inspector.flatMap { presenter.views[$0.view] } : nil
-        controller?.showInspector(inspector, node: aside)
+        let aside = capable ? (presentedInspector ?? inspector.flatMap { presenter.views[$0.view] }) : nil
+        controller?.showInspector(inspector, node: aside, routeDriven: presentedInspector != nil)
         defer { controller?.applyItemControls() }
         // A painted popover goes where its invoker now is: the pane or the page.
         defer {

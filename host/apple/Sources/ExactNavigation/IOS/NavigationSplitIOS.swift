@@ -23,7 +23,7 @@ extension NavigationHost {
         guard !ExactEnv.authoredChrome, let root, let session = presenter.session else { return .some(nil) }
         // The tab or window can have a custom primary. An explicit split
         // still uses the runner's row associations when it finds a list.
-        let requested = tabWantsSplit(root) ? StackSplit(asked: true, list: nil, width: nil, rows: [:]) : nil
+        let requested = tabWantsSplit(root) ? StackSplit(asked: true, list: nil, width: Self.tabSplitWidth(root.node.props["navigationSplit"]), rows: [:]) : nil
         let retained = split?.list.stackRoutes.first === root ? split?.listNode ?? 0 : 0
         let results = candidateSearchResult(in: root)?.id ?? 0
         if let heard = heardSplit, heard.read.view == root.node.id, heard.read.retained == retained, heard.read.results == results { return .some(Self.admitted(heard.rule) ?? requested) }

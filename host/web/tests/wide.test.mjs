@@ -1000,3 +1000,42 @@ check('nested navigation roots naming one Back control id leave each other\'s ma
     expect(await evaluate(quietMarks)).toBe(0);
   });
 }, 60000);
+
+// LLP 1127 D14 & D19 (r45): a modal route with `navigationInspector=true` projects as a non-modal trailing column
+// beside a wide split when room fits (`splitDetail + 320 + 320`), falling back to a modal sheet below that width.
+check('navigationInspector projects as a trailing non-modal column when wide enough and falls back to a sheet', async () => {
+  const insp = `<div navigationKey="3" id="r3" navigationPresentation="modal" data-navigationinspector="true" style="${abs}"><header><button id="back" data-exact-on="press" onclick="select(2)">Close</button><h2>Info</h2></header><button id="insp-btn">Inside</button></div>`;
+  const tabbed = `<main id="nav" navigationKey="3" navigationBack="back" style="width:100%;height:100%;display:flex;flex-direction:column;position:relative">
+    <div id="panels" style="flex:1 1 0%;min-height:0;position:relative">
+      <div role="tabpanel" id="p1" style="${abs}">${list('r1', 1)}${detail('r2', 2)}${insp}</div>
+      <div role="tabpanel" id="p2" style="${abs}">${list('t1', 10, false)}</div>
+    </div>${BAR}</main>`;
+  await inChrome(page(tabbed), async (evaluate, size) => {
+    // 1280px wide with 240px sidebar -> 1040px container >= 320 + 320 + 320 (960px): 3 columns, all live, no scrim.
+    expect(await evaluate(`[document.getElementById('r3').getAttribute('data-exact-split'), box('r1'), box('r2'), box('r3'), shown('r1'), shown('r2'), shown('r3'), document.getElementById('p1').getAttribute('data-exact-scrim'), document.getElementById('bar').inert, off()]`))
+      .toEqual(['inspector', [240, 0, 320, 800], [560, 0, 400, 800], [960, 0, 320, 800], true, true, true, null, false, ['p2']]);
+    // Escape while focus is outside the inspector leaves it open; inside the inspector closes it via its Back control.
+    await evaluate(`document.getElementById('r1-ada').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    expect(await evaluate(`document.getElementById('nav').getAttribute('navigationKey')`)).toBe('3');
+    await evaluate(`document.getElementById('insp-btn').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    expect(await evaluate(`document.getElementById('nav').getAttribute('navigationKey')`)).toBe('2');
+    await evaluate(`select('3')`);
+    // Narrow to 1100px -> 860px container < 960px: falls back to modal sheet with scrim and inert list/detail/tab bar.
+    await size(1100);
+    expect(await evaluate(`[document.getElementById('r3').hasAttribute('data-exact-split'), shown('r1'), shown('r2'), shown('r3'), document.getElementById('p1').getAttribute('data-exact-scrim'), document.getElementById('bar').inert]`))
+      .toEqual([false, false, false, true, 'on', true]);
+    // Widen back to 1280px: returns to 3rd column cleanly.
+    await size(1280);
+    expect(await evaluate(`[document.getElementById('r3').getAttribute('data-exact-split'), box('r2'), box('r3'), shown('r1'), shown('r2'), document.getElementById('p1').getAttribute('data-exact-scrim'), document.getElementById('bar').inert]`))
+      .toEqual(['inspector', [560, 0, 400, 800], [960, 0, 320, 800], true, true, 'off', false]);
+  }, 1280);
+  // Explicit width `navigationSplit="440"` -> fits 3 columns at 1080px (440 + 320 + 320), sheet at 1079px.
+  const custom = `<main id="nav" navigationKey="3" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1, true, 'navigationSplit="440"')}${detail('r2', 2)}${insp}</main>`;
+  await inChrome(page(custom), async (evaluate, size) => {
+    expect(await evaluate(`[document.getElementById('r3').getAttribute('data-exact-split'), box('r1'), box('r2'), box('r3')]`))
+      .toEqual(['inspector', [0, 0, 440, 800], [440, 0, 320, 800], [760, 0, 320, 800]]);
+    await size(1079);
+    expect(await evaluate(`[document.getElementById('r3').hasAttribute('data-exact-split'), shown('r1'), shown('r2'), document.getElementById('nav').getAttribute('data-exact-scrim')]`))
+      .toEqual([false, false, false, 'on']);
+  }, 1080);
+}, 60000);

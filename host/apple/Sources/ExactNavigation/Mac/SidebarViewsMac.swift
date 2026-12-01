@@ -44,6 +44,8 @@ public final class ExactSidebarController: NSSplitViewController {
         splitViewItems.indices.dropLast().last { !splitViewItems[$0].isCollapsed }
     }
     private var configuringInspector = false
+    /// Whether the current inspector item projects a `navigationInspector=true` modal route (LLP 1127 D14).
+    private var inspectorRouteDriven = false
     private var inspectorWidthKey: String? { autosave.map { "Exact Inspector Width " + $0 } }
     private var inspectorHiddenKey: String? { autosave.map { "Exact Inspector Hidden " + $0 } }
     private lazy var inspectorWidth: Double? = inspectorWidthKey.flatMap { UserDefaults.standard.object(forKey: $0) as? Double }
@@ -235,7 +237,7 @@ public final class ExactSidebarController: NSSplitViewController {
         exactView.fit() // the window's width may have changed beside a page that kept its own
     }
 
-    func showInspector(_ shape: RouteInspector?, node: NodeView?) {
+    func showInspector(_ shape: RouteInspector?, node: NodeView?, routeDriven: Bool = false) {
         guard !configuringInspector else { return }
         configuringInspector = true
         defer { configuringInspector = false }
@@ -246,6 +248,7 @@ public final class ExactSidebarController: NSSplitViewController {
             presenter.keyViewLoopStale = true
         }
         guard let shape, let node else {
+            inspectorRouteDriven = false
             if let item = inspectorItem {
                 NSLayoutConstraint.deactivate(inspectorPins)
                 inspectorPins = []
@@ -276,8 +279,15 @@ public final class ExactSidebarController: NSSplitViewController {
         if item.minimumThickness != min { item.minimumThickness = min }
         if item.maximumThickness != max { item.maximumThickness = max }
         let changed = inspectorNode !== node
+        let wasRouteDriven = inspectorRouteDriven
+        inspectorRouteDriven = routeDriven
         if installing { addSplitViewItem(item) }
         guard let pane = inspectorPane else { return }
+        if routeDriven {
+            if item.isCollapsed { item.isCollapsed = false }
+        } else if installing || wasRouteDriven {
+            item.isCollapsed = inspectorHidden
+        }
         if changed {
             inspectorNode = node
             if !item.isCollapsed, view.window != nil, let divider = inspectorDivider {
@@ -287,7 +297,6 @@ public final class ExactSidebarController: NSSplitViewController {
                                       ofDividerAt: divider)
                 splitView.layoutSubtreeIfNeeded()
             }
-            if installing { item.isCollapsed = inspectorHidden }
             let size = CGSize(width: pane.bounds.width > 0 ? pane.bounds.width : shape.width,
                               height: pane.bounds.height > 0 ? pane.bounds.height : view.bounds.height)
             presenter.blocks.show(node, in: pane, block: HostBlock(width: .fill(size.width), height: .fill(size.height)),
@@ -317,6 +326,10 @@ public final class ExactSidebarController: NSSplitViewController {
 
     public override func toggleInspector(_ sender: Any?) {
         guard let item = inspectorItem else { return }
+        if inspectorRouteDriven, let route = inspectorNode {
+            _ = exactView.session.presenter.navigationHost.dismiss(route)
+            return
+        }
         inspectorHidden = !item.isCollapsed
         if let key = inspectorHiddenKey { UserDefaults.standard.set(inspectorHidden, forKey: key) }
         if inspectorHidden, let width = inspectorItem?.viewController.view.frame.width, width > 0 {

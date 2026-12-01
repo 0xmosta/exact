@@ -419,13 +419,14 @@ fn a_tab_split_is_literal_and_an_untabbed_stack_can_still_bind_it() {
         "",
         r#"navigationSplit="none""#,
         r#"navigationSplit="split""#,
+        r#"navigationSplit="280""#,
+        r#"navigationSplit=280"#,
     ] {
         contract::compile(&tab.replace(r#"navigationSplit="split""#, value)).unwrap();
     }
     for value in [
         r#"(e.name == "library" ? "split" : "none")"#,
-        "280",
-        r#""280""#,
+        r#"(e.name == "library" ? "280" : "none")"#,
     ] {
         let error = contract::compile(&tab.replace(
             r#"navigationSplit="split""#,

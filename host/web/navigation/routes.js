@@ -5,7 +5,7 @@ import { contentScroller, offerPage, projected } from "./page-scroll.js";
 import { agentParameters } from "./agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
-import { sheetsLeft, slideAway, slidesEnd, stackSheets } from "./sheet-stack.js";
+import { inspectorColumn, sheetsLeft, slideAway, slidesEnd, stackSheets } from "./sheet-stack.js";
 import { placeEdge } from "./split-motion.js";
 import { routePopover } from "./route-popovers.js";
 import { misplaced, placeOf, replaces } from "./history-replace.js";
@@ -428,8 +428,10 @@ function detailRows(routes, found) {
 function unselectedWithin(nav, keepList) {
   const key = nav.getAttribute("navigationKey"), panels = panelsOf(nav), stacks = panels.length ? panels.map(routesIn) : [routesIn(nav)];
   const at = stacks.findIndex((routes) => routes.some((r) => r.getAttribute("navigationKey") === key)), routes = stacks[at] ?? [], top = routes.find((r) => r.getAttribute("navigationKey") === key);
-  const beside = keepList && routes[0]?.getAttribute("data-exact-split") === "list" && !sheet(top) ? routes[0] : top;
-  return at < 0 ? [] : [...panels.filter((_, i) => i !== at), ...routes.filter((r) => r !== top && r !== beside)];
+  const inspecting = keepList && top?.getAttribute("data-exact-split") === "inspector";
+  const beside = keepList && routes[0]?.getAttribute("data-exact-split") === "list" && (!sheet(top) || inspecting) ? routes[0] : top;
+  const detail = inspecting ? routes.findLast((r, i) => i > 0 && i < routes.indexOf(top) && r.getAttribute("data-exact-split") === "detail") : top;
+  return at < 0 ? [] : [...panels.filter((_, i) => i !== at), ...routes.filter((r) => r !== top && r !== beside && r !== detail)];
 }
 export function unselected(nav) {
   return unselectedWithin(nav, true);
@@ -752,14 +754,18 @@ function readProjections(root, log) {
       // The selected stack shows the route the root names; another keeps its top laid out.
       const selected = stack === at ? routes.findIndex(named(key)) : routes.length - 1;
       // A route pushed inside a sheet is presented as that sheet is: what the sheet covers shows beneath it.
-      const host = sheetAt(routes, selected), presented = host >= 0 ? host : selected;
-      const found = splitOf(routes), live = found.width && !sheet(routes[presented]);
+      const host = sheetAt(routes, selected), presented = host >= 0 ? host : selected, over = routes.map(overPage);
+      const found = splitOf(routes), inspector = SPLITS && SHEETS && found.width ? inspectorColumn(routes, selected, presented, over, found.detail) : -1;
+      const live = found.width && (!sheet(routes[presented]) || inspector >= 0);
+      const detailLive = inspector >= 0 ? routes.findLastIndex((r, i) => i > 0 && i < inspector && !sheet(r) && sheetAt(routes, i) < 0) : -1;
       return {
         selected,
         presented,
         found,
+        inspector,
+        detailLive,
         live,
-        over: routes.map(overPage),
+        over,
         headers: BARS ? routes.map((route) => {
           const header = headerOf(route), style = header && getComputedStyle(header);
           return style && style.display !== "none" ? { rtl: style.direction === "rtl" } : null;
@@ -768,7 +774,7 @@ function readProjections(root, log) {
     });
     const leaving = [
       ...panels.filter((_, index) => index !== at),
-      ...stacks.flatMap((routes, stack) => routes.filter((_, index) => index !== facts[stack].selected && !(facts[stack].live && index === 0)))
+      ...stacks.flatMap((routes, stack) => routes.filter((_, index) => index !== facts[stack].selected && !(facts[stack].live && index === 0) && index !== facts[stack].detailLive))
     ];
     Object.assign(projection, { key, at, facts, leaving });
   }
@@ -1130,6 +1136,7 @@ export const navigation = {
     // @ref LLP 1115.000 D4.14 — symbols and images inside pressables do not start picture drags.
     if (TABS || SPLITS) {
       globalThis.matchMedia?.(WIDE).addEventListener?.("change", () => navigation.project(root, log));
+      if (SPLITS && SHEETS) addEventListener("resize", () => { if (root?.querySelector('[data-navigationinspector="true"],[navigationInspector="true"]')) navigation.project(root, log); });
       onFold(() => navigation.project(root, log));
     }
     addEventListener("popstate", (event) => {
@@ -1177,7 +1184,7 @@ export const navigation = {
         // A route pushed inside a sheet goes Back to the route before it in the sheet, as Android's Back does there.
         for (const nav of [...root.querySelectorAll("[navigationBack]")].reverse()) {
           const route = selectedRoute(nav), routes = routesOf(nav), inSheet = route && sheetAt(routes, routes.indexOf(route)) >= 0;
-          if (!(inSheet || sheet(route)) || inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
+          if (!(inSheet || sheet(route)) || (route?.getAttribute("data-exact-split") === "inspector" && !route.contains(document.activeElement)) || inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
             continue;
           }
           event.preventDefault();
@@ -1320,42 +1327,44 @@ export const navigation = {
         }
       }
       for (const [stack, routes] of stacks.entries()) {
-        const { selected, presented, found, live, over, headers } = facts[stack], split = found.width;
+        const { selected, presented, found, live, over, headers, inspector, detailLive } = facts[stack], split = found.width;
         if (stack === at) {
           const before = shownRoutes.get(nav) ?? [], showing = routes.slice(0, selected + 1);
           shownRoutes.set(nav, showing);
           shown.set(nav, showing.map((route) => route.getAttribute("navigationKey")));
-          if (SHEETS && sheet(routes[selected]) && !before.includes(routes[selected])) {
+          if (SHEETS && sheet(routes[selected]) && inspector < 0 && !before.includes(routes[selected])) {
             slidesEnd(viewParent(routes[selected]));
           }
         }
-        const modal = over[presented], beneath = routes.findLastIndex((r, i) => i < presented && !over[i]);
+        const modal = over[presented] && inspector < 0, beneath = routes.findLastIndex((r, i) => i < presented && !over[i]);
         // a popover route the browser presents is nonmodal: the page under it stays live, with no scrim
-        const popover = SHEETS && stack === at && routePopover(nav, routes, presented, selected, { back: (route) => sheetBack(nav, route), project: () => navigation.project(root, log), find: liveById });
+        const popover = SHEETS && stack === at && inspector < 0 && routePopover(nav, routes, presented, selected, { back: (route) => sheetBack(nav, route), project: () => navigation.project(root, log), find: liveById });
         if (SHEETS) {
-          setScrim(panels[stack] ?? nav, shownAs(routes[presented]) === "modal" && !popover);
+          setScrim(panels[stack] ?? nav, shownAs(routes[presented]) === "modal" && !popover && inspector < 0);
         }
         if (stack === at && list) {
-          setInert(list, sheet(routes[presented]) && !popover || !!list.authoredInert);
+          setInert(list, sheet(routes[presented]) && !popover && inspector < 0 || !!list.authoredInert);
         }
         // a sheet is modal: the root's tab bar is inert beneath it, as the route it covers is (LLP 1115.000 D4.5)
         // The sheet each route shows in, and the sheets something shown is in.
-        const shownIn = routes.map((r, i) => sheetAt(routes, i));
+        const shownIn = routes.map((r, i) => i === inspector ? -1 : sheetAt(routes, i));
         const inUse = SHEETS && new Set(shownIn.filter((s, i) => s >= 0 && (i === selected || live && i === 0 || modal && (i >= beneath && i < presented || split > 0 && i === 0))));
         for (const [index, route] of routes.entries()) {
-          const active = index === selected || live && index === 0;
+          const active = index === selected || live && index === 0 || inspector >= 0 && index === detailLive;
           const covered = modal && (index >= beneath && index < presented || split > 0 && index === 0);
           // a sheet shows what it sits over: the page (in the strip above a narrow sheet) and any sheets between, which only the top one dims
           route.style.visibility = active || covered || heldRoutes.has(route) ? "" : "hidden";
           route.toggleAttribute("data-exact-covered", covered && !popover);
           setInert(route, !active && !(popover && covered) || arrivingRoutes.has(route) || !!route.authoredInert);
-          const column = !split ? null : index === 0 ? "list" : sheet(route) || shownIn[index] >= 0 ? null : "detail";
+          const column = !split ? null : index === 0 ? "list" : index === inspector ? "inspector" : sheet(route) || shownIn[index] >= 0 ? null : "detail";
           if (route.getAttribute("data-exact-split") !== column) {
             column ? route.setAttribute("data-exact-split", column) : route.removeAttribute("data-exact-split");
           }
+          route.toggleAttribute("data-exact-split-inspector", column === "detail" && inspector >= 0);
           route.style.setProperty("--exact-split", column ? `${split}px` : "");
           route.style.setProperty("--exact-split-detail", column ? `${found.detail}px` : "");
-          SPLITS && placeEdge(route, column === "list" ? split : column ? found.detail : null);
+          SPLITS && placeEdge(route, column === "list" ? split : column === "detail" ? found.detail : null);
+          route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
           sheetFrame(routes, index, shownIn, inUse, selected);
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
           clearBar(route);
@@ -1366,7 +1375,7 @@ export const navigation = {
           continue;
         }
         // A split's detail shown is the top, or the route a sheet covers; its row is the one whose press pushed it, or pushed a route beneath it in its column, else (a detail the app opened itself, at launch or after Back) the row the app says is current.
-        const detail = split ? routes.findLastIndex((r, i) => i > 0 && i <= selected && !sheet(r) && sheetAt(routes, i) < 0) : -1;
+        const detail = split ? routes.findLastIndex((r, i) => i > 0 && i <= selected && !sheet(r) && shownIn[i] < 0) : -1;
         let row = null;
         for (let i = detail; i > 0 && !row; i--) {
           row = rowOf.get(routes[i])?.isConnected ? rowOf.get(routes[i]) : null;
@@ -1391,10 +1400,12 @@ export const navigation = {
         if (own) { own.toggleAttribute("data-exact-split-placeholder", empty); marked.set(own, routes[0]); placeEdge(own, empty ? found.detail : null); }
         box?.toggleAttribute("data-exact-split-empty", empty && !own);
         box && placeEdge(box, empty && !own ? found.detail : null);
+        box?.toggleAttribute("data-exact-split-inspector", empty && inspector >= 0);
         if (empty) {
           box.style.setProperty("--exact-split", `${split}px`);
           box.style.setProperty("--exact-split-detail", `${found.detail}px`);
-          own && routes[0].style.setProperty("--exact-split-pane", `${(routes[0].offsetParent ?? box).clientWidth - found.detail}px`);
+          box.style.setProperty("--exact-split-inspector", inspector >= 0 ? "320px" : "");
+          own && routes[0].style.setProperty("--exact-split-pane", `${(routes[0].offsetParent ?? box).clientWidth - found.detail - (inspector >= 0 ? 320 : 0)}px`);
         }
       }
     }

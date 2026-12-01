@@ -112,9 +112,20 @@ final class PendingTab: UIViewController {
 }
 
 extension NavigationHost {
+    static func tabSplitWidth(_ said: String?) -> Double? {
+        guard let said, !said.isEmpty, said.count <= 6, said.first != "0",
+              said.allSatisfy(\.isASCII), said.allSatisfy(\.isNumber),
+              let value = Double(said), value >= 1 else { return nil }
+        return value
+    }
+
+    static func tabSplitAsked(_ said: String?) -> Bool {
+        said == "split" || tabSplitWidth(said) != nil
+    }
+
     func tabWantsSplit(_ route: RouteController?) -> Bool {
         UIDevice.current.userInterfaceIdiom == .pad && !ExactEnv.authoredChrome &&
-            route?.node.props["navigationSplit"] == "split" &&
+            Self.tabSplitAsked(route?.node.props["navigationSplit"]) &&
             !NavigationRules.presents(route?.node.props["navigationPresentation"])
     }
 
@@ -147,7 +158,7 @@ extension NavigationHost {
     func makeTabStack(_ panel: UInt32, _ routes: [RouteController], navigation: Bool) -> UIViewController {
         if tabWantsSplit(routes.first) {
             // The tab's first route asked (LLP 1127 D19), whatever the runner has yet answered
-            let requested = StackSplit(asked: true, list: nil, width: nil, rows: [:])
+            let requested = StackSplit(asked: true, list: nil, width: Self.tabSplitWidth(routes.first?.node.props["navigationSplit"]), rows: [:])
             let rule = splitRule(routes.first) ?? nil
             let columns = makeSplit(first: routes, rule: rule ?? requested)
             tabSplits[panel] = columns

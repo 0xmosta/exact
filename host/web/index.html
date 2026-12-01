@@ -278,6 +278,8 @@
   #exact-root :is([data-exact-split], [data-exact-split-empty], [data-exact-split-placeholder]) { --exact-split-move: 0px; }
   #exact-root [data-exact-split="list"] { inset-inline-end: auto !important; box-sizing: border-box !important; width: calc(var(--exact-split, 320px) + var(--exact-split-move)) !important; }
   #exact-root [data-exact-split="detail"] { inset-inline-start: calc(var(--exact-split-detail, var(--exact-split, 320px)) + var(--exact-split-move)) !important; }
+  #exact-root [data-exact-split="detail"][data-exact-split-inspector] { inset-inline-end: var(--exact-split-inspector, 320px) !important; }
+  #exact-root [data-exact-split="inspector"] { position: absolute !important; inset-block: 0 !important; inset-inline-start: auto !important; inset-inline-end: 0 !important; margin: 0 !important; box-sizing: border-box !important; width: var(--exact-split-inspector, 320px) !important; height: auto !important; max-height: none !important; z-index: auto; border-radius: 0; box-shadow: none; translate: none; transition: none; }
   /* LLP 1116.006 D2: a split showing no detail fills the detail pane with one quiet line, centred, in the secondary
      label's colour, which asks for a choice as a web app's empty pane does, where an iPad's says "No Selection" (in
      English: the web host has no strings table of its own; LLP 1115.000 D4.16). The root
@@ -287,6 +289,7 @@
      moves, its far edge stays at the pane's end. The lowerer hides that box
      wherever no split shows it (a phone, a detail shown, a host that does not split). */
   #exact-root [data-exact-split-empty]::before { content: "Select an item"; position: absolute; inset: 0; inset-inline-start: calc(var(--exact-split-detail, var(--exact-split, 320px)) + var(--exact-split-move)); display: flex; align-items: center; justify-content: center; padding: 16px; color: var(--exact-secondary-label); font-size: 1.25rem; text-align: center; pointer-events: none; }
+  #exact-root [data-exact-split-empty][data-exact-split-inspector]::before { inset-inline-end: var(--exact-split-inspector, 320px); }
   #exact-root [data-exact-split-placeholder] { display: flex !important; position: absolute !important; inset-block: 0 !important; inset-inline: calc(var(--exact-split-detail) + var(--exact-split-move)) auto !important; box-sizing: border-box !important; width: calc(var(--exact-split-pane) - var(--exact-split-move)) !important; height: auto !important; margin: 0 !important; }
   :where(#exact-root [data-exact-split-placeholder]) { flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
   /* Explicit glass styles retain their material when disabled. */

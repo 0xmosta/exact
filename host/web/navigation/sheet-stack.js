@@ -333,9 +333,32 @@ export function sheetGone(route) {
  * that are gone goes here. */
 export const sheetsLeft = sweep;
 
+const INSPECTOR_WIDTH = 320, INSPECTOR_MIN_DETAIL = 320;
+/** Whether the top modal route projects as a trailing non-modal inspector column beside the split (LLP 1127 D14).
+ * Returns the route's index in `routes` or `-1` when it stays a modal sheet (narrow container, nested modal, or not marked). */
+export function inspectorColumn(routes, selected, presented, over, splitDetail) {
+  if (presented <= 0 || presented !== selected || splitDetail <= 0) {
+    return -1;
+  }
+  const route = routes[presented];
+  if (!route || route.getAttribute("navigationPresentation") !== "modal") {
+    return -1;
+  }
+  if ((route.getAttribute("data-navigationinspector") ?? route.getAttribute("navigationInspector")) !== "true") {
+    return -1;
+  }
+  for (let i = 1; i < presented; i++) {
+    if (over[i]) {
+      return -1;
+    }
+  }
+  const box = routes[0].offsetParent ?? viewParent(routes[0]);
+  return (box?.clientWidth ?? 0) >= splitDetail + INSPECTOR_MIN_DETAIL + INSPECTOR_WIDTH ? presented : -1;
+}
+
 const leavingSheets = new Set();
 export function slideAway(el) {
-  if (typeof matchMedia !== "function" || typeof HTMLTextAreaElement !== "function" || el.nodeType !== 1 || !["modal", "popover"].includes(el.getAttribute("navigationPresentation")) || el.hasAttribute("data-exact-route-popover") || el.hasAttribute("data-exiting") || !el.isConnected || el.querySelector("audio, video, dialog[open], :popover-open") || "createValueRange" in HTMLTextAreaElement.prototype && el.querySelector("textarea[data-decorations]") || getComputedStyle(el).position !== "fixed" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (typeof matchMedia !== "function" || typeof HTMLTextAreaElement !== "function" || el.nodeType !== 1 || !["modal", "popover"].includes(el.getAttribute("navigationPresentation")) || el.hasAttribute("data-exact-route-popover") || el.getAttribute("data-exact-split") === "inspector" || el.hasAttribute("data-exiting") || !el.isConnected || el.querySelector("audio, video, dialog[open], :popover-open") || "createValueRange" in HTMLTextAreaElement.prototype && el.querySelector("textarea[data-decorations]") || getComputedStyle(el).position !== "fixed" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
     return false;
   }
   if (el.parentElement?.hasAttribute("data-exact-list-item")) {

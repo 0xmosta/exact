@@ -9,6 +9,13 @@ public struct RouteInspector: Equatable {
     package let width: Double
     package let minimum: Double?
     package let maximum: Double?
+    package init(route: UInt32, view: UInt32, width: Double, minimum: Double?, maximum: Double?) {
+        self.route = route
+        self.view = view
+        self.width = width
+        self.minimum = minimum
+        self.maximum = maximum
+    }
 }
 
 extension BatchReader {
