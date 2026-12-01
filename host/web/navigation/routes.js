@@ -807,12 +807,13 @@ function appBarBack(nav, routes, index, shown, headerFact, bar) {
     button.hidden = !drawn || control?.matches(":disabled") && !nav.closest("[aria-busy=\"true\"]") || route.contains(inertAncestor(control)?.parentElement ?? null);
   }
   if (!button || button.hidden) {
-    return;
+    return void header.removeAttribute("data-exact-back-word");
   }
   button.toggleAttribute("data-rtl", headerFact ? headerFact.rtl : getComputedStyle(header).direction === "rtl");
   const words = control ? control.textContent.trim() : titleOf(routes[index - 1]), english = /^en\b/i.test(document.documentElement.lang || "en");
   const label = control ? words.length <= 14 ? words : english ? "Back" : "" : english ? "Back" : "", name = control ? control.getAttribute("aria-label") || words || "Back" : !english ? words || "Back" : words ? `Back to ${words}` : "Back";
   button.lastChild.hidden = !label;
+  header.toggleAttribute("data-exact-back-word", !!label); // a word beside the title, which neutral.css's `:has()` cannot see here
   if (button.lastChild.textContent !== label) {
     button.lastChild.textContent = label;
   }

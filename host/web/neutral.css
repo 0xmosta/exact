@@ -371,7 +371,7 @@
   /* A level-1 heading in a route's bar stands where iOS draws its large title, in a bar that collapses as the page
      scrolls. The web's bar never collapses, so the title keeps its level's size (`title1`, LLP 1115 D3) and takes at
      least the large title's line, centred in it by equal margins: the bar is as tall as with the large title, and the
-     title stays centred beside the bar's buttons. The line uses iOS's large-title line height, 1.2 (about 41 pt for
+     title's line stays centred in the bar. The line uses iOS's large-title line height, 1.2 (about 41 pt for
      its 34 pt). Wasm supplies the large title's size from the kernel's ramp at the current root; the JS target uses
      the style's proportional `rem` size. A title with no text yet keeps the line, and so does a smaller size
      or line height the author writes, as on iOS, where the bar reads neither. Margins leave the heading's box to the
@@ -448,6 +448,26 @@
      over a neighbour or pushing the bar's buttons off the screen, as UIKit's navigation bar truncates its title.
      Unsaid only: an author's own `white-space`, `overflow` or `text-overflow` wins. */
   :where(#exact-root :is([navigationkey], :is([navigationPresentation="modal"], [navigationPresentation="popover"]), :is([navigationkey], :is([navigationPresentation="modal"], [navigationPresentation="popover"])) > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) :where(h1, h2, h3, h4, h5, h6, [role="heading"]) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* A word beside a bar's title shares the title's middle. Centred by their boxes, a button's word and a larger title
+     keep their capitals' middles level, as the system font sets its capitals in the middle of its line, but not their
+     baselines, and the word reads as sitting high. So in a route's bar that holds a word the title rises by half of how
+     much further its capitals reach above its x-height than the bar's text's do, which gives the two x-heights one
+     middle, the line CSS takes as the middle of text (`vertical-align: middle`, CSS 2.1 §10.8.1). A word is a button's
+     among the header's own children, other than the author's Back control the bar hides (`data-exact-bar-back`), or the
+     words of the Back the bar draws (`data-exact-back-word`, navigation.js); a title is a heading among them. The bar's
+     text is measured on the header, whose font its buttons inherit (`--exact-bar-cap`, `--exact-bar-ex`). The rise
+     (`--exact-title-rise`) is a `translate`, which an author's own replaces whole; it moves no box, so the bar's layout
+     and the kernel's (`neutral_title_layout`) stay as they are, but it makes the title a stacking context, painted over
+     what it overlaps. So a bar of a modal or a popover route is left alone, as one may be laid out as a dialog with its
+     title over its close button. */
+  @property --exact-bar-cap { syntax: "<length>"; inherits: true; initial-value: 0px; }
+  @property --exact-bar-ex { syntax: "<length>"; inherits: true; initial-value: 0px; }
+  @property --exact-title-rise { syntax: "<length>"; inherits: false; initial-value: 0px; }
+  :where(#exact-root :is([navigationkey], [navigationkey] > [data-exact-list-item]):not([navigationPresentation="modal"], [navigationPresentation="popover"], :is([navigationPresentation="modal"], [navigationPresentation="popover"]) > *) > header[data-exact-bar]:is([data-exact-back-word], :has(> button:not([data-exact-bar-back]) > [data-exact-text]:not(:empty)))) {
+    --exact-bar-cap: 1cap;
+    --exact-bar-ex: 1ex;
+    & > :where(h1, h2, h3, h4, h5, h6, [role="heading"]) { --exact-title-rise: calc((1cap - 1ex - (var(--exact-bar-cap) - var(--exact-bar-ex))) / 2); translate: 0 calc(-1 * var(--exact-title-rise)); }
+  }
   /* Replace a sheet bar's symbol-only button with its accessible name (LLP 1116.020 D2), as a web dialog's actions
      are words, but for a close symbol after the title, which is a web dialog's close button. Size it to that word,
      preserving the look's padding even when the symbol had an authored width. A word that cannot fit ends in an

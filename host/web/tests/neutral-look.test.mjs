@@ -1119,18 +1119,19 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
 }, 90000);
 
 // A bar's level-1 title takes at least the large title's line, 33 px at 1.2 (neutral.css): the bar keeps that height
-// with a smaller title, a tighter line or no text, and the title stays centred beside a button. The sheet reads the
-// role and level, not the tag: the JS target makes a level chosen between literals an `h2`.
+// with a smaller title, a tighter line or no text, and a word in a button beside the title shares its x-height's middle.
+// The sheet reads the role and level, not the tag: the JS target makes a level chosen between literals an `h2`.
 for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${engine}: a bar's level-1 title keeps the large title's line`, async () => {
   const browser = await launch(engine);
   try {
     const page = await browser.newPage({ viewport: { width: 600, height: 2400 }, colorScheme: 'light' });
     const title = (tag, level, style = 'font-size:27px', text = 'Inbox') => `<${tag} role="heading" aria-level="${level}" style="${style};font-weight:700">${text}</${tag}>`;
     const route = (id, header, attributes = '', before = '') => `<div navigationKey="${id}" id="${id}"${attributes}>${before}<header>${header}</header></div>`;
-    // A row as a bar with a button lays it out (`display: flex`, centred). Each text's baseline is the bottom of the
-    // empty inline-block after it.
-    const mark = '<i style="display:inline-block"></i>';
-    const row = (id, style) => `<div navigationKey="${id}" id="${id}"><header style="display:flex;align-items:center;gap:8px">${title('h1', 1, style, `Inbox${mark}`)}<button style="font-size:17px">Edit${mark}</button></header></div>`;
+    // A row as a bar with a button lays it out (`display: flex`, centred), the bar navigation.js marks. Each text's
+    // x-height is the inline-block 1ex tall after it, which stands on its baseline.
+    const mark = '<i style="display:inline-block;height:1ex"></i>';
+    const face = (text) => text ? `<span data-exact-text>${text}${mark}</span>` : '<img data-symbol-path="M0 0h1v1H0z" alt="">';
+    const row = (id, style, word = 'Edit', attributes = '', header = '', before = '') => `<div navigationKey="${id}" id="${id}"${attributes}><header data-exact-bar${header} style="display:flex;align-items:center;gap:8px">${before}${title('h1', 1, style, `Inbox${mark}`)}<button type="button" data-native data-button-style="bordered">${face(word)}</button></header></div>`;
     const clamp = 'font-size:27px;width:80px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden';
     const routes = [
       route('page', title('h1', 1)), route('computed', title('h2', 1)),
@@ -1141,6 +1142,11 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
       route('own', title('h1', 1, 'font-size:27px;margin:0')), route('short', title('h1', 1, 'font-size:27px;height:20px;overflow:hidden')), route('second', title('h2', 2)), route('later', title('h1', 1), '', '<div></div>'),
       route('dialog', `<dialog open>${title('h1', 1)}</dialog>`), route('popover', `<div popover>${title('h1', 1)}</div>`),
       row('row-large', 'font-size:33px'), row('row-page', 'font-size:27px'), row('row-small', 'font-size:17px'),
+      row('row-symbol', 'font-size:27px', ''), row('row-moved', 'font-size:27px;translate:0 2px'),
+      row('row-modal', 'font-size:27px', 'Edit', ' navigationPresentation="modal"'),
+      // The Back the bar draws shows a word (navigation.js marks the header); the author's Back control the bar hides is none
+      row('row-back', 'font-size:27px', '', '', ' data-exact-back-word'),
+      row('row-hidden-back', 'font-size:27px', '', '', '', '<button type="button" data-exact-bar-back=""><span data-exact-text>Back</span></button>'),
     ];
     // Each presented route and the routes pushed after it are a stack of their own.
     const presented = ['modal', 'fullscreen'].map((p) => `<div>${route(p, title('h1', 1), ` navigationPresentation="${p}"`)}${route(`${p}-pushed`, title('h1', 1))}</div>`).join('')
@@ -1149,19 +1155,25 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
     // In standards mode, as the shell's page is.
     await page.setContent(`<!doctype html><style>${sheet()}</style><div id="exact-root"><main navigationKey="page">${routes.join('')}</main>
       ${presented}<div id="line" style="font-size:27px;font-weight:700">Inbox</div></div>`);
-    // Each bar's height, its heading's height and top margin, and the centre of each cap height in the bar from its
-    // top (a cap height is 0.7 of the size).
+    // Each bar's height, its heading's height, top margin, rise and translation, and the middle of each x-height in the
+    // bar from its top.
     const got = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[id] > header')].map((bar) => {
       const top = bar.getBoundingClientRect().top, heading = bar.querySelector('[role="heading"]'), round = (v) => Math.round(v * 10) / 10;
-      const caps = [...bar.querySelectorAll('i')].map((i) => i.getBoundingClientRect().bottom - top - 0.35 * parseFloat(getComputedStyle(i).fontSize));
-      return [bar.parentElement.id, { bar: round(bar.getBoundingClientRect().height), heading: round(heading.getBoundingClientRect().height), margin: getComputedStyle(heading).marginTop, caps }];
+      const middles = [...bar.querySelectorAll('i')].map((i) => { const r = i.getBoundingClientRect(); return (r.top + r.bottom) / 2 - top; });
+      const own = getComputedStyle(heading);
+      return [bar.parentElement.id, { bar: round(bar.getBoundingClientRect().height), heading: round(heading.getBoundingClientRect().height), margin: own.marginTop, rise: own.getPropertyValue('--exact-title-rise'), translate: own.translate, middles }];
     })));
     const line = await page.evaluate(() => Math.round(document.getElementById('line').getBoundingClientRect().height * 10) / 10);
     // The shell's bar is 6 px of padding either side of its line and a 1 px edge; the large title's line is 33 px at 1.2.
     const large = Math.round((33 * 1.2 + 13) * 10) / 10;
     for (const id of ['page', 'computed', 'small', 'tight', 'boxed', 'empty', 'space', 'clamped', 'tapped', 'after-leaving', 'row-page', 'row-small']) expect([engine, id, got[id].bar]).toEqual([engine, id, large]);
-    // Beside a button the title's caps stay centred on the button's, within the pixel a 33 px title's are.
-    for (const id of ['row-large', 'row-page', 'row-small']) expect([engine, id, Math.abs(got[id].caps[0] - got[id].caps[1]) <= 1]).toEqual([engine, id, true]);
+    // Beside a word in a button the title rises so that their x-heights share a middle, to within 0.6 px (centred by
+    // their boxes, a 33 px title's is 2 px lower), and beside the words of the Back the bar draws. A bar with only a
+    // symbol or the Back control the bar hides, a modal route's bar and a title whose author moved it keep their places.
+    for (const id of ['row-large', 'row-page', 'row-small']) expect([engine, id, Math.abs(got[id].middles[0] - got[id].middles[1]) <= 0.6]).toEqual([engine, id, true]);
+    expect([engine, ['row-symbol', 'row-hidden-back', 'row-modal'].map((id) => [got[id].rise, got[id].translate])]).toEqual([engine, [['0px', 'none'], ['0px', 'none'], ['0px', 'none']]]);
+    expect([engine, got['row-back'].rise]).toEqual([engine, got['row-page'].rise]);
+    expect([engine, got['row-moved'].translate]).toEqual([engine, '0px 2px']);
     // The heading's box is its own but at least a line: one clamped line, the author's 44 px, a line for 20 px.
     expect([engine, got.clamped.heading, got.tall.heading, got.short.heading]).toEqual([engine, line, 44, line]);
     // The rest are the shell's bar around one line of their own.

@@ -163,6 +163,9 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
       ['authored', false, null, null, null, true], ['own-back', false, null, null, null, true], ['pressing', true, '', 'Back', null, false], ['commanded', true, '', 'Back', null, false],
       ['popover-first', true, '', 'Back', null, false], ['foreign', false, null, null, null, true], ['sheet', false, null, null, null, true], ['root', false, null, null, null, true],
     ]);
+    // A Back that shows words marks its header, a word beside the bar's title (neutral.css); a symbol alone does not.
+    expect(await page.evaluate(() => [...document.querySelectorAll('[navigationkey] > header[data-exact-back-word]')].map((header) => header.parentElement.id)).then((ids) => ids.sort()))
+      .toEqual(['alone', 'long', 'titled', 'wraps']);
     // A control the header no longer holds is shown again.
     await page.evaluate(() => { const route = document.getElementById('moved'); route.append(route.querySelector('#back')); project(); });
     expect(await bars(['moved'])).toEqual([['moved', true, '', 'Back', null, true]]);

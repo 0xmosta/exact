@@ -132,7 +132,9 @@ component ChromeItems
         text "Overlay"
       button press=showAuthored aria-pressed=(mode == "css") testId=`${prefix}-css`
         text "Authored"
-    button press=openNext testId=`${prefix}-next`
+    // Gray, so it shows as a button on the web, where a bar's word button is a bare word. iOS's bar draws its own item;
+    // the row in the first pane (Authored, folded) shows it gray too, beside toggles that stay plain
+    button press=openNext buttonStyle="gray" testId=`${prefix}-next`
       text nextTitle
 
 component Pane

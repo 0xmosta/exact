@@ -65,6 +65,8 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
     expect(title.y).toBeGreaterThanOrEqual(64);
     expect(title.y + title.height).toBeLessThanOrEqual(64 + 56);
     expect(Math.round(title.x)).toBe(40 + 16);
+    // Beside Next, a word, the title rises to share its x-height's middle (neutral.css)
+    expect(await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('[data-testid="panes-header"] > [role="heading"]')).getPropertyValue('--exact-title-rise')))).toBeGreaterThan(0.5);
     expect(activity.x).toBeGreaterThanOrEqual(56);
     expect(activity.x + activity.width).toBeLessThanOrEqual(760);
     // The tab bar, along the bottom of one segment across, keeps its tabs inside the left safe area
