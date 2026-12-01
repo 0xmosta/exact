@@ -89,6 +89,7 @@ routes nav
   recipeFoldables "/recipes/foldables" render=build activate=idle
   recipeForma "/recipes/forma" render=build activate=idle
   recipeFunctions "/recipes/functions" render=build activate=idle
+  recipeGame "/recipes/game" render=build activate=idle
   recipeGpuModule "/recipes/gpu-module" render=build activate=idle
   recipeGpuModuleAndroid "/recipes/gpu-module-android" render=build activate=idle
   recipeGpuShader "/recipes/gpu-shader" render=build activate=idle

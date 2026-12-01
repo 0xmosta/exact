@@ -142,6 +142,7 @@ export const sections: NavSection[] = [
       'fetch-loading-error': 'A fetched resource with loading, an error and Retry, whose rows belong to the owner that asked for them.',
       'files-and-grants': 'Where an app keeps what it keeps, and the line of app.ts\'s grants that reaches it.',
       foldables: 'A foldable (the iPhone Duo) splits its inner display at the hinge when partially folded.',
+      game: 'exact new --game writes a starter game that plays: gameplay in Rust, menus and the HUD in Contract, and the loop that tests and proves it.',
       'gpu-module': 'A canvas that the app\'s GPU module draws in Rust: a gpu/ crate beside app.json.',
       'gpu-module-android': 'On Android, a GPU surface whose crates call into Java needs the app\'s Java VM and Context before its first request.',
       'in-app-browser': '@exact/in-app-browser opens a web page over the app, such as a checkout or a help page.',
