@@ -13,6 +13,7 @@ use super::{block, ignore, keyboard};
 use crate::arena::NodeArena;
 use crate::generated::{SafeAreaEdges, SafeAreaExtend, SafeAreaIgnore, SafeAreaReach, StyleProps};
 use crate::style::Dimension;
+use crate::FixedContainingBlock;
 use crate::{Kernel, NodeKey, Overflow, StyleId};
 
 /// A scroller's terms, each top right bottom left, in points in its layout's space: its owner's,
@@ -111,7 +112,16 @@ impl Kernel {
         if !space.placed() {
             return None;
         }
-        let named = box_reached(arena, slot);
+        let mut named = box_reached(arena, slot);
+        // Where the session's canvas paints the document's ground, the first root paints no colour
+        // and takes no reach for it (D13, "The session's margins")
+        let canvas = space.owner.is_none() && space.margins.iter().any(|&m| m > 0.0);
+        if canvas
+            && arena.roots().first() == Some(&slot)
+            && arena.style(slot).rare.safe_area_reach == SafeAreaReach::Auto
+        {
+            named = [false; 4];
+        }
         let Some(band) = space.band.filter(|_| named.contains(&true)) else {
             return Some([0.0; 4]);
         };
@@ -215,6 +225,13 @@ pub(super) fn terms_holding(
             (true, None) => Some(sides[e][1]),
             (false, own) => own,
         };
+        // A reach that goes on into the session's margin carries the margin as its depth, measured
+        // at the page's offset zero, to the page's area's edge, unless it ignores the region there
+        let margin = space.margins[e] > 0.0 && reach[e] > edges[e] + area::tolerance(arena);
+        let inner = match margin && container[e] {
+            true => Some(inner.unwrap_or(0.0).max(0.0)),
+            false => inner,
+        };
         inner.map(|i| (i - (edges[e] - reach[e])).max(0.0))
     });
     let keyboard = [0.0, 0.0, keyboard::taken(arena, slot, space, reach[2]), 0.0];
@@ -279,7 +296,9 @@ fn sides(
 /// How far `slot` reaches past its border box on each edge `named` names (D13): to the outer side
 /// of the area that reaches it, `sides`, where that area has depth and its border edge meets or
 /// lies inside it within half a device pixel, no further than the ancestors' stops and, under
-/// `resizes-content`, the keyboard's top, where the content root ends; 0 elsewhere.
+/// `resizes-content`, the keyboard's top, where the content root ends; 0 elsewhere. Outside every
+/// owner, a reach that arrives at the page's area's edge goes on through the session's margin there
+/// ([`session_margins`]).
 fn reach_on(
     arena: &NodeArena,
     slot: u32,
@@ -292,18 +311,74 @@ fn reach_on(
     let touches: [bool; 4] = std::array::from_fn(|e| {
         named[e] && sides[e][1] > sides[e][0] && edges[e] <= sides[e][1] + tolerance
     });
+    let margin = |e: usize| named[e] && space.margins[e] > 0.0;
     // Walk the ancestors only where an edge would reach past the box
-    let stops = match (0..4).any(|e| touches[e] && edges[e] > sides[e][0]) {
+    let (stops, stopped) = match (0..4).any(|e| touches[e] && edges[e] > sides[e][0] || margin(e)) {
         true => stops(arena, slot, space),
-        false => [0.0; 4],
+        false => ([0.0; 4], [false; 4]),
     };
     let cover = space
         .owner
         .map_or([0.0; 4], |owner| keyboard::cover(arena, owner));
-    std::array::from_fn(|e| match touches[e] {
+    let reach: [f32; 4] = std::array::from_fn(|e| match touches[e] {
         true => (edges[e] - sides[e][0].max(cover[e]).max(stops[e])).max(0.0),
         false => 0.0,
+    });
+    let past = session_margins(arena, slot, space, &edges, &reach, named, stopped);
+    std::array::from_fn(|e| reach[e] + past[e])
+}
+
+/// How far past the page's area the reach of `slot`, a box outside every owner, goes on into the
+/// session's margins on each edge (D13, "The session's margins"): the margin where it names the
+/// edge, its reach `reach` arrives at the page's area's edge, from its border edge `edges`, within
+/// half a device pixel, and no ancestor stops reach there (`stopped`); and, for a box the page
+/// scrolls, where the document's scrollable overflow does not extend past the page's area on that
+/// edge, its frames lying where they lie at the page's offset zero. 0 elsewhere and in every owner.
+fn session_margins(
+    arena: &NodeArena,
+    slot: u32,
+    space: &Space,
+    edges: &[f32; 4],
+    reach: &[f32; 4],
+    named: [bool; 4],
+    stopped: [bool; 4],
+) -> [f32; 4] {
+    if space.owner.is_some() || !space.margins.iter().any(|&m| m > 0.0) {
+        return [0.0; 4];
+    }
+    let tolerance = area::tolerance(arena);
+    let overflows = page_overflow(arena, slot, space);
+    std::array::from_fn(|e| {
+        let arrives = (edges[e] - reach[e]).abs() <= tolerance;
+        match named[e] && arrives && !stopped[e] && !overflows[e] {
+            true => space.margins[e],
+            false => 0.0,
+        }
     })
+}
+
+/// The edges, top right bottom left, past which the document's scrollable overflow extends, for
+/// `slot` a box the page scrolls: the bottom and the right, which the page scrolls toward, where
+/// what is laid out below its root passes the viewport (`scroll_extent::scroll_max`). None for a
+/// box the page does not scroll: a document top-layer box, one in a `fixed` box the viewport
+/// contains, and one in a root that scrolls itself.
+fn page_overflow(arena: &NodeArena, slot: u32, space: &Space) -> [bool; 4] {
+    if space.root.is_some() {
+        return [false; 4];
+    }
+    let (mut at, mut root) = (Some(slot), slot);
+    while let Some(s) = at {
+        if crate::style::fixed::containing_block(arena, s) == Some(FixedContainingBlock::Viewport) {
+            return [false; 4];
+        }
+        root = s;
+        at = arena.parent(s);
+    }
+    if crate::scroll_extent::scrolls(arena, root) {
+        return [false; 4];
+    }
+    let past = |x: bool| crate::scroll_extent::scroll_max(arena, root, x) > 0.5;
+    [false, past(true), past(false), false]
 }
 
 /// The edges `slot`'s `-exact-safe-area-extend` extends on, top right bottom left, `start` and
@@ -349,9 +424,10 @@ fn reached(arena: &NodeArena, slot: u32) -> [bool; 4] {
 /// in of the padding edges of the ancestors between `slot` and its layout's root, the root
 /// included, that clip on that edge's axis, have a border on that edge, or are drawn through a
 /// transform, a press scale or translation, a perspective, a filter, a clip path or a mask (D13);
-/// and where an owner's root's own placement sets it in from its block's edge (D3).
-fn stops(arena: &NodeArena, slot: u32, space: &Space) -> [f32; 4] {
-    let mut limit = [0.0f32; 4];
+/// and where an owner's root's own placement sets it in from its block's edge (D3). With it,
+/// whether any such ancestor stops reach on each edge, which keeps it out of the session's margins.
+fn stops(arena: &NodeArena, slot: u32, space: &Space) -> ([f32; 4], [bool; 4]) {
+    let (mut limit, mut stopped) = ([0.0f32; 4], [false; 4]);
     let mut above = (space.root != Some(slot))
         .then(|| arena.parent(slot))
         .flatten();
@@ -367,6 +443,7 @@ fn stops(arena: &NodeArena, slot: u32, space: &Space) -> [f32; 4] {
             let padding = space.padding_edges(arena, s);
             for e in (0..4).filter(|&e| stop[e]) {
                 limit[e] = limit[e].max(padding[e]);
+                stopped[e] = true;
             }
         }
         above = (space.root != Some(s)).then(|| arena.parent(s)).flatten();
@@ -379,7 +456,7 @@ fn stops(arena: &NodeArena, slot: u32, space: &Space) -> [f32; 4] {
             limit[e] = limit[e].max(offset[e]);
         }
     }
-    limit
+    (limit, stopped)
 }
 
 /// Whether `style` draws its box through a transform, a translation, a scale, a rotation, a press

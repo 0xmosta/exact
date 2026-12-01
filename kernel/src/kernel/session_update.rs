@@ -34,6 +34,9 @@ pub struct SessionUpdate {
     pub configuration: Option<u64>,
     /// The session view's reserved regions (D16), in the document's space, as an owner update's.
     pub regions: Option<Vec<ReservedRegion>>,
+    /// The session's margins, top right bottom left in the document's space (D13, "The session's
+    /// margins"): the view's safe-area inset on each edge D1's fitting sets the page's area in by.
+    pub margins: [f32; 4],
 }
 
 impl Kernel {
@@ -53,16 +56,34 @@ impl Kernel {
         self.set_window_map(None, update.window_map);
         owed |= self.track_band(None, update.configuration);
         self.set_regions(None, update.regions);
+        owed |= self.set_session_margins(update.margins);
         if let Some(kept) = kept {
             self.reports.session(kept, owed);
         }
         Ok(owed)
     }
 
+    /// Set the session's margins (D13, "The session's margins"), which move only reach and the terms
+    /// of the scrollers reach carries into them, never a layout input; the layout they owe emits them.
+    /// Returns whether they changed.
+    fn set_session_margins(&mut self, margins: [f32; 4]) -> bool {
+        let observations = &mut self.arena.observations;
+        let changed = observations.session_margins != margins;
+        observations.session_margins = margins;
+        changed
+    }
+
     /// Why [`Kernel::update_session`] would refuse `update`, as each field's setter refuses it,
     /// changing nothing.
     pub fn check_session_update(&self, update: &SessionUpdate) -> Result<(), KernelError> {
         if !update.band.iter().all(|v| v.is_finite() && *v >= 0.0) {
+            return Err(LayoutError::InvalidEnv.into());
+        }
+        // On each edge the document either covers the band or is fitted inside it (D13)
+        let margins = update.margins;
+        if !margins.iter().all(|v| v.is_finite() && *v >= 0.0)
+            || (0..4).any(|e| margins[e] > 0.0 && update.band[e] > 0.0)
+        {
             return Err(LayoutError::InvalidEnv.into());
         }
         let seen = self.arena.observations.targets.session_seen();
@@ -99,6 +120,8 @@ impl SessionUpdate {
                 window_map: window_map_in(r)?,
                 configuration: configuration_in(r)?,
                 regions: regions_in(r)?,
+                // An update that ends before its margins carries none
+                margins: if r.is_empty() { [0.0; 4] } else { four(r)? },
             })
         };
         match (read(&mut r), r.is_empty()) {
@@ -110,7 +133,8 @@ impl SessionUpdate {
     /// The update as the hosts' wire form: the band (four `f32`s, top, right, bottom, left), the
     /// targets and the keyboard as an owner update encodes them, then the policy, a byte, 0 for
     /// none and else 1 more than its index in [`KeyboardPolicy::ALL`], and the window map, the
-    /// configuration and the reserved regions as an owner update encodes them.
+    /// configuration and the reserved regions as an owner update encodes them, then the margins, four
+    /// `f32`s, top, right, bottom, left, which an update may leave out where all are 0.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
         floats(&mut w, &self.band);
@@ -123,6 +147,7 @@ impl SessionUpdate {
         window_map_out(&mut w, self.window_map.as_ref());
         optional(&mut w, self.configuration.as_ref(), |w, c| w.u64(*c));
         regions_out(&mut w, self.regions.as_deref());
+        floats(&mut w, &self.margins);
         w.into_vec()
     }
 }

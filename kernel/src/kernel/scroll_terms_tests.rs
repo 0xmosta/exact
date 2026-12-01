@@ -995,3 +995,132 @@ fn a_boxs_reach_stops_where_a_scrollers_does_and_a_scroller_has_none_of_its_own(
     assert_eq!(box_reach(&k, 4), None);
     assert_eq!(terms(&k, 4).reach[0], 47.0);
 }
+
+/// The closed iPhone Duo's session margins: its 84-point right and 34-point bottom bands, past a
+/// page fitted inside them (D13, "The session's margins").
+const MARGINS: [f32; 4] = [0.0, 84.0, 34.0, 0.0];
+
+/// A page outside every owner: its root 1 a 382 by 644 flex column with `root`'s rows, fitted
+/// inside the session view's safe area with the session's margins `margins`, holding `held`, each
+/// `(id, rows)`. Frames are in the page's area.
+fn page(margins: [f32; 4], root: &[(StyleId, &'static str)], held: &[(ViewId, Rows)]) -> Kernel {
+    let mut k = Kernel::with_monospace();
+    let ids: Vec<ViewId> = held.iter().map(|(id, _)| *id).collect();
+    let mut ops = create(1..=1);
+    ops.extend(ids.iter().flat_map(|&id| create(id..=id)));
+    let mut own = vec![
+        (StyleId::Display, "flex"),
+        (StyleId::FlexDirection, "column"),
+        (StyleId::Height, "644"),
+    ];
+    own.extend_from_slice(root);
+    ops.push(style(1, vec![], &own));
+    for (id, rows) in held {
+        ops.push(style(*id, vec![], rows));
+    }
+    ops.push(children(1, &ids));
+    ops.push(Op::AttachRoot { id: 1 });
+    k.apply(0, 1, &ops).unwrap();
+    k.set_owner_layout(true);
+    let update = crate::kernel::SessionUpdate {
+        margins,
+        ..Default::default()
+    };
+    k.update_session(update).unwrap();
+    k.compute_layout(1, Offer::definite(382.0, 644.0)).unwrap();
+    k
+}
+
+#[test]
+fn a_pages_edge_scroller_reaches_through_the_sessions_margins_and_carries_them() {
+    // The full-height list 2 fills the page's area and reaches 84 and 34 past it, to the view's
+    // edges, carrying both as its depth there, so its content keeps inside the page's area
+    let k = page(MARGINS, &[], &[(2, scroller(&[]))]);
+    assert_eq!(frame(&k, 2), (0.0, 0.0, 382.0, 644.0));
+    let t = terms(&k, 2);
+    assert_eq!(t.reach, MARGINS);
+    assert_eq!(t.reserved, [None, Some(84.0), Some(34.0), None]);
+    assert_eq!(t.container, [true; 4]);
+    // One that ignores the container region at the bottom reaches there too, carrying nothing
+    let k = page(
+        MARGINS,
+        &[],
+        &[(
+            2,
+            scroller(&[(StyleId::SafeAreaIgnore, "container bottom")]),
+        )],
+    );
+    let t = terms(&k, 2);
+    assert_eq!((t.reach, t.reserved[2]), (MARGINS, None));
+    // A document that covers the view has none: the band, 0 here, is all that reaches
+    assert_eq!(
+        terms(&page([0.0; 4], &[], &[(2, scroller(&[]))]), 2).reach,
+        [0.0; 4]
+    );
+}
+
+#[test]
+fn reach_into_the_sessions_margins_stops_where_reach_stops() {
+    // A root that clips stops it on every edge; one with a bottom border, on the bottom
+    let clips = [
+        (StyleId::OverflowX, "hidden"),
+        (StyleId::OverflowY, "hidden"),
+    ];
+    assert_eq!(
+        terms(&page(MARGINS, &clips, &[(2, scroller(&[]))]), 2).reach,
+        [0.0; 4]
+    );
+    let border = [
+        (StyleId::BorderWidthBottom, "1"),
+        (StyleId::BorderStyleBottom, "solid"),
+    ];
+    assert_eq!(
+        terms(&page(MARGINS, &border, &[(2, scroller(&[]))]), 2).reach,
+        [0.0, 84.0, 0.0, 0.0]
+    );
+    // A list short of the page's foot does not meet the edge there
+    let short = scroller(&[(StyleId::FlexGrow, "0"), (StyleId::Height, "300")]);
+    assert_eq!(
+        terms(&page(MARGINS, &[], &[(2, short)]), 2).reach,
+        [0.0, 84.0, 0.0, 0.0]
+    );
+}
+
+#[test]
+fn a_box_the_page_scrolls_reaches_a_far_margin_only_while_the_document_fits() {
+    // The page overflows by 300: the box 2 ending at the fold meets the page's area's bottom at
+    // the page's offset zero, but the document runs on past it, so only its side reaches; the
+    // fixed bar 4, which the page does not scroll, reaches the bottom where it is drawn
+    let fill = (StyleId::BackgroundColor, "#336699");
+    let fold = vec![fill, (StyleId::Height, "644"), (StyleId::FlexShrink, "0")];
+    let below = vec![(StyleId::Height, "300"), (StyleId::FlexShrink, "0")];
+    let bar = vec![
+        fill,
+        (StyleId::PositionType, "fixed"),
+        (StyleId::Left, "0"),
+        (StyleId::Right, "0"),
+        (StyleId::Bottom, "0"),
+        (StyleId::Height, "50"),
+    ];
+    let k = page(MARGINS, &[], &[(2, fold.clone()), (3, below), (4, bar)]);
+    assert_eq!(box_reach(&k, 2), Some([0.0, 84.0, 0.0, 0.0]));
+    assert_eq!(box_reach(&k, 4), Some(MARGINS));
+    // With nothing below it the document fits, and the box at its foot reaches the bottom too
+    let k = page(MARGINS, &[], &[(2, fold)]);
+    assert_eq!(box_reach(&k, 2), Some(MARGINS));
+}
+
+#[test]
+fn the_first_root_takes_no_reach_for_its_colour_where_the_sessions_canvas_paints_it() {
+    // The session's canvas paints the root's ground over the whole view, so the root's own plain
+    // fill reaches nothing; edges it names it still reaches, and a document that covers the view
+    // has no canvas of the session's
+    let fill = (StyleId::BackgroundColor, "#336699");
+    let held = [(2, vec![(StyleId::FlexGrow, "1")])];
+    assert_eq!(box_reach(&page(MARGINS, &[fill], &held), 1), Some([0.0; 4]));
+    let named = [fill, reach("bottom")[0], reach("bottom")[1]];
+    assert_eq!(
+        box_reach(&page(MARGINS, &named, &held), 1),
+        Some([0.0, 0.0, 34.0, 0.0])
+    );
+}

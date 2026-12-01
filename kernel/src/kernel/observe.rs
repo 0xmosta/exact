@@ -77,6 +77,9 @@ pub(crate) struct Observations {
     pub(crate) root_effects: IdMap<u32, [f32; 4]>,
     /// The session view's band, in the document's space.
     session: [f32; 4],
+    /// The session's margins, how far its view lies past a fitted document's page area for its safe area
+    /// (D13, "The session's margins"), in the document's space.
+    pub(crate) session_margins: [f32; 4],
     /// Each reader's input, what its lengths resolve against.
     inputs: IdMap<u32, Observed>,
     /// Each reader's last measurement: its readout.
@@ -229,6 +232,7 @@ impl Observations {
     pub(crate) fn after_reset(&mut self) -> Self {
         Observations {
             session: self.session,
+            session_margins: self.session_margins,
             targets: self.targets.after_reset(),
             keyboards: self.keyboards.after_reset(),
             session_window_map: self.session_window_map,

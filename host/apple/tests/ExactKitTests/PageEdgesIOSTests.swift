@@ -33,9 +33,9 @@ final class PageEdgesIOSTests: XCTestCase {
 
     /// `scripts/fixtures/page-edges.contract` in a window of the test host's
     /// scene, the screen's size, so its safe area is the device's.
-    private func fixture(_ key: String = "PAGE_EDGES") throws -> (ExactSession, ExactView) {
+    private func fixture(_ key: String = "PAGE_EDGES", ownerLayout: Bool = false) throws -> (ExactSession, ExactView) {
         let plan = try fixturePlan(key)
-        let session = ExactApp.shared.makeSession(label: "page-edges")
+        let session = ExactApp.shared.makeSession(label: "page-edges", ownerLayout: ownerLayout)
         sessions.append(session)
         let view = ExactView(session: session)
         let host = UIViewController()
@@ -229,6 +229,40 @@ final class PageEdgesIOSTests: XCTestCase {
             let hit = try XCTUnwrap(window.hitTest(CGPoint(x: view.bounds.midX + 60, y: y), with: nil), "nothing at y \(y)")
             XCTAssertTrue(hit.isDescendant(of: sv), "y \(y) reaches the scroller, not \(type(of: hit))")
         }
+    }
+
+    /// Under the owner layout the page's edge list reaches through the session's margins, the bands D1 fits the page
+    /// inside, to the window's edges, and holds its content inside the page's area by the margins it carries; a touch on
+    /// a band reaches it (LLP 1123 D13, "The session's margins"). The first root leaves its ground to the session's
+    /// canvas.
+    func testUnderTheOwnerLayoutAPagesEdgeListReachesThroughTheSessionsMargins() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the status bar and the safe area are a scene window's") }
+        let (session, view) = try fixture(ownerLayout: true)
+        let p = session.presenter, margins = p.pageMargins
+        guard margins != .zero else { throw XCTSkip("this screen's safe area leaves the page no margins: \(view.safeAreaInsets)") }
+        let list = try node(session, "list"), window = try XCTUnwrap(view.window)
+        until("the list's scroll view reaches the page's margins") { list.reach == margins }
+        let sv = try XCTUnwrap(list.scroll)
+        XCTAssertTrue(sv.writtenWhole, "the writer holds it")
+        let area = p.viewport.convert(p.viewport.bounds.inset(by: margins), to: nil), page = list.convert(list.bounds, to: nil)
+        let reached = sv.convert(sv.bounds, to: nil)
+        for (edge, margin, past) in [("top", margins.top, page.minY - reached.minY), ("right", margins.right, reached.maxX - page.maxX),
+                                     ("bottom", margins.bottom, reached.maxY - page.maxY), ("left", margins.left, page.minX - reached.minX)] {
+            let atEdge = edge == "top" ? abs(page.minY - area.minY) < 0.5 : edge == "bottom" ? abs(page.maxY - area.maxY) < 0.5
+                : edge == "left" ? abs(page.minX - area.minX) < 0.5 : abs(page.maxX - area.maxX) < 0.5
+            XCTAssertEqual(past, atEdge ? margin : 0, accuracy: 0.5, "\(edge): it reaches the margin past the page's area where it meets that edge")
+        }
+        // Its content starts and ends inside the page's area, at rest at scrollTop 0
+        XCTAssertEqual(sv.contentOffset.y + sv.adjustedContentInset.top, 0, accuracy: 0.5)
+        XCTAssertEqual(reached.minY + sv.adjustedContentInset.top, page.minY, accuracy: 0.5, "its content starts at the page's area")
+        // A finger on each band the list reaches lands in it
+        for point in [CGPoint(x: page.midX, y: reached.maxY - margins.bottom / 2), CGPoint(x: reached.maxX - margins.right / 2, y: page.midY)]
+            where reached.contains(point) && !page.contains(point) {
+            let hit = try XCTUnwrap(window.hitTest(point, with: nil), "nothing at \(point)")
+            XCTAssertTrue(hit.isDescendant(of: sv), "\(point) reaches the list, not \(type(of: hit))")
+        }
+        // The session's canvas paints the first root's ground, and the root none of its own
+        XCTAssertEqual((p.root.subviews.first as? NodeView)?.groundIsSessionCanvas, true)
     }
 
     func testARouteWithNoBarRunsItsScrollerUnderTheStatusBar() throws {

@@ -182,19 +182,22 @@ package struct SessionUpdateWire: Equatable {
     package var windowMap: CGAffineTransform?
     package var configuration: UInt64?
     package var regions: [OwnerUpdateWire.Region]?
+    /// The session's margins (LLP 1123 D13, "The session's margins"): the view's safe-area inset on each edge D1's
+    /// fitting sets the page's area in by.
+    package var margins: OwnerUpdateWire.Edges = .zero
 
     package init() {}
 
     package static func == (a: Self, b: Self) -> Bool {
         a.band == b.band && a.keyboard == b.keyboard && a.keyboardPolicy == b.keyboardPolicy && a.windowMap == b.windowMap
-            && a.configuration == b.configuration && a.regions == b.regions
+            && a.configuration == b.configuration && a.regions == b.regions && a.margins == b.margins
             && a.chain.map(\.target) == b.chain.map(\.target) && a.chain.map(\.kinds) == b.chain.map(\.kinds)
             && a.relations.map(\.relation) == b.relations.map(\.relation) && a.relations.map(\.target) == b.relations.map(\.target)
     }
 
     /// The kernel's encoding: the band, top, right, bottom, left; the targets and the keyboard as an owner update's;
     /// the policy, a byte, 0 for none and else 1 more than its index; the window map, the configuration and the
-    /// reserved regions as an owner update's.
+    /// reserved regions as an owner update's; the margins, top, right, bottom, left.
     package func encode() -> Data {
         var w = WireOut()
         w.edges(band)
@@ -204,6 +207,7 @@ package struct SessionUpdateWire: Equatable {
         w.windowMap(windowMap)
         w.optional(configuration) { $0.u64($1) }
         w.regions(regions)
+        w.edges(margins)
         return w.out
     }
 }

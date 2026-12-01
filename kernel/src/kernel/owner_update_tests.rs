@@ -410,7 +410,8 @@ fn a_negative_raw_band_with_no_contribution_is_an_incoming_band_of_0() {
 }
 
 /// A session update with every field: a 47-point top band, a navigation controller (20) holding
-/// the session view, a docked keyboard in the document's space, and `resizes-visual`.
+/// the session view, a docked keyboard in the document's space, `resizes-visual`, and an 84-point
+/// right margin past the page's area.
 fn session() -> crate::kernel::SessionUpdate {
     let mut targets = controller(1, 10.0);
     targets.chain.push(entry(2, 20.0, Some(Kind::Navigation)));
@@ -425,6 +426,7 @@ fn session() -> crate::kernel::SessionUpdate {
         window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])),
         configuration: Some(3),
         regions: Some(Vec::new()),
+        margins: [0.0, 84.0, 0.0, 0.0],
     }
 }
 
@@ -433,18 +435,25 @@ fn a_session_update_round_trips_and_a_malformed_one_is_refused() {
     use crate::kernel::SessionUpdate;
     let update = session();
     let bytes = update.encode();
-    assert_eq!(SessionUpdate::decode(&bytes), Ok(update));
+    assert_eq!(SessionUpdate::decode(&bytes), Ok(update.clone()));
     assert_eq!(
         SessionUpdate::decode(&SessionUpdate::default().encode()),
         Ok(SessionUpdate::default())
     );
-    for n in 0..bytes.len() {
+    // An update that ends before its margins, 16 bytes, carries none; every other cut is refused
+    let margins = bytes.len() - 16;
+    let unmargined = SessionUpdate {
+        margins: [0.0; 4],
+        ..update.clone()
+    };
+    assert_eq!(SessionUpdate::decode(&bytes[..margins]), Ok(unmargined));
+    for n in (0..bytes.len()).filter(|&n| n != margins) {
         assert!(SessionUpdate::decode(&bytes[..n]).is_err(), "{n} bytes");
     }
     assert!(SessionUpdate::decode(&[bytes.clone(), vec![0]].concat()).is_err());
-    // The policy, before the window map's 25 bytes, the configuration's 9 and the regions' 5: 2 is
-    // `resizes-visual`, and none past the three
-    let policy = bytes.len() - 40;
+    // The policy, before the window map's 25 bytes, the configuration's 9, the regions' 5 and the
+    // margins' 16: 2 is `resizes-visual`, and none past the three
+    let policy = bytes.len() - 56;
     assert_eq!(bytes[policy], 2);
     let mut bad = bytes.clone();
     bad[policy] = 4;
@@ -466,6 +475,12 @@ fn a_session_update_reaches_the_boxes_outside_every_owner_whole_or_not_at_all() 
         keyboard.frame[0] = f32::NAN;
     }
     assert!(k.update_session(bad).is_err());
+    // On each edge the document covers the band or is fitted inside it: never both
+    let both = crate::kernel::SessionUpdate {
+        margins: [0.0, 0.0, 34.0, 0.0],
+        ..session()
+    };
+    assert!(k.update_session(both).is_err());
     lay_out(&mut k);
     assert_eq!(top(&k, 3), 7.0);
     assert_eq!(k.keyboard_facts(3), None);
@@ -473,6 +488,7 @@ fn a_session_update_reaches_the_boxes_outside_every_owner_whole_or_not_at_all() 
     lay_out(&mut k);
     assert_eq!(top(&k, 3), 20.0);
     assert_eq!(k.arena.observations.session(), [47.0, 0.0, 34.0, 0.0]);
+    assert_eq!(k.arena.observations.session_margins, [0.0, 84.0, 0.0, 0.0]);
     assert!(k.keyboard_facts(3).is_some_and(|f| f.docked));
     // A later one that says nothing of the keyboard leaves it unreported
     let quiet = crate::kernel::SessionUpdate {

@@ -245,6 +245,9 @@ pub(super) struct Space {
     /// What places the box's frames in that space: a top-layer box's
     /// translation into the viewport.
     pub(super) origin: (f32, f32),
+    /// How far past the space's edges reach goes on into the session's margins, top right bottom
+    /// left (D13, "The session's margins"); 0 in an owner's block.
+    pub(super) margins: [f32; 4],
 }
 
 impl Space {
@@ -326,6 +329,7 @@ pub(super) fn band_at(kernel: &Kernel, slot: u32) -> Space {
         band: Some(arena.observations.session()),
         size: viewport,
         origin,
+        margins: arena.observations.session_margins,
     };
     match holder(arena, slot) {
         Holder::TopLayer(s) => {
@@ -345,6 +349,7 @@ pub(super) fn band_at(kernel: &Kernel, slot: u32) -> Space {
             band: arena.observations.band(s),
             size: kernel.used_size(s),
             origin: (0.0, 0.0),
+            margins: [0.0; 4],
         },
         Holder::Session => session(None, (0.0, 0.0)),
     }

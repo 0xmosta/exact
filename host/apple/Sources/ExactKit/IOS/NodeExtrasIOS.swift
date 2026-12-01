@@ -750,6 +750,14 @@ extension NodeView {
         return false
         #endif
     }
+    /// Whether this is the first root of a document D1 fits inside the session view's safe area, under the owner layout:
+    /// the session's canvas, the viewport, paints its ground over the whole view (`Presenter.paintCanvas`), so it paints
+    /// no colour of its own and a translucent ground paints once (LLP 1123 D13, "The session's margins").
+    package var groundIsSessionCanvas: Bool {
+        guard let presenter, presenter.root.subviews.first === self, presenter.session?.ownerLayout == true else { return false }
+        return !presenter.documentFixed && presenter.pageMargins != .zero
+    }
+
     /// Whether this node's ground is the split column's it shows in, its author having said none: UIKit's sidebar
     /// material (`groundIsSidebar`), and the inspector column's, for a route UIKit shows there and the grouped lists in
     /// it, on the ground a sheet would have (LLP 1116.009 D3). The column paints that ground (LLP 1127 D3, D7), so the
