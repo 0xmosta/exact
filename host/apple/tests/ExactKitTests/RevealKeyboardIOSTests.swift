@@ -210,7 +210,7 @@ final class RevealKeyboardIOSTests: XCTestCase {
         XCTAssertFalse(session.booted, "another session's keyboard must not boot this view")
         NotificationCenter.default.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         XCTAssertFalse(session.booted, "settling the keyboard must not boot this view")
-        XCTAssertTrue(view.inspectionOwned.isEmpty, "an unmounted view needs no keyboard probe")
+        XCTAssertFalse(view.hasKeyboardGuide, "an unmounted view needs no keyboard probe")
         let guides = view.layoutGuides.filter { $0 is UIKeyboardLayoutGuide }.count
         _ = Agent(session: session).stateSections()
         XCTAssertEqual(view.layoutGuides.filter { $0 is UIKeyboardLayoutGuide }.count, guides, "observing state does not create a keyboard guide")
