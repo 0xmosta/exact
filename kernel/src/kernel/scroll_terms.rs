@@ -73,6 +73,24 @@ impl Kernel {
         Some(terms)
     }
 
+    /// D14's `band` term for a host with no native safe area of its own (the painted hosts): how deep the band of the
+    /// scroller `key`'s space, its owner's or the session's, lies over its reached frame on each edge, top right bottom
+    /// left; 0 where the band does not reach it past the scrollers above it (`ScrollTerms::band_reaches`) and while the
+    /// band is unavailable. `None` where [`Self::scroll_terms`] is.
+    pub fn scroll_band(&self, key: NodeKey) -> Option<[f32; 4]> {
+        let terms = self.scroll_terms(key)?;
+        let slot = self.arena.resolve(key)?;
+        let space = area::band_at(self, slot);
+        let Some(band) = space.band else {
+            return Some([0.0; 4]);
+        };
+        let edges = space.edges(&self.arena, slot);
+        Some(std::array::from_fn(|e| match terms.band_reaches[e] {
+            true => (band[e] - (edges[e] - terms.reach[e])).max(0.0),
+            false => 0.0,
+        }))
+    }
+
     /// Every live scroller, whose terms a host writes after each layout (D14).
     pub fn scrollers(&self) -> Vec<NodeKey> {
         self.arena

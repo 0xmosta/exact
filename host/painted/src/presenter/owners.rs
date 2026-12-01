@@ -87,7 +87,7 @@ impl<D: DataSource> Presenter<D> {
     /// split's pane, which give it theirs, takes a block of its parent's size, the page's area it fills, as a route a
     /// UIKit stack holds is laid out in its controller's view; so every route is an owner, and the kernel takes each
     /// one's update, whose band its content root clears (D2, D3). Whether a block or an update changed, which a layout
-    /// follows here.
+    /// follows here; each box's reach and each scroller's claim follow the layout (`sync_reach`).
     pub(crate) fn sync_owners(&mut self) -> bool {
         if !self.host.kernel().owner_layout() {
             return false;
@@ -145,6 +145,7 @@ impl<D: DataSource> Presenter<D> {
             }
             self.dirty = true;
         }
+        self.sync_reach();
         changed
     }
 

@@ -215,6 +215,21 @@ fn a_scroller_clear_of_the_band_does_not_reach_it() {
 }
 
 #[test]
+fn a_scrollers_band_is_how_deep_its_owners_band_lies_over_its_reached_frame() {
+    // On the band it reaches the whole band on both edges; 100 below it, the band lies over none of its top
+    let band = |k: &Kernel, id: ViewId| k.scroll_band(k.arena.key(slot(k, id))).unwrap();
+    assert_eq!(
+        band(&holding(&[(4, scroller(&[]))], None), 4),
+        [47.0, 0.0, 34.0, 0.0]
+    );
+    let clear = holding(
+        &[(3, vec![(StyleId::Height, "100")]), (4, scroller(&[]))],
+        None,
+    );
+    assert_eq!(band(&clear, 4), [0.0, 0.0, 34.0, 0.0]);
+}
+
+#[test]
 fn reach_goes_to_a_reserving_ancestors_padding_edge_clear_of_the_band() {
     // 6, 200 below the band, adds 20 on its top: 4, laid out clear of it at 267, reaches 6's
     // padding edge, 20 up, not the allocation's edge, and reserves the 20

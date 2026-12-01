@@ -419,3 +419,31 @@ fn under_the_owner_layout_a_route_is_an_owner_its_band_cleared_with_no_cover() {
         "its content root clears the room its bars take"
     );
 }
+
+/// Under the owner layout a route's scroller under its bars reaches under them and takes their room as its content
+/// inset, D14's band term with no native adjustment, so its content starts where it did and scrolls under the bars
+/// (LLP 1123 D13, D14); without the owner layout it has no claim.
+#[test]
+fn under_the_owner_layout_a_routes_scroller_reaches_under_its_bars_and_is_inset_by_them() {
+    let (mut p, _) = barred(APP);
+    let kernel = p.host().kernel();
+    let list = kernel.find_by_test_id("list")[0];
+    assert_eq!(p.host().safe_area.scroll_claim(list), None);
+    let before = p.rect_of(kernel.node_by_key(list).unwrap().id).unwrap();
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    p.host.project_bars();
+    let _ = p.after_commit();
+    let claim = p.host().safe_area.scroll_claim(list).expect("a claim");
+    assert!(
+        claim.reach[0] > 0.0,
+        "it reaches under the top bar: {claim:?}"
+    );
+    assert_eq!(claim.insets[0], claim.reach[0], "and is inset by as much");
+    let id = p.host().kernel().node_by_key(list).unwrap().id;
+    assert_eq!(p.rect_of(id), Some(before), "its box stays where it was");
+    assert_eq!(
+        claim.displacement((0.0, 0.0)),
+        (0.0, 0.0),
+        "its content starts where it did"
+    );
+}

@@ -3,6 +3,64 @@
 use super::*;
 
 impl<D: DataSource> Presenter<D> {
+    /// Under the owner layout (LLP 1123 D13, D14): each box that can reach takes the reach the kernel gives it, and each
+    /// scroller its claim, its reach and D14's content insets, as the last layout leaves them. The painted host has no
+    /// native adjustment (*P* is 0) and no native layout that clears a band, so a scroller's inset on each edge is its
+    /// authored term (`-exact-scroll-content-inset`) and the depth occupied there: the larger of its container term,
+    /// what Exact reserves there or else the band where it reaches the scroller (`Kernel::scroll_band`), and its keyboard
+    /// term, with no container term on an edge whose container region it ignores. Whether anything changed.
+    pub(crate) fn sync_reach(&mut self) -> bool {
+        let kernel = self.host.kernel();
+        if !kernel.owner_layout() {
+            return false;
+        }
+        let boxes: Vec<(ViewId, Option<[f32; 4]>)> = (kernel.reaching_boxes().into_iter())
+            .filter_map(|key| {
+                let reach = kernel
+                    .box_reach(key)
+                    .filter(|r| r.iter().any(|&v| v != 0.0));
+                kernel.node_by_key(key).map(|n| (n.id, reach))
+            })
+            .collect();
+        let scrollers: Vec<(ViewId, Option<([f32; 4], [f32; 4])>)> = (kernel
+            .scrollers()
+            .into_iter())
+        .filter_map(|key| {
+            let node = kernel.node_by_key(key)?;
+            let claim = (kernel.scroll_terms(key).zip(kernel.scroll_band(key))).map(|(t, band)| {
+                let rare = &node.style.rare;
+                let points = |d: &exact_kernel::Dimension| match d {
+                    exact_kernel::Dimension::Points(v) => *v,
+                    _ => 0.0,
+                };
+                let authored = [
+                    points(&rare.scroll_content_inset_top),
+                    points(&rare.scroll_content_inset_right),
+                    points(&rare.scroll_content_inset_bottom),
+                    points(&rare.scroll_content_inset_left),
+                ];
+                let insets = std::array::from_fn(|e| {
+                    let container = match t.container[e] {
+                        true => t.reserved[e].unwrap_or(band[e]),
+                        false => 0.0,
+                    };
+                    authored[e] + container.max(t.keyboard[e])
+                });
+                (t.reach, insets)
+            });
+            Some((node.id, claim))
+        })
+        .collect();
+        let mut changed = false;
+        for (id, reach) in boxes {
+            changed |= self.set_box_reach(id, reach);
+        }
+        for (id, claim) in scrollers {
+            changed |= self.set_scroll_claim(id, claim);
+        }
+        changed
+    }
+
     /// Set or clear (`None`) how far the box `view` reaches past its laid-out border box, top right bottom left in
     /// points: its background, border and children's clip are painted, and its hits taken, over its border box outset
     /// by it, while its layout, its children and what reads its geometry keep the laid-out box. Whether it changed; a
