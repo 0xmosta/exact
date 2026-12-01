@@ -137,6 +137,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
             collectionViewLayout.invalidateLayout()
         }
     }
+    /// The sides it lies over by its list's own rule (`GroupedScroller.ownSides`): its side clearance.
+    var ownSides: UIEdgeInsets { UIEdgeInsets(top: 0, left: sideSafeArea.left, bottom: 0, right: sideSafeArea.right) }
     /// Its indicators keep within the sides it reaches over too (`SafeIndicatorTerm`).
     var indicatorSafeArea: UIEdgeInsets {
         var insets = safeAreaInsets

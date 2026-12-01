@@ -600,7 +600,8 @@ extension NodeView {
         (extras.pageBand, extras.bandInset, extras.reach, extras.reachGiven) = (.zero, .zero, .zero, false)
     }
     /// How far its scroll view lies past its box on each edge: its page band's top and bottom, or
-    /// its reach, whichever is larger, the page band reaching no side.
+    /// its reach, whichever is larger, the page band reaching no side. A grouped list's collection
+    /// also lies over its list's own sides (`scrollFrame(for:)`).
     package var scrollOutset: UIEdgeInsets {
         let band = pageBand, reach = reach
         return UIEdgeInsets(top: max(band.top, reach.top), left: reach.left, bottom: max(band.bottom, reach.bottom), right: reach.right)
@@ -655,9 +656,13 @@ extension NodeView {
             : point.y >= box.minY + widths[0] && point.y <= box.maxY - widths[2]
     }
     /// Its scroll view's frame: its bounds, and the band or reach past them.
-    package var scrollFrame: CGRect {
-        let o = scrollOutset
-        return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
+    package var scrollFrame: CGRect { scrollFrame(for: scrollView) }
+    /// The frame of `sv`, its scroll view now or one it is placing: its bounds and `scrollOutset` past them, and, until
+    /// the kernel gives a reach, the sides a grouped list's collection lies over by its list's own rule
+    /// (`GroupedScroller.ownSides`), so every writer of that frame keeps them and nothing that reads `reach` sees them.
+    package func scrollFrame(for sv: UIScrollView?) -> CGRect {
+        let o = scrollOutset, sides = reachGiven ? .zero : (sv as? GroupedScroller)?.ownSides ?? .zero
+        return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left - sides.left, bottom: -o.bottom, right: -o.right - sides.right))
     }
     /// Native padding and footer space are content, unlike a bar or keyboard.
     package func scrollPortInsets(_ sv: UIScrollView) -> UIEdgeInsets {

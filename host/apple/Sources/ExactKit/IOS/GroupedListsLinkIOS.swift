@@ -122,6 +122,9 @@ package protocol GroupedScroller: UIScrollView {
     /// The list's node while this collection view is its `scrollView`: nil before the list
     /// mounts and after it is removed.
     var scrollingNode: NodeView? { get }
+    /// The sides it lies over past its list's box by the list's own rule, until the kernel gives a reach
+    /// (`NodeView.scrollFrame(for:)`).
+    var ownSides: UIEdgeInsets { get }
 }
 
 /// The grouped lists module's hooks, installed by the composition.

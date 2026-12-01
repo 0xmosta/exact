@@ -92,13 +92,12 @@ extension GroupedListView {
         if owner.reachGiven { reach = (owner.reach.left, owner.reach.right); foldReach = (0, 0) }
         #if os(iOS)
         if !owner.reachGiven { reach = sideReach() }
+        // The sides the collection lies over, which every writer of its frame reads from it (`NodeView.scrollFrame(for:)`)
         collection.sideSafeArea = reach
         #endif
-        var frame = owner.scrollFrame
-        if !owner.reachGiven { frame.origin.x -= reach.left; frame.size.width += reach.left + reach.right }
         // Moved in an animation UIKit has open only where the last frame showed the list (`moveOrPlace`): results
         // a search shows again take their place at once, as UIKit fades its results in
-        owner.moveOrPlace { assign(collection, \.frame, frame) }
+        owner.moveOrPlace { assign(collection, \.frame, owner.scrollFrame(for: collection)) }
         let cells = plainReach
         for case let cell as GroupedCell in collection.visibleCells where cell.sideReach != cells { cell.sideReach = cells }
         let band = [collection.sideBand.left, collection.sideBand.right, foldReach.left, foldReach.right]

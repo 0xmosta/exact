@@ -28,6 +28,12 @@ final class GroupedReachIOSTests: GroupedListFixture {
         let reached = box.inset(by: UIEdgeInsets(top: 0, left: -band.left, bottom: 0, right: -band.right))
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached)
         let card = try cell()
+        // A page band's write keeps the side reach: the collection grows by the band alone, and the cards keep their place
+        node.setPageBand(UIEdgeInsets(top: 12, left: 0, bottom: 0, right: 0))
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached.inset(by: UIEdgeInsets(top: -12, left: 0, bottom: 0, right: 0)), "a page band's write keeps the side reach")
+        XCTAssertEqual(try cell(), card, "the cards where they were under a page band")
+        node.setPageBand(.zero)
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached, "the band gone, the side reach stays")
         // The kernel's side reach gives the same frame, through a batch's mount too
         node.setReach(UIEdgeInsets(top: 0, left: band.left, bottom: 0, right: band.right))
         place(box.height + 1)

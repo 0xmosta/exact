@@ -128,9 +128,10 @@ extension SearchLevelsIOSTests {
         check("with the results and the keys down")
     }
 
-    /// Focusing a search field that kept its query brings its results back without animating their rows, as UIKit fades
-    /// a search's results in (LLP 1127.000 D2): at every frame each row is drawn where it is laid out, never on its way
-    /// from where an earlier layout put it.
+    /// Focusing a search field that kept its query brings its results back as they were, without animating their rows,
+    /// as UIKit fades a search's results in (LLP 1127.000 D2): at each sample, 120 a second, each row and each view UIKit
+    /// lays out in it (its background, its content) is drawn where it is laid out, never on its way from where an
+    /// earlier layout put it, and the list and its rows end as wide and as far in as they were.
     func testAKeptQuerysResultsComeBackWithoutAnimatingTheirRows() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
         let fixture = try boot(regular: true, detailSearch: true)
@@ -140,22 +141,32 @@ extension SearchLevelsIOSTests {
         try fixture.openQuery("Fuji")
         wait(for: [shown], timeout: 15)
         fixture.settle("the keys and the results are in place")
+        let list = try XCTUnwrap(try fixture.node("results-list").scrollView)
+        func sides(_ view: UIView) -> [CGFloat] { let r = view.convert(view.bounds, to: window); return [r.minX, r.width] }
+        func rowSides() -> Set<[CGFloat]> { Set(list.subviews.filter { $0 is UICollectionViewCell && !$0.isHidden }.map(sides)) }
+        let before = (list: sides(list), rows: rowSides())
         fixture.search.controller.isActive = false
         fixture.settle("the search closes with its query kept")
         XCTAssertEqual(try fixture.value(), "Fuji", "the query stays. \(fixture.searchFacts)")
-        let list = try XCTUnwrap(try fixture.node("results-list").scrollView)
         func presented(_ view: UIView) -> CGRect {
             guard let p = view.layer.presentation(), let w = window.layer.presentation() else { return view.convert(view.bounds, to: window) }
             return p.convert(p.bounds, to: w)
         }
-        var rows = 0, moving: [String] = []
+        func differ(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.minX - b.minX) > 0.5 || abs(a.minY - b.minY) > 0.5 || abs(a.width - b.width) > 0.5 || abs(a.height - b.height) > 0.5
+        }
+        var rows = 0, compared = 0, moving: [String] = [], parts: [String] = []
         let start = CACurrentMediaTime()
         let sampler = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in
+            let at = String(format: "%.3f", CACurrentMediaTime() - start)
             for cell in list.subviews where cell is UICollectionViewCell && !cell.isHidden && cell.window != nil {
                 rows += 1
-                let drawn = presented(cell), laid = cell.convert(cell.bounds, to: window)
-                if abs(drawn.minX - laid.minX) > 0.5 || abs(drawn.minY - laid.minY) > 0.5 || abs(drawn.width - laid.width) > 0.5 {
-                    moving.append(String(format: "%.3f", CACurrentMediaTime() - start) + " drawn \(drawn) laid \(laid)")
+                let shown = presented(cell), laid = cell.convert(cell.bounds, to: window)
+                if differ(shown, laid) { moving.append("\(at) drawn \(shown) laid \(laid)") }
+                for part in cell.subviews + cell.subviews.flatMap(\.subviews) {
+                    guard let shown = part.layer.presentation()?.frame else { continue }
+                    compared += 1
+                    if differ(shown, part.frame) { parts.append("\(at) drawn \(shown) laid \(part.frame)") }
                 }
             }
         }
@@ -166,7 +177,11 @@ extension SearchLevelsIOSTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         sampler.invalidate()
         XCTAssertGreaterThan(rows, 0, "rows were sampled. \(fixture.searchFacts)")
+        XCTAssertGreaterThan(compared, rows, "the rows' backgrounds and contents were compared as drawn")
         XCTAssertEqual(moving.count, 0, "rows drawn on their way at \(moving.count) of \(rows) samples: " + moving.prefix(12).joined(separator: "; "))
+        XCTAssertEqual(parts.count, 0, "rows' backgrounds and contents drawn on their way at \(parts.count) samples: " + parts.prefix(6).joined(separator: "; "))
+        XCTAssertEqual(sides(list), before.list, "the list comes back across the width it had")
+        XCTAssertEqual(rowSides(), before.rows, "the rows come back as wide and as far in as they were")
     }
 
     /// Results in the detail column clear the search field UIKit carries above the keys from the sidebar's bar: UIKit

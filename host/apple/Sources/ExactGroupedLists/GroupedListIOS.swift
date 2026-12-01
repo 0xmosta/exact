@@ -561,7 +561,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     private var heights: [UInt32: CGFloat] = [:]
     /// How far the collection reaches past the list's box at its left and
     /// right: over the window's side safe area where the list's edge meets
-    /// it, as a hand-built list spans the screen (iPhone landscape).
+    /// it, as a hand-built list spans the screen (iPhone landscape): the
+    /// horizontal outset of its last placing (`placeReach`), which the
+    /// margins it reports subtract.
     var reach: (left: CGFloat, right: CGFloat) = (0, 0)
     /// CSS padding applied inside the sections, separate from UIKit's card margins.
     private(set) var horizontalPadding = UIEdgeInsets.zero
