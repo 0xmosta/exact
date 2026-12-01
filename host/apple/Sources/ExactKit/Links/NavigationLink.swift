@@ -175,19 +175,26 @@ package enum RouteGeometry {
     /// with the user and with layout, so no last write predicts them.
     package static func ownedChanges(_ s: UIScrollView, of node: NodeView, insetByUIKit: Bool) -> [String] {
         var out: [String] = []
-        // A native backend owns layout/footer insets, composed with the
-        // refresh control and keyboard; zero is only the plain-scroll baseline.
-        // D14's writer reports what another setter changes of a scroll view it
-        // holds (`ScrollInsetsIOS.claimed`).
-        if s === node.scroll, !s.writerHolds {
-            let expected = node.bandInset.adding(node.sideInset).adding(node.presenter?.navigation.clearanceInset(of: s) ?? .zero)
-            #if os(tvOS)
-            if s.contentInset != expected { out.append("contentInset") }
-            #else
-            if s.contentInset != expected, s.refreshControl?.isRefreshing != true { out.append("contentInset") }
-            #endif
+        #if os(tvOS)
+        let refreshing = false
+        #else
+        let refreshing = s.refreshControl?.isRefreshing == true
+        #endif
+        if s.writerHolds {
+            // Against D14's writer's last write, once it has written the scroll view
+            if let written = (s as? any SafeIndicators)?.written {
+                if s.contentInset != written.content, !refreshing { out.append("contentInset") }
+                if s.contentInsetAdjustmentBehavior != written.adjustment { out.append("contentInsetAdjustmentBehavior") }
+            }
+        } else {
+            // A native backend owns layout/footer insets, composed with the
+            // refresh control and keyboard; zero is only the plain-scroll baseline.
+            if s === node.scroll {
+                let expected = node.bandInset.adding(node.sideInset).adding(node.presenter?.navigation.clearanceInset(of: s) ?? .zero)
+                if s.contentInset != expected, !refreshing { out.append("contentInset") }
+            }
+            if s.contentInsetAdjustmentBehavior != (insetByUIKit ? .automatic : .never) { out.append("contentInsetAdjustmentBehavior") }
         }
-        if !s.writerHolds, s.contentInsetAdjustmentBehavior != (insetByUIKit ? .automatic : .never) { out.append("contentInsetAdjustmentBehavior") }
         if s !== node.scrollView || !node.ownsScrollDelegate { out.append("delegate") }
         if s.keyboardDismissMode != node.keyboardDismissal { out.append("keyboardDismissMode") }
         return out

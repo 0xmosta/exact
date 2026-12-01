@@ -92,6 +92,7 @@ package struct ScrollInsetsIOS: Equatable {
             let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: !free)
             if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { scroll.contentOffset = target }
             (scroll as? ScrollView)?.kept(under: now)
+            (scroll as? any SafeIndicators)?.written = Baseline(of: scroll)
         }
     }
 
@@ -104,6 +105,7 @@ package struct ScrollInsetsIOS: Equatable {
         let base = own.baseline ?? Baseline()
         own.rewrite = nil
         own.baseline = nil
+        own.written = nil
         writing += 1
         defer { writing -= 1 }
         SafeAreaSteps.stepping {

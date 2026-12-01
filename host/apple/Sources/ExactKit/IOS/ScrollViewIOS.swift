@@ -54,6 +54,9 @@ package protocol SafeIndicators: UIScrollView {
     /// What the scroll view held as the writer claimed it, which the writer gives back as it lets it go
     /// (`ScrollInsetsIOS.release`).
     var baseline: ScrollInsetsIOS.Baseline? { get set }
+    /// What the writer last wrote, against which a development build checks what another hand changed
+    /// (`RouteGeometry.ownedChanges`).
+    var written: ScrollInsetsIOS.Baseline? { get set }
     /// The safe area its indicators keep within: UIKit's, and a grouped list's sides it reaches over too.
     var indicatorSafeArea: UIEdgeInsets { get }
 }
@@ -260,6 +263,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     /// D14's writer with the inputs it last wrote this scroll view with (`ScrollInsetsIOS.write`).
     package var rewrite: (() -> Void)?
     package var baseline: ScrollInsetsIOS.Baseline?
+    package var written: ScrollInsetsIOS.Baseline?
     package override var automaticallyAdjustsScrollIndicatorInsets: Bool {
         didSet {
             safeIndicators.sync(self)

@@ -182,11 +182,15 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertGreaterThan(view.safeAreaInsets.top, 0, "the route lies under a bar")
         XCTAssertEqual(sv.convert(sv.bounds, to: view).minY, 0, accuracy: 0.5, "it reaches the route view's top")
         XCTAssertEqual(sv.adjustedContentInset.top, view.safeAreaInsets.top, accuracy: 0.5, "its content starts below the bar")
-        // The writer holds it: no other setter wrote what it holds as the route settled, and one that does is reported
+        // The writer holds it: no other setter wrote what it holds as the route settled, and one that does is reported,
+        // by the writer and by a hatch's check against what the writer wrote
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "only the writer writes a scroller it holds")
+        let node = try XCTUnwrap((sv as? ScrollView)?.scrollingNode), owned = { session.presenter.scrollOwnedChanges(node) }
+        XCTAssertFalse(owned().contains("contentInset") || owned().contains("contentInsetAdjustmentBehavior"), "\(owned())")
         sv.contentInset.bottom += 1
         XCTAssertEqual(ScrollInsetsIOS.foreignWrites, ["contentInset"])
+        XCTAssertTrue(owned().contains("contentInset"), "\(owned())")
         ScrollInsetsIOS.foreignWrites = []
     }
 

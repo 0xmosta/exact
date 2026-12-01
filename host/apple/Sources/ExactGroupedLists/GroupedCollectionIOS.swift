@@ -66,6 +66,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     var writtenWhole = false { didSet { safeIndicators.sync(self) } }
     var rewrite: (() -> Void)?
     var baseline: ScrollInsetsIOS.Baseline?
+    var written: ScrollInsetsIOS.Baseline?
     private var rewriteOwed = false
     override var automaticallyAdjustsScrollIndicatorInsets: Bool {
         didSet {
