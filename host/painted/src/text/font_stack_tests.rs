@@ -589,3 +589,23 @@ fn android_resolves_text_default_symbols_by_file_and_explicit_presentation() {
         }
     }
 }
+
+/// A font file's path that is not UTF-8 names no file to the Canvas host,
+/// so it never stands for a file whose name is its lossy spelling.
+#[cfg(unix)]
+#[test]
+fn a_font_path_that_is_not_utf8_names_no_file() {
+    use std::os::unix::ffi::OsStrExt;
+    let raw = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/fonts/\xff.ttf"));
+    let lossy = std::path::Path::new("/fonts/\u{fffd}.ttf");
+    let mut registry = fonts::Registry::default();
+    let mut file = |path: &std::path::Path| {
+        let fontique::SourceKind::Memory(blob) = registry.source(&Arc::from(path)).kind().clone()
+        else {
+            unreachable!("a file's source is its mapped blob");
+        };
+        registry.files.get(&blob.id()).cloned()
+    };
+    assert_eq!(file(raw), None);
+    assert_eq!(file(lossy).as_deref(), Some("/fonts/\u{fffd}.ttf"));
+}

@@ -216,11 +216,18 @@ impl Kernel {
             return;
         }
         let owner = self.arena.measure_owner(slot);
+        self.inline_image_paragraphs.push(self.arena.key(owner));
+        self.remeasure_paragraph(owner);
+    }
+
+    /// The paragraph `slot` is in measures differently: a new metric
+    /// revision, so no answer held for the old one stands.
+    pub(super) fn remeasure_paragraph(&mut self, slot: u32) {
+        let owner = self.arena.measure_owner(slot);
         self.arena.revise_text(owner, true);
         self.arena
             .flags_mut(owner)
             .insert(crate::NodeFlags::TEXT_DIRTY);
-        self.inline_image_paragraphs.push(self.arena.key(owner));
         if let (Some(node), Some(layout)) = (self.arena.taffy(owner), self.layout.as_deref_mut()) {
             layout.mark_dirty(node);
         }
