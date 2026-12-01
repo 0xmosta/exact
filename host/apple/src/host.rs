@@ -126,11 +126,11 @@ mod clip_motion_tests;
 #[path = "filter_motion_tests.rs"]
 mod filter_motion_tests;
 #[path = "layout.rs"]
-mod layout;
+pub(crate) mod layout;
 #[cfg(test)]
 #[path = "turn_motion_tests.rs"]
 mod turn_motion_tests;
-use layout::{content_size, published_content_box};
+use layout::{published_content_box, scroll_overflow::content_extent};
 #[path = "reach.rs"]
 mod reach;
 #[path = "resize.rs"]
@@ -206,7 +206,7 @@ pub(crate) struct Mirror {
     paragraph: Option<Box<exact_kernel::ParagraphStamp>>,
     children: Box<[ViewId]>,
     frame: Option<(f32, f32, f32, f32)>,
-    content: Option<(f32, f32)>,
+    content: Option<(f32, f32, f32, f32)>,
     fit_height: Option<f32>,
     flow: Box<[exact_kernel::FlowShape]>,
     /// Boxed: only a text field has one, and inline it was a quarter of the mirror.

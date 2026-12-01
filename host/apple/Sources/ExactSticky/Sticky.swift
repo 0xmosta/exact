@@ -130,7 +130,7 @@ final class StickyHost: StickyHosting {
     private func offset(of scroller: UInt32) -> CGPoint {
         guard let v = presenter.views[scroller] else { return .zero }
         #if os(macOS)
-        if let sv = v.scroll { return sv.contentView.bounds.origin }
+        if let sv = v.scroll { return CGPoint(x: sv.contentView.bounds.origin.x - sv.contentShift.x, y: sv.contentView.bounds.origin.y - sv.contentShift.y) }
         guard v.superview === presenter.root else { return .zero }
         let page = presenter.viewport.contentView.bounds.origin
         #else

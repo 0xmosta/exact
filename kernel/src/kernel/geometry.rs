@@ -15,7 +15,17 @@ impl crate::arena::NodeArena {
     pub(crate) fn content_reversed(&self, slot: u32) -> [bool; 2] {
         self.contents[slot as usize].1
     }
+}
 
+impl<'a> crate::NodeRef<'a> {
+    /// Whether the last layout flowed this node's content from the end of each axis, x then y
+    /// (right to left, `row-reverse`, `column-reverse`, `wrap-reverse`).
+    pub fn content_reversed(&self) -> [bool; 2] {
+        self.arena.content_reversed(self.slot)
+    }
+}
+
+impl crate::arena::NodeArena {
     /// The last layout's scrollport in root coordinates, inside the borders and classic scrollbars.
     pub(crate) fn scrollport(&self, slot: u32) -> Option<Frame> {
         let inset = self.inset(slot)?;

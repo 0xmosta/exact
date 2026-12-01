@@ -274,8 +274,8 @@ extension Agent {
             if let sv = v.scroll {
                 n["scrollGeometry"] = Self.scrollGeometry(sv)
                 let o = sv.contentView.bounds.origin
-                n["sx"] = Agent.r2(o.x)
-                n["sy"] = Agent.r2(o.y)
+                n["sx"] = Agent.r2(o.x - sv.contentShift.x)
+                n["sy"] = Agent.r2(o.y - sv.contentShift.y)
                 n.merge(Agent.range(of: sv)) { _, new in new }
                 if sv.zoom != nil { n.merge(Agent.zoomed(v, sv)) { _, new in new } }
                 // How far past its own ends this scroller currently sits.
@@ -360,7 +360,7 @@ extension Agent {
         var above = host.superview
         while let s = above {
             if let n = s as? NodeView {
-                if let sv = n.scroll { let o = sv.contentView.bounds.origin; chain.append(["id": Int(n.id), "sx": Agent.r2(o.x), "sy": Agent.r2(o.y)].merging(Agent.range(of: sv)) { a, _ in a }) }
+                if let sv = n.scroll { let o = sv.contentView.bounds.origin; chain.append(["id": Int(n.id), "sx": Agent.r2(o.x - sv.contentShift.x), "sy": Agent.r2(o.y - sv.contentShift.y)].merging(Agent.range(of: sv)) { a, _ in a }) }
                 if n.clipsToBounds || n.clipBox != nil { clippers.append((n, "overflow")) }
                 if n.clipPath != nil { clippers.append((n, "clip-path")) }
             }

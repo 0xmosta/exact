@@ -714,7 +714,7 @@ pub(crate) fn content_size_with(
     presented: &dyn Fn(ViewId) -> Presented,
     scaled_presented: &std::collections::BTreeSet<ViewId>,
 ) -> (f32, f32) {
-    let (_, w, h) = content_extent_with(node, kernel, presented, scaled_presented);
+    let (_, _, w, h) = content_extent_with(node, kernel, presented, scaled_presented);
     (w, h)
 }
 
@@ -723,7 +723,7 @@ pub(crate) fn content_extent_with(
     kernel: &Kernel,
     presented: &dyn Fn(ViewId) -> Presented,
     scaled_presented: &std::collections::BTreeSet<ViewId>,
-) -> (f32, f32, f32) {
+) -> (f32, f32, f32, f32) {
     fn overflow(
         node: &NodeRef<'_>,
         kernel: &Kernel,
@@ -804,17 +804,32 @@ pub(crate) fn content_extent_with(
             }
             false
         });
+    let (pl, pt, pr, pb) = kernel.layout_padding(node.key).unwrap_or_default();
+    let [rev_x, rev_y] = node.content_reversed();
+    let port = kernel.laid_out_scrollport(node.key).unwrap_or(node.frame);
+    let (bl, bt) = (port.x - node.frame.x, port.y - node.frame.y);
     if !transformed {
-        let (pl, _, pr, pb) = kernel.layout_padding(node.key).unwrap_or_default();
-        let rtl = node.style.direction == exact_kernel::Direction::Rtl;
-        let mut min_x = 0.0f32;
+        let mut min_x = if rev_x {
+            (port.width - node.content.0).min(0.0)
+        } else {
+            0.0
+        };
+        let mut min_y = if rev_y {
+            (port.height - node.content.1).min(0.0)
+        } else {
+            0.0
+        };
         let mut size = (
-            if rtl {
+            if rev_x {
                 node.frame.width
             } else {
                 node.frame.width.max(node.content.0)
             },
-            node.frame.height.max(node.content.1),
+            if rev_y {
+                node.frame.height
+            } else {
+                node.frame.height.max(node.content.1)
+            },
         );
         for id in node.children() {
             if let Some(c) = kernel.node_unblocked(id) {
@@ -824,27 +839,46 @@ pub(crate) fn content_extent_with(
                 {
                     continue;
                 }
+                let out_of_flow = c.layout_position().is_out_of_flow();
+                let (l, t, r, b) = if out_of_flow {
+                    (0.0, 0.0, 0.0, 0.0)
+                } else {
+                    (pl, pt, pr, pb)
+                };
                 let cx = c.frame.x - node.frame.x;
-                if rtl {
-                    min_x = min_x.min(cx - pl);
-                    if effective_overflow(&c).0 == Overflow::Visible && c.content.0 > c.frame.width
-                    {
-                        if c.style.direction == exact_kernel::Direction::Rtl {
-                            min_x = min_x.min(cx + c.frame.width - c.content.0 - pl);
+                let cy = c.frame.y - node.frame.y;
+                let [c_rev_x, c_rev_y] = c.content_reversed();
+                let (c_ox, c_oy) = effective_overflow(&c);
+                if rev_x {
+                    min_x = min_x.min(cx - bl - l);
+                    if c_ox == Overflow::Visible && c.content.0 > c.frame.width {
+                        if c_rev_x {
+                            min_x = min_x.min(cx - bl + c.frame.width - c.content.0 - l);
                         } else {
-                            size.0 = size.0.max(cx + c.content.0 + pr);
+                            size.0 = size.0.max(cx + c.content.0 + r);
                         }
                     }
+                } else {
+                    size.0 = size.0.max(cx + c.frame.width + r);
                 }
-                size.0 = size.0.max(cx + c.frame.width + pr);
-                size.1 = size.1.max(c.frame.y - node.frame.y + c.frame.height + pb);
+                if rev_y {
+                    min_y = min_y.min(cy - bt - t);
+                    if c_oy == Overflow::Visible && c.content.1 > c.frame.height {
+                        if c_rev_y {
+                            min_y = min_y.min(cy - bt + c.frame.height - c.content.1 - t);
+                        } else {
+                            size.1 = size.1.max(cy + c.content.1 + b);
+                        }
+                    }
+                } else {
+                    size.1 = size.1.max(cy + c.frame.height + b);
+                }
             }
         }
-        return (min_x, size.0, size.1);
+        return (min_x, min_y, size.0, size.1);
     }
-    let (pl, _, pr, pb) = kernel.layout_padding(node.key).unwrap_or_default();
-    let rtl = node.style.direction == exact_kernel::Direction::Rtl;
     let mut min_x = 0.0f32;
+    let mut min_y = 0.0f32;
     let mut size = (node.frame.width, node.frame.height);
     for id in node.children() {
         if let Some(child) = kernel.node_unblocked(id) {
@@ -857,14 +891,25 @@ pub(crate) fn content_extent_with(
             let Some((r, _)) = overflow(&child, kernel, presented) else {
                 continue;
             };
-            if rtl {
-                min_x = min_x.min(r.0 - node.frame.x - pl);
+            let out_of_flow = child.layout_position().is_out_of_flow();
+            let (l, t, pr, pb) = if out_of_flow {
+                (0.0, 0.0, 0.0, 0.0)
+            } else {
+                (pl, pt, pr, pb)
+            };
+            if rev_x {
+                min_x = min_x.min(r.0 - node.frame.x - bl - l);
+            } else {
+                size.0 = size.0.max(r.0 + r.2 - node.frame.x + pr);
             }
-            size.0 = size.0.max(r.0 + r.2 - node.frame.x + pr);
-            size.1 = size.1.max(r.1 + r.3 - node.frame.y + pb);
+            if rev_y {
+                min_y = min_y.min(r.1 - node.frame.y - bt - t);
+            } else {
+                size.1 = size.1.max(r.1 + r.3 - node.frame.y + pb);
+            }
         }
     }
-    (min_x, size.0, size.1)
+    (min_x, min_y, size.0, size.1)
 }
 
 impl PaintedBox {

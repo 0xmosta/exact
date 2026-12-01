@@ -239,6 +239,8 @@ package final class ChainingScrollView: NSScrollView {
     var zoom: ScrollZoomMac?
     package var scrollsX = true
     package var scrollsY = true
+    /// How far `documentView`'s bounds origin is shifted (`>= 0`) so reversed overflow lies in `0..<document.size`.
+    package var contentShift = CGPoint.zero
     /// `overscroll-behavior` per axis: what happens to a gesture this view
     /// has run out of room for. `auto` hands the rest to the enclosing
     /// scroller (CSS scroll chaining); `contain` and `none` keep it here.

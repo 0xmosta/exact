@@ -159,7 +159,10 @@ impl<D: DataSource> Host<D> {
         let mut id = route.id;
         while let Some(node) = kernel.node(id) {
             if id != route.id && scrolls(&node) {
-                return bottom <= node.frame.y + layout::content_size(&node, kernel).1 + 0.5;
+                return bottom
+                    <= node.frame.y
+                        + layout::scroll_overflow::content_extent(&node, kernel).3
+                        + 0.5;
             }
             if kernel.host_block(id).is_some()
                 || style::effective_overflow(&node) != (Overflow::Visible, Overflow::Visible)

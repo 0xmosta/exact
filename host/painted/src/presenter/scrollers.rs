@@ -169,7 +169,7 @@ const DOUBLE_TAP: i32 = 512;
 #[cfg(any(target_os = "android", test))]
 const CLAIMED: i32 = 1024;
 #[cfg(any(target_os = "android", test))]
-const STATEMENT_WORDS: usize = 10;
+const STATEMENT_WORDS: usize = 11;
 /// A claimed scroller's record: the displacement its content is painted at
 /// past its offset, in points, x then y, and its reached port in pixels, x,
 /// y, width and height.
@@ -244,7 +244,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// How far node `id` scrolls and on which axes, as painted or laid out.
-    fn scroll_bounds_of(
+    pub(super) fn scroll_bounds_of(
         &self,
         id: ViewId,
         limits: &BTreeMap<ViewId, f32>,
@@ -871,7 +871,7 @@ impl<D: DataSource> Presenter<D> {
             out.extend([id as i32, flags, rev as i32]);
             out.extend(
                 [
-                    s.offset.0, s.offset.1, at.0, at.1, s.max.0, s.max.1, s.min.0,
+                    s.offset.0, s.offset.1, at.0, at.1, s.max.0, s.max.1, s.min.0, s.min.1,
                 ]
                 .map(bits),
             );

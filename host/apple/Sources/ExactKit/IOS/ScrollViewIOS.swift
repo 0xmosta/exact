@@ -169,11 +169,16 @@ package class ScrollView: UIScrollView, SafeIndicators {
         content = view
         fitContent()
     }
+    /// How far `content`'s origin is shifted into positive UIKit content coordinates
+    /// (`>= 0`) so reversed overflow (`column-reverse`, `row-reverse`, RTL) lies in `0..<contentSize`.
+    package var contentShift = CGPoint.zero { didSet { if contentShift != oldValue { fitContent() } } }
     /// `content` at the content's extent, the port's where the content is smaller
     private func fitContent() {
         guard let content else { return }
         let extent = CGRect(x: 0, y: 0, width: max(bounds.width, contentSize.width), height: max(bounds.height, contentSize.height))
+        let origin = CGPoint(x: -contentShift.x, y: -contentShift.y)
         if content.frame != extent { content.frame = extent }
+        if content.bounds.origin != origin { content.bounds.origin = origin }
     }
     #if DEBUG
     package override func didAddSubview(_ subview: UIView) {
@@ -1055,6 +1060,25 @@ extension NodeView {
         let held = size != sv.contentSize && (toTopBegan != nil || heldSize != nil) && sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5 && !sv.isTracking
         heldSize = held ? size : nil
         return held
+    }
+
+    /// Applies `size` and reversed-axis `contentShift`, keeping the CSS scroll position across shift changes
+    /// so initial mount opens at CSS 0 (bottom for `column-reverse`) and resizes/growth do not jump.
+    func applyContentSize(_ sv: ScrollView, size: CGSize, shift newShift: CGPoint) {
+        let oldShift = sv.contentShift, before = sv.contentOffset
+        let moving = sv.isTracking || sv.isDecelerating
+        if !holdsSize(sv, for: size), sv.contentSize != size { sv.contentSize = size }
+        guard newShift != oldShift else { return }
+        sv.contentShift = newShift
+        let target: CGPoint
+        if !moving, presenter?.applying == true, let saved = beforeLayoutScroll {
+            target = CGPoint(x: saved.offset.x + saved.leftInset - scrollLeftInset(sv),
+                             y: saved.offset.y + saved.topInset - scrollTopInset(sv))
+        } else {
+            target = CGPoint(x: before.x + newShift.x - oldShift.x, y: before.y + newShift.y - oldShift.y)
+        }
+        let next = PixelGrid.offset(target, in: sv, clamped: !moving)
+        if sv.contentOffset != next { sv.contentOffset = next }
     }
 
     /// The size held back (`holdsSize`) is set once nothing holds it, and at

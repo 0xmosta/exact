@@ -1317,7 +1317,8 @@ impl<D: DataSource> Presenter<D> {
                 self.host.scaled_presented(),
             )
         });
-        (bounds.max.0.max(0.), bounds.max.1.max(0.))
+        let (min, max) = (bounds.min, bounds.max);
+        ((max.0 - min.0).max(0.), (max.1 - min.1).max(0.))
     }
 
     pub(crate) fn placement_hidden(&self, id: ViewId) -> bool {

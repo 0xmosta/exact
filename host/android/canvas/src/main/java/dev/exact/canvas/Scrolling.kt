@@ -60,9 +60,9 @@ internal class Scrolling(private val view: ExactView) {
         /** Whether a statement has said where it is. */
         var told = false
         /** Logical offsets for drag travel, in pixels. */
-        var nowX = 0f; var nowY = 0f; var minX = 0f; var maxX = 0f; var maxY = 0f
+        var nowX = 0f; var nowY = 0f; var minX = 0f; var minY = 0f; var maxX = 0f; var maxY = 0f
         /** Current, least and farthest logical offsets, in points. */
-        var pointsX = 0f; var pointsY = 0f; var minPointsX = 0f; var maxPointsX = 0f; var maxPointsY = 0f
+        var pointsX = 0f; var pointsY = 0f; var minPointsX = 0f; var minPointsY = 0f; var maxPointsX = 0f; var maxPointsY = 0f
         /** The offset of the recording, in device pixels. */
         var drawnX = 0f; var drawnY = 0f
         /** How far past its offset its content is painted under a claim (LLP 1123 D14), in points; 0 unclaimed. */
@@ -111,7 +111,7 @@ internal class Scrolling(private val view: ExactView) {
         /** Its `keyboardDismissMode`: 0 nothing, [Dismissal.ON_DRAG] or [Dismissal.INTERACTIVE]. */
         val dismiss get() = (flags shr 6) and 3
         fun at(sideways: Boolean) = if (sideways) nowX + pendX else nowY + pendY
-        fun start(sideways: Boolean) = if (sideways) minX else 0f
+        fun start(sideways: Boolean) = if (sideways) minX else minY
         fun end(sideways: Boolean) = if (sideways) maxX else maxY
     }
 
@@ -529,7 +529,7 @@ internal class Scrolling(private val view: ExactView) {
         val d = down
         if (d != null && !replaying) {
             val z = links.firstOrNull { it.zoom }
-            val pans = z != null && links.first() === z && claims == 0 && (z.s.minX < 0f || z.s.maxX > 0f || z.s.maxY > 0f)
+            val pans = z != null && links.first() === z && claims == 0 && (z.s.minX < 0f || z.s.minY < 0f || z.s.maxX > 0f || z.s.maxY > 0f)
             zooming.down(d, z?.s, z?.taps == true, pans)
         }
     }
@@ -839,7 +839,7 @@ internal class Scrolling(private val view: ExactView) {
     /** A zoomable scroller's pan ([Zooming]) moved [s] by ([dx], [dy]) px, both axes at once, within its travel. */
     private fun panBoth(s: Scroller, dx: Float, dy: Float) {
         val tx = (s.at(true) + dx).coerceIn(minOf(0f, s.minX), max(0f, s.maxX)) - s.at(true)
-        val ty = (s.at(false) + dy).coerceIn(0f, max(0f, s.maxY)) - s.at(false)
+        val ty = (s.at(false) + dy).coerceIn(minOf(0f, s.minY), max(0f, s.maxY)) - s.at(false)
         if (abs(tx) < 0.01f && abs(ty) < 0.01f) return
         s.own = true
         val seq = view.scrolled(s.id, tx, ty, s.rev)
@@ -865,7 +865,7 @@ internal class Scrolling(private val view: ExactView) {
 
     private fun predictedPixel(s: Scroller, sideways: Boolean): Float {
         var points = if (sideways) s.pointsX else s.pointsY
-        val min = if (sideways) s.minPointsX else 0f
+        val min = if (sideways) s.minPointsX else s.minPointsY
         val max = if (sideways) s.maxPointsX else s.maxPointsY
         // Apply each pending sample in the same order as CanvasHost.scrolled and reader_sample_at.
         for (move in sent) {
@@ -907,13 +907,15 @@ internal class Scrolling(private val view: ExactView) {
             s.flags = w[i + 1]
             s.pointsX = f(w[i + 3]); s.pointsY = f(w[i + 4])
             s.drawnX = f(w[i + 5]); s.drawnY = f(w[i + 6])
-            s.maxPointsX = f(w[i + 7]); s.maxPointsY = f(w[i + 8]); s.minPointsX = f(w[i + 9])
+            s.maxPointsX = f(w[i + 7]); s.maxPointsY = f(w[i + 8])
+            s.minPointsX = f(w[i + 9]); s.minPointsY = f(w[i + 10])
             // A claimed scroller's record: its content painted past its offset, and its reached port, as the claim
             // moves them, which a touch's answer told only as it began
-            s.claimX = if (claimed) f(w[i + 10]) else 0f; s.claimY = if (claimed) f(w[i + 11]) else 0f
-            if (claimed) s.port.set(f(w[i + 12]), f(w[i + 13]), f(w[i + 12]) + f(w[i + 14]), f(w[i + 13]) + f(w[i + 15]))
+            s.claimX = if (claimed) f(w[i + 11]) else 0f; s.claimY = if (claimed) f(w[i + 12]) else 0f
+            if (claimed) s.port.set(f(w[i + 13]), f(w[i + 14]), f(w[i + 13]) + f(w[i + 15]), f(w[i + 14]) + f(w[i + 16]))
             s.nowX = s.pointsX * scale; s.nowY = s.pointsY * scale
-            s.minX = s.minPointsX * scale; s.maxX = s.maxPointsX * scale; s.maxY = s.maxPointsY * scale
+            s.minX = s.minPointsX * scale; s.minY = s.minPointsY * scale
+            s.maxX = s.maxPointsX * scale; s.maxY = s.maxPointsY * scale
             if (s.told && w[i + 2] != s.rev) {
                 // The app moved it: what the reader sent under the old revision is dropped there and here, and a
                 // fling that was moving it ends. A finger that is dragging it goes on from where the app put it.
@@ -1324,10 +1326,10 @@ internal class Scrolling(private val view: ExactView) {
         size(b, if (vertical) strip else w, if (vertical) h else strip)
         place(b, s)
         b.rangeX = if (!vertical) (s.maxX - s.minX + w).roundToInt() else 0
-        b.rangeY = if (vertical) (s.maxY + h).roundToInt() else 0
+        b.rangeY = if (vertical) (s.maxY - s.minY + h).roundToInt() else 0
         b.extentX = if (!vertical) w else 0
         b.extentY = if (vertical) h else 0
-        b.atX = (s.at(true) - s.minX).roundToInt(); b.atY = s.at(false).roundToInt()
+        b.atX = (s.at(true) - s.minX).roundToInt(); b.atY = (s.at(false) - s.minY).roundToInt()
         b.wake()
     }
 
@@ -1345,7 +1347,7 @@ internal class Scrolling(private val view: ExactView) {
     private fun f(bits: Int) = java.lang.Float.intBitsToFloat(bits)
 
     internal companion object {
-        private const val STATEMENT_WORDS = 10
+        private const val STATEMENT_WORDS = 11
         /** A statement's claimed scroller, whose claim's record of [CLAIM_WORDS] follows (`presenter/scrollers.rs`). */
         const val CLAIMED_FLAG = 1024
         private const val CLAIM_WORDS = 6

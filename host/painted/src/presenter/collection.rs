@@ -646,12 +646,12 @@ impl<D: DataSource> Presenter<D> {
             // Explicit requests win over end-following in the same commit.
             if changed_top {
                 if let Some(top) = top {
-                    target.1 = top.clamp(0., bounds.max.1 as f64) as f32;
+                    target.1 = top.clamp(bounds.min.1 as f64, bounds.max.1 as f64) as f32;
                 }
             }
             if changed_left {
                 if let Some(left) = left {
-                    target.0 = left.clamp(0., bounds.max.0 as f64) as f32;
+                    target.0 = left.clamp(bounds.min.0 as f64, bounds.max.0 as f64) as f32;
                 }
             }
             target = bounds.clamp(target);
@@ -842,7 +842,10 @@ impl<D: DataSource> Presenter<D> {
                     self.host.scaled_presented(),
                 )
             });
-            ((node.frame.width, node.frame.height), bounds.max)
+            (
+                (node.frame.width, node.frame.height),
+                (bounds.max.0 - bounds.min.0, bounds.max.1 - bounds.min.1),
+            )
         });
         Event::Scroll(ScrollEvent {
             left: x as f64,

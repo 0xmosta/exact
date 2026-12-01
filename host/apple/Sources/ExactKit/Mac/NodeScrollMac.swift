@@ -7,7 +7,10 @@ extension NodeView {
     @objc func clipScrolled() {
         // A collection's knob keeps the offset the reader saw (CollectionMac.swift).
         if let sv = scroll, presenter?.collections.admitsScroll(sv) == false { return }
-        if let o = scroll?.contentView.bounds.origin { presenter?.onScrolled?(id, Double(o.x), Double(o.y)) }
+        if let sv = scroll {
+            let o = sv.contentView.bounds.origin
+            presenter?.onScrolled?(id, Double(o.x - sv.contentShift.x), Double(o.y - sv.contentShift.y))
+        }
         if let sv = scroll { presenter?.session?.frameHealth.trackScrolled(sv) }
         presenter?.stickies.scrolled(id)
         presenter?.collectionScrolled(id)
@@ -30,7 +33,10 @@ extension NodeView {
     }
     func sendScrollEvent() {
         if let sv = scroll, let zoom = sv.zoom { return sendZoomScrollEvent(sv, zoom) }
-        guard handlers.contains("scroll"), let sv = scroll, case let point = sv.contentView.bounds.origin, point != lastScrollEvent,
+        guard handlers.contains("scroll"), let sv = scroll,
+              case let raw = sv.contentView.bounds.origin,
+              case let point = NSPoint(x: raw.x - sv.contentShift.x, y: raw.y - sv.contentShift.y),
+              point != lastScrollEvent,
               presenter?.views[id] === self, hasScrollLayoutBox else { return }
         lastScrollEvent = point
         // CSS's extents (`ScrollEvent`): the port, and the port plus the range the clip
@@ -60,8 +66,8 @@ extension NodeView {
         if let saved = hiddenScroll {
             hiddenScroll = nil
             let target = NSPoint(
-                x: min(max(saved.x, 0), max(0, doc.bounds.width - sv.contentView.bounds.width)),
-                y: min(max(saved.y, 0), max(0, doc.bounds.height - sv.contentView.bounds.height)))
+                x: min(max(saved.x + sv.contentShift.x, 0), max(0, doc.bounds.width - sv.contentView.bounds.width)),
+                y: min(max(saved.y + sv.contentShift.y, 0), max(0, doc.bounds.height - sv.contentView.bounds.height)))
             if sv.contentView.bounds.origin != target {
                 sv.contentView.scroll(to: target)
                 sv.reflectScrolledClipView(sv.contentView)
@@ -69,8 +75,8 @@ extension NodeView {
         }
         guard pendingScrollTop != nil || pendingScrollLeft != nil else { return }
         cancelElementScroll()
-        let y = pendingScrollTop.map { CGFloat($0) == sv.contentView.bounds.minY ? sv.contentView.bounds.minY : min(max(CGFloat($0), 0), max(0, doc.bounds.height - sv.contentView.bounds.height)) } ?? sv.contentView.bounds.minY
-        let x = pendingScrollLeft.map { CGFloat($0) == sv.contentView.bounds.minX ? sv.contentView.bounds.minX : min(max(CGFloat($0), 0), max(0, doc.bounds.width - sv.contentView.bounds.width)) } ?? sv.contentView.bounds.minX
+        let y = pendingScrollTop.map { let v = CGFloat($0) + sv.contentShift.y; return v == sv.contentView.bounds.minY ? sv.contentView.bounds.minY : min(max(v, 0), max(0, doc.bounds.height - sv.contentView.bounds.height)) } ?? sv.contentView.bounds.minY
+        let x = pendingScrollLeft.map { let v = CGFloat($0) + sv.contentShift.x; return v == sv.contentView.bounds.minX ? sv.contentView.bounds.minX : min(max(v, 0), max(0, doc.bounds.width - sv.contentView.bounds.width)) } ?? sv.contentView.bounds.minX
         let target = NSPoint(x: x, y: y)
         guard sv.contentView.bounds.origin != target else { return }
         // `scroll-behavior: smooth` (CSS) animates a prop write, never a
@@ -95,9 +101,28 @@ extension NodeView {
         guard let scroll, let document = scroll.documentView else { return }
         let r = reach, port = scroll.contentView.bounds.size, origin = scroll.kernelDocumentOrigin, o = grid?.origin ?? .zero, s = presenter?.gridScale ?? 1
         let visible = CGSize(width: port.width - r.left - r.right, height: port.height - r.top - r.bottom) // the laid-out port, no reach's (LLP 1123 D13)
-        var size = CGSize(width: max(PixelGrid.length(content.width, from: o, vertical: false, scale: s) - origin.x, visible.width), height: max(PixelGrid.length(content.height, from: o, vertical: true, scale: s) - origin.y, visible.height)) // ending where its last edge is drawn (`PixelGridMac.swift`)
+        let newShift = CGPoint(
+            x: scroll.scrollsX && contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0,
+            y: scroll.scrollsY && contentOrigin.y < 0 ? max(0, -PixelGrid.length(contentOrigin.y, from: o, vertical: true, scale: s)) : 0)
+        var size = CGSize(width: max(PixelGrid.length(content.width, from: o, vertical: false, scale: s) - origin.x, visible.width + newShift.x),
+                          height: max(PixelGrid.length(content.height, from: o, vertical: true, scale: s) - origin.y, visible.height + newShift.y)) // ending where its last edge is drawn (`PixelGridMac.swift`)
         if let height = presenter?.tables.feeds[id]?.sectionDocumentHeight { size.height = max(size.height, height) }
+        let oldShift = scroll.contentShift, before = scroll.contentView.bounds.origin
         if case let size = scroll.zoom?.child?.grid?.layout.size ?? size, document.frame.size != size { document.setFrameSize(size) }
+        let docOrigin = NSPoint(x: -newShift.x, y: -newShift.y)
+        if document.bounds.origin != docOrigin { document.setBoundsOrigin(docOrigin) }
+        if newShift != oldShift {
+            scroll.contentShift = newShift
+            let maxX = max(0, document.frame.width - port.width), maxY = max(0, document.frame.height - port.height)
+            let desired = presenter?.isApplying == true && beforeLayoutScroll != nil
+                ? NSPoint(x: beforeLayoutScroll!.x + newShift.x, y: beforeLayoutScroll!.y + newShift.y)
+                : NSPoint(x: before.x + newShift.x - oldShift.x, y: before.y + newShift.y - oldShift.y)
+            let target = NSPoint(x: min(max(desired.x, 0), maxX), y: min(max(desired.y, 0), maxY))
+            if scroll.contentView.bounds.origin != target {
+                scroll.contentView.scroll(to: target)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
     }
 }
 #endif

@@ -170,6 +170,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var materialKind: String?
     /// Natural extent from the kernel, before the CSS client-size minimum.
     package var content = CGSize.zero
+    /// Scrollable overflow origin before the node's own origin (`content` op `x`, `y`, <= 0).
+    package var contentOrigin = CGPoint.zero
     /// The platform view returned by the dlopened iframe arm (@ref LLP 1020 D3).
     package var video: (any VideoPlaying)?
     package var web: NSView? { didSet { if web !== oldValue { placeWeb() } } }

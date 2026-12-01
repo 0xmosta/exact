@@ -819,7 +819,7 @@ impl<D: DataSource> Presenter<D> {
                     &|id| self.host.presented(id),
                     self.host.scaled_presented(),
                 );
-                bounds.max.0 > 0. || bounds.max.1 > 0.
+                bounds.min.0 < 0. || bounds.min.1 < 0. || bounds.max.0 > 0. || bounds.max.1 > 0.
             })
     }
 
@@ -873,8 +873,8 @@ impl<D: DataSource> Presenter<D> {
             "PageUp" => (0., -page),
             "PageDown" => (0., page),
             " " => (0., if self.modifiers().shift { -page } else { page }),
-            "Home" => (0., -bounds.max.1),
-            "End" => (0., bounds.max.1),
+            "Home" => (0., -(bounds.max.1 - bounds.min.1)),
+            "End" => (0., bounds.max.1 - bounds.min.1),
             _ => return false,
         };
         self.scroll_container_by(id, bounds, dx, dy);

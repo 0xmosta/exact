@@ -118,5 +118,55 @@ final class ScrollContentIOSTests: XCTestCase {
                                     29: UIEdgeInsets(top: 0, left: 0, bottom: 30, right: 0)], "at \(offset)")
         }
     }
+
+    /// Reversed overflow (`column-reverse`: children laid out at negative y with `content` op `y < 0`)
+    /// opens at CSS scrollTop 0 (bottom / newest), scrolls upward into negative offsets to reach older
+    /// items, stops at the newest item with no blank space below it, and keeps the user's position
+    /// when older items are added above or the viewport resizes.
+    func testColumnReverseScrollerOpensAtNewestAndReachesNegativeOverflow() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let p = Presenter()
+        window.addSubview(p.viewport)
+        p.viewport.frame = window.bounds
+        defer { p.reset() }
+        // 40 items of height 50 in a 400px column-reverse container:
+        // newest (index 0, id 10) sits at y = 350..400; oldest (index 39, id 49) at y = -1600..-1550.
+        let ids = (0..<40).map { 10 + $0 }
+        p.apply(wireBatch([["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "auto"]]]
+            + ids.map { ["op": "create", "id": $0, "kind": "view"] }
+            + [["op": "children", "id": 1, "ids": ids], ["op": "roots", "ids": [1]],
+               ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 400]]
+            + ids.map { i in ["op": "frame", "id": i, "x": 0, "y": 350.0 - Double(i - 10) * 50.0, "w": 300, "h": 50] }
+            + [["op": "content", "id": 1, "x": 0, "y": -1600, "w": 300, "h": 2000]]))
+        window.layoutIfNeeded()
+        let node = try XCTUnwrap(p.views[1]), scroll = try XCTUnwrap(node.scroll)
+        let newest = try XCTUnwrap(p.views[10]), oldest = try XCTUnwrap(p.views[49])
+        XCTAssertEqual(scroll.contentSize.height, 2000, accuracy: 0.5)
+        XCTAssertEqual(scroll.contentShift.y, 1600, accuracy: 0.5)
+        // Opens at CSS scrollTop == 0 -> UIKit offset at bottom (1600), newest visible at y = 350..400.
+        XCTAssertEqual(scroll.contentOffset.y, 1600, accuracy: 0.5)
+        XCTAssertEqual(scroll.contentOffset.y + node.scrollTopInset(scroll), 0, accuracy: 0.5)
+        XCTAssertEqual(newest.convert(newest.bounds, to: window).minY, 350, accuracy: 0.5)
+        XCTAssertTrue(window.hitTest(CGPoint(x: 150, y: 375), with: nil) === newest)
+        // Scrolling downward past newest (positive dy wheel) must not move into blank space.
+        Agent.scroll(from: newest, dx: 0, dy: 200)
+        XCTAssertEqual(scroll.contentOffset.y, 1600, accuracy: 0.5)
+        // Scrolling upward (negative dy wheel) reveals older messages at negative CSS scrollTop.
+        Agent.scroll(from: newest, dx: 0, dy: -1600)
+        window.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentOffset.y, 0, accuracy: 0.5)
+        XCTAssertEqual(scroll.contentOffset.y + node.scrollTopInset(scroll), -1600, accuracy: 0.5)
+        XCTAssertEqual(oldest.convert(oldest.bounds, to: window).minY, 0, accuracy: 0.5)
+        XCTAssertTrue(window.hitTest(CGPoint(x: 150, y: 25), with: nil) === oldest)
+        // Programmatic scrollTop = -600 moves to UIKit offset 1000; viewport resize keeps CSS scrollTop = -600.
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["scrollTop": "-600"]]]))
+        XCTAssertEqual(scroll.contentOffset.y, 1000, accuracy: 0.5)
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 500],
+                           ["op": "content", "id": 1, "x": 0, "y": -1500, "w": 300, "h": 2000]]))
+        XCTAssertEqual(scroll.contentOffset.y + node.scrollTopInset(scroll), -600, accuracy: 0.5)
+        XCTAssertEqual(scroll.contentOffset.y, 900, accuracy: 0.5)
+    }
 }
 #endif

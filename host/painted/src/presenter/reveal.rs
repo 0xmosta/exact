@@ -112,7 +112,7 @@ impl<D: DataSource> Presenter<D> {
             )
         });
         let off = self.scroll.get(&id).copied().unwrap_or((0.0, 0.0));
-        let ny = (off.1 + dy).clamp(0.0, bounds.max.1.max(0.0));
+        let ny = (off.1 + dy).clamp(bounds.min.1.min(0.0), bounds.max.1.max(0.0));
         let moved = self.anchor_input(id, off, dy, (off.0, ny));
         if ny == off.1 && moved.is_none_or(|dy| dy == 0.) {
             return false;
@@ -401,7 +401,7 @@ impl<D: DataSource> Presenter<D> {
                     self.host.scaled_presented(),
                 )
             });
-            let (min_x, rx, ry) = (bounds.min.0, bounds.max.0, bounds.max.1);
+            let (min_x, min_y, rx, ry) = (bounds.min.0, bounds.min.1, bounds.max.0, bounds.max.1);
             let authored = |p| {
                 (node.props.get(p))
                     .and_then(exact_kernel::PropValue::as_float)
@@ -413,7 +413,7 @@ impl<D: DataSource> Presenter<D> {
             } else {
                 (
                     authored(PropId::ScrollLeft).clamp(min_x, rx),
-                    authored(PropId::ScrollTop).clamp(0., ry),
+                    authored(PropId::ScrollTop).clamp(min_y, ry),
                 )
             };
             Some((id, at))

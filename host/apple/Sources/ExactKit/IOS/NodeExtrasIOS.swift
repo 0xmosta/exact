@@ -69,6 +69,7 @@ final class NodeAside {
     var rotate: CGFloat = 0
     var rotationAxis: [Double] = [0, 0, 0]
     var content = CGSize.zero
+    var contentOrigin = CGPoint.zero
     package var fitContentHeight: CGFloat?
     var image: UIImage?
     var raster: (any ImageLease)?
@@ -325,6 +326,8 @@ extension NodeView {
     /// A scroll container's content extent (the `content` op), before the
     /// axes that do not scroll are held to the box.
     package var content: CGSize { get { aside?.content ?? .zero } set { if newValue != .zero || aside != nil { asideMade.content = newValue } } }
+    /// Scrollable overflow origin before the node's own origin (`content` op `x`, `y`, <= 0).
+    package var contentOrigin: CGPoint { get { aside?.contentOrigin ?? .zero } set { if newValue != .zero || aside != nil { asideMade.contentOrigin = newValue } } }
     package var fitContentHeight: CGFloat? { get { aside?.fitContentHeight } set { if newValue != nil || aside != nil { asideMade.fitContentHeight = newValue } } }
     /// An image node's picture, once loaded (decoded off the main thread),
     /// the source it came from, and which load is current: a completion
@@ -584,8 +587,9 @@ extension NodeView {
     /// top is the bar's bottom, whatever its height (UIKit keeps the offset
     /// plus that inset fixed while the title collapses), or past native content room.
     package func scrollTopInset(_ sv: UIScrollView) -> CGFloat {
-        scrollOrigin > 0 || sv.contentInsetAdjustmentBehavior != .never
+        let base = scrollOrigin > 0 || sv.contentInsetAdjustmentBehavior != .never
             ? sv.adjustedContentInset.top : (extras?.nativeScrollContentInsets.top ?? 0) + bandInset.top
+        return base - ((sv as? ScrollView)?.contentShift.y ?? 0)
     }
     /// Its page band (`NodeExtras.pageBand`), zero for most.
     package var pageBand: UIEdgeInsets { extras?.pageBand ?? .zero }
@@ -640,7 +644,9 @@ extension NodeView {
     /// Where CSS's `scrollLeft` 0 is in UIKit's offsets: past the scroller's left inset when UIKit
     /// insets it, or past native content room and its side reach, as `scrollTopInset` is for `scrollTop`.
     package func scrollLeftInset(_ sv: UIScrollView) -> CGFloat {
-        sv.contentInsetAdjustmentBehavior != .never ? sv.adjustedContentInset.left : (extras?.nativeScrollContentInsets.left ?? 0) + sideInset.left
+        let base = sv.contentInsetAdjustmentBehavior != .never
+            ? sv.adjustedContentInset.left : (extras?.nativeScrollContentInsets.left ?? 0) + sideInset.left
+        return base - ((sv as? ScrollView)?.contentShift.x ?? 0)
     }
     package var bandInset: UIEdgeInsets { extras?.bandInset ?? .zero }
     var bandOver: NodeView? { get { extras?.bandOver } set { if newValue != nil || extras != nil { more.bandOver = newValue } } }

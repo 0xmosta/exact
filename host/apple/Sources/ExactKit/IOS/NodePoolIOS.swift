@@ -612,8 +612,10 @@ extension NodeView {
         (sv as? ScrollView)?.forgetEnd() // and its end is none, until the new list's is judged
         presenter?.elementScrolls.forget(sv)
         sv.contentSize = .zero
+        (sv as? ScrollView)?.contentShift = .zero
         sv.delegate = delegate
         content = .zero
+        contentOrigin = .zero
         if let e = extras {
             e.beforeLayoutScroll = nil; e.hiddenScroll = nil; e.followedScroll = nil
             e.anchoredScrollTop = nil; e.retainedScrollTop = nil; e.lastScrollEvent = []

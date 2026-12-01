@@ -1075,14 +1075,12 @@ impl Batch {
     /// Scrollable extent, with an independent natural height for a fitted
     /// detent. The presenter applies its client-size minimum to the extent.
     pub fn content(&mut self, id: u32, w: f32, h: f32, fit_height: Option<f32>) {
-        let fitted = fit_height
-            .map(|h| format!(",\"fitHeight\":{}", crate::style::num(h)))
-            .unwrap_or_default();
-        self.ops.push(format!(
-            "{{\"op\":\"content\",\"id\":{id},\"w\":{},\"h\":{}{fitted}}}",
-            crate::style::num(w),
-            crate::style::num(h)
-        ));
+        self.content_at(id, (0.0, 0.0, w, h), fit_height);
+    }
+    pub(crate) fn content_at(&mut self, id: u32, e: (f32, f32, f32, f32), fit: Option<f32>) {
+        let op =
+            crate::host::layout::scroll_overflow::format_content_op(id, e.0, e.1, e.2, e.3, fit);
+        self.ops.push(op);
     }
 
     /// `{"op":"present","id":…,"property":…,"x":…,"y":…}` — a motion

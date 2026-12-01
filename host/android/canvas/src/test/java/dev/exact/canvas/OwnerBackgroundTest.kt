@@ -69,7 +69,7 @@ class OwnerBackgroundTest {
             }
             fun statement() = intArrayOf(
                 scrollScale.toBits(), 1, 2 or 4 or 8, 0,
-                0, logicalY.toBits(), 0, recordedY.toBits(), 0, 500f.toBits(), 0,
+                0, logicalY.toBits(), 0, recordedY.toBits(), 0, 500f.toBits(), 0, 0,
             )
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun start(width: Int, height: Int, scale: Float, dir: String, store: String, live: Boolean) = true

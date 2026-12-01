@@ -9,7 +9,7 @@ pub(super) mod closed;
 #[path = "inert_commit_tests.rs"]
 mod inert_commit_tests;
 #[path = "scroll_overflow.rs"]
-mod scroll_overflow;
+pub(crate) mod scroll_overflow;
 #[path = "separator.rs"]
 pub(super) mod separator;
 use scroll_overflow::scaled_content;
@@ -480,7 +480,7 @@ impl<D: DataSource> Host<D> {
             }
             visited.push(id);
             let content = (!fits && overflow != (Overflow::Visible, Overflow::Visible))
-                .then(|| content_size(&node, kernel));
+                .then(|| content_extent(&node, kernel));
             if node.node_type == NodeType::TextInput {
                 for (name, hint) in [
                     ("spellcheck", node.spellcheck()),
@@ -607,7 +607,7 @@ impl<D: DataSource> Host<D> {
             if let Some(c) = content {
                 if self.layout_withheld || m.content != Some(c) {
                     m.content = Some(c);
-                    batch.content(id, c.0, c.1, m.fit_height);
+                    batch.content_at(id, c, m.fit_height);
                 }
             }
             // @ref LLP 1063 — a moved box plays from where it was.
@@ -764,11 +764,12 @@ impl<D: DataSource> Host<D> {
             })
             .map(|n| (n.id, document_extent(&n, kernel)))
             .collect();
-        for (id, c) in extents {
+        for (id, (w, h)) in extents {
+            let c = (0.0, 0.0, w, h);
             let m = self.mirror.entry(id).or_default();
             if self.layout_withheld || m.content != Some(c) {
                 m.content = Some(c);
-                batch.content(id, c.0, c.1, m.fit_height);
+                batch.content_at(id, c, m.fit_height);
             }
         }
     }
@@ -831,7 +832,7 @@ impl<D: DataSource> Host<D> {
             let scrolls = [overflow.0, overflow.1]
                 .iter()
                 .any(|o| matches!(o, Overflow::Scroll | Overflow::Auto));
-            let extent = scrolls.then(|| content_size(&node, kernel));
+            let extent = scrolls.then(|| content_extent(&node, kernel));
             self.runner.count_kernel_layout();
             let height = self
                 .runner
@@ -841,7 +842,7 @@ impl<D: DataSource> Host<D> {
             if height.is_some() {
                 self.fit_routes[i].1 = Some(sig);
             }
-            let Some(c) = extent.or_else(|| height.map(|h| (sig[0], h))) else {
+            let Some(c) = extent.or_else(|| height.map(|h| (0.0, 0.0, sig[0], h))) else {
                 continue;
             };
             let m = self.mirror.entry(id).or_default();
@@ -849,7 +850,7 @@ impl<D: DataSource> Host<D> {
             if self.layout_withheld || m.fit_height != fitted || (scrolls && m.content != Some(c)) {
                 m.content = Some(c);
                 m.fit_height = fitted;
-                batch.content(id, c.0, c.1, m.fit_height);
+                batch.content_at(id, c, m.fit_height);
             }
         }
     }
@@ -900,34 +901,6 @@ pub(super) fn published_content_box(
             padding: Some(padding),
         },
     )
-}
-
-/// Natural scrollable overflow, including padding and descendants. The
-/// presenter applies the CSS client-size minimum against its actual viewport;
-/// flooring here loses the extent a native container needs under its own insets.
-pub(super) fn content_size(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32) {
-    // Taffy's block containers do not always count end-edge padding in
-    // `content_size` (its flex containers do); CSS's `scrollHeight` does.
-    // Floor with the direct children's extent plus the end padding, as the
-    // last layout resolved it (a percentage is of the containing block).
-    let (_, _, pad_right, pad_bottom) = kernel.layout_padding(node.key).unwrap_or_default();
-    let (mut w, mut h) = scaled_content(node, kernel, true).unwrap_or(node.content);
-    for child in node.children() {
-        // A child in a containing block of its own is in another space.
-        let own = |c: &NodeRef<'_>| {
-            kernel.host_block(c.id).is_some() || closed::fixed_elsewhere(c, node.id)
-        };
-        if let Some(c) = kernel.node(child).filter(|c| !own(c)) {
-            let (right, bottom) = if c.layout_position().is_out_of_flow() {
-                (0.0, 0.0)
-            } else {
-                (pad_right, pad_bottom)
-            };
-            w = w.max(c.frame.x - node.frame.x + c.frame.width + right);
-            h = h.max(c.frame.y - node.frame.y + c.frame.height + bottom);
-        }
-    }
-    (w, h)
 }
 
 /// What a root that does not clip adds to the document: its border box and

@@ -185,16 +185,36 @@ impl ScrollBounds {
                 max: (0., 0.),
             };
         }
-        let (min_x, width, height) =
+        let (min_x, min_y, width, height) =
             super::space::content_extent_with(node, kernel, presented, scaled_presented);
         // A claimed scroller's range is its content and its insets past its reached scrollport (LLP 1123 D14)
         let ([t, r, b, l], [it, ir, ib, il]) = presented(node.id)
             .scroll
             .map_or(([0.; 4], [0.; 4]), |c| (c.reach, c.insets));
-        let min = ((min_x - il + l).min(0.), 0.);
+        let [rev_x, rev_y] = node.content_reversed();
+        let min = (
+            if rev_x {
+                (min_x - il - ir + l + r).min(0.)
+            } else {
+                0.
+            },
+            if rev_y {
+                (min_y - it - ib + t + b).min(0.)
+            } else {
+                0.
+            },
+        );
         let mut max = (
-            (width - node.frame.width + il + ir - l - r).max(0.),
-            (height - node.frame.height + it + ib - t - b).max(0.),
+            if rev_x {
+                (width - node.frame.width).max(0.)
+            } else {
+                (width - node.frame.width + il + ir - l - r).max(0.)
+            },
+            if rev_y {
+                (height - node.frame.height).max(0.)
+            } else {
+                (height - node.frame.height + it + ib - t - b).max(0.)
+            },
         );
         match collection_max {
             Some(main) if node.style.display == exact_kernel::Display::Flex => max.0 = main,

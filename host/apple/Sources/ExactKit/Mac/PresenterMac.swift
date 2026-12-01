@@ -1194,6 +1194,7 @@ package final class Presenter {
             case .content:
                 if let v = views[id] {
                     v.content = CGSize(width: op.w, height: op.h)
+                    v.contentOrigin = CGPoint(x: op.x, y: op.y)
                     v.fitScroll()
                 }
             case .present:

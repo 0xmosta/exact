@@ -23,8 +23,8 @@ class ScrollingTest {
         val scrollers = Scrolling::class.java.getDeclaredField("scrollers").apply { isAccessible = true }
         val indicate = Scrolling::class.java.getDeclaredMethod("indicate", Scrolling.Scroller::class.java).apply { isAccessible = true }
         fun scroller() = (scrollers.get(scrolling) as Map<*, *>)[1] as Scrolling.Scroller
-        fun told(flags: Int, minX: Float = 0f, maxX: Float = 500f, maxY: Float = 500f) =
-            scrolling.told(intArrayOf(1f.toBits(), 1, flags, 0, 0, 0, 0, 0, maxX.toBits(), maxY.toBits(), minX.toBits()))
+        fun told(flags: Int, minX: Float = 0f, minY: Float = 0f, maxX: Float = 500f, maxY: Float = 500f) =
+            scrolling.told(intArrayOf(1f.toBits(), 1, flags, 0, 0, 0, 0, 0, maxX.toBits(), maxY.toBits(), minX.toBits(), minY.toBits()))
         fun down() {
             val e = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 100f, 100f, 0)
             scrolling.touch(e); e.recycle()
@@ -106,8 +106,8 @@ class ScrollingTest {
         val f = Fixture(2)
         val claimed = 2 or 4 or Scrolling.CLAIMED_FLAG
         f.scrolling.told(intArrayOf(2f.toBits(),
-            1, claimed, 0, 0, 100f.toBits(), 0, 80f.toBits(), 0, 900f.toBits(), 0, 0, (-60f).toBits(), 0, 0, 400f.toBits(), 800f.toBits(),
-            2, 2, 0, 0, 30f.toBits(), 0, 60f.toBits(), 0, 500f.toBits(), 0))
+            1, claimed, 0, 0, 100f.toBits(), 0, 80f.toBits(), 0, 900f.toBits(), 0, 0, 0, (-60f).toBits(), 0, 0, 400f.toBits(), 800f.toBits(),
+            2, 2, 0, 0, 30f.toBits(), 0, 60f.toBits(), 0, 500f.toBits(), 0, 0))
         val s = f.scroller()
         s.own = true
         assertEquals(0f, f.scrolling.shift(1)!!, 0f)
@@ -117,7 +117,7 @@ class ScrollingTest {
         assertEquals(30f, other.pointsY, 0f)
         assertEquals(0f, other.claimY, 0f)
         // Stated again without its claim, it is placed at its offset
-        f.scrolling.told(intArrayOf(2f.toBits(), 1, 2 or 4, 0, 0, 100f.toBits(), 0, 200f.toBits(), 0, 900f.toBits(), 0))
+        f.scrolling.told(intArrayOf(2f.toBits(), 1, 2 or 4, 0, 0, 100f.toBits(), 0, 200f.toBits(), 0, 900f.toBits(), 0, 0))
         assertEquals(0f, f.scrolling.shift(1)!!, 0f)
         assertEquals(0f, s.claimY, 0f)
     }
@@ -129,7 +129,7 @@ class ScrollingTest {
         s.own = true
         s.pendX = 3f
         // The second landscape page moves to 411 points when the new range ends at 822.
-        f.scrolling.told(intArrayOf(2f.toBits(), 1, 1, 1, 411f.toBits(), 0, 822f.toBits(), 0, 822f.toBits(), 0, 0))
+        f.scrolling.told(intArrayOf(2f.toBits(), 1, 1, 1, 411f.toBits(), 0, 822f.toBits(), 0, 822f.toBits(), 0, 0, 0))
         assertEquals(822f, s.at(true), 0f)
         assertEquals(s.drawnX, s.at(true), 0f)
         assertEquals(1644f, s.end(true), 0f)
@@ -252,7 +252,7 @@ class ScrollingTest {
         val r = ListRelease(mandatory = true)
         assertNotNull(r.snap(8000f))
         // The app scrolls the list (a new revision): the settle ends, and the late answer moves nothing.
-        r.f.scrolling.told(intArrayOf(1f.toBits(), 1, 1, 1, 0, 0, 0, 0, 100000f.toBits(), 500f.toBits(), 0))
+        r.f.scrolling.told(intArrayOf(1f.toBits(), 1, 1, 1, 0, 0, 0, 0, 100000f.toBits(), 500f.toBits(), 0, 0))
         assertEquals(0, r.mode)
         r.answer(r.asked!!.first)
         assertEquals("idle", 0, r.mode)
@@ -307,6 +307,38 @@ class ScrollingTest {
         field("dragFrom").setFloat(f.scrolling, 0f)
         val target = snap.invoke(f.scrolling, -2000f) as Float?
         assertNotNull("RTL negative fling must snap", target)
+        assertTrue("target is negative: $target", target!! < 0f)
+    }
+
+    @Test fun columnReverseNegativeVerticalOverflowPositionsScrollbarAndSnaps() {
+        val f = Fixture(2)
+        f.told(2, minY = -400f, maxX = 0f, maxY = 0f)
+        f.down()
+        f.under(f.reply(0))
+        val s = f.scroller()
+        assertEquals(-400f, s.minY, 0f)
+        assertEquals(0f, s.maxY, 0f)
+        // Starting at 0 (bottom / newest), indicator sits at the bottom (400 in 600 range).
+        f.indicate()
+        val bar = requireNotNull(s.bar)
+        assertEquals(600, bar.rangeY)
+        assertEquals(400, bar.atY)
+        // Scrolling up into negative offsets moves the thumb toward the top.
+        s.nowY = -150f
+        f.indicate()
+        assertEquals(250, bar.atY)
+        val field = { name: String -> Scrolling::class.java.getDeclaredField(name).apply { isAccessible = true } }
+        val snap = Scrolling::class.java.getDeclaredMethod("snap", Float::class.java).apply { isAccessible = true }
+        field("active").set(f.scrolling, listOf(s))
+        field("sideways").setBoolean(f.scrolling, false)
+        field("mode").setInt(f.scrolling, Scrolling.DRAGGING)
+        s.nowY = 0f; s.pendY = 0f
+        s.snapMandatory = true; s.snapPort[1] = 200f
+        s.snaps[1] = floatArrayOf(-400f, -400f, -200f, -200f, 0f, 0f)
+        s.stops[1] = BooleanArray(3)
+        field("dragFrom").setFloat(f.scrolling, 0f)
+        val target = snap.invoke(f.scrolling, -2000f) as Float?
+        assertNotNull("column-reverse negative fling must snap", target)
         assertTrue("target is negative: $target", target!! < 0f)
     }
 

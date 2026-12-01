@@ -736,8 +736,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // The kernel's authored frames already include this content room.
         // Keep the physical UI inset basis, but do not count native padding twice.
         let room = extras?.nativeScrollContentInsets ?? .zero
-        let outset = reportedScrollOutset
-        presenter.onScrolled?(id, Double(scrollView.contentOffset.x + room.left + outset.left), Double(scrollView.contentOffset.y + room.top + outset.top))
+        let outset = reportedScrollOutset, shift = (scrollView as? ScrollView)?.contentShift ?? .zero
+        presenter.onScrolled?(id, Double(scrollView.contentOffset.x + room.left + outset.left - shift.x), Double(scrollView.contentOffset.y + room.top + outset.top - shift.y))
         presenter.stickies.scrolled(id); presenter.collections.changed(id, user: true, sequenceAdvanced: true)
         #if os(iOS)
         if swipeOwner, scrollView.isTracking { presenter.swipeActions.paintedScrolled(self) }
@@ -766,14 +766,15 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     func sendScrollEvent() {
         guard handlers.contains("scroll"), let sv = scrollView,
               presenter?.views[id] === self, hasScrollLayoutBox else { return }
-        let left = scrollLeftInset(sv), top = scrollTopInset(sv), point = CGPoint(x: sv.contentOffset.x + left, y: sv.contentOffset.y)
+        let left = scrollLeftInset(sv), top = scrollTopInset(sv), shift = (sv as? ScrollView)?.contentShift ?? .zero
+        let point = CGPoint(x: sv.contentOffset.x + left, y: sv.contentOffset.y)
         // CSS's extents (`ScrollEvent`): the port inside UI insets (native
         // padding and footer room remain content), and the
         // port plus the range UIKit clamps a settled offset to, so at the
         // end `scrollHeight - scrollTop - clientHeight` is 0 (chat F4).
         let inset = sv.adjustedContentInset, port = scrollPort(sv).size
-        let range = CGSize(width: max(0, sv.contentSize.width + inset.right - sv.bounds.width + left),
-                           height: max(0, sv.contentSize.height + inset.bottom - sv.bounds.height + top))
+        let range = CGSize(width: max(0, sv.contentSize.width + inset.right - sv.bounds.width + left + shift.x),
+                           height: max(0, sv.contentSize.height + inset.bottom - sv.bounds.height + top + shift.y))
         // A zoomable scroller adds its zoom (LLP 1057.001.000 D2).
         let zoom = extras?.zoom, event = ([point.x, point.y + top, port.width + range.width, port.height + range.height, port.width, port.height]
             + (zoom != nil ? [sv.zoomScale] : [])).map(Double.init)
@@ -1333,9 +1334,12 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         let s = presenter?.gridScale ?? 1, o = grid?.origin ?? .zero, content = zoomExtent ?? self.content
         // The box: the scroll view less what it is drawn past the box
         let outset = scrollOutset, box = CGSize(width: scrollFloorWidth(sv), height: max(0, sv.bounds.height - outset.top - outset.bottom))
-        let size = CGSize(width: sv.scrollsX ? max(PixelGrid.length(content.width, from: o, vertical: false, scale: s), box.width) : box.width,
-                          height: sv.scrollsY ? max(PixelGrid.length(content.height, from: o, vertical: true, scale: s), scrollFloor(sv)) : box.height)
-        if !holdsSize(sv, for: size), sv.contentSize != size { sv.contentSize = size }
+        let shift = CGPoint(
+            x: sv.scrollsX && contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0,
+            y: sv.scrollsY && contentOrigin.y < 0 ? max(0, -PixelGrid.length(contentOrigin.y, from: o, vertical: true, scale: s)) : 0)
+        let size = CGSize(width: sv.scrollsX ? max(PixelGrid.length(content.width, from: o, vertical: false, scale: s), box.width + shift.x) : box.width,
+                          height: sv.scrollsY ? max(PixelGrid.length(content.height, from: o, vertical: true, scale: s), max(scrollFloor(sv), box.height + shift.y)) : box.height)
+        applyContentSize(sv, size: size, shift: shift)
         // Forced bounce on a carousel's computed y traps Mac wheel input; one travels a quarter of its width or lays a
         // row (itself, or a child wider than the port), and a page a few points too wide keeps its bounce.
         let travel = size.width - box.width

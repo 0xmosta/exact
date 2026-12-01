@@ -8,6 +8,10 @@ pub(super) fn scaled_content(
     kernel: &Kernel,
     padding: bool,
 ) -> Option<(f32, f32)> {
+    scaled_content_bounds(node, kernel, padding).map(|r| (r[2], r[3]))
+}
+
+fn scaled_content_bounds(node: &NodeRef<'_>, kernel: &Kernel, padding: bool) -> Option<[f32; 4]> {
     if !kernel.has_scale() || !kernel.has_scaled_descendant(node.key) {
         return None;
     }
@@ -91,5 +95,152 @@ pub(super) fn scaled_content(
         (rect, scaled)
     }
     let (rect, scaled) = bounds(node, kernel, padding);
-    scaled.then_some((rect[2], rect[3]))
+    scaled.then_some(rect)
+}
+
+/// Natural scrollable overflow origin and total extent `(min_x, min_y, width, height)`,
+/// including padding and descendants. On a normal axis `min == 0` and `width`/`height`
+/// is the positive overflow extent. On a reversed axis (`column-reverse`, `row-reverse`,
+/// `wrap-reverse`, RTL), `min <= 0` is the negative scroll bound past the box's start
+/// and `width`/`height` is the total scrollable span `frame - min`.
+pub(crate) fn content_extent(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32, f32, f32) {
+    let (pl, pt, pr, pb) = kernel.layout_padding(node.key).unwrap_or_default();
+    let [rev_x, rev_y] = node.content_reversed();
+    let port = kernel.laid_out_scrollport(node.key).unwrap_or(node.frame);
+    let (bl, bt) = (port.x - node.frame.x, port.y - node.frame.y);
+    let scaled = scaled_content_bounds(node, kernel, true);
+    let mut min_x = if rev_x {
+        scaled
+            .map(|r| (r[0] - bl).min(0.0))
+            .unwrap_or_else(|| (port.width - node.content.0).min(0.0))
+    } else {
+        0.0
+    };
+    let mut min_y = if rev_y {
+        scaled
+            .map(|r| (r[1] - bt).min(0.0))
+            .unwrap_or_else(|| (port.height - node.content.1).min(0.0))
+    } else {
+        0.0
+    };
+    let mut max_x = if rev_x {
+        node.frame.width
+    } else {
+        scaled.map(|r| r[2]).unwrap_or(node.content.0)
+    };
+    let mut max_y = if rev_y {
+        node.frame.height
+    } else {
+        scaled.map(|r| r[3]).unwrap_or(node.content.1)
+    };
+    for child in node.children() {
+        // A child in a containing block of its own is in another space.
+        let own = |c: &NodeRef<'_>| {
+            kernel.host_block(c.id).is_some() || super::layout::closed::fixed_elsewhere(c, node.id)
+        };
+        if let Some(c) = kernel.node(child).filter(|c| !own(c)) {
+            let (left, top, right, bottom) = if c.layout_position().is_out_of_flow() {
+                (0.0, 0.0, 0.0, 0.0)
+            } else {
+                (pl, pt, pr, pb)
+            };
+            let cx = c.frame.x - node.frame.x;
+            let cy = c.frame.y - node.frame.y;
+            if rev_x {
+                min_x = min_x.min(cx - bl - left);
+            } else {
+                max_x = max_x.max(cx + c.frame.width + right);
+            }
+            if rev_y {
+                min_y = min_y.min(cy - bt - top);
+            } else {
+                max_y = max_y.max(cy + c.frame.height + bottom);
+            }
+        }
+    }
+    (
+        min_x,
+        min_y,
+        if rev_x { max_x - min_x } else { max_x },
+        if rev_y { max_y - min_y } else { max_y },
+    )
+}
+
+pub(crate) fn format_content_op(
+    id: u32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    fit_height: Option<f32>,
+) -> String {
+    let mut out = format!("{{\"op\":\"content\",\"id\":{id}");
+    if x != 0.0 {
+        out.push_str(",\"x\":");
+        crate::style::push_num(&mut out, x);
+    }
+    if y != 0.0 {
+        out.push_str(",\"y\":");
+        crate::style::push_num(&mut out, y);
+    }
+    out.push_str(",\"w\":");
+    crate::style::push_num(&mut out, w);
+    out.push_str(",\"h\":");
+    crate::style::push_num(&mut out, h);
+    if let Some(fh) = fit_height {
+        out.push_str(",\"fitHeight\":");
+        crate::style::push_num(&mut out, fh);
+    }
+    out.push('}');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_runner::{DataError, Value};
+
+    struct NoData;
+    impl DataSource for NoData {
+        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(name.into()))
+        }
+    }
+
+    #[test]
+    fn column_reverse_emits_negative_content_origin_and_total_height() {
+        let plan = contract::compile(
+            r#"component App
+  view
+    box testId="feed" display="flex" flex-direction="column-reverse" overflow-y="auto" width=240 height=120
+      box height=60 flex-shrink=0
+      box height=60 flex-shrink=0
+      box height=60 flex-shrink=0
+      box height=60 flex-shrink=0
+"#,
+        )
+        .unwrap()
+        .encode();
+        let (host, batch) = Host::boot(
+            &plan,
+            NoData,
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            400.,
+        )
+        .unwrap();
+        let k = host.runner.kernel();
+        let feed = k.node_by_key(k.find_by_test_id("feed")[0]).unwrap();
+        assert_eq!(content_extent(&feed, k), (0.0, -120.0, 240.0, 240.0));
+        let ops: serde_json::Value = serde_json::from_str(&batch).unwrap();
+        let content = ops["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["op"] == "content" && op["id"] == feed.id)
+            .expect("content op for column-reverse feed");
+        assert_eq!(content["y"].as_f64(), Some(-120.0));
+        assert_eq!(content["h"].as_f64(), Some(240.0));
+        assert!(content.get("x").is_none());
+    }
 }

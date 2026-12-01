@@ -74,6 +74,7 @@ extension Presenter {
             case .content:
                 guard let v = views[id] else { continue }
                 v.content = CGSize(width: op.w, height: op.h)
+                v.contentOrigin = CGPoint(x: op.x, y: op.y)
                 v.fitScroll()
             case .rank: if let rank = op.rank { views[id]?.setRank(rank) }
             default: break

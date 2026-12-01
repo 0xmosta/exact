@@ -69,7 +69,7 @@ const PAGE_OF_SCROLLERS: &str = r#"component App
 /// it is, where its rows were painted, and its farthest offset.
 fn told(words: &[i32], id: ViewId) -> (i32, i32, [f32; 6]) {
     let s = words
-        .chunks_exact(10)
+        .chunks_exact(11)
         .find(|s| s[0] == id as i32)
         .unwrap_or_else(|| panic!("scroller {id} is not in {words:?}"));
     (
@@ -1175,10 +1175,10 @@ fn rtl_overflow_x_scrolls_into_negative_offsets_while_ltr_stays_clamped_at_zero(
     );
     assert_eq!(s_rtl.max.0, 0.0);
 
-    // Reader statement carries min_x at slot 9 of the 10-word record and accepts negative scroll deltas.
+    // Reader statement carries min_x at slot 9 and min_y at slot 10 of the 11-word record.
     p.reader_under(100., 30., 1.);
     let words = p.reader_scrollers(&[], 1.).unwrap();
-    let rec = words.chunks_exact(10).find(|c| c[0] == rtl as i32).unwrap();
+    let rec = words.chunks_exact(11).find(|c| c[0] == rtl as i32).unwrap();
     let wire_min_x = f32::from_bits(rec[9] as u32);
     assert!(wire_min_x < -200.0, "wire min_x: {wire_min_x}");
     assert_eq!(p.reader_scrolled(rtl, (-100., 0.), 0), Some((-100., 0.)));
@@ -1189,6 +1189,44 @@ fn rtl_overflow_x_scrolls_into_negative_offsets_while_ltr_stays_clamped_at_zero(
     let s_ltr = p.scroller(ltr, &limits).expect("ltr scroller");
     assert_eq!(s_ltr.min.0, 0.0);
     assert!(!s_ltr.axes.0);
+}
+
+#[test]
+fn column_reverse_scrolls_into_negative_offsets_and_stops_at_zero() {
+    const COLUMN_REVERSE: &str = r#"component App
+  view
+    box testId="feed" display="flex" flex-direction="column-reverse" overflow-y="auto" width=240 height=120
+      box testId="newest" height=60 flex-shrink=0
+      box testId="middle" height=60 flex-shrink=0
+      box testId="older" height=60 flex-shrink=0
+      box testId="oldest" height=60 flex-shrink=0
+"#;
+    let mut p = boot(COLUMN_REVERSE);
+    let feed = id(&p, "feed");
+    let under = p.scrollers_at(100., 60.);
+    let s = under
+        .chain
+        .iter()
+        .find(|s| s.id == feed)
+        .expect("column-reverse feed is scrollable");
+    assert!(s.axes.1, "column-reverse vertical overflow is scrollable");
+    assert_eq!(s.min.1, -120.0);
+    assert_eq!(s.max.1, 0.0);
+    assert_eq!(p.scroll_of(feed), (0.0, 0.0));
+
+    p.reader_under(100., 60., 1.);
+    let words = p.reader_scrollers(&[], 1.).unwrap();
+    let rec = words
+        .chunks_exact(11)
+        .find(|c| c[0] == feed as i32)
+        .unwrap();
+    assert_eq!(f32::from_bits(rec[8] as u32), 0.0, "wire max_y");
+    assert_eq!(f32::from_bits(rec[10] as u32), -120.0, "wire min_y");
+    assert_eq!(p.reader_scrolled(feed, (0., 40.), 0), Some((0., 0.)));
+    assert_eq!(p.reader_scrolled(feed, (0., -80.), 0), Some((0., -80.)));
+    assert_eq!(p.scroll_of(feed), (0.0, -80.0));
+    assert_eq!(p.reader_scrolled(feed, (0., -200.), 0), Some((0., -40.)));
+    assert_eq!(p.scroll_of(feed), (0.0, -120.0));
 }
 
 #[test]

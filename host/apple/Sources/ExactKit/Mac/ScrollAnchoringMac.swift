@@ -8,7 +8,7 @@ import AppKit
 
 extension NodeView {
     func captureScrollPosition(focused: @autoclosure () -> NodeView?) {
-        beforeLayoutScroll = scroll?.contentView.bounds.origin
+        beforeLayoutScroll = scroll.map { CGPoint(x: $0.contentView.bounds.minX - $0.contentShift.x, y: $0.contentView.bounds.minY - $0.contentShift.y) }
         followedScroll = nil
         scrollAnchor = nil
         // A hidden (`display: none`) follower is left to `hiddenScroll`, which
@@ -20,8 +20,8 @@ extension NodeView {
             followedScroll = (top, top >= maximum - 1)
             if top >= maximum - 1 { return }
         }
-        // No anchor at the start (spec §2.2): content inserted on top shows.
-        guard top > 0 else { return }
+        // No anchor at the scroll origin (spec §2.2): content inserted there shows.
+        guard sv.contentShift.y > 0 ? top - sv.contentShift.y < -0.5 : top > 0 else { return }
         scrollAnchor = ScrollAnchoring.anchor(in: self, space: doc, port: doc.convert(sv.contentView.bounds, from: sv.contentView), focused: focused())
     }
 
@@ -42,7 +42,7 @@ extension NodeView {
             if sv.contentView.bounds.minY > maximum + 0.5 { return }
             y = maximum
         } else {
-            let top = followedScroll?.top ?? beforeLayoutScroll?.y ?? sv.contentView.bounds.minY
+            let top = followedScroll?.top ?? beforeLayoutScroll.map { $0.y + sv.contentShift.y } ?? sv.contentView.bounds.minY
             let shift = scrollAnchor.flatMap { anchor in
                 ScrollAnchoring.shift(of: anchor, in: self, space: doc, changes: presenter?.anchorChanges ?? .init(),
                                       live: { [weak self] in self?.presenter?.views[$0.id] === $0 })

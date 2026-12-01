@@ -194,7 +194,7 @@ class ScrollTouchTest {
             // The rows' group node, which the last stream drew and the reader's move translates
             ReflectionHelpers.getField<HashMap<Int, RenderNode>>(view, "groups")[7] = RenderNode("group")
             val scrolling = field("scrolling").get(view) as Scrolling
-            scrolling.told(intArrayOf(1f.toBits(), 7, 14, 0, 0, 0, 0, 0, 0, 800f.toBits(), 0))
+            scrolling.told(intArrayOf(1f.toBits(), 7, 14, 0, 0, 0, 0, 0, 0, 800f.toBits(), 0, 0))
             natives.lazy = true
             natives.ensure(1, 2, 100, 100, """{"module":"test"}""", 21)
             natives.near(emptySet(), emptySet(), setOf(21))
@@ -218,7 +218,7 @@ class ScrollTouchTest {
         val scrolling = field("scrolling").get(view) as Scrolling
         val queue = java.util.concurrent.ConcurrentLinkedQueue<Owner.Pub>()
         Owner::class.java.getDeclaredField("queue").apply { isAccessible = true }.set(view.owner, queue)
-        val statement = intArrayOf(1f.toBits(), 7, 6, 0, 0, 400f.toBits(), 0, 400f.toBits(), 0, 500f.toBits(), 0)
+        val statement = intArrayOf(1f.toBits(), 7, 6, 0, 0, 400f.toBits(), 0, 400f.toBits(), 0, 500f.toBits(), 0, 0)
         fun publish(seq: Int) {
             queue.add(Owner.Pub((seq + 1).toLong(), null, true, seq, 0, statement, null, null, null))
             assertTrue(view.publish())
@@ -353,7 +353,7 @@ class ScrollTouchTest {
         val scrolling = view.scrolling()
         fun told(now: Float, drawn: Float) {
             scrolling.told(intArrayOf(
-                scale.toBits(), 1, 6, 0, 0, now.toBits(), 0, drawn.toBits(), 0, logicalMax.toBits(), 0,
+                scale.toBits(), 1, 6, 0, 0, now.toBits(), 0, drawn.toBits(), 0, logicalMax.toBits(), 0, 0,
             ))
         }
         told(start, recorded)
@@ -617,7 +617,7 @@ class ScrollTouchTest {
     }
     private fun refreshable(refreshing: Boolean = false) = scroller(1, 0f).also { it[1] = 2 or 16 or (if (refreshing) 32 else 0) }
     private fun statement(refreshing: Boolean) =
-        view.scrolling().told(intArrayOf(1f.toBits(), 1, 2 or 16 or (if (refreshing) 32 else 0), 0, 0, 0, 0, 0, 0, 500f.toBits(), 0))
+        view.scrolling().told(intArrayOf(1f.toBits(), 1, 2 or 16 or (if (refreshing) 32 else 0), 0, 0, 0, 0, 0, 0, 500f.toBits(), 0, 0))
 
     @Test fun aPullPastTheThresholdSendsRefreshAndTurnsUntilRefreshingEnds() {
         down(300f); answer(reply(refreshable()))
@@ -733,7 +733,7 @@ class ScrollTouchTest {
         val r = pull()!!
         assertTrue(r.turning)
         // The app takes the list away while it refreshes: the statement no longer has it.
-        view.scrolling().told(intArrayOf(1f.toBits(), 2, 2, 0, 0, 0, 0, 0, 0, 500f.toBits(), 0))
+        view.scrolling().told(intArrayOf(1f.toBits(), 2, 2, 0, 0, 0, 0, 0, 0, 500f.toBits(), 0, 0))
         assertNull(pull())
         assertFalse("its animator does not run on, holding the view", r.turning)
     }
@@ -794,7 +794,7 @@ class ScrollTouchTest {
     }
 
     @Test fun rtlHorizontalScrollDragsIntoNegativeOffsetsAndClampsAtMin() {
-        view.scrolling().told(intArrayOf(1f.toBits(), 1, 1, 0, 0, 0, 0, 0, 0, 0, (-400f).toBits()))
+        view.scrolling().told(intArrayOf(1f.toBits(), 1, 1, 0, 0, 0, 0, 0, 0, 0, (-400f).toBits(), 0))
         touch(MotionEvent.ACTION_DOWN, 200f to 200f)
         answer(reply(intArrayOf(1, 1, 0, 0, 0, 0, 0, 0, 0, 400f.toBits(), 800f.toBits())))
         // Dragging rightward in an RTL scroller moves into negative scroll offsets (minX = -400).
@@ -804,6 +804,22 @@ class ScrollTouchTest {
         touch(MotionEvent.ACTION_MOVE, 900f to 200f)
         assertEquals(-400f, thread.moved.getValue(1), 0.01f)
         touch(MotionEvent.ACTION_UP, 900f to 200f)
+    }
+
+    @Test fun columnReverseVerticalScrollDragsIntoNegativeOffsetsAndStopsAtZero() {
+        view.scrolling().told(intArrayOf(1f.toBits(), 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, (-400f).toBits()))
+        // Dragging downward (finger moves +y) pulls older items into view (negative scroll offset).
+        touch(MotionEvent.ACTION_DOWN, 200f to 200f)
+        answer(reply(intArrayOf(1, 2, 0, 0, 0, 0, 0, 0, 0, 400f.toBits(), 800f.toBits())))
+        touch(MotionEvent.ACTION_MOVE, 200f to 350f)
+        assertEquals(-(150f - slop), thread.moved.getValue(1), 0.01f)
+        // Further downward travel clamps cleanly at minY = -400.
+        touch(MotionEvent.ACTION_MOVE, 200f to 900f)
+        assertEquals(-400f, thread.moved.getValue(1), 0.01f)
+        // Dragging back upward returns to 0 and stops (no blank space past newest item).
+        touch(MotionEvent.ACTION_MOVE, 200f to 100f)
+        assertEquals(0f, thread.moved.getValue(1), 0.01f)
+        touch(MotionEvent.ACTION_UP, 200f to 100f)
     }
 
     // Two fingers on a transform: exact2 decides what they are (`contact/pinch.rs`), and the reader waits on its word.

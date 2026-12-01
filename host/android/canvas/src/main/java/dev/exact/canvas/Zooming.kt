@@ -167,7 +167,7 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
                 if (!panning && pans && !doubled && (owns || hypot(x - downX, y - downY) > slop)) {
                     take(x, y)
                     beginPan(x, y)
-                } else if (panAfter && target!!.let { it.maxX > 0f || it.maxY > 0f }) {
+                } else if (panAfter && target!!.let { it.minX < 0f || it.minY < 0f || it.maxX > 0f || it.maxY > 0f }) {
                     panAfter = false
                     beginPan(lastX, lastY)
                 }

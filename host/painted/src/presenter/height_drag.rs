@@ -188,8 +188,11 @@ impl<D: DataSource> Presenter<D> {
             let current = self.scroll_of(port);
             let mut scrolled = 0.;
             if rest != 0. {
-                let max = self.scroll_range(port, &self.collection_scroll_limits()).1;
-                let y = (current.1 + rest).clamp(0., max);
+                let limits = self.collection_scroll_limits();
+                let (min, max) = self
+                    .scroll_bounds_of(port, &limits)
+                    .map_or((0., 0.), |b| (b.min.1.min(0.), b.max.1.max(0.)));
+                let y = (current.1 + rest).clamp(min, max);
                 if y != current.1 {
                     if !list.list_started {
                         list.list_started = true;

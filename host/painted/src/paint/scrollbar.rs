@@ -14,6 +14,7 @@ pub(crate) struct Bar {
     pub port: Rect4,
     pub track: Rect4,
     pub thumb: Rect4,
+    pub min: f32,
     pub max: f32,
     /// Physical offset from the left or top edge.
     pub offset: f32,
@@ -54,14 +55,14 @@ impl Bar {
         if travel <= 0. {
             return 0.;
         }
-        ((point - grab - self.start(self.track)) / travel).clamp(0., 1.) * self.max
+        ((point - grab - self.start(self.track)) / travel).clamp(0., 1.) * (self.max - self.min)
     }
 
     pub fn scroll_offset(&self, physical: f32) -> f32 {
         if self.from_right {
             self.max - physical
         } else {
-            physical
+            self.min + physical
         }
     }
 }
@@ -164,8 +165,10 @@ impl Painter {
         rtl: bool,
     ) {
         let axes = [bounds.axes.0, bounds.axes.1];
+        let min = [bounds.min.0, bounds.min.1];
         let max = [bounds.max.0, bounds.max.1];
-        let bar = |i: usize| matches!(axes[i], Overflow::Auto | Overflow::Scroll) && max[i] > 0.;
+        let travel = [max[0] - min[0], max[1] - min[1]];
+        let bar = |i: usize| matches!(axes[i], Overflow::Auto | Overflow::Scroll) && travel[i] > 0.;
         if !(bar(0) || bar(1)) {
             return;
         }
@@ -225,11 +228,17 @@ impl Painter {
             if length <= 0. || visible <= 0. {
                 continue;
             }
-            let size = (length * visible / (visible + max[i])).max(24.).min(length);
+            let size = (length * visible / (visible + travel[i]))
+                .max(24.)
+                .min(length);
             let offset = if vertical { offset.1 } else { offset.0 };
             let from_right = !vertical && rtl;
-            let offset = if from_right { max[i] - offset } else { offset };
-            let start = offset.clamp(0., max[i]) / max[i] * (length - size);
+            let offset = if from_right {
+                max[i] - offset
+            } else {
+                offset - min[i]
+            };
+            let start = offset.clamp(0., travel[i]) / travel[i] * (length - size);
             let thumb = if vertical {
                 (track.0, track.1 + start, WIDTH, size)
             } else {
@@ -244,6 +253,7 @@ impl Painter {
                 port,
                 track,
                 thumb,
+                min: min[i],
                 max: max[i],
                 offset,
                 from_right,

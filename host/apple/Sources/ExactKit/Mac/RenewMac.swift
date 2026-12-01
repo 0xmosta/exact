@@ -155,6 +155,9 @@ extension NodeView {
         sv.snapDropsMomentum = false; sv.wheelAt = 0
         let clip = sv.contentView, easing = sv.snapSettling
         sv.snapSettling = false
+        sv.contentShift = .zero
+        contentOrigin = .zero
+        sv.documentView?.setBoundsOrigin(.zero)
         guard clip.bounds.origin != .zero || easing else { return }
         let center = NotificationCenter.default
         center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
