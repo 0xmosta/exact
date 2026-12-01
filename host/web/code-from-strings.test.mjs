@@ -123,3 +123,40 @@ test("code from a string throws in the wasm route's module realm as on Hermes", 
   expect(vm.runInContext('(() => { try { Function("x"); } catch (e) { return e instanceof SyntaxError; } })()', context)).toBe(true);
   expect(globalThis.Function('return 2')()).toBe(2);
 });
+
+test("exactProcess() returns a frozen per-document id inside answers, deterministic under seed, and refuses init/render", async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-ts-process-'));
+  writeFileSync(resolve(dir, 'ts-fetch.js'), runtimeSource('ts-fetch.js'));
+  writeFileSync(resolve(dir, 'admission.js'), '' + realHelpers + 'export const fetchWith = () => Promise.reject(new Error("no fetch here")); export class FetchError extends Error {} export const coversPath = () => false; export const overlaying = { on: false }; export const inOverlay = api => new Error(api);\n');
+  writeFileSync(resolve(dir, 'admission-data.js'), 'export const tsGrantSet = null;\n');
+  const prevId = globalThis.__exactProcessId;
+  const prevRender = globalThis.__exactRender;
+  delete globalThis.__exactProcessId;
+  delete globalThis.__exactRender;
+  try {
+    const { exactProcess, answering, appGlobal } = await import(pathToFileURL(resolve(dir, 'ts-fetch.js')).href);
+    const { agentStream } = await import('./storage-environment.js');
+    expect(() => exactProcess()).toThrow('exactProcess() is unavailable during module initialization');
+    answering.call = { settled: false };
+    const first = exactProcess(), second = appGlobal.exactProcess();
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(first.id).toBe(second.id);
+    expect(first.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    // Seeded agent mode matches native AgentStream(seed, "process").
+    answering.processStream = agentStream(7, 'process');
+    delete answering.processId;
+    const seeded1 = exactProcess().id;
+    const seeded2 = exactProcess().id;
+    expect(seeded1).toBe(seeded2);
+    answering.processStream = agentStream(8, 'process');
+    delete answering.processId;
+    expect(exactProcess().id).not.toBe(seeded1);
+    // Refused during render/SSR.
+    globalThis.__exactRender = true;
+    expect(() => exactProcess()).toThrow('exactProcess() is unavailable during render');
+  } finally {
+    if (prevId === undefined) delete globalThis.__exactProcessId; else globalThis.__exactProcessId = prevId;
+    if (prevRender === undefined) delete globalThis.__exactRender; else globalThis.__exactRender = prevRender;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

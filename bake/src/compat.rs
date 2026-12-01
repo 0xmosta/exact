@@ -103,7 +103,8 @@ pub(crate) const RUST_ABI: u32 = exact_logic_abi::ABI;
 /// 20: `fetch`'s `exactStreamOpen` (LLP 1016.000 D12), which an older prelude would ignore,
 /// delivering no `open` head event when an HTTP stream opens.
 /// 21: `acknowledgeShare(id)` (LLP 1133.024 D3), which an older prelude does not expose.
-pub(crate) const TYPESCRIPT_RUNTIME: u32 = 21;
+/// 22: `exactProcess()` (LLP 1133.000 §2, #2380), which an older prelude does not expose.
+pub(crate) const TYPESCRIPT_RUNTIME: u32 = 22;
 
 /// What each runtime past the first added that a bundle names to use (see
 /// [`TYPESCRIPT_RUNTIME`]): a `fetch` option an older prelude would ignore,
@@ -114,7 +115,8 @@ pub(crate) const TYPESCRIPT_RUNTIME: u32 = 21;
 /// `Response` now needs 8, as do constructors whose readable side can become
 /// a request body. `structuredClone` names none of them. 10 is read from the
 /// grants, not the bundle.
-const RUNTIME_OPTIONS: [(u32, &str); 38] = [
+const RUNTIME_OPTIONS: [(u32, &str); 39] = [
+    (22, "exactProcess"),
     (21, "acknowledgeShare"),
     (20, "exactStreamOpen"),
     (19, "FormData"),

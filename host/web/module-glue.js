@@ -204,6 +204,7 @@ export async function prepare(payload, admitted, id = nextId++) {
     if (op === 12) {
       context.externalRead = true;
       if (name === 'host') return 'web';
+      if (name === 'process') return getDocumentProcessId(seed);
       if (name === 'callback') return `${location.origin}/.exact/auth/callback`;
       if (name === 'auth-prepare') return prepareAuthWindow();
       if (name === 'auth-cancel') { cancelAuthWindow(value); return; }
@@ -553,6 +554,21 @@ export async function prepare(payload, admitted, id = nextId++) {
     realms.set(id, realm); return realm;
   } catch (error) { storage?.dispose(); frame.remove(); throw error; }
 }
+let documentProcessId = null;
+function formatUuid(b) {
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  return Array.from(b, (x, i) => (i === 4 || i === 6 || i === 8 || i === 10 ? '-' : '') + x.toString(16).padStart(2, '0')).join('');
+}
+function getDocumentProcessId(seed) {
+  if (seed !== null) return formatUuid(agentStream(seed, 'process')(16));
+  if (!documentProcessId) {
+    documentProcessId = typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : formatUuid(crypto.getRandomValues(new Uint8Array(16)));
+  }
+  return documentProcessId;
+}
+
 // The module's realm on a dedicated Worker (LLP 1027.002 D2): the prelude,
 // storage capability and turn discipline of the iframe realm, off the
 // page's main thread (module-worker.js). Same interface as the iframe realm.
@@ -578,7 +594,7 @@ async function prepareWorker(payload, admitted, id, before, meta, helpers) {
   worker.onmessageerror = () => fail('module worker message failed');
   const ready = new Promise((resolve, reject) => waiting.set(0, { resolve, reject }));
   worker.postMessage({ op: 'init', token: 0, base: document.baseURI, binary: helpers, prelude: before, script: decoder.decode(payload.script), admitted,
-    storage: storageKey(admitted.appId), pageDigest: !!globalThis.exact.moduleDigest, seed: agentSeed() });
+    storage: storageKey(admitted.appId), pageDigest: !!globalThis.exact.moduleDigest, seed: agentSeed(), processId: getDocumentProcessId(agentSeed()) });
   let overlayAtLoad;
   try { overlayAtLoad = (await ready).hasOverlay; } catch (error) { worker.terminate(); throw error; }
   const realm = { frame: null, meta, grantSet: admitted.grantSet, id, placement: 'worker',

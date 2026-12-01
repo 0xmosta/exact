@@ -13,5 +13,6 @@ if (agentMode() && !globalThis.__exactRender) {
     answering.entropy = Object.assign(agentStream(seed, 'typescript'), { seed });
     answering.random = Object.assign(agentStream(seed, 'ts-random'), { seed });
     answering.randomInit = Object.assign(agentStream(seed, 'ts-init'), { seed });
+    answering.processStream = agentStream(seed, 'process');
   }
 }

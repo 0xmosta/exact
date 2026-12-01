@@ -603,8 +603,27 @@ const minimalProcess = Object.freeze({
   versions: Object.freeze({}),
   release: Object.freeze({}),
 });
+const formatUuid = b => {
+  b[6] = b[6] & 0x0f | 0x40; b[8] = b[8] & 0x3f | 0x80;
+  return Array.from(b, (x, i) => (i === 4 || i === 6 || i === 8 || i === 10 ? '-' : '') + x.toString(16).padStart(2, '0')).join('');
+};
+let pageProcessId;
+function currentProcessId() {
+  if (answering.processStream) return answering.processId ??= formatUuid(answering.processStream(16));
+  if (!pageProcessId) {
+    pageProcessId = globalThis.__exactProcessId ??= (typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : formatUuid(globalThis.crypto.getRandomValues(new Uint8Array(16))));
+  }
+  return pageProcessId;
+}
 const guarded = {
   exactHost() { answerOnly('exactHost()'); return 'web'; },
+  exactProcess() {
+    answerOnly('exactProcess()');
+    if (globalThis.__exactRender) throw Object.assign(new Error('exactProcess() is unavailable during render'), { code: 'bake', renderDeferred: true, unavailable: 'process identity' });
+    return Object.freeze({ id: currentProcessId() });
+  },
   Date: GuardedDate, Math: GuardedMath, Function: NoFunction, eval: noEval, process: minimalProcess,
   Intl: Object.freeze(Object.create(NativeIntl, { DateTimeFormat: { value: DateTimeFormat } })),
   setTimeout(callback, delay, ...args) {
@@ -649,8 +668,7 @@ const guarded = {
       const b = seeded(16);
       if (!b) return globalThis.crypto.randomUUID();
       // The v4 bits and text of js/src/crypto.js `formatUuid`: one seed draws one id on every host.
-      b[6] = b[6] & 0x0f | 0x40; b[8] = b[8] & 0x3f | 0x80;
-      return Array.from(b, (x, i) => (i === 4 || i === 6 || i === 8 || i === 10 ? '-' : '') + x.toString(16).padStart(2, '0')).join('');
+      return formatUuid(b);
     } }),
 };
 function answerOnly(api) {
@@ -673,7 +691,7 @@ function seeded(n) {
   return stream(n);
 }
 export const { Date, Math, Intl, setTimeout, setInterval, requestAnimationFrame, requestIdleCallback, clearTimeout, clearInterval,
-  cancelAnimationFrame, cancelIdleCallback, performance, scheduler, queueMicrotask, process, crypto, exactHost } = guarded;
+  cancelAnimationFrame, cancelIdleCallback, performance, scheduler, queueMicrotask, process, crypto, exactHost, exactProcess } = guarded;
 // Not a binding of this module's own: its `fetch` keeps the page's `AbortSignal.timeout` for `exactTimeout`.
 export { GuardedAbortSignal as AbortSignal, ModuleResponse as Response };
 // By name, since no binding of this module may be named `Function` or `eval` here; a module imports `eval` under

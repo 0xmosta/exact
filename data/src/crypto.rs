@@ -255,6 +255,32 @@ pub fn format_uuid(mut bytes: [u8; 16]) -> String {
     text
 }
 
+/// This OS process's opaque identity (`exactProcess().id`, LLP 1133.000 §2):
+/// minted once per OS process from OS entropy, or derived deterministically
+/// from `seed` under the agent driver (`AgentStream(seed, "process")`).
+pub fn process_id(seed: Option<u64>) -> String {
+    if let Some(s) = seed {
+        let mut bytes = [0u8; 16];
+        AgentStream::new(s, "process").fill(&mut bytes);
+        return format_uuid(bytes);
+    }
+    static PROCESS_ID: OnceLock<String> = OnceLock::new();
+    PROCESS_ID
+        .get_or_init(|| {
+            let mut bytes = [0u8; 16];
+            let _ = platform::fill(&mut bytes);
+            format_uuid(bytes)
+        })
+        .clone()
+}
+
+/// This OS process's opaque identity for a Rust data source, marking an
+/// external read so answers that read it are never baked.
+pub fn process_identity(store: &mut Store) -> String {
+    store.observe_external_read();
+    process_id(platform::agent_seed())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -312,6 +312,8 @@ struct HostState {
     module_tainted_entropy: bool,
     /// Its seed, until the journal has said the first draw is seeded.
     agent_unsaid: Option<u64>,
+    /// Launch seed under the agent (`exactProcess().id`), kept across draws.
+    agent_seed: Option<u64>,
     /// `CryptoKey`s by handle, never on the heap (LLP 1069.005 D1b, LLP 1195.000 D5 P0b).
     keys: HashMap<u64, crypto_subtle::NativeKey>,
     next_key: u64,
@@ -560,6 +562,7 @@ impl Module {
                 .map_or(0.0, |d| d.as_millis() as f64)
         };
         self.host.agent_unsaid = seed;
+        self.host.agent_seed = seed;
         self
     }
 

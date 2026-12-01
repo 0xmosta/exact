@@ -216,6 +216,80 @@ fn session_transport_reads_the_runtime_host_and_is_not_baked() {
 }
 
 #[test]
+fn exact_process_is_stable_across_reloads_seeded_under_agent_and_not_baked() {
+    let plan = contract::compile("component App\n  resource pid = process() as shape string\n  resource later = processLater() as shape string\n  resource frozen = processFrozen() as shape string\n  resource init = atInit(\"process\") as shape string\n  view\n    text pid\n").unwrap();
+    let mut first = Module::loaded(HBC.to_vec(), APP, GRANTS)
+        .unwrap()
+        .with_agent_seed(None);
+    first.bind(&plan);
+    assert_eq!(
+        first
+            .query("atInit", &[Value::str("process")])
+            .unwrap()
+            .as_str(),
+        Some(
+            "exactProcess() is unavailable during module initialization; call it inside an answer"
+        ),
+    );
+    assert!(
+        first.query("process", &[]).is_err(),
+        "a query has no runtime process identity"
+    );
+    let mut store = Store::new(GRANTS, vec![]);
+    let Ok(Answer::Now(id1)) = first.answer(&mut store, "process", &[]) else {
+        panic!("process must answer");
+    };
+    let Ok(Answer::Now(id1_later)) = first.answer(&mut store, "processLater", &[]) else {
+        panic!("processLater must answer after await");
+    };
+    let Ok(Answer::Now(frozen)) = first.answer(&mut store, "processFrozen", &[]) else {
+        panic!("processFrozen must answer");
+    };
+    assert_eq!(frozen.as_str(), Some("true:string"));
+    assert_eq!(id1, id1_later);
+    assert_eq!(id1.as_str().unwrap().len(), 36);
+
+    // A fresh runtime replacement in the same OS process keeps the same id.
+    let mut replaced = Module::loaded(HBC.to_vec(), APP, GRANTS)
+        .unwrap()
+        .with_agent_seed(None);
+    replaced.bind(&plan);
+    let Ok(Answer::Now(id2)) = replaced.answer(&mut store, "process", &[]) else {
+        panic!("replaced module must answer");
+    };
+    assert_eq!(id1, id2);
+
+    // Under the agent driver, the id is deterministic per seed and changes with --seed.
+    let mut seeded_a1 = Module::loaded(HBC.to_vec(), APP, GRANTS)
+        .unwrap()
+        .with_agent_seed(Some(7));
+    seeded_a1.bind(&plan);
+    let mut seeded_a2 = Module::loaded(HBC.to_vec(), APP, GRANTS)
+        .unwrap()
+        .with_agent_seed(Some(7));
+    seeded_a2.bind(&plan);
+    let mut seeded_b = Module::loaded(HBC.to_vec(), APP, GRANTS)
+        .unwrap()
+        .with_agent_seed(Some(8));
+    seeded_b.bind(&plan);
+    let Answer::Now(sa1) = seeded_a1.answer(&mut store, "process", &[]).unwrap() else {
+        panic!("seeded_a1");
+    };
+    let Answer::Now(sa2) = seeded_a2.answer(&mut store, "process", &[]).unwrap() else {
+        panic!("seeded_a2");
+    };
+    let Answer::Now(sb) = seeded_b.answer(&mut store, "process", &[]).unwrap() else {
+        panic!("seeded_b");
+    };
+    assert_eq!(sa1, sa2);
+    assert_ne!(sa1, sb);
+
+    let baked = contract::bake(plan, Module::inspect(HBC.to_vec()).unwrap()).unwrap();
+    assert_eq!(baked.resources[0].initial.len, 0);
+    assert_eq!(baked.resources[1].initial.len, 0);
+}
+
+#[test]
 fn initialization_and_captured_aliases_cannot_obtain_ambient_inputs() {
     let mut module = module();
     let timer_forms = ["interval", "computed-interval", "frame"];

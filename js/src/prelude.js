@@ -173,6 +173,12 @@
     if (kind === undefined) throw storageError("exactHost() is unavailable during bake", "bake");
     return kind;
   };
+  global.exactProcess = function exactProcess() {
+    answerOnly("exactProcess()");
+    var id = host(12, "process", "");
+    if (id === undefined) throw storageError("exactProcess() is unavailable during bake", "bake");
+    return Object.freeze({ id: id });
+  };
   // Host work an answer waits on that is neither a fetch nor storage (the
   // browser's digest settles in a later task): on the web it joins the
   // answer's storage turn, so the answer is pending on it, not on nothing.

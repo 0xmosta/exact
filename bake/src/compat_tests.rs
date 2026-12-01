@@ -1194,6 +1194,8 @@ fn a_bundle_needs_the_runtime_of_the_newest_option_it_names() {
     );
     // LLP 1133.024 D3's durable share acknowledgement.
     assert_eq!(needs(b"await acknowledgeShare(id)"), 21);
+    // LLP 1133.000 §2 (#2380): per-process identity.
+    assert_eq!(needs(b"exactProcess().id"), 22);
     assert_eq!(
         needs(b"fetch(u, {exactStream: m, exactProtocols: names})"),
         12

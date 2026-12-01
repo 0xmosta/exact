@@ -1770,7 +1770,14 @@ app's server, which the page never reads.** Follow [web sign-in tokens and
 sessions](recipes/web-sessions.md) for SameSite, credentialed fetch, CSRF, rotation
 and logout, sharing the flow with native `secret.keep`. Inside an answer,
 `exactHost()` returns `'web'` or `'native'` at run time; no per-build transport
-setting is needed. This string store does not protect a web token from
+setting is needed. Inside an answer, `exactProcess()` returns a frozen
+`{ id: string }` for the current OS process natively (constant across
+`deploy.activate: "immediate"` runtime replacements, dev reloads, OOM
+retirements, and multiple windows in one process; fresh after a relaunch) or
+the current browser document load on the web, letting crash marks distinguish
+an in-process replacement from a process restart without clock arithmetic;
+extensions and widgets run in separate OS processes and get their own `id`
+(answers reading `exactProcess()` are never baked). This string store does not protect a web token from
 injected scripts. See the browser's [cookie attributes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie).
 
 A secret that only the person in front of the device may read (an account's token
