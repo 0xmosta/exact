@@ -725,13 +725,19 @@ const page = globalThis;
 // refusal alone (ts-fetch-refused.js); the data glue sets it (ts-data.js), so the request paths link only where they can be
 // reached (LLP 1047.002 D3).
 let Fetch = null;
+// Fallback wrapper so `typeof appGlobal.fetch === 'function'` even before `useFetch` runs,
+// and an alias captured at module load still reaches the wired `Fetch` inside answers (#2496).
+const boundFetch = function fetch(...args) {
+  if (!Fetch) throw new Error('fetch() outside an answer');
+  return Fetch.apply(this, args);
+};
 // The module's own: `fetch` and `guarded`'s names (`Date`, `Function`, `eval`, …) are data properties of the proxy's
 // target, so a read, write, definition, descriptor or deletion of one behaves as on any object, and never reaches the
 // page, whose own code keeps its `Date` and `Function` (`globalThis.Function = globalThis.Function` would otherwise
 // install the stand-in as the page's). Deleting one defines the module's original again, so a read never falls through
 // to the page's; one the module made non-configurable cannot be deleted, as on any object.
 const target = Object.create(null), mine = new Set(['fetch', ...Object.keys(guarded)]);
-const original = name => Reflect.defineProperty(target, name, { value: name === 'fetch' ? Fetch : guarded[name], writable: true, enumerable: false, configurable: true });
+const original = name => Reflect.defineProperty(target, name, { value: name === 'fetch' ? (Fetch ?? boundFetch) : guarded[name], writable: true, enumerable: false, configurable: true });
 for (const name of mine) original(name);
 export const useFetch = f => { Fetch = f; original('fetch'); };
 export const appGlobal = new Proxy(target, {
