@@ -38,9 +38,17 @@ class LibraryTest {
     class Host {
         companion object {
             @JvmStatic @Implementation fun __staticInitializer__() {}
-            @JvmStatic @Implementation fun underAgent(name: String) = false
+            @JvmStatic @Implementation fun underAgent(name: String) = isAgent
+            @JvmStatic @Implementation fun appFile(path: String): String? =
+                storageRoot?.let { java.io.File(it, path.removePrefix("app:/")).path }
+            @JvmStatic @Implementation fun openApp(path: String): android.os.ParcelFileDescriptor? {
+                val file = storageRoot?.let { java.io.File(it, path.removePrefix("app:/")) } ?: return null
+                return if (file.isFile) android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY) else null
+            }
             @JvmStatic @Implementation fun changed(topic: String) { announced += topic }
             @JvmStatic @Implementation fun pictureChanged(source: String, revoked: Boolean) { if (revoked) withdrawn += source }
+            var isAgent = false
+            var storageRoot: java.io.File? = null
             val announced = ArrayList<String>()
             val withdrawn = ArrayList<String>()
         }
@@ -52,6 +60,10 @@ class LibraryTest {
             var answer: () -> Cursor? = { null }
             var asked: Bundle? = null
             var version = "1"
+            var inserted: Pair<Uri, ContentValues>? = null
+            var updatedPending: Int? = null
+            var deletedUri: Uri? = null
+            var writtenFile: java.io.File? = null
         }
         override fun onCreate() = true
         override fun call(method: String, arg: String?, extras: Bundle?) = Bundle().apply { putString(Intent.EXTRA_TEXT, version) }
@@ -61,9 +73,22 @@ class LibraryTest {
         }
         override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?) = answer()
         override fun getType(uri: Uri): String? = null
-        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-        override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
-        override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+        override fun insert(uri: Uri, values: ContentValues?): Uri? {
+            inserted = uri to ContentValues(values)
+            return Uri.withAppendedPath(uri, "42")
+        }
+        override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor? {
+            val file = writtenFile ?: return null
+            return android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_WRITE or android.os.ParcelFileDescriptor.MODE_CREATE or android.os.ParcelFileDescriptor.MODE_TRUNCATE)
+        }
+        override fun delete(uri: Uri, selection: String?, args: Array<String>?): Int {
+            deletedUri = uri
+            return 1
+        }
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?): Int {
+            updatedPending = values?.getAsInteger(MediaStore.MediaColumns.IS_PENDING)
+            return 1
+        }
     }
 
     private lateinit var module: PhotosModule
@@ -74,10 +99,17 @@ class LibraryTest {
         shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).requestedPermissions =
             arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
         shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES)
+        Host.isAgent = false
+        Host.storageRoot = java.io.File(app.cacheDir, "photos-test").apply { mkdirs() }
+        PhotosModule.videoProbe = { false }
         module = PhotosModule(ExtensionContext(app, "photos"))
         Host.announced.clear()
         Host.withdrawn.clear()
         Media.version = "1"
+        Media.inserted = null
+        Media.updatedPending = null
+        Media.deletedUri = null
+        Media.writtenFile = null
     }
 
     private fun assets(args: JSONObject = JSONObject()): JSONObject {
@@ -184,5 +216,93 @@ class LibraryTest {
         Media.version = "2"
         module.resumed()
         assertEquals(listOf("photos.photoLibraryStatus"), Host.announced)
+    }
+
+    /** #2463: addToPhotoLibrary writes a verified movie to MediaStore.Video and answers { asset: null }
+     * without announcing image-only listings; audio-only or non-movie extensions fail DataError before insert. */
+    @Test fun addMovieWritesToMediaStoreVideoAndRejectsInvalidFiles() {
+        val app = RuntimeEnvironment.getApplication()
+        val ctx = ExtensionContext(app, "photos")
+        val movieFile = ctx.file("app:/tmp/clip.mp4")!!
+        movieFile.parentFile?.mkdirs()
+        movieFile.writeBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112))
+        val outFile = java.io.File.createTempFile("mediastore-video-", ".mp4")
+        outFile.deleteOnExit()
+        Media.writtenFile = outFile
+
+        // Valid movie extension + video track -> inserts into MediaStore.Video, clears IS_PENDING, returns asset: null.
+        var probed = false
+        PhotosModule.videoProbe = { probed = true; true }
+        var reply: JSONObject? = null
+        module.later("addToPhotoLibrary", JSONObject().put("path", "app:/tmp/clip.mp4"), null, Cause("app")) { reply = it }
+        ReflectionHelpers.getField<ExecutorService>(module, "work").submit {}.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(true, probed)
+        assertEquals(true, reply!!.isNull("asset"))
+        assertEquals("", reply!!.optString("error"))
+        assertEquals(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, Media.inserted?.first)
+        assertEquals("video/mp4", Media.inserted?.second?.getAsString(MediaStore.MediaColumns.MIME_TYPE))
+        assertEquals(1, Media.inserted?.second?.getAsInteger(MediaStore.MediaColumns.IS_PENDING))
+        assertEquals(0, Media.updatedPending)
+        assertEquals(8, outFile.readBytes().size)
+        assertEquals(emptyList<String>(), Host.announced)
+
+        // Audio-only .mp4 (no video track) -> DataError before touching MediaStore.
+        Media.inserted = null
+        PhotosModule.videoProbe = { false }
+        reply = null
+        module.later("addToPhotoLibrary", JSONObject().put("path", "app:/tmp/clip.mp4"), null, Cause("app")) { reply = it }
+        ReflectionHelpers.getField<ExecutorService>(module, "work").submit {}.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("DataError", reply!!.optString("error"))
+        assertEquals(null, Media.inserted)
+
+        // Non-movie extension (.bin) even if videoProbe would pass -> DataError before touching MediaStore.
+        val binFile = ctx.file("app:/tmp/clip.bin")!!
+        binFile.writeBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112))
+        PhotosModule.videoProbe = { true }
+        reply = null
+        module.later("addToPhotoLibrary", JSONObject().put("path", "app:/tmp/clip.bin"), null, Cause("app")) { reply = it }
+        ReflectionHelpers.getField<ExecutorService>(module, "work").submit {}.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("DataError", reply!!.optString("error"))
+        assertEquals(null, Media.inserted)
+
+        // Defensive check: copyPhotoAsset refuses a MediaStore.Video URI.
+        reply = null
+        module.later("copyPhotoAsset", JSONObject().put("asset", "content://media/external/video/media/42"), null, Cause("app")) { reply = it }
+        val work = ReflectionHelpers.getField<ExecutorService>(module, "work")
+        work.submit {}.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        work.submit {}.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("NotFoundError", reply!!.optString("error"))
+    }
+
+    /** #2463: under the agent, a verified movie answers { asset: null } without joining the image-only library. */
+    @Test fun agentAddMovieAnswersNullAssetAndRejectsAudioOnly() {
+        val app = RuntimeEnvironment.getApplication()
+        Host.isAgent = true
+        val agentModule = PhotosModule(ExtensionContext(app, "photos"))
+        val ctx = ExtensionContext(app, "photos")
+        val movieFile = ctx.file("app:/tmp/agent-clip.mov")!!
+        movieFile.parentFile?.mkdirs()
+        movieFile.writeBytes(byteArrayOf(0, 0, 0, 20, 102, 116, 121, 112))
+
+        PhotosModule.videoProbe = { true }
+        var reply: JSONObject? = null
+        agentModule.later("addToPhotoLibrary", JSONObject().put("path", "app:/tmp/agent-clip.mov"), null, Cause("app")) { reply = it }
+        ReflectionHelpers.getField<ExecutorService>(agentModule, "work").submit {}.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(true, reply!!.isNull("asset"))
+        assertEquals("", reply!!.optString("error"))
+        assertEquals(emptyList<String>(), Host.announced)
+
+        PhotosModule.videoProbe = { false }
+        reply = null
+        agentModule.later("addToPhotoLibrary", JSONObject().put("path", "app:/tmp/agent-clip.mov"), null, Cause("app")) { reply = it }
+        ReflectionHelpers.getField<ExecutorService>(agentModule, "work").submit {}.get()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("DataError", reply!!.optString("error"))
     }
 }

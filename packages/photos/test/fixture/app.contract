@@ -15,6 +15,9 @@ shape Paged
   marked: bool
   first: string
 
+shape SampleFile
+  path: string
+
 component Fixture
   state reading = false
   state pageSize = 0
@@ -29,10 +32,12 @@ component Fixture
   resource shots = everything(shotSize, true) as shape Paged else empty()
   mutation copied as shape PhotoCopy
   mutation added as shape PhotoAdded
+  mutation sample as shape SampleFile then addSample
   mutation managed as shape PhotoLibraryStatus
   derive first = match list.assets.at(0) { case some(a) => a.id, case none => "" }
   derive copyError = match failure(copied) { case some(f) => f.code, case none => "" }
   derive addError = match failure(added) { case some(f) => f.code, case none => "" }
+  derive sampleError = match failure(sample) { case some(f) => f.code, case none => "" }
   derive manageError = match failure(managed) { case some(f) => f.code, case none => "" }
   action read
     reading = true
@@ -46,6 +51,10 @@ component Fixture
     send copied = copyPhotoAsset(asset=first)
   action addCopy
     send added = addToPhotoLibrary(path=match copied { case some(c) => c.path, case none => "" })
+  action trySample(kind: string)
+    send sample = writeSample(kind)
+  action addSample
+    send added = addToPhotoLibrary(path=match sample { case some(f) => f.path, case none => "" })
   action manage
     send managed = managePhotoSelection()
   action loaded
@@ -70,28 +79,36 @@ component Fixture
       text copyError testId="copy-error"
       text (match added { case some(a) => (match a.asset { case some(id) => id, case none => "no id" }), case none => "none" }) testId="added"
       text addError testId="add-error"
+      text sampleError testId="sample-error"
       text (match managed { case some(s) => `${s.state} ${s.access}`, case none => "none" }) testId="managed"
       text manageError testId="manage-error"
-      button press=read testId="read"
-        text "Read"
-      button press=readAll(500) testId="read-all"
-        text "Read all"
-      button press=readAll(2) testId="read-all-2"
-        text "Read all, 2 a page"
-      button press=readShots(500) testId="read-shots"
-        text "Read screenshots"
-      button press=readShots(2) testId="read-shots-2"
-        text "Read screenshots, 2 a page"
-      button press=watch testId="watch"
-        text "Watch"
+      row gap=6 flex-wrap="wrap"
+        button press=read testId="read"
+          text "Read"
+        button press=readAll(500) testId="read-all"
+          text "Read all"
+        button press=readAll(2) testId="read-all-2"
+          text "Read all, 2 a page"
+        button press=readShots(500) testId="read-shots"
+          text "Read screenshots"
+        button press=readShots(2) testId="read-shots-2"
+          text "Read screenshots, 2 a page"
+        button press=watch testId="watch"
+          text "Watch"
+        button press=copyFirst testId="copy"
+          text "Copy"
+        button press=addCopy testId="add"
+          text "Add"
+        button press=trySample("movie") testId="add-movie"
+          text "Add movie"
+        button press=trySample("audio") testId="add-audio"
+          text "Add audio"
+        button press=trySample("badext") testId="add-badext"
+          text "Add badext"
+        button press=manage testId="manage"
+          text "Manage"
       if watching
         Changes()
-      button press=copyFirst testId="copy"
-        text "Copy"
-      button press=addCopy testId="add"
-        text "Add"
-      button press=manage testId="manage"
-        text "Manage"
 
 // What changed since a token (LLP 1133.019.000), shown by testId for the
 // drives: the ids of each list, the flags, the error and the token. Advance

@@ -203,13 +203,23 @@ public final class PhotosModule: ExactPackage {
         guard let path = args["path"] as? String, let url = context.file(path), let data = try? Data(contentsOf: url) else {
             return reply(["error": "NotFoundError"])
         }
-        guard let directory = context.file("app:/tmp/photos-library/x")?.deletingLastPathComponent(),
-              let asset = library.add(data, directory: directory, now: context.now()) else { return reply(["error": "DataError"]) }
-        say("added \(asset.id) from \(path) sha256 \(AgentLibrary.sha256(data)) \(asset.width)x\(asset.height) \(asset.type)")
-        context.changed("photos.photoAssets")
-        context.changed("photos.photoChanges")
-        // The new photo's id where the app may read it (D6): not under add-only access.
-        reply(["asset": library.visible.contains(asset.id) ? asset.id : NSNull()])
+        if let directory = context.file("app:/tmp/photos-library/x")?.deletingLastPathComponent(),
+           let asset = library.add(data, directory: directory, now: context.now()) {
+            say("added \(asset.id) from \(path) sha256 \(AgentLibrary.sha256(data)) \(asset.width)x\(asset.height) \(asset.type)")
+            context.changed("photos.photoAssets")
+            context.changed("photos.photoChanges")
+            // The new photo's id where the app may read it (D6): not under add-only access.
+            return reply(["asset": library.visible.contains(asset.id) ? asset.id : NSNull()])
+        }
+        Task {
+            let media = await LibraryMedia.classify(url)
+            DispatchQueue.main.async { [self] in
+                guard case .movie(let mime) = media else { return reply(["error": "DataError"]) }
+                say("added a movie from \(path) sha256 \(AgentLibrary.sha256(data)) \(mime)")
+                // Movies do not join the image-only agent library or announce photoAssets/photoChanges.
+                reply(["asset": NSNull()])
+            }
+        }
     }
 }
 

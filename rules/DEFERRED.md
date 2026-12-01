@@ -1855,7 +1855,8 @@ reading. Nothing that isn't HTML is added by it.
   its edit to Photos and opens a recent photo from a strip under limited
   access. Unblocks saving an edit and opening a library photo without app
   Swift. Take: none named. Still out, each until a consumer asks (LLP
-  1133.019 §9): videos in the library and a Live Photo's movie; albums as
+  1133.019 §9, amended 2026-12-01 for expo/exact#2463 so `addToPhotoLibrary`
+  saves movies on Apple and Android): reading videos from the library and a Live Photo's movie; albums as
   shared words; editing a photo in place, reverting it and deleting;
   download progress for an iCloud photo; a change-details protocol for a
   large grid; filters and

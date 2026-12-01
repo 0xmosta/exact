@@ -16,6 +16,7 @@
 //   picture announced changed, so the host's next ask takes it (D3).
 // - A photo the app may no longer read (out of the selection, deleted, or
 //   reading withdrawn) has its pictures revoked (D2).
+import AVFoundation
 import ExactPackage
 import Foundation
 import ImageIO
@@ -545,7 +546,7 @@ final class PhotoKitLibrary: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
-    // MARK: an add (D6)
+    // MARK: an add (D6, amended 2026-12-01 for expo/exact#2463)
 
     func add(_ args: [String: Any], origin: String, reply: @escaping ([String: Any]) -> Void) {
         // Adding is the app's (D7).
@@ -553,37 +554,50 @@ final class PhotoKitLibrary: NSObject, PHPhotoLibraryChangeObserver {
         guard let path = args["path"] as? String, let url = context.file(path), FileManager.default.fileExists(atPath: url.path) else {
             return reply(["error": "NotFoundError"])
         }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let uti = CGImageSourceGetType(source),
-              UTType(uti as String)?.conforms(to: .image) == true, CGImageSourceGetCount(source) > 0 else {
-            return reply(["error": "DataError"])
-        }
-        let write = { [self] in
-            var created: String?
-            PHPhotoLibrary.shared().performChanges({
-                let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, fileURL: url, options: nil)
-                created = request.placeholderForCreatedAsset?.localIdentifier
-                PhotosModule.creationRequest?(request)
-            }) { ok, error in
-                DispatchQueue.main.async { [self] in
-                    guard ok else {
-                        let e = error as NSError?
-                        say("add from \(path) failed: \(e?.domain ?? "") \(e?.code ?? 0)")
-                        let code = e?.domain == PHPhotosErrorDomain && e?.code == PHPhotosError.accessUserDenied.rawValue ? "NotAllowedError"
-                            : e?.domain == PHPhotosErrorDomain && e?.code == PHPhotosError.invalidResource.rawValue ? "DataError" : "UnknownError"
-                        return reply(["error": code])
+        Task {
+            let media = await LibraryMedia.classify(url)
+            DispatchQueue.main.async { [self] in
+                guard let media else { return reply(["error": "DataError"]) }
+                let resourceType: PHAssetResourceType
+                let isMovie: Bool
+                switch media {
+                case .photo: resourceType = .photo; isMovie = false
+                case .movie: resourceType = .video; isMovie = true
+                }
+                let write = { [self] in
+                    var created: String?
+                    PHPhotoLibrary.shared().performChanges({
+                        let request = PHAssetCreationRequest.forAsset()
+                        request.addResource(with: resourceType, fileURL: url, options: nil)
+                        created = request.placeholderForCreatedAsset?.localIdentifier
+                        PhotosModule.creationRequest?(request)
+                    }) { ok, error in
+                        DispatchQueue.main.async { [self] in
+                            guard ok else {
+                                let e = error as NSError?
+                                say("add from \(path) failed: \(e?.domain ?? "") \(e?.code ?? 0)")
+                                let code = e?.domain == PHPhotosErrorDomain && e?.code == PHPhotosError.accessUserDenied.rawValue ? "NotAllowedError"
+                                    : e?.domain == PHPhotosErrorDomain && e?.code == PHPhotosError.invalidResource.rawValue ? "DataError" : "UnknownError"
+                                return reply(["error": code])
+                            }
+                            if isMovie {
+                                say("added a movie from \(path)")
+                                // Listings and copies stay image-only, so a saved movie answers no asset id.
+                                return reply(["asset": NSNull()])
+                            }
+                            say("added \(created ?? "a photo") from \(path)")
+                            // The new photo's id where the app may read it (D6): not under add-only access.
+                            reply(["asset": readable ? created as Any? ?? NSNull() : NSNull()])
+                        }
                     }
-                    say("added \(created ?? "a photo") from \(path)")
-                    // The new photo's id where the app may read it (D6): not under add-only access.
-                    reply(["asset": readable ? created as Any? ?? NSNull() : NSNull()])
+                }
+                if readable { return write() }
+                // The narrowest level the app declares (D4): the add key is `device.photos-add`'s alone.
+                let addOnly = Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") != nil
+                authorize(addOnly ? .addOnly : .readWrite) { answer in
+                    answer == .authorized || answer == .limited ? write() : reply(["error": "NotAllowedError"])
                 }
             }
-        }
-        if readable { return write() }
-        // The narrowest level the app declares (D4): the add key is `device.photos-add`'s alone.
-        let addOnly = Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") != nil
-        authorize(addOnly ? .addOnly : .readWrite) { answer in
-            answer == .authorized || answer == .limited ? write() : reply(["error": "NotAllowedError"])
         }
     }
 
@@ -613,4 +627,31 @@ final class PhotoKitLibrary: NSObject, PHPhotoLibraryChangeObserver {
         return top
     }
     #endif
+}
+
+/// Shared image/movie admission for `addToPhotoLibrary` (LLP 1133.019 D6,
+/// amended 2026-12-01 for expo/exact#2463): a photo decodes through ImageIO;
+/// a movie requires both a movie filename extension (which PhotoKit checks)
+/// and an AVFoundation video track (rejecting audio-only or renamed files).
+enum LibraryMedia {
+    case photo
+    case movie(mime: String)
+
+    static func classify(_ url: URL) async -> LibraryMedia? {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let uti = CGImageSourceGetType(source),
+           UTType(uti as String)?.conforms(to: .image) == true,
+           CGImageSourceGetCount(source) > 0 {
+            return .photo
+        }
+        let ext = url.pathExtension
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext), type.conforms(to: .movie) else {
+            return nil
+        }
+        let asset = AVURLAsset(url: url)
+        guard let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty else {
+            return nil
+        }
+        return .movie(mime: type.preferredMIMEType ?? "video/mp4")
+    }
 }

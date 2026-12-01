@@ -25,6 +25,7 @@ import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -50,6 +51,41 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
         @JvmStatic var insertValuesHatch: ((ContentValues) -> Unit)? = null
         private const val SELECTED = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
         private val IMAGES = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        private val VIDEOS = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        /** Known video extensions whose MIME type starts with `video/`, used as a fallback where MimeTypeMap lacks an entry. */
+        private val MOVIE_MIMES = mapOf(
+            "mp4" to "video/mp4",
+            "mov" to "video/quicktime",
+            "m4v" to "video/x-m4v",
+            "webm" to "video/webm",
+            "mkv" to "video/x-matroska",
+            "3gp" to "video/3gpp",
+        )
+        /** Verifies a real video track in an open movie descriptor (overrideable in JVM unit tests). */
+        internal var videoProbe: (java.io.FileDescriptor) -> Boolean = ::hasVideoTrack
+
+        internal fun movieMime(path: String): String? {
+            val name = path.substringAfterLast('/', path)
+            val dot = name.lastIndexOf('.')
+            if (dot < 0 || dot == name.length - 1) return null
+            val ext = name.substring(dot + 1).lowercase()
+            val mapped = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            val mime = if (mapped != null && mapped.startsWith("video/")) mapped else MOVIE_MIMES[ext]
+            return mime?.takeIf { it.startsWith("video/") }
+        }
+
+        private fun hasVideoTrack(fd: java.io.FileDescriptor): Boolean {
+            val retriever = MediaMetadataRetriever()
+            return try {
+                AppFiles.rewind(fd)
+                retriever.setDataSource(fd)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
+            } catch (_: Throwable) {
+                false
+            } finally {
+                try { retriever.release() } catch (_: Throwable) {}
+            }
+        }
         /** Emptied once a launch. */
         private var emptied = false
     }
@@ -391,8 +427,11 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
     }
 
     private fun copied(uri: Uri, args: JSONObject): JSONObject {
+        if (uri.path.orEmpty().contains("/video/")) return error("NotFoundError")
         val row = app.contentResolver.query(uri, columns, null, null, null)?.use { if (it.moveToFirst()) asset(it).put("name", it.getString(10)).put("type", it.getString(9)) else null }
             ?: return error("NotFoundError")
+        val rowMime = row.optString("type")
+        if (rowMime.isNotEmpty() && !rowMime.startsWith("image/")) return error("NotFoundError")
         val name = row.optString("name")
         // The file's own extension, else its type's, as Apple's copy takes it.
         val ext = name.substringAfterLast('.', "").lowercase()
@@ -426,24 +465,33 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
         return pfd.use { opened ->
             val fd = opened.fileDescriptor
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFileDescriptor(fd, null, bounds)
-            val type = bounds.outMimeType ?: return@use error("DataError")
+            BitmapFactory.decodeStream(java.io.FileInputStream(fd), null, bounds)
+            val imageType = bounds.outMimeType?.takeIf { bounds.outWidth > 0 && bounds.outHeight > 0 }
+            val movieType = if (imageType == null) movieMime(path)?.takeIf { videoProbe(fd) } else null
+            val type = imageType ?: movieType ?: return@use error("DataError")
+            val isMovie = imageType == null
+            val collection = if (isMovie) VIDEOS else IMAGES
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, path.substringAfterLast('/'))
-                put(MediaStore.Images.Media.MIME_TYPE, type)
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-                args.optJSONObject("android")?.optString("relativePath")?.ifEmpty { null }?.let { put(MediaStore.Images.Media.RELATIVE_PATH, it) }
+                put(MediaStore.MediaColumns.DISPLAY_NAME, path.substringAfterLast('/'))
+                put(MediaStore.MediaColumns.MIME_TYPE, type)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                args.optJSONObject("android")?.optString("relativePath")?.ifEmpty { null }?.let { put(MediaStore.MediaColumns.RELATIVE_PATH, it) }
             }
             insertValuesHatch?.invoke(values)
             val resolver = app.contentResolver
-            val uri = try { resolver.insert(IMAGES, values) } catch (e: IllegalArgumentException) { return@use error("DataError", e.message) } ?: return@use error("UnknownError")
+            val uri = try { resolver.insert(collection, values) } catch (e: IllegalArgumentException) { return@use error("DataError", e.message) } ?: return@use error("UnknownError")
             try {
                 AppFiles.rewind(fd)
                 resolver.openOutputStream(uri)?.use { out -> java.io.FileInputStream(fd).copyTo(out) } ?: throw java.io.IOException("no stream")
-                resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             } catch (e: java.io.IOException) {
                 resolver.delete(uri, null, null)
                 return@use error("UnknownError")
+            }
+            if (isMovie) {
+                say("added a movie from $path ($type)")
+                // Listings and copies stay image-only, so a saved movie answers no asset id.
+                return@use JSONObject().put("asset", JSONObject.NULL)
             }
             main.post {
                 context.changed("photos.photoAssets")
@@ -462,7 +510,7 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
             "photoAssets" -> reply(agentAssets(args))
             "photoChanges" -> reply(agentChanges(args))
             "copyPhotoAsset" -> reply(agentCopy(args))
-            "addToPhotoLibrary" -> reply(agentAdd(args))
+            "addToPhotoLibrary" -> agentAdd(args, reply)
             else -> reply(error("NotSupportedError"))
         }
     }
@@ -564,18 +612,40 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
             .put("android", JSONObject().put("locationRedacted", false))
     }
 
-    private fun agentAdd(args: JSONObject): JSONObject {
+    private fun agentAdd(args: JSONObject, reply: (JSONObject) -> Unit) {
         val path = args.optString("path")
-        val bytes = context.openRead(path)?.use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes() } }
-            ?: return error("NotFoundError")
+        val pfd = context.openRead(path) ?: return reply(error("NotFoundError"))
+        val bytes = try {
+            java.io.FileInputStream(pfd.fileDescriptor).readBytes()
+        } catch (_: java.io.IOException) {
+            pfd.close()
+            return reply(error("NotFoundError"))
+        }
         val asset = library.add(bytes, context.now()) { name, data ->
             try { context.write("app:/tmp/photos-library/$name", data); true } catch (_: java.io.IOException) { false }
-        } ?: return error("DataError")
-        say("added ${asset.id} from $path sha256 ${AgentLibrary.sha256(bytes)} ${asset.width}x${asset.height} ${asset.type}")
-        context.changed("photos.photoAssets")
-        context.changed("photos.photoChanges")
-        // The app reads its own photo whatever its read permission (D6).
-        return JSONObject().put("asset", asset.id)
+        }
+        if (asset != null) {
+            pfd.close()
+            say("added ${asset.id} from $path sha256 ${AgentLibrary.sha256(bytes)} ${asset.width}x${asset.height} ${asset.type}")
+            context.changed("photos.photoAssets")
+            context.changed("photos.photoChanges")
+            // The app reads its own photo whatever its read permission (D6).
+            return reply(JSONObject().put("asset", asset.id))
+        }
+        val mime = movieMime(path)
+        if (mime == null) {
+            pfd.close()
+            return reply(error("DataError"))
+        }
+        work.execute {
+            val ok = try { pfd.use { videoProbe(it.fileDescriptor) } } catch (_: Throwable) { false }
+            main.post {
+                if (!ok) return@post reply(error("DataError"))
+                say("added a movie from $path sha256 ${AgentLibrary.sha256(bytes)} $mime")
+                // Movies do not join the image-only agent library or announce photoAssets/photoChanges.
+                reply(JSONObject().put("asset", JSONObject.NULL))
+            }
+        }
     }
 }
 

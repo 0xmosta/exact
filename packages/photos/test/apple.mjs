@@ -110,13 +110,23 @@ for (const host of hosts.length ? hosts : ['ios', 'macos']) {
     } finally {
       await s.close();
     }
-    const ops = ['tap read-shots', 'clock settle', 'tree', 'tap read-shots-2', 'clock settle', 'tree', 'tap read-all', 'clock settle', 'tree'];
+    const ops = [
+      'tap read-shots', 'clock settle', 'tree',
+      'tap read-shots-2', 'clock settle', 'tree',
+      'tap read-all', 'clock settle', 'tree',
+      'tap add-audio', 'clock +100 real', 'clock settle', 'tree',
+      'tap add-movie', 'clock +100 real', 'clock settle', 'tree',
+      'tap add-badext', 'clock +100 real', 'clock settle', 'tree',
+    ];
     const r = spawnSync('bun', [resolve(root, 'scripts/agent.mjs'), 'macos', '--json', '--app', name, '--reset-storage', '--permission', 'photos=granted', ...ops], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
     const trees = (r.stdout ?? '').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).filter((t) => Array.isArray(t.nodes));
-    const [shots, shots2, all] = await Promise.all(trees.map((t) => texts({ tree: async () => t })));
+    const [shots, shots2, all, audio, movie, badext] = await Promise.all(trees.map((t) => texts({ tree: async () => t })));
     check('macos agent', 'the screenshot filter answers agent-2 alone, marked photoScreenshot', shots?.shots === '1 1 1 true true agent-2', shots?.shots ?? `${r.stdout.slice(-1500)}\n${r.stderr.slice(-1500)}`);
     check('macos agent', 'and at 2 a page, still one page', shots2?.shots === '1 1 1 true true agent-2', shots2?.shots);
     check('macos agent', 'unfiltered, all six', all?.all === '1 6 6 true', all?.all);
+    check('macos agent', 'addToPhotoLibrary rejects an audio-only .mp4 with DataError', audio?.['add-error'] === 'DataError', audio?.['add-error']);
+    check('macos agent', 'addToPhotoLibrary accepts a movie and answers no asset id', movie?.added === 'no id' && !movie?.['add-error'], `${movie?.added} ${movie?.['add-error']}`);
+    check('macos agent', 'addToPhotoLibrary rejects a movie with a non-movie extension with DataError', badext?.['add-error'] === 'DataError', badext?.['add-error']);
     continue;
   }
 
@@ -136,7 +146,7 @@ for (const host of hosts.length ? hosts : ['ios', 'macos']) {
 
   // Add-only granted: the add state alone.
   privacy('grant', 'photos-add');
-  s = await open({ host, app: name, bind: 'photos' });
+  s = await open({ host, app: name, bind: 'photos', storage: 'photos-suite' });
   try {
     const status = await until(s, 'status', (t) => /^true /.test(t ?? ''));
     check(where, 'add-only: the read prompt, the add granted', status === 'true prompt none granted', status);
@@ -148,7 +158,7 @@ for (const host of hosts.length ? hosts : ['ios', 'macos']) {
   // Full access: read, draw, copy, add, and the change observer.
   privacy('grant', 'photos');
   let copy;
-  s = await open({ host, app: name, bind: 'photos' });
+  s = await open({ host, app: name, bind: 'photos', storage: 'photos-suite' });
   try {
     const status = await until(s, 'status', (t) => t === 'true granted full granted');
     check(where, 'granted: full access, adding included', status === 'true granted full granted', status);
@@ -192,6 +202,16 @@ for (const host of hosts.length ? hosts : ['ios', 'macos']) {
     check(where, 'addToPhotoLibrary adds it and answers its id', !!added && added !== 'none' && added !== 'no id', `${added} ${(await texts(s))['add-error']}`);
     const grown = Number(await until(s, 'count', (t) => Number(t) > count, 20000));
     check(where, 'the change observer announces the list: one more', grown === count + 1, `${count} then ${grown}`);
+    await s.tap('add-audio');
+    const audioErr = await until(s, 'add-error', (t) => t === 'DataError', 20000);
+    check(where, 'addToPhotoLibrary rejects an audio-only .mp4 with DataError', audioErr === 'DataError', `${audioErr} sample=${(await texts(s))['sample-error']}`);
+    await s.tap('add-movie');
+    const movieAdded = await until(s, 'added', (t) => t === 'no id', 20000);
+    check(where, 'addToPhotoLibrary saves a movie to PhotoKit and answers no asset id', movieAdded === 'no id' && !(await texts(s))['add-error'], `${movieAdded} ${(await texts(s))['add-error']}`);
+    await s.tap('add-badext');
+    const badExtErr = await until(s, 'add-error', (t) => t === 'DataError', 20000);
+    check(where, 'addToPhotoLibrary rejects a movie with a non-movie extension with DataError', badExtErr === 'DataError', badExtErr);
+    check(where, 'saving a movie leaves the image-only photoAssets count unchanged', Number((await texts(s)).count) === grown, `${(await texts(s)).count} vs ${grown}`);
     await s.tap('manage');
     const managed = await until(s, 'managed', (t) => t !== 'none');
     check(where, 'managePhotoSelection under full access answers the status at once', managed === 'granted full', managed);
@@ -206,7 +226,7 @@ for (const host of hosts.length ? hosts : ['ios', 'macos']) {
   // Denied: nothing is read, and no picture is asked.
   privacy('revoke', 'photos');
   privacy('revoke', 'photos-add');
-  s = await open({ host, app: name, bind: 'photos' });
+  s = await open({ host, app: name, bind: 'photos', storage: 'photos-suite' });
   try {
     const status = await until(s, 'status', (t) => /^true /.test(t ?? ''));
     check(where, 'revoked: denied, add denied', status === 'true denied none denied', status);
