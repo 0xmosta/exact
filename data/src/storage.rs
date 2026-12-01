@@ -24,9 +24,9 @@ fn app_path_io_error(err: AppPathError) -> std::io::Error {
 /// Native-only: Wasm data modules perform storage via [`request`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_read(roots: &StorageRoots, path: &str) -> std::io::Result<std::fs::File> {
-    let parsed = parse_app_path(path).map_err(app_path_io_error)?;
     #[cfg(unix)]
     {
+        let parsed = parse_app_path(path).map_err(app_path_io_error)?;
         open_read_unix(roots.root_dir(parsed.root()), parsed.components())
     }
     #[cfg(not(unix))]
