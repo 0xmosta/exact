@@ -124,6 +124,8 @@ package final class Presenter {
     package lazy var dialogs = DialogHost(self)
     /// Subtrees shown in a native container's view (LLP 1115.002 D8.2).
     package lazy var blocks = BlockHost(self)
+    /// Under the owner layout, the kernel's reach and scroll terms (LLP 1123 D13, D14).
+    package lazy var ownerTerms = OwnerTermsMac(self)
     /// Lists whose rows a table holds (LLP 1115.002 D5, stage 3a).
     package lazy var tables = TableHost(self)
     lazy var dataTables = DataTableHost(self)
@@ -1177,7 +1179,7 @@ package final class Presenter {
             case .sticky: subsystemTracked.insert(id); stickies.apply(id, op.payload)
             case .fragments: views[id]?.applyColumns(op.payload)
             case .table: subsystemTracked.insert(id); tableGrid.apply(id, op.payload)
-            case .unknown: subsystemTracked.insert(id); blocks.applied(op)
+            case .unknown: subsystemTracked.insert(id); blocks.applied(op); ownerTerms.applied(op)
             case .renew: renew(id)
             case .destroy: destroyOne(id, stage: stage, retired: &retired)
             case .roots:
@@ -1241,6 +1243,7 @@ package final class Presenter {
         // Unset, the platform's window background (LLP 1115 D2).
         paintCanvas(canvasColor())
         insetScrollersFromChrome()
+        ownerTerms.writeScrollers()
         let first = root.subviews.first as? NodeView
         let fit = first?.props["viewportFit"]
         if fit != viewportFit { viewportFit = fit; onViewportFit?() }

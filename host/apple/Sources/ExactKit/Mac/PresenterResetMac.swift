@@ -62,6 +62,7 @@ extension Presenter {
             sidebar.reset()
             statusItems.reset()
             blocks.reset()
+            ownerTerms.reset()
             shortcuts.reset()
             covers.reset()
             segments.reset()
