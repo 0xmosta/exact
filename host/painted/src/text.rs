@@ -418,6 +418,18 @@ impl Paragraph {
         &self.source.spec.runs
     }
 
+    /// Root font cap height in points when the paragraph breaks onto a single line.
+    pub(crate) fn single_line_cap_height(&self) -> Option<f32> {
+        (self.baselines.len() == 1)
+            .then(|| {
+                self.source
+                    .catalog
+                    .borrow_mut()
+                    .edge_metrics(&self.source.spec.strut)[1]
+            })
+            .filter(|cap| *cap > 0.0)
+    }
+
     /// CSS baselines in original wrapped-line order.
     pub fn baselines(&self) -> &[f32] {
         &self.baselines

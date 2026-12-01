@@ -1171,9 +1171,29 @@ impl Painter {
             )
         } else {
             let symbol_left = leading != (rows.button.direction == exact_kernel::Direction::Rtl);
+            let mut ty = by + (ch - layout.text.1) / 2.0;
+            // Center single-line neutral button labels on their cap-height ink
+            // band and snap the baseline to the nearest device pixel (#2572).
+            if neutral
+                && layout.subtitle.is_none()
+                && layout.title_style.text_box_trim == exact_kernel::TextBoxTrim::None
+            {
+                if let Some(p) = &layout.title {
+                    if let Some(cap) = p.single_line_cap_height() {
+                        let scale = self.scale.max(f32::EPSILON);
+                        let ideal_baseline = by + (ch + cap) / 2.0;
+                        let snapped = (ideal_baseline * scale).round();
+                        ty = snapped / scale - p.first_baseline;
+                        // Both CPU (`ink::physical`) and Ink GPU floor `(origin.1 + baseline) * scale`.
+                        if (ty + p.first_baseline) * scale < snapped {
+                            ty = ty.next_up();
+                        }
+                    }
+                }
+            }
             (
                 bx + if symbol_left { sw + layout.gap } else { 0.0 },
-                by + (ch - layout.text.1) / 2.0,
+                ty,
                 bx + if symbol_left {
                     0.0
                 } else {
