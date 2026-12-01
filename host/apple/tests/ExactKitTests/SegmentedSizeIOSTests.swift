@@ -45,6 +45,12 @@ final class SegmentedSizeIOSTests: XCTestCase {
         XCTAssertEqual(control.frame.height, own + 17, accuracy: 0.5, "large, SwiftUI's large picker's height")
         XCTAssertEqual(control.frame.midY, 32, accuracy: 0.5, "centred in the tablist's box")
 
+        // The hidden tabs' height, the box before the runtime answers the control's own
+        p.apply(wireBatch([["op": "frame", "id": 2, "x": 20, "y": 100, "w": 360, "h": 37]]))
+        window.layoutIfNeeded()
+        XCTAssertEqual(control.frame.height, own + 17, accuracy: 0.5, "large in a shorter box, still its own height")
+        XCTAssertEqual(control.frame.midY, 18.5, accuracy: 0.5, "centred in the shorter box")
+
         p.apply(wireBatch([["op": "style", "id": 2, "style": ["control_size": "medium"]]]))
         window.layoutIfNeeded()
         XCTAssertEqual(control.frame.height, own, accuracy: 0.5, "medium, UIKit's own height again")

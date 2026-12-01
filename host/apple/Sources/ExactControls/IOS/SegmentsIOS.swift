@@ -576,9 +576,12 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         // As wide as the content box and its own height, centred in it
         // (LLP 1116.019 D1): a taller box (an authored height, a stretch)
         // does not stretch UIKit's control, as a hand-built screen's
-        // never is.
+        // never is. A shorter box does not shrink it either: until the
+        // runtime answers `measure`, the box is the hidden tabs' height, and
+        // UIKit leaves the selected segment's thumb where a shorter layout
+        // put it until a push into the screen ends (iOS 27.1).
         let box = owner.contentBox()
-        let height = min(box.height, height(owner, control))
+        let height = height(owner, control)
         let frame = CGRect(x: box.minX, y: box.midY - height / 2, width: box.width, height: height)
         if control.frame != frame { control.frame = frame }
         owner.bringSubviewToFront(control)

@@ -244,7 +244,9 @@ final class PresenceIOSTests: XCTestCase {
         XCTAssertEqual(size, CGSize(width: 1, height: control.intrinsicContentSize.height),
                        "the control's own height, not the box's; its narrowest none (LLP 1116.004 D2)")
         XCTAssertGreaterThan(size.height, 20, "an unsized text row must not squash the native control")
-        XCTAssertEqual(control.frame, owner.contentBox(), "the kernel still owns the final box")
+        let unsized = owner.contentBox()
+        XCTAssertEqual(control.frame, CGRect(x: unsized.minX, y: unsized.midY - size.height / 2, width: unsized.width, height: size.height),
+                       "before the kernel's box takes its height, its own height, centred")
         p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0,
                             "w": 400.0, "h": Double(size.height)]]))
         drainIntrinsicSizes()
