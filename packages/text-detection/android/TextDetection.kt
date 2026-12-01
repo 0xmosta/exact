@@ -4,9 +4,7 @@ package exact.textdetection
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
+import android.graphics.ImageDecoder
 import android.os.Handler
 import android.os.Looper
 import com.google.android.gms.tasks.Tasks
@@ -19,9 +17,12 @@ import dev.exact.canvas.ExactExtension
 import dev.exact.canvas.ExtensionContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import kotlin.math.max
 
 class TextDetectionModule(context: ExtensionContext) : ExactExtension(context) {
     internal val work = Executors.newSingleThreadExecutor { Thread(it, "exact.text-detection") }
@@ -46,6 +47,20 @@ class TextDetectionModule(context: ExtensionContext) : ExactExtension(context) {
     }
 
     companion object {
+        // Cap the decoded bitmap's longer side so a 50 MP still (8160×6120, ~190.5 MiB ARGB)
+        // stays within a ~16 MiB bound (<= 2048×2048) while keeping printed characters well above
+        // ML Kit's recommended 24 px height (LLP 1133.027 D4).
+        const val DECODE_SIDE = 2048
+
+        /** The power of two the decoder samples by so the longer side is at most [DECODE_SIDE]. */
+        internal fun sampleSize(width: Int, height: Int): Int {
+            if (width <= 0 || height <= 0) return 1
+            val longest = max(width, height).toLong()
+            var sample = 1
+            while (longest > DECODE_SIDE.toLong() * sample) sample *= 2
+            return sample
+        }
+
         /** On main, before a client is made; under the agent no hatch is called (D13). */
         var optionsHatch: ((TextRecognizerOptions.Builder) -> Unit)? = null
 
@@ -101,15 +116,45 @@ class TextDetectionModule(context: ExtensionContext) : ExactExtension(context) {
         // order and BCP 47 language, including `und` when unknown; do not sort a multi-column page by y.
         // https://developers.google.com/ml-kit/vision/text-recognition/v2/android#4.-extract-text-from-blocks-of-recognized-text
         // https://developers.google.com/android/reference/com/google/mlkit/vision/text/Text.Line
-        internal fun shape(line: Text.Line): JSONObject {
+        internal fun shape(line: Text.Line): JSONObject = shape(line, 1.0, 1.0, 0, 0)
+
+        /**
+         * One ML Kit line scaled from decoded upright pixels into [width]×[height] natural upright space.
+         * Axes scale independently because the decoder rounds each sampled dimension.
+         */
+        internal fun shape(line: Text.Line, sx: Double, sy: Double, width: Int, height: Int): JSONObject {
             val box = line.boundingBox
+            val scaled = sx != 1.0 || sy != 1.0
+            val rect = if (box == null) {
+                JSONObject().put("x", 0).put("y", 0).put("width", 0).put("height", 0)
+            } else if (!scaled) {
+                JSONObject().put("x", box.left).put("y", box.top)
+                    .put("width", box.width()).put("height", box.height())
+            } else {
+                val maxX = width.toDouble()
+                val maxY = height.toDouble()
+                val left = (box.left * sx).coerceIn(0.0, maxX)
+                val top = (box.top * sy).coerceIn(0.0, maxY)
+                val right = (box.right * sx).coerceIn(left, maxX)
+                val bottom = (box.bottom * sy).coerceIn(top, maxY)
+                JSONObject().put("x", left).put("y", top)
+                    .put("width", right - left).put("height", bottom - top)
+            }
+            val corners = JSONArray((line.cornerPoints ?: emptyArray()).map { p ->
+                if (!scaled) JSONObject().put("x", p.x).put("y", p.y)
+                else JSONObject().put("x", (p.x * sx).coerceIn(0.0, width.toDouble()))
+                    .put("y", (p.y * sy).coerceIn(0.0, height.toDouble()))
+            })
             return JSONObject().put("rawValue", line.text)
-                .put("boundingBox", JSONObject().put("x", box?.left ?: 0).put("y", box?.top ?: 0)
-                    .put("width", box?.width() ?: 0).put("height", box?.height() ?: 0))
-                .put("cornerPoints", JSONArray((line.cornerPoints ?: emptyArray()).map { JSONObject().put("x", it.x).put("y", it.y) }))
+                .put("boundingBox", rect)
+                .put("cornerPoints", corners)
                 .put("android", JSONObject().put("recognizedLanguage", line.recognizedLanguage))
         }
     }
+
+    internal data class Decoded(val bitmap: Bitmap, val width: Int, val height: Int)
+
+    private class InvalidImage : Exception()
 
     private fun still(args: JSONObject, reply: (JSONObject) -> Unit) {
         val (_, unmatched) = languages(args.opt("languages"))
@@ -128,17 +173,23 @@ class TextDetectionModule(context: ExtensionContext) : ExactExtension(context) {
         }
         work.execute {
             val answer = try {
-                val image = upright(file.path)
-                if (image == null) JSONObject().put("error", "InvalidStateError").put("message", "decode")
-                else try {
-                    val client = recognizer ?: TextRecognition.getClient(options.build()).also { recognizer = it }
-                    val found = Tasks.await(client.process(InputImage.fromBitmap(image, 0)))
-                    JSONObject().put("texts", JSONArray(found.textBlocks.flatMap { it.lines }.map(::shape)))
-                        .put("width", image.width).put("height", image.height)
-                } finally { image.recycle() }
+                val decoded = upright(ImageDecoder.createSource(file))
+                if (decoded == null) JSONObject().put("error", "InvalidStateError").put("message", "decode")
+                else {
+                    val (image, width, height) = decoded
+                    try {
+                        val sx = width.toDouble() / image.width
+                        val sy = height.toDouble() / image.height
+                        val client = recognizer ?: TextRecognition.getClient(options.build()).also { recognizer = it }
+                        val found = Tasks.await(client.process(InputImage.fromBitmap(image, 0)))
+                        JSONObject().put("texts", JSONArray(found.textBlocks.flatMap { it.lines }.map { shape(it, sx, sy, width, height) }))
+                            .put("width", width).put("height", height)
+                    } finally { image.recycle() }
+                }
+            } catch (e: FileNotFoundException) {
+                if (!file.isFile) JSONObject().put("error", "NotFoundError") else failure(e)
             } catch (e: Throwable) {
-                val cause = if (e is ExecutionException) e.cause ?: e else e
-                JSONObject().put("error", "OperationError").put("message", cause.message ?: "ML Kit failed")
+                failure(e)
             }
             main.post {
                 answer.optJSONArray("texts")?.let { context.log("text-detection: $path: ${it.length()} lines") }
@@ -147,29 +198,42 @@ class TextDetectionModule(context: ExtensionContext) : ExactExtension(context) {
         }
     }
 
-    /** The file decoded with its EXIF orientation applied, or null when it does not decode. */
-    internal fun upright(path: String): Bitmap? {
-        val bitmap = BitmapFactory.decodeFile(path) ?: return null
-        try {
-            val orientation = runCatching { ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) }.getOrDefault(1)
-            val m = Matrix()
-            when (orientation) {
-                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.setScale(-1f, 1f)
-                ExifInterface.ORIENTATION_ROTATE_180 -> m.setRotate(180f)
-                ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.setScale(1f, -1f)
-                ExifInterface.ORIENTATION_TRANSPOSE -> { m.setRotate(90f); m.postScale(-1f, 1f) }
-                ExifInterface.ORIENTATION_ROTATE_90 -> m.setRotate(90f)
-                ExifInterface.ORIENTATION_TRANSVERSE -> { m.setRotate(-90f); m.postScale(-1f, 1f) }
-                ExifInterface.ORIENTATION_ROTATE_270 -> m.setRotate(-90f)
-                else -> return bitmap
+    private fun failure(e: Throwable): JSONObject {
+        val cause = if (e is ExecutionException) e.cause ?: e else e
+        return JSONObject().put("error", "OperationError").put("message", cause.message ?: "ML Kit failed")
+    }
+
+    /** The header and upright software ARGB_8888 bitmap from one decode, sampled to keep memory bounded. */
+    internal fun upright(source: ImageDecoder.Source): Decoded? {
+        var width = 0
+        var height = 0
+        val bitmap = try {
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                width = info.size.width
+                height = info.size.height
+                if (width <= 0 || height <= 0) throw InvalidImage()
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetSampleSize(sampleSize(width, height))
             }
-            return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, m, true).also {
-                if (it !== bitmap) bitmap.recycle()
-            }
-        } catch (e: Throwable) {
-            bitmap.recycle()
+        } catch (e: FileNotFoundException) {
             throw e
+        } catch (_: InvalidImage) {
+            return null
+        } catch (_: IOException) {
+            return null
         }
+        if (width <= 0 || height <= 0 || bitmap.width <= 0 || bitmap.height <= 0) {
+            bitmap.recycle()
+            return null
+        }
+        val argb = if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else {
+            try {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        return Decoded(argb, width, height)
     }
 
     override fun destroy(done: () -> Unit) {

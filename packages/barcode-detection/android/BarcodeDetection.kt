@@ -2,9 +2,7 @@
 package exact.barcodedetection
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
+import android.graphics.ImageDecoder
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -19,7 +17,11 @@ import dev.exact.canvas.ExtensionContext
 import dev.exact.canvas.TrackError
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import kotlin.math.max
 
 class BarcodeDetectionModule(context: ExtensionContext) : ExactExtension(context) {
     internal val work = Executors.newSingleThreadExecutor { Thread(it, "exact.barcode-detection") }
@@ -50,6 +52,20 @@ class BarcodeDetectionModule(context: ExtensionContext) : ExactExtension(context
     // Formats (D1, D11)
 
     companion object {
+        // Cap the decoded bitmap's longer side so a 50 MP still (8160×6120, ~190.5 MiB ARGB)
+        // stays within a ~16 MiB bound (<= 2048×2048) while keeping barcode bars above ML Kit's
+        // recommended resolution (LLP 1133.027 D4).
+        const val DECODE_SIDE = 2048
+
+        /** The power of two the decoder samples by so the longer side is at most [DECODE_SIDE]. */
+        internal fun sampleSize(width: Int, height: Int): Int {
+            if (width <= 0 || height <= 0) return 1
+            val longest = max(width, height).toLong()
+            var sample = 1
+            while (longest > DECODE_SIDE.toLong() * sample) sample *= 2
+            return sample
+        }
+
         val formats = listOf("aztec", "code_128", "code_39", "code_93", "codabar", "data_matrix", "ean_13", "ean_8", "itf", "pdf417", "qr_code", "upc_a", "upc_e")
 
         private val byName = mapOf(
@@ -97,16 +113,42 @@ class BarcodeDetectionModule(context: ExtensionContext) : ExactExtension(context
         }
 
         /** One ML Kit barcode, in the upright image's pixels, its corners clockwise from the top left. */
-        fun shape(b: Barcode): JSONObject {
+        fun shape(b: Barcode): JSONObject = shape(b, 1.0, 1.0, 0, 0)
+
+        /**
+         * One ML Kit barcode scaled from decoded upright pixels into [width]×[height] natural upright space.
+         * Axes scale independently because the decoder rounds each sampled dimension.
+         */
+        internal fun shape(b: Barcode, sx: Double, sy: Double, width: Int, height: Int): JSONObject {
             val box = b.boundingBox
+            val scaled = sx != 1.0 || sy != 1.0
+            val rect = if (box == null) {
+                JSONObject().put("x", 0).put("y", 0).put("width", 0).put("height", 0)
+            } else if (!scaled) {
+                JSONObject().put("x", box.left).put("y", box.top)
+                    .put("width", box.width()).put("height", box.height())
+            } else {
+                val maxX = width.toDouble()
+                val maxY = height.toDouble()
+                val left = (box.left * sx).coerceIn(0.0, maxX)
+                val top = (box.top * sy).coerceIn(0.0, maxY)
+                val right = (box.right * sx).coerceIn(left, maxX)
+                val bottom = (box.bottom * sy).coerceIn(top, maxY)
+                JSONObject().put("x", left).put("y", top)
+                    .put("width", right - left).put("height", bottom - top)
+            }
+            val corners = JSONArray((b.cornerPoints ?: emptyArray()).map { p ->
+                if (!scaled) JSONObject().put("x", p.x).put("y", p.y)
+                else JSONObject().put("x", (p.x * sx).coerceIn(0.0, width.toDouble()))
+                    .put("y", (p.y * sy).coerceIn(0.0, height.toDouble()))
+            })
             val android = JSONObject().put("valueType", valueTypes[b.valueType] ?: "unknown")
             b.rawBytes?.let { android.put("rawBytes", Base64.encodeToString(it, Base64.NO_WRAP)) }
             return JSONObject()
                 .put("rawValue", b.rawValue ?: "")
                 .put("format", format(b.format))
-                .put("boundingBox", JSONObject().put("x", box?.left ?: 0).put("y", box?.top ?: 0)
-                    .put("width", box?.width() ?: 0).put("height", box?.height() ?: 0))
-                .put("cornerPoints", JSONArray((b.cornerPoints ?: emptyArray()).map { JSONObject().put("x", it.x).put("y", it.y) }))
+                .put("boundingBox", rect)
+                .put("cornerPoints", corners)
                 .put("android", android)
         }
 
@@ -126,6 +168,10 @@ class BarcodeDetectionModule(context: ExtensionContext) : ExactExtension(context
 
     // Stills (D4)
 
+    internal data class Decoded(val bitmap: Bitmap, val width: Int, val height: Int)
+
+    private class InvalidImage : Exception()
+
     private fun still(args: JSONObject, reply: (JSONObject) -> Unit) {
         val (keep, refused) = asked(args.opt("formats"))
         if (refused != null) return reply(refused)
@@ -133,19 +179,26 @@ class BarcodeDetectionModule(context: ExtensionContext) : ExactExtension(context
         val file = context.fileToRead(path) ?: return reply(JSONObject().put("error", "NotFoundError"))
         work.execute {
             val answer = try {
-                val image = upright(file.path)
-                if (image == null) JSONObject().put("error", "InvalidStateError").put("message", "decode")
+                val decoded = upright(ImageDecoder.createSource(file))
+                if (decoded == null) JSONObject().put("error", "InvalidStateError").put("message", "decode")
                 else {
+                    val (image, width, height) = decoded
                     try {
+                        val sx = width.toDouble() / image.width
+                        val sy = height.toDouble() / image.height
                         val client = scanner(keep)
                         try {
-                            val found = Tasks.await(client.process(InputImage.fromBitmap(image, 0))).map(::shape)
-                            JSONObject().put("barcodes", JSONArray(normalised(found, keep))).put("width", image.width).put("height", image.height)
+                            val found = Tasks.await(client.process(InputImage.fromBitmap(image, 0)))
+                                .map { shape(it, sx, sy, width, height) }
+                            JSONObject().put("barcodes", JSONArray(normalised(found, keep)))
+                                .put("width", width).put("height", height)
                         } finally { client.close() }
                     } finally { image.recycle() }
                 }
+            } catch (e: FileNotFoundException) {
+                if (!file.isFile) JSONObject().put("error", "NotFoundError") else failure(e)
             } catch (e: Throwable) {
-                JSONObject().put("error", "OperationError").put("message", e.message ?: "ML Kit failed")
+                failure(e)
             }
             main.post {
                 answer.optJSONArray("barcodes")?.let {
@@ -161,29 +214,42 @@ class BarcodeDetectionModule(context: ExtensionContext) : ExactExtension(context
         }
     }
 
-    /** The file decoded with its EXIF orientation applied, or null when it does not decode. */
-    internal fun upright(path: String): Bitmap? {
-        val bitmap = BitmapFactory.decodeFile(path) ?: return null
-        try {
-            val orientation = runCatching { ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) }.getOrDefault(1)
-            val m = Matrix()
-            when (orientation) {
-                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.setScale(-1f, 1f)
-                ExifInterface.ORIENTATION_ROTATE_180 -> m.setRotate(180f)
-                ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.setScale(1f, -1f)
-                ExifInterface.ORIENTATION_TRANSPOSE -> { m.setRotate(90f); m.postScale(-1f, 1f) }
-                ExifInterface.ORIENTATION_ROTATE_90 -> m.setRotate(90f)
-                ExifInterface.ORIENTATION_TRANSVERSE -> { m.setRotate(-90f); m.postScale(-1f, 1f) }
-                ExifInterface.ORIENTATION_ROTATE_270 -> m.setRotate(-90f)
-                else -> return bitmap
+    private fun failure(e: Throwable): JSONObject {
+        val cause = if (e is ExecutionException) e.cause ?: e else e
+        return JSONObject().put("error", "OperationError").put("message", cause.message ?: "ML Kit failed")
+    }
+
+    /** The header and upright software ARGB_8888 bitmap from one decode, sampled to keep memory bounded. */
+    internal fun upright(source: ImageDecoder.Source): Decoded? {
+        var width = 0
+        var height = 0
+        val bitmap = try {
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                width = info.size.width
+                height = info.size.height
+                if (width <= 0 || height <= 0) throw InvalidImage()
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetSampleSize(sampleSize(width, height))
             }
-            return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, m, true).also {
-                if (it !== bitmap) bitmap.recycle()
-            }
-        } catch (e: Throwable) {
-            bitmap.recycle()
+        } catch (e: FileNotFoundException) {
             throw e
+        } catch (_: InvalidImage) {
+            return null
+        } catch (_: IOException) {
+            return null
         }
+        if (width <= 0 || height <= 0 || bitmap.width <= 0 || bitmap.height <= 0) {
+            bitmap.recycle()
+            return null
+        }
+        val argb = if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else {
+            try {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        return Decoded(argb, width, height)
     }
 
     // Live scans (D5)

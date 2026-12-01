@@ -25,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
@@ -157,7 +158,7 @@ class AttachmentTest {
         (0 until scans.length()).map(scans::getJSONObject).single { it.getJSONArray("formats").getString(0) == format }
     }
 
-    @Test fun successfulStillsDiscloseTheirPathAndCountWithABoundedHistory() {
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun successfulStillsDiscloseTheirPathAndCountWithABoundedHistory() {
         Host.agent = true
         module.destroy {}
         module = BarcodeDetectionModule(ExtensionContext(RuntimeEnvironment.getApplication(), "barcode-detection"))
