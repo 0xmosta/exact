@@ -260,6 +260,8 @@ pub struct Ids {
     pub(crate) tabs: tabs::Tabs, // tab panels waiting for their first selection (tabs.rs)
     /// Viewport width crossed a `Plan.media` breakpoint since the last commit (LLP 1048.003 D3).
     pub(crate) media_changed: bool,
+    /// `Plan.media` rules are evaluated by the page's stylesheet (`data-exact-media`), not overlaid inline.
+    pub(crate) defer_media: bool,
 }
 
 /// A refused render restores ownership; view IDs and work counters keep advancing.
@@ -292,6 +294,7 @@ impl Ids {
         Self {
             next: last,
             tabs: tabs::Tabs::for_boot(),
+            defer_media: crate::page::defer_media_at_boot(),
             ..Self::default()
         }
     }

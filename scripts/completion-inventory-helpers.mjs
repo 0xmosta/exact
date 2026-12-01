@@ -25,7 +25,7 @@ export function helperClassifications(group) {
     ["runner:runner/src/runner/forma.rs", "Forma::color Forma::dark Forma::font Forma::get Forma::has Forma::inputs Forma::length Forma::measures_json Forma::number Forma::tuple Token::new"],
     ["runner:runner/src/store.rs", "Store::clock_ms Store::entropy_draws Store::observe_entropy Store::observe_entropy_draws Store::set_clock_ms"],
     ["runner:runner/src/time.rs", "agent_seed launching launching_with Place::field Place::launched Place::validate posix_locales WallTime::field WallTime::validate without_launch_time"],
-    ["runner:runner/src/viewport_reads.rs", "Media::holds Reads::any Reads::key Reads::media Reads::of Reads::reads"],
+    ["runner:runner/src/viewport_reads.rs", "Media::holds Reads::any Reads::key Reads::media Reads::of Reads::of_code Reads::reads"],
     ["runner:runner/src/viewport.rs",
       "Contrast::keyword DisplayMode::keyword even_segments Fold::validate Gamut::keyword Geometry::field Geometry::of Geometry::restore Hover::keyword " +
       "Pointer::keyword Posture::from_bits Posture::from_keyword Posture::keyword Preferences::bits Preferences::color_scheme Preferences::from_bits ScreenReader::from_bits ScreenReader::keyword Update::keyword " +

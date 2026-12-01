@@ -272,6 +272,11 @@ test('web-js build hashes static assets, serves immutable hashed + no-cache fixe
     }
     expect(routes.files['assets/frame.html']).toBeUndefined();
     expect(routes.files['assets/unused.txt']).toBeUndefined();
+    for (const rel of ['assets/hero.png', 'assets/badge.svg', 'assets/dyn.png', 'assets/poster.png']) {
+      expect(routes.mediaAssets?.[rel], rel).toMatch(/^[A-Za-z0-9_-]{8}$/);
+      expect(routes.files[rel]).toContain(`-${routes.mediaAssets[rel]}.`);
+    }
+    expect(routes.mediaAssets?.['assets/frame.html']).toBeUndefined();
     expect(existsSync(join(prod, 'assets/frame.html'))).toBe(true);
     expect(existsSync(join(prod, 'assets/unused.txt'))).toBe(true);
 

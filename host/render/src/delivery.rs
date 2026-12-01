@@ -83,6 +83,7 @@ component Version
             &delivery,
             None,
             None,
+            false,
         )
         .unwrap();
         let document = exact_web::document::project(&page.runner).unwrap();

@@ -109,6 +109,7 @@ pub struct Output {
     /// The declared faces' preloads, for the page's head.
     pub preloads: String,
     pub css: String,
+    pub nodes: Option<String>,
     pub viewport: Option<String>,
     pub warnings: Vec<String>,
 }
@@ -818,6 +819,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         js,
         paint: crate::paint::runtime(plan),
         css,
+        nodes: em.media_rules.nodes_json(),
         names: names_js,
         pages: pages::build_pages(plan),
         markdown: em.markdown,
@@ -967,7 +969,10 @@ impl Em<'_> {
             };
             attrs.push(("data-exact-looks".into(), (at + 1).to_string()));
         }
-        if let Some(id) = self.media_rules.intern(&parts.media, i == self.sites.root) {
+        if let Some(id) = self
+            .media_rules
+            .intern(i, &parts.media, i == self.sites.root)
+        {
             attrs.push(("data-exact-media".into(), id.to_string()));
         }
         if let Some(id) = self.exact_id(i) {

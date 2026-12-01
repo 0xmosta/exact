@@ -161,13 +161,16 @@ pub enum Ids {
 }
 
 /// The document writer for the runtime that adopts the page: JavaScript
-/// uses conditional CSS fills; wasm uses the kernel's resolved rows.
+/// uses conditional CSS fills and build-time media/asset tables; wasm uses the
+/// kernel's resolved rows.
 fn project_for<D: DataSource>(
     ids: Ids,
-) -> fn(&Runner<D>) -> Result<Document, exact_web::document::DocumentError> {
+    runner: &Runner<D>,
+    tables: Option<&exact_web::document::NodeTables>,
+) -> Result<Document, exact_web::document::DocumentError> {
     match ids {
-        Ids::Runtime => project,
-        Ids::Any => exact_web::document::project_for_js,
+        Ids::Runtime => project(runner),
+        Ids::Any => exact_web::document::project_for_js_with(runner, tables),
     }
 }
 
@@ -313,12 +316,24 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
     now_ms: f64,
     delivery: &exact_runner::delivery::Delivery,
     faults: Option<&exact_runner::runner::faults::Faults>,
+    tables: Option<&exact_web::document::NodeTables>,
 ) -> Result<Rendered, String> {
     let program = plan.into();
     let plan = &program;
     let direct = direct_for(plan, ids, projection)?;
+    let defer_media = ids == Ids::Any && tables.is_some_and(|t| !t.media.is_empty());
     let mut page = settle_at(
-        plan, data, viewport, location, deadline, direct, now_ms, delivery, None, faults,
+        plan,
+        data,
+        viewport,
+        location,
+        deadline,
+        direct,
+        now_ms,
+        delivery,
+        None,
+        faults,
+        defer_media,
     )?;
     let settled_tree = if direct {
         match page.runner.document_tree() {
@@ -328,6 +343,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
                     &page.runner,
                     exact_web::document::Writing {
                         prioritize_image: true,
+                        tables,
                         ..Default::default()
                     },
                 )
@@ -352,6 +368,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
                     now_ms,
                     delivery,
                     faults,
+                    tables,
                 );
             }
             Err(why) => {
@@ -361,7 +378,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
         }
     } else if ids == Ids::Any && projects_as_booted(plan) {
         Some((
-            project_for(ids)(&page.runner).map_err(|e| e.to_string())?,
+            project_for(ids, &page.runner, tables).map_err(|e| e.to_string())?,
             page.runner.handlers(),
         ))
     } else {
@@ -385,17 +402,19 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
             let defer = route_at(plan, location).is_some_and(|r| r.render == RenderPolicy::Build);
             let mut booted = exact_runner::page::Platform::Web
                 .boot(|| {
-                    exact_runner::page::defer_covered_routes(defer, || {
-                        Runner::boot_checkpoint(
-                            plan.clone(),
-                            Anonymous::new(data()),
-                            Kernel::with_monospace_on_demand(),
-                            &state,
-                            Vec::new(),
-                            delivery.clone(),
-                            viewport,
-                            location,
-                        )
+                    exact_runner::page::defer_media(defer_media, || {
+                        exact_runner::page::defer_covered_routes(defer, || {
+                            Runner::boot_checkpoint(
+                                plan.clone(),
+                                Anonymous::new(data()),
+                                Kernel::with_monospace_on_demand(),
+                                &state,
+                                Vec::new(),
+                                delivery.clone(),
+                                viewport,
+                                location,
+                            )
+                        })
                     })
                 })
                 .map_err(|e| format!("boot from the checkpoint: {e:?}"))?;
@@ -405,17 +424,18 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
             // An open stream is asked again at boot, and its source may draw or read the ambient clock
             drew |= ambient_tainted(&mut booted);
             (
-                project_for(ids)(&booted).map_err(|e| e.to_string())?,
+                project_for(ids, &booted, tables).map_err(|e| e.to_string())?,
                 booted.handlers(),
             )
         }
     };
     // Only the JavaScript runtime's pages, whose document carries no view
     // ids, infer an activation (LLP 1048.007 D1).
-    let clocked = clocked || ids != Ids::Any;
+    let js = ids == Ids::Any;
+    let clocked = clocked || !js;
     finish(
         plan, site, location, document, handlers, checkpoint, state, settled, clocked, viewport,
-        drew,
+        drew, js,
     )
 }
 
@@ -457,6 +477,7 @@ pub(crate) fn settle_at<D: DataSource + 'static, F: Fn() -> D>(
     delivery: &exact_runner::delivery::Delivery,
     on_boot: Option<OnBoot<'_, D>>,
     faults: Option<&exact_runner::runner::faults::Faults>,
+    defer_media: bool,
 ) -> Result<Settling<D>, String> {
     // Both complete documents and streamed JS pages settle through this entry.
     exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
@@ -519,16 +540,18 @@ pub(crate) fn settle_at<D: DataSource + 'static, F: Fn() -> D>(
     let defer = route_at(plan, location).is_some_and(|r| r.render == RenderPolicy::Build);
     let boot = |source| {
         exact_runner::page::Platform::Web.boot(|| {
-            exact_runner::page::defer_covered_routes(defer, || {
-                Runner::boot_at(
-                    plan.clone(),
-                    source,
-                    kernel(),
-                    viewport,
-                    location,
-                    now_ms,
-                    delivery.clone(),
-                )
+            exact_runner::page::defer_media(defer_media, || {
+                exact_runner::page::defer_covered_routes(defer, || {
+                    Runner::boot_at(
+                        plan.clone(),
+                        source,
+                        kernel(),
+                        viewport,
+                        location,
+                        now_ms,
+                        delivery.clone(),
+                    )
+                })
             })
         })
     };
@@ -636,12 +659,13 @@ pub(crate) fn finish(
     clocked: bool,
     viewport: exact_runner::Viewport,
     drew: bool,
+    js: bool,
 ) -> Result<Rendered, String> {
     let head = document
         .page_head(plan, site, location)
         .map_err(|e| e.to_string())?;
     let digest = digest(&encoded(plan), location, &checkpoint, &document.root);
-    let (activation, wake) = activation(plan, location, &state, &handlers, clocked, &viewport);
+    let (activation, wake) = activation(plan, location, &state, &handlers, clocked, &viewport, js);
     Ok(Rendered {
         document,
         head,

@@ -510,3 +510,180 @@ fn a_request_head_that_drips_is_refused_at_its_bound() {
         ("GET", "/a")
     );
 }
+
+#[test]
+fn js_render_skips_viewport_vary_for_authored_media_emits_media_marks_and_hashes_assets() {
+    struct Nothing;
+    impl DataSource for Nothing {
+        fn query(
+            &mut self,
+            name: &str,
+            _: &[exact_plan::Value],
+        ) -> Result<exact_plan::Value, exact_runner::DataError> {
+            Err(exact_runner::DataError::UnknownSource(name.into()))
+        }
+    }
+
+    let source = r##"routes nav
+  home "/" render=request
+
+style Shell
+  display="flex"
+  flex-direction="column"
+  @media (width >= 900px)
+    flex-direction="row"
+  @media (max-width: 768px)
+    padding=8
+
+component App
+  view
+    main class=Shell
+      image "assets/hero.png" alt="Hero"
+      image "./assets/badge.png?v=1#top" alt="Badge" -exact-tint-color="#ff0000"
+      image "assets/my%20pic.png" alt="Spaced"
+      video src="/assets/clip.mp4" poster="assets/poster.jpg"
+      audio src="assets/track.mp3"
+      iframe src="assets/hero.png"
+"##;
+    let plan = contract::compile(source).unwrap();
+    let media_node = plan.media[0].node.0;
+    let js_shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>Test</title>\n\
+        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+        <style>#exact-root#exact-root{.c1{display:flex;flex-direction:column;}}\
+        @media (min-width:900px){#exact-root#exact-root [data-exact-media=\"1\"]{flex-direction:row;}}\
+        @media (max-width:768px){#exact-root#exact-root [data-exact-media=\"1\"]{padding:8px;}}</style>\n\
+        <div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
+
+    // Build a dist with `.gen/nodes.json`, `.gen/page-style.json`, and `routes.json` `mediaAssets`.
+    let dist = Dist::with(None);
+    std::fs::write(dist.0.join("shell.html"), js_shell).unwrap();
+    std::fs::write(
+        dist.0.join(".gen/nodes.json"),
+        serde_json::json!({ "media": { media_node.to_string(): 1 } }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dist.0.join(".gen/page-style.json"),
+        r##"[["#exact-root#exact-root{",".c1{display:flex;flex-direction:column;}",[["i:exact-root","c:c1"]]],["@media (min-width:900px){","#exact-root#exact-root [data-exact-media=\"1\"]{flex-direction:row;}",[["i:exact-root","a:data-exact-media"]]],["@media (max-width:768px){","#exact-root#exact-root [data-exact-media=\"1\"]{padding:8px;}",[["i:exact-root","a:data-exact-media"]]]]"##,
+    )
+    .unwrap();
+    std::fs::write(
+        dist.0.join("routes.json"),
+        r#"{"routes":[],"files":{},"mediaAssets":{"assets/hero.png":"aaaa1111","assets/badge.png":"bbbb2222","assets/my pic.png":"cccc3333","assets/clip.mp4":"dddd4444","assets/poster.jpg":"eeee5555","assets/track.mp3":"ffff6666"}}"#,
+    )
+    .unwrap();
+
+    // #2543: JS builds exclude authored @media from viewport reads, while wasm builds keep them.
+    let js_reads = crate::viewport::Reads::of_code(&plan);
+    assert!(!js_reads.any());
+    assert_eq!(js_reads.headers(), "");
+    let wasm_reads = crate::viewport::Reads::of(&plan);
+    assert!(wasm_reads.any());
+    assert!(wasm_reads.headers().contains("User-Agent"));
+
+    // #2542 & #2541: both kernel and direct JS renders match byte-for-byte, emit `data-exact-media`,
+    // keep pure base styles (so `max-width: 768px` is not baked inline at 390px!), retain @media rules
+    // in page-style, and rewrite media src/poster/mask-image/hero-preload to hashed URLs.
+    let tables = crate::files::node_tables(&dist.0);
+    let site = Site {
+        name: "Test",
+        origin: None,
+    };
+    let cmp = crate::compare::location(
+        &plan,
+        &|| Nothing,
+        exact_runner::Viewport::default(),
+        "/",
+        &site,
+        crate::DEADLINE,
+        Some(js_shell),
+        &Default::default(),
+        Some(&tables),
+    );
+    assert!(cmp.contains("\"same\":true"), "{cmp}");
+
+    let js_rendered = crate::render_with_faults_at(
+        &plan,
+        &|| Nothing,
+        exact_runner::Viewport::default(),
+        "/",
+        &site,
+        crate::DEADLINE,
+        Ids::Any,
+        Projection::Kernel,
+        0.0,
+        &Default::default(),
+        None,
+        Some(&tables),
+    )
+    .unwrap();
+    // #2543: no wake query for authored @media on JS pages.
+    assert_eq!(js_rendered.wake, "");
+    let rules = std::fs::read_to_string(dist.0.join(".gen/page-style.json")).unwrap();
+    let html = crate::page_with_rules(js_shell, &rules, &js_rendered).unwrap();
+    // #2542: data-exact-media present, base style collapsed to .c1 (not overridden inline by max-width: 768px),
+    // and both @media rules retained by page-style selection.
+    assert!(html.contains("data-exact-media=\"1\""), "{html}");
+    assert!(html.contains("class=\"c1\""), "{html}");
+    assert!(
+        !js_rendered.document.root.contains("padding:8px"),
+        "{}",
+        js_rendered.document.root
+    );
+    assert!(html.contains("@media (min-width:900px)"), "{html}");
+    assert!(html.contains("@media (max-width:768px)"), "{html}");
+    // #2541: hero preload, img/video/audio src, video poster, and tinted mask-image all hashed; iframe unchanged.
+    assert!(
+        html.contains("<link rel=\"preload\" as=\"image\" href=\"assets/hero-aaaa1111.png\""),
+        "{html}"
+    );
+    assert!(html.contains("src=\"assets/hero-aaaa1111.png\""), "{html}");
+    assert!(
+        html.contains("src=\"./assets/badge-bbbb2222.png?v=1#top\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("mask-image:url(&quot;./assets/badge-bbbb2222.png?v=1#top&quot;)"),
+        "{html}"
+    );
+    assert!(
+        html.contains("src=\"assets/my%20pic-cccc3333.png\""),
+        "{html}"
+    );
+    assert!(html.contains("src=\"/assets/clip-dddd4444.mp4\""), "{html}");
+    assert!(
+        html.contains("poster=\"assets/poster-eeee5555.jpg\""),
+        "{html}"
+    );
+    assert!(html.contains("src=\"assets/track-ffff6666.mp3\""), "{html}");
+    assert!(
+        html.contains("<iframe allow=\"fullscreen *\" src=\"assets/hero.png\">"),
+        "{html}"
+    );
+
+    // Wasm runtime pages stay untouched: no data-exact-media and unhashed asset names.
+    let wasm_rendered = crate::render_with_faults_at(
+        &plan,
+        &|| Nothing,
+        exact_runner::Viewport::default(),
+        "/",
+        &site,
+        crate::DEADLINE,
+        Ids::Runtime,
+        Projection::Kernel,
+        0.0,
+        &Default::default(),
+        None,
+        Some(&tables),
+    )
+    .unwrap();
+    assert!(!wasm_rendered.document.root.contains("data-exact-media"));
+    assert!(
+        wasm_rendered
+            .document
+            .root
+            .contains("src=\"assets/hero.png\""),
+        "{}",
+        wasm_rendered.document.root
+    );
+}

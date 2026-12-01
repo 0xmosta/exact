@@ -21,6 +21,43 @@ pub(crate) fn content_files(dist: &Path) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
+/// Build-time tables for JavaScript-runtime pages: per-node `data-exact-media`
+/// ids (`.gen/nodes.json`, #2542) and static media asset hashes
+/// (`routes.json` `mediaAssets`, #2541). Empty when the files are absent.
+pub(crate) fn node_tables(dist: &Path) -> exact_web::document::NodeTables {
+    let media = std::fs::read(dist.join(".gen/nodes.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|table| table.get("media")?.as_object().cloned())
+        .map(|entries| {
+            entries
+                .into_iter()
+                .filter_map(|(node, id)| {
+                    Some((
+                        node.parse::<u32>().ok()?,
+                        usize::try_from(id.as_u64()?).ok()?,
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let media_assets = std::fs::read(dist.join("routes.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|table| table.get("mediaAssets")?.as_object().cloned())
+        .map(|entries| {
+            entries
+                .into_iter()
+                .filter_map(|(from, hash)| Some((from, hash.as_str()?.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default();
+    exact_web::document::NodeTables {
+        media,
+        media_assets,
+    }
+}
+
 /// Whether a path names a file (its last segment has an extension the
 /// server knows as a type) rather than a page.
 pub(crate) fn asset_shaped(path: &str) -> bool {

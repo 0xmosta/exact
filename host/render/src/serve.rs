@@ -129,6 +129,8 @@ struct Shared {
     content: std::collections::HashSet<String>,
     /// The shell is the JavaScript runtime's.
     js: bool,
+    /// Build-time `data-exact-media` and media asset hash tables (JS builds).
+    tables: exact_web::document::NodeTables,
     /// Its places, read once, and its early head ([`page::head_js`]) with the
     /// entry's preloads and without, when the plan alone decides the pages'
     /// `lang` and `dir` (no locale slot, or one table at most): a page may
@@ -187,7 +189,12 @@ impl Server {
         let csp = csp::headers(grants, &serve.dist, &shell, serve.origin.as_deref())
             .map_err(std::io::Error::other)?;
         let permissions = exact_runner::device::permissions_policy(grants);
-        let reads = crate::viewport::Reads::of(&plan);
+        let js = page::is_js(&shell);
+        let reads = if js {
+            crate::viewport::Reads::of_code(&plan)
+        } else {
+            crate::viewport::Reads::of(&plan)
+        };
         let mut page_headers = reads.headers();
         if !permissions.is_empty() && !invalid_header(&permissions) {
             page_headers.insert_str(0, &format!("Permissions-Policy: {permissions}\r\n"));
@@ -217,7 +224,11 @@ impl Server {
             })
         });
         let hints = crate::stream::preload_paths(&shell);
-        let js = page::is_js(&shell);
+        let tables = if js {
+            crate::files::node_tables(&serve.dist)
+        } else {
+            Default::default()
+        };
         // The build's analyzed sheet (LLP 1048.007 D4).
         let rules = std::fs::read_to_string(serve.dist.join(".gen/page-style.json")).ok();
         let early = lang.filter(|_| js).and_then(|(lang, dir)| {
@@ -253,6 +264,7 @@ impl Server {
                 hints,
                 content,
                 js,
+                tables,
                 early,
             },
         })
@@ -1279,6 +1291,7 @@ fn document<D: DataSource + 'static>(
                 late,
                 MAX_PAGE.saturating_sub(head.len()),
                 checkpoints,
+                Some(&shared.tables),
                 &mut send,
             )? {
                 streamed_body = true;
@@ -1301,6 +1314,7 @@ fn document<D: DataSource + 'static>(
             crate::render_time(),
             &shared.delivery,
             faults.as_ref(),
+            shared.js.then_some(&shared.tables),
         )
         .and_then(|rendered| {
             let html = match &flush {

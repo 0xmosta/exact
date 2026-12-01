@@ -150,3 +150,119 @@ fn a_page_that_reads_no_viewport_asks_for_no_hints() {
         .iter()
         .all(|(n, v)| n != "vary" || !v.contains("Sec-CH")));
 }
+
+#[test]
+fn js_server_with_authored_media_omits_viewport_vary_writes_media_marks_and_hashes_assets() {
+    super::warm_transport();
+    let src = r#"routes nav
+  home "/" render=request
+
+style Shell
+  display="flex"
+  flex-direction="column"
+  @media (width >= 900px)
+    flex-direction="row"
+
+component App
+  view
+    main class=Shell
+      image "assets/hero.png" alt="Hero"
+      text "One"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let media_node = plan.media[0].node.0;
+    let js_shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>Shell</title>\n\
+        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+        <style>#exact-root#exact-root{.c1{display:flex;flex-direction:column;}}\
+        @media (min-width:900px){#exact-root#exact-root [data-exact-media=\"1\"]{flex-direction:row;}}</style>\n\
+        <div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
+
+    let js_dist = dist("js-media-assets");
+    std::fs::create_dir_all(js_dist.join(".gen")).unwrap();
+    std::fs::write(js_dist.join("shell.html"), js_shell).unwrap();
+    std::fs::write(
+        js_dist.join(".gen/nodes.json"),
+        serde_json::json!({ "media": { media_node.to_string(): 1 } }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        js_dist.join("routes.json"),
+        r#"{"routes":[],"files":{},"mediaAssets":{"assets/hero.png":"abcd1234"}}"#,
+    )
+    .unwrap();
+    let js_server = Server::bind(
+        Serve {
+            dist: js_dist.to_path_buf(),
+            port: 0,
+            name: "Shell".into(),
+            origin: None,
+            deadline: Duration::from_secs(5),
+            renders: 1,
+            queue: 4,
+            viewport: Default::default(),
+            lifetime: Duration::from_secs(60),
+            generations: None,
+        },
+        plan.clone(),
+        "",
+    )
+    .unwrap();
+    let js_addr = js_server.addr();
+    let js_stop = js_server.stopper();
+    let js_thread = std::thread::spawn(move || js_server.run(|| Nothing));
+
+    let (status, headers, body) = get(js_addr, "/", "Sec-Fetch-Dest: document\r\n");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "accept-ch"), None, "{headers:?}");
+    assert!(
+        headers
+            .iter()
+            .all(|(n, v)| n != "vary" || (!v.contains("User-Agent") && !v.contains("Sec-CH"))),
+        "{headers:?}"
+    );
+    assert!(body.contains("data-exact-media=\"1\""), "{body}");
+    assert!(
+        body.contains("<link rel=\"preload\" as=\"image\" href=\"assets/hero-abcd1234.png\""),
+        "{body}"
+    );
+    assert!(body.contains("src=\"assets/hero-abcd1234.png\""), "{body}");
+    js_stop.stop();
+    js_thread.join().unwrap().unwrap();
+
+    // Wasm shell on the same plan still varies by viewport and keeps unhashed asset names.
+    let wasm_dist = dist("wasm-media-assets");
+    let wasm_server = Server::bind(
+        Serve {
+            dist: wasm_dist.to_path_buf(),
+            port: 0,
+            name: "Shell".into(),
+            origin: None,
+            deadline: Duration::from_secs(5),
+            renders: 1,
+            queue: 4,
+            viewport: Default::default(),
+            lifetime: Duration::from_secs(60),
+            generations: None,
+        },
+        plan,
+        "",
+    )
+    .unwrap();
+    let wasm_addr = wasm_server.addr();
+    let wasm_stop = wasm_server.stopper();
+    let wasm_thread = std::thread::spawn(move || wasm_server.run(|| Nothing));
+
+    let (status, headers, body) = get(wasm_addr, "/", "");
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "accept-ch"), Some("Sec-CH-Viewport-Width"));
+    assert!(
+        headers
+            .iter()
+            .any(|(n, v)| n == "vary" && v.contains("User-Agent")),
+        "{headers:?}"
+    );
+    assert!(!body.contains("data-exact-media"), "{body}");
+    assert!(body.contains("src=\"assets/hero.png\""), "{body}");
+    wasm_stop.stop();
+    wasm_thread.join().unwrap().unwrap();
+}

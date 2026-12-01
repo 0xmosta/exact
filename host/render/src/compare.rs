@@ -5,10 +5,10 @@
 //! page takes over the runtime's form of the root).
 
 use crate::page::{body_js, Js};
-use crate::{render_with_at, Ids, Projection, Rendered, Settled};
+use crate::{render_with_faults_at, Ids, Projection, Rendered, Settled};
 use exact_plan::Plan;
 use exact_runner::DataSource;
-use exact_web::document::Site;
+use exact_web::document::{NodeTables, Site};
 use std::time::Duration;
 
 /// `location` rendered both ways: the JSON fields `<app>-render --compare`
@@ -24,9 +24,10 @@ pub(crate) fn location<D: DataSource + 'static, F: Fn() -> D>(
     deadline: Duration,
     shell: Option<&str>,
     delivery: &exact_runner::delivery::Delivery,
+    tables: Option<&NodeTables>,
 ) -> String {
     let render = |projection| {
-        render_with_at(
+        render_with_faults_at(
             plan,
             data,
             viewport,
@@ -37,6 +38,8 @@ pub(crate) fn location<D: DataSource + 'static, F: Fn() -> D>(
             projection,
             crate::render_time(),
             delivery,
+            None,
+            tables,
         )
     };
     let kernel = match render(Projection::Kernel) {
@@ -53,7 +56,7 @@ pub(crate) fn location<D: DataSource + 'static, F: Fn() -> D>(
     let js = shell.and_then(|shell| crate::page::is_js(shell).then_some(shell));
     if let Some(shell) = js {
         match streamed(
-            plan, data, viewport, location, site, deadline, shell, &kernel, delivery,
+            plan, data, viewport, location, site, deadline, shell, &kernel, delivery, tables,
         ) {
             Ok(None) => {}
             Ok(Some(differs)) => return format!(",\"same\":false,\"differs\":{}", json(&differs)),
@@ -119,6 +122,7 @@ fn streamed<D: DataSource + 'static, F: Fn() -> D>(
     shell: &str,
     kernel: &Rendered,
     delivery: &exact_runner::delivery::Delivery,
+    tables: Option<&NodeTables>,
 ) -> Result<Option<String>, String> {
     let js = Js::of(shell)?;
     let preload = crate::page::preloads_early(plan, location);
@@ -140,6 +144,7 @@ fn streamed<D: DataSource + 'static, F: Fn() -> D>(
         late,
         usize::MAX,
         None,
+        tables,
         &mut send,
     )?
     else {

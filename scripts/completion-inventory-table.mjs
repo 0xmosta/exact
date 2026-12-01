@@ -833,7 +833,7 @@ export const classifications = [
     ["painted:host/painted/src/canvas/present.rs", "CanvasHost::picture CanvasHost::picture_presented CanvasHost::reader_stream StreamDedup::clear StreamDedup::emit StreamDedup::new StreamDedup::reset_moved"],
     ["painted:host/painted/src/first_frame.rs", "Host::hold_from_boot Host::motion_due_ms Host::page_presented Host::prefer_presented"],
     ["painted:host/painted/src/presenter/present.rs", "Presenter::driven_presented Presenter::picture_carried Presenter::picture_presented Presenter::prefer_presented Presenter::present_wanted Presenter::presents_pictures Presenter::refresh_presentable"],
-    ["runner:runner/src/page.rs", "Presented::value defer_covered_routes set_awaits_present"],
+    ["runner:runner/src/page.rs", "Presented::value defer_covered_routes defer_media set_awaits_present"],
     ["runner:runner/src/runner/page.rs", "Runner::page_presented Runner::prefer_presented Runner::presented"],
     ["web-js:host/web-js/motion/src/abi.rs", "m_present m_presentable m_release_overdue m_start_on_frame"],
     ["web:host/web/src/abi/clock.rs", "exact_page_presented exact_prefer_presented"],
@@ -1367,7 +1367,7 @@ export const classifications = [
   ], "durable when the ticket names background/tool work or retained effectful module work; see reply.rs:70-88 and module_work.rs. Not all tool handlers survive session teardown."),
   group("session lifecycle", ["one-shot"], "session creation, boot, replacement or teardown; no independent completion", "UI-owned",
     "The named public runner-crate source is the session lifecycle API or its value/admission helper. Runner boot constructs session state (runner/src/runner.rs); host ABI buffers and configuration belong to that runtime handle.", [
-    ["runner:runner/src/activation.rs", "offers_tools runtime_kept wake"],
+    ["runner:runner/src/activation.rs", "offers_tools runtime_kept wake wake_code"],
     ["runner:runner/src/agent.rs", "carried"],
     ["runner:runner/src/device.rs", "device_grants granted is_device_line keeps_no_answers permissions_policy"],
     ["runner:runner/src/runner/links.rs", "Runner::covers"],

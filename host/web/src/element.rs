@@ -238,8 +238,18 @@ fn grouped_separator_color() -> Option<exact_kernel::ColorValue> {
 pub fn host_css_of(
     node: &NodeFacts<'_>,
     parent: Option<&NodeFacts<'_>>,
+    css: String,
+    tag: &str,
+) -> String {
+    host_css_with_assets(node, parent, css, tag, None)
+}
+
+pub(super) fn host_css_with_assets(
+    node: &NodeFacts<'_>,
+    parent: Option<&NodeFacts<'_>>,
     mut css: String,
     tag: &str,
+    assets: Option<&std::collections::HashMap<String, String>>,
 ) -> String {
     if tag == "span" && !node.is_inline_run() && !css.split(';').any(|d| d.starts_with("display:"))
     {
@@ -331,8 +341,12 @@ pub fn host_css_of(
             if !node.style.mask.has(StyleId::ObjectFit) {
                 css.push_str("--exact-tint-size:100% 100%;");
             }
+            let source = match assets {
+                Some(assets) => super::document::rewrite_media_asset(assets, "img", "src", source),
+                None => std::borrow::Cow::Borrowed(source),
+            };
             css.push_str("background-color:var(--exact-tint);mask-image:url(");
-            css.push_str(&crate::css::css_string(source));
+            css.push_str(&crate::css::css_string(&source));
             css.push_str(");mask-size:var(--exact-tint-size);mask-repeat:no-repeat;mask-position:var(--exact-object-position,50% 50%);mask-origin:content-box;mask-clip:content-box;--exact-tint-offset:-100000px 0;object-position:var(--exact-tint-offset,var(--exact-object-position));");
         }
     }

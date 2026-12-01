@@ -23,6 +23,7 @@ pub fn render_with_at<D: DataSource + 'static, F: Fn() -> D>(
 ) -> Result<Rendered, String> {
     super::render_with_faults_at(
         plan, data, viewport, location, site, deadline, ids, projection, now_ms, delivery, None,
+        None,
     )
 }
 

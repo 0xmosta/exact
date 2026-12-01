@@ -254,7 +254,9 @@ pub(crate) fn activate_js(activate: exact_plan::ActivatePolicy) -> &'static str 
 pub(crate) fn preloads_early(plan: &exact_plan::Plan, location: &str) -> bool {
     match exact_web::document::route_at(plan, location).map(|route| route.activate) {
         Some(exact_plan::ActivatePolicy::Interaction) => false,
-        None | Some(exact_plan::ActivatePolicy::Inferred) => crate::inference(plan).never_waits(),
+        None | Some(exact_plan::ActivatePolicy::Inferred) => {
+            crate::inference(plan, true).never_waits()
+        }
         Some(_) => true,
     }
 }

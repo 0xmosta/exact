@@ -114,6 +114,9 @@ impl NodeInst {
         retheme: bool,
     ) -> Result<(), InstanceError> {
         let plan = u.env.plan;
+        if u.ids.defer_media {
+            return Ok(());
+        }
         let media_rows = plan.media_for(self.node);
         if media_rows.is_empty() {
             return Ok(());

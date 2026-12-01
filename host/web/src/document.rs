@@ -24,11 +24,15 @@
 //! host builds, or it is no page.
 
 use super::element::{
-    blocks, contents, css_style_of, folds, host_css_of, props_of, restricts_touch, svg_props_of,
-    tag_of,
+    blocks, contents, css_style_of, folds, host_css_with_assets, props_of, restricts_touch,
+    svg_props_of, tag_of,
 };
 use super::fonts::font_names_for_runner;
 use super::{layers, Host};
+
+#[path = "document_assets.rs"]
+mod assets;
+pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_url.rs"]
 mod document_url;
@@ -117,20 +121,28 @@ impl<D: DataSource> Host<D> {
 
 /// The document of `runner`'s current tree.
 pub fn project<D: DataSource>(runner: &Runner<D>) -> Result<Document, DocumentError> {
-    walk(runner, None, true).map(|(document, _)| document)
+    walk(runner, None, true, None).map(|(document, _)| document)
 }
 
 /// [`project`], with the JavaScript template's conditional text-style fills
 /// (LLP 1115.000 D12.2), so its static styles can become classes at adoption.
 pub fn project_for_js<D: DataSource>(runner: &Runner<D>) -> Result<Document, DocumentError> {
-    walk(runner, None, false).map(|(document, _)| document)
+    project_for_js_with(runner, None)
+}
+
+/// [`project_for_js`], with build-time `data-exact-media` and media asset hash tables.
+pub fn project_for_js_with<D: DataSource>(
+    runner: &Runner<D>,
+    tables: Option<&NodeTables>,
+) -> Result<Document, DocumentError> {
+    walk(runner, None, false, tables).map(|(document, _)| document)
 }
 
 /// [`project`], and what it computed for each view, for the first batch.
 pub(crate) fn project_keeping<D: DataSource>(
     runner: &Runner<D>,
 ) -> Result<(Document, Computed), DocumentError> {
-    walk(runner, Some(Computed::new()), true).map(|(document, computed)| {
+    walk(runner, Some(Computed::new()), true, None).map(|(document, computed)| {
         let mut computed = computed.unwrap_or_default();
         computed.reverse();
         (document, computed)
@@ -231,6 +243,8 @@ pub struct Writing<'w> {
     pub sink: Option<&'w mut dyn FnMut(&str)>,
     /// Mark a rendered JavaScript page's first eager image at high priority.
     pub prioritize_image: bool,
+    /// Build-time `data-exact-media` and media asset hash tables for JS-runtime pages.
+    pub tables: Option<&'w NodeTables>,
 }
 
 /// How an inline style is written in the runtime's form ([`Writing::style`]).
@@ -260,12 +274,14 @@ pub fn project_tree<D: DataSource>(
             .and_then(|n| n.site)
             .is_some_and(|site| exact_runner::rows::repeated(runner.plan(), site))
     };
+    let site_of = |id: ViewId| tree.node(id).and_then(|n| n.site);
     let (out, keyframes, scroll_document, _, sent, hero_image, controls) = write(
         tree,
         tree.roots(),
         handlers,
         presses,
         &lazy,
+        &site_of,
         runner.waiting_routes(),
         font_names_for_runner(runner),
         None,
@@ -292,6 +308,15 @@ pub fn project_tree<D: DataSource>(
 /// rules its elements' animations name, whether an element is the page's
 /// scroller, and the first eager image — as the walk finds them.
 pub fn before_root(tree: &DocTree, plan: &exact_plan::Plan) -> (String, bool, Option<HeroImage>) {
+    before_root_with(tree, plan, None)
+}
+
+/// [`before_root`], rewriting any hero image preload URL against `tables`.
+pub fn before_root_with(
+    tree: &DocTree,
+    plan: &exact_plan::Plan,
+    tables: Option<&NodeTables>,
+) -> (String, bool, Option<HeroImage>) {
     let mut keyframes = SortedMap::new();
     let mut scroll = false;
     for node in tree.nodes() {
@@ -306,11 +331,17 @@ pub fn before_root(tree: &DocTree, plan: &exact_plan::Plan) -> (String, bool, Op
             exact_kernel::NodeType::SvgFe | exact_kernel::NodeType::SvgFilter
         ) && node.props.bool(PropId::ScrollDocument) == Some(true);
     }
-    let before = Before::new(tree, tree.roots(), &tree.handlers(plan), &|id| {
-        tree.node(id)
-            .and_then(|n| n.site)
-            .is_some_and(|site| exact_runner::rows::repeated(plan, site))
-    });
+    let before = Before::new(
+        tree,
+        tree.roots(),
+        &tree.handlers(plan),
+        &|id| {
+            tree.node(id)
+                .and_then(|n| n.site)
+                .is_some_and(|site| exact_runner::rows::repeated(plan, site))
+        },
+        tables.map(|t| &t.media_assets),
+    );
     (
         keyframes.values().map(String::as_str).collect(),
         scroll,
@@ -329,6 +360,7 @@ fn walk<D: DataSource>(
     runner: &Runner<D>,
     computed: Option<Computed>,
     bare: bool,
+    tables: Option<&NodeTables>,
 ) -> Result<(Document, Option<Computed>), DocumentError> {
     let _roles = runner.bind_roles(); // Its own (LLP 1121 stage 5).
     let src = KernelSource {
@@ -346,17 +378,20 @@ fn walk<D: DataSource>(
             .site_of(id)
             .is_some_and(|(site, _)| exact_runner::rows::repeated(runner.plan(), site))
     };
+    let site_of = |id: ViewId| runner.site_of(id).map(|(site, _)| site);
     let (out, keyframes, scroll_document, computed, _, hero_image, controls) = write(
         &src,
         &roots,
         handlers,
         presses,
         &lazy,
+        &site_of,
         runner.waiting_routes(),
         font_names_for_runner(runner),
         computed,
         Writing {
             prioritize_image: !bare,
+            tables,
             ..Default::default()
         },
     )?;
@@ -386,6 +421,7 @@ fn write<S: Source>(
     handlers: SortedMap<ViewId, Vec<EventKind>>,
     presses: SortedMap<ViewId, bool>,
     lazy: &dyn Fn(ViewId) -> bool,
+    site_of: &dyn Fn(ViewId) -> Option<exact_plan::NodesId>,
     unbuilt: &[ViewId],
     fonts: Vec<String>,
     computed: Option<Computed>,
@@ -402,7 +438,13 @@ fn write<S: Source>(
     ),
     DocumentError,
 > {
-    let before = Before::new(src, roots, &handlers, lazy);
+    let before = Before::new(
+        src,
+        roots,
+        &handlers,
+        lazy,
+        writing.tables.map(|t| &t.media_assets),
+    );
     let mut walk = Walk {
         src,
         isolation: isolation(src, roots),
@@ -411,6 +453,7 @@ fn write<S: Source>(
         handlers,
         presses,
         lazy,
+        site_of,
         unbuilt,
         routes: before.routes,
         bars: before.bars,
@@ -429,6 +472,7 @@ fn write<S: Source>(
         image_priority_at: None,
         css: std::collections::HashMap::new(),
         style: writing.style,
+        tables: writing.tables,
         sink: writing.sink,
         sent: 0,
         controls: Vec::new(),
@@ -646,6 +690,7 @@ struct Walk<'r, 'w, S: Source> {
     /// Whether an image's view is a row's, which loads as the row comes into
     /// view (`loading="lazy"`, LLP 1048.007 D5, as the JS build writes it).
     lazy: &'r dyn Fn(ViewId) -> bool,
+    site_of: &'r dyn Fn(ViewId) -> Option<exact_plan::NodesId>,
     unbuilt: &'r [ViewId],
     routes: SortedMap<ViewId, Route>,
     /// The headers marked as their route's bar ([`bar_header`]).
@@ -677,6 +722,8 @@ struct Walk<'r, 'w, S: Source> {
     css: std::collections::HashMap<usize, String>,
     /// [`Writing::style`].
     style: Option<StyleRewrite<'w>>,
+    /// [`Writing::tables`].
+    tables: Option<&'w NodeTables>,
     /// [`Writing::sink`], and how much of `out` it has been handed.
     sink: Option<&'w mut dyn FnMut(&str)>,
     sent: usize,
@@ -768,7 +815,13 @@ impl<S: Source> Walk<'_, '_, S> {
             });
         let css = blocks(
             contents(
-                host_css_of(&node, above.as_ref(), text, tag),
+                host_css_with_assets(
+                    &node,
+                    above.as_ref(),
+                    text,
+                    tag,
+                    self.tables.map(|t| &t.media_assets),
+                ),
                 folded,
                 self.touch > 0,
             ),
@@ -906,7 +959,14 @@ impl<S: Source> Walk<'_, '_, S> {
                 {
                     attrs.push((name.clone(), Some("about:blank".into())));
                 }
-                _ => attrs.push((name.clone(), Some(value.clone()))),
+                _ => {
+                    let value = self
+                        .tables
+                        .map(|t| rewrite_media_asset(&t.media_assets, element, name, value))
+                        .map(Cow::into_owned)
+                        .unwrap_or_else(|| value.clone());
+                    attrs.push((name.clone(), Some(value)));
+                }
             }
         }
         if element == "option" {
@@ -949,6 +1009,12 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         if self.unbuilt.contains(&id) {
             attrs.push(("data-exact-unbuilt".into(), None));
+        }
+        if let Some(media_id) = self
+            .tables
+            .and_then(|t| (self.site_of)(id).and_then(|site| t.media.get(&site.0).copied()))
+        {
+            attrs.push(("data-exact-media".into(), Some(media_id.to_string())));
         }
         if element == "img" {
             attrs.push(("decoding".into(), Some("async".into())));
@@ -1361,132 +1427,5 @@ fn role_is(value: &str, wanted: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{escape, frame_app_source, markup_pieces, navigable};
-
-    #[test]
-    fn a_frame_source_is_the_glues_when_it_is_an_app_file_or_a_page_naming_one() {
-        for glue in [
-            "app:/data/doc.pdf",
-            "assets/viewer.html?file=app:/cache/a.pdf",
-            "./deck/index.html?n=1&file=app%3A%2Ftmp%2Fa.png#top",
-            "/assets/viewer.html?file=APP:/tmp/a",
-            "other/page.html?file=app:/cache/a",
-        ] {
-            assert!(frame_app_source(glue), "{glue:?}");
-        }
-        for browser in [
-            "assets/viewer.html",
-            "assets/viewer.html?file=https://e.dev/a.pdf",
-            "assets/viewer.html#file=app:/cache/a",
-            "assets/viewer.html?q=x#?file=app:/cache/a",
-            "https://e.dev/viewer.html?file=app:/cache/a",
-            "//e.dev/viewer.html?file=app:/cache/a",
-            "data:text/html,?file=app:/cache/a",
-            // A scheme the URL parser finds after its cleanup.
-            " javascript:alert(1)//?x=app:",
-            "java\tscript:alert(1)//?x=app:",
-            "\u{1}javascript:alert(1)//?x=app:",
-        ] {
-            assert!(!frame_app_source(browser), "{browser:?}");
-        }
-    }
-
-    #[test]
-    fn schemes_are_read_as_the_url_parser_reads_them() {
-        for allowed in [
-            "https://e.dev/a",
-            "HTTP://e.dev",
-            "mailto:a@e.dev",
-            "tel:+15555550100",
-            " https://e.dev ",
-            "/post/5",
-            "post/5?q=1#x",
-            "#top",
-            "",
-            "//e.dev/a",
-            "?q=javascript:x",
-        ] {
-            assert!(navigable(allowed), "{allowed:?}");
-        }
-        for refused in [
-            "javascript:alert(1)",
-            "JaVaScRiPt:alert(1)",
-            "java\tscript:alert(1)",
-            "java\nscript:alert(1)",
-            "\u{1}javascript:alert(1)",
-            " javascript:alert(1)",
-            "data:text/html,<b>x</b>",
-            "vbscript:x",
-            "file:///etc/passwd",
-            "c:/x",
-            "a+b.c-d:x",
-            // Hosts the parser cannot read: the browser refuses the link.
-            "http:",
-            "http://",
-            "//exa mple.com/",
-            "//[::1",
-            "https://a b/",
-            "https://e.dev:99999/",
-            "https://e.dev:8o/",
-            "http://1.2.3.999/",
-            "http://e%20v.dev/",
-        ] {
-            assert!(!navigable(refused), "{refused:?}");
-        }
-        // Read as the browser reads them (each checked against Bun's URL).
-        for allowed in [
-            "\u{a0}javascript:x",
-            "\\\\e.dev\\x",
-            "1http:x",
-            "-x:y",
-            "javascript\u{a0}:x",
-            "https:post/5",
-            "http:e.dev",
-            "http://[::1]:8080/",
-            "http://user@e.dev:80/a",
-            "http://0x7f.1/",
-            "http://e.dev./",
-            "https://bücher.example/",
-        ] {
-            assert!(navigable(allowed), "{allowed:?}");
-        }
-        assert!(!navigable("javas\rcript:x"));
-    }
-
-    #[test]
-    fn escaping_keeps_what_the_parser_would_fold_or_drop() {
-        let mut out = String::new();
-        escape(&mut out, "a<b>&\"c\"\r\n", true).unwrap();
-        assert_eq!(out, "a&lt;b&gt;&amp;&quot;c&quot;&#13;\n");
-        let mut out = String::new();
-        escape(&mut out, "\"q\"", false).unwrap();
-        assert_eq!(out, "\"q\"");
-        assert!(escape(&mut String::new(), "a\0b", false).is_err());
-    }
-
-    #[test]
-    fn markup_pieces_read_back_what_the_host_wrote() {
-        // What `exact_web_capabilities::markdown::pieces` writes for
-        // "# T \"q\"\n\n**b** [l](https://e.dev/a?b=1) `c`", as its test pins.
-        let json = r#"[["T \"q\"",1.6,700,0,""],["\n",1,0,0,""],["\n",0.5,0,0,""],["b",1,700,0,""],[" ",1,0,0,""],["l",1,0,8,"https://e.dev/a?b=1"],[" ",1,0,0,""],["c",0.92,0,2,""]]"#;
-        let pieces = markup_pieces(json).unwrap();
-        assert_eq!(pieces[0].text, "T \"q\"");
-        assert_eq!(pieces[0].scale, "1.6");
-        assert_eq!(pieces[0].weight, "700");
-        assert_eq!(pieces[5].flags, 8);
-        assert_eq!(pieces[5].href, "https://e.dev/a?b=1");
-        assert_eq!(pieces.last().unwrap().scale, "0.92");
-        assert!(markup_pieces("[]").unwrap().is_empty());
-        assert_eq!(
-            markup_pieces(r#"[["a\\b\tc\u0001",1,0,0,""]]"#).unwrap()[0].text,
-            "a\\b\tc\u{1}"
-        );
-        // An atom's piece, as that test pins it, its face's paint, direction and name last.
-        let atom = r##"[["Quote",1,0,72,"",0,["citation","button","i.svg","T","t3-citation:1","[q](t3-citation:1)",2,20,"light-dark(#d52c36, #ff6762)","","ltr","Quoted passage"]]]"##;
-        assert_eq!(
-            markup_pieces(atom).unwrap()[0].atom.as_deref(),
-            Some("citation")
-        );
-    }
-}
+#[path = "document_tests.rs"]
+mod tests;

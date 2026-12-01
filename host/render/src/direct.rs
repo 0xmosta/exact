@@ -16,7 +16,8 @@ use crate::{activation, direct_for, encoded, retire, settle_at, Ids, Projection,
 use exact_plan::{ActivatePolicy, PaintPolicy};
 use exact_runner::DataSource;
 use exact_web::document::{
-    before_root, digest, project_tree, read_checkpoint, route_at, Document, Site, Writing,
+    before_root_with, digest, project_tree, read_checkpoint, route_at, Document, NodeTables, Site,
+    Writing,
 };
 use std::time::Duration;
 
@@ -50,6 +51,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
     late: impl Fn(ActivatePolicy) -> bool,
     limit: usize,
     checkpoints: Option<&crate::serve::deferred::Checkpoints>,
+    tables: Option<&NodeTables>,
     send: &mut dyn FnMut(&[u8]),
 ) -> Result<Option<Streamed>, String> {
     if !direct_for(plan, Ids::Any, Projection::Auto)? {
@@ -64,6 +66,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
     // before the runtime adopts. A page with nothing to wait for has no
     // boot document: it settles as it boots.
     let paints_boot = route_at(plan, location).is_some_and(|r| r.paint == PaintPolicy::Boot);
+    let defer_media = tables.is_some_and(|t| !t.media.is_empty());
     let mut boot: Option<Boot> = None;
     let mut page = {
         let mut on_boot = |runner: &mut exact_runner::Runner<crate::Anonymous<D>>| {
@@ -78,6 +81,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
                 style: Some(&rewrite),
                 sink: None,
                 prioritize_image: true,
+                tables,
             };
             let Ok((document, _)) = project_tree(&tree, runner, writing) else {
                 return;
@@ -115,6 +119,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             delivery,
             paints_boot.then_some(&mut on_boot as &mut dyn FnMut(&mut _)),
             None,
+            defer_media,
         )?
     };
     let tree = match page.runner.document_tree() {
@@ -127,7 +132,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             if let Some(boot) = &mut boot {
                 boot.controls.clear();
             }
-            let rendered = crate::render_with_at(
+            let rendered = crate::render_with_faults_at(
                 plan,
                 data,
                 viewport,
@@ -138,6 +143,8 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
                 Projection::Kernel,
                 crate::render_time(),
                 delivery,
+                None,
+                tables,
             )?;
             let late = late(rendered.activate);
             let body = crate::page::body_js(shell, js, &rendered, late, false, checkpoints);
@@ -167,10 +174,18 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
     };
     let state = read_checkpoint(&page.checkpoint).map_err(|e| format!("the checkpoint: {e}"))?;
     let handlers = tree.handlers(plan);
-    let (activate, wake) = activation(plan, location, &state, &handlers, page.clocked, &viewport);
+    let (activate, wake) = activation(
+        plan,
+        location,
+        &state,
+        &handlers,
+        page.clocked,
+        &viewport,
+        true,
+    );
     // The head's fields, before any element: the tree's head, its first
     // root's viewport policies, and the `@keyframes` its elements name.
-    let (keyframes, scroll, hero_image) = before_root(&tree, plan);
+    let (keyframes, scroll, hero_image) = before_root_with(&tree, plan, tables);
     let runner = &page.runner;
     let first = |id| {
         tree.roots()
@@ -226,6 +241,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
                 style: Some(&rewrite),
                 sink: Some(&mut sink),
                 prioritize_image: true,
+                tables,
             },
         )
     };
@@ -456,6 +472,7 @@ component Cards
             |_| false,
             usize::MAX,
             None,
+            None,
             &mut |bytes| {
                 sent.push_str(std::str::from_utf8(bytes).unwrap());
                 if sent.contains("Loading cards</div></div></div>") {
@@ -538,6 +555,7 @@ component Cards
             |_| false,
             usize::MAX,
             None,
+            None,
             &mut |bytes| {
                 sent.push_str(std::str::from_utf8(bytes).unwrap());
                 if sent.contains("data-boot=\"\">") {
@@ -566,6 +584,7 @@ component Cards
             Duration::from_secs(30),
             Some(SHELL),
             &Default::default(),
+            None,
         );
         assert!(result.contains("\"same\":true"), "{result}");
     }
@@ -582,6 +601,7 @@ component Cards
             Duration::from_secs(30),
             Some(SHELL),
             &Default::default(),
+            None,
         );
         assert!(result.contains("\"same\":true"), "{result}");
     }

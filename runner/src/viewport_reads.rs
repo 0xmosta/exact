@@ -64,9 +64,19 @@ enum Operand {
 }
 
 impl Reads {
-    /// Walk every code body: each `exactViewport` resource's field read is a
-    /// comparison with a constant, or not.
+    /// Walk every code body and `Plan.media` block: each `exactViewport`
+    /// resource's field read and every width `@media` breakpoint is recorded.
     pub fn of(plan: &Plan) -> Reads {
+        Self::of_inner(plan, true)
+    }
+
+    /// Walk only `exactViewport` code reads, excluding `Plan.media` blocks.
+    /// Used for targets whose CSS stylesheet evaluates width `@media` rules directly.
+    pub fn of_code(plan: &Plan) -> Reads {
+        Self::of_inner(plan, false)
+    }
+
+    fn of_inner(plan: &Plan, include_media: bool) -> Reads {
         let mut reads = Reads {
             facts: vec![None; FIELDS.len()],
         };
@@ -92,23 +102,25 @@ impl Reads {
                 (ResourcesId(i as u32), names)
             })
             .collect();
-        if let Some(width_fact) = FIELDS.iter().position(|f| *f == "width") {
-            for row in &plan.media {
-                if row.flags & exact_plan::MEDIA_HAS_MIN != 0 {
-                    let op = if row.flags & exact_plan::MEDIA_MIN_INCLUSIVE != 0 {
-                        Opcode::Ge
-                    } else {
-                        Opcode::Gt
-                    };
-                    reads.compared(width_fact, op, Constant::Number(row.min_px));
-                }
-                if row.flags & exact_plan::MEDIA_HAS_MAX != 0 {
-                    let op = if row.flags & exact_plan::MEDIA_MAX_INCLUSIVE != 0 {
-                        Opcode::Le
-                    } else {
-                        Opcode::Lt
-                    };
-                    reads.compared(width_fact, op, Constant::Number(row.max_px));
+        if include_media {
+            if let Some(width_fact) = FIELDS.iter().position(|f| *f == "width") {
+                for row in &plan.media {
+                    if row.flags & exact_plan::MEDIA_HAS_MIN != 0 {
+                        let op = if row.flags & exact_plan::MEDIA_MIN_INCLUSIVE != 0 {
+                            Opcode::Ge
+                        } else {
+                            Opcode::Gt
+                        };
+                        reads.compared(width_fact, op, Constant::Number(row.min_px));
+                    }
+                    if row.flags & exact_plan::MEDIA_HAS_MAX != 0 {
+                        let op = if row.flags & exact_plan::MEDIA_MAX_INCLUSIVE != 0 {
+                            Opcode::Le
+                        } else {
+                            Opcode::Lt
+                        };
+                        reads.compared(width_fact, op, Constant::Number(row.max_px));
+                    }
                 }
             }
         }
@@ -496,5 +508,83 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn code_reads_exclude_plan_media_while_keeping_viewport_code_comparisons() {
+        let mut b = PlanBuilder::new(0, 1);
+        let node = b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            0,
+            &[],
+            &[],
+            None,
+        );
+        b.set_media(
+            node,
+            &[(
+                exact_plan::MEDIA_HAS_MIN | exact_plan::MEDIA_MIN_INCLUSIVE,
+                900.0,
+                0.0,
+                Vec::new(),
+            )],
+        );
+        let media_only = b.finish().unwrap();
+        assert!(Reads::of(&media_only).reads("width"));
+        assert_eq!(
+            Reads::of(&media_only).media().unwrap()[0].query,
+            "(width >= 900px)"
+        );
+        assert!(!Reads::of_code(&media_only).any());
+        assert_eq!(Reads::of_code(&media_only).media(), Some(Vec::new()));
+
+        // A plan with both `@media` and `exactViewport().width >= 640` keeps only the code read in `of_code`.
+        let mut b = PlanBuilder::new(0, 1);
+        let number = b.primitive(TypeKind::Number);
+        let boolean = b.primitive(TypeKind::Bool);
+        let viewport = b.record("Viewport", &[("width", number)]);
+        let resource = b.resource("viewport", SOURCE, &[], viewport, None);
+        let mut a = Asm::default();
+        a.load_resource(resource)
+            .field(0)
+            .number(640.0)
+            .op(Opcode::Ge, &[]);
+        let body = b.code(a);
+        b.derive("wide", boolean, body);
+        let node = b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            0,
+            &[],
+            &[],
+            None,
+        );
+        b.set_media(
+            node,
+            &[(
+                exact_plan::MEDIA_HAS_MIN | exact_plan::MEDIA_MIN_INCLUSIVE,
+                900.0,
+                0.0,
+                Vec::new(),
+            )],
+        );
+        let both = b.finish().unwrap();
+        let all: Vec<String> = Reads::of(&both)
+            .media()
+            .unwrap()
+            .into_iter()
+            .map(|m| m.query)
+            .collect();
+        let code: Vec<String> = Reads::of_code(&both)
+            .media()
+            .unwrap()
+            .into_iter()
+            .map(|m| m.query)
+            .collect();
+        assert_eq!(all, vec!["(width >= 900px)", "(width >= 640px)"]);
+        assert_eq!(code, vec!["(width >= 640px)"]);
     }
 }

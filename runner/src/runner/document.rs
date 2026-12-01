@@ -21,6 +21,7 @@ impl<D: DataSource> Runner<D> {
                 &self.ids.theme,
                 self.fonts.clone(),
                 self.viewport.width,
+                self.ids.defer_media,
             )?;
         self.fold_live_times(&mut doc);
         // A drag carries what a commit admits (`admit_drag_files`); a

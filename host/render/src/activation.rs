@@ -22,12 +22,13 @@ pub(crate) fn activation(
     handlers: &exact_kernel::SortedMap<exact_kernel::ViewId, Vec<exact_plan::EventKind>>,
     clocked: bool,
     viewport: &exact_runner::Viewport,
+    js: bool,
 ) -> (exact_plan::ActivatePolicy, String) {
     use exact_runner::activation::{REPLAYED, WOKEN};
     let mut activation = route_at(plan, location)
         .map_or(exact_plan::ActivatePolicy::Inferred, |route| route.activate);
     if activation == exact_plan::ActivatePolicy::Inferred {
-        let inference = inference(plan);
+        let inference = inference(plan, js);
         let waits = !inference.never_waits()
             && state.pending.is_empty()
             && state.open.is_empty()
@@ -105,22 +106,26 @@ impl Inference {
     }
 }
 
-pub(crate) fn inference(plan: &Plan) -> std::sync::Arc<Inference> {
-    static KNOWN: Mutex<Vec<(Plan, std::sync::Arc<Inference>)>> = Mutex::new(Vec::new());
+pub(crate) fn inference(plan: &Plan, js: bool) -> std::sync::Arc<Inference> {
+    static KNOWN: Mutex<Vec<(Plan, bool, std::sync::Arc<Inference>)>> = Mutex::new(Vec::new());
     let mut known = KNOWN
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((_, found)) = known.iter().find(|(p, _)| p == plan) {
+    if let Some((_, _, found)) = known.iter().find(|(p, j, _)| p == plan && *j == js) {
         return std::sync::Arc::clone(found);
     }
     let found = std::sync::Arc::new(Inference {
-        media: exact_runner::activation::wake(plan),
+        media: if js {
+            exact_runner::activation::wake_code(plan)
+        } else {
+            exact_runner::activation::wake(plan)
+        },
         kept: exact_runner::activation::runtime_kept(plan),
         tools: exact_runner::activation::offers_tools(plan),
     });
     if known.len() == 4 {
         known.remove(0);
     }
-    known.push((plan.clone(), std::sync::Arc::clone(&found)));
+    known.push((plan.clone(), js, std::sync::Arc::clone(&found)));
     found
 }

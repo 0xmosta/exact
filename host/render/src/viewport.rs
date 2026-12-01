@@ -51,6 +51,12 @@ impl Reads {
         }
     }
 
+    pub(crate) fn of_code(plan: &exact_plan::Plan) -> Reads {
+        Reads {
+            plan: PlanReads::of_code(plan),
+        }
+    }
+
     /// Whether the plan reads a fact a request can say (one of [`HINTED`]):
     /// only then is a page rendered at the request's viewport.
     pub(crate) fn any(&self) -> bool {

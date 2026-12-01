@@ -62,6 +62,7 @@ pub fn main_with<D: DataSource + 'static>(
     let mut compare = false;
     let mut deadline = DEADLINE;
     let (mut shell, mut rules) = (None::<String>, None::<String>);
+    let mut tables = exact_web::document::NodeTables::default();
     let (mut serve, mut planned) = (None::<std::path::PathBuf>, false);
     let mut generations = None::<std::path::PathBuf>;
     let mut plan_path = None::<std::path::PathBuf>;
@@ -109,9 +110,13 @@ pub fn main_with<D: DataSource + 'static>(
                 None => return usage(),
             },
             "--shell" => match args.next().map(|path| {
-                // The build's analyzed sheet beside it (LLP 1048.007 D4).
-                let beside = std::path::Path::new(&path).with_file_name(".gen/page-style.json");
+                // The build's analyzed sheet and node tables beside it (LLP 1048.007 D4).
+                let shell_path = std::path::Path::new(&path);
+                let beside = shell_path.with_file_name(".gen/page-style.json");
                 rules = std::fs::read_to_string(beside).ok();
+                if let Some(dir) = shell_path.parent() {
+                    tables = files::node_tables(dir);
+                }
                 std::fs::read_to_string(path)
             }) {
                 Some(Ok(text)) => shell = Some(text),
@@ -252,6 +257,8 @@ pub fn main_with<D: DataSource + 'static>(
         // The not-found document, or any location the router sends there.
         let notfound = *listed || route.is_some_and(|r| r.notfound);
         let mut line = format!("{{\"location\":{}", json(location));
+        let js = shell.as_deref().is_some_and(page::is_js);
+        let active_tables = js.then_some(&tables);
         if compare {
             let fields = compare::location(
                 &decoded,
@@ -262,6 +269,7 @@ pub fn main_with<D: DataSource + 'static>(
                 deadline,
                 shell.as_deref(),
                 &delivery,
+                active_tables,
             );
             failed |= fields.starts_with(",\"same\":false");
             line.push_str(&fields);
@@ -269,12 +277,8 @@ pub fn main_with<D: DataSource + 'static>(
             writeln!(out, "{line}").expect("render: the output");
             continue;
         }
-        let ids = if shell.as_deref().is_some_and(page::is_js) {
-            Ids::Any
-        } else {
-            Ids::Runtime
-        };
-        let rendered = render_with_at(
+        let ids = if js { Ids::Any } else { Ids::Runtime };
+        let rendered = render_with_faults_at(
             &decoded,
             &data,
             viewport,
@@ -285,6 +289,8 @@ pub fn main_with<D: DataSource + 'static>(
             Projection::Kernel,
             render_time(),
             &delivery,
+            None,
+            active_tables,
         )
         .and_then(|rendered| {
             let page = shell

@@ -5,7 +5,7 @@ use exact_kernel::{StyleId, StyleProps};
 use exact_plan::{NodesId, Plan};
 use exact_runner::bridge;
 use exact_web::host::template::Parts;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 /// Deduplicated table of `@media` rule sets emitted into `app.css` after `.cN`
@@ -14,11 +14,18 @@ use std::fmt::Write;
 pub(crate) struct Table {
     sets: Vec<(Vec<(String, String)>, bool)>,
     index: HashMap<(Vec<(String, String)>, bool), usize>,
+    node_ids: BTreeMap<u32, usize>,
 }
 
 impl Table {
-    /// Intern a node's media rules, returning the 1-based `data-exact-media` id when non-empty.
-    pub(crate) fn intern(&mut self, rules: &[(String, String)], is_root: bool) -> Option<usize> {
+    /// Intern a node's media rules, recording its plan node id and returning
+    /// the 1-based `data-exact-media` id when non-empty.
+    pub(crate) fn intern(
+        &mut self,
+        node: u32,
+        rules: &[(String, String)],
+        is_root: bool,
+    ) -> Option<usize> {
         let entries: Vec<(String, String)> = rules
             .iter()
             .filter(|(_, decls)| !decls.is_empty())
@@ -37,7 +44,15 @@ impl Table {
                 at
             }
         };
-        Some(at + 1)
+        let id = at + 1;
+        self.node_ids.insert(node, id);
+        Some(id)
+    }
+
+    /// Per-node `data-exact-media` ids for `.gen/nodes.json`, or `None` when no node carries media rules.
+    pub(crate) fn nodes_json(&self) -> Option<String> {
+        (!self.node_ids.is_empty())
+            .then(|| serde_json::json!({ "media": self.node_ids }).to_string())
     }
 
     /// Emit all `@media` blocks in source cascade order.
@@ -188,6 +203,14 @@ mod tests {
             "unset declaration missing: {}",
             out.css
         );
+        // `.gen/nodes.json` records each plan node's 1-based `data-exact-media` id.
+        let nodes: serde_json::Value =
+            serde_json::from_str(out.nodes.as_deref().expect("nodes.json emitted")).unwrap();
+        let media = nodes["media"].as_object().expect("media table");
+        assert_eq!(media.len(), 3, "{nodes}");
+        let ids: Vec<u64> = media.values().map(|v| v.as_u64().unwrap()).collect();
+        assert_eq!(ids.iter().filter(|&&id| id == 1).count(), 1, "{nodes}");
+        assert_eq!(ids.iter().filter(|&&id| id == 2).count(), 2, "{nodes}");
     }
 
     #[test]

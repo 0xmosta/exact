@@ -685,6 +685,14 @@ fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
             }
+            let nodes_path = dir.join("nodes.json");
+            let _ = std::fs::remove_file(&nodes_path);
+            if let Some(nodes) = &out_files.nodes {
+                if let Err(e) = std::fs::write(&nodes_path, nodes) {
+                    eprintln!("nodes.json: {e}");
+                    return ExitCode::from(1);
+                }
+            }
             // A development build's design, for the dev loop's live table
             // (LLP 1121 stage 4): a value-only edit goes as a batch.
             if dev_reload {

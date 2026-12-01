@@ -39,6 +39,12 @@ pub fn wake(plan: &Plan) -> Option<Vec<Media>> {
     Reads::of(plan).media()
 }
 
+/// [`wake`] over `exactViewport` code reads alone, excluding `Plan.media`
+/// blocks that the JS target compiles into CSS `@media` rules.
+pub fn wake_code(plan: &Plan) -> Option<Vec<Media>> {
+    Reads::of_code(plan).media()
+}
+
 /// Whether the plan holds something only its runtime keeps: then no page
 /// waits. A reserved source of the reader's device (not one of [`WAITS`]);
 /// a virtualized list, whose rows past the first the runtime makes as the
