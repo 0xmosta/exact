@@ -113,6 +113,37 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(moved[1], [], "the owner's root takes no padding from its cover")
     }
 
+    /// Under the owner layout each route's update goes with its block (LLP 1123 D2), so its content root clears the band
+    /// the update carries and its first box lies below the bars, where UIKit's safe area ends; with no update sent the
+    /// band is unavailable and the content root clears none of it.
+    func testUnderTheOwnerLayoutARoutesUpdateGoesWithItsBlock() throws {
+        var tops: [CGFloat] = []
+        for sends in [true, false] {
+            let session = try fixture(ownerLayout: true, sends: sends)
+            let (route, view) = try firstRoute(session)
+            let safe = view.safeAreaInsets.top
+            XCTAssertGreaterThan(safe, 0, "the route lies under bars")
+            /// The top of the first box the route lays out, in its controller's view.
+            func top() -> CGFloat? {
+                var boxes: [UIView] = [route.node]
+                while let box = boxes.first {
+                    boxes.removeFirst()
+                    let nodes = box.subviews.compactMap { $0 as? NodeView }
+                    if let first = nodes.first(where: { $0.bounds.height > 0 }) { return first.convert(first.bounds, to: view).minY }
+                    boxes += nodes
+                }
+                return nil
+            }
+            if sends { until("the route's band reaches its layout") { (top() ?? 0) >= safe - 0.5 } }
+            else { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+            tops.append(try XCTUnwrap(top()))
+            session.destroy()
+            sessions.removeAll { $0 === session }
+            window?.isHidden = true
+        }
+        XCTAssertLessThan(tops[1], tops[0], "with no update sent, the content root clears none of the band")
+    }
+
     /// The session's update is the session view's in the document's space (LLP 1123 D2): its band is the safe area
     /// where the document takes the whole view, as under the fixture's native container; its chain starts at the
     /// controller holding the session view, the window's root a relation; the keyboard and the regions are where a
@@ -589,11 +620,12 @@ final class OwnerUpdateIOSTests: XCTestCase {
     }
 
     /// The native fixture booted in a window of the test host's scene, 402 by 874.
-    private func fixture(ownerLayout: Bool = false) throws -> ExactSession {
+    private func fixture(ownerLayout: Bool = false, sends: Bool = true) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
         let path = try XCTUnwrap(env["EXACT_FIXTURE_PLAN"], "build.mjs --test --ios compiles EXACT_FIXTURE_PLAN")
         let plan = try Data(contentsOf: URL(fileURLWithPath: path))
         let session = ExactApp.shared.makeSession(label: "owner-update", ownerLayout: ownerLayout)
+        if !sends { session.presenter.owners.samplesOwners = false }
         sessions.append(session)
         let view = ExactView(session: session)
         sessionView = view

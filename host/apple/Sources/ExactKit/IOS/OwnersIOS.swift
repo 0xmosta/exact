@@ -256,9 +256,13 @@ package final class OwnerBlocks {
     /// Whether each take also samples the shown owners' updates in the pass that takes their blocks,
     /// after UIKit's layout, so a resize step's blocks, placements, bands and targets describe one
     /// native layout, taken when it is told and never while a report waits (LLP 1123 D2,
-    /// "Windows"): activation turns it on and sends the updates with the blocks (stage 5); tests
-    /// turn it on now.
-    package var samplesOwners = false
+    /// "Windows"): a session made with the owner layout samples them and sends them with the blocks
+    /// (`reports`); a test can set it either way.
+    package var samplesOwners: Bool {
+        get { sampling ?? (presenter.session?.ownerLayout == true) }
+        set { sampling = newValue }
+    }
+    private var sampling: Bool?
     /// Each shown owner's update as last taken, by its node.
     package private(set) var toldUpdates: [UInt32: OwnerUpdateIOS] = [:]
     /// The updates taken since a sender last took them, each owner's latest, each compared whole with
@@ -270,6 +274,22 @@ package final class OwnerBlocks {
     package func takeUpdates() -> [UInt32: OwnerUpdateIOS] {
         defer { pending = [:] }
         return pending
+    }
+    /// The session's update as last sent (`reports`).
+    private var toldSession: SessionUpdateWire?
+
+    /// Under the owner layout, the owners' updates sampled with these blocks and the session's update where it changed,
+    /// framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2; the amendment of
+    /// 2026-11-29, "the insets model", rule 4). Without the owner layout no update is sent: an owner's cover still
+    /// pads its root, so its band would be cleared twice.
+    private func reports(_ session: ExactSession) -> Data {
+        guard samplesOwners, session.ownerLayout else { return Data() }
+        let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
+        let wire = session.view.map { presenter.sessionUpdate(of: $0) }
+        let changed = wire != nil && wire != toldSession
+        if changed { toldSession = wire }
+        guard !updates.isEmpty || changed else { return Data() }
+        return Runtime.reportRecords(updates: updates, registrations: [], session: changed ? wire?.encode() : nil)
     }
     #endif
     init(_ presenter: Presenter) { self.presenter = presenter }
@@ -510,13 +530,18 @@ package final class OwnerBlocks {
             return (id, (sides.left, sides.right))
         }
         toldSideBars = sideBars
+        #if os(iOS)
+        let updates = reports(session)
+        #else
+        let updates = Data()
+        #endif
         guard withShown else {
             if !shownChanges().isEmpty { publish() }
-            return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges)
+            return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges) + updates
         }
         let shown = shownChanges()
         toldShown = visibilityClaims()
-        return Runtime.blockRecords(blocks, placements: placements, shown: shown, barItems: barItems, sideBars: sideChanges)
+        return Runtime.blockRecords(blocks, placements: placements, shown: shown, barItems: barItems, sideBars: sideChanges) + updates
     }
 
     /// How the routes with a block show against their stacks' tops, where
