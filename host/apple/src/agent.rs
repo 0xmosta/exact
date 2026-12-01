@@ -4,14 +4,18 @@ use super::*;
 use std::fmt::Write;
 
 impl<D: DataSource> Host<D> {
-    /// The `then`s an agent's input settled, the clock unmoved
-    /// ([`exact_runner::Runner::land_then`]); `first`, only when one is the
-    /// earliest work due ([`exact_runner::Runner::land_then_first`]).
-    pub fn land_then(&mut self, first: bool) -> String {
-        let a = if first {
-            self.runner.land_then_first()
-        } else {
-            self.runner.land_then()
+    /// Land due work with the clock unmoved: `mode` 2 runs
+    /// [`exact_runner::Runner::land_then`], 3 runs [`exact_runner::DueMode::First`],
+    /// and 4 enters close/quit drain (suppressing canvas frames, surface updates
+    /// and commands) and runs [`exact_runner::DueMode::Queues`].
+    pub fn land_then(&mut self, mode: u32) -> String {
+        let a = match mode {
+            3 => self.runner.land_due(exact_runner::DueMode::First),
+            4 => {
+                self.holds_told.quit_drain = true;
+                self.runner.land_due(exact_runner::DueMode::Queues)
+            }
+            _ => self.runner.land_then(),
         };
         self.advanced(a)
     }

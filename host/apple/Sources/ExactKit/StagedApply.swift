@@ -729,16 +729,16 @@ extension ExactSession {
             natives.hatchSeq(q.1)
             newestCommit = max(newestCommit, batch.sequence)
         }
-        frames.motion = newest.motion
-        frames.spatial = newest.spatial
-        frames.presentOnly = newest.presentOnly
-        frames.canvas2d = newest.canvas
-        frames.tasks = newest.frames
+        frames.motion = !drainingForQuit && newest.motion
+        frames.spatial = !drainingForQuit && newest.spatial
+        frames.presentOnly = !drainingForQuit && newest.presentOnly
+        frames.canvas2d = !drainingForQuit && newest.canvas
+        frames.tasks = !drainingForQuit && newest.frames
         updateTimerState(newest)
         timerDue = newest.timerDueMs; timerLanding = newest.landing
         scheduleClock(due: newest.timerDueMs)
         guard shown else { return }
-        canvasOwed = newest.canvasOwed
+        canvasOwed = !drainingForQuit && newest.canvasOwed
         if canvasOwed { askCanvasDraw() }
     }
 

@@ -116,6 +116,7 @@ final class Adapter: ExactSessionDelegate {
     /// one); `openURL` is a link the reader followed (`TextSelectionMac`);
     /// anything else is named and refused.
     func exactSession(_ session: ExactSession, command name: String, args: [Any]) {
+        guard session.acceptsRouting, windows.contains(where: { $0.session === session }) else { return }
         switch name {
         case "setScheme":
             switch args.first as? String {
@@ -587,30 +588,60 @@ final class DocumentWindow: NSObject, NSWindowDelegate, NSWindowRestoration {
         completionHandler(restored.window, nil)
     }
 
-    /// Closing a window releases its runner, views and agent label (LLP 1031 D2).
+    /// Bounded drain when a window closes while the app keeps running (5 s max).
+    private var closeHold: QuitHold?
+
+    func cancelCloseHold() {
+        closeHold?.cancel()
+        closeHold = nil
+    }
+
+    /// Closing a window takes its session out of command routing immediately
+    /// while keeping it available to drain queued writes and join any app quit
+    /// that starts before it finishes (LLP 1031 D2, LLP 1097 D10, LLP 1146 D2).
     func windowWillClose(_ notification: Notification) {
+        // Keep `self` strongly retained in `closedForQuit` across AppKit's
+        // notification so `NSWindow` is never deallocated inside it.
+        windows.removeAll { $0 === self }
+        if !closedForQuit.contains(where: { $0 === self }) { closedForQuit.append(self) }
         AgentLink.route(label, nil)
         if rooted, let location = session.location { lastLocation[label] = location }
         PageFacts.closed(window)
-        // After AppKit has finished closing the window this holds.
-        DispatchQueue.main.async { [self] in
-            windows.removeAll { $0 === self }
-            if DevMenu.session === session {
-                if let next = windows.last { DevMenu.select(session: next.session) }
-                else { DevMenu.session = nil }
+        session.beginQuitDrain()
+        if DevMenu.session === session {
+            if let next = windows.last { DevMenu.select(session: next.session) }
+            else { DevMenu.session = nil }
+        }
+        // A window closed while a quit is decided/held, or the last window of
+        // an app that quits with it: leave it in `closedForQuit` for
+        // `applicationShouldTerminate` and `applicationWillTerminate`.
+        if delegate.quitDecided || delegate.quitting?.holding == true
+            || (windows.isEmpty && delegate.applicationShouldTerminateAfterLastWindowClosed(app)) {
+            // AppKit counts ordinary windows when deciding whether to quit.
+            if window is RoutePanel, windows.isEmpty, !delegate.quitDecided, delegate.quitting?.holding != true {
+                DispatchQueue.main.async {
+                    if windows.isEmpty, !delegate.quitDecided, delegate.quitting?.holding != true { app.terminate(nil) }
+                }
             }
-            // A window closed while the quit is held, or the last window of
-            // an app that quits with it: the session stays for the quit, which
-            // asks its module for its quit work, waits for it and destroys the
-            // session after the hold (`applicationWillTerminate`).
-            if delegate.quitting?.holding == true
-                || windows.isEmpty && delegate.applicationShouldTerminateAfterLastWindowClosed(app) {
-                closedForQuit.append(self)
-                // AppKit counts ordinary windows when deciding whether to quit.
-                if window is RoutePanel, windows.isEmpty, delegate.quitting?.holding != true { app.terminate(nil) }
-                return
-            }
+            return
+        }
+        // The app keeps running (another window stays open, or `navigate-new`):
+        // drain queued writes within 5 s, then destroy the session unless a
+        // quit took ownership meanwhile.
+        let finishClose = { [self] in
+            closeHold = nil
+            guard !delegate.quitDecided, delegate.quitting?.holding != true else { return }
+            closedForQuit.removeAll { $0 === self }
             session.destroy()
+        }
+        let hold = QuitHold(bound: 5, pending: { [self] in
+            guard !delegate.quitDecided, delegate.quitting?.holding != true else { return false }
+            return session.pumpQuitDrain()
+        }, end: finishClose)
+        if hold.hold() {
+            closeHold = hold
+        } else {
+            DispatchQueue.main.async(execute: finishClose)
         }
     }
 }
@@ -700,6 +731,7 @@ func openWindow(asTab: Bool = false, named: String? = nil, at location: String? 
     w.attach()
     w.coverChrome()
     windows.append(w)
+    if DevMenu.session == nil { DevMenu.select(session: w.session) }
     AgentLink.route(w.label, w.session)
     if restoring != nil { return w } // AppKit positions and orders restored windows.
     // A named window is where the person left it, as `main` is (not on a drive's named display).
@@ -879,16 +911,25 @@ final class Delegate: NSObject, NSApplicationDelegate {
             w.front()
             return .terminateCancel
         }
-        // The open windows' sessions, and the last window's if its closing started the quit.
-        let sessions = (windows + closedForQuit).map(\.session)
-        for session in sessions { session.willQuit() }
-        let hold = QuitHold(bound: 5, pending: { sessions.contains { $0.quitWorkPending || $0.mustFinish } },
+        quitDecided = true
+        // Every open window's session and every closed window still draining.
+        let all = windows + closedForQuit
+        for w in all { w.cancelCloseHold() }
+        for w in windows { AgentLink.route(w.label, nil) }
+        var seen = Set<ObjectIdentifier>()
+        let sessions = all.map(\.session).filter { $0.state != .destroyed && seen.insert(ObjectIdentifier($0)).inserted }
+        for session in sessions {
+            session.willQuit()
+            session.beginQuitDrain()
+        }
+        let hold = QuitHold(bound: 5, pending: { ExactSession.pumpQuitDrain(sessions, includeModuleQuit: true) },
                             end: { NSApp.reply(toApplicationShouldTerminate: true) })
         guard hold.hold() else { return .terminateNow }
         quitting = hold
         return .terminateLater
     }
     var quitting: QuitHold?
+    var quitDecided = false
     var relaunching = false
     /// The quit is decided, however it came (⌘Q, the app menu, an Apple
     /// Event, SIGTERM, the last window closing): every session still live goes now,

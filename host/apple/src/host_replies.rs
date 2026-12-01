@@ -18,13 +18,20 @@ impl<D: DataSource> Host<D> {
         now_ms: f64,
     ) -> String {
         self.now_ms = now_ms.max(self.now_ms);
-        // Native blocks and covers arrive after the previous batch was applied.
-        // Diagnose that layout before any reply changes the tree again.
-        self.journal_route_overflow();
-        // Sample the presented batch's authored scroll before this pump changes geometry.
-        let (batch, intersect_error) = self.intersect_round(Batch::new(), None);
-        // Announced topics first: what the device said before these replies.
-        let (announced, failed) = self.runner.apply_announced();
+        let (batch, intersect_error, announced, failed) = if self.holds_told.quit_drain {
+            // During close/quit drain, deliver in-flight replies without running
+            // unrelated intersection observers or announced device/module actions.
+            (Batch::new(), None, Vec::new(), None)
+        } else {
+            // Native blocks and covers arrive after the previous batch was applied.
+            // Diagnose that layout before any reply changes the tree again.
+            self.journal_route_overflow();
+            // Sample the presented batch's authored scroll before this pump changes geometry.
+            let (batch, intersect_error) = self.intersect_round(Batch::new(), None);
+            // Announced topics first: what the device said before these replies.
+            let (announced, failed) = self.runner.apply_announced();
+            (batch, intersect_error, announced, failed)
+        };
         let mut error = failed.map(|e| format!("{e:?}"));
         let mut receipts: Vec<Timed> = announced
             .into_iter()

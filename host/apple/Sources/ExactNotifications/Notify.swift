@@ -123,8 +123,8 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     func deliverPush(id: String, date: Date, info: [AnyHashable: Any], to chosen: ExactSession?) {
         guard let text = (info["navigate"] ?? expoData(info)?["navigate"]) as? String,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, firstDelivery(id, date) else { return }
-        let session = chosen ?? app?.sessions.first { $0.state != .destroyed }
-        guard let session, session.state != .destroyed else {
+        let session = chosen.flatMap { $0.acceptsRouting ? $0 : nil } ?? app?.sessions.first(where: \.acceptsRouting)
+        guard let session, session.acceptsRouting else {
             let line = chosen == nil ? "no session is live" : "its session \(chosen!.label) is gone"
             FileHandle.standardError.write(Data("notification click refused: \(line)\n".utf8))
             return
@@ -164,7 +164,7 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     /// previous process. Nil, journaled, when it is gone.
     func postingSession(_ entry: [AnyHashable: Any]) -> ExactSession? {
         guard let label = entry["session"] as? String, let owner = entry["owner"] as? String else { return nil }
-        let sessions = app?.sessions.filter { $0.state != .destroyed } ?? []
+        let sessions = app?.sessions.filter(\.acceptsRouting) ?? []
         let sameProcess = (entry["process"] as? String).map { $0 == app?.notificationProcessID } ?? true
         let session: ExactSession?
         if sameProcess { session = sessions.first { $0.notificationOwnerID == owner } }

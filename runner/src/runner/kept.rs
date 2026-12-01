@@ -898,6 +898,8 @@ impl<D: DataSource> Runner<D> {
             && stale.is_empty()
             && self.writes.records.is_empty();
         if nothing {
+            self.start_commit();
+            self.arm_next(true);
             self.boot_asks_activated();
             return Ok(None);
         }

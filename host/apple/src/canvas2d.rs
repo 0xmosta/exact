@@ -45,6 +45,9 @@ impl<D: DataSource> Host<D> {
     /// their lists, unless draws are deferred (LLP 1072 §8.5): then the batch
     /// says whether a draw is owed, and `exact_canvas_draw` runs it.
     pub(crate) fn canvas_turn(&mut self, batch: &mut Batch) {
+        if self.holds_told.quit_drain {
+            return;
+        }
         if !self.canvas_deferred {
             self.canvas_draw_turn(batch);
             return;
@@ -58,12 +61,18 @@ impl<D: DataSource> Host<D> {
 
     /// A display frame reached the canvases that asked for one (LLP 1056 D5).
     pub(crate) fn canvas_frame(&mut self) {
+        if self.holds_told.quit_drain {
+            return;
+        }
         self.runner.canvas_frame();
     }
 
     /// Onto every batch: whether a canvas wants the next display frame, and
     /// whether a deferred draw is owed.
     pub(crate) fn canvas_onto(&self, batch: &mut Batch) {
+        if self.holds_told.quit_drain {
+            return;
+        }
         batch.canvas_frames(self.runner.canvas_wants_frame());
         self.canvas_owed_onto(batch);
     }
@@ -84,7 +93,9 @@ impl<D: DataSource> Host<D> {
     /// wait for it: the owner runs it after the turn that owed it.
     pub fn canvas_draw(&mut self) -> String {
         let mut batch = Batch::new();
-        self.canvas_draw_turn(&mut batch);
+        if !self.holds_told.quit_drain {
+            self.canvas_draw_turn(&mut batch);
+        }
         self.finish(batch, None)
     }
 

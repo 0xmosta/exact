@@ -197,19 +197,33 @@ public final class Agent {
         DispatchQueue.main.async { exitAfterLanding() }
     }
 
-    /// The drive ended: storage an answer started and requests with effects
-    /// land first, as a quit's do (LLP 1097 D10, LLP 1146 D2), within the
-    /// driver's patience (it kills at 2 s).
+    /// The drive ended: storage an answer started, requests with effects and
+    /// unfinished queued writes (including closed sessions removed from
+    /// `routes`) land first, as a quit's do (LLP 1097 D10, LLP 1146 D2),
+    /// within the driver's patience (it kills at 2 s). Repeated quit + EOF
+    /// calls join the existing hold rather than resetting its deadline.
     nonisolated(unsafe) static var exiting: QuitHold?
-    static func exitAfterLanding() {
-        let hold = QuitHold(bound: 1.5, pending: { routes.contains { $0.1.mustFinish } }, end: { exit(0) })
-        if hold.hold() { exiting = hold } else { exit(0) }
+    package static func exitAfterLanding(sessions explicit: [ExactSession]? = nil, bound: TimeInterval = 1.5,
+                                         now: @escaping () -> Date = Date.init,
+                                         terminate: @escaping () -> Void = { exit(0) }) {
+        if exiting?.holding == true { return }
+        var seen = Set<ObjectIdentifier>()
+        let targets = (explicit ?? (routes.map(\.1) + ExactSession.allLiveSessions)).filter {
+            $0.state != .destroyed && seen.insert(ObjectIdentifier($0)).inserted
+        }
+        routes.removeAll()
+        for session in targets { session.beginQuitDrain() }
+        let hold = QuitHold(bound: bound, now: now,
+                            pending: { ExactSession.pumpQuitDrain(targets, includeModuleQuit: true) },
+                            end: { exiting = nil; terminate() })
+        if hold.hold() { exiting = hold } else { terminate() }
     }
 
     /// One line: the session it names (or the default), then its operation.
     static func handle(_ line: String, completed: @escaping () -> Void = {}) {
         var forwarded = false
         defer { if !forwarded { completed() } }
+        if exiting?.holding == true { return }
         guard let data = line.data(using: .utf8),
               let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let op = req["op"] as? String

@@ -511,6 +511,32 @@ impl<D: DataSource> Runner<D> {
             .map(|(m, w)| (self.mutation_name(m).to_string(), w.len()))
             .collect()
     }
+
+    /// Whether any `queue` mutation has unfinished work: waiting sends, a due
+    /// `next`, an unsent send made before its source was ready, or an admitted
+    /// in-flight request regardless of HTTP method or continuation kind.
+    /// Stalled queues count too so hosts cap them with a bounded hold instead
+    /// of inferring executor liveness.
+    pub(super) fn has_unfinished_queues(&self) -> bool {
+        if self.poisoned {
+            return false;
+        }
+        self.queues.waiting.iter().enumerate().any(|(m, w)| {
+            self.mutation_row(m).mode == MutationMode::Queue
+                && (!w.is_empty() || self.queues.next_due[m].is_finite())
+        }) || self.unsent.iter().any(|u| {
+            u.0.mutation()
+                .is_some_and(|m| self.mutation_row(m).mode == MutationMode::Queue)
+        }) || self.pending.iter().any(|p| {
+            p.in_flight()
+                && p.refusal.is_none()
+                && !p.refused
+                && p.reask_at.is_none()
+                && p.target
+                    .mutation()
+                    .is_some_and(|m| self.mutation_row(m).mode == MutationMode::Queue)
+        })
+    }
 }
 
 /// What asking a send gave: an answer now for the mutation's slot, or a

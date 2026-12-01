@@ -79,7 +79,7 @@ public enum ExactTools {
     static func pickedPath(name: String, reply: @escaping ([String: Any]) -> Void) {
         let started = Date()
         func land() {
-            guard let session = ExactApp.shared.sessions.first(where: { $0.state != .destroyed }) else {
+            guard let session = ExactApp.shared.sessions.first(where: \.acceptsRouting) else {
                 boot?()
                 if Date().timeIntervalSince(started) > bootBound { return reply(["error": "The app has no session to import a file."]) }
                 return DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: land)
@@ -147,7 +147,7 @@ public enum ExactTools {
         }
         let dropped = { refuse("cancelled", "Its caller cancelled it before it ran.") }
         if cancellation.isCancelled { return dropped() }
-        guard let session = ExactApp.shared.sessions.first(where: { $0.state != .destroyed }) else {
+        guard let session = ExactApp.shared.sessions.first(where: \.acceptsRouting) else {
             return refuse("unavailable", "The app has no session to call.")
         }
         let cold = !session.booted || session.firstDrawMs == nil
@@ -159,7 +159,7 @@ public enum ExactTools {
         #endif
         func hand() {
             if cancellation.isCancelled { return dropped() }
-            guard session.state != .destroyed else { return refuse("unavailable", "The app's session ended.") }
+            guard session.acceptsRouting else { return refuse("unavailable", "The app's session ended.") }
             guard session.booted else {
                 if Date().timeIntervalSince(started) > bootBound { return refuse("busy", "The app did not start in time.") }
                 return DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: hand)

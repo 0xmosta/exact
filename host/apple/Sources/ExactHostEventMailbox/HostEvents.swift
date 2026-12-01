@@ -89,7 +89,7 @@ enum HostEvents {
         }
     }
 
-    private static var live: [ExactSession] { ExactApp.shared.sessions.filter { $0.state != .destroyed } }
+    private static var live: [ExactSession] { ExactApp.shared.sessions.filter(\.acceptsRouting) }
 
     /// Where a payload addressed to `label` goes now: that session while it
     /// lives, else the first live one.

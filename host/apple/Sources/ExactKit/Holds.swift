@@ -19,10 +19,16 @@ public extension ExactSession {
     /// Whether the app must finish work an answer started, asked of the
     /// runner now: what a quit waits for.
     var mustFinish: Bool {
-        guard let data = runtime.ask(exact_must_finish, "").data(using: .utf8),
+        guard state != .destroyed,
+              let data = runtime.ask(exact_must_finish, "").data(using: .utf8),
               let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
         return reply["mustFinish"] as? Bool == true
     }
+
+    /// Whether this session still accepts routed commands, shortcuts, menus,
+    /// host events, tools or notifications: false once closed for quit drain
+    /// or destroyed.
+    var acceptsRouting: Bool { state != .destroyed && !drainingForQuit }
 
     /// The quit is decided (macOS): the session's native module starts the
     /// work the quit waits for (`ExactModule.willQuit`), once.
@@ -30,6 +36,76 @@ public extension ExactSession {
     /// Whether that work is still running: until the module says it is
     /// done or the session ends.
     var quitWorkPending: Bool { natives.quitWorkPending }
+
+    /// Enter close/quit drain mode: take the session out of command routing,
+    /// stop unrelated timers, frames and canvas draws, and land due queue
+    /// turns and their required `then` actions even on a frozen clock.
+    func beginQuitDrain() {
+        guard state != .destroyed else { return }
+        if !drainingForQuit {
+            drainingForQuit = true
+            clockTimer?.invalidate()
+            clockTimer = nil
+            clockDue = nil
+            taskTimers.cancel()
+            timerAdmissions.takeover()
+            natives.resetHatchClock()
+            frames.motion = false
+            frames.canvas2d = false
+            frames.timerSoon = false
+            frames.tasks = false
+            frames.run(false)
+            canvasOwed = false
+            pendingSurfaceWork.removeAll()
+            pendingCommands.removeAll()
+            pendingShareAcks.removeAll()
+            #if os(macOS)
+            presenter.shortcuts.reset()
+            presenter.statusItems.reset()
+            #endif
+        }
+        drainDueQueues()
+    }
+
+    /// Land due queue turns and required `then` actions on this draining
+    /// session, suppressing unrelated actions and canvas frames.
+    package func drainDueQueues() {
+        guard drainingForQuit, booted, state != .destroyed, !advancingDue, !applying, !landing, !holdingReports, !ownerInFlight else { return }
+        advancingDue = true
+        defer { advancingDue = false }
+        let batch = runtime.landThen(queuesOnly: true)
+        guard !batch.held, !batch.busy else { return }
+        applyUnlessEmpty(batch)
+    }
+
+    /// Pump published replies and due queue turns for this session during
+    /// close/quit drain and report whether work that must finish remains.
+    func pumpQuitDrain(includeModuleQuit: Bool = false) -> Bool {
+        guard state != .destroyed else { return false }
+        if !drainingForQuit { beginQuitDrain() }
+        if !applying, !landing, hasPublished() { landFill() }
+        guard state != .destroyed else { return false }
+        drainDueQueues()
+        guard state != .destroyed else { return false }
+        if includeModuleQuit && quitWorkPending { return true }
+        return repliesInFlight > 0 || hasPublished() || mustFinish
+    }
+
+    /// Pump every non-destroyed session without short-circuiting so one busy
+    /// session cannot starve another session's due queue turns.
+    static func pumpQuitDrain(_ sessions: [ExactSession], includeModuleQuit: Bool = false) -> Bool {
+        var pending = false
+        for session in sessions where session.state != .destroyed {
+            if session.pumpQuitDrain(includeModuleQuit: includeModuleQuit) { pending = true }
+        }
+        return pending
+    }
+
+    /// Every non-destroyed session in this process, including closed sessions
+    /// still draining queued writes after leaving `Agent.routes`.
+    package static var allLiveSessions: [ExactSession] {
+        live.values.compactMap(\.session).filter { $0.state != .destroyed }
+    }
 }
 
 /// A session's background task while its batches say it must finish work an
@@ -104,15 +180,18 @@ public final class QuitHold {
     let end: () -> Void
     let every: TimeInterval
     let bound: TimeInterval?
+    let now: () -> Date
     private var timer: Timer?
     private var started: Date?
 
     /// `end` lets the held thing go. `bound` is the longest to hold.
-    public init(every: TimeInterval = 0.02, bound: TimeInterval? = nil, pending: @escaping () -> Bool, end: @escaping () -> Void) {
+    public init(every: TimeInterval = 0.02, bound: TimeInterval? = nil, now: @escaping () -> Date = Date.init,
+                pending: @escaping () -> Bool, end: @escaping () -> Void) {
         self.pending = pending
         self.end = end
         self.every = every
         self.bound = bound
+        self.now = now
     }
 
     /// Whether a hold is taken.
@@ -122,7 +201,7 @@ public final class QuitHold {
     @discardableResult
     public func hold() -> Bool {
         guard started == nil, pending() else { return false }
-        started = Date()
+        started = now()
         let t = Timer(timeInterval: every, repeats: true) { [weak self] _ in self?.check() }
         // Common modes: a deferred quit runs the loop in the modal panel mode.
         RunLoop.main.add(t, forMode: .common)
@@ -133,15 +212,20 @@ public final class QuitHold {
     /// Let the hold go now if the work has landed or the bound has passed.
     public func check() {
         guard let started else { return }
-        if !pending() || bound.map({ Date().timeIntervalSince(started) >= $0 }) == true { release() }
+        if !pending() || bound.map({ now().timeIntervalSince(started) >= $0 }) == true { release() }
+    }
+
+    /// Stop holding without calling `end` (another hold took ownership).
+    public func cancel() {
+        started = nil
+        timer?.invalidate()
+        timer = nil
     }
 
     /// Let the hold go, once.
     public func release() {
         guard started != nil else { return }
-        started = nil
-        timer?.invalidate()
-        timer = nil
+        cancel()
         end()
     }
 }

@@ -24,6 +24,12 @@ pub const AGENT_EXIT_BOUND: Duration = Duration::from_secs(1);
 pub fn finish<D: DataSource>(p: &mut Presenter<D>, bound: Duration) -> Option<String> {
     let deadline = Instant::now() + bound;
     while p.host().runner().must_finish() && Instant::now() < deadline {
+        if let Some(e) = p.land_due_queues() {
+            eprintln!("exact: {e}");
+        }
+        if !p.host().runner().must_finish() {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(10));
         if let Some(e) = p.pump(p.host().now()) {
             eprintln!("exact: {e}");
@@ -39,6 +45,9 @@ pub fn finish<D: DataSource>(p: &mut Presenter<D>, bound: Duration) -> Option<St
         }
         if runner.effects_in_flight() {
             left.push("a request with effects in flight".to_owned());
+        }
+        if !runner.queued().is_empty() || left.is_empty() {
+            left.push("queued writes waiting".to_owned());
         }
         left.join(" and ")
     });

@@ -1019,8 +1019,10 @@ package final class Runtime {
         post(done: done) { [self] _ in read(exact_fire_native_timer(rt, timer.index, timer.generation, now)) }
     }
     package func advance(now: Double, untilRequest: Bool = false) -> Batch { on { read(exact_advance(rt, now, untilRequest ? 1 : 0)).made(by: .advance) } }
-    /// The `then`s an agent's input settled, the clock unmoved (LLP 1012 §2).
-    package func landThen() -> Batch { on { read(exact_advance(rt, 0, 2)).made(by: .advance) } }
+    /// The `then`s an agent's input settled, the clock unmoved (LLP 1012 §2);
+    /// `queuesOnly` enters close/quit drain and lands only due queue turns and
+    /// required `then` actions without canvas frames.
+    package func landThen(queuesOnly: Bool = false) -> Batch { on { read(exact_advance(rt, 0, queuesOnly ? 4 : 2)).made(by: .advance) } }
     /// Those `then`s only when one is the earliest work due (LLP 1072.000 §4 B).
     package func landThenFirst() -> Batch { on { read(exact_advance(rt, 0, 3)).made(by: .advance) } }
     /// A timer advance on the owner, not waited for (LLP 1072.000): what is

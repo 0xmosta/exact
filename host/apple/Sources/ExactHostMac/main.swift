@@ -122,6 +122,7 @@ func pop(_ label: String) {
 /// means, and it happens after the batch that carried it was applied (D2).
 final class HostDelegate: ExactSessionDelegate {
     func exactSession(_ session: ExactSession, command name: String, args: [Any]) {
+        guard session.acceptsRouting else { return }
         log("host: command \(name)\(args.isEmpty ? "" : " \(args)") from \(session.label)")
         switch (name, args.first as? String) {
         case ("setScheme", "dark"): push(over: "a")
@@ -164,7 +165,8 @@ func readControls() {
         switch verb {
         case "open":
             let target = arg.split(separator: " ", maxSplits: 1).map(String.init)
-            if target.count == 2, let session = sessions.first(where: { $0.0 == target[0] })?.1, let url = URL(string: target[1]) {
+            if target.count == 2, let session = sessions.first(where: { $0.0 == target[0] })?.1,
+               session.acceptsRouting, let url = URL(string: target[1]) {
                 // The same incoming-location path a notification response uses.
                 session.openURL(url)
                 log("host: opened \(url) in \(session.label)")
@@ -214,14 +216,19 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         finishLaunching()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    /// A quit waits while a session's storage is still landing, a request
-    /// with effects is in flight or its native module's quit work runs, five
-    /// seconds at most for all of it (LLP 1097 D10, LLP 1146 D2, LLP 1069.010
-    /// Q4); a repeated quit joins that hold.
+    /// A quit waits while a session's queued writes, storage or request with
+    /// effects are landing or its native module's quit work runs, five seconds
+    /// at most for all of it (LLP 1097 D10, LLP 1146 D2, LLP 1069.010 Q4); a
+    /// repeated quit joins that hold.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quitting?.holding == true { return .terminateLater }
-        for (_, s) in sessions { s.willQuit() }
-        let hold = QuitHold(bound: 5, pending: { sessions.contains { $0.1.quitWorkPending || $0.1.mustFinish } },
+        let live = sessions.map(\.1).filter { $0.state != .destroyed }
+        for (label, s) in sessions {
+            AgentLink.route(label, nil)
+            s.beginQuitDrain()
+        }
+        for s in live { s.willQuit() }
+        let hold = QuitHold(bound: 5, pending: { ExactSession.pumpQuitDrain(live, includeModuleQuit: true) },
                             end: { NSApp.reply(toApplicationShouldTerminate: true) })
         guard hold.hold() else { return .terminateNow }
         quitting = hold
@@ -232,6 +239,14 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// so its module's `destroy()` runs before the process does.
     func applicationWillTerminate(_ notification: Notification) {
         for (_, s) in sessions { s.destroy() }
+    }
+    /// Closing the host window takes both sessions out of command routing
+    /// while keeping them alive for `applicationShouldTerminate` and agent exit.
+    func windowWillClose(_ notification: Notification) {
+        for (label, s) in sessions {
+            AgentLink.route(label, nil)
+            s.beginQuitDrain()
+        }
     }
     func windowDidBecomeKey(_ notification: Notification) { agentReady() }
     func windowDidChangeOcclusionState(_ notification: Notification) { for (_, s) in sessions { s.occlusionChanged() } }

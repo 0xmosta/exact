@@ -135,17 +135,17 @@ extension ExactSession {
             && (hasEarlierBatch(than: batch.sequence) || (batch.landing == timerLanding && batch.timerWaits == timerAdmissions.waits))
     }
     func updateTimerState(_ batch: Batch) {
-        taskTimers.update(batch.nativeTimers, epoch: generation, enabled: clock == nil && !ExactEnv.agentFreezes && state != .destroyed)
-        timerAdmissions.update(batch.timerWaits)
+        taskTimers.update(batch.nativeTimers, epoch: generation, enabled: clock == nil && !ExactEnv.agentFreezes && state != .destroyed && !drainingForQuit)
+        if drainingForQuit { timerAdmissions.takeover() } else { timerAdmissions.update(batch.timerWaits) }
     }
     /// A task's native firing that waited while a batch applied or owner work was in flight (`deliverNativeTimer`) is
     /// asked for again once neither holds it, whatever ended the hold: an answer applied, held or stale, or a check
     /// that withdrew its advance.
-    func releaseWaitingFirings() { if !applying, !ownerInFlight { taskTimers.resume() } }
+    func releaseWaitingFirings() { if !applying, !ownerInFlight, !drainingForQuit { taskTimers.resume() } }
     /// A firing waits in its queue while a batch applies or owner work is in flight, and is asked for again once neither
     /// holds it (`releaseWaitingFirings`).
     func deliverNativeTimer() {
-        guard state != .destroyed, clock == nil, !ExactEnv.agentFreezes, !applying, !ownerInFlight,
+        guard state != .destroyed, !drainingForQuit, clock == nil, !ExactEnv.agentFreezes, !applying, !ownerInFlight,
               let timer = taskTimers.take() else { return }
         followOffset()
         if postsTimerAdvances {

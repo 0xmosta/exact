@@ -253,13 +253,19 @@ impl<D: DataSource> Host<D> {
         if let Some(canvas) = self.turn.canvas {
             (canvas.turn)(self, &mut batch);
         }
-        for s in self.runner.take_surface_updates() {
-            batch.surface(&s);
+        let surfaces = self.runner.take_surface_updates();
+        if !self.holds_told.quit_drain {
+            for s in surfaces {
+                batch.surface(&s);
+            }
         }
         // The capabilities the actions called, after their commits, in order.
         self.emit_router(&mut batch);
-        for c in self.runner.take_commands() {
-            batch.command(&c.name, &c.args, c.source);
+        let commands = self.runner.take_commands();
+        if !self.holds_told.quit_drain {
+            for c in commands {
+                batch.command(&c.name, &c.args, c.source);
+            }
         }
         batch.timed(&mut self.runner, false);
         (batch, error.or(layout_error))

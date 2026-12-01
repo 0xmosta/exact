@@ -217,6 +217,9 @@ pub(super) struct Told {
     orientation: Option<String>,
     finish: Option<bool>,
     delivery_hold: Option<bool>,
+    /// Close/quit queue drain is active: suppress canvas frames, surface
+    /// updates and host commands on subsequent turns.
+    pub(super) quit_drain: bool,
 }
 
 fn moved<T: PartialEq + Clone>(told: &mut Option<T>, now: T) -> Option<T> {

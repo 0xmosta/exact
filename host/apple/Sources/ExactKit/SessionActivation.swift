@@ -70,6 +70,7 @@ extension ExactSession {
     /// evaluation's end and the data's first requests, since the first apply
     /// posts the load before the draw does (LLP 1027.008 Q2).
     func loadCanvases() {
+        guard !drainingForQuit else { return }
         if runtime.evaluatesFromDraw, dataPreparing, preparedGeneration == generation { canvasesHeld = true; return }
         canvases.loadIfNeeded()
     }
@@ -79,6 +80,7 @@ extension ExactSession {
     private func releaseCanvases() {
         guard canvasesHeld else { return }
         canvasesHeld = false
+        guard !drainingForQuit else { return }
         canvases.loadIfNeeded()
         drainSurfaceWorkNow()
         frames.run(frames.hasWork)

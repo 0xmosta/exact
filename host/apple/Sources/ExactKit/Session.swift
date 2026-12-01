@@ -405,10 +405,10 @@ public final class ExactSession {
     var timerDue: Double?
     /// A data module's timer continuation an advance released is still out (the batch's `landing`).
     var timerLanding = false
-    /// The background task while the batches say the app must finish work an answer started (`mustFinish`).
+    /// Background tasks (`mustFinish`, freeze close) and whether close/quit drain is active.
     let finishHold = FinishHold.platform()
-    /// The bounded socket-close wait during a freeze commit.
     var freezeCloseHold = FinishHold.platform("closing a frozen page's sockets")
+    public internal(set) var drainingForQuit = false
     /// The view presenting this session, while one is mounted (D1).
     weak package var view: ExactView? { didSet { if view !== oldValue { natives.sessionViewChanged() } } }
     #if os(iOS) || os(tvOS)
@@ -434,7 +434,7 @@ public final class ExactSession {
     /// The first batch's apply, part by part, in ms (`ApplyProfile`).
     public private(set) var applyParts: [String: Double] = [:]
     /// Commands from the batch being applied, delivered after it (D2).
-    private var pendingCommands: [(String, [Any], UInt32?)] = []
+    var pendingCommands: [(String, [Any], UInt32?)] = []
     /// The ids the batch being applied asks `scrollIntoView` of (LLP 1070.000 §15: they win over the end-follow).
     var pendingElementScrolls: [String] { pendingCommands.compactMap { $0.0 == "scrollIntoView" ? $0.1.first as? String : nil } }
     private(set) var applying = false { didSet { releaseWaitingFirings() } }
@@ -515,12 +515,12 @@ public final class ExactSession {
     var pendingSurfaceRecords: [(Runtime) -> Batch] = []
     var pendingSurfaceWork: [([String: Any], Int)] = []
     private var pendingApplyCallbacks: [(epoch: Int, landed: (() -> Void)?, dropped: (() -> Void)?)] = []
-    private var pendingShareAcks: [([String: Any], SessionLease)] = []
+    var pendingShareAcks: [([String: Any], SessionLease)] = []
     /// Authentication sessions this session opened (`Auth.swift`, LLP 1069.006).
     let authSessions = AuthSessions()
 
     /// Live sessions by handle: what a wake looks up (a stranger's is dropped).
-    nonisolated(unsafe) private static var live: [ExactRuntime: WeakSession] = [:]
+    nonisolated(unsafe) static var live: [ExactRuntime: WeakSession] = [:]
     private var preferenceObservers: [NSObjectProtocol] = [], pageObservers: [NSObjectProtocol] = [], placeObservers: [(NotificationCenter, NSObjectProtocol)] = []
     var leaveObserver: NSObjectProtocol?; package var shareInboxObserver: NSObjectProtocol?
     #if os(macOS)
@@ -633,12 +633,12 @@ public final class ExactSession {
     /// flight draws in its own turn, so none is asked for meanwhile; its
     /// batch says whether one is still owed.
     func askCanvasDraw() {
-        guard let surfaces = SurfacesLink.installed, canvasOwed, !canvasAsked, !canvasInFlight else { return }
+        guard !drainingForQuit, let surfaces = SurfacesLink.installed, canvasOwed, !canvasAsked, !canvasInFlight else { return }
         canvasAsked = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             canvasAsked = false
-            guard state != .destroyed, canvasOwed, !canvasInFlight, !tickInFlight else { return }
+            guard state != .destroyed, !drainingForQuit, canvasOwed, !canvasInFlight, !tickInFlight else { return }
             canvasInFlight = true
             surfaces.draw(runtime) { [weak self] completion in self?.publish(.canvas, completion) }
         }
@@ -1193,10 +1193,10 @@ public final class ExactSession {
             if activityOutput == nil { activityOutput = ModuleSeamLink.makeActivities?(self) }
             activityOutput?.enqueue(op.payload)
         }
-        for op in outputs.surfaces { pendingSurfaceWork.append((op.payload, generation)) }
-        if !ExactEnv.agentMode { for op in outputs.audio { if op.op == .sound { sound.apply(op.payload) } else { midi.apply(op.payload) } } } // LLP 1096 D8, LLP 1125 D7: the voice table's and the MIDI queue's ops, never under the agent's clock
+        for op in outputs.surfaces where !drainingForQuit { pendingSurfaceWork.append((op.payload, generation)) }
+        if !ExactEnv.agentMode, !drainingForQuit { for op in outputs.audio { if op.op == .sound { sound.apply(op.payload) } else { midi.apply(op.payload) } } } // LLP 1096 D8, LLP 1125 D7: the voice table's and the MIDI queue's ops, never under the agent's clock
         // Opened once the batch is applied, off this session's window (LLP 1069.006 D3), unless its generation has ended.
-        for op in outputs.authentication {
+        for op in outputs.authentication where !drainingForQuit {
             let (payload, auth, issued) = (op.payload, op.op == .auth, SessionLease(self))
             DispatchQueue.main.async { if let session = issued.session { if auth { session.authOp(payload) } else { session.presenceOp(payload, issued: issued) } } }
         }
@@ -1225,12 +1225,12 @@ public final class ExactSession {
         // The GPU module: after the first painted frame, only when a canvas exists.
         if firstDrawMs != nil {
             afterBootOwner { [weak self] in
-                guard let self, state != .destroyed else { return }
+                guard let self, state != .destroyed, !drainingForQuit else { return }
                 loadCanvases(); natives.loadIfNeeded(); drainSurfaceWork()
             }
         } else {
             DispatchQueue.main.async { [weak self] in self?.afterBootOwner { [weak self] in
-                guard let self, state != .destroyed else { return }
+                guard let self, state != .destroyed, !drainingForQuit else { return }
                 loadCanvases(); drainSurfaceWork(); frames.run(frames.hasWork)
             } }
         }
@@ -1261,7 +1261,7 @@ public final class ExactSession {
             #if os(macOS)
             regions.flush()
             #endif
-            let queued = pendingCommands
+            let queued = drainingForQuit ? [] : pendingCommands
             pendingCommands = []
             for (name, args, source) in queued {
                 if name == "copyText" {
@@ -1353,12 +1353,12 @@ public final class ExactSession {
     package func drainSurfaceWorkNow() { if !applying { drainSurfaceWork() } }
     private func drainSurfaceWork() {
         // A held canvas load (`loadCanvases`) drains when it is released.
-        guard !canvasesHeld, canvases.ready || canvases.failed != nil || canvases.isEmpty,
+        guard !drainingForQuit, !canvasesHeld, canvases.ready || canvases.failed != nil || canvases.isEmpty,
               !pendingSurfaceWork.isEmpty else { return }
         let work = pendingSurfaceWork.filter { $0.0["mode"] as? String != "canvas" }
         pendingSurfaceWork.removeAll { $0.0["mode"] as? String != "canvas" }
         DispatchQueue.main.async { [weak self] in
-            guard let self, state != .destroyed else { return }
+            guard let self, state != .destroyed, !drainingForQuit else { return }
             for (op, owner) in work { canvases.surfaceWork(op, generation: owner) }
         }
     }

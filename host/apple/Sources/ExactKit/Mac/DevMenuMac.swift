@@ -163,7 +163,7 @@ public enum DevMenu {
                 }
                 let owners = sessions(in: root)
                 // An embedding window with several sessions chooses its own commands.
-                if owners.count == 1 { DevMenu.select(session: owners[0]) }
+                if owners.count == 1, owners[0].acceptsRouting { DevMenu.select(session: owners[0]) }
             }
         }
         if widgetGenerationObserver == nil {

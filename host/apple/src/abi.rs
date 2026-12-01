@@ -1186,12 +1186,12 @@ impl<D: DataSource> Bridge<D> {
         self.emit(out)
     }
 
-    /// Move the clock: `mode` 0 fires every timer due (the wall clock), 1
-    /// stops after a timer that sends (the agent's jump), 2 lands only the
-    /// `then`s already armed, the clock unmoved (an agent's input's end).
+    /// Move the clock: `mode` 0 fires due timers, 1 stops after a request,
+    /// 2 lands armed `then`s, 3 lands them only if earliest due, 4 enters
+    /// close/quit drain and lands due queue turns and required `then`s.
     pub fn advance(&mut self, now_ms: f64, mode: u32) -> u32 {
         let out = self.host.as_mut().map_or_else(not_booted, |h| match mode {
-            2 | 3 => h.land_then(mode == 3),
+            2 | 3 | 4 => h.land_then(mode),
             1 => h.advance_until_request(now_ms),
             _ => h.advance(now_ms),
         });

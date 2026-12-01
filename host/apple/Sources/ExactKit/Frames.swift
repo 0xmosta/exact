@@ -36,19 +36,19 @@ package final class Frames: NSObject {
 
     /// Input and reads ask for one frame; an agent-owned clock never self-reschedules.
     package func requestCanvas() {
-        guard let s = session else { return }
+        guard let s = session, !s.drainingForQuit else { return }
         if s.clock == nil { run(true); return }
         guard !canvasRequested else { return }
         canvasRequested = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             canvasRequested = false
-            guard let s = session, s.state != .destroyed else { return }
+            guard let s = session, s.state != .destroyed, !s.drainingForQuit else { return }
             s.canvases.settle(now: s.now())
         }
     }
     @objc func tick(_ link: CADisplayLink) {
-        guard let s = session else { return }
+        guard let s = session, !s.drainingForQuit else { run(false); return }
         ticking = true
         let generation = s.generation
         let arrival = s.frameHealth.enabled && s.clock == nil ? CACurrentMediaTime() : 0
@@ -192,8 +192,10 @@ package final class Frames: NSObject {
     private var ticking = false
 
     package func run(_ wanted: Bool) {
+        let draining = session?.drainingForQuit == true
+        let wanted = wanted && !draining
         if wanted, session?.clock != nil { requestCanvas() }
-        let on = (wanted || hatches) && session?.clock == nil
+        let on = (wanted || (!draining && hatches)) && session?.clock == nil
         if !on, !ticking { session?.frameHealth.stop() }
         #if canImport(UIKit)
         guard on else { FrameClock.shared.drop(self); return }

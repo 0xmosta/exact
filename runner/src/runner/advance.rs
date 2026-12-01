@@ -10,6 +10,17 @@ mod fixture_replies;
 mod inputs;
 pub(in crate::runner) mod stream_fixtures;
 
+/// Which due work [`Runner::land_due`] runs with the clock unmoved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DueMode {
+    /// Same as [`Runner::land_then`], only when the earliest work due is an
+    /// answer's `then`, a queue's `next`, a change action or an audio answer.
+    First,
+    /// Only due queue `next` turns and the `then` actions required to unblock
+    /// a waiting queue send — no unrelated actions, timers or announced sources.
+    Queues,
+}
+
 /// A timer or collection-feedback commit and the runner clock it happened at.
 #[derive(Debug, Clone)]
 pub struct Timed {
@@ -387,13 +398,23 @@ impl<D: DataSource> Runner<D> {
         a
     }
 
-    /// [`Runner::land_then`] when the earliest work due is an answer's
-    /// `then`, a queue's `next`, a change action or a transport or MIDI answer; otherwise
-    /// nothing, so no timer due before it is overtaken. A host that runs
-    /// timer advances without waiting for them runs this while it waits, so
-    /// an answer and what its `then` does show in one frame (LLP 1016.001
-    /// D3, LLP 1072.000 §4 B).
-    pub fn land_then_first(&mut self) -> Advanced {
+    /// Run due work selected by `mode` with the clock unmoved.
+    ///
+    /// - [`DueMode::First`]: [`Runner::land_then`] when the earliest work due is
+    ///   an answer's `then`, a queue's `next`, a change action or a transport or
+    ///   MIDI answer; otherwise nothing, so no timer due before it is overtaken
+    ///   (LLP 1016.001 D3, LLP 1072.000 §4 B).
+    /// - [`DueMode::Queues`]: only due queue `next` turns and the `then` actions
+    ///   required to unblock a waiting queue send (LLP 1092 D3), even on a
+    ///   frozen clock, without running unrelated actions or timers.
+    pub fn land_due(&mut self, mode: DueMode) -> Advanced {
+        match mode {
+            DueMode::First => self.land_due_first(),
+            DueMode::Queues => self.land_due_queues(),
+        }
+    }
+
+    fn land_due_first(&mut self) -> Advanced {
         let answer_due = self.audio_due()[2];
         let then = self
             .then_due
@@ -420,6 +441,153 @@ impl<D: DataSource> Runner<D> {
             };
         }
         self.land_then()
+    }
+
+    fn land_due_queues(&mut self) -> Advanced {
+        if self.poisoned {
+            return Advanced {
+                receipts: Vec::new(),
+                now_ms: self.now_ms,
+                error: Some(RunnerError::Poisoned),
+                stopped_on_request: false,
+                needs_apply: false,
+            };
+        }
+        let outer = std::mem::replace(&mut self.clock.due, true);
+        let result = self.run_due_queues();
+        self.clock.due = outer;
+        result
+    }
+
+    fn run_due_queues(&mut self) -> Advanced {
+        let mut receipts = Vec::new();
+        self.queues.stopped_on_next = false;
+        loop {
+            let now_ms = self.now_ms;
+            // Only `then` actions required to unblock a waiting queue send (LLP
+            // 1092 D3): `idle(m)` stays false while `then_due[m]` is finite.
+            let then = self
+                .then_due
+                .iter()
+                .enumerate()
+                .filter(|(m, at)| {
+                    **at <= now_ms
+                        && self.mutation_row(*m).mode == MutationMode::Queue
+                        && self.queues.waits(*m)
+                })
+                .min_by(|(ia, a), (ib, b)| {
+                    let site = |m: &usize| (self.mutation_site(*m), *m);
+                    a.partial_cmp(b).unwrap().then(site(ia).cmp(&site(ib)))
+                })
+                .map(|(m, at)| (m, *at));
+            let next = self
+                .due_next(now_ms)
+                .filter(|(_, at)| then.is_none_or(|(_, then_at)| *at < then_at));
+            let then = then.filter(|_| next.is_none());
+            if let Some((m, at)) = next {
+                if receipts.len() == TIMER_FIRE_LIMIT {
+                    return Advanced {
+                        receipts,
+                        now_ms: self.now_ms,
+                        error: Some(RunnerError::TimerFireLimit {
+                            limit: TIMER_FIRE_LIMIT,
+                        }),
+                        stopped_on_request: false,
+                        needs_apply: false,
+                    };
+                }
+                self.now_ms = self.now_ms.max(at);
+                let result = self.scheduled(at, |r| {
+                    let was = r.poisoned;
+                    let result = r.run_next(m);
+                    r.record_ran("queue", r.mutation_row(m).name, was, &result);
+                    result
+                });
+                match result {
+                    Ok(receipt) => receipts.push(Timed {
+                        at_ms: self.now_ms,
+                        receipt,
+                    }),
+                    Err(e) => {
+                        self.queues.stopped_on_next = true;
+                        return Advanced {
+                            receipts,
+                            now_ms: self.now_ms,
+                            error: Some(e),
+                            stopped_on_request: false,
+                            needs_apply: false,
+                        };
+                    }
+                }
+                continue;
+            }
+            if let Some((m, at)) = then {
+                if receipts.len() == TIMER_FIRE_LIMIT {
+                    return Advanced {
+                        receipts,
+                        now_ms: self.now_ms,
+                        error: Some(RunnerError::TimerFireLimit {
+                            limit: TIMER_FIRE_LIMIT,
+                        }),
+                        stopped_on_request: false,
+                        needs_apply: false,
+                    };
+                }
+                self.now_ms = self.now_ms.max(at);
+                self.then_due[m] = f64::INFINITY;
+                let action = self.mutation_row(m).then.expect("armed only with a then");
+                let was_poisoned = self.poisoned;
+                let cause = self.then_cause(m);
+                let call = match self.then_call(m) {
+                    Ok(Some(call)) => Ok(call),
+                    Ok(None) => continue,
+                    Err(e) => Err(e),
+                };
+                let result = call.and_then(|(args, frames)| {
+                    self.as_cause(cause, |r| {
+                        r.scheduled(at, |r| r.traced_action("then", action, args, &frames))
+                    })
+                });
+                match result {
+                    Ok(receipt) => receipts.push(Timed {
+                        at_ms: self.now_ms,
+                        receipt,
+                    }),
+                    Err(e) => {
+                        let what = format!(
+                            "{} then {}",
+                            self.mutation_name(m),
+                            self.plan.str(self.plan.action(action).name)
+                        );
+                        let failed = Err(e);
+                        self.log_outcome(&what, &failed, was_poisoned);
+                        return Advanced {
+                            receipts,
+                            now_ms: self.now_ms,
+                            error: failed.err(),
+                            stopped_on_request: false,
+                            needs_apply: false,
+                        };
+                    }
+                }
+                continue;
+            }
+            break;
+        }
+        if !receipts.is_empty() {
+            let line = super::lines::advanced(
+                receipts.len(),
+                receipts.last().map_or(0, |t| t.receipt.epoch),
+            );
+            self.log(line);
+        }
+        Advanced {
+            receipts,
+            now_ms: self.now_ms,
+            error: None,
+            stopped_on_request: false,
+            needs_apply: false,
+        }
     }
 
     fn seek_cutoff(&self, now_ms: f64) -> f64 {

@@ -284,7 +284,7 @@ extension NotificationPresenter {
         let push = request.trigger is UNPushNotificationTrigger
         let session: ExactSession?
         if push {
-            let candidates = ([chosen].compactMap { $0 } + (app?.sessions ?? [])).filter { $0.state != .destroyed }
+            let candidates = ([chosen].compactMap { $0 } + (app?.sessions ?? [])).filter(\.acceptsRouting)
             let category = request.content.categoryIdentifier
             let action = registeredCategories[category]?.first { $0.identifier == response.actionIdentifier }
             session = candidates.first { target in
@@ -292,7 +292,7 @@ extension NotificationPresenter {
             } ?? candidates.first { declarations(for: $0, registered: true) == nil } ?? candidates.first
         }
         else { session = (request.content.userInfo["exact"] as? [AnyHashable: Any]).flatMap(postingSession) }
-        guard let session, session.state != .destroyed else { return done() }
+        guard let session, session.acceptsRouting else { return done() }
         guard session.dataActivated || firstUnlockAvailable() else {
             session.log("notification action refused: AfterFirstUnlock Keychain marker is inaccessible")
             return done()
@@ -344,7 +344,8 @@ extension NotificationPresenter {
     /// nothing else of the payload.
     private func pushAction(id: String, action: String, reply: String?, to chosen: ExactSession?)
         -> (session: ExactSession, extension: String, event: String, args: String)? {
-        guard let session = chosen ?? app?.sessions.first(where: { $0.state != .destroyed }), session.state != .destroyed else { return nil }
+        guard let session = chosen.flatMap({ $0.acceptsRouting ? $0 : nil }) ?? app?.sessions.first(where: \.acceptsRouting),
+              session.acceptsRouting else { return nil }
         let event: [String: Any] = ["tag": id, "data": NSNull(), "title": "", "body": NSNull(), "action": action, "reply": reply ?? NSNull()]
         guard let data = try? JSONSerialization.data(withJSONObject: [id, event]) else { return nil }
         return (session, "notifications", "notificationclick", String(decoding: data, as: UTF8.self))

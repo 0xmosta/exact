@@ -149,6 +149,18 @@ impl<D: DataSource> Presenter<D> {
         (self.apply_advance(at_ms, advanced), yielded)
     }
 
+    /// Land due queue turns and their required `then` actions during exit
+    /// without advancing the clock or firing unrelated actions.
+    pub(crate) fn land_due_queues(&mut self) -> Option<String> {
+        let advanced = self
+            .host
+            .runner_mut()
+            .land_due(exact_runner::DueMode::Queues);
+        let (e, _) = self.host.advanced(advanced);
+        let after = self.finish_commit();
+        e.or(after)
+    }
+
     /// Apply what an advance of the runner's clock to `now_ms` returned, through the
     /// presenter's receipt path.
     pub(super) fn apply_advance(

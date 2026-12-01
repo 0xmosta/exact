@@ -52,6 +52,40 @@ final class QuitHoldTests: XCTestCase {
         XCTAssertEqual(probe.ended, 1)
         XCTAssertFalse(hold.holding)
     }
+
+    func testCancelStopsHoldingWithoutEndingAndInjectedClockEnforcesExactBounds() {
+        var now = Date(timeIntervalSinceReferenceDate: 100)
+        var ended = 0
+        let macQuit = QuitHold(every: 10, bound: 5, now: { now }, pending: { true }, end: { ended += 1 })
+        XCTAssertTrue(macQuit.hold())
+        now = Date(timeIntervalSinceReferenceDate: 104.99)
+        macQuit.check()
+        XCTAssertTrue(macQuit.holding)
+        XCTAssertEqual(ended, 0)
+        now = Date(timeIntervalSinceReferenceDate: 105.0)
+        macQuit.check()
+        XCTAssertFalse(macQuit.holding)
+        XCTAssertEqual(ended, 1)
+
+        var agentEnded = 0
+        let agentExit = QuitHold(every: 10, bound: 1.5, now: { now }, pending: { true }, end: { agentEnded += 1 })
+        XCTAssertTrue(agentExit.hold())
+        now = Date(timeIntervalSinceReferenceDate: 106.49)
+        agentExit.check()
+        XCTAssertTrue(agentExit.holding)
+        XCTAssertEqual(agentEnded, 0)
+        now = Date(timeIntervalSinceReferenceDate: 106.5)
+        agentExit.check()
+        XCTAssertFalse(agentExit.holding)
+        XCTAssertEqual(agentEnded, 1)
+
+        var cancelledEnded = 0
+        let closeHold = QuitHold(every: 10, bound: 5, now: { now }, pending: { true }, end: { cancelledEnded += 1 })
+        XCTAssertTrue(closeHold.hold())
+        closeHold.cancel()
+        XCTAssertFalse(closeHold.holding)
+        XCTAssertEqual(cancelledEnded, 0, "cancelling transfers ownership without invoking end")
+    }
 }
 
 /// LLP 1069.010 Q4: a native module's quit work joins the quit's one hold.

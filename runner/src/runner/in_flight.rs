@@ -159,14 +159,16 @@ impl<D: DataSource> Runner<D> {
     /// Work an answer started that the app must finish before it is
     /// suspended or ends: a request with effects in flight, an answer's, a
     /// kept one or a handler's (LLP 1146 D2), an upload the host admitted
-    /// (LLP 1133.008.000 D8), or the module's storage still landing (LLP
-    /// 1097 D10). A host keeps the app running while there is (an iOS
-    /// background task, a quit held), so a reply lands and what its turn
-    /// writes is persisted.
+    /// (LLP 1133.008.000 D8), an unfinished `queue` mutation (LLP 1092 D2),
+    /// or the module's storage still landing (LLP 1097 D10). A host keeps
+    /// the app running while there is (an iOS background task, a quit held),
+    /// so replies, queued turns and what they write are persisted.
     pub fn must_finish(&self) -> bool {
-        self.effects_in_flight()
-            || self.pending.iter().any(PendingReq::admitted_upload)
-            || self.background_operations() > 0
+        !self.poisoned
+            && (self.effects_in_flight()
+                || self.pending.iter().any(PendingReq::admitted_upload)
+                || self.has_unfinished_queues()
+                || self.background_operations() > 0)
     }
 
     /// Whether a request with effects the host has not refused is in flight
