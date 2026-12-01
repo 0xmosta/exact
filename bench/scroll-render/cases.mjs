@@ -77,6 +77,9 @@ export function cases() {
   return out;
 }
 
+/** The admitted case that mounts the most layers, which the walk's cost is checked on (run.mjs's `walkCost`) */
+export const WALK_CASE = 'mixed';
+
 /** The hourly set (LLP 1144 D7, "The lane"): sRGB, P3-outside-sRGB and HDR text, sRGB and P3 pictures in a plain
  * scroll, text in a virtualized list, the mixed screen and the changing screen */
 export const HOURLY = ['text-srgb-single', 'text-p3-single', 'text-hdr-single', 'pictures-srgb', 'pictures-p3', 'text-list', 'mixed', 'changing'];

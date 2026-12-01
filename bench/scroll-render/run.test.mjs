@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cases, HOURLY, inks } from './cases.mjs';
-import { agreement, calibration, changedRows, classDifferences, className, colourProblems, CONTROLS, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, reached, structural, unread, WALK_CASE } from './run.mjs';
+import { cases, HOURLY, inks, WALK_CASE } from './cases.mjs';
+import { agreement, calibration, changedRows, classDifferences, className, colourProblems, CONTROLS, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, leftover, reached, structural, unread } from './run.mjs';
 
 const known = () => ({
   mounted: 40, layers: 31, bounds: 3_000_000,
@@ -256,4 +256,10 @@ test('a read is judged only where the bench could read it: settled, where it ask
   expect(unread({ ...read, pending: 'unreported' })).toHaveLength(1);
   expect(unread({ ...read, app: 'uikit', pending: 'unreported' })).toEqual([]);
   expect(unread({ ...read, appearance: 'dark' })).toEqual(['showed light appearance, not dark']);
+});
+
+test('a simulator a bench made is a leftover once that bench has ended', () => {
+  const alive = (pid) => pid === 41;
+  expect(['Exact Scroll Render 41', 'Exact Scroll Render 42', 'Exact Scroll Render', 'Render Inventory Duo', 'Exact Scroll Render 4x'].map((n) => leftover(n, alive)))
+    .toEqual([false, true, true, false, false]);
 });

@@ -14,7 +14,7 @@ import { readTree } from '../../host/apple/elements.mjs';
 import { openTouches } from '../../host/apple/touches.mjs';
 import { hingeHelper } from '../../scripts/duo/hinge.mjs';
 import { admitted, CHURN, checkLines, churnRow, compare, fields, LAUNCHES, merged, mismatch, outcome, qualified, ratios, remeasured, serialize } from './baseline.mjs';
-import { cases, HOURLY, inks, MIN_FLING_TRAVEL, REPLACE_AT, spec } from './cases.mjs';
+import { cases, HOURLY, inks, MIN_FLING_TRAVEL, REPLACE_AT, spec, WALK_CASE } from './cases.mjs';
 
 const HERE = import.meta.dirname, ROOT = resolve(HERE, '../..');
 const USAGE = 'usage: bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]\n'
@@ -410,8 +410,6 @@ async function walkCost(bench) {
     return { ...out, unmeasured: [e.message] };
   }
 }
-/** The admitted case that mounts the most layers, which the walk's cost is checked on (`walkCost`) */
-export const WALK_CASE = 'mixed';
 
 /** The fling's speed at the lift, in points a second: fast enough to travel `MIN_FLING_TRAVEL` on the pinned device */
 const FLING_SPEED = 4000;
@@ -985,11 +983,30 @@ async function main(args) {
   return code;
 }
 
+/** The name a simulator the bench makes starts with, followed by the bench's process id */
+const SIMULATOR = 'Exact Scroll Render';
+
+/** Whether the simulator named `name` is one a bench made whose process has ended */
+export function leftover(name, alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}) {
+  const m = new RegExp(`^${SIMULATOR}(?: (\\d+))?$`).exec(name);
+  return !!m && (!m[1] || !alive(Number(m[1])));
+}
+
 /** `work` on the simulator `udid`, or on one made for it on the pinned device and runtime, with `apps` installed. A
- * simulator made for it is deleted after, and one it booted shut down, also when the bench is interrupted. */
+ * simulator made for it is deleted after, and one it booted shut down, also when the bench is interrupted. One a
+ * killed bench made is deleted by the next bench to make one. */
 async function onSimulator(udid, apps, work) {
   const made = !udid;
-  udid ??= simctl(['create', 'Exact Scroll Render', PINNED.device, PINNED.runtime]);
+  if (made) {
+    for (const d of Object.values(JSON.parse(simctl(['list', 'devices', '-j'])).devices).flat()) {
+      if (!leftover(d.name)) continue;
+      simctl(['shutdown', d.udid], { allowFailure: true });
+      simctl(['delete', d.udid], { allowFailure: true });
+    }
+  }
+  udid ??= simctl(['create', `${SIMULATOR} ${process.pid}`, PINNED.device, PINNED.runtime]);
   const listed = () => Object.entries(JSON.parse(simctl(['list', 'devices', '-j'])).devices).flatMap(([runtime, list]) => list.map((d) => ({ ...d, runtime }))).find((d) => d.udid === udid);
   const wasBooted = !made && listed()?.state === 'Booted';
   let appearance;

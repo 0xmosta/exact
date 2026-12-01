@@ -12,8 +12,9 @@ bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.ap
 bun bench/scroll-render/run.mjs images [--sim <udid>] [--bundle <Duo Lab.app>]
 ```
 
-Without `--sim` the bench makes a simulator on the pinned device and runtime (`PINNED`: an iPhone Duo on iOS 27.1)
-and deletes it after. It builds the Exact app from this checkout (`host/apple/build.mjs --ios`) and the UIKit twin
+Without `--sim` the bench makes a simulator on the pinned device and runtime (`PINNED`: an iPhone Duo on iOS 27.1),
+named after its process, and deletes it after. Before making one, it deletes any simulator left by a bench whose
+process has ended. It builds the Exact app from this checkout (`host/apple/build.mjs --ios`) and the UIKit twin
 from `uikit/App.swift` with `swiftc`, installs both, and writes everything to a directory under
 `target/scroll-render/`, which it prints: each launch's recorder trace, `report.json`, and the controls' captures.
 
