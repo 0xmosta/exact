@@ -357,6 +357,23 @@ extension Presenter {
     #endif
 }
 
+/// Where a native screen's controller belongs after an optional subtree move.
+/// UIKit validates `screen.parent` against the nearest `UIViewController` whose
+/// view holds `screen.view`.
+package enum ScreenPlacement: Equatable {
+    case parent(UIViewController)
+    case unparented
+    case waiting
+
+    package static func == (lhs: ScreenPlacement, rhs: ScreenPlacement) -> Bool {
+        switch (lhs, rhs) {
+        case (.parent(let a), .parent(let b)): return a === b
+        case (.unparented, .unparented), (.waiting, .waiting): return true
+        default: return false
+        }
+    }
+}
+
 extension NodeView {
     /// UIKit checks a screen's parent during the move that puts its route in a window.
     package func movingRoute(into container: UIView, _ move: () -> Void) {
@@ -365,24 +382,33 @@ extension NodeView {
         finish?()
     }
 
-    /// The controller above this node after an optional subtree move. A projected
-    /// route has to reach its own controller before its native screen may enter.
-    package func screenParent(moving subtree: UIView? = nil, into container: UIView? = nil) -> UIViewController? {
-        var next: UIResponder? = self, route: NodeView?
+    /// Where this node's native screen belongs after an optional subtree move.
+    /// A projected route has to reach its own controller before its native screen
+    /// may enter; a `PopoverLayer` over a dialog sheet sits in UIKit's presentation
+    /// container outside every controller's view, so UIKit requires no parent there.
+    package func screenPlacement(moving subtree: UIView? = nil, into container: UIView? = nil) -> ScreenPlacement {
+        var next: UIResponder? = self, route: NodeView?, lifted = false
         while let current = next {
-            if let sheet = (current as? PopoverLayer)?.sheet { return sheet }
             if let controller = current as? UIViewController {
                 if let route, (controller as? any RouteSurface)?.node !== route {
-                    guard let root = presenter?.keyRoot, root.props["navigationBack"] == nil else { return nil }
+                    guard let root = presenter?.keyRoot, root.props["navigationBack"] == nil else { return .waiting }
                 }
-                return controller
+                return .parent(controller)
+            }
+            if let layer = current as? PopoverLayer, layer.sheet != nil,
+               current === subtree ? container?.window != nil : layer.window != nil {
+                lifted = true
             }
             if route == nil, let node = current as? NodeView, node.props["navigationKey"] != nil, node.props["navigationBack"] == nil { route = node }
             // A root view keeps its controller as its next responder across the move.
             let responder = current.next
             next = current === subtree && (responder == nil || responder is UIView) ? container : responder
         }
-        return nil
+        guard lifted else { return .waiting }
+        if let route {
+            guard let root = presenter?.keyRoot, root.props["navigationBack"] == nil else { return .waiting }
+        }
+        return .unparented
     }
 }
 #endif

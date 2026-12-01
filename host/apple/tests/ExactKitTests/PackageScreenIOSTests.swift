@@ -574,9 +574,14 @@ final class PackageScreenIOSTests: XCTestCase {
         let popupBox = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "popover-table" })
         let layer = try XCTUnwrap(PopoverLayer.containing(popupBox))
         XCTAssertTrue(layer.sheet === sheet)
-        let popupHost = try XCTUnwrap(ViewPresentation.controller(for: popupBox))
-        let popup = try XCTUnwrap(popupHost.children.compactMap { $0 as? UITableViewController }.first { $0.view.superview === popupBox })
+        XCTAssertTrue(ViewPresentation.controller(for: popupBox) === sheet)
+        let popup = try XCTUnwrap(session.nativeViews?.entries[popupBox.id]?.screen as? UITableViewController)
+        XCTAssertNil(popup.parent)
+        XCTAssertFalse(sheet.children.contains { $0 === popup })
+        XCTAssertTrue(popup.view.superview === popupBox)
         XCTAssertNotNil(popup.view.window)
+        window?.layoutIfNeeded()
+        waitForMainQueue()
         let popover = try XCTUnwrap(session.presenter.views.values.first { $0.props["id"] == "choices" })
         let popupProbe = WindowExitProbe()
         popup.view.addSubview(popupProbe)
@@ -599,6 +604,105 @@ final class PackageScreenIOSTests: XCTestCase {
         session.view?.removeFromSuperview()
         waitFor("the dialog sheet left its window") { sheet.view.window == nil }
         XCTAssertTrue(dialog.isHidden)
+    }
+
+    func testLiftedPopoverScreensMoveBetweenSheetLayerAndPage() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a popover lifts over a presented dialog sheet") }
+        try boot(scene)
+        let navigation = session.presenter.navigationHost
+        let natives = try XCTUnwrap(session.nativeViews)
+        let host = try XCTUnwrap(window?.rootViewController)
+        XCTAssertTrue(session.follow("/dialog"))
+        settle("the dialog route is visible") { navigation.primaryNavigation?.viewControllers.count == 2 }
+        let root = try XCTUnwrap(navigation.container)
+        root.props.removeValue(forKey: "navigationBack")
+        navigation.sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil))
+        let button = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "open-dialog" })
+        session.presenter.press(button.id)
+        settle("the dialog is presented") { self.window?.rootViewController?.presentedViewController?.viewIfLoaded?.window != nil }
+        let box = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "dialog-table" })
+        let sheet = try XCTUnwrap(ViewPresentation.controller(for: box))
+        let popover = try XCTUnwrap(session.presenter.views.values.first { $0.props["id"] == "choices" })
+        let popupBox = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "popover-table" })
+        let popup = try XCTUnwrap(natives.entries[popupBox.id]?.screen as? UITableViewController)
+        XCTAssertTrue(popup.parent === sheet, "contained in the sheet while closed inside the dialog")
+        XCTAssertTrue(popup.view.superview === popupBox)
+
+        // Lifting the popover over the sheet detaches the screen from the sheet without hiding it.
+        session.presenter.menus.action("showPopover", ["choices"])
+        let layer = try XCTUnwrap(PopoverLayer.containing(popupBox))
+        XCTAssertTrue(layer.sheet === sheet)
+        XCTAssertNil(popup.parent)
+        XCTAssertFalse(sheet.children.contains { $0 === popup })
+        XCTAssertTrue(popup.view.superview === popupBox)
+        XCTAssertNotNil(popup.view.window)
+        window?.layoutIfNeeded()
+        waitForMainQueue()
+
+        // A consenting screen and a controllerless view using a host-made controller (LLP 1123 D15)
+        // both mount unparented in the lifted layer and release clearance when leaving it.
+        func mountInPopover(_ tag: String, _ id: UInt32) throws -> (NodeView, UIViewController) {
+            let owner = NodeView(id: id, kind: "native", presenter: session.presenter)
+            owner.frame = CGRect(x: 0, y: 0, width: 120, height: 60)
+            popover.addSubview(owner)
+            natives.create(owner: owner)
+            owner.props = ["nativeViewModuleName": tag]
+            natives.update(owner)
+            natives.loadIfNeeded()
+            waitForMainQueue()
+            return (owner, try XCTUnwrap(natives.entries[id]?.screen))
+        }
+        let (clearedOwner, made) = try mountInPopover("probe-cleared", 100040)
+        let (clearingOwner, clearing) = try mountInPopover("clearing-table", 100041)
+        defer {
+            natives.destroy(id: clearedOwner.id); clearedOwner.removeFromSuperview()
+            natives.destroy(id: clearingOwner.id); clearingOwner.removeFromSuperview()
+        }
+        XCTAssertNil(made.parent)
+        XCTAssertTrue(made.view.superview === clearedOwner)
+        XCTAssertTrue(natives.entries[clearedOwner.id]?.view?.superview === made.view)
+        XCTAssertNil(clearing.parent)
+        XCTAssertTrue(clearing.view.superview === clearingOwner)
+        XCTAssertFalse(sheet.children.contains { $0 === made || $0 === clearing })
+        XCTAssertTrue(natives.clear(clearingOwner.id, owed: UIEdgeInsets(top: 24, left: 0, bottom: 0, right: 0)))
+        XCTAssertEqual(clearing.additionalSafeAreaInsets.top, 24)
+        window?.layoutIfNeeded()
+        waitForMainQueue()
+
+        // Closing the popover returns it to the open dialog's sheet; all three adopt the sheet.
+        session.presenter.menus.action("hidePopover", ["choices"])
+        XCTAssertEqual(clearing.additionalSafeAreaInsets, .zero, "clearance given back when leaving the lifted layer")
+        XCTAssertEqual(clearing.view.accessibilityValue, "1")
+        XCTAssertTrue(popup.parent === sheet)
+        XCTAssertTrue(made.parent === sheet)
+        XCTAssertTrue(clearing.parent === sheet)
+        XCTAssertTrue(popup.view.superview === popupBox)
+        XCTAssertTrue(made.view.superview === clearedOwner)
+        XCTAssertTrue(clearing.view.superview === clearingOwner)
+        window?.layoutIfNeeded()
+        waitForMainQueue()
+
+        // Re-opening lifts back into the presentation container without a parent, then closing
+        // the dialog rehosts the layer onto the page where all three adopt the page's controller.
+        session.presenter.menus.action("showPopover", ["choices"])
+        XCTAssertNil(popup.parent)
+        XCTAssertNil(made.parent)
+        XCTAssertNil(clearing.parent)
+        XCTAssertNotNil(popup.view.window)
+        window?.layoutIfNeeded()
+        waitForMainQueue()
+
+        session.presenter.dialogCommand("close", "dialog")
+        waitFor("the dialog sheet left its window") { sheet.view.window == nil }
+        XCTAssertNil(PopoverLayer.containing(popupBox)?.sheet)
+        XCTAssertTrue(popup.parent === host)
+        XCTAssertTrue(made.parent === host)
+        XCTAssertTrue(clearing.parent === host)
+        XCTAssertTrue(popup.view.superview === popupBox)
+        XCTAssertTrue(made.view.superview === clearedOwner)
+        XCTAssertTrue(clearing.view.superview === clearingOwner)
+        window?.layoutIfNeeded()
+        waitForMainQueue()
     }
 
     private final class WindowExitProbe: UIView {

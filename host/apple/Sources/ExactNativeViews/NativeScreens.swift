@@ -25,9 +25,9 @@ extension NativeViews {
         }
         screens.setObject(entry, forKey: owner)
         contain(entry)
-        if entry.screen?.parent == nil {
+        if waitingScreens.contains(entry.id) {
             owner.presenter?.afterBatch { [weak self, weak entry] in
-                guard let self, let entry, entries[entry.id] === entry, entry.screen?.parent == nil else { return }
+                guard let self, let entry, entries[entry.id] === entry, waitingScreens.contains(entry.id) else { return }
                 contain(entry)
             }
         }
@@ -47,30 +47,41 @@ extension NativeViews {
         return controller
     }
 
+    private func attachView(_ entry: NativeEntry, to owner: NodeView, view: UIView) {
+        guard let attached = entry.attached, attached.superview !== owner else { return }
+        if let box = entry.made?.viewIfLoaded {
+            box.frame = owner.contentBox()
+            if view.superview !== box { box.addSubview(view) }
+        }
+        if !entry.sizing { view.frame = entry.made?.viewIfLoaded?.bounds ?? owner.contentBox() }
+        owner.addSubview(attached)
+    }
+
     private func contain(_ entry: NativeEntry) {
         guard let screen = entry.screen, let owner = entry.owner, let view = entry.view else { return }
-        guard let parent = owner.screenParent() else {
+        switch owner.screenPlacement() {
+        case .waiting:
             waitingScreens.insert(entry.id)
+            if screen.parent != nil || entry.unparented { detach(entry) }
+        case .unparented:
+            waitingScreens.remove(entry.id)
             if screen.parent != nil { detach(entry) }
-            return
-        }
-        waitingScreens.remove(entry.id)
-        let adopting = screen.parent !== parent
-        if adopting {
-            if screen.parent != nil { detach(entry) }
-            parent.addChild(screen)
-        }
-        if let attached = entry.attached, attached.superview !== owner {
-            if let box = entry.made?.viewIfLoaded {
-                box.frame = owner.contentBox()
-                if view.superview !== box { box.addSubview(view) }
+            let mounting = !entry.unparented || entry.attached?.superview !== owner
+            entry.unparented = true
+            attachView(entry, to: owner, view: view)
+            if mounting { log("\(entry.name) #\(entry.id): a screen without a parent controller") }
+        case .parent(let parent):
+            waitingScreens.remove(entry.id)
+            let adopting = screen.parent !== parent
+            if adopting {
+                if screen.parent != nil || entry.unparented { detach(entry) }
+                parent.addChild(screen)
             }
-            if !entry.sizing { view.frame = entry.made?.viewIfLoaded?.bounds ?? owner.contentBox() }
-            owner.addSubview(attached)
-        }
-        if adopting {
-            screen.didMove(toParent: parent)
-            log("\(entry.name) #\(entry.id): a screen in \(type(of: parent))")
+            attachView(entry, to: owner, view: view)
+            if adopting {
+                screen.didMove(toParent: parent)
+                log("\(entry.name) #\(entry.id): a screen in \(type(of: parent))")
+            }
         }
     }
 
@@ -111,10 +122,14 @@ extension NativeViews {
     func prepareScreenMove(_ subtree: UIView, into container: UIView) -> (() -> Void)? {
         // A dialog explicitly releases its controller while keeping the root view
         // in its box. Its sheet calls moved after the entire dialog is in place.
-        let moving = screens(in: subtree).filter { $0.screen?.parent != nil || $0.attached?.superview == nil }
+        let moving = screens(in: subtree).filter { $0.screen?.parent != nil || $0.unparented || $0.attached?.superview == nil }
         guard !moving.isEmpty else { return nil }
-        for entry in moving where entries[entry.id] === entry && entry.screen?.parent !== entry.owner?.screenParent(moving: subtree, into: container) {
-            detach(entry)
+        for entry in moving where entries[entry.id] === entry {
+            guard let owner = entry.owner, let screen = entry.screen else { continue }
+            let current: ScreenPlacement = if let parent = screen.parent { .parent(parent) } else if entry.unparented { .unparented } else { .waiting }
+            if current != owner.screenPlacement(moving: subtree, into: container) {
+                detach(entry)
+            }
         }
         return { [self] in
             for entry in moving where entries[entry.id] === entry { contain(entry) }
@@ -147,7 +162,8 @@ extension NativeViews {
     /// clearance and what the host borrowed and running the declaration's release (D15), unless the
     /// caller `released` them already, as the view's going does before a parked instance's reset.
     func detach(_ entry: NativeEntry, moving: Bool = true, released: Bool = false) {
-        if !released, entry.screen?.parent != nil { releaseSafeArea(entry) }
+        if !released, entry.screen?.parent != nil || entry.unparented { releaseSafeArea(entry) }
+        entry.unparented = false
         // Without the bracket UIKit can defer didDisappear until after reattachment.
         let visible = moving && entry.view?.window != nil && entry.screen?.parent != nil ? entry.screen : nil
         visible?.beginAppearanceTransition(false, animated: false)

@@ -309,6 +309,8 @@ final class NativeEntry {
     /// D15), whose own view holds the view: made at the instance's first mount and kept with it
     /// through reuse, so one controller holds the view while the instance lives.
     var made: UIViewController?
+    /// Mounted in a presentation container outside every controller's view (`.unparented`).
+    var unparented = false
     #endif
     /// What the host puts in the node's box: the view, or the view of the controller the host made
     /// for it, which holds it (`made`).
