@@ -1277,6 +1277,7 @@ package final class Presenter {
         navigation.batchApplied(batch, rowsOnly: rowsOnly)
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.sync() }
+        owners.writeScrollers() // and what the batch's later passes asked for
         keyboardSampler?.settle() // the window's padding, from the pans under way, once the batch's scrollers stand
         #endif
         keyboardToolbars.finishBackendChange()

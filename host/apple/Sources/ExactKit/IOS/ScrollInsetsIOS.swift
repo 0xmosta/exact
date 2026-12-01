@@ -226,13 +226,16 @@ extension UIScrollView {
 
 #if os(iOS)
 extension NodeView {
-    /// D14's writer for its scroll view, from the kernel's terms (`OwnerBlocks.applyReach`) and its rows, in the view
-    /// of the controller that presents it, its owner's (`ViewPresentation.controller`), the room a native list keeps
-    /// around its sections, its padding and footer space (`mountNativeScrollView`), held. Nothing without terms, out of
-    /// a window or under no controller.
+    /// Applies the kernel's terms (`OwnerBlocks.applyReach`) to its scroll view: their reach first, frame and offset
+    /// together (`setReach`), and then, once the scroll view is in its owner's window, D14's writer for its insets, from
+    /// the terms and its rows, in the view of the controller that presents it (`ViewPresentation.controller`), the room a
+    /// native list keeps around its sections, its padding and footer space (`mountNativeScrollView`), held (LLP 1123
+    /// D13, D14). A scroll view that enters a window later writes its insets then (`didMoveToWindow`).
     package func writeTerms() {
-        guard let sv = scrollView, let terms = extras?.scrollTerms, let owner = ViewPresentation.controller(for: self, layout: true)?.view
-        else { return }
+        guard let sv = scrollView, let terms = extras?.scrollTerms else { return }
+        let reach = ScrollInsetsIOS.edgeInsets(terms.reach)
+        if !reachGiven || self.reach != reach { setReach(reach) }
+        guard let owner = ViewPresentation.controller(for: self, layout: true)?.view else { return }
         let room = extras?.nativeScrollContentInsets ?? .zero
         // A keyboard toolbar's term stays out of the content's least height (`scrollFloor`), so short content rises only
         // by what the toolbar covers of it (LLP 1123 D7, `overlays-content`)
@@ -243,6 +246,12 @@ extension NodeView {
         }
         ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
                               held: ScrollInsetsIOS.edges(room), title: inlineTitleDepth)
+    }
+
+    /// Writes the terms its node kept to the scroll view it now has, with the batch's other scrollers: a new backend
+    /// reaches as the old one did, without new terms, and one that enters a window writes the insets the writer skipped.
+    package func writeKeptTerms() {
+        if scrollView != nil, extras?.scrollTerms != nil { presenter?.owners.write(id) }
     }
 
     /// The depth of the inline bar of the large title its route's navigation bar collapses with it, projected into its

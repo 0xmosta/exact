@@ -167,7 +167,11 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { marginsChanged(); placementChanged() }
+        guard window != nil else { return }
+        marginsChanged(); placementChanged()
+        #if os(iOS)
+        scrollingNode?.writeKeptTerms() // the writer skipped it out of a window
+        #endif
     }
 
     weak var listNode: NodeView?

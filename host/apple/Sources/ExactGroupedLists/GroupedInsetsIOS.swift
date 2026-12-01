@@ -83,15 +83,16 @@ extension GroupedListView {
     }
 
     /// Places the collection over the sides the list reaches (`reach`): the kernel's reach once it gives one (LLP 1123
-    /// D13), else the side safe areas and a fold's half band its edges meet where it stands now (`sideReach`), so a
-    /// list mounted out of a window finds its band once it is in one. Called as the list mounts, and as UIKit changes
+    /// D13), else, with the owner layout off, the side safe areas and a fold's half band its edges meet where it stands
+    /// now (`sideReach`), so a list mounted out of a window finds its band once it is in one. Called as the list mounts, and as UIKit changes
     /// the collection's safe area or window. The cells' ground follows (`plainReach`), and the sections, their insets
     /// and the rows' lines are laid out again where the band they take changed.
     func placeReach() {
         let fold = foldReach
         if owner.reachGiven { reach = (owner.reach.left, owner.reach.right); foldReach = (0, 0) }
         #if os(iOS)
-        if !owner.reachGiven { reach = sideReach() }
+        // Under the owner layout the kernel's terms, which come with the first layout's batch, give the reach: no fallback
+        if !owner.reachGiven { reach = owner.presenter?.session?.ownerLayout == true ? (0, 0) : sideReach() }
         // The sides the collection lies over, which every writer of its frame reads from it (`NodeView.scrollFrame(for:)`)
         collection.sideSafeArea = reach
         #endif

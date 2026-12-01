@@ -65,6 +65,27 @@ final class GroupedReachIOSTests: GroupedListFixture {
         }
     }
 
+    /// The kernel's terms in the batch at whose end the list's collection mounts reach the collection in that batch,
+    /// reach and then D14's writer (LLP 1123 D13, D14), rather than when the terms next change.
+    func testTermsThatComeBeforeTheCollectionMountsReachItInTheirBatch() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "D14's writer writes in a scene window's controller") }
+        var shown = false
+        let p = presenter { shown ? self.model() : nil }
+        let root = inScene(p, scene)
+        let node = try XCTUnwrap(p.views[1])
+        XCTAssertNil(host(p).lists[1], "no native list yet")
+        shown = true
+        let terms: [String: Any] = ["reach": [0, 20, 0, 20], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()], "keyboard": [0, 0, 0, 0],
+                                    "bandReaches": [true, true, true, true], "container": [true, true, true, true]]
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": terms],
+                           ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": Double(node.bounds.width), "h": Double(node.bounds.height + 1)]]))
+        let collection = try list(p).collection
+        XCTAssertTrue(node.reachGiven, "the kernel's reach is the collection's")
+        let box = node.convert(node.bounds, to: root.view)
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), box.inset(by: UIEdgeInsets(top: 0, left: -20, bottom: 0, right: -20)),
+                       "reached in the batch that mounted it")
+    }
+
     func testACustomHeaderAndTheMarginsFollowTheKernelsReachAndItsZero() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a grouped list's side band is a scene window's safe area") }
         let p = presenter { self.favorites("inset-grouped") }

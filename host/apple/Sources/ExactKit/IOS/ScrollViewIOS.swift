@@ -769,7 +769,7 @@ extension NodeView {
         guard extras?.nativeScrollView !== view else { return }
         if pageBand != .zero { setPageBand(.zero) } // the scroll view leaving gives its band back (LLP 1130 D3)
         setSideReach(.zero)
-        if reach != .zero || reachGiven { more.reach = .zero; more.reachGiven = false } // and its reach, which its successor waits for anew (LLP 1123 D13)
+        if reach != .zero || reachGiven { more.reach = .zero; more.reachGiven = false } // and its reach, which its successor takes anew (LLP 1123 D13)
         more.nativeScrollView = view
         more.nativeScrollDelegate = view?.delegate
         if scrollView == nil { presenter?.scrollers.remove(id) }
@@ -782,6 +782,9 @@ extension NodeView {
         applyAffordances()
         presenter?.navigation.scrollBackendChanged(self)
         presenter?.keyboardToolbars.backendChanged()
+        #if os(iOS)
+        writeKeptTerms() // the backend set up, native or the plain one the node falls back to
+        #endif
     }
 
     /// The reader's move supersedes a position Exact carries (`retainScrollPosition`), as an authored write does.

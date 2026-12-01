@@ -152,9 +152,9 @@ extension SearchLevelsIOSTests {
     }
 
     /// Focusing a search field that kept its query brings its results back as they were, without animating their rows,
-    /// as UIKit fades a search's results in (LLP 1127.000 D2): at each sample, 120 a second, each row and each view UIKit
-    /// lays out in it (its background, its content) is drawn where it is laid out, never on its way from where an
-    /// earlier layout put it, and the list and its rows end as wide and as far in as they were.
+    /// as UIKit fades a search's results in (LLP 1127.000 D2): at each display frame until the keys are up and the list
+    /// rests, each row and each view UIKit lays out in it (its background, its content) is drawn where it is laid out,
+    /// never on its way from where an earlier layout put it, and the list and its rows end as wide and as far in as they were.
     func testAKeptQuerysResultsComeBackWithoutAnimatingTheirRows() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
         let fixture = try boot(regular: true, detailSearch: true)
@@ -178,29 +178,41 @@ extension SearchLevelsIOSTests {
         func differ(_ a: CGRect, _ b: CGRect) -> Bool {
             abs(a.minX - b.minX) > 0.5 || abs(a.minY - b.minY) > 0.5 || abs(a.width - b.width) > 0.5 || abs(a.height - b.height) > 0.5
         }
-        var rows = 0, compared = 0, moving: [String] = [], parts: [String] = []
+        // Each display frame from the focus until the keys are up and the shown results have not moved for ten frames:
+        // each row, its content view and the other views UIKit lays out in it and in them, drawn against laid out
+        var rows = 0, contents = 0, others = 0, still = 0, keysUp = false, moving: [String] = [], parts: [String] = []
+        var lastRows: [CGRect] = []
+        let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
+        defer { NotificationCenter.default.removeObserver(up) }
         let start = CACurrentMediaTime()
-        let sampler = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in
+        let sampler = EachFrame {
             let at = String(format: "%.3f", CACurrentMediaTime() - start)
-            for cell in list.subviews where cell is UICollectionViewCell && !cell.isHidden && cell.window != nil {
+            var animating = list.layer.animationKeys() != nil, shownRows: [CGRect] = []
+            for case let cell as UICollectionViewCell in list.subviews where !cell.isHidden && cell.window != nil {
                 rows += 1
                 let shown = presented(cell), laid = cell.convert(cell.bounds, to: window)
-                if differ(shown, laid) { moving.append("\(at) drawn \(shown) laid \(laid)") }
+                shownRows.append(laid)
+                if differ(shown, laid) { moving.append("\(at) row \(Int(laid.minY)) drawn \(shown) laid \(laid)") }
+                animating = animating || cell.layer.animationKeys() != nil
                 for part in cell.subviews + cell.subviews.flatMap(\.subviews) {
+                    // A part not yet committed has no presentation; it is compared from its first commit on
                     guard let shown = part.layer.presentation()?.frame else { continue }
-                    compared += 1
-                    if differ(shown, part.frame) { parts.append("\(at) drawn \(shown) laid \(part.frame)") }
+                    if part === cell.contentView { contents += 1 } else { others += 1 }
+                    animating = animating || part.layer.animationKeys() != nil
+                    if differ(shown, part.frame) { parts.append("\(at) row \(Int(laid.minY)) \(part === cell.contentView ? "content" : String(describing: type(of: part))) drawn \(shown) laid \(part.frame)") }
                 }
             }
+            let rests = keysUp && !animating && !shownRows.isEmpty && fixture.search.results?.visible == true && !fixture.agent.nativeInFlight()
+                && shownRows == lastRows
+            still = rests ? still + 1 : 0
+            lastRows = shownRows
         }
-        RunLoop.main.add(sampler, forMode: .common)
         XCTAssertTrue(fixture.search.bindEditor().becomeFirstResponder())
-        fixture.settle("the search opens again on its query")
-        waitFor("the results show") { fixture.search.results?.visible == true }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-        sampler.invalidate()
+        waitFor("the keys are up and the shown results rest for ten frames", cap: 10) { still >= 10 }
+        sampler.stop()
         XCTAssertGreaterThan(rows, 0, "rows were sampled. \(fixture.searchFacts)")
-        XCTAssertGreaterThan(compared, rows, "the rows' backgrounds and contents were compared as drawn")
+        XCTAssertGreaterThan(contents, rows / 2, "the rows' content views were compared as drawn")
+        XCTAssertGreaterThan(others, 0, "the rows' backgrounds were compared as drawn")
         XCTAssertEqual(moving.count, 0, "rows drawn on their way at \(moving.count) of \(rows) samples: " + moving.prefix(12).joined(separator: "; "))
         XCTAssertEqual(parts.count, 0, "rows' backgrounds and contents drawn on their way at \(parts.count) samples: " + parts.prefix(6).joined(separator: "; "))
         XCTAssertEqual(sides(list), before.list, "the list comes back across the width it had")
@@ -237,5 +249,19 @@ extension SearchLevelsIOSTests {
         XCTAssertTrue(drawn.minX < row.maxX && drawn.maxX > row.minX, "the field lies over the results' column. \(facts)")
         XCTAssertLessThanOrEqual(row.maxY, drawn.minY + 0.5, "the last row ends above the field. \(facts)")
     }
+}
+
+/// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.
+private final class EachFrame: NSObject {
+    private let body: () -> Void
+    private var link: CADisplayLink?
+    init(_ body: @escaping () -> Void) {
+        self.body = body
+        super.init()
+        link = CADisplayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+    @objc private func tick() { body() }
+    func stop() { link?.invalidate(); link = nil }
 }
 #endif
