@@ -69,7 +69,10 @@ where
         // this box but cannot contribute to an ancestor's scrollable extent.
         // A containing block that does not clip (`absolute.rs`) contributes
         // only where its overflow passes its border box.
-        if taffy.style(node).is_ok_and(boundary_style) || absolute::same_reach(&output, &previous) {
+        let border = taffy.unrounded_layout(node).border;
+        if taffy.style(node).is_ok_and(boundary_style)
+            || absolute::same_reach(&output, &previous, border)
+        {
             output.scrollable_overflow_rect = previous.scrollable_overflow_rect;
         }
         if baselines_unread.contains(&node) {

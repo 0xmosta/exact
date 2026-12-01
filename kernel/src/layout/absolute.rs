@@ -35,18 +35,23 @@ pub(super) struct Changes {
     pub(super) placed_alone: usize,
 }
 
-/// Whether two layouts of one box reach as far in its parent's scrollable
-/// overflow: their border box and their overflow past it agree (Taffy's
-/// `compute_scrollable_overflow_contribution`). Overflow inside the border
-/// box reaches no further.
-pub(super) fn same_reach(a: &taffy::tree::LayoutOutput, b: &taffy::tree::LayoutOutput) -> bool {
+/// Whether two layouts of one box, of `border`, reach as far in its parent's
+/// scrollable overflow: their border box and their overflow past it agree
+/// (Taffy's `compute_scrollable_overflow_contribution`, which offsets the
+/// overflow, kept from the padding box's corner, by the border). Overflow
+/// inside the border box reaches no further.
+pub(super) fn same_reach(
+    a: &taffy::tree::LayoutOutput,
+    b: &taffy::tree::LayoutOutput,
+    border: taffy::Rect<f32>,
+) -> bool {
     let reach = |o: &taffy::tree::LayoutOutput| {
         let r = o.scrollable_overflow_rect.rect();
         [
-            r.left.min(0.0).to_bits(),
-            r.right.max(o.size.width).to_bits(),
-            r.top.min(0.0).to_bits(),
-            r.bottom.max(o.size.height).to_bits(),
+            (r.left + border.left).min(0.0).to_bits(),
+            (r.right + border.left).max(o.size.width).to_bits(),
+            (r.top + border.top).min(0.0).to_bits(),
+            (r.bottom + border.top).max(o.size.height).to_bits(),
         ]
     };
     a.size == b.size
