@@ -27,8 +27,15 @@ extension NavigationHost {
             guard let op = batch.ops.last(where: { $0.op == .frame && $0.id == node.id }) else { return node.frame }
             return CGRect(x: op.x, y: op.y, width: op.w, height: op.h)
         }
+        // Under the owner layout a route's root lies at its content root, its block less what its host clears (LLP 1123
+        // D3): it fills the root where its block does
+        func box(_ node: NodeView) -> CGRect {
+            let laid = frame(node)
+            guard presenter.session?.ownerLayout == true, let block = presenter.owners.blockRects[node.id] else { return laid }
+            return block.offsetBy(dx: laid.minX, dy: laid.minY)
+        }
         let bounds = CGRect(origin: .zero, size: frame(p.root).size)
-        guard !bounds.isEmpty, let route = p.chosen.last, frame(route.node) == bounds else { return false }
+        guard !bounds.isEmpty, let route = p.chosen.last, box(route.node) == bounds else { return false }
         // No presentation or bar may acquire an owner in the partial batch.
         func acquiresOwner(_ node: NodeView) -> Bool {
             if node.kind == "list", node.hasRowCells || node.style["appearance"]?.string != "none" { return true }

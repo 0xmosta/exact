@@ -271,7 +271,7 @@ package final class OwnerBlocks {
     package var coversWait: Bool { returning || sceneInBackground }
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
-    private(set) var blockRects: [UInt32: CGRect] = [:]
+    package private(set) var blockRects: [UInt32: CGRect] = [:]
     #if os(iOS)
     /// Whether each take also samples the shown owners' updates in the pass that takes their blocks,
     /// after UIKit's layout, so a resize step's blocks, placements, bands and targets describe one
