@@ -5076,7 +5076,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
 - **The iOS bar holds a closed set, and the compiler refuses the rest.** In an app that
   ships iOS, a route's `header` that is the bar holds its heading; the first text after
   it as the subtitle (or the first text in a plain box after it, or a line of symbols and
-  words); an avatar before the heading in its box; buttons, links and badges as above;
+  words); an avatar before an inline heading (`aria-level=2`) in a wrapper box around the
+  heading (UIKit's public `UINavigationItem` API has no picture beside an expanded
+  `aria-level=1` large title — put a brand mark below the `header` in the scrollable page
+  head, or an account avatar in a trailing badge button); buttons, links and badges as above;
   readouts; one search field; and one tablist of titled tabs. Plain boxes around them,
   or empty between them, lay them out. Anything else (a spinner or a picture beside the
   heading, a second text, a switch, a pressed row of more than words, a button with a
