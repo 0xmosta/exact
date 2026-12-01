@@ -40,6 +40,41 @@ impl MeasureContext {
         }
     }
 
+    /// After a host's min-content measure of a text, the max-content answer
+    /// the host holds (`TextMeasurer::max_content_held`), kept as a
+    /// max-content measure's would be. Shapes flowing the text keep today's
+    /// path.
+    pub(super) fn remember_held(
+        &mut self,
+        arena: &NodeArena,
+        slot: u32,
+        measurer: &mut dyn TextMeasurer,
+        stamp: Option<&crate::text::ParagraphStamp>,
+    ) {
+        if arena.node_type(slot) != NodeType::Text
+            || !self.flow.is_empty()
+            || self
+                .measurements
+                .iter()
+                .any(|m| m.width == AxisOffer::MaxContent)
+        {
+            return;
+        }
+        let Some(mut metrics) = stamp.and_then(|stamp| measurer.max_content_held(stamp)) else {
+            return;
+        };
+        if metrics.pending || !metrics.is_valid() {
+            return;
+        }
+        crate::time::reserve(arena, slot, measurer, &mut metrics);
+        self.remember(Measurement {
+            width: AxisOffer::MaxContent,
+            height: AxisOffer::MaxContent,
+            metrics,
+            scale: 1.0,
+        });
+    }
+
     pub(super) fn remember(&mut self, measurement: Measurement) {
         if measurement.metrics.pending {
             self.asynchronous = true;
@@ -77,6 +112,7 @@ impl LayoutTree {
 
 #[cfg(test)]
 mod tests {
+    use crate::text::ParagraphStamp;
     use crate::{AxisOffer, Kernel, MonospaceMeasurer, NodeType, Offer, Op, PropId, StyleId};
     use crate::{StyleProps, StyleValue, TextMeasureRequest, TextMeasurer, TextMetrics};
     use std::{cell::RefCell, rc::Rc};
@@ -91,6 +127,94 @@ mod tests {
         fn height_free(&self) -> bool {
             true
         }
+    }
+
+    /// The width offers a height-free host is asked, and the max-content
+    /// answer its last min-content measure left it holding.
+    #[derive(Default)]
+    struct Holding {
+        offers: Rc<RefCell<Vec<AxisOffer>>>,
+        held: Option<(ParagraphStamp, TextMetrics)>,
+    }
+    impl TextMeasurer for Holding {
+        fn measure(&mut self, request: &TextMeasureRequest<'_>) -> TextMetrics {
+            MonospaceMeasurer::default().measure(request)
+        }
+        fn measure_identified(
+            &mut self,
+            stamp: &ParagraphStamp,
+            request: &TextMeasureRequest<'_>,
+        ) -> TextMetrics {
+            self.offers.borrow_mut().push(request.width);
+            if request.width == AxisOffer::MinContent {
+                let max = TextMeasureRequest {
+                    width: AxisOffer::MaxContent,
+                    ..request.clone()
+                };
+                self.held = Some((stamp.clone(), self.measure(&max)));
+            }
+            self.measure(request)
+        }
+        fn max_content_held(&mut self, stamp: &ParagraphStamp) -> Option<TextMetrics> {
+            self.held
+                .clone()
+                .filter(|(s, _)| s == stamp)
+                .map(|(_, m)| m)
+        }
+        fn height_free(&self) -> bool {
+            true
+        }
+    }
+
+    /// A word that grows in a row is asked its min-content width for its
+    /// automatic minimum; the max-content answer its host then holds answers
+    /// its height at the width it grew to.
+    #[test]
+    fn a_held_max_content_answer_spares_a_measure() {
+        let host = Holding::default();
+        let offers = host.offers.clone();
+        let mut k = Kernel::new(Box::new(host));
+        let mut row = StyleProps::default();
+        row.set_dynamic(StyleId::Display, &StyleValue::Text("flex".into()))
+            .unwrap();
+        row.set_dynamic(StyleId::Width, &StyleValue::Number(200.0))
+            .unwrap();
+        let mut item = StyleProps::default();
+        item.set_dynamic(StyleId::FlexGrow, &StyleValue::Number(1.0))
+            .unwrap();
+        item.set_dynamic(StyleId::FlexBasis, &StyleValue::Number(0.0))
+            .unwrap();
+        let ops = [
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            Op::SetStyle {
+                id: 1,
+                patch: Box::new(row),
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::Text,
+            },
+            Op::SetStyle {
+                id: 2,
+                patch: Box::new(item),
+            },
+            Op::SetProp {
+                id: 2,
+                prop: PropId::Text,
+                value: "word".into(),
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
+            Op::AttachRoot { id: 1 },
+        ];
+        k.apply(0, 1, &ops).unwrap();
+        k.compute_layout(1, Offer::definite(400.0, 400.0)).unwrap();
+        assert_eq!(*offers.borrow(), [AxisOffer::MinContent]);
     }
 
     /// A label centred in a column, as wide as its one line: the definite

@@ -1279,6 +1279,9 @@ impl LayoutTree {
                             metrics,
                             scale: 1.0,
                         });
+                        if width == AxisOffer::MinContent && height_free && !metrics.pending {
+                            context.remember_held(arena, slot, measurer, stamp.as_ref());
+                        }
                         metrics
                     };
                     let mut metrics = metrics;
