@@ -297,7 +297,7 @@ impl<D: DataSource> Presenter<D> {
         rest: Option<(f32, f32)>,
         flings: bool,
     ) -> Option<String> {
-        if !flings {
+        if !flings && !self.zoom_pinching(id) {
             self.scroll_end_release(id);
         }
         let limits = self.collection_scroll_limits();

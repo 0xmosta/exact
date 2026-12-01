@@ -344,6 +344,15 @@ impl<D: DataSource> Presenter<D> {
             return;
         };
         zoom.pinching = true;
+        // A write a pan held that echoes the zooms reported before it is the
+        // app's mirror: judged now, before this history gives way to the
+        // pinch's.
+        if zoom
+            .pending
+            .is_some_and(|z| zoom.reported.contains(&(z as f32)))
+        {
+            zoom.pending = None;
+        }
         zoom.reported.clear();
         zoom.animation = None;
         self.scroll_end_hold(id);
@@ -378,12 +387,12 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The pinch on `id` ended: a write it held applies now, and its
-    /// `scrollend` is due.
+    /// `scrollend` is due. The hold goes even when `id` stopped zooming
+    /// during the pinch.
     pub fn zoom_pinch_ended(&mut self, id: ViewId) {
-        let Some(zoom) = self.zooms.by.get_mut(&id) else {
-            return;
-        };
-        zoom.pinching = false;
+        if let Some(zoom) = self.zooms.by.get_mut(&id) {
+            zoom.pinching = false;
+        }
         self.scroll_end_release(id);
     }
 
@@ -446,6 +455,11 @@ impl<D: DataSource> Presenter<D> {
             .by
             .get(&id)
             .is_some_and(|z| z.animation.is_some())
+    }
+
+    /// Whether container `id` has an active shell pinch gesture.
+    pub(super) fn zoom_pinching(&self, id: ViewId) -> bool {
+        self.zooms.by.get(&id).is_some_and(|z| z.pinching)
     }
 
     /// Each animated zoom's frame at `now`: geometric in the zoom, on a

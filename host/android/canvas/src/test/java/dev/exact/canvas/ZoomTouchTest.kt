@@ -59,8 +59,10 @@ class ZoomTouchTest {
             /** What exact2's thread was told, in order. */
             val told = ArrayList<String>()
             val factors = ArrayList<Float>()
+            val dragEnds = ArrayList<FloatArray>()
             @JvmStatic @Implementation fun scrollDrag(id: Int, ended: Boolean, vx: Float, vy: Float, rest: Boolean, restX: Float, restY: Float, flings: Boolean) {
                 told.add(if (!ended) "start $id" else if (flings) "end $id flings" else "end $id")
+                if (ended) dragEnds.add(floatArrayOf(vx, vy, if (rest) 1f else 0f, restX, restY, if (flings) 1f else 0f))
             }
             @JvmStatic @Implementation fun flingEnded(id: Int) { told.add("rest $id") }
             @JvmStatic @Implementation fun zoom(id: Int, phase: Int, factor: Float, x0: Float, y0: Float, x1: Float, y1: Float) {
@@ -84,7 +86,7 @@ class ZoomTouchTest {
         activity.setContentView(FrameLayout(activity).also { it.addView(view, FrameLayout.LayoutParams(400, 800)) })
         val owner = Owner(false, false, 0) { null }
         thread = Shadow.extract(owner)
-        Host.told.clear(); Host.factors.clear()
+        Host.told.clear(); Host.factors.clear(); Host.dragEnds.clear()
         view.owner = owner
         view.ownerStarted(true)
         time = 0L
@@ -188,6 +190,87 @@ class ZoomTouchTest {
         touch(MotionEvent.ACTION_UP, 200f to 300f, step = 500)
         assertNull(thread.moved[1])
         assertEquals(100f - slop, thread.moved[2]!![1], 0.01f)
+    }
+
+    @Test fun aPanThatBecomesAPinchEndsAfterThePinchBegins() {
+        val zoomed = scroller(1, Scrolling.ZOOM_FLAG, 500f)
+        touch(MotionEvent.ACTION_DOWN, 200f to 400f)
+        answer(reply(zoomed))
+        // Cross touch slop to start panning, then move again so the scroller actually advances.
+        val afterSlop = 200f - slop - 20f
+        touch(MotionEvent.ACTION_MOVE, afterSlop to 400f)
+        touch(MotionEvent.ACTION_MOVE, afterSlop - 40f to 380f)
+        val moved = thread.moved[1]!!
+        assertTrue("expected horizontal pan travel > 0, got ${moved[0]}", moved[0] > 0f)
+        assertTrue("expected vertical pan travel > 0, got ${moved[1]}", moved[1] > 0f)
+        assertEquals(listOf("start 1"), Host.told)
+
+        // Drop a second finger and spread past ScaleGestureDetector's span slop, then lift both fingers.
+        val p0 = afterSlop - 40f
+        touch(MotionEvent.ACTION_POINTER_DOWN, p0 to 380f, 340f to 380f, index = 1)
+        for (k in 1..6) touch(MotionEvent.ACTION_MOVE, p0 - 12f * k to 380f, 340f + 12f * k to 380f)
+        touch(MotionEvent.ACTION_POINTER_UP, p0 - 72f to 380f, 412f to 380f, index = 1)
+        touch(MotionEvent.ACTION_UP, p0 - 72f to 380f)
+
+        assertEquals(listOf("start 1", "pinch 1", "end 1", "pinched 1"), Host.told)
+        assertEquals(1, Host.dragEnds.size)
+        val endArgs = Host.dragEnds.single()
+        assertEquals(0f, endArgs[0], 0.01f)
+        assertEquals(0f, endArgs[1], 0.01f)
+        assertEquals(1f, endArgs[2], 0.01f)
+        assertEquals(moved[0], endArgs[3], 0.01f)
+        assertEquals(moved[1], endArgs[4], 0.01f)
+        assertEquals(0f, endArgs[5], 0.01f)
+    }
+
+    @Test fun aDragOfAZoomedScrollerThatBecomesAPinchEndsAfterThePinchBegins() {
+        // Horizontal claim (claims = 1) leaves vertical drag to Scrolling instead of Zooming's own pan.
+        val zoomed = scroller(1, Scrolling.ZOOM_FLAG, 500f)
+        touch(MotionEvent.ACTION_DOWN, 200f to 400f)
+        answer(reply(zoomed).also { it[0] = 1 })
+        touch(MotionEvent.ACTION_MOVE, 200f to 400f - slop - 30f)
+        touch(MotionEvent.ACTION_MOVE, 200f to 400f - slop - 70f)
+        assertEquals(listOf("start 1"), Host.told)
+        val y0 = 400f - slop - 70f
+        touch(MotionEvent.ACTION_POINTER_DOWN, 200f to y0, 340f to y0, index = 1)
+        for (k in 1..6) touch(MotionEvent.ACTION_MOVE, 200f - 12f * k to y0, 340f + 12f * k to y0)
+        touch(MotionEvent.ACTION_POINTER_UP, 128f to y0, 412f to y0, index = 1)
+        touch(MotionEvent.ACTION_UP, 128f to y0)
+        assertEquals(listOf("start 1", "pinch 1", "end 1", "pinched 1"), Host.told)
+    }
+
+    @Test fun aPinchEndsANestedDragInsideOut() {
+        // The zoomed scroller takes 20 of the vertical drag and hands the rest to the page around it.
+        val zoomed = scroller(1, Scrolling.ZOOM_FLAG, 20f)
+        val page = intArrayOf(2, 2, 0, 0, 0, 0, 900f.toBits(), 0, 0, 400f.toBits(), 800f.toBits())
+        touch(MotionEvent.ACTION_DOWN, 200f to 400f)
+        answer(reply(zoomed, page).also { it[0] = 1 })
+        touch(MotionEvent.ACTION_MOVE, 200f to 400f - slop - 30f)
+        touch(MotionEvent.ACTION_MOVE, 200f to 400f - slop - 70f)
+        assertEquals(listOf("start 1", "start 2"), Host.told)
+        val y0 = 400f - slop - 70f
+        touch(MotionEvent.ACTION_POINTER_DOWN, 200f to y0, 340f to y0, index = 1)
+        for (k in 1..6) touch(MotionEvent.ACTION_MOVE, 200f - 12f * k to y0, 340f + 12f * k to y0)
+        touch(MotionEvent.ACTION_POINTER_UP, 128f to y0, 412f to y0, index = 1)
+        touch(MotionEvent.ACTION_UP, 128f to y0)
+        assertEquals(listOf("start 1", "start 2", "pinch 1", "end 1", "end 2", "pinched 1"), Host.told)
+    }
+
+    @Test fun aFingerAddedToAPinchAndLiftedLeavesItOnePinch() {
+        touch(MotionEvent.ACTION_DOWN, 100f to 400f)
+        answer(reply(zoomable))
+        touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 300f to 400f, index = 1)
+        for (k in 1..6) touch(MotionEvent.ACTION_MOVE, 100f - 10f * k to 400f, 300f + 10f * k to 400f)
+        assertEquals(listOf("pinch 1"), Host.told)
+        // ScaleGestureDetector ends its scale and begins another within each of the third finger's events.
+        touch(MotionEvent.ACTION_POINTER_DOWN, 40f to 400f, 360f to 400f, 200f to 600f, index = 2)
+        touch(MotionEvent.ACTION_MOVE, 40f to 400f, 360f to 400f, 200f to 620f)
+        touch(MotionEvent.ACTION_POINTER_UP, 40f to 400f, 360f to 400f, 200f to 620f, index = 2)
+        assertEquals(listOf("pinch 1"), Host.told)
+        for (k in 1..3) touch(MotionEvent.ACTION_MOVE, 40f - 10f * k to 400f, 360f + 10f * k to 400f)
+        touch(MotionEvent.ACTION_POINTER_UP, 10f to 400f, 390f to 400f, index = 1)
+        touch(MotionEvent.ACTION_UP, 10f to 400f)
+        assertEquals(listOf("pinch 1", "pinched 1"), Host.told)
     }
 
     @Test fun aPinchThatTakesOverAPullToRefreshLetsGoOfThePull() {

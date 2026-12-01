@@ -29,8 +29,9 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
         fun pan(s: Scrolling.Scroller, dx: Float, dy: Float)
         /** [f], a call that tells exact2, on its thread behind the moves sent before. */
         fun tell(f: () -> Unit)
-        /** The touch is this one's: a drag [Scrolling] had ends where it is, and nothing more of the touch is its. */
-        fun took(x: Float, y: Float, tool: Int)
+        /** The touch is this one's: a drag [Scrolling] had ends where it is, and nothing more of the touch is its.
+         * [begin], a call that tells exact2 the gesture taking it, goes before the drag's ends. */
+        fun took(x: Float, y: Float, tool: Int, begin: (() -> Unit)? = null)
     }
 
     private val config = ViewConfiguration.get(view.context)
@@ -66,6 +67,8 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
     private var panAfter = false
     /** A fling a down caught: that touch pans from its first move. */
     private var caught = false
+    /** The scroller whose scale ended in the event being handled: told once the event is over, unless it began again. */
+    private var ending: Scrolling.Scroller? = null
 
     /** Its fling runs. */
     val active get() = flung != null
@@ -77,11 +80,19 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
         override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
             val s = target ?: return false
             if (!s.port.contains(d.focusX, d.focusY)) return false
-            take(d.focusX, d.focusY)
-            endPan(0f, 0f)
+            if (ending === s) ending = null
+            else {
+                // The pinch begins before the pan or drag it takes over ends, so the scroll and a write it held stay
+                // held until the pinch ends: one gesture, with one `scrollend` (LLP 1057.001.000 D2).
+                val begin = { Native.zoom(s.id, 0, 1f, 0f, 0f, 0f, 0f) }
+                if (panning) {
+                    panning = false
+                    val (x, y) = s.at(true) to s.at(false)
+                    host.tell { begin(); Native.scrollDrag(s.id, true, 0f, 0f, true, x, y, false) }
+                } else take(d.focusX, d.focusY, begin)
+            }
             scaling = true; scaled = true
             focusX = d.focusX; focusY = d.focusY
-            host.tell { Native.zoom(s.id, 0, 1f, 0f, 0f, 0f, 0f) }
             return true
         }
 
@@ -95,9 +106,8 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
         }
 
         override fun onScaleEnd(d: ScaleGestureDetector) {
-            val s = target ?: return
             scaling = false
-            host.tell { Native.zoom(s.id, 2, 1f, 0f, 0f, 0f, 0f) }
+            ending = target
         }
     }).apply { isQuickScaleEnabled = true }
 
@@ -129,7 +139,7 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
         tracker = VelocityTracker.obtain().also { it.addMovement(e) }
         caught = false
         if (s == null) return
-        scale.onTouchEvent(e)
+        toScale(e)
         gestures.onTouchEvent(e)
     }
 
@@ -146,7 +156,7 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
     fun touch(e: MotionEvent, disallowPan: Boolean = false): Boolean {
         if (target == null) return false
         tracker?.addMovement(e)
-        scale.onTouchEvent(e)
+        toScale(e)
         gestures.onTouchEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
@@ -195,11 +205,20 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
         return owns
     }
 
-    /** The touch is this one's from here. */
-    private fun take(x: Float, y: Float) {
-        if (owns && !caught) return
+    /** [e] to the scale detector. A finger added to or lifted from a pinch of three or more ends its scale and begins
+     * another within the event; exact2 hears one pinch, its end told only when no scale began again. */
+    private fun toScale(e: MotionEvent) {
+        scale.onTouchEvent(e)
+        val s = ending ?: return
+        ending = null
+        host.tell { Native.zoom(s.id, 2, 1f, 0f, 0f, 0f, 0f) }
+    }
+
+    /** The touch is this one's from here; [begin] tells exact2 the gesture taking it. */
+    private fun take(x: Float, y: Float, begin: (() -> Unit)? = null) {
+        if (owns && !caught) { begin?.let(host::tell); return }
         owns = true
-        host.took(x, y, tool)
+        host.took(x, y, tool, begin)
     }
 
     private fun beginPan(x: Float, y: Float) {

@@ -415,13 +415,20 @@ impl<D: DataSource> Presenter<D> {
         self.snap_motion_landed(view);
         self.dirty |= self.snap_probe_needed();
         let now = self.host.now();
+        let animating = self.zoom_animating(view);
         if let Some(p) = self
             .scroll_end
             .pending
             .get_mut(&view)
             .filter(|p| p.kind == Completion::Reader)
         {
-            p.due = now;
+            // A held write that animates is still moving the container: the
+            // scroll ends with it (LLP 1057.001.000 D2).
+            if animating {
+                p.kind = Completion::Glide;
+            } else {
+                p.due = now;
+            }
         }
     }
 

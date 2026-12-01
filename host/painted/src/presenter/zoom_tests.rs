@@ -556,3 +556,156 @@ fn holding_the_second_tap_past_the_timeout_delivers_no_double_click() {
     p.pointer_up(100., 100., 2150.).unwrap();
     assert_eq!(number(&p, "releases"), 0.);
 }
+
+/// `source` booted on a display clock the test keeps: `step(p, at)` moves it
+/// to `at` and presents what changed.
+fn on_clock(source: &str) -> (Presenter<NoData>, impl Fn(&mut Presenter<NoData>, f64)) {
+    let mut p = boot_source(source);
+    let wall = std::rc::Rc::new(std::cell::Cell::new(0.0));
+    let read = wall.clone();
+    p.set_live_clock(Some(std::rc::Rc::new(move || read.get())));
+    let step = move |p: &mut Presenter<NoData>, at: f64| {
+        wall.set(at);
+        p.tick(at);
+        assert_eq!(p.advance(at), None);
+        if p.dirty() {
+            let _ = p.frame();
+        }
+    };
+    step(&mut p, 0.);
+    (p, step)
+}
+
+/// The reader's finger drags the port 25 across.
+fn pan(p: &mut Presenter<NoData>, id: ViewId) {
+    p.reader_under(150., 150., 1.);
+    assert_eq!(p.reader_drag_began(id), None);
+    assert_eq!(p.reader_scrolled(id, (25., 0.), 0), Some((25., 0.)));
+}
+
+/// What a `scrollend` adds to `ends` where the host dispatches it.
+const ONE_END: f64 = if cfg!(windows) { 0. } else { 1. };
+
+#[test]
+fn pan_to_pinch_holds_scrollend_and_pending_zoom_writes_until_pinch_ends() {
+    for smooth in [false, true] {
+        let mut src = APP
+            .replace("state ends = 0", "state ends = 0\n  state dragEnds = 0")
+            .replace("scrollend=ended", "scrollend=ended scrolldragend=dragEnded")
+            .replace(
+                "  action ended\n    ends = ends + 1",
+                "  action ended\n    ends = ends + 1\n  action dragEnded(e: ScrollDragEvent)\n    dragEnds = dragEnds + 1",
+            );
+        if smooth {
+            src = src.replace(
+                "scroll testId=\"port\"",
+                "scroll testId=\"port\" scroll-behavior=\"smooth\"",
+            );
+        }
+        let (mut p, step) = on_clock(&src);
+        press(&mut p, "two");
+        step(&mut p, 500.);
+        step(&mut p, 700.);
+        assert_eq!(zoom(&p), 2.);
+        let ends_before = number(&p, "ends");
+        let id = named(&p, "port");
+        pan(&mut p, id);
+        p.scroll_end_reader_sampled(id, 750.);
+        // A write during the pan is held through the pinch the pan becomes.
+        press(&mut p, "four");
+        assert_eq!(zoom(&p), 2., "zoom write stays held during pan");
+
+        // Android's handoff: the pinch begins, then the pan ends.
+        p.zoom_pinch_began(id);
+        assert_eq!(
+            p.reader_drag_ended(id, (0., 0.), Some((25., 0.)), false),
+            None
+        );
+        assert_eq!(number(&p, "dragEnds"), 1.);
+        step(&mut p, 1200.);
+        assert_eq!(
+            number(&p, "ends"),
+            ends_before,
+            "no scrollend on pan->pinch (smooth={smooth})"
+        );
+        assert_eq!(zoom(&p), 2., "the write stays held (smooth={smooth})");
+
+        p.zoom_pinch_ended(id);
+        assert_eq!(p.after_commit(), None);
+        step(&mut p, 1300.);
+        if smooth {
+            // The held write animates: the scroll is not over until it lands.
+            assert!(zoom(&p) > 2. && zoom(&p) < 4.);
+            assert_eq!(number(&p, "ends"), ends_before);
+        }
+        step(&mut p, 1600.);
+        step(&mut p, 2200.);
+        assert_eq!(
+            zoom(&p),
+            4.,
+            "held write applies at the pinch's end (smooth={smooth})"
+        );
+        assert_eq!(
+            number(&p, "ends"),
+            ends_before + ONE_END,
+            "one scrollend once everything has settled (smooth={smooth})"
+        );
+    }
+}
+
+#[test]
+fn a_pans_held_echo_does_not_undo_the_pinch_it_becomes() {
+    // The app mirrors nothing the scroll reports, but writes 2 during the pan:
+    // the zoom the double tap reported, so the app's echo.
+    let (mut p, step) = on_clock(&APP.replace("    zoom = e.scrollZoom\n", ""));
+    let id = named(&p, "port");
+    let port = port(&mut p);
+    assert!(p.zoom_double_tap((port.0 + 5., port.1 + 5.)));
+    step(&mut p, 500.);
+    step(&mut p, 1000.);
+    assert_eq!(zoom(&p), 2.);
+    pan(&mut p, id);
+    press(&mut p, "two");
+    let centre = (port.0 + 160., port.1 + 110.);
+    p.zoom_pinch_began(id);
+    assert_eq!(p.reader_drag_ended(id, (0., 0.), None, false), None);
+    p.zoom_pinched(id, 1.25, centre, centre);
+    p.zoom_pinched(id, 1.2, centre, centre);
+    p.zoom_pinch_ended(id);
+    assert_eq!(p.after_commit(), None);
+    step(&mut p, 1500.);
+    step(&mut p, 2000.);
+    assert!((zoom(&p) - 3.).abs() < 1e-4, "{}", zoom(&p));
+}
+
+#[test]
+fn a_pinch_whose_scroller_stops_zooming_still_ends_its_scroll() {
+    // The pan's `scrolldragend` takes the zoom away and leaves the scroller.
+    let src = APP
+        .replace("state ends = 0", "state ends = 0\n  state zooms = true")
+        .replace(
+            "  action ended\n",
+            "  action stop(e: ScrollDragEvent)\n    zooms = false\n  action ended\n",
+        )
+        .replace("-exact-max-zoom=high ", "class=(zooms ? Zooms : none) ")
+        .replace("scrollend=ended", "scrollend=ended scrolldragend=stop")
+        .replace(
+            "component App",
+            "style Zooms\n  -exact-max-zoom=4\n\ncomponent App",
+        );
+    let (mut p, step) = on_clock(&src);
+    press(&mut p, "two");
+    step(&mut p, 500.);
+    assert_eq!(zoom(&p), 2.);
+    let ends_before = number(&p, "ends");
+    let id = named(&p, "port");
+    pan(&mut p, id);
+    p.zoom_pinch_began(id);
+    assert_eq!(p.reader_drag_ended(id, (0., 0.), None, false), None);
+    assert_eq!(zoom(&p), 1., "the scroller no longer zooms");
+    p.zoom_pinch_ended(id);
+    assert_eq!(p.after_commit(), None);
+    step(&mut p, 1000.);
+    step(&mut p, 1500.);
+    assert_eq!(number(&p, "ends"), ends_before + ONE_END);
+}
