@@ -520,6 +520,39 @@ for (const field of ['exports', 'main', 'types']) test(`a package's code under a
   }
 });
 
+// Apollo Client 3 names nested subpath manifests after the subpath (e.g. `core/package.json`
+// with `"name": "@apollo/client/core"` and no version): walk up to the enclosing package,
+// while still refusing versioned or unenclosed invalid manifests (#2435).
+test("a package's code under a versionless subpath-named manifest bundles as the enclosing package's", async () => {
+  const fixture = linkedApp();
+  const { stage, module, put } = fixture;
+  try {
+    put(join(module, 'index.js'), "export { value } from './nested/index.js';\n");
+    put(join(module, 'nested/index.js'), "import { Value } from '@scratch/peer/values'; export const value = new Value();\n");
+    put(join(module, 'nested/package.json'), JSON.stringify({ name: '@scratch/module/nested', type: 'module', main: './index.js' }));
+    const code = await bundle(stage);
+    const record = JSON.parse(readFileSync(join(stage, '__exact_packages.json'), 'utf8'));
+    expect(record.edges).toContainEqual([
+      'node_modules/.packages/@scratch/module@1.0.0/index.js', './nested/index.js', 'import',
+      'node_modules/.packages/@scratch/module@1.0.0/nested/index.js',
+    ]);
+    const file = join(fixture.root, 'bundle.mjs');
+    put(file, code);
+    expect((await import(file)).label).toBe('app');
+
+    // A nested manifest that carries a version with an invalid name is still refused.
+    put(join(module, 'nested/package.json'), JSON.stringify({ name: '@scratch/module/nested', version: '1.0.0', type: 'module', main: './index.js' }));
+    await expect(bundle(stage)).rejects.toThrow('not an npm package name and version');
+
+    // A standalone root manifest with an invalid name and no version is still refused.
+    put(join(module, 'package.json'), JSON.stringify({ name: '../escaped', type: 'module', main: './index.js' }));
+    put(join(module, 'nested/package.json'), JSON.stringify({ name: '@scratch/module/nested', type: 'module', main: './index.js' }));
+    await expect(bundle(stage)).rejects.toThrow('not an npm package name and version');
+  } finally {
+    fixture.close();
+  }
+});
+
 test('Expo push exchanges a typed subscription using the imported app.json on every executor', async () => {
   const fixture = linkedApp();
   const { app, stage, put } = fixture;

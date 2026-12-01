@@ -530,21 +530,26 @@ export const CODE_WARNINGS='__exact_code_warnings.json';
 // stage is made of them, so nothing else is taken.
 const NAME=/^(?:@[a-z0-9~][\w.~-]*\/)?[a-z0-9~][\w.~-]*$/i, VERSION=/^(?:[0-9a-z][\w.+-]*)?$/i;
 // The package a file belongs to: the nearest `package.json` that names one. For the type check's advice
-// (`checkFiles`, `entries`), a nameless entry manifest ends the walk, so its source is not called the enclosing
-// package's; the capture walks past it, since a package ships nested ones for its subpaths (zod's
-// `v4/classic/package.json`), and a file there is the enclosing package's code. A nested `{"type":"module"}` ends neither.
+// (`checkFiles`, `entries`), a nameless or subpath-named entry manifest ends the walk, so its source is not called the
+// enclosing package's; the capture walks past it (zod's nameless `v4/classic/package.json`, Apollo Client 3's
+// versionless `"name": "@apollo/client/core"`), attributing its files to the enclosing package and still refusing a
+// standalone invalid manifest with no enclosing package. A nested `{"type":"module"}` ends neither.
 function packageOf(file, installed, entries=false) {
+  let bad=null;
   for (let dir=dirname(file);;) {
     let json=null;
     try { json=JSON.parse(readFileSync(join(dir,'package.json'),'utf8')); } catch { /* none here, or not JSON */ }
     if (typeof json?.name==='string' && json.name) {
       const version=typeof json.version==='string' ? json.version : '';
-      if (!NAME.test(json.name) || !VERSION.test(version)) throw new Error(`${join(dir,'package.json')}: not an npm package name and version (${JSON.stringify(json.name)}, ${JSON.stringify(version)})`);
-      return {root:dir,key:json.name+'@'+version,name:json.name,json,installed:new Set(installed ? [installed] : [])};
+      if (!NAME.test(json.name) || !VERSION.test(version)) {
+        const err=`${join(dir,'package.json')}: not an npm package name and version (${JSON.stringify(json.name)}, ${JSON.stringify(version)})`;
+        if (json.version!==undefined || NAME.test(json.name)) throw new Error(err);
+        bad??=err;
+      } else return {root:dir,key:json.name+'@'+version,name:json.name,json,installed:new Set(installed ? [installed] : [])};
     }
     if (entries && json && ['exports','main','types'].some(key=>Object.hasOwn(json,key))) return null;
     const up=dirname(dir);
-    if (up===dir) return null;
+    if (up===dir) { if (bad) throw new Error(bad); return null; }
     dir=up;
   }
 }
