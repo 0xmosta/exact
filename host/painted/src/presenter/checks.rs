@@ -316,4 +316,163 @@ mod presenter_tests {
         p.run_commands(|| ());
         assert!(!p.update_owed(), "applied at the first turn with none");
     }
+
+    struct DeferredData {
+        preloaded: Arc<std::sync::atomic::AtomicBool>,
+        ready: bool,
+        fail: bool,
+        answer_text: Option<&'static str>,
+    }
+
+    impl exact_runner::DataSource for DeferredData {
+        fn query(
+            &mut self,
+            name: &str,
+            _: &[exact_runner::Value],
+        ) -> Result<exact_runner::Value, exact_runner::DataError> {
+            Err(exact_runner::DataError::UnknownSource(name.into()))
+        }
+        fn answer(
+            &mut self,
+            _: &mut exact_runner::Store,
+            name: &str,
+            _: &[exact_runner::Value],
+        ) -> Result<exact_runner::Answer, exact_runner::DataError> {
+            match self.answer_text {
+                Some(text) => Ok(exact_runner::Answer::Now(exact_runner::Value::str(text))),
+                None => Err(exact_runner::DataError::UnknownSource(name.into())),
+            }
+        }
+        fn ready(&self) -> bool {
+            self.ready
+        }
+        fn preload(&self) -> Result<bool, exact_runner::DataError> {
+            Ok(self.preloaded.load(std::sync::atomic::Ordering::SeqCst))
+        }
+        fn activate(&mut self) -> Result<(), exact_runner::DataError> {
+            if self.fail {
+                return Err(exact_runner::DataError::Unavailable(
+                    "Uncaught Error: repro: app.ts throws at load".into(),
+                ));
+            }
+            self.ready = true;
+            Ok(())
+        }
+    }
+
+    fn deferred_presenter(
+        source: &str,
+        preloaded: bool,
+        fail: bool,
+        answer_text: Option<&'static str>,
+    ) -> (
+        Presenter<DeferredData>,
+        Arc<Mutex<Log>>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let ready = Arc::new(std::sync::atomic::AtomicBool::new(preloaded));
+        let data = DeferredData {
+            preloaded: ready.clone(),
+            ready: false,
+            fail,
+            answer_text,
+        };
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            data,
+            (100., 100.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let log = Arc::new(Mutex::new(Log::default()));
+        p.set_updates(Some(Box::new(Counted(log.clone()))));
+        p.set_reader_blesses();
+        (p, log, ready)
+    }
+
+    #[test]
+    fn a_reader_never_blesses_a_boot_whose_data_module_throws_at_load() {
+        let (mut p, log, _) = deferred_presenter(
+            "component App\n  resource hello = loadHello() as shape string else empty()\n  view\n    text hello\n",
+            true,
+            true,
+            None,
+        );
+        let _ = p.frame();
+        p.first_pixel();
+        assert_eq!(p.data_state(), -1);
+        assert!(!p.reader_drew(), "failed activation stops asking for draws");
+        assert_eq!(
+            log.lock().unwrap().blessed,
+            0,
+            "a thrown data module load must not bless the update (#2469)"
+        );
+    }
+
+    #[test]
+    fn a_reader_waits_for_async_data_activation_and_never_blesses_a_late_throw() {
+        let (mut p, log, preloaded) = deferred_presenter(
+            "component App\n  resource hello = loadHello() as shape string else empty()\n  view\n    text hello\n",
+            false,
+            true,
+            None,
+        );
+        let _ = p.frame();
+        p.first_pixel();
+        assert_eq!(p.data_state(), 0, "data module still preloading");
+        assert!(
+            p.reader_drew(),
+            "drawn while data is still pending: keep waiting"
+        );
+        assert_eq!(log.lock().unwrap().blessed, 0);
+        preloaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        p.first_pixel();
+        assert_eq!(p.data_state(), -1);
+        assert!(!p.reader_drew());
+        assert_eq!(log.lock().unwrap().blessed, 0);
+    }
+
+    #[test]
+    fn a_reader_blesses_after_async_data_activation_succeeds() {
+        // Case 1: async data activates with no tree change after reader already drew.
+        let (mut p, log, preloaded) = deferred_presenter(
+            "component App\n  view\n    text \"ready\"\n",
+            false,
+            false,
+            None,
+        );
+        let _ = p.frame();
+        p.first_pixel();
+        assert!(p.reader_drew());
+        assert_eq!(log.lock().unwrap().blessed, 0);
+        preloaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        p.first_pixel();
+        assert_eq!(p.data_state(), 1);
+        assert_eq!(log.lock().unwrap().blessed, 1);
+
+        // Case 2: async data activates with a tree change -> waits for the post-data draw.
+        let (mut p, log, preloaded) = deferred_presenter(
+            "component App\n  resource hello = loadHello() as shape string else empty()\n  view\n    text hello\n",
+            false,
+            false,
+            Some("ok"),
+        );
+        let _ = p.frame();
+        p.first_pixel();
+        assert!(p.reader_drew());
+        assert_eq!(log.lock().unwrap().blessed, 0);
+        preloaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        p.first_pixel();
+        assert_eq!(p.data_state(), 1);
+        assert_eq!(
+            log.lock().unwrap().blessed,
+            0,
+            "wait for reader to draw post-data frame"
+        );
+        assert!(!p.reader_drew());
+        assert_eq!(log.lock().unwrap().blessed, 1);
+    }
 }

@@ -746,6 +746,7 @@ impl<D: DataSource> Presenter<D> {
         let activating = self.host.data_pending();
         match self.host.activate_data() {
             Ok(true) => {
+                self.reader_drew_after_paint = false;
                 if let Some(error) = self.after_commit() {
                     self.activation_refused(error);
                     return;
@@ -764,7 +765,8 @@ impl<D: DataSource> Presenter<D> {
         }
         self.land_cold_share();
         self.land_launch_share();
-        if !self.reader_blesses {
+        if (!self.reader_blesses || self.reader_drew_after_paint) && !self.blessed {
+            self.blessed = true;
             if let Some(u) = self.updates.as_mut() {
                 u.boot_succeeded();
             }

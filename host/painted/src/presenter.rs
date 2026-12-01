@@ -284,6 +284,7 @@ pub struct Presenter<D: DataSource> {
     /// not at first pixel; and whether it has (LLP 1030.006 D5).
     reader_blesses: bool,
     blessed: bool,
+    reader_drew_after_paint: bool,
     text: Shared,
     make_text: fn(&Plan, &Assets) -> Shared,
     /// A touch down's press, to lay out ahead (`ahead.rs`).
@@ -785,6 +786,7 @@ impl<D: DataSource> Presenter<D> {
             update_checks: None,
             reader_blesses: false,
             blessed: false,
+            reader_drew_after_paint: false,
             last_frame_succeeded: false,
             display: display_frame::State::default(),
             choice,

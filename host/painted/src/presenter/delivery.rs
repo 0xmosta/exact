@@ -382,7 +382,14 @@ impl<D: DataSource> Presenter<D> {
         if !self.reader_blesses || self.blessed {
             return false;
         }
+        if self.activation_failed.is_some() {
+            return false;
+        }
         if !self.painted {
+            return true;
+        }
+        self.reader_drew_after_paint = true;
+        if self.host.data_pending() {
             return true;
         }
         self.blessed = true;
@@ -582,6 +589,7 @@ impl<D: DataSource> Presenter<D> {
         self.updates.as_mut().unwrap().boot_started();
         // The reader's next drawing blesses the generation now counted.
         self.blessed = false;
+        self.reader_drew_after_paint = false;
         let faults = self.host.runner().faults().clone();
         host.install_presence();
         self.host = host;

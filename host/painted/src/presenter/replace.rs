@@ -134,6 +134,7 @@ impl<D: DataSource> Presenter<D> {
             update_checks: _,
             reader_blesses: _,
             blessed: _,
+            reader_drew_after_paint: _,
             viewport: _,
             compat: _,
             window_active: _,
