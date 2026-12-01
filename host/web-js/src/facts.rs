@@ -28,6 +28,7 @@ pub fn reserved(plan: &Plan, body: &mut String, viewport_ahead: bool) -> Result<
             &[
                 "activities",
                 "frequentPushesEnabled",
+                "canPostPromotedNotifications",
                 "linked",
                 "pushToStartToken",
                 "pushToStartActivities",
