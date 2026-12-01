@@ -4998,6 +4998,10 @@ On iPad this also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
 
+On the web, a fold moves the columns to it and back on UIKit's spring, as UIKit moves its own, and the detail
+scrolls the page beside its list. Write `-exact-layout-transition="0s"` on the route that asks for the split to
+place the columns at once, or a curve to move them on it.
+
 On iOS, `overflow="auto"` or `"scroll"` on the navigation root keeps the native
 container inside that scroller, sized to the root's box. Otherwise the native
 container fills the session view.

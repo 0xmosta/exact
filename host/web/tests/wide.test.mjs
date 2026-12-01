@@ -467,7 +467,7 @@ check('a list and its detail split at the fold, whatever the window\'s width or 
   });
 }, 120000);
 
-check('a fold moves a split\'s columns on UIKit\'s spring, and a resize or Reduce Motion places them at once', async () => {
+check('a fold moves a split\'s columns on UIKit\'s spring, a resize, Reduce Motion or the route\'s own `0s` places them at once', async () => {
   const stack = (inner = '') => `<main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1, true, '', inner)}${detail('r2', 2)}</main>`;
   const settle = 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))';
   const pose = (call, width, offset) => call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false, ...(offset ? { displayFeature: { orientation: 'vertical', offset, maskLength: 40 } } : {}) })
@@ -504,6 +504,18 @@ check('a fold moves a split\'s columns on UIKit\'s spring, and a resize or Reduc
     await pose(call, 951, 456);
     expect(await evaluate(`[${at(100)}[0], placeholder('nav')[1]]`)).toEqual([spring(320, 456, 100), spring(320, 496, 100)]);
   }, 951);
+  // The route that asks for the split says otherwise with its `-exact-layout-transition`, as the web host writes it:
+  // `0s` places the columns at once, and a curve moves them on it, here halfway at half its time
+  await inChrome(page(stack()), async (evaluate, size, click, call) => {
+    await pose(call, 951);
+    await evaluate(pick);
+    await evaluate(`document.getElementById('r1').style.setProperty('--exact-layout-transition', '0 0 ease')`);
+    await pose(call, 951, 456);
+    expect(await evaluate(`[${MOVES}.length, box('r1')[2], box('r2')[0]]`)).toEqual([0, 456, 496]);
+    await evaluate(`document.getElementById('r1').style.setProperty('--exact-layout-transition', '400 0 linear')`);
+    await pose(call, 951);
+    expect(await evaluate(at(200))).toEqual([388, 408]);
+  }, 1280);
   const own = '<div navigationSplit="placeholder" id="own" style="display:none"><span>Pick a person</span></div>';
   await inChrome(page(stack(own)), async (evaluate, size, click, call) => {
     await pose(call, 951);

@@ -1363,7 +1363,7 @@ export const navigation = {
           route.toggleAttribute("data-exact-split-inspector", column === "detail" && inspector >= 0);
           route.style.setProperty("--exact-split", column ? `${split}px` : "");
           route.style.setProperty("--exact-split-detail", column ? `${found.detail}px` : "");
-          SPLITS && placeEdge(route, column === "list" ? split : column === "detail" ? found.detail : null);
+          SPLITS && placeEdge(route, column === "list" ? split : column === "detail" ? found.detail : null, routes[0]);
           route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
           sheetFrame(routes, index, shownIn, inUse, selected);
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
@@ -1398,9 +1398,9 @@ export const navigation = {
         const empty = split > 0 && detail < 0, own = ownPlaceholder(routes[0]), box = viewParent(routes[0]);
         const was = routes[0] && shownPlaceholders.get(routes[0]);
         if (routes[0]) { if (was && was !== own && ownPlaceholder(marked.get(was)) !== was) { was.removeAttribute("data-exact-split-placeholder"); } shownPlaceholders.set(routes[0], own); }
-        if (own) { own.toggleAttribute("data-exact-split-placeholder", empty); marked.set(own, routes[0]); placeEdge(own, empty ? found.detail : null); }
+        if (own) { own.toggleAttribute("data-exact-split-placeholder", empty); marked.set(own, routes[0]); placeEdge(own, empty ? found.detail : null, routes[0]); }
         box?.toggleAttribute("data-exact-split-empty", empty && !own);
-        box && placeEdge(box, empty && !own ? found.detail : null);
+        box && placeEdge(box, empty && !own ? found.detail : null, routes[0]);
         box?.toggleAttribute("data-exact-split-inspector", empty && inspector >= 0);
         if (empty) {
           box.style.setProperty("--exact-split", `${split}px`);
