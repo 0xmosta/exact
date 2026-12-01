@@ -13,7 +13,7 @@ import { recorderEnv } from '../../host/apple/feel/probe.mjs';
 import { readTree } from '../../host/apple/elements.mjs';
 import { openTouches } from '../../host/apple/touches.mjs';
 import { hingeHelper } from '../../scripts/duo/hinge.mjs';
-import { admitted, CHURN, checkLines, churnRow, compare, fields, LAUNCHES, merged, mismatch, outcome, qualified, ratios, remeasured, serialize } from './baseline.mjs';
+import { admitted, CHURN, checkLines, churnRow, compare, fields, LAUNCHES, merged, mismatch, outcome, qualified, ratios, reflung, remeasured, serialize } from './baseline.mjs';
 import { cases, HOURLY, inks, MIN_FLING_TRAVEL, REPLACE_AT, spec, WALK_CASE } from './cases.mjs';
 
 const HERE = import.meta.dirname, ROOT = resolve(HERE, '../..');
@@ -568,7 +568,7 @@ async function run(bench, names, check) {
     writeFileSync(join(bench.out, 'report.json'), JSON.stringify(report, null, 1));
   }
   for (const [c, r] of Object.entries(report.ratios)) console.log(`ratio · ${c}: Exact over UIKit ${Object.entries(r).map(([k, v]) => `${k} ${typeof v === 'object' ? `+${v.difference}` : v}`).join(', ')}`);
-  const result = { ...(baseline ? compare(baseline, report) : { regressions: [], excursions: [], unfinished: [], unadmitted: Object.keys(report.cases) }), reported: [] };
+  const result = { ...(baseline ? compare(baseline, report) : { regressions: [], excursions: [], beyond: [], unfinished: [], unadmitted: Object.keys(report.cases) }), reported: [] };
   // The instrument: the calibration screen and the twins' layouts are settled content; the controls are the capture,
   // never blamed; the walk's cost is D6's. None of them is in the baseline.
   const instrument = ['calibration-base', 'calibration'];
@@ -587,23 +587,29 @@ async function run(bench, names, check) {
   for (const p of report.walk?.problems ?? []) result.regressions.push({ case: 'walk', text: p });
   for (const p of report.walk?.unmeasured ?? []) result.unfinished.push({ case: 'walk', text: p });
   for (const p of report.walk?.reported ?? []) result.reported.push({ case: 'walk', text: p });
-  if (!check) result.reported.push(...result.excursions);
-  else {
-    // Each case whose churn left its line flings once more on the same build and fixture
-    const byCase = Map.groupBy(result.excursions, (e) => e.case);
-    if (byCase.size) {
-      bench.out = join(bench.root, 'again');
+  if (!check) {
+    result.reported.push(...result.excursions);
+    result.unfinished.push(...result.beyond);
+  } else if (result.beyond.length || result.excursions.length) {
+    bench.touches = await openTouches({ udid: bench.udid, appId: bench.apps.exact.id });
+    // A fling in a folder of its own, since a case's attempts name its files
+    const fling = async (c, folder) => {
+      bench.out = join(bench.root, folder);
       mkdirSync(bench.out, { recursive: true });
-      bench.touches = await openTouches({ udid: bench.udid, appId: bench.apps.exact.id });
-      try {
-        for (const [c, first] of byCase) {
-          let second;
-          try { second = { gesture: await overGesture(bench, 'exact', cases().find((x) => x.name === c)) }; } catch (e) { second = { error: e.message }; }
-          const again = remeasured(baseline.cases[c].exact.churn, first, second);
-          for (const kind of ['regressions', 'reported', 'unfinished']) result[kind].push(...again[kind]);
-        }
-      } finally { await bench.touches.close(); }
-    }
+      try { return { gesture: await overGesture(bench, 'exact', cases().find((x) => x.name === c)) }; } catch (e) { return { error: e.message }; }
+    };
+    try {
+      // Each case whose fling travelled beyond what its churn was admitted for flings once more in its place
+      for (const first of result.beyond) {
+        const again = reflung(baseline.cases[first.case].exact.churn, first, await fling(first.case, 'beyond'));
+        for (const kind of ['regressions', 'unfinished', 'excursions']) result[kind].push(...again[kind]);
+      }
+      // Each case whose churn left its line flings once more on the same build and fixture
+      for (const [c, first] of Map.groupBy(result.excursions, (e) => e.case)) {
+        const again = remeasured(baseline.cases[c].exact.churn, first, await fling(c, 'again'));
+        for (const kind of ['regressions', 'reported', 'unfinished']) result[kind].push(...again[kind]);
+      }
+    } finally { await bench.touches.close(); }
   }
   writeFileSync(join(bench.root, 'comparison.json'), JSON.stringify(result, null, 1));
   for (const l of checkLines(result)) console.log(l);

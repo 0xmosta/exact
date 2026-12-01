@@ -114,11 +114,12 @@ export const within = (t, travel, value) => ('exactly' in t ? value === t.exactl
 /** A run's report against `baseline` (LLP 1144 D7, `--check`), each finding by case with its text:
  * - `regressions`: Exact's held fields that moved, and cases whose settled content was wrong in either app;
  * - `excursions`: Exact's churn off its line in travel, by column and side, for the check to measure once more;
- * - `unfinished`: cases the bench could not read, or whose fling travelled beyond what its churn was admitted for;
+ * - `beyond`: cases whose fling travelled beyond what its churn was admitted for, for the check to fling once more;
+ * - `unfinished`: cases the bench could not read;
  * - `unadmitted`: cases the baseline does not hold, reported only.
  * A run on another device or runtime build compares nothing (`mismatch`). */
 export function compare(baseline, report) {
-  const out = { regressions: [], excursions: [], unfinished: [], unadmitted: [] };
+  const out = { regressions: [], excursions: [], beyond: [], unfinished: [], unadmitted: [] };
   const elsewhere = mismatch(baseline, report.device);
   if (elsewhere) { out.unfinished.push({ case: 'runtime', text: elsewhere }); return out; }
   for (const [c, apps] of Object.entries(report.cases)) {
@@ -148,9 +149,9 @@ export function compare(baseline, report) {
     }
     if (exact.gesture && base.churn) {
       const row = churnRow(exact.gesture), beyond = beyondTravel(base.churn, row[0]);
-      if (beyond) { out.unfinished.push({ case: c, text: beyond }); continue; }
-      const elsewhere = held.host !== report.host ? ` (admitted on ${held.host})` : '';
-      for (const off of offLine(base.churn, row)) out.excursions.push({ case: c, ...off, row, text: `${off.text}${hint}${elsewhere}` });
+      const note = `${hint}${held.host !== report.host ? ` (admitted on ${held.host})` : ''}`;
+      if (beyond) { out.beyond.push({ case: c, row, note, text: beyond }); continue; }
+      out.excursions.push(...excursions(base.churn, c, row, note));
     }
   }
   return out;
@@ -169,6 +170,9 @@ function beyondTravel(churn, travel) {
   return w && (travel < lo - w || travel > hi + w) ? `its fling travelled ${travel} pt, beyond the ${lo - w} to ${hi + w} pt its churn was admitted for` : null;
 }
 
+/** The excursions of case `c`'s fling, its churn `row`, from its lines in `churn`, each text ending with `note` */
+const excursions = (churn, c, row, note) => offLine(churn, row).map((off) => ({ case: c, ...off, row, text: `${off.text}${note}` }));
+
 /** Each toleranced column of `row` off its line in `churn`: its column, its value, the side it left on, and why */
 function offLine(churn, row) {
   const travels = churn.launches.map((r) => r[0]), out = [];
@@ -178,6 +182,21 @@ function offLine(churn, row) {
     const side = ('exactly' in t ? row[i] > t.exactly : row[i] - (t.line[0] + t.line[1] * row[0]) > t.max) ? 'above' : 'below';
     out.push({ column, side, value: row[i], text: `${column} is ${row[i]} over ${row[0]} pt, ${said(t, row[0])}` });
   }
+  return out;
+}
+
+/** A case whose fling travelled beyond what its churn was admitted for (`first`, from `compare`'s `beyond`), judged by
+ * a second fling in its place (`second`, as for `remeasured`): one whose content was wrong is a regression; one that
+ * was not read, threw, or travelled beyond again leaves the case unfinished; one within compares as the case's fling,
+ * its excursions for the check to measure once more. */
+export function reflung(churn, first, second) {
+  const c = first.case, out = { regressions: [], unfinished: [], excursions: [] };
+  const done = outcome(second);
+  if (done.outcome === 'wrong') { out.regressions.push({ case: c, text: `stopped qualifying when flung again after ${first.text}: ${done.problems.slice(0, 3).join('; ')}` }); return out; }
+  if (done.outcome !== 'measured') { out.unfinished.push({ case: c, text: `${first.text}, and flung again it was not measured: ${done.problems.slice(0, 3).join('; ')}` }); return out; }
+  const row = churnRow(second.gesture);
+  if (beyondTravel(churn, row[0])) { out.unfinished.push({ case: c, text: `${first.text}, and flung again ${row[0]} pt` }); return out; }
+  out.excursions.push(...excursions(churn, c, row, first.note));
   return out;
 }
 

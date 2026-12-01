@@ -132,12 +132,13 @@ no baseline.
 
 Each fling's churn is kept as its row of `CHURN`. The sets, the distinct sources, the two byte counts and the sources
 that cannot be sized carry a tolerance (`tolerance`): the value the ten flings agree on, or else their line in travel,
-since a fling's churn follows how far it travelled nearly on a line. A later fling's value is held to its distance
-from that line at its own travel, within the range of the ten flings' distances widened by its width on each side and
-by at least half a count. A line holds only near the travel it was fitted on: a fling beyond the ten's range of travel,
-widened by its width, is not compared. The
-travel, updates and phase callbacks are kept and not compared: updates count the display's time on the Mac that ran
-them. Only Exact's values are compared with the baseline; `run` prints Exact's over UIKit's for each case.
+since a fling's churn follows how far it travelled nearly on a line. A later fling's value is held to its distance from
+that line at its own travel, within the range of the ten flings' distances widened by its width on each side and by at
+least half a count. A line holds only near the travel it was fitted on: a fling beyond the ten's range of travel,
+widened by its width, is not compared, and the check flings the case once more in its place (`reflung`), since the
+scripted flings land on a few travels in both apps and a case's ten can span little. The travel, updates and phase
+callbacks are kept and not compared: updates count the display's time on the Mac that ran them. Only Exact's values are
+compared with the baseline; `run` prints Exact's over UIKit's for each case.
 
 The baseline records the device, runtime build and scale, and for each case the Mac that admitted it and its fixture's
 version, a digest of the fixture, both apps' sources and the case's spec. A run on another runtime build compares
@@ -156,7 +157,7 @@ fails on the first two kinds:
   left its line in travel and, flung once more on the same build and fixture, left it the same way again.
 - `UNFINISHED <case>: …`: something kept the bench from reading settled content: an offset that did not settle or was
   not reached, a cut accessibility tree, an app that showed the other appearance, an unreported pending count, a fling
-  that did not qualify after its retry or travelled beyond what its churn was admitted for, a capture that reads
+  that did not qualify after its retry or travelled beyond what its churn was admitted for twice, a capture that reads
   nothing (`controls`, which the check never blames), a launch, request or touch that failed, or a bench that threw
   (`bench`). Before any launch it names a run that launches no Exact app (`bench`), no committed baseline
   (`baseline`), and a simulator on another device or runtime build than the baseline's (`runtime`). No commit is to

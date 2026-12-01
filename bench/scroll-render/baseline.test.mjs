@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { admitted, CHURN, checkLines, compare, fields, LAUNCHES, merged, mismatch, outcome, ratios, remeasured, serialize, tolerance, within } from './baseline.mjs';
+import { admitted, CHURN, checkLines, compare, fields, LAUNCHES, merged, mismatch, outcome, ratios, reflung, remeasured, serialize, tolerance, within } from './baseline.mjs';
 import { PINNED } from './run.mjs';
 
 const COLUMNS = ['x', 'y', 'width', 'height', 'pixelsWide', 'pixelsHigh', 'bitsPerComponent', 'bitsPerPixel', 'bytesPerRow', 'space', 'headroom', 'footprint', 'source', 'sourceScale', 'range'];
@@ -104,16 +104,16 @@ test('a case\'s outcome is wrong where its settled content is, else unmeasured w
 });
 
 test('a run compares with the baseline: held fields exactly, varying ones not, churn on its line in travel', () => {
-  expect(compare(baseline(), report())).toEqual({ regressions: [], excursions: [], unfinished: [], unadmitted: [] });
+  expect(compare(baseline(), report())).toEqual({ regressions: [], excursions: [], beyond: [], unfinished: [], unadmitted: [] });
   expect(texts(compare(baseline(), report({ layers: [30, 32] })).regressions)).toEqual(['text: at 100: layers is 32, not 31']);
   // A count the baseline never saw was 0 in every launch
   expect(texts(compare(baseline(), report({ extra: { kinds: { text: 4, gradient: 2 } } })).regressions)).toEqual(['text: at 100: kinds.gradient is 2, not 0']);
   expect(compare(baseline(), report({ sets: 87 })).excursions).toMatchObject([{ case: 'text', column: 'sets', side: 'above', value: 87, text: 'sets is 87 over 2100 pt, outside 81.5 to 82.5 at that travel' }]);
   expect(compare(baseline(), report({ sets: 77 })).excursions).toMatchObject([{ column: 'sets', side: 'below' }]);
   expect(compare(baseline(), report({ sets: 90, sources: 48, travel: 2300 })).excursions).toEqual([]);
-  // A fling far beyond the travel the line was fitted on is not compared
-  expect(compare(baseline(), report({ sets: 110, sources: 58, travel: 2700 }))).toMatchObject({ excursions: [],
-    unfinished: [{ case: 'text', text: 'its fling travelled 2700 pt, beyond the 1800 to 2400 pt its churn was admitted for' }] });
+  // A fling far beyond the travel the line was fitted on is not compared, for the check to fling once more
+  expect(compare(baseline(), report({ sets: 110, sources: 58, travel: 2700 }))).toMatchObject({ excursions: [], unfinished: [],
+    beyond: [{ case: 'text', row: [2700, 110, 58, 0, 0, 0, 92, 184], text: 'its fling travelled 2700 pt, beyond the 1800 to 2400 pt its churn was admitted for' }] });
   expect(texts(compare(baseline(), report({ offsets: [0, 120] })).regressions)).toEqual(['text: its offsets are 0,120, not 0,100: the content\'s size changed']);
   // Another Mac admitted the churn a value leaves
   expect(compare(baseline(), { ...report({ sets: 87 }), host: 'other' }).excursions[0].text).toEndWith(' (admitted on mac)');
@@ -125,7 +125,7 @@ test('a case wrong in either app is a regression, one not read is unfinished, an
     unfinished: [{ case: 'text', text: 'not measured in exact: did not settle within 5 s at 100' }] });
   expect(texts(compare(baseline(), report({ uikit: false })).unfinished)).toEqual(['text: not measured in uikit: the twin showed no scroller']);
   const elsewhere = compare(baseline(), { ...report(), device: { ...device, runtimeBuild: '24B5000' } });
-  expect(elsewhere).toEqual({ regressions: [], excursions: [], unadmitted: [],
+  expect(elsewhere).toEqual({ regressions: [], excursions: [], beyond: [], unadmitted: [],
     unfinished: [{ case: 'runtime', text: 'baselines are for iPhone-Duo on iOS-27-1 (24A94425); this run is on iPhone-Duo on iOS-27-1 (24B5000): admit them there' }] });
   expect(mismatch(baseline(), { ...device, runtimeBuild: '' })).toEndWith('(no runtime build): admit them there');
   expect(mismatch(baseline(), device)).toBeNull();
@@ -154,6 +154,24 @@ test('churn off its line the same way twice is a regression; once, reported with
   expect(texts(remeasured(churn, first, { gesture: { ...fling(2100, 82, 44), problems: ['made 4 of 5 replacements'] } }).regressions)).toEqual(['text: stopped qualifying when flung again after sets left the line: made 4 of 5 replacements']);
   expect(remeasured(churn, first, { error: 'the fling: no touch' }).unfinished[0].text).toEndWith('was not measured: the fling: no touch');
   expect(remeasured(churn, first, { gesture: fling(2700, 110, 58) }).unfinished[0].text).toStartWith('measured again after leaving its line, its fling travelled 2700 pt');
+});
+
+test('a fling beyond its admitted travel flings once more in its place: compared within it, unfinished beyond it again', () => {
+  const churn = baseline().cases.text.exact.churn, beyond = report({ sets: 110, sources: 58, travel: 2700 });
+  const [first] = compare(baseline(), beyond).beyond, said = 'text: its fling travelled 2700 pt, beyond the 1800 to 2400 pt its churn was admitted for';
+  expect(reflung(churn, first, { gesture: fling(2100, 82, 44) })).toEqual({ regressions: [], unfinished: [], excursions: [] });
+  // Off its line, the second fling's excursion is the case's, for the check to measure once more
+  expect(reflung(churn, first, { gesture: fling(2100, 87, 44) })).toMatchObject({ regressions: [], unfinished: [],
+    excursions: [{ case: 'text', column: 'sets', side: 'above', row: [2100, 87, 44, 0, 0, 0, 92, 184], text: 'sets is 87 over 2100 pt, outside 81.5 to 82.5 at that travel' }] });
+  expect(texts(reflung(churn, first, { gesture: fling(2650, 108, 57) }).unfinished)).toEqual([`${said}, and flung again 2650 pt`]);
+  expect(texts(reflung(churn, first, { gesture: fling(2100, 82, 44, ['did not decelerate']) }).unfinished)).toEqual([`${said}, and flung again it was not measured: did not decelerate`]);
+  expect(texts(reflung(churn, first, { error: 'the fling: no touch' }).unfinished)).toEqual([`${said}, and flung again it was not measured: the fling: no touch`]);
+  expect(texts(reflung(churn, first, { gesture: { ...fling(2100, 82, 44), problems: ['made 4 of 5 replacements'] } }).regressions))
+    .toEqual(['text: stopped qualifying when flung again after its fling travelled 2700 pt, beyond the 1800 to 2400 pt its churn was admitted for: made 4 of 5 replacements']);
+  // A changed fixture is named beside the second fling's excursion
+  beyond.fixtures.text = 'f2';
+  const [moved] = compare(baseline(), beyond).beyond;
+  expect(reflung(churn, moved, { gesture: fling(2100, 87, 44) }).excursions[0].text).toEndWith(' (the fixture changed since this case was admitted)');
 });
 
 test('the check prints one line a finding, failing on regressions and unfinished cases', () => {
