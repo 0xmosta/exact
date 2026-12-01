@@ -738,3 +738,50 @@ fn under_the_owner_layout_a_routes_own_placement_goes_out_and_comes_back_with_it
         vec![serde_json::json!({"op": "rootOffset", "id": route})]
     );
 }
+
+#[test]
+fn under_the_owner_layout_a_presented_route_waits_for_its_block() {
+    // A press presents `sheet`: the press's commit lays nothing of it out, its new views placed at zero size, and the
+    // block its host gives it in the presentation's setup lays it out (LLP 1123, "a presented owner waits for its block")
+    let plan = contract::compile(
+        "routes nav\n  home \"/\"\n  sheet \"/sheet\"\ncomponent App\n  action open\n    nav = push(nav, \"/sheet\")\n  view\n    main width=\"100%\" height=\"100%\"\n      button press=open testId=\"open\" width=60 height=20\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=(e.name == \"sheet\" ? \"modal\" : \"\") testId=`route-${e.name}` position=\"absolute\" inset=0\n          box testId=`body-${e.name}` height=100\n",
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.set_launch_modes(2);
+    bridge.boot(&plan, StorageModule::default(), Hooks::none(), 390.0, 844.0);
+    let id = |bridge: &Bridge<StorageModule>, test: &str| {
+        let k = bridge.host.as_ref().unwrap().runner().kernel();
+        k.node_by_key(k.find_by_test_id(test)[0]).unwrap().id
+    };
+    let open = id(&bridge, "open");
+    let len = bridge.dispatch(open, 0, 0, 0.0);
+    let batch: serde_json::Value =
+        serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+    assert!(batch["error"].is_null(), "{batch}");
+    let (route, body) = (id(&bridge, "route-sheet"), id(&bridge, "body-sheet"));
+    let pending = |bridge: &Bridge<StorageModule>, view: u32| {
+        bridge
+            .host
+            .as_ref()
+            .unwrap()
+            .runner()
+            .kernel()
+            .inside_pending(view)
+    };
+    assert!(pending(&bridge, body) && !pending(&bridge, id(&bridge, "body-home")));
+    // The height of the last frame a batch gives `view`
+    let height = |batch: &serde_json::Value, view: u32| {
+        let ops = batch["ops"].as_array().cloned().unwrap_or_default();
+        (ops.iter().rev())
+            .find(|op| op["op"] == "frame" && op["id"] == view)
+            .and_then(|op| op["h"].as_f64())
+    };
+    assert_eq!(height(&batch, body).unwrap_or(0.0), 0.0, "{batch}");
+    let given: serde_json::Value =
+        serde_json::from_str(&covers(&mut bridge, &block(route, 390.0))).unwrap();
+    assert!(given["error"].is_null(), "{given}");
+    assert_eq!(height(&given, body), Some(100.0), "{given}");
+    assert!(!pending(&bridge, body));
+}

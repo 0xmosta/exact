@@ -9,6 +9,12 @@
 //! always ends: with the route's block, its removal, the next commit that changes its stack, or its stack told out of
 //! place.
 
+//!
+//! A route its host presents with a block of its own (a sheet, a popover, a full-screen presentation) waits for that
+//! block too, from the commit that makes it (LLP 1123, "a presented owner waits for its block"): it is laid out once, in
+//! the block its host gives in the presentation's setup, and never in flow. A sheet sized to its content is laid out
+//! as before, until a trial measures it.
+
 use super::Kernel;
 use crate::error::{KernelError, LayoutError};
 use crate::generated::PropId;
@@ -73,6 +79,42 @@ impl Kernel {
                 let view = self.arena.local_id(route);
                 if self.set_pending(view, true).unwrap_or(false) {
                     self.arena.blocks.arriving.insert(route);
+                    held.push(view);
+                }
+            }
+        }
+        held
+    }
+
+    /// After a commit and before its layout, under the owner layout: each route the commit made that its host presents
+    /// with a block of its own waits for that block (`set_pending`) unless it has one: a route `navigationPresentation`
+    /// presents, and each route above it in its column, which the platform shows only as a pop does. The host gives the
+    /// block in the presentation's setup. The wait ends with the block or the route's removal; a presentation the
+    /// platform declines leaves its route waiting, never in flow. A sheet with a `fit-content` detent is laid out as
+    /// before: its host sizes it by its route's laid-out content until a trial measures that (LLP 1123, "A fitted detent
+    /// is measured in a trial"). The routes that now wait.
+    pub fn hold_presented(&mut self, created: &[NodeKey]) -> Vec<ViewId> {
+        if !self.owner_layout() {
+            return Vec::new();
+        }
+        let mut held = Vec::new();
+        for &key in created {
+            let Some(slot) = self.arena.resolve(key) else {
+                continue;
+            };
+            let props = self.arena.props(slot);
+            let fits = (props.str(PropId::NavigationDetent))
+                .is_some_and(|d| d.split_whitespace().any(|w| w == "fit-content"));
+            if props.presentation().is_none() || props.str(PropId::NavigationKey).is_none() || fits
+            {
+                continue;
+            }
+            let column: Vec<u32> = std::iter::once(slot).chain(self.column(slot)).collect();
+            for route in column {
+                let view = self.arena.local_id(route);
+                if created.contains(&self.arena.key(route))
+                    && self.set_pending(view, true).unwrap_or(false)
+                {
                     held.push(view);
                 }
             }
