@@ -1,7 +1,9 @@
 package dev.exact.canvas
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.http.HttpEngine
 import android.net.http.HttpException
 import android.net.http.UrlRequest
@@ -101,9 +103,13 @@ class ImageFetch private constructor() : UrlRequest.Callback {
         /** The engine's callbacks only hand events over. */
         private val callbacks = Executors.newSingleThreadExecutor()
 
-        /** Whether this platform has [HttpEngine]; below API 34 exact2 keeps its own transport. */
+        /** Whether this platform has [HttpEngine] and the network-state permission Cronet reads on `CronetInit`;
+         * below API 34 or without `ACCESS_NETWORK_STATE`, exact2 keeps its own transport. */
         @JvmStatic fun install(context: Context): Boolean {
             if (Build.VERSION.SDK_INT < 34) return false
+            if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) {
+                return false
+            }
             this.context = context
             return true
         }

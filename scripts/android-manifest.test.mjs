@@ -649,6 +649,7 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
   const { withVendorReach } = await import('./install-page.mjs');
 
   const baseManifest = readFileSync(resolve(import.meta.dir, '../host/android/app/src/main/AndroidManifest.xml'), 'utf8');
+  assert.match(baseManifest, /android:name="android\.permission\.ACCESS_NETWORK_STATE"/);
   assert.match(baseManifest, /xmlns:tools="http:\/\/schemas\.android\.com\/tools"/);
   assert.match(baseManifest, /tools:replace="android:fullBackupContent,android:dataExtractionRules"/);
   assert.match(baseManifest, /android:fullBackupContent="@xml\/exact_backup"/);

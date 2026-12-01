@@ -7,6 +7,10 @@
          remote picture fail at the name lookup. What an app may reach is still its own grants' to say (`net.fetch`),
          which exact2 enforces; this is only the platform's door. A normal permission: nothing is asked of the person. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 14+ platform Cronet (`ImageFetch`'s `HttpEngine`) spawns a `CronetInit` thread that reads active
+         network state (`ConnectivityManager.getActiveNetwork`), and `HttpNetworkWatch` observes connectivity changes;
+         without this normal permission, the first remote image crashes release APKs that do not merge Media3. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- A GPU surface's haptics play on the vibrator (LLP 1009 D10), which needs this normal permission; `haptic()`
          and a press's haptic need none (`performHapticFeedback`). Nothing is asked of the person. -->
     <uses-permission android:name="android.permission.VIBRATE" />
