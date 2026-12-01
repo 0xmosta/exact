@@ -19,6 +19,12 @@ impl NodeArena {
         self.is_inline_image(slot) && self.style(slot).display != Display::None
     }
 
+    /// Whether this `text` inside a paragraph makes its runs: a `display:
+    /// none` one makes none, as a hidden `<span>` makes no inline box.
+    pub(crate) fn is_shown_run(&self, slot: u32) -> bool {
+        self.style(slot).display != Display::None
+    }
+
     /// Whether a change to these rows of `slot` measures its paragraph
     /// again: a text row, any layout row of an image in the text, whose
     /// box is the paragraph's measurement, or an inline run's inline-axis
@@ -30,6 +36,7 @@ impl NodeArena {
                 .iter()
                 .any(|row| mask.has(*row))
                 && self.is_inline_run(slot)
+            || mask.has(StyleId::Display) && self.is_inline_run(slot)
     }
 
     /// Whether this slot is measured with its paragraph and has no layout
@@ -52,5 +59,15 @@ impl NodeArena {
                 .iter()
                 .filter(|&&c| self.is_run_image(c)),
         );
+    }
+}
+
+impl crate::NodeRef<'_> {
+    /// Whether this text makes runs in its paragraph's
+    /// [`text_runs`](crate::NodeRef::text_runs) ([`NodeArena::is_shown_run`]).
+    /// A host that walks a paragraph's texts in step with its runs skips one
+    /// that does not, and the texts inside it.
+    pub fn is_shown_run(&self) -> bool {
+        self.arena.is_shown_run(self.slot)
     }
 }
