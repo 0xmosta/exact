@@ -67,19 +67,20 @@ extension Agent {
         #endif
     }
 
-    /// One step of a trackpad pinch at screen point `screen` (top-left
-    /// origin): a magnify event of `delta` in `phase` (CGScrollPhase's
-    /// values: began 1, changed 2, ended 4). AppKit has no public constructor
-    /// for one; a gesture `CGEvent` carries the zoom in undocumented fields.
-    static func magnifyEvent(at screen: CGPoint, delta: Double, phase: Int64) -> NSEvent? {
+    /// One step of a trackpad pinch at window point `p` of `win` (bottom-left
+    /// origin, as `locationInWindow`): a magnify event of `delta` in `phase`
+    /// (CGScrollPhase's values: began 1, changed 2, ended 4). AppKit has no
+    /// public constructor for one; a gesture `CGEvent` carries the zoom in
+    /// undocumented fields, placed in `win` through `windowEvent` so
+    /// `event.window` and `locationInWindow` match a trackpad pinch (#2411).
+    static func magnifyEvent(at p: NSPoint, in win: NSWindow, delta: Double, phase: Int64) -> NSEvent? {
         #if EXACT_INSPECT
         guard let cg = CGEvent(source: nil), let type = CGEventType(rawValue: 29) else { return nil }
         cg.type = type
-        cg.location = screen
         cg.setIntegerValueField(CGEventField(rawValue: 110)!, value: 8)   // gesture HID type: zoom
         cg.setDoubleValueField(CGEventField(rawValue: 113)!, value: delta)
         cg.setIntegerValueField(CGEventField(rawValue: 132)!, value: phase)
-        guard let e = NSEvent(cgEvent: cg), e.type == .magnify else { return nil }
+        guard let e = windowEvent(cg, at: p, in: win, flags: []), e.type == .magnify else { return nil }
         return e
         #else
         return nil

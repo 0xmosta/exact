@@ -840,14 +840,11 @@ extension Agent {
             // constructor for them; a gesture CGEvent carries the zoom fields.
             guard Agent.privateEvents else { return Agent.developmentOnly("tap pinch") }
             guard scale.isFinite, scale > 0 else { return ["malformed": true, "error": "pinch: expected a positive finite scale"] }
-            let point = (req["at"] as? [Double]).map { v.convert(CGPoint(x: $0[0], y: $0[1]), to: nil) } ?? p
-            let screen = win.convertPoint(toScreen: point)
-            let target = win.contentView?.hitTest(point) ?? v
-            let place = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.height ?? 0) - screen.y)
+            let target = win.contentView?.hitTest(p) ?? v
             var previous = 1.0
             for step in 0...9 {
                 let factor = step == 0 || step == 9 ? previous : 1 + (scale - 1) * Double(step) / 8
-                guard let e = Agent.magnifyEvent(at: place, delta: factor / previous - 1, phase: step == 0 ? 1 : step == 9 ? 4 : 2) else { return ["error": "no magnify event"] }
+                guard let e = Agent.magnifyEvent(at: p, in: win, delta: factor / previous - 1, phase: step == 0 ? 1 : step == 9 ? 4 : 2) else { return ["error": "no magnify event"] }
                 target.magnify(with: e)
                 previous = factor
             }

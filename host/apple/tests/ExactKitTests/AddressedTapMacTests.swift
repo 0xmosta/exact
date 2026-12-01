@@ -205,5 +205,31 @@ final class AddressedTapMacTests: XCTestCase {
         case .refused(let r): XCTAssertEqual((r.reply["error"] as? String)?.contains("lands on #1, not on it"), true, "\(r.reply)")
         }
     }
+
+    /// A synthetic pinch (`tap ... pinch ... at x y`) carries its window and
+    /// window-space point so `wheel=` receives the node's local `offsetX`/`offsetY`,
+    /// independent of the window's screen origin (#2411).
+    func testPinchAtOffsetDeliversNodeLocalOffsets() throws {
+        let (agent, _) = rows(), p = try XCTUnwrap(session?.presenter)
+        p.apply(wireBatch([
+            ["op": "create", "id": 70, "kind": "view", "handlers": ["wheel"], "props": ["testId": "pad"]],
+            ["op": "children", "id": 1, "ids": [2, 4, 6, 8, 70]],
+            ["op": "frame", "id": 70, "x": 0.0, "y": 400.0, "w": 400.0, "h": 400.0],
+        ]))
+        p.viewport.layoutSubtreeIfNeeded()
+        var wheels: [(Double, Double, Double)] = []
+        p.onClipboard = { id, kind, line in
+            guard id == 70, kind == 37 else { return }
+            let parts = line.split(separator: ",").compactMap { Double($0) }
+            if parts.count >= 4 { wheels.append((parts[0], parts[1], parts[3])) }
+        }
+        let reply = agent.tap(["id": 70, "pinch": 2.0, "at": [100.0, 120.0]])
+        XCTAssertNil(reply["error"], "\(reply)")
+        XCTAssertFalse(wheels.isEmpty, "pinch delivered wheel events")
+        for (ox, oy, _) in wheels {
+            XCTAssertEqual(ox, 100.0, accuracy: 0.5, "offsetX matches requested node offset")
+            XCTAssertEqual(oy, 120.0, accuracy: 0.5, "offsetY matches requested node offset")
+        }
+    }
 }
 #endif
