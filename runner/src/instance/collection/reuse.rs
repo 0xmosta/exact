@@ -219,6 +219,7 @@ impl Collection {
         mut kept: Vec<(f64, String, Mounted)>,
         hold: Option<(f64, f64)>,
         more: usize,
+        far_viewports: f64,
         frames: &[Frame],
     ) -> Result<Vec<(f64, String, Mounted)>, InstanceError> {
         let mut gone = Vec::new();
@@ -250,7 +251,7 @@ impl Collection {
             };
             self.settle_mounted(u, mounted, &text)?;
         }
-        let reach = hold.map_or(0.0, |(top, end)| FAR_VIEWPORTS * (end - top));
+        let reach = hold.map_or(0.0, |(top, end)| far_viewports * (end - top));
         let held = spares
             .iter()
             .take(HOLD)

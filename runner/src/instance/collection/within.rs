@@ -110,6 +110,7 @@ impl Collection {
             return Ok(None);
         };
         self.scrolling = fill.scrolling;
+        self.deep = fill.deep;
         self.reveal_shown(u);
         self.note_settled();
         Ok(Some(edge))
@@ -218,7 +219,20 @@ impl Collection {
             .all(|p| within.next().is_some_and(|r| r.position == p));
         let past = || self.mounted.iter().filter(|r| !inside(r.position));
         let hold = if self.reusing(u) { reuse::HOLD } else { 0 };
-        if !whole || past().count() > hold || past().any(|r| !self.spare(r)) {
+        // A deep window's held rows stay within [`far_viewports`] of what
+        // shows, as its full pass keeps them: a jump inside a tall row moves
+        // what shows, not the window's rows, and its neighbours were held
+        // however far they had fallen behind. A kept row (`keep-mounted`)
+        // stays wherever it is.
+        let (top, end) = (window.offset, window.offset + feedback.port_main);
+        let far = far_viewports(fill) * feedback.port_main;
+        let keeping = self.kept_rows();
+        let beyond = |r: &Mounted| {
+            fill.deep
+                && !keeping.contains(&r.position)
+                && self.distance(r.position, top, end).1 > far
+        };
+        if !whole || past().count() > hold || past().any(|r| !self.spare(r) || beyond(r)) {
             return Ok(None);
         }
         for i in 0..self.mounted.len() {

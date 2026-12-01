@@ -324,14 +324,8 @@ impl Collection {
                 });
             }
         }
-        self.realize_window_with_row(
-            u,
-            frames,
-            false,
-            CollectionFill::default(),
-            Some(position),
-            false,
-        )
+        let fill = self.own_fill();
+        self.realize_window_with_row(u, frames, false, fill, Some(position), Leaving::Own)
     }
     /// Whether the request under way waits for the reader's scroll or for a
     /// report of where the port is (§2.6).

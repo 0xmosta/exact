@@ -44,6 +44,18 @@ package struct CollectionFacts: Equatable {
     /// owner thread (LLP 1072 §5): build only, off main; then retire only.
     /// `glimpse`: `limit` bounds the rows of what shows it builds too.
     /// `reading`: flag bits 5 to 7 (`Reading`).
+    /// Flag bit 9, a deep window (the runner's `CollectionFill::deep`): on
+    /// the Mac a list keeps two viewports of rows each side, since a grid's
+    /// rows are costly to build at a trackpad's turn and a desktop keeps
+    /// them cheaply.
+    #if os(macOS)
+    static let deep = true
+    #else
+    static let deep = false
+    #endif
+    /// The ports past what shows a deep window keeps its rows at rest (the
+    /// runner's `far_viewports`); none for a window that is not deep.
+    static var reach: Double? { deep ? 3 : nil }
     func encode(view: UInt32, revision: UInt64, sequence: UInt64, velocity: Double = 0, limit: UInt32? = nil, ancestorMoving: Bool = false, createOnly: Bool = false, noBuild: Bool = false, glimpse: Bool = false, reading: Reading = Reading()) -> Data {
         #if DEBUG
         Self.encodedReports += 1
@@ -63,7 +75,8 @@ package struct CollectionFacts: Equatable {
             integer(focus ?? 0); integer(interaction ?? 0)
             integer((velocity.isFinite ? velocity : 0).bitPattern); integer(limit.map { Swift.min($0, UInt32.max - 1) } ?? UInt32.max)
             integer(UInt32(ancestorMoving ? 1 : 0) | UInt32(createOnly ? 2 : 0) | UInt32(noBuild ? 4 : 0) | UInt32(glimpse ? 16 : 0)
-                | UInt32(reading.scrolling ? 32 : 0) | UInt32(reading.gesture ? 64 : 0) | UInt32(reading.animating ? 128 : 0))
+                | UInt32(reading.scrolling ? 32 : 0) | UInt32(reading.gesture ? 64 : 0) | UInt32(reading.animating ? 128 : 0)
+                | UInt32(Self.deep ? 512 : 0))
             integer(UInt32(measurements.count))
             for row in measurements { integer(row.view); integer(row.epoch); integer(row.size.bitPattern) }
         }
@@ -737,7 +750,7 @@ final class CollectionHost: ListHosting {
               && covers(id, ahead: CGFloat(ahead))),
               !window.owesReveal(offset: top, port: facts.portMain, extent: entry.snapshot.extent),
               !window.owesEdge(offset: top, port: facts.portMain, velocity: speed),
-              !window.owesRetirement(offset: top, port: facts.portMain, moving: entry.travelled)
+              !window.owesRetirement(offset: top, port: facts.portMain, moving: entry.travelled, reach: CollectionFacts.reach)
         else { return false }
         // A reversal can bring an owed retirement back inside its band.
         retireOwed[id] = nil
@@ -795,7 +808,7 @@ final class CollectionHost: ListHosting {
                         rescuing.remove(view)
                         return
                     }
-                    if window.owesRetirement(offset: facts.offset, port: facts.portMain, moving: entry.travelled) {
+                    if window.owesRetirement(offset: facts.offset, port: facts.portMain, moving: entry.travelled, reach: CollectionFacts.reach) {
                         retireOwed[view] = 0
                     }
                 }

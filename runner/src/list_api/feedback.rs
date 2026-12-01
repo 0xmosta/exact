@@ -87,6 +87,12 @@ pub struct CollectionFill {
     /// only through a report without a velocity, which builds the side it
     /// turned to. Carried on the wire as flag bit 3.
     pub lean: bool,
+    /// The window keeps two viewports behind its travel and on each side at
+    /// rest, not one, and holds rows for a rebind a viewport past that. For a
+    /// host whose rows are costly to build and cheap to keep (a desktop's):
+    /// a trackpad's turn then builds at most one viewport of rows. Carried
+    /// on the wire as flag bit 9.
+    pub deep: bool,
     /// A glimpse: travel that crosses a viewport or more each frame (a
     /// scroll indicator dragged, a long animated scroll) shows rows none
     /// before it showed every frame, more than a frame can build. The
@@ -325,6 +331,7 @@ impl CollectionFeedback {
                 | u32::from(fill.create_only) << 1
                 | u32::from(fill.no_build) << 2
                 | u32::from(fill.lean) << 3
+                | u32::from(fill.deep) << 9
                 | u32::from(fill.glimpse) << 4
                 | u32::from(fill.scrolling) << 5
                 | u32::from(fill.gesture) << 6
@@ -373,7 +380,7 @@ impl CollectionFeedback {
             let limit = r.u32()?;
             let flags = r.u32()?;
             // A glimpse is built where it applies, and bounded.
-            if flags > 511
+            if flags > 1023
                 || flags & 6 == 6
                 || (flags & 16 != 0 && (flags & 2 != 0 || limit == u32::MAX))
             {
@@ -386,6 +393,7 @@ impl CollectionFeedback {
                 create_only: flags & 2 != 0,
                 no_build: flags & 4 != 0,
                 lean: flags & 8 != 0,
+                deep: flags & 512 != 0,
                 glimpse: flags & 16 != 0,
                 scrolling: flags & 32 != 0,
                 gesture: flags & 64 != 0,

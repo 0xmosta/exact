@@ -303,7 +303,7 @@ impl Collection {
             if let Some(position) = kept {
                 inner.restore_position(u, &frames, position)?;
             } else if again {
-                inner.realize_window(u, &frames, false, CollectionFill::default())?;
+                inner.realize_window(u, &frames, false)?;
             }
         }
         Ok(())
@@ -376,7 +376,7 @@ impl Collection {
         };
         let offset = start + position.within;
         self.start_reading(position, offset);
-        self.realize_window(u, frames, false, CollectionFill::default())?;
+        self.realize_window(u, frames, false)?;
         self.bump_revision()?;
         Ok(())
     }

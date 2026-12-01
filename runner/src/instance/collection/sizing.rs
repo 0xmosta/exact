@@ -125,7 +125,7 @@ impl Collection {
                 .is_some_and(|p| kept.binary_search(&p).is_ok())
         });
         self.restore_unless_unknown(anchor)?;
-        self.realize_window(u, frames, false, CollectionFill::default())?;
+        self.realize_window(u, frames, false)?;
         self.bump_revision()?;
         Ok(())
     }
@@ -345,6 +345,7 @@ impl Collection {
             target: None,
             scrolling: false,
             animating: false,
+            deep: false,
             view_offset: None,
             port_unknown: false,
             request: 0,
