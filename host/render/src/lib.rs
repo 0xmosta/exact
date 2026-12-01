@@ -613,6 +613,7 @@ pub(crate) fn retire<D: DataSource + 'static, F: Fn() -> D>(page: Settling<D>, d
     if warm_realms()
         && runner.faults().is_empty()
         && !matches!(settled, Settled::Deadline)
+        && !runner.data().abandoned_work_in_flight()
         && !ambient_tainted(&mut runner)
     {
         let used = std::mem::replace(runner.data(), Anonymous::new(data()));

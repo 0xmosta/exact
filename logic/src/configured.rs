@@ -84,6 +84,16 @@ macro_rules! configured {
             fn ambient_taint(&self, source: &str) -> (bool, bool) {
                 $crate::exact_runner::DataSource::ambient_taint(&self.0, source)
             }
+            fn dropped_reply(
+                &mut self,
+                store: &mut $crate::exact_runner::Store,
+                outcome: &$crate::exact_runner::Outcome,
+            ) {
+                $crate::exact_runner::DataSource::dropped_reply(&mut self.0, store, outcome)
+            }
+            fn abandoned_work_in_flight(&self) -> bool {
+                $crate::exact_runner::DataSource::abandoned_work_in_flight(&self.0)
+            }
             fn when_preloaded(&self, wake: Box<dyn FnOnce() + Send>) {
                 $crate::exact_runner::DataSource::when_preloaded(&self.0, wake)
             }

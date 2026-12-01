@@ -112,6 +112,12 @@ impl exact_runner::DataSourceWrapper for Seeded {
             self.module.ambient_taint(source)
         }
     }
+    fn dropped_reply(&mut self, store: &mut Store, outcome: &Outcome) {
+        self.module.dropped_reply(store, outcome);
+    }
+    fn abandoned_work_in_flight(&self) -> bool {
+        self.module.abandoned_work_in_flight()
+    }
     fn answer(
         &mut self,
         store: &mut Store,

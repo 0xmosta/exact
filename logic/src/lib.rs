@@ -354,6 +354,16 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
             .as_ref()
             .map_or((false, false), |embedded| embedded.ambient_taint(source))
     }
+    fn dropped_reply(&mut self, store: &mut Store, outcome: &Outcome) {
+        if let Some(embedded) = &mut self.embedded {
+            embedded.dropped_reply(store, outcome);
+        }
+    }
+    fn abandoned_work_in_flight(&self) -> bool {
+        self.embedded
+            .as_ref()
+            .is_some_and(DataSource::abandoned_work_in_flight)
+    }
     fn when_preloaded(&self, wake: Box<dyn FnOnce() + Send>) {
         if let Some(embedded) = &self.embedded {
             return embedded.when_preloaded(wake);

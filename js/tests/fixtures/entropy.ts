@@ -96,6 +96,22 @@ function answer(source: string, args: any[]): unknown {
       const reply = fetch("https://fixture.exact.test/value", { method: "POST" });
       return args[1] ? (async () => { await reply; return kept = pair(); })() : reply.then(() => kept = pair());
     }
+    case "entropyLetGoGet": {
+      if (!args[0]) return "idle";
+      const reply = fetch("https://fixture.exact.test/value");
+      return (async () => {
+        try { await reply; } finally {
+          const base = pair();
+          const gen = await crypto.subtle
+            .generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
+            .then(() => "ok", (e: any) => e.message);
+          kept = base + "\n" + gen;
+        }
+        return "done";
+      })();
+    }
+    case "entropyWorker":
+      return args[0] ? (kept = pair()) : "idle";
     case "entropyObserved": return kept;
     case "bytesLater":
       return fetch("https://fixture.exact.test/value").then(() => draws.bytes());

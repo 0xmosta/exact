@@ -596,6 +596,20 @@ data_source! {
         (false, false)
     }
 
+    /// A reply the runner dropped because its ticket was no longer pending
+    /// (a let-go worker or ordered turn; LLP 1069.005 D2). A source whose
+    /// turn ran against a separate store records any dropped draws of
+    /// randomness and ambient clock reads on `store` here.
+    fn dropped_reply(&mut self, store: &mut Store, outcome: &Outcome) {
+        let _ = (store, outcome);
+    }
+
+    /// Whether an abandoned turn is still running off the runner's thread, so
+    /// its realm must not be reused warm before that work finishes.
+    fn abandoned_work_in_flight(&self) -> bool {
+        false
+    }
+
     /// Host-selected application directories. Configuration records paths only;
     /// implementations must defer opening storage until after first pixel.
     fn configure_storage(

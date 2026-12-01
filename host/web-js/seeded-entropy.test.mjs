@@ -113,6 +113,8 @@ export const fetchTarget = x => x, socketProtocols = null, fetchWith = null, own
     answering.call = { settled: true };
     refuse('outside an answer');
     answering.call = { ticket: { owner: { ticket: null } } };
+    refuse('outside an answer');
+    answering.call = { ticket: { owner: { ticket: null } }, kept: true };
     expect(crypto.getRandomValues(new Uint8Array(4))).toHaveLength(4);
     expect(crypto.randomUUID()).toMatch(/^[0-9a-f-]{36}$/);
     expect(draws).toEqual([4, 16]);
@@ -204,6 +206,7 @@ test('under the driver a source draws the seeded stream: one seed, one id at eve
   resource continuations = continuations(mode) as shape string else empty()
   resource letGoPlain = letGoPlain(mode) as shape string else empty()
   resource combined = combined(mode) as shape string else empty()
+  resource letGoGet = letGoGet(mode) as shape string else empty()
   action again
     n = n + 1
   action exercise
@@ -225,13 +228,13 @@ for (const draw of [() => crypto.randomUUID(), () => crypto.getRandomValues(new 
   catch (e) { initialized.push(e instanceof Error ? e.message : String(e)); }
 }
 const pair = () => [crypto.randomUUID(), Array.from(crypto.getRandomValues(new Uint8Array(4))).join(',')];
-Promise.resolve().then(() => {
+const initializedDone = Promise.resolve().then(() => {
   for (const draw of [() => crypto.randomUUID(), () => crypto.getRandomValues(new Uint8Array(4))]) {
     try { draw(); initialized.push('UNGUARDED'); }
     catch (e) { initialized.push(e instanceof Error ? e.message : String(e)); }
   }
 });
-let saved: Promise<string>, left: Promise<string>, plain: Promise<string>, cached: Promise<number>, combined: Promise<string>;
+let saved: Promise<string>, left: Promise<string>, leftGet: Promise<string>, leftGetDone: string, plain: Promise<string>, cached: Promise<number>, combined: Promise<string>;
 const safePair = () => JSON.stringify([
   () => crypto.randomUUID(), () => Array.from(crypto.getRandomValues(new Uint8Array(4))).join(','),
 ].map(draw => { try { return draw(); } catch (e) { return e instanceof Error ? e.message : String(e); } }));
@@ -272,6 +275,18 @@ export async function answer(name: string, [mode]: number[], _store: any, storag
     if (mode === 7) { await fetch('ORIGIN/release'); return left; }
     return 'idle';
   }
+  if (name === 'letGoGet') {
+    if (mode === 22) {
+      leftGet = (async () => {
+        try { await fetch('ORIGIN/held'); }
+        finally { leftGetDone = safePair(); }
+        return 'done';
+      })();
+      return leftGet;
+    }
+    if (mode === 23) { await fetch('ORIGIN/release'); await leftGet; return leftGetDone; }
+    return 'idle';
+  }
   if (['turns', 'mapped', 'mappedAsync'].includes(name) && mode !== ({ turns: 1, mapped: 2, mappedAsync: 3 } as any)[name]) return 'idle';
   if (name === 'turns') return fetch('ORIGIN/value').then(() => Promise.resolve().then(pair)).then(JSON.stringify);
   if (name === 'mapped') return fetch('ORIGIN/events', { exactStream: () => JSON.stringify(pair()) } as any);
@@ -280,7 +295,7 @@ export async function answer(name: string, [mode]: number[], _store: any, storag
     await Promise.resolve();
     return JSON.stringify([before, pair()]);
   } } as any);
-  if (name === 'initialized') return JSON.stringify(initialized);
+  if (name === 'initialized') { await initializedDone; return JSON.stringify(initialized); }
   await Promise.resolve();
   if (name === 'id') return crypto.randomUUID();
   if (name === 'bytes') {
@@ -316,10 +331,10 @@ export async function answer(name: string, [mode]: number[], _store: any, storag
         await browser.clock('settle');
         const second = (await browser.state()).resources;
         const extra = [];
-        for (let i = 0; i < 21; i++) {
-          if (i === 13) { reached = Promise.withResolvers(); heldReady = reached.resolve; }
+        for (let i = 0; i < 23; i++) {
+          if (i === 13 || i === 21) { reached = Promise.withResolvers(); heldReady = reached.resolve; }
           await browser.tap('exercise');
-          if (i === 5 || i === 13) await reached.promise;
+          if (i === 5 || i === 13 || i === 21) await reached.promise;
           else await browser.clock('settle');
           extra.push((await browser.state()).resources);
         }
@@ -348,9 +363,11 @@ export async function answer(name: string, [mode]: number[], _store: any, storag
       Array.from({ length: 4 }, () => [expect.stringMatching(/^[0-9a-f-]{36}$/), expect.stringMatching(/^\d+(,\d+){3}$/)]));
     expect(JSON.parse(a.extra[14].letGoPlain)).toEqual(['randomUUID', 'getRandomValues'].map(api =>
       `crypto.${api}() is unavailable outside an answer; call it inside an answer`));
+    expect(JSON.parse(a.extra[22].letGoGet)).toEqual(['randomUUID', 'getRandomValues'].map(api =>
+      `crypto.${api}() is unavailable outside an answer; call it inside an answer`));
     expect(b.first).toEqual(a.first);
     expect(b.second).toEqual(a.second);
-    expect(b.extra.filter((_, i) => i !== 5 && i !== 13)).toEqual(a.extra.filter((_, i) => i !== 5 && i !== 13));
+    expect(b.extra.filter((_, i) => i !== 5 && i !== 13 && i !== 21)).toEqual(a.extra.filter((_, i) => i !== 5 && i !== 13 && i !== 21));
     // The stream goes on: a second ask draws the next bytes.
     expect(a.second.id).not.toBe(a.first.id);
     expect(a.second.bytes).not.toBe(a.first.bytes);

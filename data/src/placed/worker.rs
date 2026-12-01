@@ -1,7 +1,92 @@
 //! Turns run and retire on the module's owner.
 use super::*;
+use std::sync::atomic::AtomicUsize;
+
+/// Completion state and observations of one dispatched owner turn, so draws
+/// and ambient clock reads survive even if its reply is let go or dropped
+/// before the runner parses its envelope (LLP 1069.005 D2).
+#[derive(Default)]
+pub(super) struct TurnRecord {
+    pub(super) done: AtomicBool,
+    draws: AtomicUsize,
+    clocks: AtomicUsize,
+}
+
+/// Marks a dispatched turn finished on drop, whether it completed, failed,
+/// panicked, or was dropped unsent after let-go or retirement.
+pub(super) struct TurnGuard(pub(super) Arc<TurnRecord>);
+
+impl TurnGuard {
+    fn finish(self, local: &Store) {
+        self.0.draws.store(local.entropy_draws(), Ordering::Relaxed);
+        self.0.clocks.store(local.clock_reads(), Ordering::Relaxed);
+        // Drop publishes `done` with Release so Acquire readers see the counts.
+    }
+}
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        self.0.done.store(true, Ordering::Release);
+    }
+}
 
 impl<D: DataSource + 'static> Placed<D> {
+    pub(super) fn abandon_turns(&mut self, pred: impl Fn(u64) -> bool) {
+        let gone: Vec<u64> = self
+            .turn_records
+            .keys()
+            .copied()
+            .filter(|t| pred(*t))
+            .collect();
+        for token in gone {
+            if let Some(record) = self.turn_records.remove(&token) {
+                self.abandoned.push(record);
+            }
+        }
+        self.sweep_abandoned();
+    }
+
+    pub(super) fn sweep_abandoned(&mut self) {
+        let mut i = 0;
+        while i < self.abandoned.len() {
+            if self.abandoned[i].done.load(Ordering::Acquire) {
+                let record = self.abandoned.swap_remove(i);
+                let draws = record.draws.load(Ordering::Relaxed);
+                let clocks = record.clocks.load(Ordering::Relaxed);
+                self.abandoned_draws = self.abandoned_draws.saturating_add(draws);
+                self.abandoned_clocks = self.abandoned_clocks.saturating_add(clocks);
+                self.abandoned_entropy |= draws > 0;
+                self.abandoned_clock |= clocks > 0;
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    pub(super) fn flush_abandoned(&mut self, store: &Store) {
+        self.sweep_abandoned();
+        let draws = std::mem::take(&mut self.abandoned_draws);
+        let clocks = std::mem::take(&mut self.abandoned_clocks);
+        store.observe_entropy_draws(draws);
+        store.observe_clock_reads(clocks);
+    }
+
+    pub(super) fn abandoned_taint(&self) -> (bool, bool) {
+        let (mut clock, mut entropy) = (self.abandoned_clock, self.abandoned_entropy);
+        if !(clock && entropy) {
+            for record in &self.abandoned {
+                if record.done.load(Ordering::Acquire) {
+                    clock |= record.clocks.load(Ordering::Relaxed) > 0;
+                    entropy |= record.draws.load(Ordering::Relaxed) > 0;
+                    if clock && entropy {
+                        break;
+                    }
+                }
+            }
+        }
+        (clock, entropy)
+    }
+
     /// Publish rules from the executing instance without waiting for it to
     /// start (LLP 1027.002 D2). Until publication the runner keeps FIFO.
     pub(super) fn request_send_replacers(&self) {
@@ -17,6 +102,11 @@ impl<D: DataSource + 'static> Placed<D> {
         if self.generation.as_ref().and_then(|m| m.failure()).is_none() {
             return;
         }
+        self.abandoned
+            .extend(self.turn_records.drain().map(|(_, r)| r));
+        self.abandoned
+            .extend(self.delivery_records.drain().map(|(_, r)| r));
+        self.sweep_abandoned();
         self.recorded.clear();
         self.hosted.clear();
         self.sent.clear();
@@ -69,127 +159,155 @@ impl<D: DataSource + 'static> Placed<D> {
                         instance,
                         wake: abort_wake.clone(),
                     };
-                    let (instance, target, name, args, outcome, snapshot, clock, epoch, reply) =
-                        match job {
-                            Job::SendReplacers(names, rules) => {
-                                if let Ok(source) = &mut source {
-                                    let _ = rules.set(SendReplacers::read(source, names));
-                                }
-                                continue;
+                    let (
+                        instance,
+                        target,
+                        name,
+                        args,
+                        outcome,
+                        snapshot,
+                        clock,
+                        epoch,
+                        guard,
+                        reply,
+                    ) = match job {
+                        Job::SendReplacers(names, rules) => {
+                            if let Ok(source) = &mut source {
+                                let _ = rules.set(SendReplacers::read(source, names));
                             }
-                            Job::Keep {
-                                calls,
-                                snapshot,
-                                refused,
-                            } => {
-                                if let Ok(source) = &mut source {
-                                    let decoded: Vec<_> = calls
-                                        .iter()
-                                        .filter_map(|((target, name, args), fetch)| {
-                                            Some((
-                                                *target,
-                                                name.as_str(),
-                                                decode_args(args).ok()?,
-                                                *fetch,
-                                            ))
-                                        })
-                                        .collect();
-                                    let view: Vec<_> = decoded
-                                        .iter()
-                                        .map(|(target, name, args, fetch)| InFlight {
-                                            target: *target,
-                                            source: name,
-                                            args,
-                                            fetch: *fetch,
-                                            continuation: None,
-                                        })
-                                        .collect();
-                                    source.keep_sent(
-                                        &Store::new(&grants, snapshot),
-                                        &view,
-                                        refused,
-                                    );
+                            continue;
+                        }
+                        Job::Keep {
+                            calls,
+                            snapshot,
+                            refused,
+                        } => {
+                            if let Ok(source) = &mut source {
+                                let decoded: Vec<_> = calls
+                                    .iter()
+                                    .filter_map(|((target, name, args), fetch)| {
+                                        Some((
+                                            *target,
+                                            name.as_str(),
+                                            decode_args(args).ok()?,
+                                            *fetch,
+                                        ))
+                                    })
+                                    .collect();
+                                let view: Vec<_> = decoded
+                                    .iter()
+                                    .map(|(target, name, args, fetch)| InFlight {
+                                        target: *target,
+                                        source: name,
+                                        args,
+                                        fetch: *fetch,
+                                        continuation: None,
+                                    })
+                                    .collect();
+                                let local = Store::new(&grants, snapshot);
+                                source.keep_sent(&local, &view, refused);
+                                if local.clock_reads() > 0 {
+                                    ambient_clock.store(true, Ordering::Release);
                                 }
-                                continue;
+                                if local.entropy_draws() > 0 {
+                                    ambient_entropy.store(true, Ordering::Release);
+                                }
                             }
-                            Job::KeptReply {
-                                token,
-                                outcome,
-                                snapshot,
-                                clock,
-                                epoch,
-                                reply,
-                            } => {
-                                let mut local = Store::new(&grants, snapshot);
-                                local.set_clock_ms(clock);
-                                local.set_epoch_at_zero(epoch);
-                                let result = match &mut source {
-                                    Ok(source) => source
-                                        .module_landed(&mut local, token, outcome)
-                                        .map(|()| Answer::Now(Value::Unit)),
-                                    Err(error) => Err(error.clone()),
-                                };
-                                sync_taint(&source, "");
-                                if source.as_mut().is_ok_and(|s| s.take_storage_changed()) {
-                                    storage_changed
-                                        .store(true, std::sync::atomic::Ordering::Release);
-                                }
-                                let logs =
-                                    source.as_mut().map(|s| s.take_logs()).unwrap_or_default();
-                                if let Ok(source) = source.as_mut() {
-                                    publish_aborts(source.take_aborted(), &aborted, &abort_wake);
-                                }
-                                reply.send(envelope::encode(result, &mut local, logs));
-                                continue;
+                            sync_taint(&source, "");
+                            continue;
+                        }
+                        Job::KeptReply {
+                            token,
+                            outcome,
+                            snapshot,
+                            clock,
+                            epoch,
+                            guard,
+                            reply,
+                        } => {
+                            let mut local = Store::new(&grants, snapshot);
+                            local.set_clock_ms(clock);
+                            local.set_epoch_at_zero(epoch);
+                            let result = match &mut source {
+                                Ok(source) => source
+                                    .module_landed(&mut local, token, outcome)
+                                    .map(|()| Answer::Now(Value::Unit)),
+                                Err(error) => Err(error.clone()),
+                            };
+                            sync_taint(&source, "");
+                            if source.as_mut().is_ok_and(|s| s.take_storage_changed()) {
+                                storage_changed.store(true, std::sync::atomic::Ordering::Release);
                             }
-                            Job::Forgotten(slot) => {
-                                let retirement = slot.lock().unwrap().take();
-                                if let (Ok(source), Some((in_flight, snapshot))) =
-                                    (&mut source, retirement)
-                                {
-                                    forget(source, &Store::new(&grants, snapshot), &in_flight);
-                                    // A let-go call's continuations run here, and
-                                    // may abort another call's fetch.
-                                    publish_aborts(source.take_aborted(), &aborted, &abort_wake);
-                                }
-                                continue;
+                            let logs = source.as_mut().map(|s| s.take_logs()).unwrap_or_default();
+                            if let Ok(source) = source.as_mut() {
+                                publish_aborts(source.take_aborted(), &aborted, &abort_wake);
                             }
-                            Job::Answer {
-                                instance,
-                                target,
-                                source,
-                                args,
-                                snapshot,
-                                clock,
-                                epoch,
-                                reply,
-                            } => (
-                                instance, target, source, args, None, snapshot, clock, epoch, reply,
-                            ),
-                            Job::Resume {
-                                instance,
-                                fetch,
-                                continuation,
-                                target,
-                                source,
-                                args,
-                                outcome,
-                                snapshot,
-                                clock,
-                                epoch,
-                                reply,
-                            } => (
-                                instance,
-                                target,
-                                source,
-                                args,
-                                Some((fetch, continuation, outcome)),
-                                snapshot,
-                                clock,
-                                epoch,
-                                reply,
-                            ),
-                        };
+                            // Publish counts before sending the reply so a caller receiving the
+                            // reply observes `done == true` without racing the owner thread.
+                            guard.finish(&local);
+                            reply.send(envelope::encode(result, &mut local, logs));
+                            continue;
+                        }
+                        Job::Forgotten(slot) => {
+                            let retirement = slot.lock().unwrap().take();
+                            if let (Ok(source), Some((in_flight, snapshot))) =
+                                (&mut source, retirement)
+                            {
+                                let local = Store::new(&grants, snapshot);
+                                forget(source, &local, &in_flight);
+                                if local.clock_reads() > 0 {
+                                    ambient_clock.store(true, Ordering::Release);
+                                }
+                                if local.entropy_draws() > 0 {
+                                    ambient_entropy.store(true, Ordering::Release);
+                                }
+                                // A let-go call's continuations run here, and
+                                // may abort another call's fetch.
+                                publish_aborts(source.take_aborted(), &aborted, &abort_wake);
+                            }
+                            sync_taint(&source, "");
+                            continue;
+                        }
+                        Job::Answer {
+                            instance,
+                            target,
+                            source,
+                            args,
+                            snapshot,
+                            clock,
+                            epoch,
+                            guard,
+                            reply,
+                        } => (
+                            instance, target, source, args, None, snapshot, clock, epoch, guard,
+                            reply,
+                        ),
+                        Job::Resume {
+                            instance,
+                            fetch,
+                            continuation,
+                            target,
+                            source,
+                            args,
+                            outcome,
+                            snapshot,
+                            clock,
+                            epoch,
+                            guard,
+                            reply,
+                        } => (
+                            instance,
+                            target,
+                            source,
+                            args,
+                            Some((fetch, continuation, outcome)),
+                            snapshot,
+                            clock,
+                            epoch,
+                            guard,
+                            reply,
+                        ),
+                    };
                     let mut local = Store::new(&grants, snapshot);
                     local.set_clock_ms(clock);
                     local.set_epoch_at_zero(epoch);
@@ -217,6 +335,7 @@ impl<D: DataSource + 'static> Placed<D> {
                     } else {
                         Vec::new()
                     };
+                    guard.finish(&local);
                     reply.send(envelope::encode_optional(result, more, &mut local, logs));
                 }
                 // Retired on its owner, after its last turn.

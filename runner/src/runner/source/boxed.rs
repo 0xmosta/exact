@@ -84,6 +84,12 @@ impl<T: DataSource + ?Sized> DataSourceWrapper for Box<T> {
     fn ambient_taint(&self, source: &str) -> (bool, bool) {
         (**self).ambient_taint(source)
     }
+    fn dropped_reply(&mut self, store: &mut Store, outcome: &Outcome) {
+        (**self).dropped_reply(store, outcome)
+    }
+    fn abandoned_work_in_flight(&self) -> bool {
+        (**self).abandoned_work_in_flight()
+    }
     fn launch(&self) -> Option<crate::request::Launch> {
         (**self).launch()
     }

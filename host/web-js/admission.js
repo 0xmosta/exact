@@ -169,6 +169,8 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     // The browser validates the request even when the driver supplies its response.
     const asked = new Request(requestInput, options);
     const checked = self && !globalThis.__exactRender ? sameOriginRequest(asked) : asked;
+    // An admitted non-safe HTTP fetch (RFC 9110 §9.2.1; `Request::has_effects`) outlives a let-go answer.
+    if (wait?.keep && !asset && /^https?:\/\//i.test(asked.url) && !['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(asked.method.toUpperCase())) wait.effects = true;
     const admits = (url, render) => asset && bundledAsset(input, value, url) || admitsFetchHop(set, url, self, render, value);
     const response = fixture ? answeredFetch(fixture.response, checked) : await (globalThis.__exactRender
       ? browserFetch(checked, undefined, admits)

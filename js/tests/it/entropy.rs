@@ -252,6 +252,167 @@ fn a_let_go_fetch_restores_only_its_async_continuation() {
 }
 
 #[test]
+fn a_let_go_get_refuses_entropy_draws_with_no_store() {
+    let mut module = module();
+    module.query("plain", &[]).unwrap();
+    let src = "component App\n  state active = true\n  resource value = entropyLetGoGet(active) as shape string\n  resource observed = entropyObserved() as shape string\n  action stop\n    active = false\n  view\n    button press=stop testId=\"stop\"\n      text value\n";
+    let plan = contract::compile(src).unwrap();
+    module.bind(&plan);
+    let mut runner = Runner::boot(
+        plan,
+        module,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let _request = runner.take_requests().pop().unwrap();
+    let stop = runner.kernel().find_by_test_id("stop")[0];
+    let stop = runner.kernel().node_by_key(stop).unwrap().id;
+    runner.dispatch(stop, Event::Press).unwrap();
+    let value = runner.data().query("entropyObserved", &[]).unwrap();
+    let lines: Vec<&str> = value.as_str().unwrap().lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "crypto.randomUUID() is unavailable outside an answer; call it inside an answer",
+            "crypto.getRandomValues() is unavailable outside an answer; call it inside an answer",
+            "crypto.subtle.generateKey() is unavailable outside an answer; call it inside an answer",
+        ]
+    );
+    assert_eq!(runner.store().entropy_draws(), 0);
+}
+
+#[test]
+fn a_worker_placed_let_go_turn_counts_its_dropped_entropy_draws() {
+    use exact_runner::{Placement, Reply, Work};
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    // 1. Worker-placed TypeScript module: let go while its turn runs, then
+    //    its reply arrives at `Runner::fulfill` after its ticket was dropped.
+    let src = "component App\n  state active = true\n  resource value = entropyWorker(active) as shape string\n  action stop\n    active = false\n  view\n    button press=stop testId=\"stop\"\n      text value\n";
+    let plan = contract::compile(src).unwrap();
+    let mut placed = module().placed(Placement::Worker);
+    placed.bind(&plan);
+    placed.activate().unwrap();
+    let mut runner = Runner::boot(
+        plan,
+        placed,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let request = runner.take_requests().pop().unwrap();
+    let token = request.request.continuation.unwrap();
+    let Dispatch::Run(Work::Later(work)) = runner.dispatch_work(token) else {
+        panic!("expected a worker turn");
+    };
+    let (tx, rx) = channel();
+    work(Reply::new(move |outcome| {
+        let _ = tx.send(outcome);
+    }));
+    let outcome = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Let go before delivering the worker turn's reply to `Runner::fulfill`.
+    let stop = runner.kernel().find_by_test_id("stop")[0];
+    let stop = runner.kernel().node_by_key(stop).unwrap().id;
+    runner.dispatch(stop, Event::Press).unwrap();
+    assert!(!runner.holds(request.ticket));
+    runner.fulfill(request.ticket, outcome).unwrap();
+    assert!(
+        runner.store().entropy_draws() >= 2,
+        "dropped worker turn draws must be counted on the store, got {}",
+        runner.store().entropy_draws()
+    );
+    assert!(
+        runner.data().ambient_taint("").1,
+        "dropped worker turn draws must also taint the worker realm"
+    );
+
+    // 2. Worker-placed Rust source: let go WHILE the turn is still blocked on
+    //    its owner thread, and verify both `Runner::fulfill` and reply-dropped-
+    //    before-fulfill (as `Executor::forget` does) count the draw.
+    struct SlowDraw {
+        started: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+    impl DataSource for SlowDraw {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, exact_runner::DataError> {
+            Ok(Value::str("idle"))
+        }
+        fn answer(
+            &mut self,
+            store: &mut Store,
+            _: &str,
+            args: &[Value],
+        ) -> Result<Answer, exact_runner::DataError> {
+            if args.first() == Some(&Value::Bool(true)) {
+                let _ = self.started.send(());
+                let _ = self.release.recv();
+                store.observe_entropy();
+                return Ok(Answer::Now(Value::str("drew")));
+            }
+            Ok(Answer::Now(Value::str("idle")))
+        }
+    }
+    for deliver_to_runner in [true, false] {
+        let (started_tx, started_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let mut worker = exact_data::Placed::new(
+            SlowDraw {
+                started: started_tx,
+                release: release_rx,
+            },
+            Placement::Worker,
+        );
+        let plan = contract::compile(src).unwrap();
+        worker.bind(&plan);
+        worker.activate().unwrap();
+        let mut runner = Runner::boot(
+            plan,
+            worker,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let request = runner.take_requests().pop().unwrap();
+        let token = request.request.continuation.unwrap();
+        let Dispatch::Run(Work::Later(work)) = runner.dispatch_work(token) else {
+            panic!("expected a worker turn");
+        };
+        let (tx, rx) = channel();
+        work(Reply::new(move |outcome| {
+            let _ = tx.send(outcome);
+        }));
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Let go while the turn is actively running on the worker thread.
+        let stop = runner.kernel().find_by_test_id("stop")[0];
+        let stop = runner.kernel().node_by_key(stop).unwrap().id;
+        runner.dispatch(stop, Event::Press).unwrap();
+        assert!(!runner.holds(request.ticket));
+        // Now release the worker turn so it draws entropy and completes.
+        release_tx.send(()).unwrap();
+        let outcome = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        if deliver_to_runner {
+            runner.fulfill(request.ticket, outcome).unwrap();
+            assert_eq!(
+                runner.store().entropy_draws(),
+                1,
+                "dropped Rust worker turn reply must count its draw on the store"
+            );
+        } else {
+            drop(outcome);
+        }
+        assert!(
+            runner.data().ambient_taint("").1,
+            "deliver={deliver_to_runner}: dropped Rust worker turn draw must taint the realm"
+        );
+    }
+}
+
+#[test]
 fn synchronous_and_asynchronous_mappers_may_draw_entropy() {
     for asynchronous in [false, true] {
         let src = format!(

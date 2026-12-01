@@ -197,6 +197,13 @@ pub(crate) unsafe extern "C" fn host_door(
         // The answer drew randomness (LLP 1069.005 D2, LLP 1195.000 D2.3/D2.5):
         // `a == "ambient"` is `Math.random()`, which also latches module-sticky
         // entropy taint even when no store is attached (module init).
+        8 if a != "ambient"
+            && state.store.is_none()
+            && state.between_answers
+            && !state.in_background =>
+        {
+            Err(no_store("crypto"))
+        }
         8 => {
             if a == "ambient" {
                 state.module_tainted_entropy = true;

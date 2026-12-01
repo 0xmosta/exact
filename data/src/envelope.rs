@@ -146,12 +146,9 @@ pub fn apply_optional(
     }
     // Draws of randomness cross as draws (LLP 1069.005 D2), each a read too
     let draws = json["draws"].as_u64().unwrap_or(0);
-    for _ in 0..draws {
-        store.observe_entropy();
-    }
-    for _ in 0..json["clocks"].as_u64().unwrap_or(0) {
-        store.observe_clock();
-    }
+    store.observe_entropy_draws(usize::try_from(draws).unwrap_or(usize::MAX));
+    let clocks = json["clocks"].as_u64().unwrap_or(0);
+    store.observe_clock_reads(usize::try_from(clocks).unwrap_or(usize::MAX));
     for _ in topics.len() as u64 + draws..json["reads"].as_u64().unwrap_or(0) {
         store.observe_external_read();
     }

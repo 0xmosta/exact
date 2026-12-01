@@ -102,11 +102,13 @@ impl Module {
             let abandoned = message.starts_with(crate::storage::IMAGE_ABANDONED);
             if let Some(engine) = self.engine.as_mut().filter(|_| abandoned) {
                 self.host.between_answers = true;
+                self.host.in_background = true;
                 let failed = engine
                     .call("__exact_enter_background", ["", "", ""])
                     .and_then(|_| engine.call("__exact_background_failed", [&text, "", ""]))
                     .is_ok_and(|landed| landed == "1")
                     && engine.drain().is_ok();
+                self.host.in_background = false;
                 if failed {
                     // As a round that delivered: a let-go chain queued behind
                     // the failed operation is finished before returning.
@@ -125,12 +127,14 @@ impl Module {
             return Ok(None);
         };
         self.host.between_answers = true;
+        self.host.in_background = true;
         let delivered = (|| {
             engine.call("__exact_enter_background", ["", "", ""])?;
             let delivered = engine.deliver_storage_one()?;
             engine.drain()?;
             Ok::<_, String>(delivered)
         })();
+        self.host.in_background = false;
         // The delivery may have issued a let-go chain that was queued behind
         // this write. Finish it before the round returns: quit's pump arms a
         // round only while the head is background, so a chain left here is
@@ -160,6 +164,7 @@ impl Module {
         let deadline = std::time::Instant::now() + bound;
         self.read_background();
         self.host.between_answers = true;
+        self.host.in_background = true;
         if let Some(engine) = self.engine.as_mut() {
             let _ = engine
                 .call("__exact_enter_background", ["teardown", "", ""])
@@ -195,6 +200,7 @@ impl Module {
                 break;
             }
         }
+        self.host.in_background = false;
         self.host.between_answers = false;
     }
 

@@ -92,8 +92,10 @@ function fetchInCall(input, options) {
   if (globalThis.__exactRender && (options?.exactBodyFrom !== undefined || options?.exactBodyTo !== undefined)) return fetchNow(input, options);
   // An upload or a download to a file is never held (Request::is_held).
   const kind = held && options.exactBodyFrom === undefined && options.exactBodyTo === undefined ? 'held' : 'plain';
-  const wait = answering.call ? { call: answering.call, kind } : { call: currentContext(), loose: answering.loose };
-  return counting(kind, () => fetchNow(input, options, protocols, wait));
+  const owner = answering.call ?? currentContext();
+  const wait = answering.call ? { call: answering.call, kind } : { call: owner, loose: answering.loose };
+  if (kind !== 'held' && owner && !letGo(owner)) wait.keep = owner;
+  return counting(kind, () => fetchNow(input, options, protocols, wait), false, wait);
 }
 /** Work an answer awaits that is no held fetch (a fetch, `crypto.subtle`, `native.later`, a kept key): counted on
  * its answer (`call.plain`), so the answer is never held while it is out (LLP 1016.000 D9). */
@@ -102,12 +104,17 @@ globalThis.__exact_ordinary = ordinary; // for host modules ts-fetch.js does not
 // A render waits for I/O even after its source returns a value or its answer Promise settles.
 let RenderIO = 0;
 export const unfinishedIO = () => RenderIO > 0;
-function counting(kind, start, background) {
+function counting(kind, start, background, wait) {
   if (globalThis.__exactRender) RenderIO++;
   const call = answering.call;
   // The hook that counted the start counts the end, so the two always pair.
   const loose = answering.loose;
-  const end = () => { if (globalThis.__exactRender) RenderIO--; if (call) { call[kind]--; if (kind === 'held') answering.heldReply(call); call.recount?.(); } else loose(-1); };
+  const end = () => {
+    if (globalThis.__exactRender) RenderIO--;
+    // A let-go call whose admitted effectful fetch outlives it keeps running as module work (LLP 1146 D2).
+    if (wait?.effects && letGo(wait.keep)) wait.keep.kept = true;
+    if (call) { call[kind]--; if (kind === 'held') answering.heldReply(call); call.recount?.(); } else loose(-1);
+  };
   if (call) { call[kind] = (call[kind] ?? 0) + 1; call.recount?.(); } else loose(1);
   let out;
   try { out = start(); } catch (e) { end(); throw e; }
@@ -674,7 +681,7 @@ const guarded = {
 function answerOnly(api) {
   if (overlaying.on) throw inOverlay(api);
   const call = currentContext();
-  if (!call || call.settled)
+  if (!call || call.settled || (letGo(call) && !call.kept))
     // ts-data.js sets `page` once the app's module has run, as Hermes's prelude ends `initializing` at its first call.
     throw new Error(`${api} is unavailable ${answering.page ? 'outside an answer' : 'during module initialization'}; call it inside an answer`);
 }

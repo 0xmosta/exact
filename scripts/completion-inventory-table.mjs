@@ -789,7 +789,7 @@ export const classifications = [
     ["runner:runner/src/runner/resources.rs", "Runner::resource_reads_store Runner::store Runner::store_names"],
     ["runner:runner/src/runner/kept.rs", "Runner::adopt_store Runner::data_ready Runner::data_ready_after_store Runner::forget_unread_kept Runner::store_changed"],
     ["runner:runner/src/runner/persist.rs", "Runner::persisted Runner::read_only_store Runner::window_state"],
-    ["runner:runner/src/store.rs", "Store::clock_reads Store::epoch_at_zero Store::has_unavailable Store::observations Store::observe_clock Store::observe_native_call Store::read_only Store::set_epoch_at_zero"],
+    ["runner:runner/src/store.rs", "Store::clock_reads Store::epoch_at_zero Store::has_unavailable Store::observations Store::observe_clock Store::observe_clock_reads Store::observe_native_call Store::read_only Store::set_epoch_at_zero"],
     ["runner:runner/src/store/presence.rs", "Store::try_has"],
     ["web:host/web/src/abi.rs", "exact_store"],
   ]),

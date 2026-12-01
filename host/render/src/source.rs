@@ -210,6 +210,14 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Anonymous<D> {
         self.inner.ambient_taint(source)
     }
 
+    fn dropped_reply(&mut self, store: &mut Store, outcome: &Outcome) {
+        self.inner.dropped_reply(store, outcome);
+    }
+
+    fn abandoned_work_in_flight(&self) -> bool {
+        self.inner.abandoned_work_in_flight()
+    }
+
     fn configure_storage(
         &mut self,
         _: std::path::PathBuf,

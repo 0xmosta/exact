@@ -300,3 +300,108 @@ fn an_unknown_token_is_not_the_child_s() {
     placed.discard(4242);
     assert!(heard.lock().unwrap().is_empty());
 }
+
+#[test]
+fn an_abandoned_worker_turn_reports_in_flight_until_done_then_counts_draws_and_clocks() {
+    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::time::Duration;
+
+    struct BlockingDraw {
+        started: Option<Sender<()>>,
+        release: Option<Receiver<()>>,
+    }
+    impl DataSource for BlockingDraw {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn answer(
+            &mut self,
+            store: &mut Store,
+            source: &str,
+            _: &[Value],
+        ) -> Result<Answer, DataError> {
+            if source == "slow" {
+                if let Some(tx) = self.started.take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = self.release.take() {
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                }
+                store.observe_entropy();
+                store.observe_entropy();
+                store.observe_clock();
+                return Ok(Answer::Now(Value::str("slow")));
+            }
+            store.observe_entropy();
+            Ok(Answer::Now(Value::str("normal")))
+        }
+    }
+
+    let (started_tx, started_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    let mut placed = Placed::new(
+        BlockingDraw {
+            started: Some(started_tx),
+            release: Some(release_rx),
+        },
+        Placement::Worker,
+    );
+    placed.activate().unwrap();
+    let mut store = Store::new("", []);
+
+    // Normal live turn: counts on the store via envelope, does not set abandoned ambient taint.
+    let Answer::Later(req) = placed
+        .answer_for(Target::Resource(0), &mut store, "normal", &[])
+        .unwrap()
+    else {
+        panic!("worker turn");
+    };
+    let Dispatch::Run(Work::Later(work)) = placed.dispatch(req.continuation.unwrap(), &store)
+    else {
+        panic!("worker work");
+    };
+    let (tx, rx) = channel();
+    work(Reply::new(move |o| {
+        let _ = tx.send(o);
+    }));
+    let outcome = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    placed
+        .parse_for(Target::Resource(0), &mut store, "normal", &[], outcome)
+        .unwrap();
+    assert_eq!(store.entropy_draws(), 1);
+    assert_eq!(placed.ambient_taint(""), (false, false));
+    assert!(!placed.abandoned_work_in_flight());
+
+    // Abandoned turn while running: reports in flight until done, then flushes counts once.
+    let Answer::Later(req) = placed
+        .answer_for(Target::Resource(1), &mut store, "slow", &[])
+        .unwrap()
+    else {
+        panic!("worker turn");
+    };
+    let Dispatch::Run(Work::Later(work)) = placed.dispatch(req.continuation.unwrap(), &store)
+    else {
+        panic!("worker work");
+    };
+    let (tx, rx) = channel();
+    work(Reply::new(move |o| {
+        let _ = tx.send(o);
+    }));
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    placed.forgotten(&store, &[]);
+    assert!(
+        placed.abandoned_work_in_flight(),
+        "still running on owner thread"
+    );
+    assert_eq!(placed.ambient_taint(""), (false, false));
+
+    release_tx.send(()).unwrap();
+    let outcome = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(!placed.abandoned_work_in_flight());
+    assert_eq!(placed.ambient_taint(""), (true, true));
+    placed.dropped_reply(&mut store, &outcome);
+    assert_eq!((store.entropy_draws(), store.clock_reads()), (3, 1));
+    // A second dropped_reply call must not double-count the same turn.
+    placed.dropped_reply(&mut store, &outcome);
+    assert_eq!((store.entropy_draws(), store.clock_reads()), (3, 1));
+}

@@ -1213,6 +1213,141 @@ component App
     assert!(!body.contains("type=\"module\""), "activate=never: {body}");
 }
 
+/// A let-go worker turn that drew randomness and stashed it in module state
+/// must still mark the render as having drawn, even when the executor drops
+/// the turn's reply before `Runner::fulfill` sees it (LLP 1069.005 D2).
+#[test]
+fn a_let_go_worker_turn_draw_marks_the_render_as_having_drawn() {
+    use std::net::TcpListener;
+    use std::sync::mpsc::{channel, Receiver, Sender};
+
+    struct Gate {
+        url: String,
+        grants: String,
+        release: Option<Sender<()>>,
+    }
+    impl DataSource for Gate {
+        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(source.into()))
+        }
+        fn grants(&self) -> &str {
+            &self.grants
+        }
+        fn answer(
+            &mut self,
+            _: &mut Store,
+            source: &str,
+            _: &[Value],
+        ) -> Result<Answer, DataError> {
+            assert_eq!(source, "gate");
+            Ok(Answer::Later(
+                Request::get(&self.url).independent_http(4096),
+            ))
+        }
+        fn parse(
+            &mut self,
+            _: &mut Store,
+            _: &str,
+            _: &[Value],
+            _: Outcome,
+        ) -> Result<Answer, DataError> {
+            Ok(Answer::Now(Value::str("second")))
+        }
+        fn forgotten(&mut self, _: &Store, _: &[exact_runner::InFlight<'_>]) {
+            if let Some(release) = self.release.take() {
+                let _ = release.send(());
+            }
+        }
+    }
+
+    struct WorkerLeak {
+        started: Option<Sender<()>>,
+        release: Option<Receiver<()>>,
+        kept: String,
+    }
+    impl DataSource for WorkerLeak {
+        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(source.into()))
+        }
+        fn answer(
+            &mut self,
+            store: &mut Store,
+            source: &str,
+            args: &[Value],
+        ) -> Result<Answer, DataError> {
+            assert_eq!(source, "leak");
+            if args.first() == Some(&Value::str("")) {
+                if let Some(started) = self.started.take() {
+                    let _ = started.send(());
+                }
+                if let Some(release) = self.release.take() {
+                    let _ = release.recv_timeout(Duration::from_secs(5));
+                }
+                store.observe_entropy();
+                self.kept = "secret-draw".into();
+                return Ok(Answer::Now(Value::str("first-answer")));
+            }
+            Ok(Answer::Now(Value::str(&self.kept)))
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (started_tx, started_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 512];
+        let _ = stream.read(&mut buf);
+        let _ = started_rx.recv_timeout(Duration::from_secs(5));
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecond");
+    });
+
+    let plan = contract::compile(
+        "component App\n  resource phase = gate() as shape string else empty()\n  resource value = leak(phase) as shape string else empty()\n  view\n    text value\n",
+    )
+    .unwrap();
+    let started_tx = std::sync::Mutex::new(Some(started_tx));
+    let release_tx = std::sync::Mutex::new(Some(release_tx));
+    let release_rx = std::sync::Mutex::new(Some(release_rx));
+    let rendered = render(
+        &plan,
+        &|| {
+            let gate = Gate {
+                url: format!("http://127.0.0.1:{port}/gate"),
+                grants: format!("net.fetch http://127.0.0.1:{port}\n"),
+                release: release_tx.lock().unwrap().take(),
+            };
+            let worker = exact_data::Placed::new(
+                WorkerLeak {
+                    started: started_tx.lock().unwrap().take(),
+                    release: release_rx.lock().unwrap().take(),
+                    kept: String::new(),
+                },
+                exact_runner::Placement::Worker,
+            );
+            exact_data::Mixed::new(gate, worker, &["gate"], &["leak"]).unwrap()
+        },
+        Default::default(),
+        "/",
+        &Site::default(),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(rendered.settled, Settled::Complete);
+    assert!(
+        rendered.document.root.contains("secret-draw"),
+        "expected leaked draw in rendered page: {}",
+        rendered.document.root
+    );
+    assert!(
+        rendered.drew,
+        "let-go worker draw leaked into the rendered page and must taint the render"
+    );
+}
+
 /// A dist directory, removed when dropped.
 struct Dist(std::path::PathBuf);
 

@@ -101,6 +101,9 @@ fn ec(state: &mut HostState, op: u32, a: &str, data: &[u8]) -> Result<String, St
         Ok(format!("{{\"private\":{private},\"public\":{public}}}"))
     };
     match op {
+        2 | 3 if store_ptr.is_none() && state.between_answers && !state.in_background => {
+            Err(super::door::no_store("crypto"))
+        }
         2 => {
             let p = c::generate_p256(store, a == "1").map_err(message)?;
             pair(state, p)

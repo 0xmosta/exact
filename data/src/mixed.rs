@@ -131,6 +131,12 @@ pub struct Mixed<J, R> {
     delivery_phases: BTreeMap<u64, bool>,
     delivery_routes: BTreeMap<u64, u64>,
     stages: HashMap<(Key, Option<u64>), VecDeque<Stage>>,
+    turn_obs: HashMap<u64, (bool, usize, usize)>,
+    delivery_obs: HashMap<u64, (usize, usize)>,
+    abandoned_draws: usize,
+    abandoned_clocks: usize,
+    abandoned_clock: [bool; 2],
+    abandoned_entropy: [bool; 2],
     logs: Vec<String>,
     more: HashMap<Target, Vec<Request>>,
     /// The sources whose overlay a worker owns, said once each.
@@ -271,6 +277,12 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             delivery_phases: BTreeMap::new(),
             delivery_routes: BTreeMap::new(),
             stages: HashMap::new(),
+            turn_obs: HashMap::new(),
+            delivery_obs: HashMap::new(),
+            abandoned_draws: 0,
+            abandoned_clocks: 0,
+            abandoned_clock: [false; 2],
+            abandoned_entropy: [false; 2],
             logs: Vec::new(),
             more: HashMap::new(),
             told_overlay: BTreeSet::new(),
@@ -542,6 +554,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 outcome,
             ),
         };
+        self.record_turn_obs(token, rust, &local);
         let outcome = envelope::encode_optional(result, vec![], &mut local, Vec::new());
         Dispatch::Run(Work::Now(Box::new(move || outcome)))
     }
@@ -599,11 +612,17 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     }
 
     fn ambient_taint(&self, source: &str) -> (bool, bool) {
-        match self.owner(source) {
-            Ok(true) => self.rust.ambient_taint(source),
-            Ok(false) => self.javascript.ambient_taint(source),
-            Err(_) => (false, false),
-        }
+        self.mixed_ambient_taint(source)
+    }
+
+    fn dropped_reply(&mut self, store: &mut Store, outcome: &Outcome) {
+        self.flush_abandoned(store);
+        self.javascript.dropped_reply(store, outcome);
+        self.rust.dropped_reply(store, outcome);
+    }
+
+    fn abandoned_work_in_flight(&self) -> bool {
+        self.javascript.abandoned_work_in_flight() || self.rust.abandoned_work_in_flight()
     }
 
     fn take_logs(&mut self) -> Vec<String> {
@@ -805,6 +824,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     }
 
     fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
+        self.flush_abandoned(store);
         if self.deliveries.contains_key(&token) {
             return self.start_delivery(token, store);
         }
@@ -845,6 +865,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     }
 
     fn release(&mut self, store: &Store) -> Vec<(u64, Dispatch)> {
+        self.flush_abandoned(store);
         let mut released = Vec::new();
         let deliveries: Vec<_> = self
             .deliveries
@@ -995,6 +1016,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
                 .collect();
             let grants = self.child_grants(rust);
             let mut local = store.clone();
+            let (before_draws, before_clocks) = (local.entropy_draws(), local.clock_reads());
             local.with_grants(&grants, |scoped| {
                 if rust {
                     self.rust.forgotten(scoped, &view);
@@ -1002,13 +1024,19 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
                     self.javascript.forgotten(scoped, &view);
                 }
             });
+            store.observe_entropy_draws(local.entropy_draws().saturating_sub(before_draws));
+            store.observe_clock_reads(local.clock_reads().saturating_sub(before_clocks));
         }
+        self.abandon_unlisted_turns();
+        self.flush_abandoned(store);
     }
 
     fn discard(&mut self, token: u64) {
+        self.take_turn_obs(token, false);
         if let Some((kept, _)) = self.deliveries.remove(&token) {
             self.delivery_waiters.remove(&token);
             self.delivery_phases.remove(&kept);
+            self.take_delivery_obs(kept, false);
             return;
         }
         for set in &mut self.sets {
@@ -1034,6 +1062,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
                     };
                     set.busy = false;
                     self.delivery_phases.remove(&kept);
+                    self.take_delivery_obs(kept, false);
                     let routed = self.delivery_routes.remove(&token);
                     if let Some(child) = child.or(routed) {
                         self.javascript.discard(child);
@@ -1292,6 +1321,10 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
                 ));
             }
             Some(false) => {
+                self.take_delivery_obs(token, envelope::is_turn(&outcome));
+                if !envelope::is_turn(&outcome) {
+                    self.flush_abandoned(store);
+                }
                 let mut logs = Vec::new();
                 let answer =
                     store.with_grants(&grants, |store| envelope::apply(outcome, store, &mut logs));

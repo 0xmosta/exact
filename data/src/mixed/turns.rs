@@ -34,8 +34,109 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 self.delivery_phases.clear();
                 self.delivery_routes.clear();
             }
+            self.abandon_turn_obs(|_, owner| owner == rust);
+            if !rust {
+                self.abandon_all_deliveries();
+            }
             let child: &dyn DataSource = if rust { &self.rust } else { &self.javascript };
             self.generations[at] = child.module_identity("").map(|m| m.instance());
+        }
+    }
+
+    pub(super) fn record_turn_obs(&mut self, token: u64, rust: bool, local: &Store) {
+        let (draws, clocks) = (local.entropy_draws(), local.clock_reads());
+        if draws > 0 || clocks > 0 {
+            self.turn_obs.insert(token, (rust, draws, clocks));
+        }
+    }
+
+    pub(super) fn record_delivery_obs(&mut self, kept: u64, local: &Store) {
+        let (draws, clocks) = (local.entropy_draws(), local.clock_reads());
+        if draws > 0 || clocks > 0 {
+            self.delivery_obs.insert(kept, (draws, clocks));
+        }
+    }
+
+    pub(super) fn take_turn_obs(&mut self, token: u64, parsed: bool) {
+        if let Some((rust, draws, clocks)) = self.turn_obs.remove(&token) {
+            if !parsed {
+                self.record_abandoned_obs(rust, draws, clocks);
+            }
+        }
+    }
+
+    pub(super) fn take_delivery_obs(&mut self, kept: u64, parsed: bool) {
+        if let Some((draws, clocks)) = self.delivery_obs.remove(&kept) {
+            if !parsed {
+                self.record_abandoned_obs(false, draws, clocks);
+            }
+        }
+    }
+
+    pub(super) fn abandon_turn_obs(&mut self, pred: impl Fn(u64, bool) -> bool) {
+        let gone: Vec<u64> = self
+            .turn_obs
+            .iter()
+            .filter_map(|(&token, &(rust, _, _))| pred(token, rust).then_some(token))
+            .collect();
+        for token in gone {
+            self.take_turn_obs(token, false);
+        }
+    }
+
+    pub(super) fn abandon_all_deliveries(&mut self) {
+        for (_, (draws, clocks)) in std::mem::take(&mut self.delivery_obs) {
+            self.record_abandoned_obs(false, draws, clocks);
+        }
+    }
+
+    pub(super) fn abandon_unlisted_turns(&mut self) {
+        let live: HashSet<u64> = self
+            .stages
+            .values()
+            .flatten()
+            .filter_map(|s| match s {
+                Stage::Turn(t) => Some(*t),
+                Stage::Yielded(_) => None,
+            })
+            .collect();
+        self.abandon_turn_obs(|token, _| !live.contains(&token));
+    }
+
+    fn record_abandoned_obs(&mut self, rust: bool, draws: usize, clocks: usize) {
+        self.abandoned_draws = self.abandoned_draws.saturating_add(draws);
+        self.abandoned_clocks = self.abandoned_clocks.saturating_add(clocks);
+        self.abandoned_entropy[rust as usize] |= draws > 0;
+        self.abandoned_clock[rust as usize] |= clocks > 0;
+    }
+
+    pub(super) fn flush_abandoned(&mut self, store: &Store) {
+        store.observe_entropy_draws(std::mem::take(&mut self.abandoned_draws));
+        store.observe_clock_reads(std::mem::take(&mut self.abandoned_clocks));
+    }
+
+    pub(super) fn mixed_ambient_taint(&self, source: &str) -> (bool, bool) {
+        if source.is_empty() {
+            let (jc, je) = self.javascript.ambient_taint("");
+            let (rc, re) = self.rust.ambient_taint("");
+            return (
+                jc || rc || self.abandoned_clock[0] || self.abandoned_clock[1],
+                je || re || self.abandoned_entropy[0] || self.abandoned_entropy[1],
+            );
+        }
+        match self.owner(source) {
+            Ok(rust) => {
+                let (c, e) = if rust {
+                    self.rust.ambient_taint(source)
+                } else {
+                    self.javascript.ambient_taint(source)
+                };
+                (
+                    c || self.abandoned_clock[rust as usize],
+                    e || self.abandoned_entropy[rust as usize],
+                )
+            }
+            Err(_) => (false, false),
         }
     }
 
@@ -63,6 +164,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             .javascript
             .module_delivery(&mut local, kept, outcome)
             .map(|request| request.map_or(Answer::Now(Value::Unit), Answer::Later));
+        self.record_delivery_obs(kept, &local);
         let outcome = envelope::encode(result, &mut local, vec![]);
         Dispatch::Run(Work::Now(Box::new(move || outcome)))
     }
@@ -245,7 +347,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 self.stages.remove(&k);
             }
             return match stage {
-                Some(Stage::Turn(_)) => {
+                Some(Stage::Turn(token)) => {
                     // The reserved turn ended, however it ended.
                     self.sets[set].busy = false;
                     let child = match self.sets[set].running.take() {
@@ -265,6 +367,10 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                             )
                         })
                     } else {
+                        self.take_turn_obs(token, envelope::is_turn(&outcome));
+                        if !envelope::is_turn(&outcome) {
+                            self.flush_abandoned(store);
+                        }
                         let mut logs = Vec::new();
                         let answer = store.with_grants(&grants, |store| {
                             envelope::apply_optional(outcome, store, &mut logs, &mut Vec::new())

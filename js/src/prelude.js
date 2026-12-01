@@ -159,7 +159,7 @@
   if (binary.gateDecode && host(11, "", "0") !== undefined) global.__exact_gate_decode = binary.gateDecode;
   var initializing = true; // until the executor first calls in
   function answerOnly(api) {
-    if (!currentCall || currentCall.status !== "pending")
+    if (!currentCall || currentCall.status !== "pending" || (currentCall.letGo ? !(work && work.inModuleTurn()) : currentCall.replied))
       throw new Error(
         api +
           " is unavailable " +
@@ -1086,7 +1086,7 @@
     return rejected.trim();
   };
   global.__exact_let_go = function (failed, message) {
-    work.setTurn(null);
+    currentCall = null; work.setTurn(null);
     // A let-go call's compression so failed is settled, and what is queued
     // behind it issued; the call keeps its other storage (LLP 1069.002
     // A1.5). Said so, and the caller delivers on.

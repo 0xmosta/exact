@@ -118,12 +118,15 @@ impl<D: DataSource + 'static> Placed<D> {
             return;
         };
         self.running = Some(Running::Delivery { kept });
+        let record = Arc::new(TurnRecord::default());
+        self.delivery_records.insert(kept, record.clone());
         let unsent = owner.lock().unwrap().turn(Job::KeptReply {
             token: child,
             outcome,
             snapshot: envelope::snapshot(store, &self.grants),
             clock: store.clock_ms(),
             epoch: store.epoch_at_zero(),
+            guard: TurnGuard(record),
             reply,
         });
         drop(unsent);

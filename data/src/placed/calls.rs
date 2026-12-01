@@ -111,6 +111,12 @@ impl<D: DataSource + 'static> Placed<D> {
         }
         if let Some(Stage::Turn(token)) = &stage {
             self.turn_ended(*token);
+            if let Some(record) = self.turn_records.remove(token) {
+                if !envelope::is_turn(&outcome) {
+                    self.abandoned.push(record);
+                    self.flush_abandoned(store);
+                }
+            }
         }
         match stage {
             Some(Stage::Turn(_)) => {

@@ -149,6 +149,9 @@ fn get_key(state: &HostState, handle: u64) -> Result<&NativeKey, String> {
 }
 
 fn fill_os_random(state: &mut HostState, out: &mut [u8]) -> Result<(), String> {
+    if state.store.is_none() && state.between_answers && !state.in_background {
+        return Err(crate::door::no_store("crypto"));
+    }
     SystemRandom::new()
         .fill(out)
         .map_err(|_| "OperationError: OS randomness unavailable".to_string())?;

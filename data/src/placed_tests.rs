@@ -720,6 +720,7 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                         snapshot: Vec::new(),
                         clock: 0.0,
                         epoch: 0.0,
+                        guard: TurnGuard(Arc::new(TurnRecord::default())),
                         reply,
                     };
                     let _ = coalesced.turn(job(Reply::new(|_| {})));

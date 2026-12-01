@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
+use worker::{TurnGuard, TurnRecord};
 
 fn unavailable(message: impl Into<String>) -> DataError {
     DataError::Unavailable(message.into())
@@ -43,6 +44,7 @@ enum Job {
         clock: f64,
         /// The launch wall-clock epoch at `clock == 0` (`Store::epoch_at_zero`).
         epoch: f64,
+        guard: TurnGuard,
         reply: Reply,
     },
     Resume {
@@ -56,6 +58,7 @@ enum Job {
         snapshot: Vec<(String, Vec<u8>)>,
         clock: f64,
         epoch: f64,
+        guard: TurnGuard,
         reply: Reply,
     },
     /// What is still in flight, after a commit that let requests go: the
@@ -72,6 +75,7 @@ enum Job {
         snapshot: Vec<(String, Vec<u8>)>,
         clock: f64,
         epoch: f64,
+        guard: TurnGuard,
         reply: Reply,
     },
 }
@@ -333,6 +337,15 @@ pub struct Placed<D> {
     storage_changed: Arc<std::sync::atomic::AtomicBool>,
     ambient_clock: Arc<std::sync::atomic::AtomicBool>,
     ambient_entropy: Arc<std::sync::atomic::AtomicBool>,
+    /// Dispatched turns and kept deliveries whose envelopes have not yet been parsed.
+    turn_records: HashMap<u64, Arc<TurnRecord>>,
+    delivery_records: HashMap<u64, Arc<TurnRecord>>,
+    /// Turns let go or discarded before their envelopes were parsed.
+    abandoned: Vec<Arc<TurnRecord>>,
+    abandoned_draws: usize,
+    abandoned_clocks: usize,
+    abandoned_clock: bool,
+    abandoned_entropy: bool,
     /// The sources the journal said don't overlay on the owner thread.
     told_overlay: std::collections::BTreeSet<String>,
 }
@@ -371,6 +384,13 @@ impl<D: DataSource + 'static> Placed<D> {
             storage_changed: Default::default(),
             ambient_clock: Default::default(),
             ambient_entropy: Default::default(),
+            turn_records: HashMap::new(),
+            delivery_records: HashMap::new(),
+            abandoned: Vec::new(),
+            abandoned_draws: 0,
+            abandoned_clocks: 0,
+            abandoned_clock: false,
+            abandoned_entropy: false,
             app_id: source.app_id().to_string(),
             grants: source.grants().to_string(),
             preloads: source.preloads().to_vec(),
@@ -514,10 +534,30 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             .inner
             .as_ref()
             .map_or((false, false), |inner| inner.ambient_taint(source));
+        let (ac, ae) = self.abandoned_taint();
         (
-            ic || self.ambient_clock.load(Ordering::Acquire),
-            ie || self.ambient_entropy.load(Ordering::Acquire),
+            ic || self.ambient_clock.load(Ordering::Acquire) || ac,
+            ie || self.ambient_entropy.load(Ordering::Acquire) || ae,
         )
+    }
+
+    fn dropped_reply(&mut self, store: &mut Store, outcome: &Outcome) {
+        if self.owner.is_some() {
+            self.flush_abandoned(store);
+        } else if let Some(inner) = self.inner.as_mut() {
+            inner.dropped_reply(store, outcome);
+        }
+    }
+
+    fn abandoned_work_in_flight(&self) -> bool {
+        self.abandoned
+            .iter()
+            .any(|record| !record.done.load(Ordering::Acquire))
+            || (self.owner.is_none()
+                && self
+                    .inner
+                    .as_ref()
+                    .is_some_and(DataSource::abandoned_work_in_flight))
     }
 
     /// The wrapper's envelope lines, plus the inline module's journal.
@@ -883,6 +923,17 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                 stages.push_back(Stage::Turn(live[k].expect("a recorded call")));
             }
         }
+        let live_turns: HashSet<u64> = self
+            .stages
+            .values()
+            .flatten()
+            .filter_map(|s| match s {
+                Stage::Turn(t) => Some(*t),
+                Stage::Yielded { .. } => None,
+            })
+            .collect();
+        self.abandon_turns(|t| !live_turns.contains(&t));
+        self.flush_abandoned(store);
         if let Some(owner) = &self.owner {
             let view: Vec<Flight> = in_flight
                 .iter()
@@ -925,6 +976,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
     }
 
     fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
+        self.flush_abandoned(store);
         if let Some(slot) = self.deliveries.get(&token) {
             let outcome = slot.lock().unwrap().take();
             let Some(outcome) = outcome else {
@@ -992,6 +1044,9 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         owner.lock().unwrap().unqueued.insert(token, key);
         // An abandoned closure (the host drops it unrun) leaves no entry.
         let guard = Unqueued(owner.clone(), token);
+        let record = Arc::new(TurnRecord::default());
+        self.turn_records.insert(token, record.clone());
+        let turn_guard = TurnGuard(record);
         Dispatch::Run(Work::Later(Box::new(move |reply| {
             let _guard = guard;
             let job = match outcome {
@@ -1003,6 +1058,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     snapshot,
                     clock,
                     epoch,
+                    guard: turn_guard,
                     reply,
                 },
                 Some((fetch, continuation, outcome)) => Job::Resume {
@@ -1016,6 +1072,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     snapshot,
                     clock,
                     epoch,
+                    guard: turn_guard,
                     reply,
                 },
             };
@@ -1033,6 +1090,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
     }
 
     fn release(&mut self, store: &Store) -> Vec<(u64, Dispatch)> {
+        self.flush_abandoned(store);
         let ready: Vec<_> = self
             .deliveries
             .iter()
@@ -1073,6 +1131,14 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         if let Some(kept) = self.deliveries_of.get(&token).copied() {
             self.delivery_ended(kept);
             self.kept.remove(&kept);
+            if let Some(record) = self.delivery_records.remove(&kept) {
+                self.abandoned.push(record);
+                self.sweep_abandoned();
+            }
+        }
+        if let Some(record) = self.turn_records.remove(&token) {
+            self.abandoned.push(record);
+            self.sweep_abandoned();
         }
         if self.deliveries.remove(&token).is_some() {
             self.delivery_waiters.remove(&token);
@@ -1216,6 +1282,12 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             // The delivery's envelope is back, whatever it holds: the Store
             // is free before it is applied, so a failing apply cannot hold it.
             self.delivery_ended(token);
+            if let Some(record) = self.delivery_records.remove(&token) {
+                if !envelope::is_turn(&outcome) {
+                    self.abandoned.push(record);
+                    self.flush_abandoned(store);
+                }
+            }
             envelope::apply(outcome, store, &mut self.logs)?;
             return Ok(None);
         };

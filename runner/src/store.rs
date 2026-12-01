@@ -819,8 +819,17 @@ impl Store {
     /// device read like any other, and one bake compiles no value for, since
     /// that value would be one draw shared by every install.
     pub fn observe_entropy(&self) {
-        self.observe_external_read();
-        self.entropy.set(self.entropy.get() + 1);
+        self.observe_entropy_draws(1);
+    }
+
+    /// Record `count` draws of secure randomness at once (for example from a
+    /// let-go worker turn whose reply was dropped).
+    pub fn observe_entropy_draws(&self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.reads.set(self.reads.get().saturating_add(count));
+        self.entropy.set(self.entropy.get().saturating_add(count));
     }
 
     /// How many draws of secure randomness so far.
@@ -831,7 +840,16 @@ impl Store {
     /// Record an ambient clock read (LLP 1195.000 D2.2). Distinct from
     /// [`Self::observe_external_read`] and [`Self::observe_entropy`].
     pub fn observe_clock(&self) {
-        self.clock_reads.set(self.clock_reads.get() + 1);
+        self.observe_clock_reads(1);
+    }
+
+    /// Record `count` ambient clock reads at once.
+    pub fn observe_clock_reads(&self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.clock_reads
+            .set(self.clock_reads.get().saturating_add(count));
     }
 
     /// How many ambient clock reads so far.

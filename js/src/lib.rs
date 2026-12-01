@@ -351,6 +351,8 @@ struct HostState {
     /// Delivering between answers (a background round, a let-go call's
     /// steps): there is no store, and storage is not refused as at bake.
     between_answers: bool,
+    /// Delivering a background storage round, where draws are allowed without a store.
+    in_background: bool,
     storage_changed: bool,
     /// How much of module work may yet settle a waiting answer: kept
     /// requests in flight and live answers' steps they left (op 21,
