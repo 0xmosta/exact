@@ -209,10 +209,13 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
     override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) = later(name, args, null, Cause.none, reply)
     override fun later(name: String, args: JSONObject, preferred: Any?, cause: Cause, reply: (JSONObject) -> Unit) = when (name) {
         "has", "changeCount" -> probe(name, args, cause.request, reply)
-        "write", "writeText" -> writer.later(name, args, reply)
+        "write", "writeText" -> writer.later(name, args, cause.request, reply)
         else -> read(name, cause.request, reply)
     }
-    override fun cancel(request: Int) { pending.remove(request)?.invoke() }
+    override fun cancel(request: Int) {
+        pending.remove(request)?.invoke()
+        writer.cancel(request)
+    }
     override fun paused() { if (destroyed) return; paused = true; fgEpoch++; abortEntry() }
     override fun resumed() {
         if (destroyed) return

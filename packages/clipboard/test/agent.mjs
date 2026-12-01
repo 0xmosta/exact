@@ -22,13 +22,12 @@ const texts = async (s) => {
   const text = (n) => n.props?.text ?? n.children.map((c) => text(byId.get(c))).join('');
   return Object.fromEntries(nodes.filter((n) => n.props?.testId).map((n) => [n.props.testId, text(n)]));
 };
-/** What Android answers where it differs from the other hosts: the image and HTML writes it does not make yet
+/** What Android answers where it differs from the other hosts: the image writes it does not make yet
  * (expo/exact#1588). */
 const ON_ANDROID = {
-  supports: 'image/png=false text/plain=true text/html=false image/svg+xml=false',
+  supports: 'image/png=false text/plain=true text/html=true image/svg+xml=false',
   ...Object.fromEntries(['png', 'png-bytes', 'apng', 'both', 'bad', 'large', 'overflow']
     .map(k => [k, ['NotAllowedError: clipboard.write: NotAllowedError: Type image/png not supported on write.', null]])),
-  ...Object.fromEntries(['html', 'html-only'].map(k => [k, ['NotAllowedError: clipboard.write: NotAllowedError: Type text/html not supported on write.', null]])),
 };
 const expected = (host, kind, answer, landed) => host === 'android' && ON_ANDROID[kind] ? ON_ANDROID[kind] : [answer, landed];
 

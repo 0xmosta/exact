@@ -1,0 +1,610 @@
+[
+ {
+  "name": "fixture html",
+  "input": "<p><b onclick=\"void 0\">R\u00e9sum\u00e9</b> <a href=\"javascript:void(0)\">note</a><script type=\"application/json\">discard</script></p>",
+  "android": {
+   "html": "<p><b>R\u00e9sum\u00e9</b> <a>note</a></p>",
+   "text": "R\u00e9sum\u00e9 note"
+  },
+  "web": "<p><b>R\u00e9sum\u00e9</b> <a>note</a></p>",
+  "apple": "<p><b>R\u00e9sum\u00e9</b> <a>note</a></p>"
+ },
+ {
+  "name": "fixture html-only, hidden body",
+  "input": "<html><body hidden><b>private draft</b></body></html>",
+  "android": {
+   "html": "",
+   "text": ""
+  },
+  "web": "",
+  "apple": ""
+ },
+ {
+  "name": "formatting and a list",
+  "input": "<h1>Title</h1><p>One <em>two</em> <strong>three</strong></p><ul><li>a</li><li>b</li></ul>",
+  "android": {
+   "html": "<h1>Title</h1><p>One <em>two</em> <strong>three</strong></p><ul><li>a</li><li>b</li></ul>",
+   "text": "Title\nOne two three\na\nb"
+  },
+  "web": "<h1>Title</h1><p>One <em>two</em> <strong>three</strong></p><ul><li>a</li><li>b</li></ul>",
+  "apple": "<h1>Title</h1><p>One <em>two</em> <strong>three</strong></p><ul><li>a</li><li>b</li></ul>"
+ },
+ {
+  "name": "implied li and p closes",
+  "input": "<ul><li>a<li>b</ul><p>c<p>d",
+  "android": {
+   "html": "<ul><li>a</li><li>b</li></ul><p>c</p><p>d</p>",
+   "text": "a\nb\nc\nd"
+  },
+  "web": "<ul><li>a</li><li>b</li></ul><p>c</p><p>d</p>",
+  "apple": "<ul><li>a</li><li>b</li></ul><p>c</p><p>d</p>"
+ },
+ {
+  "name": "implied dd and dt closes",
+  "input": "<dl><dt>term<dd>meaning</dl>",
+  "android": {
+   "html": "<dl><dt>term</dt><dd>meaning</dd></dl>",
+   "text": "term\nmeaning"
+  },
+  "web": "<dl><dt>term</dt><dd>meaning</dd></dl>",
+  "apple": "<dl><dt>term</dt><dd>meaning</dd></dl>"
+ },
+ {
+  "name": "a block closes its paragraph",
+  "input": "<p>a<div>b</div>",
+  "android": {
+   "html": "<p>a</p><div>b</div>",
+   "text": "a\nb"
+  },
+  "web": "<p>a</p><div>b</div>",
+  "apple": "<p>a</p><div>b</div>"
+ },
+ {
+  "name": "a block inside an element inside p",
+  "input": "<p><b>a<div>b</div></b></p>",
+  "android": {
+   "refused": "a block inside an element inside <p>"
+  },
+  "web": "<p><b>a</b></p><div><b>b</b></div><p></p>",
+  "apple": "<p><b>a<div>b</div></b></p>"
+ },
+ {
+  "name": "hidden p closed by the next p",
+  "input": "<p hidden>a<p>b",
+  "android": {
+   "html": "<p>b</p>",
+   "text": "b"
+  },
+  "web": "<p>b</p>",
+  "apple": "<p>b</p>"
+ },
+ {
+  "name": "misnested formatting",
+  "input": "<b><p></b>x",
+  "android": {
+   "refused": "</b> does not close the current element"
+  },
+  "web": "<b></b><p><b></b>x</p>",
+  "apple": "<b></b><p>x</p>"
+ },
+ {
+  "name": "hidden span around a paragraph",
+  "input": "<span hidden><p>secret</span>public",
+  "android": {
+   "refused": "</span> does not close the current element"
+  },
+  "web": "",
+  "apple": "public"
+ },
+ {
+  "name": "hidden div",
+  "input": "<div hidden>a</div>b",
+  "android": {
+   "html": "b",
+   "text": "b"
+  },
+  "web": "b",
+  "apple": "b"
+ },
+ {
+  "name": "stray paragraph end",
+  "input": "<p>a<div>b</div></p>",
+  "android": {
+   "refused": "</p> does not close the current element"
+  },
+  "web": "<p>a</p><div>b</div><p></p>",
+  "apple": "<p>a</p><div>b</div>"
+ },
+ {
+  "name": "heading inside a heading",
+  "input": "<h1>a<h2>b</h2></h1>",
+  "android": {
+   "refused": "a heading inside a heading"
+  },
+  "web": "<h1>a</h1><h2>b</h2>",
+  "apple": "<h1>a<h2>b</h2></h1>"
+ },
+ {
+  "name": "link inside a link",
+  "input": "<a href=\"https://a.example\">a<a href=\"https://b.example\">b</a></a>",
+  "android": {
+   "refused": "a link inside a link"
+  },
+  "web": "<a href=\"https://a.example\">a</a><a href=\"https://b.example\">b</a>",
+  "apple": "<a href=\"https://a.example\">a</a><a href=\"https://b.example\">b</a>"
+ },
+ {
+  "name": "script end tag with a space",
+  "input": "<script>x</script >y",
+  "android": {
+   "html": "y",
+   "text": "y"
+  },
+  "web": "y",
+  "apple": "<p>y</p>"
+ },
+ {
+  "name": "script end tag look-alike",
+  "input": "<script>a</scriptx>b</script>c",
+  "android": {
+   "html": "c",
+   "text": "c"
+  },
+  "web": "c",
+  "apple": "<p>c</p>"
+ },
+ {
+  "name": "script with an escape",
+  "input": "<script><!--<script></script>x</script>z",
+  "android": {
+   "refused": "<!-- inside <script>"
+  },
+  "web": "z",
+  "apple": "<p>xz</p>"
+ },
+ {
+  "name": "style",
+  "input": "<style>p{color:red}</style>t",
+  "android": {
+   "html": "t",
+   "text": "t"
+  },
+  "web": "t",
+  "apple": "<p>t</p>"
+ },
+ {
+  "name": "title",
+  "input": "<title>x</title>y",
+  "android": {
+   "html": "y",
+   "text": "y"
+  },
+  "web": "y",
+  "apple": "<p>y</p>"
+ },
+ {
+  "name": "textarea",
+  "input": "<textarea><b>x</b></textarea>",
+  "android": {
+   "html": "",
+   "text": ""
+  },
+  "web": "",
+  "apple": ""
+ },
+ {
+  "name": "noscript",
+  "input": "<noscript><b>x</b></noscript>y",
+  "android": {
+   "refused": "<noscript>"
+  },
+  "web": "<b>x</b>y",
+  "apple": "y"
+ },
+ {
+  "name": "comment",
+  "input": "a<!-- hidden -->b",
+  "android": {
+   "html": "ab",
+   "text": "ab"
+  },
+  "web": "ab",
+  "apple": "<p>ab</p>"
+ },
+ {
+  "name": "abrupt comment",
+  "input": "a<!-->b",
+  "android": {
+   "refused": "an abruptly closed comment"
+  },
+  "web": "ab",
+  "apple": "<p>a</p>"
+ },
+ {
+  "name": "comment closed by --!>",
+  "input": "a<!--x--!>b-->c",
+  "android": {
+   "refused": "a comment closed by --!>"
+  },
+  "web": "ab--&gt;c",
+  "apple": "<p>ab--&gt;c</p>"
+ },
+ {
+  "name": "unterminated comment",
+  "input": "a<!--x",
+  "android": {
+   "refused": "an unterminated comment"
+  },
+  "web": "a",
+  "apple": "<p>a</p>"
+ },
+ {
+  "name": "CDATA",
+  "input": "a<![CDATA[x]]>b",
+  "android": {
+   "refused": "CDATA, a processing instruction or a bogus comment"
+  },
+  "web": "ab",
+  "apple": "<p>ab</p>"
+ },
+ {
+  "name": "CDATA in svg",
+  "input": "<svg><![CDATA[x]]></svg>y",
+  "android": {
+   "refused": "<svg>"
+  },
+  "web": "y",
+  "apple": "y"
+ },
+ {
+  "name": "math",
+  "input": "<math><mi>x</mi></math>y",
+  "android": {
+   "refused": "<math>"
+  },
+  "web": "y",
+  "apple": "y"
+ },
+ {
+  "name": "processing instruction",
+  "input": "a<?php echo 1 ?>b",
+  "android": {
+   "refused": "CDATA, a processing instruction or a bogus comment"
+  },
+  "web": "ab",
+  "apple": "<p>ab</p>"
+ },
+ {
+  "name": "doctype",
+  "input": "<!DOCTYPE html><p>x</p>",
+  "android": {
+   "html": "<p>x</p>",
+   "text": "x"
+  },
+  "web": "<p>x</p>",
+  "apple": "<p>x</p>"
+ },
+ {
+  "name": "href kinds",
+  "input": "<a href=\"https://example.com/?a=1&b=2\">q</a> <a href=\"mailto:a@example.com\">m</a> <a href=\"http:example.com\">h</a> <a href=\"ftp://example.com\">f</a> <a href=\"//example.com\">r</a>",
+  "android": {
+   "html": "<a href=\"https://example.com/?a=1&amp;b=2\">q</a> <a href=\"mailto:a@example.com\">m</a> <a>h</a> <a>f</a> <a>r</a>",
+   "text": "q m h f r"
+  },
+  "web": "<a href=\"https://example.com/?a=1&amp;b=2\">q</a> <a href=\"mailto:a@example.com\">m</a> <a>h</a> <a>f</a> <a>r</a>",
+  "apple": "<a href=\"https://example.com/?a=1&amp;b=2\">q</a> <a href=\"mailto:a@example.com\">m</a> <a>h</a> <a>f</a> <a>r</a>"
+ },
+ {
+  "name": "javascript href",
+  "input": "<a href=javascript:alert(1)>x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href with leading space",
+  "input": "<a href=\" https://example.com\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "first href wins",
+  "input": "<a href=\"javascript:1\" href=\"https://example.com\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "uppercase",
+  "input": "<A HREF='HTTPS://EXAMPLE.COM'>x</A><B>y</B>",
+  "android": {
+   "html": "<a href=\"HTTPS://EXAMPLE.COM\">x</a><b>y</b>",
+   "text": "xy"
+  },
+  "web": "<a href=\"HTTPS://EXAMPLE.COM\">x</a><b>y</b>",
+  "apple": "<a href=\"HTTPS://EXAMPLE.COM\">x</a><b>y</b>"
+ },
+ {
+  "name": "event and style attributes",
+  "input": "<b onclick=\"x\" style=\"color:red\">t</b>",
+  "android": {
+   "html": "<b>t</b>",
+   "text": "t"
+  },
+  "web": "<b>t</b>",
+  "apple": "<b>t</b>"
+ },
+ {
+  "name": "entity-encoded javascript",
+  "input": "<a href=\"&#x6A;avascript:alert(1)\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "entity-encoded https",
+  "input": "<a href=\"https&#58;//example.com\">x</a>",
+  "android": {
+   "html": "<a href=\"https://example.com\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"https://example.com\">x</a>",
+  "apple": "<a href=\"https://example.com\">x</a>"
+ },
+ {
+  "name": "legacy reference before = in an attribute",
+  "input": "<a href=\"https://example.com/?x=1&copy=2\">x</a>",
+  "android": {
+   "html": "<a href=\"https://example.com/?x=1&amp;copy=2\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"https://example.com/?x=1&amp;copy=2\">x</a>",
+  "apple": "<a href=\"https://example.com/?x=1&amp;copy=2\">x</a>"
+ },
+ {
+  "name": "character references in text",
+  "input": "&amp; &lt; &copy &copy; &notit &hellip; &#169; &#xA9; &#0; a&b",
+  "android": {
+   "html": "&amp; &lt; \u00a9 \u00a9 \u00acit \u2026 \u00a9 \u00a9 \ufffd a&amp;b",
+   "text": "& < \u00a9 \u00a9 \u00acit \u2026 \u00a9 \u00a9 \ufffd a&b"
+  },
+  "web": "&amp; &lt; \u00a9 \u00a9 \u00acit \u2026 \u00a9 \u00a9 \ufffd a&amp;b",
+  "apple": "<p>&amp; &lt; &amp;copy \u00a9 &amp;notit \u2026 \u00a9 \u00a9  a&amp;b</p>"
+ },
+ {
+  "name": "unknown named reference",
+  "input": "a &notin; b",
+  "android": {
+   "refused": "the character reference &notin;"
+  },
+  "web": "a \u2209 b",
+  "apple": "<p>a \u2209 b</p>"
+ },
+ {
+  "name": "C1 numeric reference",
+  "input": "a &#128; b",
+  "android": {
+   "refused": "a numeric reference to a C1 control"
+  },
+  "web": "a \u20ac b",
+  "apple": "<p>a \u0080 b</p>"
+ },
+ {
+  "name": "NUL",
+  "input": "a\u0000b",
+  "android": {
+   "refused": "NUL"
+  },
+  "web": "ab",
+  "apple": "<p>a b</p>"
+ },
+ {
+  "name": "lone surrogate",
+  "input": "a\ud800b",
+  "android": {
+   "html": "a\ufffdb",
+   "text": "a\ufffdb"
+  },
+  "web": "a\ud800b",
+  "apple": null
+ },
+ {
+  "name": "deep nesting",
+  "input": "<div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div>x</div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div>",
+  "android": {
+   "refused": "more than 256 elements deep"
+  },
+  "web": "<div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div>x</div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div>",
+  "apple": {
+   "message": "could not sanitize text/html",
+   "error": "NotAllowedError"
+  }
+ },
+ {
+  "name": "table",
+  "input": "<table><thead><tr><th>h1</th><th>h2</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table>",
+  "android": {
+   "html": "<table><thead><tr><th>h1</th><th>h2</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table>",
+   "text": "h1\th2\na\tb"
+  },
+  "web": "<table><thead><tr><th>h1</th><th>h2</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table>",
+  "apple": "<table><thead><tr><th>h1</th><th>h2</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table>"
+ },
+ {
+  "name": "row without a body",
+  "input": "<table><tr><td>a</td></tr></table>",
+  "android": {
+   "html": "<table><tr><td>a</td></tr></table>",
+   "text": "a"
+  },
+  "web": "<table><tbody><tr><td>a</td></tr></tbody></table>",
+  "apple": "<table><tr><td>a</td></tr></table>"
+ },
+ {
+  "name": "text directly in a table",
+  "input": "<table>x<tr><td>a</td></tr></table>",
+  "android": {
+   "refused": "text directly in <table>"
+  },
+  "web": "x<table><tbody><tr><td>a</td></tr></tbody></table>",
+  "apple": "<table>x<tr><td>a</td></tr></table>"
+ },
+ {
+  "name": "cell outside a table",
+  "input": "<td>x</td>y",
+  "android": {
+   "refused": "<td> outside its table part"
+  },
+  "web": "xy",
+  "apple": "<td>x</td>y"
+ },
+ {
+  "name": "table inside a hidden paragraph",
+  "input": "<p hidden>a<table><tr><td>b</td></tr></table>",
+  "android": {
+   "refused": "<table> inside <p>"
+  },
+  "web": "",
+  "apple": "<table><tr><td>b</td></tr></table>"
+ },
+ {
+  "name": "pre keeps its line breaks",
+  "input": "<pre>\nline one\n  two</pre>",
+  "android": {
+   "html": "<pre>line one\n  two</pre>",
+   "text": "line one\n  two"
+  },
+  "web": "<pre>line one\n  two</pre>",
+  "apple": "<pre>\nline one\n  two</pre>"
+ },
+ {
+  "name": "pre starting with two newlines",
+  "input": "<pre>\n\nx</pre>",
+  "android": {
+   "html": "<pre>\n\nx</pre>",
+   "text": "x"
+  },
+  "web": "<pre>\nx</pre>",
+  "apple": "<pre>\n\nx</pre>"
+ },
+ {
+  "name": "unknown elements drop their contents",
+  "input": "<font>x</font>y<img src=x alt=z>w<custom-el>c</custom-el>",
+  "android": {
+   "html": "yw",
+   "text": "yw"
+  },
+  "web": "yw",
+  "apple": "yw"
+ },
+ {
+  "name": "containers",
+  "input": "<main><section><article><header>h</header><p>p</p><footer>f</footer></article></section></main>",
+  "android": {
+   "html": "h<p>p</p>f",
+   "text": "h\np\nf"
+  },
+  "web": "h<p>p</p>f",
+  "apple": "h<p>p</p>f"
+ },
+ {
+  "name": "text after the body",
+  "input": "<body>a</body>b",
+  "android": {
+   "refused": "text after the body"
+  },
+  "web": "ab",
+  "apple": "a<p>b</p>"
+ },
+ {
+  "name": "body after text",
+  "input": "x<body hidden>y",
+  "android": {
+   "refused": "<body> after the body starts"
+  },
+  "web": "",
+  "apple": "<p>x</p>y"
+ },
+ {
+  "name": "head",
+  "input": "<html><head><meta charset=\"utf-8\"><title>t</title></head><body><p>b</p></body></html>",
+  "android": {
+   "html": "<p>b</p>",
+   "text": "b"
+  },
+  "web": "<p>b</p>",
+  "apple": "<p>b</p>"
+ },
+ {
+  "name": "head with style",
+  "input": "<html><head><style>b{}</style></head><body>x</body></html>",
+  "android": {
+   "html": "x",
+   "text": "x"
+  },
+  "web": "x",
+  "apple": "x"
+ },
+ {
+  "name": "br and hr",
+  "input": "a<br>b<hr>c",
+  "android": {
+   "html": "a<br>b<hr>c",
+   "text": "a\nb\nc"
+  },
+  "web": "a<br>b<hr>c",
+  "apple": "<p>a<br>b</p><hr>c"
+ },
+ {
+  "name": "end br",
+  "input": "a</br>b",
+  "android": {
+   "refused": "</br>"
+  },
+  "web": "a<br>b",
+  "apple": "<p>ab</p>"
+ },
+ {
+  "name": "literal less-than",
+  "input": "a < b <3 c",
+  "android": {
+   "html": "a &lt; b &lt;3 c",
+   "text": "a < b <3 c"
+  },
+  "web": "a &lt; b &lt;3 c",
+  "apple": "<p>a </p>"
+ },
+ {
+  "name": "nbsp",
+  "input": "a&nbsp;b\u00a0c",
+  "android": {
+   "html": "a&nbsp;b&nbsp;c",
+   "text": "a\u00a0b\u00a0c"
+  },
+  "web": "a&nbsp;b&nbsp;c",
+  "apple": "<p>a\u00a0b\u00a0c</p>"
+ },
+ {
+  "name": "empty",
+  "input": "",
+  "android": {
+   "html": "",
+   "text": ""
+  },
+  "web": "",
+  "apple": ""
+ }
+]

@@ -14,7 +14,7 @@
         "text/html": {
           "type": "string",
           "maxBytes": 1048576,
-          "targets": ["macos", "ios", "web"]
+          "targets": ["macos", "ios", "web", "android"]
         },
         "image/png": {
           "type": "path",

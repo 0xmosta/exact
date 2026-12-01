@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Looper
 import android.os.TransactionTooLargeException
+import dev.exact.canvas.AgentClipboard
+import dev.exact.canvas.Cause
 import dev.exact.canvas.ExtensionContext
 import dev.exact.canvas.ExtensionInvokeTest.Host
 import dev.exact.canvas.Extensions
@@ -13,6 +15,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -22,6 +25,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowClipboardManager
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** The Android writes (LLP 1133.006 D7, expo/exact#1588): what lands on the clip, and each refusal. */
 @RunWith(RobolectricTestRunner::class)
@@ -56,8 +61,31 @@ class AndroidWriteTest {
     private fun call(name: String, args: JSONObject): JSONObject {
         var result: JSONObject? = null
         module.later(name, args) { result = it }
-        shadowOf(Looper.getMainLooper()).idle()
-        return result!!
+        return settle { result }
+    }
+
+    /** What [answer] holds once the worker's turn has come back to the main thread. */
+    private fun <T> settle(answer: () -> T?): T {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < end) {
+            shadowOf(Looper.getMainLooper()).idle()
+            answer()?.let { return it }
+            Thread.sleep(5)
+        }
+        throw AssertionError("no answer")
+    }
+
+    /** A write sent as the runner sends it, numbered [request], answered into [answers]. */
+    private fun send(request: Int, item: JSONObject, answers: MutableMap<Int, JSONObject>) =
+        module.later("write", JSONObject().put("data", JSONArray().put(item)), null, Cause("app", request = request)) { answers[request] = it }
+
+    /** The worker kept busy until the returned latch is counted down, so writes wait their turn. */
+    private fun holdWorker(): CountDownLatch {
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        writeWorker.execute { started.countDown(); release.await(10, TimeUnit.SECONDS) }
+        started.await(10, TimeUnit.SECONDS)
+        return release
     }
 
     private fun write(vararg items: JSONObject) = call("write", JSONObject().put("data", JSONArray(items.toList())))
@@ -92,6 +120,8 @@ class AndroidWriteTest {
         assertEquals("TypeError: text/plain is a string", refusal(write(JSONObject().put("text/plain", 7))))
         assertEquals("NotAllowedError: Type image/jpeg not supported on write.",
             refusal(write(JSONObject().put("text/plain", "a").put("image/jpeg", "app:/tmp/a.jpg"))))
+        assertEquals("TypeError: text/html is a string", refusal(write(JSONObject().put("text/html", JSONObject()))))
+        assertEquals("DataError: text/html is over 1 MiB", refusal(write(JSONObject().put("text/html", "é".repeat((1 shl 19) + 1)))))
         assertEquals("kept", clipText())
     }
 
@@ -145,5 +175,89 @@ class AndroidWriteTest {
         assertEquals("{}", writeText("from the background").toString())
         assertEquals("from the background", clipText())
         assertNull(board.primaryClip?.getItemAt(0)?.htmlText)
+    }
+
+    private fun html() = board.primaryClip?.getItemAt(0)?.htmlText
+
+    @Test fun htmlLandsSanitizedBesideTheItemsPlainText() {
+        val item = JSONObject().put("text/plain", "Plain fallback")
+            .put("text/html", "<p><b onclick=\"void 0\">Résumé</b> <a href=\"javascript:void(0)\">note</a><script>discard</script></p>")
+        assertEquals("{}", write(item).toString())
+        assertEquals("<p><b>Résumé</b> <a>note</a></p>", html())
+        assertEquals("Plain fallback", clipText())
+        // `newHtmlText` describes the clip as text/html; its item carries both.
+        assertEquals(listOf("text/html"), (0 until board.primaryClipDescription!!.mimeTypeCount).map(board.primaryClipDescription!!::getMimeType))
+    }
+
+    @Test fun htmlAloneCarriesTheTextReadFromItAndReadTextAnswersThatText() {
+        assertEquals("{}", write(JSONObject().put("text/html", "<h1>Title</h1><table><tr><td>a</td><td>b</td></tr></table>")).toString())
+        assertEquals("Title\na\tb", clipText())
+        assertEquals("Title\na\tb", call("readText", JSONObject()).getString("exact:answer"))
+        // A hidden body sanitizes to nothing, which is written as Apple writes it.
+        assertEquals("{}", write(JSONObject().put("text/html", "<html><body hidden><b>private draft</b></body></html>")).toString())
+        assertEquals("", html())
+        assertEquals("", clipText())
+    }
+
+    @Test fun htmlTheTokenizerCannotReadIsRefusedAndTheBoundsCountTheSanitizedHtml() {
+        writeText("kept")
+        assertEquals("NotAllowedError: could not sanitize text/html: </b> does not close the current element",
+            refusal(write(JSONObject().put("text/html", "<b><p></b>x"))))
+        // Escaping grows 220,000 ampersands past 1 MiB.
+        assertEquals("DataError: sanitized text/html is over 1 MiB", refusal(write(JSONObject().put("text/html", "&".repeat(220_000)))))
+        // Text and HTML share the bound: 70,000 characters of each weigh 280,000 bytes.
+        assertEquals("DataError: $OVER_PARCEL",
+            refusal(write(JSONObject().put("text/plain", "a".repeat(70_000)).put("text/html", "<b>${"a".repeat(69_993)}</b>"))))
+        assertEquals("kept", clipText())
+    }
+
+    @Test fun onlyTheLatestWaitingWriteLandsAndTheOthersAbort() {
+        val answers = mutableMapOf<Int, JSONObject>()
+        val release = holdWorker()
+        send(1, JSONObject().put("text/html", "<b>one</b>"), answers)
+        send(2, JSONObject().put("text/html", "<b>two</b>"), answers)
+        send(3, JSONObject().put("text/html", "<b>three</b>"), answers)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("AbortError: a later write superseded it", refusal(answers.getValue(1)))
+        assertEquals("AbortError: a later write superseded it", refusal(answers.getValue(2)))
+        release.countDown()
+        assertEquals("{}", settle { answers[3] }.toString())
+        assertEquals("<b>three</b>", html())
+        // A plain-text write lands at once and supersedes HTML still waiting.
+        val held = holdWorker()
+        send(4, JSONObject().put("text/html", "<b>four</b>"), answers)
+        send(5, JSONObject().put("text/plain", "five"), answers)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("AbortError: a later write superseded it", refusal(answers.getValue(4)))
+        assertEquals("{}", answers.getValue(5).toString())
+        held.countDown()
+        settle { writeWorker.submit {}.get(); true }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("five", clipText())
+        assertNull(html())
+    }
+
+    @Test fun aCancelledWriteLandsNothing() {
+        writeText("kept")
+        val answers = mutableMapOf<Int, JSONObject>()
+        val release = holdWorker()
+        send(7, JSONObject().put("text/html", "<b>let go</b>"), answers)
+        module.cancel(7)
+        assertEquals("AbortError: the call was let go", refusal(answers.getValue(7)))
+        release.countDown()
+        writeWorker.submit {}.get(10, TimeUnit.SECONDS)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("kept", clipText())
+        assertTrue(answers.size == 1)
+    }
+
+    @Test fun aCopyTextMadeWhileAWriteWaitsIsNotOverwritten() {
+        val answers = mutableMapOf<Int, JSONObject>()
+        val release = holdWorker()
+        send(8, JSONObject().put("text/html", "<b>earlier</b>"), answers)
+        AgentClipboard.copy(activity, label, "copied later")
+        release.countDown()
+        assertEquals("AbortError: a later write superseded it", refusal(settle { answers[8] }))
+        assertEquals("copied later", clipText())
     }
 }

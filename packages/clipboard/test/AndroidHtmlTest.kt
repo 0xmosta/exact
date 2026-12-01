@@ -1,0 +1,80 @@
+package exact.clipboard
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * The text/html vectors (`html-vectors.json`, LLP 1133.006 D1, expo/exact#1588): what Android's tokenizer writes or
+ * refuses for each, beside what the web host (`web/index.js`, Chromium) and Apple (`apple/Clipboard.swift`, libxml2)
+ * wrote for the same input, as `html-vectors.mjs` records them. Android never keeps text or an `href` the web drops;
+ * it may refuse instead. What it writes reads back unchanged and holds only the allowlist's elements.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class AndroidHtmlTest {
+    private val vectors = JSONArray(File("../../../packages/clipboard/test/html-vectors.json").readText())
+    private val allowed = ("a b blockquote br caption code dd del div dl dt em h1 h2 h3 h4 h5 h6 hr i ins kbd li mark ol p pre s " +
+        "small span strong sub sup table tbody td th thead tfoot tr u ul").split(" ").toSet()
+
+    private fun android(input: String): JSONObject = try {
+        val clean = sanitizeHtml(input)
+        JSONObject().put("html", clean.html).put("text", clean.text)
+    } catch (e: HtmlRefusal) {
+        JSONObject().put("refused", e.message)
+    }
+
+    /** The text a reader shows of [html], white space aside, with a lone surrogate read as U+FFFD. */
+    private fun shown(html: String) = html.replace(Regex("<[^>]*>"), "").replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&nbsp;", "\u00a0").replace("&quot;", "\"").replace("&amp;", "&").replace(Regex("\\s+"), "")
+        .replace(Regex("[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]"), "\uFFFD")
+
+    /** Whether [part]'s characters are in [whole], in order. */
+    private fun within(part: String, whole: String): Boolean {
+        var j = 0
+        for (c in part) { j = whole.indexOf(c, j); if (j < 0) return false; j++ }
+        return true
+    }
+
+    private fun hrefs(html: String) = Regex("href=\"([^\"]*)\"").findAll(html).map { it.groupValues[1] }.toList()
+
+    @Test fun eachVectorWritesWhatItRecordsAndKeepsNothingTheWebDrops() {
+        val wrong = mutableListOf<String>()
+        for (i in 0 until vectors.length()) {
+            val v = vectors.getJSONObject(i)
+            val name = v.getString("name")
+            val got = android(v.getString("input"))
+            val want = v.getJSONObject("android")
+            if (want.has("refused")) {
+                if (!got.has("refused") || !got.getString("refused").contains(want.getString("refused")))
+                    wrong += "$name: wants a refusal (${want.getString("refused")}), got $got"
+                continue
+            }
+            if (got.has("refused")) { wrong += "$name: refused ${got.getString("refused")}"; continue }
+            val html = got.getString("html")
+            if (html != want.getString("html") || got.getString("text") != want.getString("text")) wrong += "$name: got $got"
+            val web = v.get("web") as? String ?: continue
+            if (!within(shown(html), shown(web))) wrong += "$name: keeps text the web drops: ${shown(html)} / ${shown(web)}"
+            if (!hrefs(web).containsAll(hrefs(html))) wrong += "$name: keeps an href the web drops: ${hrefs(html)} / ${hrefs(web)}"
+        }
+        assertEquals(wrong.joinToString("\n"), 0, wrong.size)
+    }
+
+    @Test fun whatItWritesReadsBackUnchangedWithOnlyTheAllowlist() {
+        for (i in 0 until vectors.length()) {
+            val v = vectors.getJSONObject(i)
+            val first = android(v.getString("input"))
+            if (first.has("refused")) continue
+            val html = first.getString("html")
+            assertEquals(v.getString("name"), html, sanitizeHtml(html).html)
+            val tags = Regex("</?([a-z0-9]+)").findAll(html).map { it.groupValues[1] }.toSet()
+            assertTrue("${v.getString("name")}: $tags", allowed.containsAll(tags))
+        }
+    }
+}
