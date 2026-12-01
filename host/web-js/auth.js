@@ -18,7 +18,7 @@ const authWindowName = () => 'exact-auth-' + Array.from(crypto.getRandomValues(n
 const AUTH_RESERVATION_MS = 10 * 60 * 1000;
 const authReservations = () => ((globalThis.exact ??= {}).authReservations ??= new Map());
 const prepareAuthWindow = () => {
-  if ((Origin?.now?.() ?? "app") !== "app") return null;
+  if ((Origin?.dataCause ? Origin.dataCause().origin : Origin?.now?.() ?? "app") !== "app") return null;
   if (navigator.userActivation && !navigator.userActivation.isActive) return null;
   const id = authWindowName(), popup = window.open('about:blank', id, 'popup,width=520,height=680');
   if (!popup) return null;
@@ -221,9 +221,10 @@ export function install(grants, target, callOf) {
       const ticket = nextTicket();
       const done = (status, body) => { if (status === 200) resolve(body); else { const e = new Error(body || "the auth session failed"); Object.defineProperty(e, "status", { value: status, enumerable: true }); reject(e); } };
       const refuse = (status, why) => { say(`auth ${ticket}: answered ${status}: ${why}`); done(status, why); };
-      const originNow = foldOrigin(Origin?.now?.() ?? "app", active?.origin ?? "app");
+      const cause = Origin?.dataCause ? Origin.dataCause(active?.cause) : null;
+      const originNow = cause ? cause.origin : foldOrigin(Origin?.now?.() ?? "app", active?.origin ?? "app");
       if (originNow !== "app") {
-        const id = Invocation?.id || active?.invocation || 0;
+        const id = cause?.owner || Invocation?.id || active?.invocation || 0;
         if (id) Origin?.personRequired?.(id);
         return refuse(403, originNow === "action"
           ? "auth sessions are refused during a background action"

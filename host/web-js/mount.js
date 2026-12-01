@@ -31,6 +31,7 @@ import {
   presentRows,
   Why,
   startLate,
+  Origin,
 } from './rt.js';
 import { clock, agentMode } from './clock.js';
 import { at, mark, Mismatch } from './tree.js';
@@ -601,18 +602,21 @@ export function mount(f) {
   const replay = Documents?.early(adoptAt);
   AdoptBy = performance.now() + ADOPT_MS;
   Booting = true;
-  let booted = commit(
-    () => {
-      startLate();
-      scope(() => f(root));
-      for (const p of AdoptedLists) {
-        let n = at(p);
-        while (n && n.nodeType !== 1) n = n.nextSibling;
-        if (n) throw new Mismatch("adoption: a list's document holds more rows than its items");
-      }
-      built = true;
-    },
-    adopting ? 'adopt' : 'boot',
+  const bootCause = Origin.current ?? Origin.cause();
+  let booted = Origin.as(bootCause, () =>
+    commit(
+      () => {
+        startLate();
+        scope(() => f(root));
+        for (const p of AdoptedLists) {
+          let n = at(p);
+          while (n && n.nodeType !== 1) n = n.nextSibling;
+          if (n) throw new Mismatch("adoption: a list's document holds more rows than its items");
+        }
+        built = true;
+      },
+      adopting ? 'adopt' : 'boot',
+    ),
   );
   AdoptedLists.clear();
   Adopt = false;
@@ -626,11 +630,13 @@ export function mount(f) {
     // The document isn't this plan's projection: build afresh (and say so).
     say(`adoption abandoned ${Why}`);
     root.textContent = '';
-    booted = commit(() => {
-      startLate();
-      scope(() => f(root));
-      built = true;
-    }, 'boot');
+    booted = Origin.as(bootCause, () =>
+      commit(() => {
+        startLate();
+        scope(() => f(root));
+        built = true;
+      }, 'boot'),
+    );
   }
   // A boot whose settlement refused (a derive outside its type) is refused whole, as `Runner::boot` fails: nothing
   // shows.

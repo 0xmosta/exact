@@ -28,7 +28,7 @@ async function deviceModule(rt, tag, device) {
   modules({ appOnly: ['fx.appOnly', false, { origin: 'app', default: 'value' }, 's', 'never', null, false] },
     { fx: () => Promise.resolve({ implementation: c => { context = c; return { appOnly: async () => 'value' }; } }) },
     {}, { 'fx.pinged': [() => () => rt.commit(() => rt.M(device, 'device', [])), 'device', 1, [], 'pinged'] });
-  await globalThis.exact.extensions.call({ extension: 'fx', source: 'appOnly' });
+  await rt.Origin.run('app', () => globalThis.exact.extensions.call({ extension: 'fx', source: 'appOnly' }));
   rt.clock.agent = true;
   return context;
 }
@@ -87,10 +87,7 @@ test('a tool keeps its origin beside a device request', async () => {
   sent.then = () => M(after, 'after', []);
   context.emit('pinged', []);
   await flush();
-  // A tool's call: calls.js answers `tool` while its invocation runs
-  Origin.call = () => 'tool';
-  commit(() => M(sent, 'sent', []));
-  delete Origin.call;
+  Origin.run('tool', () => commit(() => M(sent, 'sent', [])));
   for (const i of [0, 1]) {
     replies[i]({ value: 'answered' });
     await flush();

@@ -13,7 +13,7 @@
 // - `midimessage` (rt.js `onMIDI`): every connected element whose
 //   `data-exact-midiinputs` lists the input hears each message, in document
 //   order, a commit each.
-import { journal, clock, Sounds, Mutations, Resources, R, data, commit, time } from './rt.js';
+import { journal, clock, Sounds, Mutations, Resources, R, data, commit, time, Origin } from './rt.js';
 import { plain } from './format.js';
 import { grantWords } from './admission.js';
 import { watchOutput } from './output.js';
@@ -100,7 +100,7 @@ function setPorts(reported) {
 }
 const answered = () => Preferred.access === 'granted' ? { ...Preferred } : { access: Preferred.access, inputs: [], outputs: [] };
 // The readers asked again in one commit (the runner's `recommit`), when there are any.
-const again = why => Resources.some(r => r.source === 'exactMIDI') ? commit(() => { for (const r of Resources) if (r.source === 'exactMIDI') R(r); }, why) : true;
+const again = why => Resources.some(r => r.source === 'exactMIDI') ? Origin.asShown(Origin.pageShown(), () => commit(() => { for (const r of Resources) if (r.source === 'exactMIDI') R(r); }, why)) : true;
 const waiting = t => Queue.filter(s => waits(s, t) && !exempt(s)).length;
 
 function push(m, t, note = '') {
@@ -298,7 +298,7 @@ function hear(batch) {
     say(`midi in ${m.input} ${hex(m.data)} at ${num(m.timeStamp)} beat ${num(beat)}`);
     Heard++; Received.push({ input: m.input, data: m.data, timeStamp: m.timeStamp, beat, at: clock.now }); if (Received.length > RECORD) Received.shift();
     const record = [m.input, m.data, m.timeStamp, beat];
-    for (const [pair] of heard) if (pair[0].isConnected && pair[1](record) !== true) first ??= (journal.findLast(l => / refused /.test(l)) ?? 'refused').replace(/^t=\S+ /, '');
+    for (const [pair] of heard) if (pair[0].isConnected && Origin.asShown(Origin.pageShown(), () => pair[1](record)) !== true) first ??= (journal.findLast(l => / refused /.test(l)) ?? 'refused').replace(/^t=\S+ /, '');
   }
   return first;
 }

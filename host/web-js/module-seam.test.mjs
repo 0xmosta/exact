@@ -824,7 +824,7 @@ test('an input-gated read requires the calling source’s grant in a mixed app',
       data.grants = 'clipboard.read';
       const row = ['clipboard.readText', true, { origin: 'input', implementation: true, nameGrants: ['clipboard.read'] }, 's'];
       modules({ readText: row }, { clipboard: async () => { throw new Error('ungranted read reached the implementation'); } });
-      return Origin.callData({ extension: 'clipboard', send: 'readText', args: {} }, () => true, true, unionGrantSets());
+      return Origin.run('app', () => Origin.callData({ extension: 'clipboard', send: 'readText', args: {} }, () => true, true, unionGrantSets()), true);
     });
     expect(refused).toEqual({ error: 'NotAllowedError' });
   } finally { await browser.close(); server.stop(true); }

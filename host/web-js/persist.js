@@ -8,7 +8,7 @@
 // first commit; after every commit that stands the store holds each
 // persisted slot's value. Types are the emitter's `type_json`: "n", "s",
 // "b", ["?", t], ["[", t].
-import { After, Kept as kept, W, recommit, say } from './rt.js';
+import { After, Kept as kept, W, recommit, say, Origin } from './rt.js';
 
 const LIMIT = 16384, APP = kept('state'), WINDOW = APP + '#window.', Kept = [], Initial = new Map();
 const NONFINITE = { NaN: NaN, Infinity: Infinity, '-Infinity': -Infinity };
@@ -70,7 +70,7 @@ function peer(e) {
     try { v = text == null ? Initial.get(k.slot) : bytes(text) <= LIMIT ? revive(JSON.parse(text), k.t) : undefined; } catch {}
     if (v === undefined) continue;
     k.last = text;
-    recommit(() => W(k.s, v), "another tab's persisted state");
+    Origin.asNone(() => recommit(() => W(k.s, v), "another tab's persisted state"));
   }
 }
 

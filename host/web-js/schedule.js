@@ -2,10 +2,10 @@
 // and gates.rs over rt.js's mutations and clock. Installed only by a plan that declares `mutation … queue`
 // (emit.rs, `queues($state)`) or a gated task (timers.rs, `gated(…)`), so no other app carries it.
 // A queue mutation keeps one ticket in flight; a later send waits in `m.wait` with its send-time arguments and the
-// invocation and origin of the commit that sent it, and is asked under them in a `next` commit of its own once the
+// cause of the commit that sent it, and is asked under it in a `next` commit of its own once the
 // mutation is free: no ticket, no `then` or `next` armed, not stalled.
 // A gated task is in `clock.timers` only while its gate holds; a new key re-arms it from the commit's time.
-import { Mutations, Tasks, commit, recommit, M, journal, clock, drive, paint, order, write, eq, untracked, useSchedule, refused, Refusal, armedAt, Invocation, Origin, onEnd, taskRegions, owner, taskScopeLive, PrepareTasks } from "./rt.js";
+import { Mutations, Tasks, commit, recommit, M, journal, clock, drive, paint, order, write, eq, untracked, useSchedule, refused, Refusal, armedAt, Origin, onEnd, taskRegions, owner, taskScopeLive, PrepareTasks } from "./rt.js";
 import { timerOrder } from './beat.js';
 const say = line => journal.push(`t=${clock.now} ${line}`);
 const BOUND = 64; // runner QUEUE_BOUND: the 65th waiter refuses its action
@@ -23,11 +23,11 @@ const Q = {
   // arms or drops (rt.js `commit`).
   save() {
     Asked = new Set();
-    return [Mutations.map(m => m.wait && [m, m.wait.slice(), m.stall]), Gates.length ? [clock.timers.slice(), Gates.map(g => [g, g.armed, g.kt, g.due, g.base, g.k, g.gen, g.ready, g.stepped])] : null];
+    return [Mutations.map(m => m.wait && [m, m.wait.slice(), m.stall]), Gates.length ? [clock.timers.slice(), Gates.map(g => [g, g.armed, g.kt, g.due, g.base, g.k, g.gen, g.ready, g.stepped, g.cause])] : null];
   },
   restore([queues, timers]) {
     for (const q of queues) if (q) { q[0].wait = q[1]; q[0].stall = q[2]; }
-    if (timers) { clock.timers.splice(0, Infinity, ...timers[0]); for (const [g, ...state] of timers[1]) [g.armed, g.kt, g.due, g.base, g.k, g.gen, g.ready, g.stepped] = state; }
+    if (timers) { clock.timers.splice(0, Infinity, ...timers[0]); for (const [g, ...state] of timers[1]) [g.armed, g.kt, g.due, g.base, g.k, g.gen, g.ready, g.stepped, g.cause] = state; }
   },
   /** D8's step, inside the commit after its settlement: each gate and key over the settled state, at the commit's
    * time. A key that is no key refuses the commit (`TaskKey`); else a false gate drops its timer, a gate turned true
@@ -48,7 +48,7 @@ const Q = {
   hold(m, source, args, undo) {
     if (!Asked.has(m) && idle(m) && !m.wait.length) { Asked.add(m); return false; }
     if (m.wait.length >= BOUND) throw new Refusal(`QueueFull { mutation: ${JSON.stringify(m.name)} }`);
-    m.wait.push([source, args, Invocation.id, Origin.now(), Origin.input]);
+    m.wait.push([source, args, Origin.cause()]);
     if (!m.pend.n.v) { undo.push([m.pend.n, false]); write(m.pend.n, true); }
     return true;
   },
@@ -74,7 +74,7 @@ const Q = {
   next(m) {
     m.next = Infinity; Q.own = null;
     // Its commit, and the one a refused ask makes, are the queued send's, as in the runner
-    const [, , invocation, origin, input] = m.wait[0], sender = f => Origin.run(origin, () => Invocation.run(invocation, f), input);
+    const [, , cause] = m.wait[0], sender = f => Origin.as(cause, f);
     const ok = sender(() => commit(() => { const [source, args] = m.wait.shift(); say(`${m.name} next (${m.wait.length} waiting)`); M(m, source, args, true); }, `${m.name} next`));
     if (ok === true) return true;
     const e = refused();
@@ -107,16 +107,16 @@ const keyText = v => typeof v === "string" ? "s:" + v : typeof v === "number" ? 
 function step(g, on, kt) {
   g.stepped = true;
   const at = clock.timers.indexOf(g);
-  if (!on) { if (at >= 0) clock.timers.splice(at, 1); g.armed = false; g.kt = undefined; return; }
+  if (!on) { if (at >= 0) clock.timers.splice(at, 1); g.armed = false; g.kt = undefined; g.cause = null; return; }
   if (g.armed && kt === g.kt) return;
-  g.armed = true; g.ready = !g.change; g.kt = kt; g.gen = (g.gen ?? 0) + 1; // a new instance, which a live advance tells from the one that fired
+  g.armed = true; g.ready = !g.change; g.kt = kt; g.cause = Origin.cause(); g.gen = (g.gen ?? 0) + 1; // a new instance, which a live advance tells from the one that fired
   if (g.frame) { g.base = clock.now; g.k = 1; g.due = clock.now + 1000 / 60; } else g.due = clock.now + g.ms;
   if (at < 0) { const i = clock.timers.findIndex(t => timerOrder(t, g) > 0); clock.timers.splice(i < 0 ? clock.timers.length : i, 0, g); }
   if (!clock.agent && !g.change) g.frame ? paint() : drive();
 }
 /** `task name when gate key=key` (LLP 1092 D7): idle until its gate holds over the state at mount or at a commit. */
 export function gated(ms, action, once, frame, gate, key, name, wait = 0, max = 0, tolerance = 0, change = false, index = order(), path = null) {
-  const g = { ms, action, wait, max, tolerance, change: !!change, once: !!once, frame: !!frame, gate, key: key || null, name: path === null ? name : name + "@" + path, i: index, path, scope: path === null ? null : owner(), armed: false, kt: undefined, due: Infinity };
+  const g = { ms, action, wait, max, tolerance, change: !!change, once: !!once, frame: !!frame, gate, key: key || null, name: path === null ? name : name + "@" + path, i: index, path, scope: path === null ? null : owner(), armed: false, kt: undefined, cause: null, due: Infinity };
   g.instance = path === null ? 0 : order();
   Gates.push(g); Tasks.push(g);
   if (path !== null) onEnd(() => {

@@ -18,7 +18,7 @@
 // - Clock in (D9, runner/src/transport/clock.rs): `clock=` follows an input
 //   (clockin.js's follower); midi.js hands its clock messages to
 //   `Sounds.clockIn` before it dispatches a delivery.
-import { journal, clock, Sounds, Mutations, Resources, R, data, drive, untracked, Refusal } from './rt.js';
+import { journal, clock, Sounds, Mutations, Resources, R, data, drive, untracked, Refusal, Origin } from './rt.js';
 import { watchOutput } from './output.js';
 import { plain } from './format.js';
 import { Midi } from './midi.js';
@@ -37,7 +37,7 @@ const time = (seg, b) => seg.at + (b - seg.beat) * 60000 / seg.bpm;
 const beatAt = (seg, t) => seg.beat + (t - seg.at) * seg.bpm / 60000;
 
 const Seqs = []; // each declared sequence, in plan order: its code, `ended`, name, and its gate and key as last stood
-let Readers = {}, Owner = null, Last = null, Raw = [], Play = null, Segments = [], Recorded = 0, State = 'stopped', Reason = '';
+let Readers = {}, Owner = null, Last = null, Started = null, Raw = [], Play = null, Segments = [], Recorded = 0, State = 'stopped', Reason = '';
 // Issued: where the last fill stopped, by beat (a tempo edit moves its time): the hits before it, and the first [1] at it,
 // were issued.
 let IssuedTo = 0, Skip = 0, Issued = [-Infinity, 0], RefillDue = Infinity, PhaseDue = Infinity, EndedDue = Infinity, UnsentTold = false;
@@ -218,12 +218,12 @@ function hitsAcross(p, from, to) {
   }
   return out;
 }
-function arm(i, t, args) {
+function arm(i, t, args, cause = Origin.cause()) {
   const name = Seqs[i].name;
   Last = i;
   const p = read(name, args);
   if (p.why) { say(`sequence ${name} did not play: ${p.why}`); stop(t, 'bpm'); State = 'stopped'; Reason = 'bpm'; return; }
-  Owner = i; Raw = args; IssuedTo = t; Skip = 0; UnsentTold = false;
+  Owner = i; Started = cause; Raw = args; IssuedTo = t; Skip = 0; UnsentTold = false;
   if (p.clockIn) {
     // Clock in (D9): waiting, no segment and no fill until Start.
     say(`sequence ${name} waits for clock from ${p.clockIn}`);
@@ -294,14 +294,14 @@ function after(before) {
 }
 // The last finite track ended: stopped, then its `ended=` action as a timer's.
 function end() {
-  const before = answerKey(), q = Owner == null ? null : Seqs[Owner];
+  const before = answerKey(), q = Owner == null ? null : Seqs[Owner], cause = Started;
   if (!q) return true;
   Owner = null;
   say(`sequence ${q.name} ended`);
   Midi.endSeq(clock.now);
   State = 'stopped'; Reason = 'ended'; Play = null; Follow = null; Clocked = false; Raw = []; RefillDue = PhaseDue = EndedDue = Infinity;
   after(before);
-  return q.ended ? q.ended() : true;
+  return q.ended ? Origin.as(cause ?? Origin.none(), () => q.ended()) : true;
 }
 function wake(at) {
   const before = answerKey();
@@ -364,7 +364,7 @@ function publish() {
   if (State !== p.state || Reason !== p.reason || Math.abs(bpm - p.bpm) >= 0.5 || off)
     Pub = { state: State, reason: Reason, bpm, at: seen ? seen.at : p.at, beat: seen ? seen.beat : p.beat };
 }
-function stood(seen, t = clock.now) {
+function stood(seen, t = clock.now, cause = Origin.cause()) {
   const before = answerKey();
   if (Owner != null && !seen[Owner].on) stop(t, 'gate');
   seen.forEach((s, i) => {
@@ -373,11 +373,11 @@ function stood(seen, t = clock.now) {
     // The input followed changed (D9): a restart, as a key's (rulings #13).
     const rising = s.on && (!wasOn || s.key !== wasKey), refollow = !!Play && Play.clockIn !== text(s.args[4]);
     if (Owner === i) {
-      if (s.key !== wasKey || refollow) { T().batch(() => T().retract(t)); Midi.retractSeq(t); Midi.endSeq(t); arm(i, t, s.args); } // a restart: Stop, then Start at its new beat 0
+      if (s.key !== wasKey || refollow) { T().batch(() => T().retract(t)); Midi.retractSeq(t); Midi.endSeq(t); arm(i, t, s.args, cause); } // a restart: Stop, then Start at its new beat 0
       else if (Raw.length !== s.args.length || !Raw.every((a, k) => same(a, s.args[k]))) edit(t, s.args);
     } else if (rising) {
       if (Owner != null) say(`sequence ${q.name} did not play: sequence ${Seqs[Owner].name} is playing`);
-      else arm(i, t, s.args);
+      else arm(i, t, s.args, cause);
     }
   });
   after(before);
@@ -390,13 +390,13 @@ const look = q => {
 };
 Sounds.transportAnswer = Answer;
 let Frozen = false, Snapshot = 0, Applied = 0;
-Sounds.gate = () => ({ seen: Seqs.length ? untracked(() => Seqs.map(look)) : null, frozen: Sounds.frozen === true, id: ++Snapshot });
+Sounds.gate = () => ({ seen: Seqs.length ? untracked(() => Seqs.map(look)) : null, frozen: Sounds.frozen === true, id: ++Snapshot, cause: Origin.cause() });
 Sounds.stood = pending => {
   if (!pending) return T()?.flush();
   // A freeze has already applied its settled sequence state; older tree updates cannot restore it.
   if (pending.id <= Applied) return;
   Applied = pending.id;
-  if (pending.seen) stood(pending.seen); else T()?.flush();
+  if (pending.seen) stood(pending.seen, clock.now, pending.cause); else T()?.flush();
 };
 Sounds.committed = pending => {
   if (!pending) return;

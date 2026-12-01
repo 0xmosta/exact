@@ -26,7 +26,7 @@ export const REFUSED = new Set(["copyText", "openURL", "playSound", "playSounds"
 export function wakes({ events, say, value, run, toEpoch, onLine, lists, changed }) {
   const now = () => toEpoch(clock.now);
   const meta = new Map(), waiting = [];
-  let current = null, last = null, base = null, timer = 0, ids = 0;
+  let current = null, last = null, base = null, timer = 0, ids = 0, invIds = 0;
   // The agent's page facts (facts.js): whether the page reads visible, and setting it.
   const seen = () => globalThis.exact?.page?.read?.()["visibility-state"] !== "hidden";
   const see = shown => { globalThis.exact?.page?.prefer?.({ "visibility-state": shown ? "visible" : "hidden" }); globalThis.exact?.foreground?.(shown); };
@@ -75,8 +75,9 @@ export function wakes({ events, say, value, run, toEpoch, onLine, lists, changed
     let values;
     try { values = types.map((t, i) => value(inv.args[i] ?? null, t, inv.key)); } catch (e) { say(`${inv.key}: refused: ${e.message}`); end(inv, "refused"); return; }
     say(`wake ${inv.event} ${inv.tag}: heard by ${name}`);
+    inv.invId = --invIds;
     base = { tickets: new Set(Counting), loose: inflight.n - Counting.size, held: new Set(heldTickets()) };
-    run(() => action()(...values));
+    run(() => action()(...values), inv.invId);
   };
   const finish = () => {
     const outcome = current.expired || current.invocations.some(i => i.state === "expired") ? "expired" : "completed";
@@ -154,6 +155,8 @@ export function wakes({ events, say, value, run, toEpoch, onLine, lists, changed
   };
   return {
     raise,
+    /** Whether wake invocation `id` is currently running and unexpired. */
+    live: id => id < 0 && !!current && !current.expired && current.invocations.some(i => i.state === "running" && i.invId === id),
     /** The origin while a wake's work is in flight. */
     active: () => base !== null,
     /** `state.wake`. */

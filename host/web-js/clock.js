@@ -2,7 +2,7 @@
 // the wall clock `drive` and `paint` move it, under the agent the driver does.
 import { rt as Link } from './rt-link.js';
 import { beatAfter, timerOrder } from './beat.js';
-import { commit, journal, say, Poisoned, Rev, Sched, Clocked, Writes, Listener, Now, read, Invocation, Origin, deferForReplacement } from './rt.js';
+import { commit, journal, say, Poisoned, Rev, Sched, Clocked, Writes, Listener, Now, read, Origin, deferForReplacement } from './rt.js';
 import { Mutations, Ticket } from './resources.js';
 import { start } from './mount.js';
 export const clock = { now: 0, timers: [], agent: false, generation: 1, epoch: 0 };
@@ -27,7 +27,7 @@ export const order = () => Order++,
   Tasks = [];
 /** A timer: `every(ms, action, once)`, due from mount; `i` its declaration order. */
 export function every(ms, action, once, name, wait = 0, max = 0, tolerance = 0, index = order()) {
-  clock.timers.push({ due: clock.now + ms, ms, action, once, name, wait, max, tolerance, i: index });
+  clock.timers.push({ due: clock.now + ms, ms, action, once, name, wait, max, tolerance, i: index, cause: Origin.cause() });
   Tasks.push(clock.timers.at(-1));
   if (!clock.agent) drive();
 }
@@ -38,7 +38,7 @@ export function every(ms, action, once, name, wait = 0, max = 0, tolerance = 0, 
 const vf = (base, k) => base + (k * 1000) / 60;
 /** `every(frame, action)`. */
 export function frames(action, name, index = order()) {
-  clock.timers.push({ due: vf(clock.now, 1), base: clock.now, k: 1, frame: true, action, name, i: index });
+  clock.timers.push({ due: vf(clock.now, 1), base: clock.now, k: 1, frame: true, action, name, i: index, cause: Origin.cause() });
   Tasks.push(clock.timers.at(-1));
   if (!clock.agent) paint();
 }
@@ -124,7 +124,15 @@ export function advance(to, wall, stop, timers = true) {
       };
     sample();
     Instant = wall ? (next?.wait || next?.change ? clock.now : at) : null;
-    const ok = fire(head ? () => Sched.next(head) : then ? () => Origin.run(then.thenOrigin, () => Invocation.run(then.thenInvocation, () => commit(then.then, `${then.name} then`)), then.thenInput) : next.action);
+    const ok = fire(
+      head
+        ? () => Sched.next(head)
+        : then
+          ? () => Origin.as(then.thenCause ?? Origin.none(), () => commit(then.then, `${then.name} then`))
+          : next.cause
+            ? () => Origin.as(next.cause, next.action)
+            : next.action,
+    );
     Instant = null;
     sample();
     if (repeat && clock.timers.includes(next))
@@ -204,7 +212,7 @@ export function paint() {
         t.k = 1;
         t.due = vf(at, 1);
         (clock.timerFirings ??= Array(7).fill(0))[6]++;
-        fire(t.action);
+        fire(t.cause ? () => Origin.as(t.cause, t.action) : t.action);
       }
     // Frames whose tasks changed nothing and read no clock would change
     // nothing again until state does: the loop parks until a commit writes

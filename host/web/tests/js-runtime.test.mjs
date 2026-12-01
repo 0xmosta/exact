@@ -1036,28 +1036,28 @@ test('a command keeps the origin of the commit that queued it, whenever its tail
 });
 
 test('an emitted event\'s requests make data code the device\'s until they land; activation binds only a person\'s input', async () => {
-  const { clock, inflight, After, journal } = await import(resolve(dir, 'rt.js'));
-  const { modules } = await import(resolve(dir, 'modules.js'));
+  const { clock, data, commit, M, mut, sig, Origin, journal } = await freshRuntime('emitted-origin');
+  const { modules } = await import(resolve(root, 'web-js-emitted-origin', 'modules.js'));
   const sub = { permission: { name: 'p', status: 'status', field: 'state', denied: 'NotAllowedError' }, admission: 'request' };
-  let context = null;
-  clock.agent = true;
-  modules({ ask: ['dev.ask', true, sub, ['?', 'n'], 'always', null, false] }, {}, {},
-    { 'dev.chime': [() => () => { inflight.n++; }, 'emit', 4, [], 'chimed'] });
-  const call = () => globalThis.exact.extensions.call({ extension: 'dev', send: 'ask', args: {} });
-  // A package's emit, through the bound context (the agent binds none: a stand-in context here).
-  globalThis.exact.extensions.raiseForTests?.('dev.chime');
-  await new Promise(r => setTimeout(r, 0));
-  expect(await Promise.race([call(), new Promise(r => setTimeout(() => r('held'), 30))])).toEqual({ error: 'NotAllowedError' });
-  inflight.n--; for (const f of After) f();
-  expect(await Promise.race([call(), new Promise(r => setTimeout(() => r('held'), 30))])).toBe('held');
-  clock.agent = false;
-  modules({ post: ['act.post', true, { effect: true }, 'u', 'never', null, false] }, { act: () => Promise.resolve({ implementation: c => { context = c; return { post: async () => null }; } }) });
-  await globalThis.exact.extensions.call({ extension: 'act', send: 'post', args: {} });
-  const target = { listeners: [], addEventListener(type, f) { this.listeners.push(type); } };
-  context.activation(target, 'pointermove', 'moved', []);
-  context.activation(target, 'click', 'opened', []);
-  expect(target.listeners).toEqual(['click']);
-  expect(journal.some(l => l.endsWith('act.moved: a pointermove is no person\'s activation; nothing is bound'))).toBe(true);
+  const exact = globalThis.exact, kept = exact && { extensions: exact.extensions, foreground: exact.foreground };
+  let context = null, finish;
+  try {
+    clock.agent = true; data.answer = () => ({ promise: new Promise(r => { finish = r; }) });
+    const req = mut('req', sig(null), [], 's');
+    modules({ ask: ['dev.ask', true, sub, ['?', 'n'], 'always', null, false] }, {}, {}, { 'dev.chime': [() => () => commit(() => M(req, 'req', [])), 'emit', 4, [], 'chimed'] });
+    const call = () => Origin.run('app', () => globalThis.exact.extensions.call({ extension: 'dev', send: 'ask', args: {} }));
+    globalThis.exact.extensions.raiseForTests?.('dev.chime');
+    await Promise.resolve();
+    expect(await call()).toEqual({ error: 'NotAllowedError' });
+    finish('done'); for (let i = 0; i < 16; i++) await Promise.resolve();
+    call(); expect(globalThis.exact.extensions.holds().length).toBe(1);
+    clock.agent = false;
+    modules({ post: ['act.post', true, { effect: true }, 'u', 'never', null, false] }, { act: () => Promise.resolve({ implementation: c => { context = c; return { post: async () => null }; } }) });
+    await Origin.run('app', () => globalThis.exact.extensions.call({ extension: 'act', send: 'post', args: {} }));
+    const target = { listeners: [], addEventListener(type, f) { this.listeners.push(type); } };
+    context.activation(target, 'pointermove', 'moved', []); context.activation(target, 'click', 'opened', []);
+    expect([target.listeners, journal.some(l => l.endsWith('act.moved: a pointermove is no person\'s activation; nothing is bound'))]).toEqual([['click'], true]);
+  } finally { if (kept) Object.assign(globalThis.exact, kept); else delete globalThis.exact; }
 });
 
 // LLP 1090: a string past MAX_STRING comes only from a data source, which the

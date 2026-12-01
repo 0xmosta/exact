@@ -1,6 +1,6 @@
 // The router on the JS target (LLP 1038; route/src), re-exported by rt.js: the verbs and reads, the route table, and the
 // router slot's changes to the browser's history.
-import { Refusal, effect, After, journal, clock, commit, W, pressFeedback, fact, Hosts, Resources, Assigned, refused, useTraversal, launchVisits } from "./rt.js";
+import { Refusal, effect, After, journal, clock, commit, W, pressFeedback, fact, Hosts, Resources, Assigned, refused, useTraversal, launchVisits, Origin } from "./rt.js";
 import { Counting } from "./held.js";
 import { projectRoots } from "./document.js";
 import { canonical, locationOf, fragmentOf, enc, dec, matchPattern } from "./route-pattern.js";
@@ -206,7 +206,7 @@ export const x_shareId = () => "";
 /** What the host copied of a share so far: `files` Picked records, then the counts. */
 export function setShared(token, files, dropped, pending) {
   say(`share: ${files.length} files set, ${pending} pending, ${dropped} dropped`);
-  Shared.set(token, [files, dropped, pending]); commit(() => sharedSet().bump(), "shared");
+  Shared.set(token, [files, dropped, pending]); Origin.as(Origin.person(), () => commit(() => sharedSet().bump(), "shared"));
 }
 export { segmentOf }; // `encodeRouteSegment` is budget.js's, checked
 export const x_path = (name, ...values) => path(Routes.find(r => r.name === name && !r.notfound), values);
@@ -219,13 +219,13 @@ let RouterSlot = null, Shown = null, Navigate = null, History = null, Early = nu
 export function navigationRoots(history) { History = history; useTraversal(traversal, history); projectRoots(history, location => Navigate ? (Navigate(location), true) : false, say, After, hostBack, hostGo, href => { const match = matchRoute(canonical(href)); return match !== null && !Routes[match[0]].notfound; }, canonical); pressFeedback(); }
 /** The platform's own Back from the selected visit `id`, with no `navigate` handler (LLP 1115 D5): the router's `back`
  * as a commit of its own, the runner's `host_back`. */
-function hostBack(id) { const r = RouterSlot?.n.v; if (r && validRouter(r) && top_(r)[0] === id && depth_(r) > 1) commit(() => W(RouterSlot, back_(r)), "host back"); }
+function hostBack(id) { const r = RouterSlot?.n.v; if (r && validRouter(r) && top_(r)[0] === id && depth_(r) > 1) Origin.as(Origin.person(), () => commit(() => W(RouterSlot, back_(r)), "host back")); }
 /** The platform's own navigation to `location`, with no `navigate` handler (LLP 1115.000 D4.3: the browser's Forward, a
  * link to a declared route): the router's `go` as a commit of its own, the runner's `host_go`; nothing when `go` leaves
  * the router as it is. */
 function hostGo(location) {
   const r = RouterSlot?.n.v; if (!r || !validRouter(r)) return;
-  const next = navigating(go_)(r, location); if (next !== r) commit(() => W(RouterSlot, next), "host go");
+  const next = navigating(go_)(r, location); if (next !== r) Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host go"));
 }
 // @ref LLP 1153 D5 — the scroll to a fragment, the browser's own step made once the route's data has arrived (the
 // runner's `fragment_command`): no resource waiting for its source and no owned request in flight, a mutation's

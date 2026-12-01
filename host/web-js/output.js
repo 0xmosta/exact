@@ -2,18 +2,20 @@
 // transition still holds, are refused or played before the page freezes, and are not played again by their tree
 // update. Linked only by a plan that makes such output (sounds.js, midi.js, transport.js, a haptic command), whose
 // `watchOutput` hands it to `commit` (rt.js `useOutput`).
-import { Sounds, Origin, Invocation, say, useOutput } from './rt.js';
+import { Sounds, Origin, say, useOutput } from './rt.js';
 import { watchPage } from './facts.js';
-const Held = new Set(), Settled = new WeakSet(), Invocations = new WeakMap();
+const Held = new Set(), Settled = new WeakSet(), Causes = new WeakMap();
 const physical = name => name === 'haptic' || Sounds.own.has(name);
 const has = commands => commands.some(([name]) => name === 'reload' || physical(name));
 function settle(commands) {
   if (!has(commands) || Settled.has(commands)) return;
+  const fallback = Causes.get(commands);
   for (let i = 0; i < commands.length;) {
-    const [name, , origin] = commands[i];
+    const [name, args, from] = commands[i];
     if (!physical(name)) { i++; continue; }
     say(`command ${name}`);
-    const refused = Invocation.run(Invocations.get(commands) ?? 0, () => Origin.refused?.(name, origin));
+    const cause = from ?? fallback;
+    const refused = Origin.as(cause, () => Origin.refused?.(name, cause, args));
     if (refused) commands.splice(i, 1); else i++;
   }
   Sounds.apply?.(commands);
@@ -23,8 +25,8 @@ function settle(commands) {
   Held.delete(commands);
 }
 const Output = {
-  /** A commit's commands, asked under `invocation`. */
-  made(commands, invocation) { if (has(commands)) Invocations.set(commands, invocation); },
+  /** A commit's commands, asked under `cause`. */
+  made(commands, cause) { if (has(commands)) Causes.set(commands, cause); },
   /** Commands whose tree update a view transition defers. */
   hold(commands) { if (has(commands)) Held.add(commands); },
   /** Their tree update ran, or never will. */

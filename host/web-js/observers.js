@@ -1,6 +1,6 @@
 // The browser's geometry events, loaded after first paint only where used.
 // @ref LLP 1005 intersection visibility; the resize event's contentRect.
-import { onEnd, onMount, inflight, say, geoLoading, Reporting } from "./rt.js";
+import { onEnd, onMount, inflight, say, geoLoading, Reporting, Origin } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 
 const loads = {};
@@ -25,7 +25,7 @@ export function onResize(e, f) {
         if (gone || !e.isConnected) { landed(); return; }
         stop = m.observeResize(e, r => {
           Reporting.now = e;
-          try { if (!gone && e.isConnected) f(r.width, r.height, [r.x, r.y, r.width, r.height, r.top, r.right, r.bottom, r.left]); } finally { Reporting.now = null; landed(); }
+          try { if (!gone && e.isConnected) Origin.asShown(Origin.pageShown(), () => f(r.width, r.height, [r.x, r.y, r.width, r.height, r.top, r.right, r.bottom, r.left])); } finally { Reporting.now = null; landed(); }
         });
         Reporting.watched.add(e);
         if (!e.isConnected || !e.getClientRects().length) landed();
@@ -49,7 +49,7 @@ export function onIntersect(e, f) {
     (loadOnce(loads, "Intersects", () => new Promise(r => requestAnimationFrame(r)).then(() => import("./intersect-glue.js"))))
       .then(m => {
         if (gone || !e.isConnected) { landed(); return; }
-        stop = m.observeIntersect(e, r => { try { if (!gone) f([r.isIntersecting, r.intersectionRatio]); } finally { landed(); } });
+        stop = m.observeIntersect(e, r => { try { if (!gone) Origin.asShown(Origin.pageShown(), () => f([r.isIntersecting, r.intersectionRatio])); } finally { landed(); } });
         if (first) bound = setTimeout(landed, globalThis.__exactFirstSizeBound ?? FIRST_MS);
       })
       .catch(err => { say(`intersect: ${err.message}`); landed(); });

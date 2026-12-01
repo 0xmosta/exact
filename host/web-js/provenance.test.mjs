@@ -1,0 +1,597 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
+import { runtimeSource } from '../web/tests/stand-ins.mjs';
+import { webCompiler } from './module.mjs';
+
+const root = resolve(import.meta.dir, '../..');
+
+function normalizedGrants(spec) {
+  const { cmd, pre, env } = webCompiler();
+  const scratch = mkdtempSync(resolve(tmpdir(), 'exact-prov-grants-'));
+  const input = resolve(scratch, 'grants.txt');
+  writeFileSync(input, spec);
+  const run = spawnSync(cmd, [...pre, 'normalize-grants', input], { env, cwd: root, encoding: 'utf8' });
+  rmSync(scratch, { recursive: true, force: true });
+  if (run.status !== 0) throw new Error(run.stderr || 'normalize-grants failed');
+  return JSON.parse(run.stdout);
+}
+
+const localNetGrants = normalizedGrants('net.fetch http://192.168.1.40');
+
+function runtimeServer() {
+  return Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === '/favicon.ico') return new Response(null, { status: 204 });
+      if (path.endsWith('/names.js')) return new Response('export const sourceTypes = {};', { headers: { 'content-type': 'text/javascript' } });
+      if (path === '/ts-source.js') {
+        return new Response(
+          `import { fetch } from '/host/web-js/ts-fetch.js';
+export const answer = (name, args) => {
+  if (name === 'hold') return new Promise(resolve => { globalThis.__resolveHold = resolve; });
+  if (name === 'localFetch') return fetch('http://192.168.1.40/ping').then(() => 'sent', e => e.message);
+  if (name === 'afterAwaitFetch') return new Promise(r => { globalThis.__resumeFetch = r; }).then(() => fetch('http://192.168.1.40/ping').then(() => 'sent', e => e.message));
+  return 'ok';
+};
+export const tools = {
+  async waitTool() {
+    await new Promise(resolve => { globalThis.__resolveTool = resolve; });
+    return 'done';
+  },
+};`,
+          { headers: { 'content-type': 'text/javascript' } },
+        );
+      }
+      if (path === '/ts-data-fixture.js') {
+        const body = runtimeSource('ts-data.js')
+          .replace('__APP_TS__', '/ts-source.js')
+          .replace('__AUTH_IMPORT__', '')
+          .replace('__AUTH_INSTALL__', '')
+          .replace("'__FETCH_MODULE__'", "'/host/web-js/ts-fetch.js'")
+          .replaceAll("'./", "'/host/web-js/")
+          .replaceAll('"./', '"/host/web-js/')
+          .replaceAll("'../web/", "'/host/web/");
+        return new Response(body, { headers: { 'content-type': 'text/javascript' } });
+      }
+      if (path === '/host/web-js/admission-data.js') {
+        return new Response(
+          `import { createGrantSet } from '/host/web-js/admission.js'; export const tsGrantSet = createGrantSet(${JSON.stringify(localNetGrants)});`,
+          { headers: { 'content-type': 'text/javascript' } },
+        );
+      }
+      if (path === '/') return new Response('<div id="exact-root"></div>', { headers: { 'content-type': 'text/html' } });
+      const local = resolve(root, '.' + path);
+      const file = existsSync(local) ? local : resolve(root, 'host/web', path.split('/').pop());
+      return new Response(hostFixtureFile(file), { headers: { 'content-type': 'text/javascript' } });
+    },
+  });
+}
+
+let server, browser;
+beforeAll(async () => {
+  server = runtimeServer();
+  browser = await suiteBrowser();
+});
+afterAll(async () => {
+  await browser?.close();
+  server?.stop(true);
+});
+
+async function inPage(fn, { originUrl = null } = {}) {
+  const page = await browser.newPage();
+  try {
+    if (originUrl) {
+      await page.route(`${originUrl}/**`, async route => {
+        const url = new URL(route.request().url());
+        const res = await fetch(new URL(url.pathname + url.search, server.url));
+        await route.fulfill({
+          status: res.status,
+          headers: Object.fromEntries(res.headers),
+          body: Buffer.from(await res.arrayBuffer()),
+        });
+      });
+      await page.goto(`${originUrl}/?agent`);
+    } else {
+      await page.goto(server.url.href + '?agent');
+    }
+    return await page.evaluate(fn);
+  } finally {
+    await page.close();
+  }
+}
+
+test('origin: {"none": [...]} refuses matching causes including joined sets, and foreground refuses action', async () => {
+  const result = await inPage(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    const { modules } = await import('/host/web-js/modules.js');
+    rt.clock.agent = true;
+    rt.data.grants = 'device.lab';
+    const labPerm = { name: 'lab', status: 'labStatus', field: 'state', denied: 'NotAllowedError', asks: { available: true } };
+    modules({
+      noToolWake: ['lab.noToolWake', true, { origin: { none: ['tool', 'wake'] }, default: { ok: true } }, { ok: 'b' }],
+      noDevice: ['lab.noDevice', true, { origin: { none: ['device'] }, default: { ok: true } }, { ok: 'b' }],
+      fgOnly: ['lab.fgOnly', true, { foreground: true, default: { ok: true } }, { ok: 'b' }],
+      appOnly: ['lab.appOnly', true, { origin: 'app', default: { ok: true } }, { ok: 'b' }],
+      labStatus: ['lab.labStatus', false, { permission: labPerm, default: { available: true, state: 'prompt' } }, { available: 'b', state: ['e', ['granted', 'prompt', 'denied', 'unknown']] }],
+      promptCall: ['lab.promptCall', true, { origin: 'app', permission: labPerm, default: { ok: true } }, { ok: 'b' }, 'always'],
+    });
+    const callIn = (origin, send) => rt.Origin.run(origin, () => exact.extensions.call({ extension: 'lab', send }));
+    const appOk = await callIn('app', 'noToolWake');
+    const toolRefused = await callIn('tool', 'noToolWake');
+    const wakeRefused = await callIn('wake', 'noToolWake');
+    const devOnNoToolWake = await callIn('device', 'noToolWake');
+    const devRefused = await callIn('device', 'noDevice');
+    const actionFg = await callIn('action', 'fgOnly');
+    // Join device + tool: folded origin is 'device', while 'tool' remains among causes.
+    const joined = rt.Origin.join(rt.Origin.device(), rt.Origin.ofOrigin('tool'));
+    const joinedRefused = await rt.Origin.as(joined, () => exact.extensions.call({ extension: 'lab', send: 'noToolWake' }));
+    // A live background action passes origin: 'app' without UI, but still cannot open a permission prompt or foreground UI.
+    const liveAction = rt.Origin.backgroundAction(-7);
+    const savedWakeLive = rt.Origin.wakeLive;
+    rt.Origin.wakeLive = id => id === -7;
+    const liveActionApp = await rt.Origin.as(liveAction, () => exact.extensions.call({ extension: 'lab', send: 'appOnly' }));
+    const liveActionPrompt = await rt.Origin.as(liveAction, () => exact.extensions.call({ extension: 'lab', send: 'promptCall' }));
+    const liveActionFg = await rt.Origin.as(liveAction, () => exact.extensions.call({ extension: 'lab', send: 'fgOnly' }));
+    rt.Origin.wakeLive = savedWakeLive;
+    const endedActionApp = await rt.Origin.as(liveAction, () => exact.extensions.call({ extension: 'lab', send: 'appOnly' }));
+    return { appOk, toolRefused, wakeRefused, devOnNoToolWake, devRefused, actionFg, joinedRefused, liveActionApp, liveActionPrompt, liveActionFg, endedActionApp };
+  });
+  expect(result.appOk).toEqual({ ok: true });
+  expect(result.toolRefused).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.wakeRefused).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.devOnNoToolWake).toEqual({ ok: true });
+  expect(result.devRefused).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.actionFg).toEqual({ error: 'NotAllowedError' });
+  expect(result.joinedRefused).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.liveActionApp).toEqual({ ok: true });
+  expect(result.liveActionPrompt).toEqual({ error: 'NotAllowedError' });
+  expect(result.liveActionFg).toEqual({ error: 'NotAllowedError' });
+  expect(result.endedActionApp).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+});
+
+test('data-code module calls fold held tickets, open streams, awaiting tool handlers, ignore let-go tickets, and refuse with no cause', async () => {
+  const result = await inPage(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    await import('/host/web-js/ts-link.js');
+    const { modules } = await import('/host/web-js/modules.js');
+    const tsData = await import('/ts-data-fixture.js');
+    rt.clock.agent = true;
+    rt.data.grants = 'device.cam device.model';
+    const seen = [];
+    const camPerm = { name: 'camera', status: 'camStatus', field: 'state', denied: 'NotAllowedError', asks: { available: true } };
+    let handleInvoke = null;
+    modules(
+      {
+        camStatus: ['cam.camStatus', false, { permission: camPerm, default: { available: true, state: 'granted' } }, { available: 'b', state: ['e', ['granted', 'prompt', 'denied', 'unknown']] }],
+        snap: ['cam.snap', true, { origin: 'app', permission: camPerm, default: { ok: true } }, { ok: 'b' }, 'always'],
+        noTool: ['cam.noTool', true, { origin: { none: ['tool'] }, default: { ok: true } }, { ok: 'b' }],
+        noDevice: ['cam.noDevice', true, { origin: { none: ['device'] }, default: { ok: true } }, { ok: 'b' }],
+        openSession: ['model.openSession', true, { handles: { id: 'session' }, handlers: 'tools[]', implementation: true }, { id: 's' }, '', { tools: '[s' }],
+        forkSession: ['model.forkSession', true, { handles: { id: 'session' }, handlersFrom: 'from', implementation: true }, { id: 's' }, '', { from: 's' }],
+      },
+      {
+        model: async () => ({
+          implementation: ctx => {
+            handleInvoke = ctx.invoke;
+            return {
+              openSession: () => ({ id: 's1' }),
+              forkSession: () => ({ id: 's2' }),
+            };
+          },
+        }),
+      },
+    );
+    exact.extensions.prefer({ permission: { camera: 'granted' } });
+    tsData.install(rt.data);
+    const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
+    // 1. No cause and nothing in flight -> refused person-required (device origin).
+    const uncaused = await exact.extensions.call({ extension: 'cam', send: 'snap' });
+    // 2. Pending tool ticket in Resources vs let-go tool ticket.
+    const arg = rt.sig(0);
+    let resolveToolReq, resolveAppReq, streamDeliver;
+    const origAnswer = rt.data.answer;
+    rt.data.answer = (source, args, ...rest) => {
+      if (source === 'pending') {
+        return { promise: new Promise(resolve => { if (args[0] === 1) resolveToolReq = resolve; else resolveAppReq = resolve; }) };
+      }
+      if (source === 'liveStream') {
+        return {
+          stream: (deliver, ctl) => {
+            streamDeliver = deliver;
+            return new Promise(() => {});
+          },
+        };
+      }
+      if (source === 'par') {
+        return { promise: new Promise(resolve => { seen.push(resolve); }) };
+      }
+      return origAnswer(source, args, ...rest);
+    };
+    let r, s, par;
+    rt.mount(() => {
+      r = rt.res('r', 'pending', () => [arg()], 'init', [0], 's', '', true);
+      s = rt.res('s', 'liveStream', () => [arg()], 'init', [0], 's', '', true);
+      par = rt.mut('par', rt.sig(''), [], 's', 2);
+      r();
+      s();
+    });
+    // Ask r under tool origin so its ticket is held with tool cause.
+    rt.Origin.run('tool', () => rt.commit(() => rt.W(arg, 1)));
+    const whileToolTicket = await exact.extensions.call({ extension: 'cam', send: 'snap' });
+    // Deliver the first stream message on s so the stream stays open.
+    streamDeliver({ v: 'msg1', more: true });
+    await flush();
+    // Let go of r's tool ticket by switching arg to 2 under app; the old tool promise stays unsettled.
+    rt.Origin.run('app', () => rt.commit(() => { rt.W(arg, 2); }));
+    const afterToolLetGo = await exact.extensions.call({ extension: 'cam', send: 'snap' });
+    // Open a device-origin stream and deliver its first message so it stays open beside r's app ticket.
+    rt.Origin.run('device', () => rt.commit(() => rt.R(s)));
+    streamDeliver({ v: 'dev-msg', more: true });
+    await flush();
+    const whileOpenDeviceStream = await exact.extensions.call({ extension: 'cam', send: 'snap' });
+    // Close the device stream by refreshing s under app and resolving it immediately.
+    rt.Origin.run('app', () => rt.commit(() => rt.R(s)));
+    streamDeliver({ v: 'app-end', more: false });
+    await flush();
+    // Parallel mutation with a held tool ticket alongside an app ticket.
+    rt.Origin.run('tool', () => rt.commit(() => rt.M(par, 'par', [])));
+    const whileParallelTool = await exact.extensions.call({ extension: 'cam', send: 'snap' });
+    seen.pop()('done');
+    await flush();
+    // Resolve app ticket on r so nothing is in flight before testing data.tool handler.
+    resolveAppReq('done');
+    await flush();
+    // 3. Awaiting module-invoked data.tool handler whose handle came from a device call + handlersFrom.
+    await rt.Origin.run('device', () => exact.extensions.call({ extension: 'model', send: 'openSession', args: { tools: ['waitTool'] } }));
+    await rt.Origin.run('app', () => exact.extensions.call({ extension: 'model', send: 'forkSession', args: { from: 's1' } }));
+    const handlerPromise = handleInvoke('s2', 'waitTool', {});
+    await flush();
+    const whileHandlerNoTool = await exact.extensions.call({ extension: 'cam', send: 'noTool' });
+    const whileHandlerNoDevice = await exact.extensions.call({ extension: 'cam', send: 'noDevice' });
+    globalThis.__resolveTool();
+    await handlerPromise;
+    return {
+      uncaused,
+      whileToolTicket,
+      afterToolLetGo,
+      whileOpenDeviceStream,
+      whileParallelTool,
+      whileHandlerNoTool,
+      whileHandlerNoDevice,
+    };
+  });
+  expect(result.uncaused).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.whileToolTicket).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.afterToolLetGo).toEqual({ ok: true });
+  expect(result.whileOpenDeviceStream).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.whileParallelTool).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.whileHandlerNoTool).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.whileHandlerNoDevice).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+});
+
+test('data-code fetches with prompt risk take the least privileged cause in flight and refuse with no cause', async () => {
+  const result = await inPage(async () => {
+    globalThis.fetch = async (url, init) => {
+      const req = new Request(url, init);
+      const res = new Response('sent');
+      Object.defineProperty(res, 'url', { value: req.url });
+      return res;
+    };
+    const rt = await import('/host/web-js/rt.js');
+    await import('/host/web-js/ts-link.js');
+    const tsData = await import('/ts-data-fixture.js');
+    const tsFetch = await import('/host/web-js/ts-fetch.js');
+    const spaces = await import('/host/web/address-space.js');
+    rt.clock.agent = true;
+    spaces.setSpaceState('local', 'prompt');
+    spaces.setSpaceState('loopback', 'prompt');
+    tsData.install(rt.data);
+    const arg = rt.sig(0), fetchArg = rt.sig(0);
+    let holdRes, fetchRes;
+    rt.mount(() => {
+      holdRes = rt.res('h', 'hold', () => [arg()], 'init', [0], 's', '', true);
+      fetchRes = rt.res('f', 'afterAwaitFetch', () => [fetchArg()], 'init', [0], 's', '', true);
+      holdRes();
+      fetchRes();
+    });
+    const settled = r => new Promise(resolve => {
+      if (!r.p()) return resolve();
+      const check = () => { if (!r.p()) { rt.After.splice(rt.After.indexOf(check), 1); resolve(); } };
+      rt.After.push(check);
+    });
+    // 1. Standalone fetch with no cause and nothing in flight is refused person-required.
+    const uncaused = await tsFetch.fetch('http://192.168.1.40/ping').then(() => 'sent', e => e.message);
+    // 2. App fetch after await while a tool ticket is in flight is refused person-required.
+    rt.Origin.run('tool', () => rt.commit(() => rt.W(arg, 1)));
+    rt.Origin.run('app', () => rt.commit(() => rt.W(fetchArg, 1)));
+    const wait1 = settled(fetchRes);
+    globalThis.__resumeFetch();
+    await wait1;
+    const whileToolHeld = fetchRes();
+    // 3. Letting go of the tool ticket without settling __resolveHold lets the app fetch through.
+    rt.Origin.run('app', () => rt.commit(() => { rt.W(arg, 0); rt.W(fetchArg, 2); }));
+    const wait2 = settled(fetchRes);
+    globalThis.__resumeFetch();
+    await wait2;
+    const afterToolLetGo = fetchRes();
+    return { uncaused, whileToolHeld, afterToolLetGo };
+  }, { originUrl: 'https://public.example' });
+  expect(result).toEqual({
+    uncaused: 'NotAllowedError: person-required',
+    whileToolHeld: 'NotAllowedError: person-required',
+    afterToolLetGo: 'sent',
+  });
+});
+
+test('a deferred view-transition tail restores its commit origin and causes', async () => {
+  const result = await inPage(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    const { tools } = await import('/host/web-js/calls.js');
+    rt.clock.agent = true;
+    const seen = [];
+    rt.useCommands({
+      postMessage: () => name => { seen.push([name, rt.Origin.now(), rt.Origin.current?.call ?? false, rt.Invocation.id]); },
+    });
+    const side = rt.sig(false);
+    const panel = text => parent => {
+      const el = document.createElement('div');
+      el.textContent = text;
+      el.dataset.sharedElement = 'panel';
+      el.style.setProperty('--exact-layout-transition', '20 0 linear');
+      parent.append(el);
+      rt.pr(el);
+    };
+    rt.mount(root => rt.when(root, side, panel('new'), panel('old')));
+    await rt.pieces();
+    const gate = Promise.withResolvers();
+    document.startViewTransition = cb => {
+      const ready = gate.promise.then(() => { cb(); });
+      return { ready, finished: ready, updateCallbackDone: ready, skipTransition() {} };
+    };
+    tools({
+      flip: [() => rt.act(() => { rt.W(side, true); rt.C('postMessage', ['flipped']); }), {}, 'writes', [false, false, true], 'Flip.'],
+    });
+    // Also check a deferred wake commit (invocation id 0, origin 'wake').
+    const { call } = exact.calls.call({ tool: 'flip' });
+    for (let i = 0; i < 16; i++) await Promise.resolve();
+    rt.Origin.run('app', () => rt.commit(() => {}));
+    gate.resolve();
+    for (let i = 0; i < 32; i++) await Promise.resolve();
+    const gate2 = Promise.withResolvers();
+    document.startViewTransition = cb => {
+      const ready = gate2.promise.then(() => { cb(); });
+      return { ready, finished: ready, updateCallbackDone: ready, skipTransition() {} };
+    };
+    rt.Origin.run('wake', () => rt.commit(() => { rt.W(side, false); rt.C('postMessage', ['woke']); }));
+    rt.Origin.run('app', () => rt.commit(() => {}));
+    gate2.resolve();
+    for (let i = 0; i < 32; i++) await Promise.resolve();
+    return { seen, callState: exact.calls.called(call).outcome };
+  });
+  expect(result.seen).toEqual([
+    ['flipped', 'tool', true, 1],
+    ['woke', 'wake', false, 0],
+  ]);
+  expect(result.callState).toBe('ok');
+});
+
+test('a resource ask waiting for data.ready keeps, joins, replaces, and clears its deferred cause', async () => {
+  const result = await inPage(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    rt.clock.agent = true;
+    const asked = [];
+    let ready = false;
+    rt.data.answer = (source, args) => {
+      if (!ready) return null;
+      asked.push([source, args[0], rt.Origin.now(), rt.Origin.current?.causes ?? null]);
+      return { v: `${source}:${args[0]}` };
+    };
+    const open = rt.sig(false), a1 = rt.sig(1), a2 = rt.sig(1), a3 = rt.sig(1), gateOpen = rt.sig(true);
+    let r1, r2, r3, r4;
+    rt.mount(() => {
+      r1 = rt.res('r1', 's1', Object.assign(() => [a1()], { gate: () => open() }), undefined, undefined, 's', 'ph');
+      r2 = rt.res('r2', 's2', () => [a2()], undefined, undefined, 's', 'ph');
+      r3 = rt.res('r3', 's3', Object.assign(() => [a3()], { gate: () => open() }), undefined, undefined, 's', 'ph');
+      r4 = rt.res('r4', 's4', Object.assign(() => [1], { gate: () => gateOpen() }), undefined, undefined, 's', 'ph');
+      r1(); r2(); r3(); r4();
+    });
+    // r1: asked under tool before data.ready; asks under tool at data.ready.
+    rt.Origin.run('tool', () => rt.commit(() => rt.W(open, true)));
+    // r2: asked at boot under app, then re-asked at [1] under wake before ready; joins wake + app.
+    rt.Origin.run('wake', () => rt.commit(() => rt.R(r2)));
+    // r3: asked under tool at [1], then app changes args to [2] before ready; replaced with app.
+    rt.Origin.run('app', () => rt.commit(() => rt.W(a3, 2)));
+    // r4: asked at boot, re-asked under device, then gate closes before ready; cleared before reopening under app.
+    rt.Origin.run('device', () => rt.commit(() => rt.R(r4)));
+    rt.Origin.run('app', () => rt.commit(() => rt.W(gateOpen, false)));
+    ready = true;
+    for (const f of rt.data.q.splice(0)) f();
+    // Re-open r4 under app after data.ready.
+    rt.Origin.run('app', () => rt.commit(() => rt.W(gateOpen, true)));
+    return asked;
+  });
+  const bySource = Object.fromEntries(result.map(([s, arg, origin, causes]) => [s, { arg, origin, causes }]));
+  expect(bySource.s1.origin).toBe('tool');
+  expect(bySource.s2.origin).toBe('wake');
+  expect(bySource.s2.causes & 18).toBe(18); // wake (2) | app (16)
+  expect(bySource.s3.origin).toBe('app');
+  expect(bySource.s3.arg).toBe(2);
+  expect(bySource.s4.origin).toBe('app');
+});
+
+test('D7a: tool-armed gated task, timer, and sequence ended keep tool cause and skip commands even after call ends', async () => {
+  const result = await inPage(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    const { tools } = await import('/host/web-js/calls.js');
+    const { modules } = await import('/host/web-js/modules.js');
+    const { gated } = await import('/host/web-js/schedule.js');
+    const { install: installSounds } = await import('/host/web-js/sounds.js');
+    const { sequence } = await import('/host/web-js/transport.js');
+    installSounds([]);
+    rt.clock.agent = true;
+    rt.data.grants = 'device.camera';
+    const field = document.createElement('input');
+    field.id = 'field';
+    document.body.append(field);
+    rt.useCommands({ focus: () => id => document.getElementById(id)?.focus() });
+    const camPerm = { name: 'camera', status: 'cameraStatus', field: 'state', denied: 'NotAllowedError', asks: { available: true } };
+    modules({
+      cameraStatus: ['camera.cameraStatus', false, { permission: camPerm, default: { available: true, state: 'prompt' } }, { available: 'b', state: ['e', ['granted', 'prompt', 'denied', 'unknown']] }],
+      getUserMedia: ['camera.getUserMedia', true, { origin: 'app', permission: camPerm, default: { ok: true } }, { ok: 'b' }, 'always'],
+    });
+    const ticking = rt.sig(false), playing = rt.sig(false);
+    let camMut, camErr = null, seqFocusWorked = null, timerOrigin = null;
+    rt.mount(() => {
+      camMut = rt.mut('cam', rt.sig(null), [], { ok: 'b' });
+    });
+    gated(2000, () => rt.commit(() => {
+      rt.C('focus', ['field']);
+      rt.M(camMut, 'getUserMedia', [{}]);
+    }, 'beat'), true, false, ticking, null, 'countdown');
+    sequence([[
+      playing,
+      null,
+      () => [[[[0, 1, 60, 0.5, 'sine', 0, 0]]], 120, 0, 0, '', ''],
+      () => rt.commit(() => { rt.C('focus', ['field']); seqFocusWorked = document.activeElement?.id === 'field'; }, 'seq ended'),
+      'intro',
+    ]]);
+    tools({
+      start: [() => rt.act(() => {
+        rt.W(ticking, true);
+        rt.W(playing, true);
+        rt.every(500, () => { timerOrigin = rt.Origin.now(); return true; }, true, 'oneShot');
+      }), {}, 'writes', [false, false, true], 'Start countdown.'],
+    });
+    const { call } = exact.calls.call({ tool: 'start' });
+    for (let i = 0; i < 16; i++) await Promise.resolve();
+    const callAfterStart = exact.calls.called(call);
+    // The tool call has ended (`ok`); advance 2500 ms so the one-shot timer, sequence ended, and countdown fire.
+    rt.advance(2500, false);
+    for (let i = 0; i < 32; i++) await Promise.resolve();
+    camErr = camMut.e();
+    return {
+      callOutcome: callAfterStart.outcome,
+      callSkipped: callAfterStart.skipped,
+      activeId: document.activeElement?.id ?? '',
+      timerOrigin,
+      holds: exact.extensions.holds().length,
+      camErr,
+      journalFocus: rt.journal.filter(l => l.includes('focus: skipped in a tool call')).length,
+    };
+  });
+  expect(result.callOutcome).toBe('ok');
+  expect(result.callSkipped).toEqual([]);
+  expect(result.activeId).toBe('');
+  expect(result.timerOrigin).toBe('tool');
+  expect(result.holds).toBe(0);
+  expect(result.camErr?.[0]).toBe('NotAllowedError');
+  expect(result.journalFocus).toBeGreaterThanOrEqual(2); // countdown + sequence ended
+});
+
+test('D7a: person DOM press runs as app while device/wake requests are in flight, while data code folds them', async () => {
+  const result = await inPage(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    const { modules } = await import('/host/web-js/modules.js');
+    const { on, onPress } = await import('/host/web-js/events.js');
+    rt.clock.agent = true;
+    rt.data.grants = 'device.camera device.sensor';
+    const camPerm = { name: 'camera', status: 'cameraStatus', field: 'state', denied: 'NotAllowedError', asks: { available: true } };
+    let resolveDeviceReq, raisePing;
+    rt.data.answer = () => ({ promise: new Promise(resolve => { resolveDeviceReq = resolve; }) });
+    let pingMut, camMut, btn;
+    modules(
+      {
+        cameraStatus: ['camera.cameraStatus', false, { permission: camPerm, default: { available: true, state: 'prompt' } }, { available: 'b', state: ['e', ['granted', 'prompt', 'denied', 'unknown']] }],
+        getUserMedia: ['camera.getUserMedia', true, { origin: 'app', permission: camPerm, default: { ok: true } }, { ok: 'b' }, 'always'],
+        startSensor: ['sensor.startSensor', true, { implementation: true }, { ok: 'b' }],
+      },
+      {
+        sensor: async () => ({
+          implementation: ctx => {
+            raisePing = () => ctx.emit('ping', []);
+            return { startSensor: () => ({ ok: true }) };
+          },
+        }),
+      },
+      {},
+      { 'sensor.ping': [() => rt.act(() => rt.M(pingMut, 'deviceWork', [])), 'emit', 4, [], 'onPing'] },
+    );
+    rt.mount(root => {
+      pingMut = rt.mut('ping', rt.sig(''), [], 's');
+      camMut = rt.mut('cam', rt.sig(null), [], { ok: 'b' });
+      btn = document.createElement('button');
+      on(btn, 'press', rt.act(() => rt.M(camMut, 'getUserMedia', [{}])), onPress);
+      root.append(btn);
+    });
+    // Load sensor implementation and emit a genuine device event whose handler sends an in-flight request.
+    await rt.Origin.run('app', () => exact.extensions.call({ extension: 'sensor', send: 'startSensor' }));
+    raisePing();
+    for (let i = 0; i < 16; i++) await Promise.resolve();
+    // 1. Data-code call while device request is in flight is refused person-required (device origin).
+    const dataWhileDevice = await exact.extensions.call({ extension: 'camera', send: 'getUserMedia' });
+    // 2. Person click on a DOM button while device request is in flight runs as app and holds for permission.
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    for (let i = 0; i < 16; i++) await Promise.resolve();
+    const holdsAfterPress = exact.extensions.holds().length;
+    const camErrAfterPress = camMut.e();
+    resolveDeviceReq('done');
+    return { dataWhileDevice, holdsAfterPress, camErrAfterPress };
+  });
+  expect(result.dataWhileDevice).toEqual({ error: 'NotAllowedError', message: 'person-required' });
+  expect(result.holdsAfterPress).toBe(1);
+  expect(result.camErrAfterPress).toBeNull();
+});
+
+test('D7a: observed events (img load, exactPage) run as app while page shows and device while hidden', async () => {
+  const result = await inPage(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    const { modules } = await import('/host/web-js/modules.js');
+    const { on } = await import('/host/web-js/events.js');
+    const { page } = await import('/host/web-js/facts.js');
+    rt.clock.agent = true;
+    rt.data.grants = 'device.camera';
+    const camPerm = { name: 'camera', status: 'cameraStatus', field: 'state', denied: 'NotAllowedError', asks: { available: true } };
+    modules({
+      cameraStatus: ['camera.cameraStatus', false, { permission: camPerm, default: { available: true, state: 'prompt' } }, { available: 'b', state: ['e', ['granted', 'prompt', 'denied', 'unknown']] }],
+      getUserMedia: ['camera.getUserMedia', true, { origin: 'app', permission: camPerm, default: { ok: true } }, { ok: 'b' }, 'always'],
+    });
+    page({ pg: [['visibilityState']] });
+    const seen = [];
+    let camMut, img, pgRes;
+    rt.mount(root => {
+      pgRes = rt.res('pg', 'exactPage', () => [], undefined, undefined, ['s'], '');
+      pgRes();
+      camMut = rt.mut('cam', rt.sig(null), [], { ok: 'b' });
+      img = document.createElement('img');
+      on(img, 'load', rt.act(() => {
+        seen.push(rt.Origin.now());
+        rt.M(camMut, 'getUserMedia', [{}]);
+      }));
+      root.append(img);
+    });
+    // 1. Page visible: img load runs as app and holds camera permission.
+    img.dispatchEvent(new Event('load'));
+    for (let i = 0; i < 16; i++) await Promise.resolve();
+    const visibleHolds = exact.extensions.holds().length;
+    exact.extensions.answer({ op: 'tap', ticket: exact.extensions.holds()[0].ticket, choice: 'cancel' });
+    for (let i = 0; i < 16; i++) await Promise.resolve();
+    // 2. Page hidden: img load runs as device and refuses camera person-required.
+    exact.page.prefer({ 'visibility-state': 'hidden' });
+    img.dispatchEvent(new Event('load'));
+    for (let i = 0; i < 16; i++) await Promise.resolve();
+    const hiddenHolds = exact.extensions.holds().length;
+    const hiddenErr = camMut.e();
+    return { seen, visibleHolds, hiddenHolds, hiddenErr };
+  });
+  expect(result.seen).toEqual(['app', 'device']);
+  expect(result.visibleHolds).toBe(1);
+  expect(result.hiddenHolds).toBe(0);
+  expect(result.hiddenErr?.[0]).toBe('NotAllowedError');
+});

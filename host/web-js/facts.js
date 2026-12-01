@@ -16,9 +16,11 @@ import { data, Resources, commit, R, Refusal, Kept, say, Sounds } from "./rt.js"
 import * as rt from "./rt.js";
 import { environment, screenOrientation, keyboardInset, onKeyboard, displayMode, preferences, UPDATES, updateCode, onPreferences, pageReporter, fold, foldEnv, onFold, preferFold, preferDisplayMode, drawnBox, launchPlatform } from "./navigation.js";
 
+const asShown = (shown, f) => rt.Origin ? rt.Origin.asShown(shown, f) : f();
+const pageShown = () => rt.Origin ? rt.Origin.pageShown() : true;
 const again = (source, why, snaps) => {
   const changed = () => {
-    if (!rt.deferForReplacement(changed)) return commit(() => { for (const r of Resources) if (r.source === source) R(r); }, why, undefined, snaps?.());
+    if (!rt.deferForReplacement(changed)) return asShown(pageShown(), () => commit(() => { for (const r of Resources) if (r.source === source) R(r); }, why, undefined, snaps?.()));
   };
   return changed;
 };
@@ -124,11 +126,11 @@ export function watchPage(freezes = false) {
     const before = pageFields(previous), after = pageFields(next);
     const readers = Resources.filter(r => r.source === "exactPage" && pageReaders[r.name]?.[0].some(k => before[k] !== after[k]));
     if (!readers.length && !(pageFreezes && previous.frozen !== next.frozen)) { previous = next; return; }
-    // Transport consumes the edge in the readers' commit (LLP 1125 D4).
-    if (commit(() => {
+    // Transport consumes the edge in the readers' commit (LLP 1125 D4); a hidden page keeps no cause of its own (D7a).
+    if (asShown(next["visibility-state"] !== "hidden", () => commit(() => {
       Sounds.frozen = next.frozen;
       for (const r of readers) R(r);
-    }, "page") !== false) previous = next;
+    }, "page")) !== false) previous = next;
     else Sounds.frozen = previous.frozen;
   };
   facts.onChange(pageChanged);
@@ -209,7 +211,7 @@ export function geometry(readers) {
     // An observed element this correction resizes will report it: that report is the correction's own
     const size = (e) => { const r = e.getBoundingClientRect(); return r.width + "," + r.height; };
     const before = [...rt.Reporting?.watched ?? []].map((e) => [e, size(e)]);
-    commit(() => { for (const r of Resources) if (r.source === "exactGeometry" && moved.includes(r.name)) R(r); }, "geometry");
+    asShown(pageShown(), () => commit(() => { for (const r of Resources) if (r.source === "exactGeometry" && moved.includes(r.name)) R(r); }, "geometry"));
     for (const [e, s] of before) if (e.isConnected && size(e) !== s) rt.Reporting.own.add(e);
   };
   rt.After?.push(() => {
@@ -286,7 +288,7 @@ export function surfaces(readers, source = "exactSurface", report = "surfaceReco
     put(json);
     // A record a reader refuses leaves the last one standing; `state.surfaceRefusals` says why.
     why = null;
-    if (!commit(() => { for (const r of Resources) if (r.source === source && readers[r.name]?.[0] === surface) R(r); }, `surface ${surface}`)) {
+    if (!asShown(pageShown(), () => commit(() => { for (const r of Resources) if (r.source === source && readers[r.name]?.[0] === surface) R(r); }, `surface ${surface}`))) {
       put(was); refusals.set(surface, why ?? "refused");
     } else {
       refusals.delete(surface);

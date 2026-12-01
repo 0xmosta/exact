@@ -30,6 +30,13 @@ import { input } from './pieces.js';
 // `Hosts`)
 export let KeyEvent = null,
   Propagating = null;
+// Host observations rather than the person's act (LLP 1133.023 D7a, runner/src/runner/event.rs `observed`):
+// run as `app` while the page shows (`asShown`), keeping no cause of their own while hidden.
+const OBSERVED = new Set([
+  'load', 'beforeunload', 'midimessage', 'framenavigation', 'framecapture', 'transformgeometry',
+  'loadedmetadata', 'durationchange', 'timeupdate', 'play', 'playing', 'pause', 'ended', 'waiting',
+  'seeking', 'seeked', 'ratechange', 'volumechange', 'canplay', 'fullscreenchange',
+]);
 /** A loaded piece's own handling of an event (files.js's file input): true when handled. */
 export const OnHooks = {};
 export function on(e, kind, f, bind) {
@@ -60,14 +67,19 @@ export function on(e, kind, f, bind) {
     if (clock.timers.some(t => t.due <= to && !(wall && t.frame)) || Mutations.some(m => m.due <= to || m.next <= to))
       advanceBeforeInput(to, wall);
     if (alive && (!e.isConnected || own?.gone)) return;
-    const outer = Origin.input;
+    const isObserved =
+      OBSERVED.has(kind) ||
+      (kind === 'error' && !!e.$media) ||
+      (kind === 'message' && !!e.exactNative) ||
+      (kind === 'close' && e.localName === 'iframe');
+    if (isObserved) return Origin.asShown(Origin.pageShown(), () => run(...a));
     const event = received ?? KeyEvent ?? Propagating;
     const activates = ['press', 'contextmenu', 'dblclick'].includes(kind)
       || (kind === 'key' || kind === 'keycapture') && event?.key !== 'Escape'
       || kind === 'pointerdown' && event?.pointerType === 'mouse'
       || kind === 'pointerup' && event?.pointerType !== 'mouse';
-    Origin.input = activates && (event?.isTrusted || isInputClick(event)) || kind === 'submit' && KeyEvent?.isTrusted === true;
-    try { return run(...a); } finally { Origin.input = outer; }
+    const inputAct = activates && (event?.isTrusted || isInputClick(event)) || kind === 'submit' && KeyEvent?.isTrusted === true;
+    return Origin.as(Origin.person(inputAct), () => run(...a));
   };
   // A queued dialog close (or a scroll's end a due task's removal outlived) can outlive its arm, even while an exit
   // animation keeps the element connected.

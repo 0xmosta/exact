@@ -538,32 +538,171 @@ export function W(s, v) {
 export const Assigned = { n: null, v: undefined };
 /** A host command inside an action: run after the commit. */
 export function C(name, args) {
-  Commands.push([name, args, Origin.now()]);
+  Commands.push([name, args, Origin.cause()]);
   Rev++;
 }
-// Who caused the commit (modules.js, LLP 1133.002 D12), taken as a command is queued, so a deferred tail runs it
-// under its own commit's origin.
-const originOrder = ['device', 'wake', 'tool', 'action', 'app'];
+// Provenance on the JS target (LLP 1133.002 D12, LLP 1133.023 D7a, LLP 1133.035 D16; runner/src/runner/provenance.rs):
+// a single immutable cause value carrying folded origin, invocation/owner, full cause bitset, D4a call flag,
+// background-action flag, data-code flag and user-input flag, restored by one helper (`Origin.as`).
+const ORIGIN_RANK = { device: 0, wake: 1, tool: 2, action: 3, app: 4 };
+const ORIGIN_BIT = { device: 1, wake: 2, tool: 4, action: 8, app: 16 };
+const mkCause = (origin, id = 0, call = false, extra = null) =>
+  Object.freeze({
+    origin,
+    id,
+    owner: id,
+    causes: ORIGIN_BIT[origin] ?? 1,
+    call,
+    backgroundAction: false,
+    data: false,
+    input: false,
+    none: false,
+    ...extra,
+  });
+const PERSON = mkCause('app', 0, false);
+const PERSON_INPUT = mkCause('app', 0, false, { input: true });
+const DEVICE = mkCause('device', 0, false);
+const NO_CAUSE = mkCause('device', 0, false, { none: true });
+const MODEL_TOOL = mkCause('tool', 0, false);
+const defaultNow = () => (Origin.current ?? PERSON).origin;
+const isLive = id => !!id && (!!Origin.callLive?.(id) || !!Origin.wakeLive?.(id));
 export const Origin = {
-  least: (a, b) => originOrder.indexOf(b) < originOrder.indexOf(a) ? b : a,
-  now: () => Origin.ask ?? 'app',
-  run(origin, f, input = false) {
-    const was = this.ask, previousInput = this.input;
-    this.input = input;
-    this.ask = origin;
+  least: (a, b) => ((ORIGIN_RANK[b] ?? 0) < (ORIGIN_RANK[a] ?? 0) ? b : a),
+  current: null,
+  input: false,
+  toolCauses: new Set(),
+  now: defaultNow,
+  person: (input = false) => (input ? PERSON_INPUT : PERSON),
+  boot: () => PERSON,
+  device: () => DEVICE,
+  none: () => NO_CAUSE,
+  wakeCause: id => mkCause('wake', id, false),
+  backgroundAction: id => mkCause('action', id, false, { backgroundAction: true }),
+  callCause: (id, press = false, foreground = true) =>
+    mkCause(press ? 'action' : 'tool', id, true, press && !foreground ? { backgroundAction: true } : null),
+  modelTool: () => MODEL_TOOL,
+  ofOrigin(origin, id = 0, input = false) {
+    if (origin === 'app') return id ? mkCause('app', id, false, { input }) : input ? PERSON_INPUT : PERSON;
+    if (origin === 'action') return mkCause('action', id, false, { backgroundAction: true });
+    if (origin === 'tool') return mkCause('tool', id, true);
+    if (origin === 'wake') return mkCause('wake', id, false);
+    return mkCause('device', id, false);
+  },
+  from: x => (x && typeof x === 'object' && 'causes' in x ? x : Origin.ofOrigin(x ?? 'device')),
+  has: (c, word) => ((c?.causes ?? 0) & (ORIGIN_BIT[word] ?? 0)) !== 0,
+  only: (c, word) => c?.causes === (ORIGIN_BIT[word] ?? 0),
+  unowned: c => (c.owner ? Object.freeze({ ...c, owner: 0 }) : c),
+  ownedBy: (c, owner) => (c.owner === owner ? c : Object.freeze({ ...c, owner })),
+  withoutInvocation: c => (c.id || c.owner ? Object.freeze({ ...c, id: 0, owner: 0 }) : c),
+  noInput: c => (c.input ? Object.freeze({ ...c, input: false }) : c),
+  withInput: (c, on) =>
+    on && Origin.only(c, 'app') ? (c.input ? c : Object.freeze({ ...c, input: true })) : Origin.noInput(c),
+  inputStarted: c => !!c?.input && Origin.only(c, 'app'),
+  persons: c => c.origin === 'app' || (c.origin === 'action' && isLive(c.id)),
+  join(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    if (a === b) return a;
+    const grants = c => c.origin === 'app' || c.origin === 'action';
+    const ra = ORIGIN_RANK[a.origin] ?? 0, rb = ORIGIN_RANK[b.origin] ?? 0;
+    const pa = !grants(a) || Origin.persons(a), pb = !grants(b) || Origin.persons(b);
+    const least = rb < ra || (rb === ra && !pb && pa) ? b : a;
+    return Object.freeze({
+      origin: least.origin,
+      id: least.id,
+      owner: a.owner === b.owner ? a.owner : 0,
+      causes: a.causes | b.causes,
+      call: a.call || b.call,
+      backgroundAction: a.backgroundAction || b.backgroundAction,
+      data: a.data || b.data,
+      input: a.input && b.input,
+      none: false,
+    });
+  },
+  pageShown: () =>
+    (clock.agent
+      ? (globalThis.exact?.page?.read?.()['visibility-state'] ?? globalThis.document?.visibilityState)
+      : globalThis.document?.visibilityState) !== 'hidden',
+  cause() {
+    if (Origin.now !== defaultNow) return Origin.ofOrigin(Origin.now(), Invocation.id, Origin.input);
+    if (Origin.current) return Origin.current;
+    return Origin.input ? PERSON_INPUT : PERSON;
+  },
+  as(cause, f) {
+    const c = cause ? Origin.from(cause) : null;
+    const prev = Origin.current, prevId = Invocation.id, prevInput = Origin.input;
+    Origin.current = c;
+    Invocation.id = c?.owner ?? 0;
+    Origin.input = !!c?.input;
     try {
       return f();
     } finally {
-      this.ask = was;
-      this.input = previousInput;
+      Origin.current = prev;
+      Invocation.id = prevId;
+      Origin.input = prevInput;
     }
+  },
+  asShown: (shown, f) => Origin.as(shown ? PERSON : (Origin.current ?? NO_CAUSE), f),
+  asNone: f => Origin.as(NO_CAUSE, f),
+  run(origin, f, input = false) {
+    const base = Origin.from(origin);
+    return Origin.as(input ? Origin.withInput(base, true) : base, f);
+  },
+  // Data code's cause (runner `data_cause`): folds the running commit (if any), every still-held pending ticket
+  // (including open streams and parallel mutations), and every awaiting module tool handler; none -> device.
+  dataCause(extra = null) {
+    let folded = null;
+    const fold = c => {
+      if (c) folded = folded ? Origin.join(folded, c) : c;
+    };
+    if (Origin.now !== defaultNow) fold(Origin.ofOrigin(Origin.now(), Invocation.id, Origin.input));
+    else if (Origin.current && !Origin.current.none) fold(Origin.current);
+    if (extra) fold(Origin.from(extra));
+    for (const r of Resources) {
+      const t = !r.gone && r.ticket;
+      if (t?.cause && (!t.held || t.held())) fold(t.cause);
+    }
+    for (const m of Mutations) {
+      if (m.gone) continue;
+      const list = m.parallel ? m.tickets : m.ticket ? [m.ticket] : [];
+      for (const t of list) if (t?.cause && (!t.held || t.held())) fold(t.cause);
+    }
+    for (const entry of Origin.toolCauses) if (entry.cause) fold(entry.cause);
+    const base = folded ?? NO_CAUSE;
+    return Object.freeze({ ...base, owner: 0, data: true, none: false });
+  },
+  refused(name, from, args) {
+    const c = Origin.from(from);
+    if (c.call && Origin.callRefuses?.(name, c)) return true;
+    if ((Origin.has(c, 'wake') || Origin.has(c, 'action')) && Origin.wakeRefuses?.(name, c, args)) return true;
+    return false;
   },
 };
 /** A call's id follows its requests, replies, queued sends and `then`s (LLP 1133.023 D7); a person's commit has 0.
- * `run` and `letGo` are calls.js's once the app has tools: until then every commit is a person's. `pending` is what a
+ * `letGo` is calls.js's once the app has tools: until then every commit is a person's. `pending` is what a
  * call waits for besides its requests, each with the call's `id`: a supersession a replacing commit has not published,
  * and a tree update of its own that a view transition defers (shared.js). */
-export const Invocation = { id: 0, pending: new Set(), run: (id, f) => f(), letGo() {} };
+export const Invocation = {
+  id: 0,
+  pending: new Set(),
+  run(id, f) {
+    const prev = Origin.current, prevId = Invocation.id, nextId = id ?? 0;
+    Invocation.id = nextId;
+    if (Origin.current && Origin.current.owner !== nextId) {
+      Origin.current =
+        nextId && Origin.current.id === 0 && Origin.current.origin === 'tool'
+          ? Origin.callCause(nextId)
+          : Origin.ownedBy(Origin.current, nextId);
+    }
+    try {
+      return f();
+    } finally {
+      Origin.current = prev;
+      Invocation.id = prevId;
+    }
+  },
+  letGo() {},
+};
 /** `refresh r`: forced at this commit's settlement (merged, LLP 1054.000.000 D2). */
 export function R(r, reasking = false) {
   Refresh.push([r.r ?? r, reasking]);
@@ -573,11 +712,11 @@ function settle() {
   for (const n of Settle) if (!n.gone) fresh(n);
 }
 // Keep a document handoff's checkpoint still. Defer the whole reply or
-// recommit, including what its caller does on refusal, under its own origin.
+// recommit, including what its caller does on refusal, under its own cause.
 export function deferForReplacement(f) {
   if (Writes || !DEVELOPMENT_STORE) return false;
-  const origin = Origin.now(), invocation = Invocation.id, input = Origin.input;
-  return globalThis.__exactDevReplacement?.defer(() => Origin.run(origin, () => Invocation.run(invocation, f), input)) ?? false;
+  const cause = Origin.current;
+  return globalThis.__exactDevReplacement?.defer(() => (cause ? Origin.as(cause, f) : f())) ?? false;
 }
 /** One commit: `f` runs; its writes, sends and refreshes land; settlement
  * runs; a refusal anywhere up to here puts everything back and leaves the
@@ -609,75 +748,78 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     store = Store.save(),
     queued = Sched?.save(),
     writes = Ov.save();
+  const cause = Origin.cause();
   let sound, ok = true,
     // where a refusal stops it (`Why`)
     step = Booting ? 'building the view' : `running the ${what}`;
-  try {
-    untracked(f);
-    step = 'landing its writes and sends';
-    tick();
-    for (const [n, v] of Writes) {
-      if (n.t && !conforms(v, n.t))
-        throw new Refusal(`a write does not conform to its slot's type: ${JSON.stringify(v)}`);
-      if (n.name && long(v)) throw tooLong(n.name);
-      undo.push([n, n.v]);
-      write(n, v);
-      if (n.m && !n.landing) n.m.forget(undo);
-    }
-    for (const [m, source, args, own] of Sends) m.send(source, args, undo, own);
-    // an assignment beside a send wins
-    for (const [n] of Writes) if (n.m && !n.landing && Sends.some(x => x[0] === n.m)) n.m.forget(undo);
-    for (const [r, reasking] of Refresh) r.force(undo, reasking);
-    // runner/src/runner/router.rs `change`
-    if (!routerValid()) throw new Refusal('invalid router value');
-    step = 'settling its derives and resources';
-    settle();
-    // A store write re-asks the resources that read the store, until quiet.
-    for (let k = 0; Store.dirty && k < 4; k++) {
-      Store.dirty = false;
-      for (const r of Resources) if (r.store) r.revise(undo);
-      settle();
-    }
-    // gated tasks and sequences over the settled state, inside the rollback (LLP 1092 D8, LLP 1125 D2)
-    step = 'arming its tasks and sequences';
-    Tabs.prepare?.();
-    Sched?.gates();
-    sound = Sounds.gate?.();
-  } catch (e) {
-    ok = false;
-    for (const [n, v] of undo.reverse()) write(n, v);
-    // nor its time: the clock's readers read as they did
-    if (Now.v !== was) {
-      Now.v = was;
-      for (const o of Now.obs) stale(o, DIRTY);
-    }
-    // new list members end through their refusal callbacks (each.js)
-    Resources.forEach((r, k) => k < saved.length && r.restore(saved[k]));
-    for (const [m, ...h] of held) [m.ticket, m.tickets, m.unsent, m.concluded, m.sends] = h;
-    Sched?.restore(queued);
-    Ov.restore(writes);
-    Store.restore(store);
-    // what would have gone says so (ts-stream.js, ts-data.js)
-    for (const go of Out) go.refused?.(e?.message ?? e);
-    Out = [];
-    Commands = [];
-    Landed = [];
-    Refused = e;
-    say(`refused ${what}: ${e.message}`);
-    // `String`: a TypeError's name too
-    Why = why(step, e instanceof Refusal ? e.message : String(e));
-    if (!(e instanceof Refusal)) console.error(e);
-    Restoring = true;
+  Origin.as(cause, () => {
     try {
+      untracked(f);
+      step = 'landing its writes and sends';
+      tick();
+      for (const [n, v] of Writes) {
+        if (n.t && !conforms(v, n.t))
+          throw new Refusal(`a write does not conform to its slot's type: ${JSON.stringify(v)}`);
+        if (n.name && long(v)) throw tooLong(n.name);
+        undo.push([n, n.v]);
+        write(n, v);
+        if (n.m && !n.landing) n.m.forget(undo);
+      }
+      for (const [m, source, args, own] of Sends) m.send(source, args, undo, own);
+      // an assignment beside a send wins
+      for (const [n] of Writes) if (n.m && !n.landing && Sends.some(x => x[0] === n.m)) n.m.forget(undo);
+      for (const [r, reasking] of Refresh) r.force(undo, reasking);
+      // runner/src/runner/router.rs `change`
+      if (!routerValid()) throw new Refusal('invalid router value');
+      step = 'settling its derives and resources';
       settle();
-    } catch {
-    } finally {
-      Restoring = false;
+      // A store write re-asks the resources that read the store, until quiet.
+      for (let k = 0; Store.dirty && k < 4; k++) {
+        Store.dirty = false;
+        for (const r of Resources) if (r.store) r.revise(undo);
+        settle();
+      }
+      // gated tasks and sequences over the settled state, inside the rollback (LLP 1092 D8, LLP 1125 D2)
+      step = 'arming its tasks and sequences';
+      Tabs.prepare?.();
+      Sched?.gates();
+      sound = Sounds.gate?.();
+    } catch (e) {
+      ok = false;
+      for (const [n, v] of undo.reverse()) write(n, v);
+      // nor its time: the clock's readers read as they did
+      if (Now.v !== was) {
+        Now.v = was;
+        for (const o of Now.obs) stale(o, DIRTY);
+      }
+      // new list members end through their refusal callbacks (each.js)
+      Resources.forEach((r, k) => k < saved.length && r.restore(saved[k]));
+      for (const [m, ...h] of held) [m.ticket, m.tickets, m.unsent, m.concluded, m.sends] = h;
+      Sched?.restore(queued);
+      Ov.restore(writes);
+      Store.restore(store);
+      // what would have gone says so (ts-stream.js, ts-data.js)
+      for (const go of Out) go.refused?.(e?.message ?? e);
+      Out = [];
+      Commands = [];
+      Landed = [];
+      Refused = e;
+      say(`refused ${what}: ${e.message}`);
+      // `String`: a TypeError's name too
+      Why = why(step, e instanceof Refusal ? e.message : String(e));
+      if (!(e instanceof Refusal)) console.error(e);
+      Restoring = true;
+      try {
+        settle();
+      } catch {
+      } finally {
+        Restoring = false;
+      }
     }
-  }
+  });
   const [out, cmds, landed, finishes] = [Out, Commands, Landed, Finishes],
-    changed = Sched?.changed(queued), invocation = Invocation.id, origin = Origin.now(), input = Origin.input;
-  Output?.made(cmds, invocation);
+    changed = Sched?.changed(queued);
+  Output?.made(cmds, cause);
   // A key handler's preventDefault/stopPropagation act on its event before the dispatch ends, a tree update a view
   // transition defers too (review C3).
   if (KeyEvent || Propagating)
@@ -722,7 +864,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     () => {
       Output?.done(cmds);
       try {
-        return Invocation.run(invocation, () => link ? Nav.withLink(link, update) : update());
+        return Origin.as(cause, () => (link ? Nav.withLink(link, update) : update()));
       } finally {
         unrun('its tree update failed');
       }
@@ -798,13 +940,11 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       Input?.arrive();
     }
     // An answer's `then` is armed, due now, once however many land: the next advance runs it as its own commit
-    // (LLP 1016.001 D3), under its answer's invocation and origin (LLP 1133.002 D12).
+    // (LLP 1016.001 D3), under its answer's cause (LLP 1133.002 D12, LLP 1133.023 D7a).
     for (const m of landed)
       if (m.then) {
         m.due = armedAt();
-        m.thenInvocation = invocation;
-        m.thenOrigin = origin;
-        m.thenInput = input;
+        m.thenCause = cause;
         if (!clock.agent) drive();
       }
     Sched?.scan(true, Sched?.changed(queued) ?? changed); // a free queue's waiting send is due (LLP 1092 D3)
@@ -984,12 +1124,12 @@ export const Sounds = {
   settling: false,
   beatAt: null,
 };
-function command(name, args, origin) {
-  const f = Hosts[name];
+function command(name, args, from) {
+  const f = Hosts[name], cause = Origin.from(from);
   say(`command ${name}`);
   if (Sounds.own.has(name)) return;
-  if (Origin.refused?.(name, origin)) return;
-  if (f) f.origin ? f(origin, ...args) : f(...args);
+  if (Origin.refused?.(name, cause, args)) return;
+  if (f) Origin.as(cause, () => (f.cause ? f(cause, ...args) : f.origin ? f(cause.origin, ...args) : f(...args)));
   else say(`refused: ${name} is not a command this runtime carries`);
 }
 // `performanceNow()` is elapsed time: the driver's clock under the agent and in a render, else the
@@ -1013,7 +1153,7 @@ Object.assign(Link, {
   drive,
   wall: () => performance.now() - start,
   nextMutation: () => Mutations.reduce((due, m) => Math.min(due, m.due ?? Infinity, m.next ?? Infinity), Infinity),
-  fireTimer: t => fire(t.action),
+  fireTimer: t => fire(t.cause ? () => Origin.as(t.cause, t.action) : t.action),
   busy: () => !!Writes,
   poisoned: () => Poisoned,
   untracked,
@@ -1022,6 +1162,7 @@ Object.assign(Link, {
   writeItem,
   waitingShared: (next, leaving) => Tabs.waitingShared?.(next, leaving) ?? null,
   pauseTimers,
+  Origin,
   Invocation,
 });
 /** The app's data sources (LLP 1016). `answer(source, args, store)` gives `{v}` now, `{req}` (an HTTP request the host
@@ -1067,7 +1208,7 @@ export const Store = {
         LateStore = false;
         Store.persist();
         lateReaders();
-        recommit(lateIdle, 'a store write outside a commit');
+        Origin.asNone(() => recommit(lateIdle, 'a store write outside a commit'));
       });
     }
   }, // kept now, whatever that commit's settlement does; the commit asks the store's readers again
@@ -1091,7 +1232,7 @@ export const Store = {
     else this.map.set(k, v);
     Rev++;
     lateReaders();
-    recommit(lateIdle, "another tab's store write");
+    Origin.asNone(() => recommit(lateIdle, "another tab's store write"));
   },
 };
 // A release build's DEVELOPMENT_STORE is null: it inspects nothing, and its bundle drops the inspection's code.

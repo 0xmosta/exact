@@ -210,10 +210,21 @@ function held(options) {
   for (const key of [...INHERITED, 'redirect']) if (!Object.hasOwn(own, key)) inherited[key] = options[key];
   return Object.assign(Object.create(inherited), own);
 }
-// The origin a fetch carries (LLP 1133.036 D6): its answer's, or, after the answer's first await, where no call is
-// traced, the least privileged of the answers in flight (LLP 1133.002 D12).
-export const activeCall = () => answering.call ?? [...answering.untraced].find(c => !c.settled);
-export const fetchOrigin = () => activeCall()?.origin ?? 'app';
+// The origin a fetch carries (LLP 1133.036 D6, LLP 1133.002 D12): on the full runtime, the least privileged cause
+// in flight (`Origin.dataCause`), matching data-code module calls; on a minimal stub, the active or least-privileged
+// untraced call's origin.
+const ORIGIN_RANK = { device: 0, wake: 1, tool: 2, action: 3, app: 4 };
+export const activeCall = () => {
+  if (answering.call) return answering.call;
+  let least = null;
+  for (const c of answering.untraced) if (!c.settled && (!least || (ORIGIN_RANK[c.origin] ?? 0) < (ORIGIN_RANK[least.origin] ?? 0))) least = c;
+  return least;
+};
+export const fetchOrigin = () => {
+  const dataCause = answering.page?.Origin?.dataCause;
+  if (dataCause) return dataCause().origin;
+  return activeCall()?.origin ?? 'app';
+};
 function fetchOf(input, options, call, protocols, wait) {
   if (options?.exactStream === undefined && options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined) return fetchWith(tsGrantSet, input, options, null, undefined, undefined, fetchOrigin(), false, !!activeCall()?.forced, wait);
   if (options.exactStream !== undefined && options.exactBodyTo !== undefined) return Promise.reject(new TypeError("exactBodyTo: a stream's body is its messages, not a file"));
@@ -314,7 +325,7 @@ function stream(input, init, redirect, protocols) {
   if (call.stream) return Promise.reject(new Error('an answer streams one request'));
   // Checked and opened by ts-stream.js, which only a streaming module loads. It goes out with the origin of the
   // answer that asked it (LLP 1133.036 D6), taken now: the stream opens after this turn.
-  call.stream = { input, init, redirect, protocols, origin: call.origin };
+  call.stream = { input, init, redirect, protocols, origin: fetchOrigin() };
   if (later) try { call.late(); } catch (e) { call.stream = null; return Promise.reject(e); }
   return new Promise(() => {});
 }

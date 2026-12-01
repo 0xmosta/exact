@@ -164,7 +164,9 @@ test('topic re-asks keep their last ask origin without joining its invocation', 
       const requests = [], replies = [], guarded = [], parses = [], output = {};
       let count, wait;
       rt.data.answer = source => {
-        if (source === 'count') {
+        // Probe module admission on unowned asks (topic re-asks and person refresh); an app-only module call inside
+        // the live tool call itself ends the call person-required, matching runner/src/runner/modules/admit.rs.
+        if (source === 'count' && !rt.Invocation.id) {
           Promise.resolve(rt.data.reserved.guard('guard', [], 'guard')).then(v => guarded.push(v), e => guarded.push(e.message));
         }
         return { req: { method: 'GET', url: source, headers: [] }, watches: new Set(['tick']) };
@@ -202,7 +204,7 @@ test('topic re-asks keep their last ask origin without joining its invocation', 
     expect(result).toEqual({ before: 'running', owner: 0, reaskedOwner: 0, completed: 'ok',
       requests: [['wait', 'tool'], ['count', 'tool'], ['count', 'tool'], ['count', 'tool'], ['count', 'tool'], ['count', 'app']],
       parses: [['count', 'tool', 1], ['wait', 'tool', 1], ['count', 'tool', 0], ['count', 'tool', 0], ['count', 'tool', 0], ['count', 'app', 0]],
-      guarded: [...Array(4).fill('guard.read: NotAllowedError: person-required'), 'allowed'] });
+      guarded: [...Array(3).fill('guard.read: NotAllowedError: person-required'), 'allowed'] });
   } finally { await browser.close(); server.stop(true); }
 }, 60000);
 
@@ -525,7 +527,7 @@ test('removing an owned family member supersedes a call only when the commit sta
   }
 }, 60000);
 
-test('a superseded call keeps its continuation origin without skipping its commands', async () => {
+test('a superseded call keeps its continuation origin and skips its commands', async () => {
   const server = runtimeServer();
   let browser;
   try {
@@ -571,7 +573,7 @@ test('a superseded call keeps its continuation origin without skipping its comma
       }
       return output;
     });
-    const ended = ['', 'n', 'superseded', 'applied', ['focus']];
+    const ended = ['', '', 'superseded', 'applied', ['focus']];
     expect(result).toEqual([[...ended, null, ['next', 'tool']], [...ended, 'running', ['next', 'tool']], []]);
   } finally {
     await browser?.close();

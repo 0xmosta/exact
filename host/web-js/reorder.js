@@ -7,7 +7,8 @@
 // carries none of it.
 import { inertAncestor } from './navigation.js';
 import { rt } from "./rt-link.js"; // (rt.js's own, as a lazy chunk takes them: rt-link.js)
-const { clock, every, commit, journal } = rt;
+const { clock, every, commit, journal, Origin } = rt;
+const asPerson = f => Origin ? Origin.as(Origin.person(), f) : f();
 import { dragTarget } from './drag-target.js';
 
 // The runner's journal line (rt.js `say`).
@@ -403,7 +404,7 @@ export function install({ internals: { Collection, SizeIndex, Lists: windowed, V
     announcedTarget = next;
     for (const [list, targeted] of [[previous, false], [next, true]]) {
       if (list?.el.$reordertargetchange) queueMicrotask(() => {
-        if (Lists.get(list.view) === list) commit(() => list.el.$reordertargetchange(targeted), "action");
+        if (Lists.get(list.view) === list) asPerson(() => commit(() => list.el.$reordertargetchange(targeted), "action"));
       });
     }
   }
@@ -459,10 +460,10 @@ export function install({ internals: { Collection, SizeIndex, Lists: windowed, V
   }
   function dispatchDrop(target, args, session = null) {
     const owner = ReorderOwner, token = owner.preview.token;
-    return commit(() => target.el.$reorderdrop(...args), "action", ok => {
+    return asPerson(() => commit(() => target.el.$reorderdrop(...args), "action", ok => {
       owner.settleDropAnchors(ok ? null : token);
       if (!ok && session && Session === session && session.phase === "holding") endSession(session, null, false);
-    });
+    }));
   }
   const Reorder = {
     binding: reorderBinding,

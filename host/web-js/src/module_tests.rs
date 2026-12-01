@@ -92,10 +92,14 @@ fn prefer(name: &str, state: &str) -> Json {
 
 type Replies = Arc<Mutex<Vec<Json>>>;
 
-/// Data code's call of a module name, in the person's cause: a call with none is refused (LLP 1133.023 D7a).
-fn data_call(r: &mut Runner<Granted>, body: &Json, replies: &Replies) {
+/// Data code's call of a module name, in the person's cause unless `uncaused` (LLP 1133.023 D7a).
+fn data_call(r: &mut Runner<Granted>, body: &Json, replies: &Replies, uncaused: bool) {
     let request = Request::native(body.to_string().into_bytes());
-    let Dispatch::Run(work) = r.as_person(|r| r.native_work(&request)) else {
+    let Dispatch::Run(work) = (if uncaused {
+        r.native_work(&request)
+    } else {
+        r.as_person(|r| r.native_work(&request))
+    }) else {
         panic!("a module call is work");
     };
     let replies = replies.clone();
@@ -137,12 +141,14 @@ fn snapshot(r: &mut Runner<Granted>, replies: &Replies) -> Json {
         r,
         &json!({"extension": "chime", "source": "chimeStatus"}),
         &status,
+        false,
     );
     let listed = Arc::new(Mutex::new(Vec::new()));
     data_call(
         r,
         &json!({"extension": "chime", "source": "chimes"}),
         &listed,
+        false,
     );
     json!({"entries": entries, "permissions": ext["chime"]["permissions"], "held": held,
         "listed": listed.lock().unwrap().last(),
@@ -175,7 +181,7 @@ fn runner(plan: &exact_plan::Plan, steps: &[Json]) -> Vec<Json> {
             r.act("arm", Vec::new()).unwrap();
         }
         if let Some(body) = step.get("call") {
-            data_call(&mut r, body, &replies);
+            data_call(&mut r, body, &replies, step["uncaused"] == true);
         }
         if let Some(body) = step.get("prefer") {
             let mut body = body.clone();
@@ -277,7 +283,7 @@ modules(rows, {}, {}, {'chime.chimeclick': [() => () => { heard++; }, 'activatio
 const ext = exact.extensions, replies = [], out = [];
 for (const step of steps) {
   if (step.arm) rt.every(500, () => { rt.Hosts.holdChime('app', ['t']); return true; }, true, 'pauseOnSeek');
-  if (step.call) ext.call(step.call).then(v => replies.push(v));
+  if (step.call) (step.uncaused ? ext.call(step.call) : rt.Origin.run('app', () => ext.call(step.call))).then(v => replies.push(v));
   if (step.prefer) { const v = ext.prefer(step.prefer); if (v.error) throw Error(v.error); }
   if (step.clock != null) rt.advance(step.clock);
   if (step.answer) { const v = ext.answer({op:'tap', ticket:ext.holds()[0].ticket, choice:step.answer}); if (v.error) throw Error(v.error); }
@@ -285,8 +291,8 @@ for (const step of steps) {
   await Promise.resolve();
   const entries = ext.declared().chimes.map(({ref, ...e}) => e);
   out.push({entries, permissions:ext.state().chime.permissions, held:ext.holds().map(h=>h.device.args.capability),
-    status:await ext.call({extension:'chime',source:'chimeStatus'}),
-    listed:await ext.call({extension:'chime',source:'chimes'}), replies:[...replies], heard});
+    status:await rt.Origin.run('app', () => ext.call({extension:'chime',source:'chimeStatus'})),
+    listed:await rt.Origin.run('app', () => ext.call({extension:'chime',source:'chimes'})), replies:[...replies], heard});
 }
 console.log(JSON.stringify(out));
 "#;
@@ -461,4 +467,38 @@ fn empty_notification_tags_neither_replace_nor_close_posts() {
                 .all(|e| e["delivered"] == true));
         }
     }
+}
+
+#[test]
+fn uncaused_data_call_and_origin_none_match_the_runner() {
+    let mut plan = plan();
+    let i = plan
+        .modules
+        .iter()
+        .position(|m| plan.str(m.declared) == "setChime")
+        .unwrap();
+    let mut sub: Json = serde_json::from_str(plan.str(plan.modules[i].substitute)).unwrap();
+    sub["origin"] = json!({"none": ["device", "tool"]});
+    plan.set_module_substitute(i, &sub.to_string());
+    let mut uncaused_req = call("requestChime", json!({}));
+    uncaused_req["uncaused"] = json!(true);
+    let mut uncaused_set = schedule(json!({"duration": 60000}));
+    uncaused_set["uncaused"] = json!(true);
+    let steps = vec![
+        // Prompting permission without a cause is refused person-required on both targets.
+        uncaused_req,
+        prefer("chime", "granted"),
+        prefer("ping", "granted"),
+        // Even with permission granted, origin: {"none": ["device", "tool"]} refuses an uncaused data call (device)
+        // and admits a person's call on both targets.
+        uncaused_set,
+        schedule(json!({"duration": 60000})),
+    ];
+    compare(&plan, &steps);
+    let runner_out = runner(&plan, &steps);
+    let replies = runner_out.last().unwrap()["replies"].as_array().unwrap();
+    assert_eq!(replies[0]["error"], "NotAllowedError");
+    assert_eq!(replies[1]["error"], "NotAllowedError");
+    assert_eq!(replies[1]["message"], "person-required");
+    assert_eq!(replies[2], Json::Null);
 }

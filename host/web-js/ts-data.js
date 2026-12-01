@@ -226,7 +226,10 @@ const conv = (v, t, target) => { const a = arrays(v, t, answered.get(target)); a
 // module announces it (LLP 1016.002): an answer's topics are its call's
 // `watches`, which rt.js keeps on the resource it asked for.
 let watching = null, load = null;
-const announce = (topic, why) => rt.commit(() => { const m = moduleWatched.get(topic); for (const r of rt.Resources) if (r.watches?.has(topic) || m?.has(r.source)) rt.sourceChanged(r, topic); }, `${why} ${topic}`);
+const announce = (topic, why) => {
+  const run = () => rt.commit(() => { const m = moduleWatched.get(topic); for (const r of rt.Resources) if (r.watches?.has(topic) || m?.has(r.source)) rt.sourceChanged(r, topic); }, `${why} ${topic}`);
+  return rt.Origin.asNone ? rt.Origin.asNone(run) : run();
+};
 const watch = topic => answering.call.watches.add(topic);
 // Another tab's durable write (LLP 1030.004 D2): its topics cross between the app's tabs on a channel of the app's,
 // after the write lands, and a tab never hears its own. An answer's read watches them, which opens the channel: in
@@ -266,12 +269,12 @@ const moduleWatched = new Map(); // module key -> sources
 globalThis.__exact_module = body => {
   const key = `${body.extension}.${body.source}${body.owner ? `#${body.owner}` : ''}`, call = activeCall(), before = answering.call;
   if (body.source && watching) (moduleWatched.get(key) ?? moduleWatched.set(key, new Set()).get(key)).add(watching);
-  // A continuation keeps the least privileged pending call until its answer settles.
-  const origin = call?.origin ?? 'app';
   const owner = answering.call ?? answering.promiseCall;
-  const startedByInput = owner?.input === true && !owner.settled;
+  const live = c => !!c && !c.settled && (c.turn || (c.wanted ? c.wanted() : true));
+  const startedByInput = owner?.input === true && live(owner);
+  const sent = !rt.Origin.dataCause && live(call) ? { ...body, origin: call.origin } : body;
   answering.call = call;
-  try { return ordinary(() => rt.Origin.callData?.({ ...body, origin }, () => call?.wanted?.() ?? true, startedByInput, tsGrantSet) ?? Promise.resolve({ error: 'NotSupportedError' })); }
+  try { return ordinary(() => rt.Origin.callData?.(sent, () => call?.wanted?.() ?? true, startedByInput, tsGrantSet) ?? Promise.resolve({ error: 'NotSupportedError' })); }
   finally { answering.call = before; }
 };
 (globalThis.exact ??= {}).announceModule = topic => announce(topic, 'module');
@@ -571,7 +574,7 @@ export function install(data, rustSources = null, modules = null) {
 
   // What an answer's timers run on (ts-fetch.js `arm`). Set once the app's module has run: a draw from then on
   // outside an answer is refused as outside one, not as during initialization (ts-fetch.js `answerOnly`).
-  answering.page = { clock: rt.clock, journal: rt.journal, drive: rt.drive, time: rt.time };
+  answering.page = { clock: rt.clock, journal: rt.journal, drive: rt.drive, time: rt.time, Origin: rt.Origin };
   const clockWarned = new Set();
   // LLP 1195.000 D2.4 / Q2: mark clock-reading calls and warn once per app resource.
   answering.onClockRead = () => {
@@ -674,8 +677,9 @@ export function install(data, rustSources = null, modules = null) {
     for (const name of ['key', 'keepKey', 'exclusive']) { const op = seen[name]; seen[name] = (...a) => ordinary(() => op(...a)); }
     asking = target ?? name; watching = name;
     for (const sources of moduleWatched.values()) sources.delete(name);
-    // The origin of the commit that asked it (LLP 1133.002 D12), which a fetch it makes carries (LLP 1133.036 D6).
-    const call = answering.call = { stream: null, mutation, forced, owner, name: target ?? name, turn: true, input: mutation && rt.Origin.input === true, origin: rt.Origin.now(), invocation: rt.Invocation?.id ?? 0, watches: new Set() }, target_ = target ?? name;
+    // The cause of the commit that asked it (LLP 1133.002 D12), which a fetch it makes carries (LLP 1133.036 D6).
+    const cause = rt.Origin.cause?.() ?? null, origin = cause?.origin ?? rt.Origin.now();
+    const call = answering.call = { stream: null, mutation, forced, owner, name: target ?? name, turn: true, input: mutation && (cause ? cause.input : rt.Origin.input === true), cause, origin, invocation: cause?.owner ?? rt.Invocation?.id ?? 0, watches: new Set() }, target_ = target ?? name;
     if (call.origin !== 'app') answering.untraced.add(call);
     // What the source sent goes once the commit that asked it stands: an answer in flight's (a resource's, or a mutation's that
     // answers with a promise) whatever it then answers, a refused commit saying so (LLP 1016.000 D7, amended 2026-10-18).
@@ -749,13 +753,17 @@ export function install(data, rustSources = null, modules = null) {
   // A module calling the app back (LLP 1133.016 D9, D15 item 1): the handler `tools` exports under `name`, run as a
   // fresh answer that fills no slot, with the call's origin on it, so a module call it makes is admitted with that
   // origin (`__exact_module`). Its answer, or null for a name `tools` does not export.
-  data.tool = (name, args, store, origin) => {
+  data.tool = (name, args, store, from) => {
     if (typeof name !== 'string' || name === 'script.message') return null;
     const handler = source.tools && Object.hasOwn(source.tools, name) ? source.tools[name] : undefined;
     if (typeof handler !== 'function') return null;
-    const before = answering.call, call = answering.call = { stream: null, mutation: true, name, turn: true, origin };
+    const cause = rt.Origin.from ? rt.Origin.from(from) : null;
+    const origin = cause ? cause.origin : (from ?? 'tool');
+    const before = answering.call, call = answering.call = { stream: null, mutation: true, name, turn: true, cause, origin };
     if (origin !== 'app') answering.untraced.add(call);
-    const settle = () => { call.settled = true; dropTimers(call); answering.untraced.delete(call); };
+    const entry = cause ? { cause } : null;
+    if (entry) rt.Origin.toolCauses?.add(entry);
+    const settle = () => { call.settled = true; dropTimers(call); answering.untraced.delete(call); if (entry) rt.Origin.toolCauses?.delete(entry); };
     asking = name;
     let r;
     try { r = handler(args, createSecretFacade(store, tsGrantSet, kept), storage); }

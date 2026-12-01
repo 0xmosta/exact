@@ -90,9 +90,11 @@ export function tools(table) {
   const wakeRunning = () => { const w = globalThis.exact?.extensions?.wake?.(); return !!w && w.outcome == null; };
 
   const owns = () => {
-    const id = current.id, ticket = t => t?.invocation === id;
+    const id = current.id, ticket = t => (t?.cause?.owner ?? t?.invocation) === id;
     return [...Invocation.pending].some(go => go.id === id) || Resources.some(r => !r.gone && ticket(r.ticket)) || Mutations.some(m =>
-      ticket(m.ticket) || m.tickets.some(ticket) || m.unsent?.some(ticket) || (m.due < Infinity && m.thenInvocation === id) || m.wait?.some(w => w[2] === id));
+      ticket(m.ticket) || m.tickets.some(ticket) || m.unsent?.some(ticket)
+      || (m.due < Infinity && (m.thenCause?.owner ?? m.thenInvocation) === id)
+      || m.wait?.some(w => (w[2]?.owner ?? w[2]) === id));
   };
 
   const finish = (c, outcome, certainty, reason = "", value = null, message = "") => {
@@ -128,7 +130,8 @@ export function tools(table) {
     // A refused commit puts everything back and answers false (rt.js `commit`); one whose tree update a view
     // transition defers has already landed its writes and answers true.
     let landed;
-    try { landed = Invocation.run(current.id, () => action()(...values)); } catch { landed = false; }
+    const run = Origin.as ? f => Origin.as(Origin.callCause(current.id), f) : f => Invocation.run(current.id, f);
+    try { landed = run(() => action()(...values)); } catch { landed = false; }
     if (landed === false) { end("failed", "uncertain", "refused-commit"); return; }
   };
   const complete = () => {
@@ -169,35 +172,42 @@ export function tools(table) {
   After.push(() => { if (current || waiting.length) queueMicrotask(step); });
   Clocked.push(() => { if (current || waiting.length) queueMicrotask(step); });
 
-  // ---- what a call owns (D7): `run` stamps what `f` issues with invocation `id`. A commit of another invocation that
-  // lets go of a call's ticket ends the call `superseded` (`uncertain` for a send) once that commit stands, or at once
-  // when it lets go in its tree update.
+  // ---- what a call owns (D7): `Origin.as` stamps what `f` issues with invocation `id`. A commit of another invocation
+  // that lets go of a call's ticket ends the call `superseded` (`uncertain` for a send) once that commit stands, or at
+  // once when it lets go in its tree update.
   const superseded = (id, send) => { if (current?.id === id) end("superseded", send ? "uncertain" : "applied"); };
-  Invocation.run = (id, f) => {
-    const was = Invocation.id;
-    Invocation.id = id ?? 0;
-    try { return f(); } finally { Invocation.id = was; }
-  };
+  if (!Origin.as) {
+    Invocation.run = (id, f) => {
+      const was = Invocation.id;
+      Invocation.id = id ?? 0;
+      try { return f(); } finally { Invocation.id = was; }
+    };
+  }
   Invocation.letGo = (t, send = false) => {
-    const id = t?.invocation;
-    if (!id || id === Invocation.id) return;
+    const id = t?.cause?.owner ?? t?.invocation;
+    if (!id || id === (Origin.current?.owner ?? Invocation.id)) return;
     if (!Writes) return superseded(id, send);
     const go = Object.assign(() => { Invocation.pending.delete(go); superseded(id, send); }, { id, refused: () => Invocation.pending.delete(go) });
     Invocation.pending.add(go);
     stood(go);
   };
 
-  // ---- a call's origin and its commands (D4a), beside a wake's (modules.js)
-  Origin.call = () => Invocation.id ? "tool" : null;
-  const outerNow = Origin.now, outerRefused = Origin.refused;
-  Origin.now = () => { const o = outerNow(); return o === "app" ? Origin.call() ?? o : o; };
-  Origin.callRefuses = name => {
-    if (current?.id !== Invocation.id || RUN.has(name)) return false;
-    if (SKIPPED.has(name)) { current?.skipped.push(name); say(`${name}: skipped in a tool call`); } else say(`${name}: refused: in a tool call`);
+  // ---- D4a's command rules hold for all work a call starts, even after the call ends (LLP 1133.023 D7a).
+  Origin.callLive = id => !!current && current.id === id && !current.cancelled && (current.dispatched == null || clock.now < current.dispatched + BOUND);
+  Origin.callRefuses = (name, cause) => {
+    const c = cause && typeof cause === "object" ? cause : { call: cause === "tool" || !!Invocation.id, id: Invocation.id, owner: Invocation.id };
+    if (!c.call || RUN.has(name)) return false;
+    if (SKIPPED.has(name)) {
+      if (current && (current.id === c.id || current.id === c.owner)) current.skipped.push(name);
+      say(`${name}: skipped in a tool call`);
+    } else say(`${name}: refused: in a tool call`);
     return true;
   };
-  Origin.refused = (name, from) => from === "tool" ? Origin.callRefuses(name) : !!outerRefused?.(name, from);
-  Origin.personRequired = (id = Invocation.id) => {
+  if (!Origin.as) {
+    const outerRefused = Origin.refused;
+    Origin.refused = (name, from) => from === "tool" ? Origin.callRefuses(name, from) : !!outerRefused?.(name, from);
+  }
+  Origin.personRequired = (id = Origin.current?.owner ?? Invocation.id) => {
     if (current && id && current.id === id) end("refused", "uncertain", "person-required");
   };
 
