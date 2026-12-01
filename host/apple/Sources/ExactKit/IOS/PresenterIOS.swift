@@ -1158,7 +1158,11 @@ package final class Presenter {
         if rowFill, pageGeometryOwed || listRowDependencies?.scrollers != scrollers { rowFill = false }
         if !rowFill {
             pageGeometryOwed = false
-            fitDocument(); reachPageEdges(); paintCanvas()
+            fitDocument()
+            // Under the owner layout the batch's page pass is the one after the lists' sync below: nothing before it
+            // reads what it sets (the routes' registered scrollers, a mirrored picture's extension)
+            if session?.ownerLayout != true { reachPageEdges() }
+            paintCanvas()
         }
         documentRoot = root.subviews.first as? NodeView
         let first = documentRoot
