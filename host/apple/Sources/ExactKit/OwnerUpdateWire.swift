@@ -85,13 +85,16 @@ package struct OwnerUpdateWire: Equatable {
     package var windowMap: CGAffineTransform?
     package var configuration: UInt64?
     package var regions: [Region]?
+    /// Where a paired search receives in the owner (LLP 1127.000 D2): the eligible search field's frame in the owner's
+    /// block space, or `.some(nil)` where none is eligible; `nil` where no paired search receives there.
+    package var paired: CGRect??
 
     package init() {}
 
     package static func == (a: Self, b: Self) -> Bool {
         a.band == b.band && a.contributions == b.contributions && a.margins == b.margins && a.keyboard == b.keyboard
             && a.segments == b.segments && a.barRegions == b.barRegions && a.chrome == b.chrome && a.windowMap == b.windowMap
-            && a.configuration == b.configuration && a.regions == b.regions
+            && a.configuration == b.configuration && a.regions == b.regions && a.paired == b.paired
             && a.chain.map(\.target) == b.chain.map(\.target) && a.chain.map(\.kinds) == b.chain.map(\.kinds)
             && a.relations.map(\.relation) == b.relations.map(\.relation) && a.relations.map(\.target) == b.relations.map(\.target)
     }
@@ -104,7 +107,8 @@ package struct OwnerUpdateWire: Equatable {
     /// each edge's bar region, the chrome, its vertical bar edge, its sidebar's availability and its auxiliary areas each
     /// optional, the
     /// window map, its six terms in `CGAffineTransform`'s order, the configuration's identity (`u64`) and the reserved
-    /// regions after their count, each its identity, kind, frame, margins and an active byte.
+    /// regions after their count, each its identity, kind, frame, margins and an active byte; then the paired search
+    /// after a presence byte, its field after another.
     package func encode() -> Data {
         var w = WireOut()
         w.optional(band) { $0.edges($1) }
@@ -139,6 +143,7 @@ package struct OwnerUpdateWire: Equatable {
         w.windowMap(windowMap)
         w.optional(configuration) { $0.u64($1) }
         w.regions(regions)
+        w.optional(paired) { w, field in w.optional(field) { $0.rect($1) } }
         return w.out
     }
 

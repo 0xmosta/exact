@@ -91,7 +91,7 @@ pub use invocation::Invocation;
 pub use kernel::{
     credited_edges, decode_registration, encode_registration, BarEdgeEffect, BlockAxis,
     BlockMeasure, BlockShown, HostBlock, HostCover, Kernel, Keyboard, KeyboardFacts,
-    KeyboardPolicy, KeyboardReport, NodeRef, OwnerChrome, OwnerMargins, OwnerUpdate,
+    KeyboardPolicy, KeyboardReport, NodeRef, OwnerChrome, OwnerMargins, OwnerUpdate, PairedSearch,
     PresentedHeight, RegionKind, ReservedRegion, ScrollTerms, SessionUpdate, StickyConstraint,
     TablePlace, VerticalBarEdge, WindowMap,
 };

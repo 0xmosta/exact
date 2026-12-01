@@ -530,6 +530,15 @@ package final class OwnerBlocks {
             now[results.root.id] = (.stretch(results.block.size), placement)
         }
         #if os(iOS)
+        // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
+        if samplesOwners, let results = presenter.navigation.sampleSearchResults() {
+            var update = OwnerUpdateIOS.sample(controller: results.controller, view: results.view, session: session.view)
+            update.band?.bottom = results.bottom
+            update.paired = .some(results.field)
+            sampled[results.root.id] = update
+        }
+        #endif
+        #if os(iOS)
         if #available(iOS 27.1, *) {
             let panes = samplesOwners ? presenter.arrangements.shownPanes : [:]
             for (id, pane) in presenter.arrangements.blocks {

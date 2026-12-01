@@ -3,7 +3,7 @@
 //! of it, with the values UIKit's guides give, measured on iOS 27.0 and 27.1
 //! (§"Evidence: measured on expo/exact").
 use super::*;
-use crate::kernel::{Keyboard, KeyboardPolicy};
+use crate::kernel::{Keyboard, KeyboardPolicy, PairedSearch};
 
 /// A docked keyboard whose top lies `top` points down an 844-point
 /// allocation, across its 390-point width.
@@ -672,6 +672,102 @@ fn a_scroller_that_takes_the_keyboard_gives_its_content_none() {
     k.apply(0, 12, &[scroller(&[])]).unwrap();
     lay_out(&mut k);
     assert_eq!(read(&k), Some(0.0));
+}
+
+/// A paired search's results as the owner 2 under a 34-point bottom band (LLP 1127.000 D2): a
+/// column whose scroller 3 fills it, over content 1,200 points tall, its keyboard docked at `UP`
+/// under `policy`, and `field` the eligible field.
+fn paired(policy: KeyboardPolicy, field: Option<[f32; 4]>) -> Kernel {
+    let mut ops = create(3..=4);
+    let column = [
+        (StyleId::SafeAreaIgnore, "none"),
+        (StyleId::Display, "flex"),
+        (StyleId::FlexDirection, "column"),
+        (StyleId::Height, "100%"),
+    ];
+    ops.push(style(2, vec![], &column));
+    let scroller = [
+        (StyleId::OverflowX, "visible"),
+        (StyleId::OverflowY, "scroll"),
+        (StyleId::FlexGrow, "1"),
+        ignore("none"),
+    ];
+    ops.push(style(3, vec![], &scroller));
+    ops.push(style(4, vec![], &[(StyleId::Height, "1200")]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_band(2, Some([0.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    k.set_keyboard_policy(Some(policy));
+    k.set_owner_keyboard(2, docked(UP)).unwrap();
+    k.set_owner_paired(2, Some(PairedSearch { field })).unwrap();
+    lay_out(&mut k);
+    k
+}
+
+/// The bottom keyboard term of the scroller 3 (D14).
+fn taken(k: &Kernel) -> f32 {
+    k.scroll_terms(k.arena.key(slot(k, 3))).unwrap().keyboard[2]
+}
+
+#[test]
+fn a_paired_searchs_scroller_takes_the_keys_and_the_field_and_its_root_keeps_its_size() {
+    // The field UIKit carried onto the keys ends 18 points above them, as on the folded Duo
+    let field = Some([16.0, UP - 68.0, 358.0, 50.0]);
+    let mut k = paired(KeyboardPolicy::ResizesContent, field);
+    // Under `resizes-content` the root keeps its size, clearing only the ordinary band, and its
+    // scroller takes the keys and the field as one obstruction, from the field's top down
+    assert_eq!(bottom(&k, 2), 810.0);
+    assert_eq!(bottom(&k, 3), 810.0);
+    assert_eq!(taken(&k), 844.0 - (UP - 68.0));
+    // With no eligible field, as under `keyboardAvoidance="none"`, the keys alone
+    assert!(!k
+        .set_owner_paired(2, Some(PairedSearch { field: None }))
+        .unwrap());
+    lay_out(&mut k);
+    assert_eq!(taken(&k), 844.0 - UP);
+    // With the keys down, a search bar floating over the band is the obstruction
+    let floating = Some([16.0, 760.0, 358.0, 50.0]);
+    k.set_owner_paired(2, Some(PairedSearch { field: floating }))
+        .unwrap();
+    k.set_owner_keyboard(2, None).unwrap();
+    lay_out(&mut k);
+    assert_eq!(taken(&k), 84.0);
+    // and with neither, the ordinary band, which the container term holds too
+    k.set_owner_paired(2, Some(PairedSearch { field: None }))
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(taken(&k), 34.0);
+    // `resizes-visual` takes the same; `overlays-content` takes neither the keys nor the field
+    k.set_owner_keyboard(2, docked(UP)).unwrap();
+    k.set_owner_paired(2, Some(PairedSearch { field })).unwrap();
+    for (policy, depth) in [
+        (KeyboardPolicy::ResizesVisual, 844.0 - (UP - 68.0)),
+        (KeyboardPolicy::OverlaysContent, 0.0),
+    ] {
+        k.set_keyboard_policy(Some(policy));
+        lay_out(&mut k);
+        assert_eq!((bottom(&k, 2), taken(&k)), (810.0, depth), "{policy:?}");
+    }
+    // An owner no paired search receives in resizes its content root again, and its scroller
+    // takes nothing
+    k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
+    assert!(k.set_owner_paired(2, None).unwrap());
+    lay_out(&mut k);
+    assert_eq!((bottom(&k, 2), taken(&k)), (UP, 0.0));
+    // A field that is not finite, or has a negative size, is refused
+    for refused in [[0.0, f32::NAN, 358.0, 50.0], [0.0, 448.0, 358.0, -1.0]] {
+        let refusal = k.set_owner_paired(
+            2,
+            Some(PairedSearch {
+                field: Some(refused),
+            }),
+        );
+        assert!(matches!(
+            refusal,
+            Err(KernelError::Layout(LayoutError::Keyboard(_)))
+        ));
+    }
 }
 
 #[test]

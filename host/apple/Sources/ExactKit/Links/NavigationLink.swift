@@ -413,6 +413,10 @@ package protocol NavigationHosting: AnyObject {
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)?
     /// A paired search's results as last fitted, not fitted again: the root and the view that holds it. Nil with none.
     var searchResultsMount: (root: NodeView, mount: UIView)? { get }
+    /// A paired search's results as a D2 owner under the owner layout, while UIKit shows them (LLP 1123, "Paired
+    /// search"): their root, their controller, the view their block lies in, its ordinary bottom band and the eligible
+    /// search field there. Nil otherwise.
+    func sampleSearchResults() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)?
     /// The view of a paired search's results while UIKit shows them, else nil.
     var searchResultsSurface: UIView? { get }
     /// The nodes a paired search's results cover: the runner is told they show under a pane (`BlockShown.under`).
@@ -781,6 +785,7 @@ package final class NoNavigation: NavigationHosting {
     package func searchResultsParent(of view: UIView) -> NodeView? { nil }
     package func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? { nil }
     package var searchResultsMount: (root: NodeView, mount: UIView)? { nil }
+    package func sampleSearchResults() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)? { nil }
     package var searchResultsSurface: UIView? { nil }
     package var searchCoveredNodes: [UInt32] { [] }
     package func searchCovers(_ view: UIView) -> Bool { false }

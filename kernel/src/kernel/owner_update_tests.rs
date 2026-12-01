@@ -3,7 +3,7 @@
 use super::*;
 use crate::kernel::{
     BarRegion, Contribution, Keyboard, KeyboardReport, Operation, OwnerChrome, OwnerMargins,
-    OwnerUpdate, RegionKind, ReservedRegion, VerticalBarEdge, WindowMap,
+    OwnerUpdate, PairedSearch, RegionKind, ReservedRegion, VerticalBarEdge, WindowMap,
 };
 use crate::style::env::{Rect, SegmentGrid};
 
@@ -75,6 +75,9 @@ fn full() -> OwnerUpdate {
             margins: [0.0, 10.0, 0.0, 10.0],
             active: true,
         }]),
+        paired: Some(PairedSearch {
+            field: Some([16.0, 448.0, 358.0, 50.0]),
+        }),
     }
 }
 
@@ -101,13 +104,13 @@ fn an_owner_update_round_trips_and_a_malformed_one_is_refused() {
     assert!(OwnerUpdate::decode(&presence).is_err());
     // An operation past the six, at the contribution's byte 25, a relation past the seven, at the
     // first relation's byte 120, a vertical bar edge past the three, before the sidebar's two
-    // bytes, the auxiliary areas' 18, the window map's 25, the configuration's 9 and the regions'
-    // 47, and a region's kind past the two, 34 bytes from the end
+    // bytes, the auxiliary areas' 18, the window map's 25, the configuration's 9, the regions' 47
+    // and the paired search's 18, and a region's kind past the two, 52 bytes from the end
     for (at, unknown) in [
         (25, 6),
         (120, 7),
-        (bytes.len() - 102, 3),
-        (bytes.len() - 34, 2),
+        (bytes.len() - 120, 3),
+        (bytes.len() - 52, 2),
     ] {
         let mut bad = bytes.clone();
         bad[at] = unknown;
@@ -215,6 +218,9 @@ fn an_owner_updates_wire_form_is_the_one_hosts_write() {
     w.push(0);
     f(&mut w, &[175.0, 0.0, 40.0, 844.0, 0.0, 10.0, 0.0, 10.0]);
     w.push(1);
+    // The paired search, its field after a presence byte of its own
+    w.extend([1, 1]);
+    f(&mut w, &[16.0, 448.0, 358.0, 50.0]);
     assert_eq!(full().encode(), w);
 }
 

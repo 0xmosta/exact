@@ -6,7 +6,8 @@
 
 use super::provenance::{Contribution, Operation};
 use super::{
-    Kernel, Keyboard, KeyboardReport, OwnerMargins, RegionKind, ReservedRegion, WindowMap,
+    Kernel, Keyboard, KeyboardReport, OwnerMargins, PairedSearch, RegionKind, ReservedRegion,
+    WindowMap,
 };
 use crate::error::{KernelError, LayoutError};
 use crate::id::IdMap;
@@ -48,6 +49,9 @@ pub struct OwnerUpdate {
     /// The reserved regions of its view (D16), active and inactive, in its block's space; `None`
     /// where its host has none to report, as UIKit before iOS 27.1, and empty where it has.
     pub regions: Option<Vec<ReservedRegion>>,
+    /// Where a paired search receives in the owner, what its host reports of it (LLP 1127.000 D2,
+    /// [`PairedSearch`]); its band is then the ordinary band, sourced apart from UIKit's raw one.
+    pub paired: Option<PairedSearch>,
 }
 
 /// What an owner's host reports of its chrome (D6's `chrome`, D4, D15), which no layout reads:
@@ -135,6 +139,7 @@ impl Kernel {
         owed |= self.set_owner_segments(view, update.segments)?;
         owed |= self.set_owner_band(view, update.band, &update.contributions)?;
         owed |= self.set_owner_keyboard_report(view, update.keyboard)?;
+        owed |= self.set_owner_paired(view, update.paired)?;
         owed |= self.set_owner_bar_regions(view, update.bar_regions)?;
         self.set_owner_chrome(view, update.chrome)?;
         let slot = self.arena.slot_of(view);
@@ -176,6 +181,7 @@ impl Kernel {
         if let KeyboardReport::Shown(k) = &update.keyboard {
             super::keyboard::check(k)?;
         }
+        super::keyboard::check_paired(update.paired.as_ref())?;
         if let Some(why) = update.segments.as_ref().and_then(SegmentGrid::refusal) {
             return Err(LayoutError::OwnerSegments(why).into());
         }
@@ -257,8 +263,9 @@ impl OwnerUpdate {
     /// top right bottom left, its distance and its two sides (`f32` each); then the chrome, its
     /// vertical bar edge's raw value (`u8`), its sidebar's availability (a byte, 0 or 1) and its
     /// auxiliary areas, top left then top right (a rect each), each optional; then the window map after a presence byte, its six terms `f32` each, the
-    /// configuration's identity after one, a `u64`, and the reserved regions after one, as
-    /// `regions_out` writes them.
+    /// configuration's identity after one, a `u64`, the reserved regions after one, as
+    /// `regions_out` writes them, and the paired search after one, its field after another (a
+    /// rect).
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
         optional(&mut w, self.band.as_ref(), |w, b| floats(w, b));
@@ -299,6 +306,9 @@ impl OwnerUpdate {
         window_map_out(&mut w, self.window_map.as_ref());
         optional(&mut w, self.configuration.as_ref(), |w, c| w.u64(*c));
         regions_out(&mut w, self.regions.as_deref());
+        optional(&mut w, self.paired.as_ref(), |w, p| {
+            optional(w, p.field.as_ref(), |w, f| floats(w, f));
+        });
         w.into_vec()
     }
 }
@@ -406,6 +416,12 @@ fn read(r: &mut Reader<'_>) -> Option<OwnerUpdate> {
     let window_map = window_map_in(r)?;
     let configuration = configuration_in(r)?;
     let regions = regions_in(r)?;
+    let paired = match present(r)? {
+        true => Some(PairedSearch {
+            field: optional_four(r)?,
+        }),
+        false => None,
+    };
     Some(OwnerUpdate {
         band,
         contributions,
@@ -418,6 +434,7 @@ fn read(r: &mut Reader<'_>) -> Option<OwnerUpdate> {
         window_map,
         configuration,
         regions,
+        paired,
     })
 }
 

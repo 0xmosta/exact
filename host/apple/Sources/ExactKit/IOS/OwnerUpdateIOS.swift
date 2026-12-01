@@ -108,6 +108,10 @@ package struct OwnerUpdateIOS: Equatable {
     /// The owner view's reserved regions (D16), from its bounds' origin; `nil` out of a window and
     /// before iOS 27.1.
     package var regions: [ReservedRegions.Region]?
+    /// Where a paired search receives in the owner, its results or the route whose list shows while they hide (LLP
+    /// 1127.000 D2): the eligible search field's frame from the view's bounds' origin, `.some(nil)` where none is
+    /// eligible; `nil` where no paired search receives there. Its band is then the ordinary band.
+    package var paired: CGRect??
 
     /// What the owner's chrome is: its view's vertical bar edge, as the kernel's
     /// `VerticalBarEdge` takes it, `nil` before iOS 27.1; and whether the sidebar of the tab
@@ -308,6 +312,7 @@ package struct OwnerUpdateIOS: Equatable {
         w.windowMap = windowMap
         w.configuration = configuration
         w.regions = regions?.map { .init(id: $0.id, kind: $0.kind, frame: $0.frame, margins: Self.edges($0.margins), active: $0.active) }
+        w.paired = paired
         return w
     }
 

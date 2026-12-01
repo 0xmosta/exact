@@ -91,6 +91,19 @@ impl KeyboardPolicy {
     ];
 }
 
+/// What the host reports of a paired search's receiving owner (LLP 1127.000 D2; LLP 1123's paired
+/// search rule): its results, or the route whose list shows while they hide. Its band is the
+/// ordinary band, sourced apart from UIKit's raw band, which can hold the keys and the search
+/// field. Its scrollers take the keys and the eligible field as one obstruction, under
+/// `resizes-content` as under `resizes-visual`, and its content root clears neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PairedSearch {
+    /// The eligible search field in the owner's block space, x y width height: the capsule UIKit
+    /// floats it in, or the field UIKit carried onto the keys; `None` where none is eligible, as
+    /// for a results root whose `keyboardAvoidance` is `none`.
+    pub field: Option<[f32; 4]>,
+}
+
 /// The keyboard as the host last reported it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Keyboards {
@@ -107,6 +120,8 @@ pub(crate) struct Keyboards {
     reported: IdSet<u32>,
     /// Whether the host reported the session's keyboard.
     session_reported: bool,
+    /// The owner roots a paired search receives in ([`PairedSearch`]).
+    paired: IdMap<u32, PairedSearch>,
 }
 
 impl Keyboards {
@@ -126,6 +141,7 @@ impl Keyboards {
     pub(crate) fn forget(&mut self, slot: u32) {
         self.owners.remove(&slot);
         self.reported.remove(&slot);
+        self.paired.remove(&slot);
     }
 }
 
@@ -154,6 +170,44 @@ fn overlap(keyboard: &Keyboard, (width, height): (f32, f32)) -> f32 {
     }
 }
 
+/// The policy `owner`'s keyboard is laid out by: the session's, except that a paired search's
+/// owner ([`PairedSearch`]) gives the keys to its scrollers under `resizes-content` as under
+/// `resizes-visual`, so its scrollers keep their drawn frames.
+fn policy_in(arena: &NodeArena, owner: Option<u32>) -> Option<KeyboardPolicy> {
+    let keyboards = &arena.observations.keyboards;
+    match keyboards.policy {
+        Some(KeyboardPolicy::ResizesContent)
+            if owner.is_some_and(|o| keyboards.paired.contains_key(&o)) =>
+        {
+            Some(KeyboardPolicy::ResizesVisual)
+        }
+        policy => policy,
+    }
+}
+
+/// How deep the bottom obstruction lies in `space`, up from its bottom, where its scrollers take
+/// the keyboard: the docked keyboard's depth, and in a paired search's owner the deepest of the
+/// ordinary band, the eligible field and the docked keys, the field joining the keys across the
+/// gap UIKit leaves between them.
+fn obstruction(arena: &NodeArena, space: &Space) -> f32 {
+    let keys = docked_depth(arena, space);
+    let Some(paired) = space
+        .owner
+        .and_then(|o| arena.observations.keyboards.paired.get(&o))
+    else {
+        return keys;
+    };
+    let band = space.band.map_or(0.0, |b| b[2]);
+    let field = paired.field.map_or(0.0, |[x, y, w, h]| {
+        let (width, height) = space.size;
+        match h > 0.0 && x < width && x + w > 0.0 {
+            true => (height - y).max(0.0),
+            false => 0.0,
+        }
+    });
+    keys.max(band).max(field)
+}
+
 /// How deep the docked keyboard lies in `space`, up from its bottom: its
 /// owner's occupancy, or outside every owner the session's keyboard's
 /// overlap with the viewport (D7).
@@ -171,7 +225,7 @@ fn docked_depth(arena: &NodeArena, space: &Space) -> f32 {
 /// and the root's safe-area padding stacks on it ([`super::block`]).
 pub(crate) fn cover(arena: &NodeArena, slot: u32) -> [f32; 4] {
     let keyboards = &arena.observations.keyboards;
-    let resizes = keyboards.policy == Some(KeyboardPolicy::ResizesContent);
+    let resizes = policy_in(arena, Some(slot)) == Some(KeyboardPolicy::ResizesContent);
     if !resizes || keyboards.owners.is_empty() {
         return [0.0; 4];
     }
@@ -188,7 +242,7 @@ pub(crate) fn cover(arena: &NodeArena, slot: u32) -> [f32; 4] {
 /// keyboard guide of its own whatever its superviews do; nothing under the
 /// other policies, where the keyboard region lays nothing out.
 pub(crate) fn layer(arena: &NodeArena, owner: u32) -> f32 {
-    match arena.observations.keyboards.policy {
+    match policy_in(arena, Some(owner)) {
         Some(KeyboardPolicy::ResizesContent) => occupancy(arena, owner),
         _ => 0.0,
     }
@@ -211,7 +265,7 @@ pub(crate) fn layer_at(arena: &NodeArena, slot: u32, space: &Space) -> f32 {
 /// the scrollers between it and its layout's root, each of which passes it
 /// ([`passes`]).
 fn past_scrollers(arena: &NodeArena, slot: u32, space: &Space, depth: f32) -> bool {
-    let policy = arena.observations.keyboards.policy;
+    let policy = policy_in(arena, space.owner);
     if !matches!(
         policy,
         Some(KeyboardPolicy::ResizesContent | KeyboardPolicy::ResizesVisual)
@@ -242,7 +296,7 @@ fn past_scrollers(arena: &NodeArena, slot: u32, space: &Space, depth: f32) -> bo
 /// scrolls only sideways, passes it; under the other policies none takes it.
 pub(super) fn passes(arena: &NodeArena, s: u32, space: &Space, depth: f32) -> bool {
     let ignores = || ignore::edges(arena, s, SafeAreaIgnore::Keyboard)[2];
-    match arena.observations.keyboards.policy {
+    match policy_in(arena, space.owner) {
         Some(KeyboardPolicy::ResizesContent) => {
             let tolerance = super::area::tolerance(arena);
             ignores() && space.edges(arena, s)[2] <= depth + tolerance
@@ -255,12 +309,14 @@ pub(super) fn passes(arena: &NodeArena, s: u32, space: &Space, depth: f32) -> bo
 /// D14's keyboard term for the scroller `s`, whose bottom edge its reach
 /// moves `reach` points down: under `resizes-visual`, where it takes the
 /// docked keyboard that reaches it, the keyboard's overlap with its reached
-/// box, measured up from the space's bottom as the occupancy is (D7); else 0.
+/// box, measured up from the space's bottom as the occupancy is (D7), and in
+/// a paired search's owner the overlap of the whole bottom obstruction
+/// ([`obstruction`]); else 0.
 pub(super) fn taken(arena: &NodeArena, s: u32, space: &Space, reach: f32) -> f32 {
-    if arena.observations.keyboards.policy != Some(KeyboardPolicy::ResizesVisual) {
+    if policy_in(arena, space.owner) != Some(KeyboardPolicy::ResizesVisual) {
         return 0.0;
     }
-    let depth = docked_depth(arena, space);
+    let depth = obstruction(arena, space);
     if depth <= 0.0 || passes(arena, s, space, depth) || !past_scrollers(arena, s, space, depth) {
         return 0.0;
     }
@@ -433,6 +489,32 @@ impl Kernel {
         Ok(self.laid_again(slot, cleared, laid) || read)
     }
 
+    /// Set what the host reports of a paired search's receiving owner, `view`'s ([`PairedSearch`]),
+    /// or `None` where no paired search receives in it. Returns whether a layout is owed, as
+    /// [`Kernel::set_keyboard_policy`] does. A field that is not finite, or whose size is
+    /// negative, is refused, keeping the last.
+    pub(super) fn set_owner_paired(
+        &mut self,
+        view: ViewId,
+        paired: Option<PairedSearch>,
+    ) -> Result<bool, KernelError> {
+        let slot = self
+            .arena
+            .slot_of(view)
+            .ok_or(LayoutError::UnknownView(view))?;
+        check_paired(paired.as_ref())?;
+        if self.arena.observations.keyboards.paired.get(&slot) == paired.as_ref() {
+            return Ok(false);
+        }
+        let (cleared, laid) = (super::block::clearance(&self.arena, slot), self.laid(slot));
+        let store = &mut self.arena.observations.keyboards.paired;
+        match paired {
+            Some(p) => store.insert(slot, p),
+            None => store.remove(&slot),
+        };
+        Ok(self.laid_again(slot, cleared, laid))
+    }
+
     /// Set the session's keyboard, in the document's space, or `None` while
     /// it is dismissed, which the boxes outside every owner read (LLP 1123
     /// D7). Returns whether a layout is owed: one of those boxes reads the
@@ -533,6 +615,20 @@ pub(super) fn check(keyboard: &Keyboard) -> Result<(), KernelError> {
              none while it is dismissed",
         )
         .into()),
+    }
+}
+
+/// Refuse a paired search's field that is not finite or has a negative size.
+pub(super) fn check_paired(paired: Option<&PairedSearch>) -> Result<(), KernelError> {
+    match paired.and_then(|p| p.field) {
+        Some([x, y, w, h]) if ![x, y, w, h].iter().all(|v| v.is_finite()) || w < 0.0 || h < 0.0 => {
+            Err(LayoutError::Keyboard(
+                "a paired search's field is not finite or has a negative size: report the \
+                 eligible field's frame in the owner's block space, or none",
+            )
+            .into())
+        }
+        _ => Ok(()),
     }
 }
 

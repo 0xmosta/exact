@@ -12,7 +12,18 @@ import XCTest
 extension SearchLevelsIOSTests {
     func testTheResultsListRunsUnderTheBarsAndOnlyItsInsetsFollowTheKeysAndTheArea() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
-        let fixture = try boot(fullScreen: true)
+        try resultsRunUnderTheBars(ownerLayout: false)
+    }
+
+    /// Under the owner layout the results are a D2 owner with their ordinary band, whose content root clears the bars and
+    /// whose list reaches back under them, D14's writer insetting it for the keys and the field (LLP 1123, "Paired search").
+    func testUnderTheOwnerLayoutTheResultsListRunsUnderTheBarsAndOnlyItsInsetsFollowTheKeys() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        try resultsRunUnderTheBars(ownerLayout: true)
+    }
+
+    private func resultsRunUnderTheBars(ownerLayout: Bool) throws {
+        let fixture = try boot(fullScreen: true, ownerLayout: ownerLayout)
         let window = try XCTUnwrap(window)
         let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
         try fixture.openQuery("Fuji")

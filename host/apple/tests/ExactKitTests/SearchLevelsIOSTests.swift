@@ -1267,12 +1267,12 @@ final class SearchLevelsIOSTests: XCTestCase {
         return pop
     }
 
-    func boot(regular: Bool = false, fullScreen: Bool = false, detailSearch: Bool = false) throws -> Fixture {
+    func boot(regular: Bool = false, fullScreen: Bool = false, detailSearch: Bool = false, ownerLayout: Bool = false) throws -> Fixture {
         guard !ExactEnv.authoredChrome else { throw XCTSkip("the authored chrome draws results in flow") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene, "the test method says it needs a scene")
         ExactGroupedLists.install()
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_SEARCH_LEVELS_PLAN"])
-        let session = ExactApp.shared.makeSession(label: "header-search-\(UUID().uuidString)")
+        let session = ExactApp.shared.makeSession(label: "header-search-\(UUID().uuidString)", ownerLayout: ownerLayout)
         self.session = session
         let window = UIWindow(windowScene: scene)
         self.window = window

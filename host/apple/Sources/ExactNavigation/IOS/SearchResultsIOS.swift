@@ -223,6 +223,14 @@ final class HeaderSearchResults: UIViewController {
     func refit() {
         // A hidden results viewport keeps the allocation that owns its scroll position.
         guard let host, let root, let view = viewIfLoaded, exposed else { return }
+        // Under the owner layout the results lie at their allocation: the kernel's content root clears their ordinary
+        // band, and D14's writer insets their scrollers for the keys and the field (LLP 1123, "Paired search")
+        if host.presenter.session?.ownerLayout == true {
+            clearance.clear()
+            let frame = clippedAtSidebar(view.bounds, in: view)
+            if mount.frame != frame { mount.frame = frame }
+            return
+        }
         // With the list hidden the search's bar and keys take nothing from the results (`searchOccupancy`), which
         // still fit the detail as it is now
         var occupancy = host.searchOccupancy(in: view) ?? SearchClearance.Occupancy()
@@ -234,22 +242,48 @@ final class HeaderSearchResults: UIViewController {
         var insets = view.safeAreaInsets
         if insets.bottom > 0 { occupancy.band = CGRect(x: view.bounds.minX, y: view.bounds.maxY - insets.bottom, width: view.bounds.width, height: insets.bottom) }
         insets.bottom = 0
-        var safe = view.bounds.inset(by: insets)
-        if let split = host.split, parent === split.detail, split.overlaysDetail, let sidebar = split.list.viewIfLoaded {
-            // A sidebar UIKit shows over the detail covers part of its view, which UIKit's safe area leaves out; a hidden
-            // one's view keeps its frame and covers nothing.
-            let overlap = safe.intersection(view.convert(sidebar.bounds, from: sidebar))
-            if !overlap.isEmpty {
-                if overlap.minX <= safe.minX { safe = CGRect(x: overlap.maxX, y: safe.minY, width: safe.maxX - overlap.maxX, height: safe.height) }
-                else if overlap.maxX >= safe.maxX { safe.size.width = overlap.minX - safe.minX }
-            }
-        }
+        let safe = clippedAtSidebar(view.bounds.inset(by: insets), in: view)
         // The keys change the results' scroller's inset, not their frame, as a UIKit search results controller's
         // view keeps its frame while its list insets for the keyboard: hiding the keys only uncovers rows the list
         // already laid out (`SearchClearance.fit`). Results with no scroller at their foot end above the keys.
         var frame = safe
         frame.size.height -= clearance.fit(root, in: view, allocation: frame, occupancy: occupancy, policy: policy, enabled: true)
         if mount.frame != frame { mount.frame = frame }
+    }
+
+    /// `rect`, in `view`, less what a sidebar UIKit shows over the detail covers of it, which UIKit's safe area leaves
+    /// out; a hidden sidebar's view keeps its frame and covers nothing.
+    private func clippedAtSidebar(_ rect: CGRect, in view: UIView) -> CGRect {
+        guard let split = host?.split, parent === split.detail, split.overlaysDetail, let sidebar = split.list.viewIfLoaded else { return rect }
+        let overlap = rect.intersection(view.convert(sidebar.bounds, from: sidebar))
+        guard !overlap.isEmpty else { return rect }
+        if overlap.minX <= rect.minX { return CGRect(x: overlap.maxX, y: rect.minY, width: rect.maxX - overlap.maxX, height: rect.height) }
+        if overlap.maxX >= rect.maxX { return CGRect(x: rect.minX, y: rect.minY, width: overlap.minX - rect.minX, height: rect.height) }
+        return rect
+    }
+
+    /// The results as a D2 owner under the owner layout (LLP 1123, "Paired search"), while UIKit shows them: their root,
+    /// this controller, the view their block lies in, its ordinary bottom band and the eligible search field there,
+    /// none for a root whose `keyboardAvoidance` is `none`. UIKit's band under the results can hold the keys and a
+    /// toolbar's search field, so the ordinary bottom band is the receiving container's, the split's detail column
+    /// holding the results or else the stack of the route that searches, projected into their allocation. The view's
+    /// ordinary band, which D14's writer reads (`UIView.ordinaryBand`), is set here, and taken away while they hide.
+    func sampleAsOwner() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)? {
+        guard visible, let host, let root, let view = viewIfLoaded, view.window != nil else {
+            viewIfLoaded?.ordinaryBand = nil
+            return nil
+        }
+        var bottom = mount.safeAreaInsets.bottom
+        let receiving = (host.split.flatMap { parent === $0.detail ? $0.detail : nil } ?? owner?.navigationController)?.viewIfLoaded
+        if let receiving, receiving.window === view.window {
+            let foot = receiving.convert(CGPoint(x: receiving.bounds.minX, y: receiving.bounds.maxY - receiving.safeAreaInsets.bottom), to: mount)
+            bottom = max(0, mount.bounds.maxY - foot.y)
+        }
+        var band = view.safeAreaInsets
+        band.bottom = max(0, bottom - (mount.convert(mount.bounds, to: view).maxY - view.bounds.maxY))
+        view.ordinaryBand = band
+        let bar = host.searchOccupancy(in: mount)?.bar ?? .null
+        return (root, self, mount, bottom, bar.isNull || root.props["keyboardAvoidance"] == "none" ? nil : bar)
     }
 }
 

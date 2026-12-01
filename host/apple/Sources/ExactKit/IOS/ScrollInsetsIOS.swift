@@ -68,9 +68,14 @@ package struct ScrollInsetsIOS: Equatable {
             // The device's own band is the window's safe area over the scroller; the indicators keep inside a padding edge
             // that masks the scroll view (`ScrollView.clip(toPaddingEdge:inset:)`)
             let mask = (scroll as? ScrollView).map { edges($0.paddingInset) } ?? [0, 0, 0, 0]
-            let next = insets(terms: terms, rows: rows, held: held, band: band(of: scroll, in: owner), platform: platform,
-                              consumed: consumed, device: band(of: scroll, in: window), title: title, mask: mask)
             let half = 0.5 / max(scroll.traitCollection.displayScale, 1)
+            // A paired search's owner gives its ordinary band (LLP 1123, "Paired search"); where UIKit's band holds more,
+            // the keys or the search field, the writer takes D14's signed branch, so what UIKit supplies counts once
+            let raw = band(of: scroll, in: owner)
+            let given = owner.ordinaryBand.map { band(of: scroll, in: owner, insets: $0) } ?? raw
+            let next = insets(terms: terms, rows: rows, held: held, band: given, platform: platform, consumed: consumed,
+                              device: band(of: scroll, in: window), title: title, mask: mask,
+                              signed: (0..<4).map { given[$0] < raw[$0] - half })
             if !near(inset, next.content, half) { scroll.contentInset = next.content }
             if !near(scroll.verticalScrollIndicatorInsets, next.verticalIndicator, half) {
                 scroll.verticalScrollIndicatorInsets = next.verticalIndicator
@@ -89,10 +94,12 @@ package struct ScrollInsetsIOS: Equatable {
     /// UIKit's adjustment `platform` (`adjustedContentInset − contentInset`), the depth a native
     /// list's layout clears itself, `consumed` (`BandConsumer`), the device's own band over the
     /// scroller, `device` (the window's safe area), a large title's inline depth, `title`, and a
-    /// padding mask's depth, `mask`, each top right bottom left.
+    /// padding mask's depth, `mask`, each top right bottom left. `signed` names the edges where
+    /// UIKit's adjustment holds what the policy excludes, which take the signed branch.
     package static func insets(terms: Terms, rows: Rows, held: [CGFloat] = [0, 0, 0, 0], band: [CGFloat],
                                platform: [CGFloat], consumed: [CGFloat] = [0, 0, 0, 0], device: [CGFloat] = [0, 0, 0, 0],
-                               title: CGFloat? = nil, mask: [CGFloat] = [0, 0, 0, 0]) -> ScrollInsetsIOS {
+                               title: CGFloat? = nil, mask: [CGFloat] = [0, 0, 0, 0],
+                               signed: [Bool] = [false, false, false, false]) -> ScrollInsetsIOS {
         var content = [CGFloat](repeating: 0, count: 4), occupied = content
         let containers = terms.container(band: band)
         for e in 0..<4 {
@@ -102,7 +109,7 @@ package struct ScrollInsetsIOS: Equatable {
             // cancelled, unclamped; an inset cannot undo what it clears of an ignored one, which it is to clear none of,
             // nor what it clears past a shallower reservation, which it is to clear no more than
             let past = occupied[e] - (terms.container[e] ? consumed[e] : 0) - platform[e]
-            let clamped = terms.container[e] && terms.reserved[e] == nil && reaches && consumed[e] == 0
+            let clamped = terms.container[e] && terms.reserved[e] == nil && reaches && consumed[e] == 0 && !signed[e]
             content[e] = rows.authored[e] + held[e] + (clamped ? max(0, past) : past)
         }
         // D14's indicators, written whole with UIKit's adjustment off. A large title's part of the top edge is its inline
@@ -126,15 +133,16 @@ package struct ScrollInsetsIOS: Equatable {
 
     /// D14's native `band` for `scroll`, top right bottom left, in the scroller's own coordinates,
     /// where its insets are written: its bounds' overlap with the unsafe area of its owner's view, as
-    /// UIKit gives that view, at most that area's depth on each edge however small the scroller (D9),
-    /// so a scroller scaled under its owner takes the band at its own scale. A scroll view's own `safeAreaInsets` do not serve: UIKit
+    /// UIKit gives that view or as `insets` give it (`UIView.ordinaryBand`), at most that area's
+    /// depth on each edge however small the scroller (D9), so a scroller scaled under its owner
+    /// takes the band at its own scale. A scroll view's own `safeAreaInsets` do not serve: UIKit
     /// gives a view none of the band past its superview's box, so a scroll view that reach outsets
     /// reads less than it overlaps (LLP 1123, the evidence row "Outset scroll view"). It reads the
     /// overlap at the current offsets of the scroll views above, and it holds Exact's own writes to
     /// the owner's controller, which D11's writers are to take out.
-    package static func band(of scroll: UIView, in owner: UIView) -> [CGFloat] {
+    package static func band(of scroll: UIView, in owner: UIView, insets: UIEdgeInsets? = nil) -> [CGFloat] {
         let whole = scroll.convert(owner.bounds, from: owner), frame = scroll.bounds
-        let safe = scroll.convert(owner.bounds.inset(by: owner.safeAreaInsets), from: owner)
+        let safe = scroll.convert(owner.bounds.inset(by: insets ?? owner.safeAreaInsets), from: owner)
         let depth = { (value: CGFloat, most: CGFloat) in min(max(0, value), max(0, most)) }
         return [depth(safe.minY - frame.minY, safe.minY - whole.minY), depth(frame.maxX - safe.maxX, whole.maxX - safe.maxX),
                 depth(frame.maxY - safe.maxY, whole.maxY - safe.maxY), depth(safe.minX - frame.minX, safe.minX - whole.minX)]
@@ -275,4 +283,16 @@ enum InlineBar {
     }
 }
 #endif
+extension UIView {
+    nonisolated(unsafe) private static var ordinaryBandKey: UInt8 = 0
+
+    /// The band of an owner view whose host sources it apart from UIKit's, which D14's writer reads in place of the
+    /// view's safe area: a paired search's results' ordinary band, whose bottom holds neither the keys nor the search
+    /// field UIKit counts in their safe area (LLP 1123, "Paired search"). `nil` for every other view.
+    package var ordinaryBand: UIEdgeInsets? {
+        get { (objc_getAssociatedObject(self, &Self.ordinaryBandKey) as? NSValue)?.uiEdgeInsetsValue }
+        set { objc_setAssociatedObject(self, &Self.ordinaryBandKey, newValue.map { NSValue(uiEdgeInsets: $0) }, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+}
+
 #endif
