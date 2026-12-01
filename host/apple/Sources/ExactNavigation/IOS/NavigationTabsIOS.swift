@@ -879,10 +879,11 @@ extension NavigationHost {
         if node?.scrollView === sv { node?.scrollsToTop() }
         let aim = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top), in: sv, clamped: false)
         sv.setContentOffset(aim, animated: true)
-        // The bar can change in flight (a filter projected into it, a fold): where the scroll landed as aimed, it goes
-        // on to the top under the bar as it is then
+        // The bar can change in flight (a filter moving into or out of it, a fold), and the page's band moves the offset
+        // with it, which UIKit's animation carries to its end (iOS 27.1): it goes on to the top under the bar as it is
+        // then, wherever it landed, unless a finger holds the list (a drag that took it dropped this)
         node?.afterScrollAnimation = { [weak sv] in
-            guard let sv, abs(sv.contentOffset.y - aim.y) < 0.5, abs(sv.contentOffset.y + sv.adjustedContentInset.top) > 0.5 else { return nil }
+            guard let sv, !sv.isTracking, abs(sv.contentOffset.y + sv.adjustedContentInset.top) > 0.5 else { return nil }
             return PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)
         }
     }

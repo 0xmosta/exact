@@ -297,6 +297,27 @@ final class SearchScopeIOSTests: XCTestCase {
         }
     }
 
+    /// A filter that leaves the scope bar while a reselect is in flight moves the list's offset with the page's band, and
+    /// UIKit's animation carries that move to its end: the reselect still rests at the top under the bar as it is when
+    /// the scroll lands, not that far below it.
+    func testAReselectRestsAtTheTopAsTheFilterLeavesTheBarInFlight() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the bar is a scene window's") }
+        guard #available(iOS 17.4, *) else { throw XCTSkip("`isScrollAnimating` tells the reselect's flight") }
+        let (session, route) = try fixture()
+        let p = session.presenter, host = p.navigationHost, list = try node(session, "list"), sv = try XCTUnwrap(list.scrollView)
+        let still = { !sv.isDecelerating && !sv.isScrollAnimating && !Agent(session: session).nativeInFlight() }
+        until("the list is under the bar") { route.collapseScroll === list && sv.adjustedContentInset.top > 0 && still() }
+        list.pendingScrollTop = 600
+        list.applyPendingScroll()
+        until("the list is down") { abs(sv.contentOffset.y + sv.adjustedContentInset.top - 600) < 0.5 && still() }
+        host.scrollToTop(route)
+        XCTAssertTrue(sv.isScrollAnimating, "the reselect animates, and the filter leaves the bar in flight")
+        p.press(try node(session, "pick-plain").id)
+        until("at its top under the bar without the search") {
+            route.navigationItem.searchController == nil && abs(sv.contentOffset.y + sv.adjustedContentInset.top) < 0.5 && still()
+        }
+    }
+
     /// LLP 1134, amended: under a vertical bar (an iPhone Duo) a filter after the search stays the page's, with no
     /// scope buttons: UIKit would count a scope bar shown there in no bar height, and leave it over the rows.
     func testUnderAVerticalBarAFilterAfterTheSearchStaysThePages() throws {
