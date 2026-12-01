@@ -1373,3 +1373,34 @@ fn external_route_policy_enters_compat_cohort_and_blocks_silent_widening() {
     assert_ne!(opt_out.id, reordered.id);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn android_locales_changes_cohort_only_when_set() {
+    let dir = app("android-locales");
+    let base = Manifest::read(&dir).unwrap();
+    let build = |m: &Manifest| {
+        compatibility_with_trust(
+            &dir,
+            "android",
+            "aarch64-linux-android",
+            m,
+            Some(""),
+            "development",
+        )
+        .unwrap()
+    };
+    let absent = build(&base);
+    assert!(absent.inputs.get("androidLocales").is_none());
+    let mut zh = base.clone();
+    zh.json["host"]["android"]["locales"] = serde_json::json!(["en", "zh"]);
+    let zh_id = build(&zh);
+    assert_eq!(
+        zh_id.inputs["androidLocales"],
+        serde_json::json!(["en", "zh"])
+    );
+    assert_ne!(zh_id.id, absent.id);
+    let mut fr = base.clone();
+    fr.json["host"]["android"]["locales"] = serde_json::json!(["en", "fr"]);
+    assert_ne!(build(&fr).id, zh_id.id);
+    std::fs::remove_dir_all(dir).unwrap();
+}

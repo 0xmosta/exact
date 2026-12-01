@@ -1009,7 +1009,7 @@
           "additionalProperties": false
         },
         "android": {
-          "description": "Android: the package `id` (default app.id), the painter, `minimumOS` (default 12), `optimize`, `iconBackgroundColor`, `notificationChannels`, `certificates` for the origin's `assetlinks.json`, and `maven` libraries for the app's Kotlin.",
+          "description": "Android: the package `id` (default app.id), the painter, `minimumOS` (default 12), `optimize`, `locales`, `iconBackgroundColor`, `notificationChannels`, `certificates` for the origin's `assetlinks.json`, and `maven` libraries for the app's Kotlin.",
           "type": "object",
           "properties": {
             "id": {
@@ -1020,6 +1020,11 @@
             "optimize": {
               "enum": ["speed", "size", "balanced"],
               "description": "What a production Android build (--release, --bundle, deploy) optimizes the Rust library for (LLP 1047.001 D9): \"speed\" (opt-level 3), \"size\" (opt-level z) or \"balanced\" (size, with the hot engine crates at opt-level 3). Absent: balanced for an app, speed for a game. Games refuse size and balanced because their generated Cargo workspace has neither profile. `exact android --optimize` overrides it."
+            },
+            "locales": {
+              "description": "BCP 47 locale tags kept in Android's APK/AAB resource table (`androidResources.localeFilters`), stripping unused AndroidX and library translations. Absent: derived from the app's `strings/<locale>.json` tables (LLP 1060) plus `en`, or unfiltered when the app has no `strings/` directory. Set explicitly to keep additional library locales (for example `[\"en\", \"zh\"]` or `[\"en\", \"zh-CN\"]`), or `[]` to keep all library translations. Changing it requires a new Android build.",
+              "type": "array",
+              "items": { "type": "string", "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$" }
             },
             "iconBackgroundColor": {
               "description": "An opaque #RRGGBB colour for the Android adaptive launcher icon's background plate, overriding both the artwork-derived bleed on opaque icons and `background_color` on translucent icons (LLP 1163 D6). Single light colour only; changing it requires a new Android build.",

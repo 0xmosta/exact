@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {basename, resolve} from 'node:path';
 import {androidJavaEnv, androidSdk, androidSdkPackages, extensionArgs, composeArgs, loadAlignment} from './agent-android.mjs';
 import {manifestFragment} from './android-manifest.mjs';
-import {ANDROID_TARGET, androidBakeLibraryName, androidToolchainEnv, stageAndroidBake} from './android-abi.mjs';
+import {ANDROID_TARGET, androidBakeLibraryName, androidLocaleFilterArgs, androidLocaleFilters, androidToolchainEnv, stageAndroidBake} from './android-abi.mjs';
 
 test('Gradle receives one permission across the app, a grant and a bound package', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-apk-permission-'));
@@ -17,7 +17,28 @@ test('Gradle receives one permission across the app, a grant and a bound package
     writeFileSync(resolve(dir, 'compat.json'), JSON.stringify({ reach: { android: [foreground] } }));
     const args = extensionArgs(app, dir, [], bound, null, true);
     expect(args.filter(arg => arg.startsWith('-Ppermissions='))).toEqual([`-Ppermissions=${capture},${foreground}`]);
+    expect(args.filter(arg => arg.startsWith('-PlocaleFilters='))).toEqual([]);
+    writeFileSync(resolve(dir, 'compat.json'), JSON.stringify({ reach: { android: [foreground], locales: ['fr', 'zh'] } }));
+    expect(extensionArgs(app, dir, [], bound, null, true).filter(arg => arg.startsWith('-PlocaleFilters=')))
+      .toEqual(['-PlocaleFilters=en,fr,zh,b+zh+CN,b+zh+HK,b+zh+TW']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Android locale filters derive from strings/ plus en, map legacy/Chinese AAPT2 configs, and honour host.android.locales', () => {
+  expect(androidLocaleFilters('en')).toEqual(['en']);
+  expect(androidLocaleFilters('pt-br')).toEqual(['b+pt+BR']);
+  expect(androidLocaleFilters('id')).toEqual(['id', 'in']);
+  expect(androidLocaleFilters('he')).toEqual(['he', 'iw']);
+  expect(androidLocaleFilters('zh')).toEqual(['zh', 'b+zh+CN', 'b+zh+HK', 'b+zh+TW']);
+  expect(androidLocaleFilters('zh-hans')).toEqual(['b+zh+Hans', 'b+zh+CN']);
+  expect(androidLocaleFilters('zh-hant')).toEqual(['b+zh+Hant', 'b+zh+TW', 'b+zh+HK']);
+  expect(androidLocaleFilters('zh-Hans-CN')).toEqual(['b+zh+Hans+CN', 'b+zh+CN']);
+  expect(androidLocaleFilterArgs({}, null)).toEqual([]);
+  expect(androidLocaleFilterArgs({}, { locales: ['en'] })).toEqual(['-PlocaleFilters=en']);
+  expect(androidLocaleFilterArgs({}, { locales: ['en', 'es', 'pt-BR'] })).toEqual(['-PlocaleFilters=en,es,b+pt+BR']);
+  expect(androidLocaleFilterArgs({ host: { android: { locales: ['en', 'zh-CN'] } } }, { locales: ['en', 'fr'] }))
+    .toEqual(['-PlocaleFilters=en,b+zh+CN']);
+  expect(androidLocaleFilterArgs({ host: { android: { locales: [] } } }, { locales: ['en', 'fr'] })).toEqual([]);
 });
 
 test('Compose follows the plan and the Kotlin source directories Gradle compiles', () => {
@@ -259,18 +280,19 @@ test.skipIf(process.platform !== 'darwin' || !releaseJavaEnv ||
       def android = gradle.rootProject.project(':app').extensions.getByName('android')
       def release = android.buildTypes.release
       println('EXACT_PACKAGING=' + groovy.json.JsonOutput.toJson([
-        minify: release.minifyEnabled, debuggable: release.debuggable,
-        lint: android.lint.checkReleaseBuilds, rules: release.proguardFiles.collect { it.name }]))
+        minify: release.minifyEnabled, shrinkResources: release.shrinkResources, debuggable: release.debuggable,
+        lint: android.lint.checkReleaseBuilds, locales: android.androidResources.localeFilters.toList().sort(),
+        rules: release.proguardFiles.collect { it.name }]))
     }`);
-    const graph = development => spawnSync(resolve(import.meta.dir, '../host/android/gradlew'), [
+    const graph = (development, extra = []) => spawnSync(resolve(import.meta.dir, '../host/android/gradlew'), [
       '--no-daemon', '--console=plain', '-I', init, '-m', ':app:assembleRelease',
       ...(development ? ['-PdevelopmentApk=1', '-PexactDevelopment=1'] : ['-PexactDevelopment=0']),
       '-PapplicationId=dev.exact.ci', '-PappName=CI', '-Papp=ci', `-PappDir=${dir}`,
-      `-PappBuildDir=${dir}/app`, `-PcanvasBuildDir=${dir}/canvas`, '--project-cache-dir', `${dir}/cache`,
+      `-PappBuildDir=${dir}/app`, `-PcanvasBuildDir=${dir}/canvas`, '--project-cache-dir', `${dir}/cache`, ...extra,
     ], {cwd:resolve(import.meta.dir, '../host/android'), encoding:'utf8', timeout:180000,
       env:{...releaseJavaEnv, ANDROID_HOME:releaseSdk}});
     for (const development of [false, true]) {
-      const result = graph(development);
+      const result = graph(development, development ? [] : ['-PlocaleFilters=en,b+zh+CN']);
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(result.stdout).toContain(':app:minifyReleaseWithR8');
       expect(result.stdout).toContain(':canvas:compileReleaseKotlin');
@@ -278,11 +300,16 @@ test.skipIf(process.platform !== 'darwin' || !releaseJavaEnv ||
       else expect(result.stdout).toContain(':app:lintVitalRelease');
       const line = result.stdout.split('\n').find(line => line.startsWith('EXACT_PACKAGING='));
       const config = JSON.parse(line.slice('EXACT_PACKAGING='.length));
-      expect(config).toEqual({minify:true, debuggable:false, lint:!development,
+      expect(config).toEqual({minify:true, shrinkResources:true, debuggable:false, lint:!development,
+        locales: development ? [] : ['b+zh+CN', 'en'],
         rules:[...(development ? ['proguard-development.pro'] : []), expect.stringMatching(/^proguard-android-optimize\.txt(?:-.*)?$/), 'proguard-rules.pro']});
     }
     expect(readFileSync(resolve(import.meta.dir, '../host/android/app/proguard-development.pro'), 'utf8').trim())
       .toBe('-dontoptimize\n-dontobfuscate');
+    const keep = readFileSync(resolve(import.meta.dir, '../host/android/app/src/main/res/raw/exact_keep.xml'), 'utf8');
+    for (const res of ['@drawable/exact_notification', '@drawable/exact_playback_icon', '@raw/exact_activities', '@raw/exact_widgets', '@xml/exact_channels', '@string/exact_channel_*', '@raw/exact_channel_*', '@string/google_app_id']) {
+      expect(keep).toContain(res);
+    }
   } finally { rmSync(dir, {recursive:true, force:true}); }
 }, 600000);
 

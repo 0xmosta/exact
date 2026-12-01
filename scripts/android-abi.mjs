@@ -26,6 +26,32 @@ export function androidAbis(value = 'arm64-v8a') {
   if (abis.some(abi => !Object.hasOwn(ANDROID_ABIS, abi))) throw new Error('--abis takes arm64-v8a, x86_64, or arm64-v8a,x86_64');
   return abis;
 }
+const ANDROID_LEGACY_LOCALES = { id: 'in', he: 'iw', yi: 'ji' };
+/** BCP 47 tag as AAPT2 `localeFilters` qualifiers, adding Android's legacy ISO 639-1 codes (`in`, `iw`, `ji`) and
+ * regional Chinese fallbacks (`b+zh+CN`, etc.) so `:canvas` and AndroidX translations matching the tag stay in the APK. */
+export function androidLocaleFilters(tag) {
+  const parts = String(tag).trim().split('-').filter(Boolean);
+  if (!parts.length) return [];
+  const lang = parts[0].toLowerCase();
+  const rest = parts.slice(1).map((p) =>
+    p.length === 4 && /^[A-Za-z]{4}$/.test(p) ? p[0].toUpperCase() + p.slice(1).toLowerCase()
+      : p.length === 2 && /^[A-Za-z]{2}$/.test(p) ? p.toUpperCase() : p);
+  const fmt = (l, r) => (r.length ? `b+${[l, ...r].join('+')}` : l);
+  const out = [fmt(lang, rest)];
+  if (ANDROID_LEGACY_LOCALES[lang]) out.push(fmt(ANDROID_LEGACY_LOCALES[lang], rest));
+  if (lang === 'zh' && rest.length === 0) out.push('b+zh+CN', 'b+zh+HK', 'b+zh+TW');
+  else if (lang === 'zh' && rest.length === 1 && rest[0] === 'Hans') out.push('b+zh+CN');
+  else if (lang === 'zh' && rest.length === 1 && rest[0] === 'Hant') out.push('b+zh+TW', 'b+zh+HK');
+  else if (rest.length >= 2 && rest[0].length === 4 && rest[1].length === 2) out.push(fmt(lang, [rest[1]]));
+  return out;
+}
+/** Gradle `-PlocaleFilters=…` from `host.android.locales` (override; `[]` keeps all) or `strings/` (`reach.locales`) + `en`. */
+export function androidLocaleFilterArgs(manifest, reach) {
+  const explicit = manifest?.host?.android?.locales;
+  const tags = Array.isArray(explicit) ? explicit : reach?.locales?.length ? ['en', ...reach.locales] : [];
+  const filters = [...new Set(tags.flatMap(androidLocaleFilters))];
+  return filters.length ? [`-PlocaleFilters=${filters.join(',')}`] : [];
+}
 export const androidSdk = (env = process.env) => env.ANDROID_HOME ?? env.ANDROID_SDK_ROOT
   ?? resolve(homedir(), process.platform === 'darwin' ? 'Library/Android/sdk' : 'Android/Sdk');
 

@@ -109,9 +109,13 @@ android {
         }
     }
     lint { checkReleaseBuilds = !developmentApk }
+    providers.gradleProperty("localeFilters").orNull?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }?.let {
+        androidResources { localeFilters += it }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             if (developmentApk) proguardFiles("proguard-development.pro")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (minimumApi < 31) proguardFiles("proguard-legacy.pro")
@@ -140,7 +144,8 @@ android {
     modulesDir.takeIf { it.isDirectory }?.let { sourceSets["main"].kotlin.directories.add(it.path) }
     // The modules' implementations the app binds (LLP 1133.001 D5): their Kotlin, and the roster naming them that
     // `agent-android.mjs` writes (`-PextensionDirs`).
-    providers.gradleProperty("extensionDirs").orNull?.split(',')?.filter { it.isNotEmpty() }?.forEach { sourceSets["main"].kotlin.directories.add(it) }
+    val extensionDirs = providers.gradleProperty("extensionDirs").orNull?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
+    extensionDirs.forEach { sourceSets["main"].kotlin.directories.add(it) }
     // The runtime permissions the app's grant lines derive (`-Ppermissions`, LLP 1133.002 D6), and the queries and
     // components its packages' manifest fragments declare (`-PmanifestFragment`, checked and written by
     // scripts/android-manifest.mjs, LLP 1133.030 D9, LLP 1133.026 D19 item 3; with the share target's filters on the
@@ -420,6 +425,13 @@ android {
         res.resolve("xml/exact_shortcut_symbols.xml").writeText("<symbols>\n" + symbolNames.entries.joinToString("") {
             "    <symbol name=\"${attr(it.key)}\" drawable=\"@drawable/${iconName(it.value)}\" />\n"
         } + "</symbols>\n")
+        if (extensionDirs.any { file(it).resolve("QuickActions.kt").isFile }) {
+            res.resolve("raw").mkdirs()
+            res.resolve("raw/exact_shortcut_keep.xml").writeText(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                    "<resources xmlns:tools=\"http://schemas.android.com/tools\" tools:keep=\"@xml/exact_shortcut_symbols\" />\n"
+            )
+        }
         sourceSets["main"].res.directories.add(res.path)
     }
     // Generated backup rules (LLP 1133.010 D6, #2401): overrides :canvas's exact_backup.xml / exact_data_extraction.xml when exclusions are declared.

@@ -843,6 +843,10 @@ pub(crate) fn compatibility_with_trust(
         if let Some(colour) = host.get("iconBackgroundColor").and_then(Value::as_str) {
             inputs["iconBackgroundColor"] = Value::String(colour.to_ascii_uppercase());
         }
+        // Resource locale filters are compiled into the APK/AAB; absent otherwise so no other app's id moves.
+        if let Some(locales) = host.get("locales") {
+            inputs["androidLocales"] = locales.clone();
+        }
     }
     // A variant's base identity, which a Rust source naming its own id names
     // (LLP 1030.008 D2); absent otherwise, so no other app's id moves.
