@@ -338,6 +338,15 @@ impl<'a> Layout<'a> {
             let Some(start) = self.position(step.span()) else {
                 continue;
             };
+            if matches!(step, crate::Step::Clock { .. }) {
+                if let Some(sign) = self
+                    .tokens
+                    .get(start + 1)
+                    .filter(|t| t.kind == TokenKind::Punct("+"))
+                {
+                    self.prefixes.insert(sign.span);
+                }
+            }
             let line = self.tokens[start..]
                 .iter()
                 .take_while(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof));
