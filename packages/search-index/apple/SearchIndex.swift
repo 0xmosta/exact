@@ -19,14 +19,14 @@ public final class SearchIndexModule: ExactPackage {
             let refused: String?
             switch name {
             case "setContentIndex":
-                refused = index.set(kind: args["kind"] as? String, entries: args["entries"] as? [[String: Any]] ?? [])
+                refused = index.set(kind: args["kind"] as? String, entries: args["entries"] as? [[String: Any]] ?? [], within: args["within"])
             case "addContentIndexEntry":
-                refused = index.add(args["description"] as? [String: Any] ?? [:])
+                refused = index.add(args["description"] as? [String: Any] ?? [:], within: args["within"])
             case "deleteContentIndexEntry":
-                index.delete(id: args["id"] as? String ?? "")
-                refused = nil
+                refused = index.delete(id: args["id"] as? String ?? "")
             case "contentIndexEntries":
-                return reply(["exact:answer": index.entries])
+                do { return reply(["exact:answer": try index.entries]) }
+                catch { return reply(["error": (error as NSError).domain]) }
             default:
                 return reply(["error": "NotSupportedError"])
             }

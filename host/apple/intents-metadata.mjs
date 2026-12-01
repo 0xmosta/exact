@@ -143,7 +143,7 @@ export function intentsMetadata(types, sdkMajor = 27, { module = 'ExactIntents' 
   }
   for (const type of types.filter(type => conforms(type, 'AppIntent'))) {
     for (const p of type.properties ?? []) {
-      if (p.isStatic === 'true' && !['title', 'description', 'authenticationPolicy', 'openAppWhenRun', 'isDiscoverable', ...(conforms(type, 'WidgetConfigurationIntent') ? ['exactRecommendations'] : [])].includes(p.label)) fail(`unsupported ${p.label} for ${type.typeName}`);
+      if (p.isStatic === 'true' && !['title', 'description', 'authenticationPolicy', 'openAppWhenRun', 'isDiscoverable', ...(conforms(type, 'WidgetConfigurationIntent') ? ['exactRecommendations', 'exactParameters', 'exactDigest'] : [])].includes(p.label)) fail(`unsupported ${p.label} for ${type.typeName}`);
       if (p.availabilityAttributes?.length) fail(`unsupported property availability for ${type.typeName}.${p.label}`);
     }
     const open = conforms(type, 'OpenIntent'), policy = property(type, 'authenticationPolicy');

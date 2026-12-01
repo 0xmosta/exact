@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 mod android;
 #[path = "compat_routes.rs"]
 mod routes;
+#[path = "compat_widgets.rs"]
+mod widgets;
 pub(crate) use android::{android_linked, android_uses, plan_extensions};
 
 /// The C ABI's header, whose `EXACT_ABI_VERSION` is one of the numbers.
@@ -910,13 +912,7 @@ pub(crate) fn compatibility_with_trust(
             inputs["shortcuts"] = shortcuts.clone();
         }
     }
-    let widgets = manifest.widgets()?;
-    if !widgets.is_empty() {
-        inputs["widgets"] = json!(widgets
-            .iter()
-            .map(|w| json!({"kind":w.kind,"families":w.families,"watchFamilies":w.watch_families,"requiresSecrets":w.requires_secrets,"title":w.title,"description":w.description,"configuration":w.configuration.as_ref().map(contract::Configuration::json)}))
-            .collect::<Vec<_>>());
-    }
+    widgets::apply(&mut inputs, manifest, module_platform)?;
     let activities = manifest.live_activities()?;
     if !activities.is_empty() {
         inputs["liveActivities"] = json!(activities.iter().map(|a| json!({

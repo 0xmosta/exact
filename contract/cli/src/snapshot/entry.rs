@@ -5,7 +5,7 @@ use crate::{
     manifest::{Activity, Configuration, WatchEntry, Widget, WATCH_KIND},
     CompileError, Manifest,
 };
-use contract_syntax::{Attr, Binding, Expr, File, Node, Span, TypeExpr};
+use contract_syntax::{Attr, Binding, Expr, File, Node, ShapeDecl, Span, TypeExpr};
 use exact_plan::Plan;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
@@ -233,6 +233,67 @@ fn viewport_segments(ty: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
     Ok(())
 }
 
+/// Why the configuration shape `declared` cannot carry `parameters`: it has
+/// one field per parameter, each one `field_fits` allows.
+pub(super) fn fields_refusal(
+    declared: &ShapeDecl,
+    parameters: &[crate::Parameter],
+) -> Option<String> {
+    let slot = super::CONFIGURATION_SLOT;
+    let name = &declared.name;
+    if declared.fields.len() != parameters.len() {
+        return Some(format!(
+            "`{slot}`: `{name}` must have exactly the configuration's parameters as fields: {}",
+            names(parameters)
+        ));
+    }
+    for parameter in parameters {
+        let Some(field) = declared.fields.iter().find(|f| f.name == parameter.name) else {
+            return Some(format!("`{slot}`: `{name}` has no field `{}`; its fields must be the configuration's parameters: {}", parameter.name, names(parameters)));
+        };
+        if field_fits(parameter, &field.ty) {
+            continue;
+        }
+        return Some(match &parameter.choices {
+            crate::Choices::Fixed { values, .. } => {
+                let values = values
+                    .iter()
+                    .map(|(v, _)| format!("\"{v}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("`{slot}`: declare `{name}.{}` as `string` or `enum<{values}>`, the parameter's values", parameter.name)
+            }
+            crate::Choices::Entity { kind, .. } => format!("`{slot}`: declare `{name}.{}` as `option<string>`: the id of the `{kind}` entry the person chose, and `none` until they choose", parameter.name),
+        });
+    }
+    None
+}
+
+fn names(parameters: &[crate::Parameter]) -> String {
+    parameters
+        .iter()
+        .map(|p| format!("`{}`", p.name))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Whether a configuration shape's field of type `ty` carries `parameter`'s
+/// value: a `string` or an enum of exactly its values, or for an entity row
+/// an `option<string>`, the chosen entry's id.
+fn field_fits(parameter: &crate::Parameter, ty: &TypeExpr) -> bool {
+    match &parameter.choices {
+        crate::Choices::Fixed { values, .. } => match ty {
+            TypeExpr::Named(n, _) => n == "string",
+            TypeExpr::Enum(written, _) => {
+                written.len() == values.len() && values.iter().all(|(v, _)| written.contains(v))
+            }
+            _ => false,
+        },
+        crate::Choices::Entity { .. } => matches!(ty, TypeExpr::Option(inner, _)
+            if matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "string")),
+    }
+}
+
 /// A component that injects `snapshot_configuration` reads the widget's
 /// configuration: the wrapper holds it in a slot of that name, initially each
 /// parameter's default, which the host replaces with the person's choices. The
@@ -279,13 +340,6 @@ fn configuration(
         (Some(found), Some(configuration)) => (found, configuration),
     };
     let parameters = configuration.parameters.as_slice();
-    let names = |parameters: &[crate::Parameter]| {
-        parameters
-            .iter()
-            .map(|p| format!("`{}`", p.name))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     let shape = match &ty {
         TypeExpr::Named(name, _) => file.shapes.iter().find(|s| &s.name == name),
         _ => None,
@@ -299,49 +353,14 @@ fn configuration(
             at,
         ));
     };
-    let name = &declared.name;
-    if declared.fields.len() != parameters.len() {
-        return Err(fail(
-            format!(
-                "`{slot}`: `{name}` must have exactly the configuration's parameters as fields: {}",
-                names(parameters)
-            ),
-            at,
-        ));
+    if let Some(refused) = fields_refusal(declared, parameters) {
+        return Err(fail(refused, at));
     }
     let mut args = Vec::new();
     for parameter in parameters {
-        let Some(field) = declared.fields.iter().find(|f| f.name == parameter.name) else {
-            return Err(fail(format!("`{slot}`: `{name}` has no field `{}`; its fields must be the configuration's parameters: {}", parameter.name, names(parameters)), at));
-        };
         let initial = match &parameter.choices {
-            crate::Choices::Fixed { values, default } => {
-                let fits = match &field.ty {
-                    TypeExpr::Named(n, _) => n == "string",
-                    TypeExpr::Enum(written, _) => {
-                        written.len() == values.len()
-                            && values.iter().all(|(v, _)| written.contains(v))
-                    }
-                    _ => false,
-                };
-                if !fits {
-                    let values = values
-                        .iter()
-                        .map(|(v, _)| format!("\"{v}\""))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(fail(format!("`{slot}`: declare `{name}.{}` as `string` or `enum<{values}>`, the parameter's values", parameter.name), at));
-                }
-                Expr::Str(default.clone(), at)
-            }
-            crate::Choices::Entity { kind, .. } => {
-                let fits = matches!(&field.ty, TypeExpr::Option(inner, _)
-                    if matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "string"));
-                if !fits {
-                    return Err(fail(format!("`{slot}`: declare `{name}.{}` as `option<string>`: the id of the `{kind}` entry the person chose, and `none` until they choose", parameter.name), at));
-                }
-                Expr::None(at)
-            }
+            crate::Choices::Fixed { default, .. } => Expr::Str(default.clone(), at),
+            crate::Choices::Entity { .. } => Expr::None(at),
         };
         args.push(Expr::NamedArg(
             parameter.name.clone(),
@@ -356,7 +375,7 @@ fn configuration(
     });
     wrapper.states.push(Binding {
         name: slot.into(),
-        expr: Expr::Call(name.clone(), args, at),
+        expr: Expr::Call(declared.name.clone(), args, at),
         span: at,
     });
     wrapper.provides.push(Binding {

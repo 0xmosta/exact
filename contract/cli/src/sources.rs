@@ -35,6 +35,7 @@ thread_local! {
 }
 
 pub(crate) struct Sources {
+    pub(crate) frame_components: Option<Vec<contract_syntax::Component>>,
     paths: Vec<PathBuf>,
     /// Where each source came from, by source id (LLP 1091 D10).
     pub(crate) origins: Vec<Origin>,
@@ -712,6 +713,7 @@ impl<'a> Loader<'a> {
             root_given: path.to_path_buf(),
             entry: 0,
             sources: Sources {
+                frame_components: None,
                 paths: vec![first],
                 origins: vec![Origin::App],
                 digests: vec![digest(src)],
@@ -1376,6 +1378,7 @@ impl Loader<'_> {
             deferred: Vec::new(),
         };
         if entry != 0 {
+            self.sources.frame_components = Some(file.components.clone());
             file.retain_component_tree(0);
         }
         file

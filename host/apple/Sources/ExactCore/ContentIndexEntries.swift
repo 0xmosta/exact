@@ -10,18 +10,33 @@ public enum ContentIndexEntries {
         public let id: String
         public let title: String
         public let description: String?
-        public init(id: String, title: String, description: String?) {
-            self.id = id; self.title = title; self.description = description
+        public let within: [String]?
+        public init(id: String, title: String, description: String?, within: [String]? = nil) {
+            self.id = id; self.title = title; self.description = description; self.within = within
+        }
+        public func isWithin(_ parent: String?) -> Bool {
+            guard let parent, let within else { return true }
+            return within.contains { same($0, parent) }
+        }
+        public static func == (a: Entry, b: Entry) -> Bool {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            return (try? encoder.encode(a)) == (try? encoder.encode(b))
         }
     }
+
+    /// Ids compare by their bytes, and so do entries: Swift's string equality is
+    /// canonical equivalence, which would make one id of two that differ only in
+    /// Unicode normalization (LLP 1126.005 D2).
+    static func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
 
     /// D9's answer over one kind's `entries`, which are in the app's order: the `ids`
     /// asked, in their order; else the entries whose title or description contains
     /// `text` (case- and diacritic-insensitive, in the person's locale); else all.
     public static func answer<E>(_ entries: [E], ids: [String]?, matching text: String?, id: (E) -> String, texts: (E) -> [String?]) -> [E] {
         if let ids {
-            let byID = Dictionary(entries.map { (id($0), $0) }, uniquingKeysWith: { first, _ in first })
-            return ids.compactMap { byID[$0] }
+            let byID = Dictionary(entries.map { (Data(id($0).utf8), $0) }, uniquingKeysWith: { first, _ in first })
+            return ids.compactMap { byID[Data($0.utf8)] }
         }
         guard let text, !text.isEmpty else { return entries }
         return entries.filter { entry in
@@ -37,10 +52,16 @@ public enum ContentIndexEntries {
     }
 
     /// The published entries of `kind` that answer the query; none before the app publishes.
-    public static func published(kind: String, ids: [String]? = nil, matching text: String? = nil, root: URL? = WidgetContainer.root) -> [Entry] {
+    public static func published(kind: String, ids: [String]? = nil, matching text: String? = nil, within parent: String? = nil, root: URL? = WidgetContainer.root) -> [Entry] {
         guard let root, let data = try? Data(contentsOf: file(root)),
               let kinds = try? JSONDecoder().decode([String: [Entry]].self, from: data) else { return [] }
-        return answer(kinds[kind] ?? [], ids: ids, matching: text, id: \.id, texts: { [$0.title, $0.description] })
+        let entries = (kinds[kind] ?? []).filter { ids != nil || $0.isWithin(parent) }
+        return answer(entries, ids: ids, matching: text, id: \.id, texts: { [$0.title, $0.description] })
+    }
+
+    public static func child(kind: String, id: String?, parent: String?, root: URL? = WidgetContainer.root) -> String? {
+        guard let id, let entry = published(kind: kind, ids: [id], root: root).first else { return id }
+        return entry.isWithin(parent) ? id : nil
     }
 
     /// A placement's saved choices: each of `ids` as published, else a stand-in that
@@ -48,6 +69,6 @@ public enum ContentIndexEntries {
     /// id its query does not answer, and the refresh decides what such an id shows.
     public static func chosen(kind: String, ids: [String], title: String, root: URL? = WidgetContainer.root) -> [Entry] {
         let known = published(kind: kind, ids: ids, root: root)
-        return ids.map { id in known.first { $0.id == id } ?? Entry(id: id, title: title, description: nil) }
+        return ids.map { id in known.first { same($0.id, id) } ?? Entry(id: id, title: title, description: nil) }
     }
 }

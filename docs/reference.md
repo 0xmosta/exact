@@ -957,7 +957,32 @@ that kind that the app last published with `setContentIndex`
 when the sheet opens, so the list is as fresh as the app's last publication.
 Publish again when the content changes, and publish an empty list when the
 person signs out. The entries are in the system's search too, as every
-content-index entry is.
+content-index entry is, unless the kind says `"search": false`
+(LLP 1126.005 D3):
+
+```json
+"intents": {"entities": {"shelf": {"title": "Shelf", "search": false}}}
+```
+
+Such a kind's entries serve widget rows, tool parameters and
+`contentIndexEntries` as before, and the app never gives them to Core
+Spotlight. Each still needs a `url` that starts with `/`, because a tool or
+the app may open it; name the page that lists or filters by it (Shelf's
+shelves open the library). An update that adds `"search": false` removes the
+kind's entries from Spotlight once, at the next launch, and one that removes it
+gives them to Spotlight again. Each change to such an entry asks Spotlight to
+delete it, which also removes one that a failed removal left there. On iOS and
+macOS a build that declares an entity kind links the content index whether or
+not it calls it, so the removal, and the return to search, also run for an
+update with no call left. Declaring the first kind is a binary compatibility
+input; adding another is not. Android has no system search for app content,
+so nothing changes there.
+
+If the stored content index cannot be read, cleanup waits for a successful
+read and retries at activation. Index mutations and `contentIndexEntries`
+refuse `InvalidStateError` while that file is unavailable; they preserve it
+rather than replacing it with an empty index. A failed Spotlight deletion
+stays pending until Spotlight confirms it.
 
 In the shape the field is `option<string>`: `none` until the person chooses, then
 the entry's `id`. The refresh receives the same field (`string | null` in
@@ -965,9 +990,50 @@ TypeScript) and decides what to show for `none` and for an id it does not know.
 Exact keeps a saved id when the published list no longer has it, so a list
 cleared at sign-out does not turn a chosen widget into an unchosen one.
 
+A kind may be declared `within` another, so that a row of it lists only the
+entries within the choice of a row of the other kind (LLP 1126.005 D2):
+
+```json
+"intents": {"entities": {"shelf": {"title": "Shelf"}, "book": {"title": "Book", "within": "shelf"}}},
+"widgets": [{"kind": "progress", "configuration": {"title": "Reading Progress", "parameters": [
+  {"name": "shelf", "type": "entity", "title": "Shelf", "entity": "shelf"},
+  {"name": "book", "type": "entity", "title": "Book", "entity": "book"}]}}]
+```
+
+The call that publishes the inner kind names each entry's parents with its
+`within` option, by the entry's id and the parents' ids, one or several. An
+entry the option does not name belongs to every parent, and one with an empty
+list to none. A call that leaves the option out publishes as before:
+
+```
+setContentIndex(kind="book", entries=lib.books.map(b => ContentDescription(id=b.id, kind=none, title=b.title,
+  description=some(b.author), category=none, icons=none, url=`/book/${b.id}`, apple=none)),
+  within=lib.books.map(b => ContentParents(id=b.id, within=[b.status])))
+addContentIndexEntry(description=entry, within=["reading"])
+```
+
+In a widget with both rows, the Book row's list and its search have only the
+entries within the chosen shelf; with no shelf chosen, or in a widget with no
+Shelf row, they have all. When the person chooses another shelf, Edit Widget
+clears the Book row. When the app later publishes the chosen book within
+another shelf, the refresh and the render receive `none` for the book until the
+person chooses again; a chosen id the list no longer has still passes, as above.
+The relation is the kind's, so every widget that offers both kinds gets it. The
+parent row comes first, and a widget has at most one row of the parent kind;
+the build refuses otherwise, and refuses a `within` that names an undeclared
+kind or makes a cycle. `setContentIndex` and `addContentIndexEntry` refuse a
+`within` with an empty id, and one for an entry the call does not publish
+(`TypeError`), on every host; they do not check that the parent ids exist,
+since the parent kind may be published later. `contentIndexEntries` answers
+the entries without their parents. On Apple the inner kind's
+query reads the parent row through
+[`IntentParameterDependency`](https://developer.apple.com/documentation/appintents/intentparameterdependency).
+A tool parameter of the inner kind lists every entry.
+
 Edit Widget on iOS and macOS offers the entries. watchOS and Android offer none:
 the field is `none` there, and a widget whose parameters are all entities has no
-choices on those hosts.
+choices on those hosts, so its refresh should show something with nothing
+chosen. Android keeps `within` in its mirror and does not use it.
 
 A configured widget's refresh receives the configuration too, as its second
 argument: a record with one field per parameter, in the order the injected shape
@@ -980,15 +1046,90 @@ configuration's placements in every family, and each render still reads its own
 values. On Android the argument is the defaults, as above, so a render there must
 not rely on the refresh having read its choice.
 
+The app can read the configurations of the widgets a person has placed with
+`placedWidgets` from `@exact/widgets`
+(LLP 1126.005 D4). A weather app can fetch only the cities placed widgets show:
+
+```
+use placedWidgets from "@exact/widgets"
+
+shape Placed
+  readAt: option<number>
+  placements: Rows[]
+
+component Trains
+  resource placed = placedWidgets(kind="next-trains") as shape Placed else empty()
+```
+
+`kind` is a literal that names a widget of `app.json` with a `configuration`,
+and `placements` holds the shape that widget's component, or one it uses,
+injects as `snapshot_configuration`; the build refuses anything else, in any
+source file of the app. An app reads each of its kinds with a resource of its
+own, each with that kind's shape.
+
+The answer is what the widget extension last read from WidgetKit:
+`placements` are the configurations of the kind's placed widgets in that read,
+and `readAt` is when the read started, in milliseconds since the Unix epoch,
+or `none` while there is no read of the kind's current rows. Each record has the
+values the refresh receives, entity rows included, after the rule for a row
+within another. The app applies that rule to the saved choices when it
+answers, so an entry it has published under another parent since is `none` at
+once. WidgetKit lists placements with the same choices once, and placements
+the rule makes equal are one record, so there is one record for each different
+configuration, not for each widget.
+
+On iOS and macOS, the extension starts the read when WidgetKit asks it for a
+timeline, from
+[`getCurrentConfigurations`](https://developer.apple.com/documentation/widgetkit/widgetcenter/getcurrentconfigurations(_:))
+and [`widgetConfigurationIntent(of:)`](https://developer.apple.com/documentation/widgetkit/widgetinfo/widgetconfigurationintent(of:)),
+without holding the timeline, and writes it to the App Group. It pings the
+app only when the placements change, so a read that changes only `readAt`
+reaches a resource the next time it asks. Within one extension process, a
+read that started earlier never replaces a later one: the process numbers its
+reads as they start, so two reads in the same millisecond, or a change to the
+clock during a read, do not change their order. A read of another process
+replaces the record, as a new process's reads come after an ended one's; if two
+processes read at once, the next read corrects the record. A record written for other
+rows (an update that renamed a row, changed a fixed row's values or default,
+or changed an entity row's kind or the row it follows) is not answered. The
+app reads the record when it becomes active, on the ping, which a suspended
+app does not receive, and when its published entries change. The first time a
+resource reads a kind during an activation, while the app is active, the app
+asks WidgetKit to reload that kind's timelines, so the extension reads again
+soon; WidgetKit does not count
+that reload against the widget's budget while the app is in the foreground.
+
+Each kind has its own placement record, so a write by another extension
+process for a different kind cannot erase it.
+
+`readAt` is when the list was read, not proof that it is still the placed
+set. The extension reads only when WidgetKit asks it for a timeline, so the
+list keeps what WidgetKit listed then until the next read:
+
+- Right after Edit Widget or a removal, WidgetKit can still list the
+  configuration that is gone, for up to about a minute (seen on iOS 27.2). A
+  read in that minute keeps it until a later read.
+- A removed widget runs no timeline, so the last widget of a kind stays in the
+  list until a widget of that kind runs a timeline again.
+- The system can suspend the extension before a read answers; the list then
+  waits for the next timeline.
+
+A read holds the configuration of the timeline it was started for, even when
+WidgetKit's list lacks it, and leaves out a placement whose settings do not
+decode. Other hosts have no implementation, and the resource keeps its
+`else`.
+
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value
 identifiers stable across updates; changing a title does not change a choice.
 A removed or renamed parameter is ignored, and a missing or removed value uses
 that parameter's current default. Other valid choices are retained. Reordering
 entries, parameters or values does not reassign a saved choice. The refresh
-receives a saved choice by the same rules. Not supported: choices computed when
-Edit Widget opens, entities that are not content-index entries, an image for an
-entry, and a parameter whose choices depend on another's.
+receives a saved choice by the same rules. A kind's `within` is generated Swift
+too; adding it keeps saved choices. Not supported: choices computed when Edit
+Widget opens, entities that are not content-index entries, an image for an
+entry, a parameter whose choices depend on a fixed `enum` row, and a default
+entry for an entity row.
 
 `component` and the `props` shape are declared or imported by `app.contract`;
 every component prop must match a field of that shape. `preview` supplies all

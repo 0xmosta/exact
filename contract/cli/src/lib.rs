@@ -934,8 +934,7 @@ fn compile_loaded(
     profile: contract_lower::Profile,
     warned: Option<(usize, &mut Vec<CompileError>)>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    let app_root = app_root.to_path_buf();
-    let views = native::check(&file, &app_root, profile).map_err(|all| {
+    let views = native::check(&file, app_root, profile).map_err(|all| {
         all.into_iter()
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
@@ -945,15 +944,17 @@ fn compile_loaded(
             .map(|v| (v.tag.clone(), v.declared.clone()))
             .collect(),
     );
-    picker::check(&file, Some(&app_root))
-        .and(orientationlock::check(&file, Some(&app_root)))
+    let components = sources.frame_components.as_deref();
+    picker::check(&file, Some(app_root))
+        .and(orientationlock::check(&file, Some(app_root)))
+        .and(snapshot::placed::check(&file, app_root, components))
         .map_err(|all| {
             all.into_iter()
                 .map(|e| sources.resolve(e))
                 .collect::<Vec<_>>()
         })?;
     // Surface findings join the compile's own refusals; neither hides the other.
-    let surface: Vec<CompileError> = match surfaces.then(|| surface::arguments(&app_root)) {
+    let surface: Vec<CompileError> = match surfaces.then(|| surface::arguments(app_root)) {
         Some(declared) => match declared.map_err(|e| vec![e])? {
             Some(declared) => contract_analyze::check_surface_arguments(&file, &declared)
                 .err()
@@ -971,13 +972,13 @@ fn compile_loaded(
         all
     };
     retained::keep_paths(sources.paths());
-    let strings = strings::load(&app_root, path).map_err(joined)?;
+    let strings = strings::load(app_root, path).map_err(joined)?;
     let mut own = match warned {
-        Some(_) => grants::check(&file, &app_root, strings.as_deref()),
+        Some(_) => grants::check(&file, app_root, strings.as_deref()),
         None => Vec::new(),
     };
     if warned.is_some() {
-        own.extend(shortcut_warnings(&file, &app_root));
+        own.extend(shortcut_warnings(&file, app_root));
         let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
         own.extend(fallbacks.map(CompileError::warning));
         let undeclared = contract_lower::var_tokens::undeclared_warning(&sources.var_undeclared);
@@ -988,7 +989,7 @@ fn compile_loaded(
     });
     let compiled = compile_file_warned(
         &file,
-        Some(&app_root),
+        Some(app_root),
         strings,
         mapped,
         profile,
@@ -1024,8 +1025,8 @@ fn compile_loaded(
             &v.agent,
         );
     }
-    native::implementation_imports(path, &app_root, &mut plan)?;
-    reach::from_manifest(path, &app_root, &file, &mut plan)?;
+    native::implementation_imports(path, app_root, &mut plan)?;
+    reach::from_manifest(path, app_root, &file, &mut plan)?;
     Ok((plan, sites.map(|sites| SourceMap::new(sites, sources))))
 }
 

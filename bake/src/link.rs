@@ -245,6 +245,12 @@ pub(crate) fn production_uses<'a>(
     if inputs["shareTarget"] == true {
         uses = uses.with(Capability::Share);
     }
+    // The launch after a kind leaves search removes its entries from
+    // Spotlight, and the launch after it returns gives them back, with or
+    // without a call to the content index.
+    if inputs["declaresEntities"] == true {
+        uses = uses.with(Capability::ContentIndex);
+    }
     // The app's own module artifact is loaded by the native module family.
     if ships_module(app, inputs["platform"].as_str().unwrap_or("")) {
         uses = uses.with(Capability::NativeViews);
@@ -669,6 +675,29 @@ mod tests {
                 false,
             )
             .has(Capability::Grid));
+        }
+    }
+
+    /// A declared entity kind links the content index with no call to it:
+    /// the launch after an update removes a kind kept out of search from
+    /// Spotlight, and gives back a kind searched again, also when no call
+    /// is left in that update.
+    #[test]
+    fn a_declared_entity_kind_links_the_content_index() {
+        let app = contract::compile("component A\n  view\n    text \"a\"\n").unwrap();
+        for (declared, linked) in [(Some(true), true), (None, false)] {
+            let mut inputs = serde_json::json!({ "platform": "ios", "grantCeiling": "" });
+            if let Some(declared) = declared {
+                inputs["declaresEntities"] = serde_json::json!(declared);
+            }
+            let uses = super::production_uses(
+                std::path::Path::new(""),
+                &app,
+                std::iter::empty(),
+                &inputs,
+                false,
+            );
+            assert_eq!(uses.has(Capability::ContentIndex), linked, "{declared:?}");
         }
     }
 

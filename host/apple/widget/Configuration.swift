@@ -11,6 +11,9 @@ protocol ExactConfigurationIntent: WidgetConfigurationIntent {
     static var exactRecommendations: [AppIntentRecommendation<Self>] { get }
     #endif
     var exactConfiguration: [String: String] { get }
+    var exactSaved: [String: String] { get }
+    static var exactParameters: [String] { get }
+    static var exactDigest: String { get }
 }
 
 /// An entity parameter's value (app.json `type: "entity"`): a content-index entry of
@@ -47,6 +50,9 @@ struct ExactIntentTimelineProvider<Intent: ExactConfigurationIntent>: AppIntentT
         }
     }
     func timeline(for configuration: Intent, in context: Context) async -> Timeline<ExactWidgetEntry> {
+        #if !os(watchOS)
+        Self.recordPlacements(kind: kind, asked: configuration.exactSaved)
+        #endif
         let chosen = Self.chosen(configuration)
         return await withCheckedContinuation { done in
             base.getTimeline(in: context, configuration: chosen) { timeline in
@@ -54,6 +60,18 @@ struct ExactIntentTimelineProvider<Intent: ExactConfigurationIntent>: AppIntentT
             }
         }
     }
+    #if !os(watchOS)
+    /// Started beside the refresh and never awaited (LLP 1126.005 D4): the timeline
+    /// goes back as soon as the refresh has checked it against the store revision.
+    private static func recordPlacements(kind: String, asked: [String: String]) {
+        ExactPlacementsFile.record(kind: kind, parameters: Intent.exactParameters, digest: Intent.exactDigest, asked: asked) { done in
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                guard case .success(let infos) = result else { return done(nil) }
+                done(infos.filter { $0.kind == kind }.map { $0.widgetConfigurationIntent(of: Intent.self)?.exactSaved })
+            }
+        }
+    }
+    #endif
     #if os(watchOS)
     // A watch face offers a configured complication only through its recommendations.
     func recommendations() -> [AppIntentRecommendation<Intent>] {
