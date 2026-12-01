@@ -182,6 +182,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package internal(set) var snapPages = false
     package override func layoutSubviews() {
         super.layoutSubviews()
+        if rewriteOwed { rewriteOwed = false; rewrite?() }
         fitContent() // the port's size may have changed
         settlePort()
         syncIndicators()
@@ -283,9 +284,11 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)
-        // UIKit moved the band over it: the writer measures it anew with the same terms
-        if writtenWhole { rewrite?() }
+        // UIKit moved the band over it: the writer measures it anew with the same terms in its layout, once UIKit has
+        // settled the adjustment that follows the band, not while UIKit is still handing the band down
+        if writtenWhole, rewrite != nil, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
     }
+    private var rewriteOwed = false
     #if os(iOS)
     package override func didMoveToWindow() {
         super.didMoveToWindow()
