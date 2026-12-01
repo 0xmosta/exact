@@ -823,7 +823,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                 guard writeStack(nav.stackFront + stack, in: nav, animated: animated, visible: true) else { continue }
                 lastTransition = "idle"
                 // A press that pushed may hand its control's focus to the arriving route's first autofocus (PressHandoffIOS).
-                if pushOrPop || arrives { presenter.pressShows(stack.last?.node) }
+                if (pushOrPop && stack.count > routes.count) || arrives { presenter.pressShows(stack.last?.node) }
             }
             ApplyProfile.time("nav.layout") { nav.view.layoutIfNeeded() }
         }

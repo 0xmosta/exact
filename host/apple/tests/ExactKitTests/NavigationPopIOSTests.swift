@@ -474,5 +474,103 @@ final class NavigationPopIOSTests: XCTestCase {
         XCTAssertEqual(popped, [6])
         XCTAssertEqual(marked, [true], "the swipe's Back is dispatched in its act")
     }
+
+    /// Pushing over a screen with a focused or pending-autofocus text field resigns
+    /// and retires both, so popping back never raises the keyboard again (#2585);
+    /// pushing a new route with autofocus from a press still hands focus to it.
+    func testPopBackDoesNotRestoreCoveredFieldFocusOrPendingAutofocus() throws {
+        let session = ExactApp.shared.makeSession(label: "pop-focus-2585")
+        sessions.append(session)
+        XCTAssertNotNil(session.boot(plan: Data(), size: CGSize(width: 402, height: 874)).error, "no plan in no bytes")
+        let view = ExactView(session: session)
+        let host = UIViewController()
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        view.frame = host.view.bounds
+        self.window = window
+        let p = session.presenter
+        p.viewport.frame = host.view.bounds
+        let apply = { (ops: [[String: Any]]) in p.apply(wireBatch(ops)) }
+
+        // Root screen with a focused text field AND a second pending-autofocus field (not yet shown).
+        apply([
+            ["op": "create", "id": 1, "kind": "view", "props": ["navigationBack": "back", "navigationKey": "home"]], frame(1),
+            ["op": "create", "id": 2, "kind": "view", "props": ["navigationKey": "home"]], frame(2),
+            ["op": "create", "id": 10, "kind": "input", "props": ["value": "draft", "autofocus": "true"]],
+            ["op": "frame", "id": 10, "x": 16.0, "y": 120.0, "w": 300.0, "h": 40.0],
+            ["op": "create", "id": 11, "kind": "input", "props": ["value": "pending", "autofocus": "true"], "style": ["display": "none"]],
+            ["op": "frame", "id": 11, "x": 16.0, "y": 180.0, "w": 300.0, "h": 40.0],
+            ["op": "children", "id": 2, "ids": [10, 11]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+        ])
+        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
+        until("root route mounted") { nav.viewControllers.count == 1 && nav.transitionCoordinator == nil }
+        let field = try XCTUnwrap(p.views[10]?.field)
+        let pendingField = try XCTUnwrap(p.views[11]?.field)
+        XCTAssertTrue(field.becomeFirstResponder())
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertFalse(p.autofocusProcessed.contains(ObjectIdentifier(try XCTUnwrap(p.views[11]))), "hidden field's autofocus is still pending")
+
+        // Push a second screen over home: home's focused field resigns before push and its pending autofocus is consumed.
+        apply([
+            ["op": "create", "id": 3, "kind": "view", "props": ["navigationKey": "detail"]], frame(3),
+            ["op": "create", "id": 12, "kind": "button", "props": ["tabIndex": "0"], "handlers": ["press"]],
+            ["op": "frame", "id": 12, "x": 16.0, "y": 120.0, "w": 120.0, "h": 44.0],
+        ] + back(4, in: 3) + [
+            ["op": "children", "id": 3, "ids": [4, 12]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "props", "id": 1, "set": ["navigationKey": "detail"], "clear": []],
+        ])
+        until("detail pushed and settled") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+        XCTAssertFalse(field.isFirstResponder, "covered route's field must resign on push")
+        XCTAssertTrue(p.autofocusProcessed.contains(ObjectIdentifier(try XCTUnwrap(p.views[11]))), "covered route's pending autofocus must be retired on push")
+
+        // Unhide field 11 on home and pop back from a button press (carrying a PressHandoff).
+        let backBtn = try XCTUnwrap(p.views[12])
+        XCTAssertTrue(backBtn.becomeFirstResponder())
+        let handoff = p.beginPress(control: backBtn)
+        apply([
+            ["op": "style", "id": 11, "set": ["display": "flex"], "clear": []],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "props", "id": 1, "set": ["navigationKey": "home"], "clear": []],
+        ])
+        handoff.dispatched()
+        until("popped back to home") { nav.viewControllers.count == 1 && nav.transitionCoordinator == nil }
+        p.syncAccessibility()
+        // Wait past UIKit's ~0.36 s post-pop responder restoration window.
+        let waitUntil = Date().addingTimeInterval(0.6)
+        while Date() < waitUntil { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        XCTAssertFalse(field.isFirstResponder, "UIKit must not restore covered field focus after pop")
+        XCTAssertFalse(pendingField.isFirstResponder, "popping must not fire a covered screen's pending autofocus")
+
+        // Regression check: pushing a NEW route with autofocus from a press still hands focus to it.
+        apply([
+            ["op": "create", "id": 20, "kind": "button", "props": ["tabIndex": "0"], "handlers": ["press"]],
+            ["op": "frame", "id": 20, "x": 16.0, "y": 240.0, "w": 120.0, "h": 44.0],
+            ["op": "children", "id": 2, "ids": [10, 11, 20]],
+        ])
+        let opener = try XCTUnwrap(p.views[20])
+        XCTAssertTrue(opener.becomeFirstResponder())
+        let pushHandoff = p.beginPress(control: opener)
+        apply([
+            ["op": "create", "id": 30, "kind": "view", "props": ["navigationKey": "compose"]], frame(30),
+            ["op": "create", "id": 31, "kind": "input", "props": ["value": "", "autofocus": "true"]],
+            ["op": "frame", "id": 31, "x": 16.0, "y": 120.0, "w": 300.0, "h": 40.0],
+        ] + back(32, in: 30) + [
+            ["op": "children", "id": 30, "ids": [32, 31]],
+            ["op": "children", "id": 1, "ids": [2, 30]],
+            ["op": "props", "id": 1, "set": ["navigationKey": "compose"], "clear": []],
+        ])
+        pushHandoff.dispatched()
+        until("compose pushed and settled") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+        p.syncAccessibility()
+        let composeField = try XCTUnwrap(p.views[31]?.field)
+        until("pushed route's autofocus takes focus from the press") { composeField.isFirstResponder }
+    }
 }
 #endif

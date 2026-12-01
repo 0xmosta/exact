@@ -173,7 +173,7 @@ extension NavigationHost {
         let firstDetail = stack.dropFirst().first
         prepareRoutes(Array(stack.prefix(1)), in: split.list, splitDetail: .incoming(firstDetail))
         prepareRoutes(Array(stack.dropFirst()), in: split.detail)
-        let top = split.detailRoutes.last
+        let priorDetail = split.detailRoutes
         let changingRoutes: Bool
         #if os(iOS)
         if split.pairedSearch?.placesResultsInDetail == true {
@@ -210,7 +210,7 @@ extension NavigationHost {
         split.revealOwed = false
         if changingRoutes { lastTransition = "idle" }
         // A press that opened a detail may hand its control's focus to the arriving route's first autofocus (PressHandoffIOS)
-        if let arrived = split.detailRoutes.last, arrived !== top { presenter.pressShows(arrived.node) }
+        if let arrived = split.detailRoutes.last, !priorDetail.contains(where: { $0 === arrived }) { presenter.pressShows(arrived.node) }
         // A sidebar's selected row follows the detail's base, a `replace` of its item included (LLP 1127 D3, D7)
         split.pressedRows = split.pressedRows.filter { id, _ in stack.contains { $0.node.id == id } }
         let row = detailRow(split, in: split.rule, base: stack.dropFirst().first)

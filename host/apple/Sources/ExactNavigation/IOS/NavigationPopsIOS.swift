@@ -267,6 +267,13 @@ extension NavigationHost {
     /// refusal schedules a retry even when UIKit supplies no coordinator.
     @discardableResult
     func writeStack(_ routes: [UIViewController], in nav: UINavigationController, animated: Bool, visible: Bool = false) -> Bool {
+        let before = nav.viewControllers
+        if let arriving = routes.last, !before.contains(where: { $0 === arriving }) {
+            for case let covered as RouteController in routes.dropLast() {
+                livePresenter?.retireCoveredRoute(covered.node)
+                covered.viewIfLoaded?.endEditing(true)
+            }
+        }
         nav.setViewControllers(routes, animated: animated)
         let held = nav.viewControllers
         let id = ObjectIdentifier(nav)

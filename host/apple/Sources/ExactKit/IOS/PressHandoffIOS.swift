@@ -82,6 +82,18 @@ extension Presenter {
         pressHandoff = handoff
         return handoff
     }
+    /// A route being covered by a push gives up any active focus and pending
+    /// autofocus so popping back to it never raises the keyboard unasked (#2585).
+    package func retireCoveredRoute(_ route: NodeView) {
+        if let pending = pendingFocusNode, pending.isDescendant(of: route) { cancelPendingFocus() }
+        for node in views.values where node.isDescendant(of: route) {
+            if node.props["autofocus"] == "true" { autofocusProcessed.insert(ObjectIdentifier(node)) }
+            if node.isFirstResponder { _ = node.resignFirstResponder() }
+            if let field = node.field, field.isFirstResponder { _ = field.resignFirstResponder() }
+            if let textArea = node.textArea, textArea.isFirstResponder { _ = textArea.resignFirstResponder() }
+        }
+    }
+
     /// A route the live press's own work presents or pushes.
     package func pressShows(_ route: NodeView?) {
         guard let route, let handoff = pressHandoff, handoff.working else { return }
