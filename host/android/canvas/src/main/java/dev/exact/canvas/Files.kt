@@ -27,11 +27,13 @@ import java.nio.file.attribute.BasicFileAttributes
  * The app's files as content URIs another app may read under a grant (LLP 1133.024 D22 item 2, LLP 1094.000 D7):
  * what a drag, a share or a mail carries, as `androidx.core`'s `FileProvider` serves them. A URI names its source,
  * never a path: `app/data/…` for an `app:/data|cache|tmp/…` file, `shipped/assets/…` for one the app ships,
- * `capture/<id>/<name>` for the camera app's photo ([capture]). Each open reads the source as it is then: an `app:/`
- * file through the read the app's own `fs.read` makes (`Native.openApp`), below its root and through no symbolic link,
- * and a shipped one under the running generation's assets. Unexported, so only a URI the app granted with its intent
- * opens, and the grant is Android's. Only a capture's URI opens for writing, while its capture lasts. `AndroidManifest.xml`
- * declares it as `<package>.exact.files`.
+ * `capture/<id>/<name>` for the camera app's photo ([capture]), `clipboard/<random>.png` for an image the app copied
+ * ([clipboardImage]). Each open reads the source as it is then: an `app:/` file through the read the app's own
+ * `fs.read` makes (`Native.openApp`), below its root and through no symbolic link, a shipped one under the running
+ * generation's assets, and a copied image from the host's own directory with no reader, so that a process Android
+ * starts for the provider alone serves a paste. Unexported, so only a URI the app granted with its intent or its clip
+ * opens, and the grant is Android's. Only a capture's URI opens for writing, while its capture lasts.
+ * `AndroidManifest.xml` declares it as `<package>.exact.files`.
  */
 class Files : ContentProvider() {
     override fun onCreate() = true
@@ -70,13 +72,17 @@ class Files : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?): Int = throw UnsupportedOperationException()
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?): Int = throw UnsupportedOperationException()
 
-    /** A file the camera app writes its photo or video into ([capture]), and the URI it writes through. */
+    /** A file the camera app writes its photo or video into ([capture]), or an image the app copied
+     * ([clipboardImage]), and the URI that names it. */
     class Capture(val file: File, val uri: Uri)
 
     companion object {
         private const val APP = "app"
         private const val SHIPPED = "shipped"
         private const val CAPTURE = "capture"
+        private const val CLIPBOARD = "clipboard"
+        /** A copied image's name: a random UUID, so that a grant of an earlier copy never opens a later one. */
+        private val COPIED = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.png")
         /** The query parameter that holds the name a destination is offered (LLP 1094.000 D14). */
         private const val NAME = "name"
 
@@ -93,6 +99,7 @@ class Files : ContentProvider() {
                 SHIPPED -> if (parts[1] == "assets") shipped(context, parts.drop(2))?.let {
                     try { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) } catch (e: FileNotFoundException) { null }
                 } else null
+                CLIPBOARD -> if (parts.size == 2 && COPIED.matches(parts[1])) copied(File(clipboard(context), parts[1])) else null
                 else -> null
             }
         }
@@ -138,6 +145,21 @@ class Files : ContentProvider() {
             return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode) and ParcelFileDescriptor.MODE_CREATE.inv())
         }
 
+        /** [f] open for reading where it is a regular file, opened through no symbolic link (`O_NOFOLLOW`). */
+        private fun copied(f: File): ParcelFileDescriptor? {
+            if (!regular(f)) return null
+            val fd = try {
+                android.system.Os.open(f.path, android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_NOFOLLOW or
+                    android.system.OsConstants.O_CLOEXEC, 0)
+            } catch (e: android.system.ErrnoException) { return null }
+            try {
+                if (!android.system.OsConstants.S_ISREG(android.system.Os.fstat(fd).st_mode)) return null
+                return ParcelFileDescriptor.dup(fd)
+            } finally {
+                android.system.Os.close(fd)
+            }
+        }
+
         private val ROOTS = setOf("data", "cache", "tmp")
         private val MODES = setOf("r", "w", "wt", "wa", "rw", "rwt")
 
@@ -168,6 +190,25 @@ class Files : ContentProvider() {
             val made = try { file.parentFile!!.mkdirs() && file.createNewFile() } catch (e: IOException) { false }
             if (!made) return null
             return Capture(file, Uri.Builder().scheme("content").authority(authority(context)).appendPath(CAPTURE).appendPath(id).appendPath(name).build())
+        }
+
+        /** Where the images the app copied are: in the reader's cache, outside `app:/cache` and `app:/tmp`, as
+         * [captures] is. Android may empty it under storage pressure, and a paste then finds no image. */
+        fun clipboard(context: Context) = File(context.cacheDir, "exact.clipboard")
+
+        /** A new, empty file for an image the app copies, named at random, and the read-only URI its clip carries;
+         * null where it cannot be made. */
+        fun clipboardImage(context: Context): Capture? {
+            val name = java.util.UUID.randomUUID().toString() + ".png"
+            val file = File(clipboard(context), name)
+            val made = try { (file.parentFile!!.isDirectory || file.parentFile!!.mkdirs()) && file.createNewFile() } catch (e: IOException) { false }
+            if (!made) return null
+            return Capture(file, Uri.Builder().scheme("content").authority(authority(context)).appendPath(CLIPBOARD).appendPath(name).build())
+        }
+
+        /** Every copied image but [kept] removed: what the clipboard no longer holds since a later write landed. */
+        fun dropClipboardImages(context: Context, kept: File?) {
+            clipboard(context).listFiles()?.filter { it.name != kept?.name }?.forEach(::removeTree)
         }
 
         /** No app opens [capture]'s URI from now: Android's grants of it are taken back, while its file stays to be read. */

@@ -22,15 +22,6 @@ const texts = async (s) => {
   const text = (n) => n.props?.text ?? n.children.map((c) => text(byId.get(c))).join('');
   return Object.fromEntries(nodes.filter((n) => n.props?.testId).map((n) => [n.props.testId, text(n)]));
 };
-/** What Android answers where it differs from the other hosts: the image writes it does not make yet
- * (expo/exact#1588). */
-const ON_ANDROID = {
-  supports: 'image/png=false text/plain=true text/html=true image/svg+xml=false',
-  ...Object.fromEntries(['png', 'png-bytes', 'apng', 'both', 'bad', 'large', 'overflow']
-    .map(k => [k, ['NotAllowedError: clipboard.write: NotAllowedError: Type image/png not supported on write.', null]])),
-};
-const expected = (host, kind, answer, landed) => host === 'android' && ON_ANDROID[kind] ? ON_ANDROID[kind] : [answer, landed];
-
 /** What a `lastWrite` must hold of `want`: its types, text and image size. */
 const holds = (got, want) => JSON.stringify(got?.types) === JSON.stringify(want.types) && (want.text === undefined || got?.text === want.text)
   && (!want.image || (got?.image?.width === want.image.width && got?.image?.height === want.image.height && /^[0-9a-f]{64}$/.test(got?.image?.sha256 ?? '')));
@@ -48,13 +39,11 @@ for (const host of hosts.length ? hosts : ['web']) {
   try {
     await s.clock('data');
     const supports = (await texts(s)).supports;
-    const declared = host === 'android' ? ON_ANDROID.supports : 'image/png=true text/plain=true text/html=true image/svg+xml=false';
-    check(host, 'ClipboardItem.supports answers from the declaration', supports === declared, supports);
+    check(host, 'ClipboardItem.supports answers from the declaration', supports === 'image/png=true text/plain=true text/html=true image/svg+xml=false', supports);
     const denied = (await texts(s)).mount;
     check(host, 'mount cannot read', denied === 'NotAllowedError: clipboard.readText: NotAllowedError: person-required', denied);
     let writes = 0, sha = {};
-    for (const [kind, ...declared] of KINDS) {
-      const [answer, landed] = expected(host, kind, ...declared);
+    for (const [kind, answer, landed] of KINDS) {
       await s.tap(kind);
       for (let i = 0; i < 4; i++) await s.clock('data');
       const got = (await texts(s)).wrote;
@@ -62,7 +51,7 @@ for (const host of hosts.length ? hosts : ['web']) {
       const own = (await s.state()).extensions?.clipboard?.implementation ?? {};
       if (landed) writes++;
       check(host, `${kind}: ${landed ? 'lands' : 'leaves the clipboard as it was'}`, own.writes === writes && (!landed || holds(own.lastWrite, landed)), JSON.stringify(own));
-      if ((kind === 'html' || kind === 'html-only') && landed) {
+      if (kind === 'html' || kind === 'html-only') {
         for (const id of ['paste', 'open-url']) {
           await s.tap(id);
           await s.clock('data');
@@ -71,7 +60,7 @@ for (const host of hosts.length ? hosts : ['web']) {
         }
       }
       if (kind === 'both') {
-        if (landed) for (const [id, expected] of [['paste', 'https://example.com/red.png | png 137 80'], ['open-url', 'https://example.com/red.png'], ['read-pair', 'https://example.com/red.png | https://example.com/red.png']]) {
+        for (const [id, expected] of [['paste', 'https://example.com/red.png | png 137 80'], ['open-url', 'https://example.com/red.png'], ['read-pair', 'https://example.com/red.png | https://example.com/red.png']]) {
           await s.tap(id);
           await s.clock('data');
           const seen = (await texts(s)).wrote;
@@ -90,10 +79,8 @@ for (const host of hosts.length ? hosts : ['web']) {
       if (landed?.image) sha[kind] = own.lastWrite?.image?.sha256;
     }
     // The sanitized PNG of the red file and of its bytes are the same; the APNG's frame 0 (green) differs from both.
-    if (!ON_ANDROID.png || host !== 'android') {
-      check(host, 'a path and bytes of one PNG write the same sanitized image', sha.png && sha.png === sha['png-bytes'] && sha.png === sha.both, JSON.stringify(sha));
-      check(host, 'the APNG writes frame 0, not its default image', sha.apng && sha.apng !== sha.png, JSON.stringify(sha));
-    }
+    check(host, 'a path and bytes of one PNG write the same sanitized image', sha.png && sha.png === sha['png-bytes'] && sha.png === sha.both, JSON.stringify(sha));
+    check(host, 'the APNG writes frame 0, not its default image', sha.apng && sha.apng !== sha.png, JSON.stringify(sha));
     await s.tap('expiry');
     await s.clock('data');
     const written = (await texts(s)).wrote;
@@ -103,9 +90,7 @@ for (const host of hosts.length ? hosts : ['web']) {
     const remaining = (await texts(s)).wrote;
     check(host, 'an elapsed deadline expires an iOS copy', remaining === (host === 'ios' ? '' : 'ephemeral note'), remaining);
     const logs = (await s.logs?.()) ?? '';
-    const wrote = host === 'android' && ON_ANDROID.png ? /clipboard: wrote text\/plain/ : /clipboard: wrote image\/png 8×8/;
-    const refusedLine = host === 'android' && ON_ANDROID.png ? /clipboard: write refused: NotAllowedError/ : /clipboard: write refused: DataError/;
-    if (logs) check(host, 'the journal names each write and refusal', wrote.test(JSON.stringify(logs)) && refusedLine.test(JSON.stringify(logs)), String(JSON.stringify(logs)).slice(-600));
+    if (logs) check(host, 'the journal names each write and refusal', /clipboard: wrote image\/png 8×8/.test(JSON.stringify(logs)) && /clipboard: write refused: DataError/.test(JSON.stringify(logs)), String(JSON.stringify(logs)).slice(-600));
   } finally {
     await s.close();
   }

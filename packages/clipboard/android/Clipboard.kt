@@ -73,7 +73,9 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         if (!view.hasWindowFocus()) return reply(denied())
         if (AgentClipboard.active) {
             val clip = AgentClipboard.text?.let { ClipData.newPlainText(null, it) }
-            return reply(TextItems(clip, first).answer())
+            val image = AgentClipboard.image?.takeIf { !first && dev.exact.canvas.Files.regular(it) }
+                ?: return reply(TextItems(clip, first).answer())
+            return reply(agentRead(AgentClipboard.text, image))
         }
         val clip = try {
             val board = activity.getSystemService(ClipboardManager::class.java)
@@ -110,6 +112,20 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         val read = PendingRead(view, items, complete)
         if (request != null) pending[request] = read::cancel
         read.start(context.application)
+    }
+
+    /** The session's own item under the agent: its text and a copy of its image under `app:/tmp`, as a paste of it
+     * on the device answers. */
+    private fun agentRead(text: String?, image: java.io.File): JSONObject {
+        val path = "app:/tmp/clipboard-${java.util.UUID.randomUUID()}.png"
+        try {
+            image.inputStream().use { input -> context.openWrite(path).use { input.copyTo(it) } }
+        } catch (_: java.io.IOException) {
+            return refused("NotReadableError", "could not read clipboard contents")
+        }
+        val record = JSONObject().put("image/png", path)
+        text?.let { record.put("text/plain", it) }
+        return JSONObject().put("exact:answer", JSONArray().put(record))
     }
 }
 
@@ -220,9 +236,10 @@ internal fun readable(app: Context, uri: Uri, image: Boolean = false): Boolean {
     val owner = app.packageManager.resolveContentProvider(authority, 0)
     if (owner?.applicationInfo?.uid == Process.myUid()) {
         // ClipboardService verifies the copying app can grant each URI before accepting its clip.
-        // Only the host's unexported Files provider serves our own pasted images; no other private provider is opened.
+        // Only the host's unexported Files provider serves our own pasted images (an app:/ file, or an image this app
+        // copied); no other private provider is opened.
         return image && !owner.exported && owner.name == dev.exact.canvas.Files::class.java.name &&
-            uri.authority == "${app.packageName}.exact.files" && uri.pathSegments.firstOrNull() == "app"
+            uri.authority == "${app.packageName}.exact.files" && uri.pathSegments.firstOrNull().let { it == "app" || it == "clipboard" }
     }
     // A foreign clip must not borrow an unrelated read permission held by this app.
     val public = owner != null && owner.exported && owner.readPermission == null && owner.pathPermissions.isNullOrEmpty()

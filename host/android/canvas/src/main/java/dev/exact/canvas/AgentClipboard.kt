@@ -12,6 +12,9 @@ object AgentClipboard {
     /** Sanitized HTML a package write left beside [text]. */
     var html: String? = null
         private set
+    /** The sanitized PNG a package write left beside [text], in the host's clipboard directory (Files). */
+    var image: java.io.File? = null
+        private set
 
     /** Counts `copyText` calls. A package write that was waiting when one ran does not land over it. */
     @Volatile var copies = 0L
@@ -19,13 +22,14 @@ object AgentClipboard {
 
     internal fun copy(context: Context, label: CharSequence?, value: String) {
         copies++
-        if (active) put(value, null)
+        if (active) put(value, null, null)
         else context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, value))
     }
 
     /** What a package write leaves on the session's clipboard, in place of what was there. */
-    fun put(text: String?, html: String?) {
+    fun put(text: String?, html: String?, image: java.io.File?) {
         this.text = text
         this.html = html
+        this.image = image
     }
 }

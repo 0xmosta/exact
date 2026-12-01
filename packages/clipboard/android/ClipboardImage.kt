@@ -49,7 +49,7 @@ internal fun imageFormats(app: Context, uri: Uri, imageLabel: Boolean, deadline:
 }
 
 // Opening and copying four provider files can overlap. Only one full-size bitmap is decoded at a time.
-private val decoder = java.util.concurrent.Semaphore(1, true)
+internal val decoder = java.util.concurrent.Semaphore(1, true)
 
 internal fun uriImage(app: Context, uri: Uri, type: String, signal: CancellationSignal, deadline: Long): File {
     checkTime(signal, deadline)
