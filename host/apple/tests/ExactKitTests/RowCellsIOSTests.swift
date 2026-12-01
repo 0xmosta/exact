@@ -235,25 +235,26 @@ final class RowCellsIOSTests: XCTestCase {
     }
 
     /// A row's cell spans its list's scroll view, which reaches past the list's box under a side's safe area, as a plain
-    /// list's cell spans its collection view. A menu on the row lifts that cell, and while the press holds, the cell's
-    /// ground is in the row too, for UIKit's preview, which stands in for the row and draws only what it holds: a press
-    /// cancelled, as the menu lifting the row cancels it, lets that copy go at once; a tap keeps it until the ground goes.
-    func testARowsMenuLiftsItsCellAcrossTheListWithThePressesGround() throws {
+    /// list's cell spans its collection view. UIKit's preview of a menu on the row stands in for the row and draws only
+    /// what the row holds, so while the press holds, its ground is in the row too. A press that ends with no tap after
+    /// that, as the menu lifting the row ends it, lets the cell go at once; a tap keeps the copy until the ground goes.
+    func testARowsGroundSpansTheListsReachAndItsMenusPreviewHoldsIt() throws {
         let p = try fixture()
-        let list = try XCTUnwrap(p.views[2]), row = try XCTUnwrap(p.views[11])
+        let list = try XCTUnwrap(p.views[2]), row = try XCTUnwrap(p.views[11]), other = try XCTUnwrap(p.views[10])
         list.setSideReach(UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84))
-        let cell = CGRect(x: 0, y: 0, width: 484, height: 44)
-        XCTAssertNil(p.rowCellsHost.liftCell(of: try XCTUnwrap(p.views[10])), "a row that does not press lifts as itself")
         row.pressed = true
-        XCTAssertEqual(ground(p)?.frame, cell.offsetBy(dx: 0, dy: 44), "the ground spans the list's reach")
-        XCTAssertEqual(p.rowCellsHost.liftCell(of: row), cell)
+        XCTAssertEqual(ground(p)?.frame, CGRect(x: 0, y: 44, width: 484, height: 44), "the ground spans the list's reach")
+        p.rowCellsHost.lifting(other)
+        XCTAssertFalse(other.subviews.contains { $0 is RowGroundView }, "a row that is not pressed holds no ground")
+        p.rowCellsHost.lifting(row)
         let lifted = try XCTUnwrap(row.subviews.first as? RowGroundView, "the press's ground in the row")
-        XCTAssertEqual(lifted.frame, cell)
+        XCTAssertEqual(lifted.frame, row.bounds, "the row's own box, which the preview shows")
         row.pressed = false
-        XCTAssertNil(lifted.superview, "a cancelled press lets it go at once")
+        XCTAssertNil(lifted.superview)
+        XCTAssertNil(ground(p), "the cell is let go of at once")
 
         row.pressed = true
-        _ = p.rowCellsHost.liftCell(of: row)
+        p.rowCellsHost.lifting(row)
         let tapped = try XCTUnwrap(row.subviews.first as? RowGroundView)
         XCTAssertTrue(p.rowCellsHost.select(row) === row)
         row.pressed = false
