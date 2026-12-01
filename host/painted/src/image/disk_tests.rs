@@ -271,26 +271,306 @@ fn the_least_recently_used_go_first_to_the_cap() {
 
 #[test]
 fn an_entry_answers_only_the_request_its_vary_names() {
-    let head = |vary: &str, accept: &str| {
+    let head = |vary: &str, sent: &[(&str, &str)]| {
         Head::of(
             &headers(&[("cache-control", "max-age=60"), ("vary", vary)]),
-            &[("accept", accept)],
+            sent,
             SystemTime::now(),
             Duration::ZERO,
         )
     };
     let png = [("accept", "image/png")];
-    assert!(head("Accept", "image/png").selects(&png));
-    assert!(!head("Accept", "image/webp").selects(&png));
-    // The transport decodes a body, and adds a `User-Agent` this cache never sees.
-    assert!(head("accept-encoding, accept", "image/png").selects(&png));
-    assert!(!head("User-Agent", "image/png").selects(&png));
-    assert!(!head("*", "image/png").selects(&png));
+    let rustls = [("accept", "image/png"), ("accept-encoding", "gzip, br")];
+    let http_engine = [
+        ("accept", "image/png"),
+        ("accept-encoding", "gzip, deflate, br"),
+    ];
+    assert!(head("Accept", &png).selects(&png));
+    assert!(!head("Accept", &[("accept", "image/webp")]).selects(&png));
+    // `Accept-Encoding` selects like any other header (rustls vs HttpEngine).
+    let encoded = head("accept-encoding, accept", &rustls);
+    assert!(encoded.selects(&rustls));
+    assert!(!encoded.selects(&http_engine));
+    assert!(!encoded.selects(&png));
+    // Multiple `Vary` header lines are all checked.
+    let split = Head::of(
+        &headers(&[
+            ("cache-control", "max-age=60"),
+            ("vary", "Accept"),
+            ("vary", "Accept-Encoding"),
+        ]),
+        &rustls,
+        SystemTime::now(),
+        Duration::ZERO,
+    );
+    assert!(split.selects(&rustls));
+    assert!(!split.selects(&http_engine));
+    // A header this cache does not send itself, or `*`, never matches.
+    assert!(!head("User-Agent", &png).selects(&png));
+    assert!(!head("*", &png).selects(&png));
     // What it was selected by outlives the process.
     let dir = dir();
     let url = "https://cdn.example/v.jpg";
     let disk = Disk::new(dir.clone(), DISK_BYTES);
-    disk.put(url, &head("Accept", "image/webp"), &body(&dir, 1, 10), 10);
+    disk.put(
+        url,
+        &head("Accept", &[("accept", "image/webp")]),
+        &body(&dir, 1, 10),
+        10,
+    );
     assert!(!disk.get(url).unwrap().head.selects(&png));
+    let ae_url = "https://cdn.example/ae.jpg";
+    disk.put(ae_url, &encoded, &body(&dir, 2, 10), 10);
+    let reopened = Disk::new(dir.clone(), DISK_BYTES).get(ae_url).unwrap();
+    assert!(reopened.head.selects(&rustls));
+    assert!(!reopened.head.selects(&http_engine));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_conditional_replace_or_remove_ignores_a_newer_entry() {
+    let dir = dir();
+    let disk = Disk::new(dir.clone(), DISK_BYTES);
+    let url = "https://cdn.example/cas.jpg";
+    let v1_head = Head::of(
+        &headers(&[("cache-control", "no-cache"), ("etag", "\"v1\"")]),
+        &[],
+        SystemTime::now(),
+        Duration::ZERO,
+    );
+    let v1_fresh = Head::of(
+        &headers(&[("cache-control", "max-age=3600"), ("etag", "\"v1\"")]),
+        &[],
+        SystemTime::now(),
+        Duration::ZERO,
+    );
+    let v2_head = Head::of(
+        &headers(&[("cache-control", "max-age=3600"), ("etag", "\"v2\"")]),
+        &[],
+        SystemTime::now(),
+        Duration::ZERO,
+    );
+    let b1 = body(&dir, 1, 64);
+    let b2 = body(&dir, 2, 64);
+
+    disk.put(url, &v1_head, &b1, 64);
+    let e1 = disk.get(url).expect("v1 stored");
+    let id1 = e1.id.clone();
+    drop(e1);
+
+    // Happy path: matching token freshens and assigns a new token.
+    assert!(disk.put_if(url, &id1, &v1_fresh, &b1, 64));
+    assert!(!disk.is_current(url, &id1));
+    let e1b = disk.get(url).expect("freshened v1 stored");
+    let id1b = e1b.id.clone();
+    drop(e1b);
+
+    // Replace with v2: conditional replace and remove using v1's token do nothing.
+    disk.put(url, &v2_head, &b2, 64);
+    assert!(!disk.put_if(url, &id1b, &v1_fresh, &b1, 64));
+    assert!(!disk.remove_if(url, &id1b));
+    let mut current = disk.get(url).expect("v2 preserved");
+    assert_eq!(current.head.validators(), [("if-none-match", "\"v2\"")]);
+    assert_eq!(read_body(&mut current, &dir), vec![2; 64]);
+    let id2 = current.id.clone();
+    drop(current);
+
+    // Removed entry: conditional replace must not resurrect it.
+    assert!(disk.remove_if(url, &id2));
+    assert!(disk.get(url).is_none());
+    assert!(!disk.put_if(url, &id2, &v2_head, &b2, 64));
+    assert!(disk.get(url).is_none());
+
+    // A truncated entry on disk is removed by `remove_if`.
+    disk.put(url, &v1_head, &b1, 64);
+    let e3 = disk.get(url).expect("v1 stored again");
+    let id3 = e3.id.clone();
+    drop(e3);
+    File::options()
+        .write(true)
+        .open(dir.join(key(url)))
+        .unwrap()
+        .set_len(10)
+        .unwrap();
+    assert!(disk.remove_if(url, &id3));
+    assert!(!dir.join(key(url)).exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn copy_to_keeps_a_spool_write_failure_apart_from_a_short_entry() {
+    struct FailWrite;
+    impl Write for FailWrite {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "spool full",
+            ))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let dir = dir();
+    let disk = Disk::new(dir.clone(), DISK_BYTES);
+    let url = "https://cdn.example/copy.jpg";
+    let head = Head::of(
+        &headers(&[("cache-control", "max-age=60")]),
+        &[],
+        SystemTime::now(),
+        Duration::ZERO,
+    );
+    disk.put(url, &head, &body(&dir, 5, 64), 64);
+
+    let mut entry = disk.get(url).expect("stored");
+    assert!(matches!(
+        entry.copy_to(&mut FailWrite),
+        Err(CopyError::Spool(_))
+    ));
+    drop(entry);
+
+    let mut entry = disk.get(url).expect("still stored after spool failure");
+    File::options()
+        .write(true)
+        .open(dir.join(key(url)))
+        .unwrap()
+        .set_len(10)
+        .unwrap();
+    assert!(matches!(
+        entry.copy_to(&mut Vec::new()),
+        Err(CopyError::Entry)
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn eviction_keeps_the_bytes_of_an_entry_that_cannot_be_unlinked() {
+    let dir = dir();
+    let head = Head::of(
+        &headers(&[("cache-control", "max-age=60")]),
+        &[],
+        SystemTime::now(),
+        Duration::ZERO,
+    );
+    let url = |n: u8| format!("https://cdn.example/evict-{n}.jpg");
+    // Measure one entry's size on disk so three entries fit and a fourth triggers eviction.
+    let probe = Disk::new(dir.clone(), DISK_BYTES);
+    probe.put(&url(0), &head, &body(&dir, 0, 100), 100);
+    let entry_size = std::fs::metadata(dir.join(key(&url(0)))).unwrap().len();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let cap = (entry_size * 3).max(2000);
+    let fit = (cap / entry_size) as u8;
+    let disk = Disk::new(dir.clone(), cap);
+    for n in 0..fit {
+        disk.put(&url(n), &head, &body(&dir, n, 100), 100);
+    }
+    // Replace the oldest entry's file with a directory so `remove_file` fails (not NotFound).
+    let blocked_name = key(&url(0));
+    let blocked_path = dir.join(&blocked_name);
+    std::fs::remove_file(&blocked_path).unwrap();
+    std::fs::create_dir(&blocked_path).unwrap();
+
+    // Storing one more entry must not subtract the blocked entry's bytes, and must evict the next oldest instead.
+    disk.put(&url(fit), &head, &body(&dir, fit, 100), 100);
+    {
+        let guard = disk.index.lock().unwrap();
+        let index = guard.as_ref().unwrap();
+        assert!(
+            index.entries.contains_key(&blocked_name),
+            "a failed unlink keeps its entry in the index"
+        );
+        let sum: u64 = index.entries.values().map(|(size, _)| *size).sum();
+        assert_eq!(index.bytes, sum);
+        assert!(
+            !index.entries.contains_key(&key(&url(1))),
+            "eviction skips past the blocked entry to the next oldest"
+        );
+    }
+    // `remove` must also leave an un-unlinkable entry accounted for until it is actually gone.
+    disk.remove(&url(0));
+    assert!(disk
+        .index
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .entries
+        .contains_key(&blocked_name));
+
+    std::fs::remove_dir(&blocked_path).unwrap();
+    disk.remove(&url(0));
+    assert!(!disk
+        .index
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .entries
+        .contains_key(&blocked_name));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn concurrent_puts_and_removes_never_drift_the_byte_count() {
+    use std::sync::{Arc, Barrier};
+    let dir = dir();
+    let head = Head::of(
+        &headers(&[("cache-control", "max-age=60")]),
+        &[],
+        SystemTime::now(),
+        Duration::ZERO,
+    );
+    let small = body(&dir, 1, 100);
+    let large = body(&dir, 2, 500);
+    let disk = Arc::new(Disk::new(dir.clone(), DISK_BYTES));
+    let urls = ["https://cdn.example/c0.jpg", "https://cdn.example/c1.jpg"];
+    let barrier = Arc::new(Barrier::new(4));
+
+    std::thread::scope(|scope| {
+        for tid in 0..4 {
+            let disk = disk.clone();
+            let head = head.clone();
+            let small = small.clone();
+            let large = large.clone();
+            let barrier = barrier.clone();
+            scope.spawn(move || {
+                barrier.wait();
+                for i in 0..250 {
+                    let url = urls[(tid + i) % urls.len()];
+                    match (tid + i) % 3 {
+                        0 => disk.put(url, &head, &small, 100),
+                        1 => disk.put(url, &head, &large, 500),
+                        _ => disk.remove(url),
+                    }
+                }
+            });
+        }
+    });
+
+    let mut actual = HashMap::new();
+    let mut actual_bytes = 0u64;
+    for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+        let name = entry.file_name().into_string().unwrap();
+        let meta = entry.metadata().unwrap();
+        if name.len() == 64 && meta.is_file() {
+            actual_bytes += meta.len();
+            actual.insert(name, meta.len());
+        }
+    }
+    let guard = disk.index.lock().unwrap();
+    let index = guard.as_ref().expect("index populated by puts");
+    let indexed: HashMap<String, u64> = index
+        .entries
+        .iter()
+        .map(|(k, (size, _))| (k.clone(), *size))
+        .collect();
+    assert_eq!(indexed, actual, "indexed entries match files on disk");
+    assert_eq!(
+        index.bytes, actual_bytes,
+        "indexed byte total matches disk bytes"
+    );
+    drop(guard);
     std::fs::remove_dir_all(dir).unwrap();
 }

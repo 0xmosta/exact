@@ -7,6 +7,9 @@ use std::io::{BufRead, BufReader};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 
+#[path = "remote_tests/disk.rs"]
+mod disk_cache;
+
 /// A hang detector, not a speed claim.
 const SETTLED: Duration = Duration::from_secs(60);
 

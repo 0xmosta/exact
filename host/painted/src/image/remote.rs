@@ -107,6 +107,13 @@ const CACHE_ENTRIES: usize = 256;
 /// sends one of these rather than WebP or AVIF.
 const ACCEPT: &str = "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5";
 
+/// What `RustlsHttpTransport` (ureq with `gzip` and `brotli`) advertises and decodes.
+const RUSTLS_ACCEPT_ENCODING: &str = "gzip, br";
+
+/// What Android's `HttpEngine` (`ImageFetch`, with Brotli enabled) advertises and decodes.
+#[cfg(target_os = "android")]
+const HTTP_ENGINE_ACCEPT_ENCODING: &str = "gzip, deflate, br";
+
 /// A download's bounds, Apple's (`RasterDownloads.configuration`): 15 s
 /// without a response or a read, 30 s for the whole load from when it is
 /// asked for (waiting for a thread and redirects included), and the
@@ -281,6 +288,10 @@ struct Job {
 enum Then {
     /// Keep its body under this (clean) URL with this head.
     Store(String, disk::Head),
+    /// Freshen the disk entry this 304 validated, if it is still current.
+    Freshen(String, disk::Head, disk::EntryId),
+    /// A 304's entry was already replaced on disk; keep its older body out of memory.
+    Superseded,
     /// It was shown from the disk within its `stale-while-revalidate` window.
     Refresh,
 }
@@ -310,12 +321,16 @@ pub(super) struct Downloads {
     /// Source URLs to refresh once no download waits, one entry each.
     refreshes: Mutex<Vec<String>>,
     /// URLs whose server said when to ask again (`Retry-After`), until then,
-    /// with its answer: a source asked for meanwhile, however new, has that
-    /// answer at once and asks nothing.
+    /// with its answer: no network request (load or refresh) goes out before
+    /// then, while usable disk entries keep showing.
     cooling: Mutex<HashMap<String, (Instant, String)>>,
     clock: Clock,
     /// Responses asked for, redirects included, for diagnostics.
     pub fetches: AtomicU64,
+    #[cfg(test)]
+    accept_encoding: &'static str,
+    #[cfg(test)]
+    fail_spool: std::sync::atomic::AtomicBool,
 }
 impl Downloads {
     pub fn process() -> &'static Arc<Downloads> {
@@ -326,6 +341,13 @@ impl Downloads {
         Self::with(policy, None)
     }
     fn with(policy: Policy, disk: Option<disk::Disk>) -> Arc<Self> {
+        Self::with_accept_encoding(policy, disk, RUSTLS_ACCEPT_ENCODING)
+    }
+    fn with_accept_encoding(
+        policy: Policy,
+        disk: Option<disk::Disk>,
+        #[cfg_attr(not(test), allow(unused_variables))] accept_encoding: &'static str,
+    ) -> Arc<Self> {
         Arc::new(Self {
             policy,
             transport: Box::new(
@@ -342,6 +364,10 @@ impl Downloads {
             cooling: Mutex::new(HashMap::new()),
             clock: Clock::default(),
             fetches: AtomicU64::new(0),
+            #[cfg(test)]
+            accept_encoding,
+            #[cfg(test)]
+            fail_spool: std::sync::atomic::AtomicBool::new(false),
         })
     }
     /// Load `url`: from the cache at once, else on a download thread, which
@@ -408,11 +434,15 @@ impl Downloads {
         if let Some(body) = cached {
             return Ok(load(Some(Ok(body))));
         }
-        if let Some((at, message)) = self.cooling(url) {
-            return Ok(load(Some(Err(Failure {
-                after: Some(at),
-                ..failed(message)
-            }))));
+        // With a disk cache present, let the download thread check it first: a
+        // fresh or stale-while-revalidate entry still shows during a cooldown.
+        if self.disk().is_none() {
+            if let Some((at, message)) = self.cooling(url) {
+                return Ok(load(Some(Err(Failure {
+                    after: Some(at),
+                    ..failed(message)
+                }))));
+            }
         }
         self.start();
         let mut queue = self.queue.lock().unwrap();
@@ -499,9 +529,13 @@ impl Downloads {
         self.cache.lock().unwrap().entries.contains_key(url)
     }
     /// Forget `url`'s cached body if it is `body`, which no decode can use,
-    /// and whatever the disk holds for it.
+    /// and whatever the disk holds for it unless `body` came from a transient
+    /// error status (such as a 503 or 429 error page).
     pub fn forget(&self, url: &str, body: &Arc<Body>) {
         self.cache.lock().unwrap().forget(url, body);
+        if body.status.as_ref().is_some_and(|f| f.transient) {
+            return;
+        }
         if let (Some(disk), Some(url)) = (self.disk(), clean(url)) {
             disk.remove(url.as_str());
         }
@@ -513,6 +547,69 @@ impl Downloads {
         if let Some(disk) = self.disk() {
             disk.remove(key);
         }
+    }
+    /// Forget `key`'s disk entry only if it is still `expected` (and then its
+    /// memory-cache copy under `url`). Returns whether the disk entry matched
+    /// and was removed.
+    fn unstore_if(&self, url: &str, key: &str, expected: &disk::EntryId) -> bool {
+        let removed = self
+            .disk()
+            .is_some_and(|disk| disk.remove_if(key, expected));
+        if removed {
+            self.cache.lock().unwrap().remove(url);
+        }
+        removed
+    }
+    /// Remember a `429` or `503` `Retry-After` from either a bodiless failure
+    /// or an error response that carried a body.
+    fn record_cooldown(&self, url: &str, result: &Outcome) {
+        let failure = match result {
+            Err(failure) => Some(failure),
+            Ok(body) => body.status.as_ref(),
+        };
+        if let Some(Failure {
+            after: Some(at),
+            message,
+            ..
+        }) = failure
+        {
+            self.cool(url, *at, message);
+        }
+    }
+    fn rustls_accept_encoding(&self) -> &'static str {
+        #[cfg(test)]
+        {
+            self.accept_encoding
+        }
+        #[cfg(not(test))]
+        {
+            RUSTLS_ACCEPT_ENCODING
+        }
+    }
+    fn accept_encoding_for(&self, url: &url::Url) -> &'static str {
+        #[cfg(target_os = "android")]
+        if url.scheme() == "https" && crate::canvas::http_engine::transport().is_some() {
+            return HTTP_ENGINE_ACCEPT_ENCODING;
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = url;
+        self.rustls_accept_encoding()
+    }
+    fn spool(&self) -> Result<(Body, std::fs::File), Failure> {
+        #[cfg(test)]
+        if self.fail_spool.load(Ordering::SeqCst) {
+            return Err(failed("no spool file: injected failure"));
+        }
+        spool()
+    }
+    fn spooled(&self, entry: &mut disk::Entry) -> Result<Arc<Body>, SpoolError> {
+        let (mut body, mut file) = self.spool().map_err(SpoolError::Spool)?;
+        entry.copy_to(&mut file).map_err(|e| match e {
+            disk::CopyError::Entry => SpoolError::Entry,
+            disk::CopyError::Spool(e) => SpoolError::Spool(failed(format!("spooling: {e}"))),
+        })?;
+        body.len = entry.len;
+        Ok(Arc::new(body))
     }
     /// A test's own disk cache, else the process's.
     fn disk(&self) -> Option<&disk::Disk> {
@@ -568,20 +665,21 @@ impl Downloads {
             };
             let _running = Running(&self.running);
             if job.refresh {
-                // Not before its server said (LLP 1011 §4). Its own
-                // `Retry-After` is not kept: a load would then fail while the
-                // disk still holds a picture it may show.
+                // Not before its server said (LLP 1011 §4).
                 if self.cooling(&job.url).is_some() {
                     continue;
                 }
                 let (controller, mut then) = (AbortController::new(), None);
                 let whole = Instant::now() + self.policy.whole;
                 let result = self.fetch(&job, &controller.signal(), whole, &mut then);
+                self.record_cooldown(&job.url, &result);
                 let body = result.ok().filter(|body| body.status.is_none());
-                if let Some(body) = &body {
-                    self.cache.lock().unwrap().put(&job.url, body.clone());
+                let keep_in_memory = self.then(&job.url, body.clone(), then);
+                if keep_in_memory {
+                    if let Some(body) = body {
+                        self.cache.lock().unwrap().put(&job.url, body);
+                    }
                 }
-                self.then(&job.url, body, then);
                 continue;
             }
             // Gone, or timed out while it waited.
@@ -598,15 +696,15 @@ impl Downloads {
             drop(load);
             let mut then = None;
             let result = self.fetch(&job, &signal, whole, &mut then);
-            if let Err(Failure {
-                after: Some(at),
-                message,
-                ..
-            }) = &result
-            {
-                self.cool(&job.url, *at, message);
-            }
+            self.record_cooldown(&job.url, &result);
             let body = result.as_ref().ok().cloned();
+            let may_cache = match &then {
+                Some(Then::Superseded) => false,
+                Some(Then::Freshen(key, _, id)) => {
+                    self.disk().is_some_and(|disk| disk.is_current(key, id))
+                }
+                _ => true,
+            };
             // Cached under the same lock as it is published, so a worker that
             // rejects it (`SourceOwner::release`) finds it there to forget.
             // A body the clock beat is not kept (the source's outcome is the
@@ -618,28 +716,50 @@ impl Downloads {
             };
             // Only a 2xx is kept, as before a status that is not was read.
             let body = body.filter(|body| stood && body.status.is_none());
-            if let Some(body) = &body {
-                cache.put(&job.url, body.clone());
+            if may_cache {
+                if let Some(body) = &body {
+                    cache.put(&job.url, body.clone());
+                }
             }
             drop(cache);
-            self.then(&job.url, body, then);
+            if !self.then(&job.url, body.clone(), then) {
+                if let Some(body) = &body {
+                    self.cache.lock().unwrap().forget(&job.url, body);
+                }
+            }
         }
     }
-    /// After a load: its body to the disk, or `url` to refresh.
-    fn then(&self, url: &str, body: Option<Arc<Body>>, then: Option<Then>) {
+    /// After a load: its body to the disk, or `url` to refresh. Returns whether
+    /// `body` is still current enough to stay in the memory cache.
+    fn then(&self, url: &str, body: Option<Arc<Body>>, then: Option<Then>) -> bool {
         match (then, self.disk()) {
             // A 200 that came to no body still replaces the stored one.
             (Some(Then::Store(key, head)), Some(disk)) => match body {
-                Some(body) => disk.put(&key, &head, &body.path, body.len),
-                None => self.unstore(url, &key),
-            },
-            (Some(Then::Refresh), Some(_)) => {
-                let mut refreshes = self.refreshes.lock().unwrap();
-                if !refreshes.iter().any(|u| u == url) {
-                    refreshes.push(url.to_owned());
+                Some(body) => {
+                    disk.put(&key, &head, &body.path, body.len);
+                    true
                 }
+                None => {
+                    self.unstore(url, &key);
+                    true
+                }
+            },
+            (Some(Then::Freshen(key, head, id)), Some(disk)) => match body {
+                Some(body) => disk.put_if(&key, &id, &head, &body.path, body.len),
+                // Settling lost to a timeout after a valid 304: leave the entry intact.
+                None => false,
+            },
+            (Some(Then::Superseded), _) => false,
+            (Some(Then::Refresh), Some(_)) => {
+                if self.cooling(url).is_none() {
+                    let mut refreshes = self.refreshes.lock().unwrap();
+                    if !refreshes.iter().any(|u| u == url) {
+                        refreshes.push(url.to_owned());
+                    }
+                }
+                true
             }
-            _ => {}
+            _ => true,
         }
     }
     /// `job`'s body: from the disk when it is fresh there, or within its
@@ -660,35 +780,52 @@ impl Downloads {
         };
         let asked_for = clean(&job.url).ok_or_else(|| refused("not an http or https URL"))?;
         let key = asked_for.to_string();
-        let sent = [("accept", ACCEPT)];
+        let sent = [
+            ("accept", ACCEPT),
+            ("accept-encoding", self.accept_encoding_for(&asked_for)),
+        ];
         let mut stored =
             (self.disk().and_then(|disk| disk.get(&key))).filter(|entry| entry.head.selects(&sent));
         if let Some(entry) = &mut stored {
             let usable = entry.head.usable(SystemTime::now());
             let shown = !job.refresh
                 && matches!(usable, disk::Use::Fresh | disk::Use::StaleWhileRevalidate);
-            let copied = shown.then(|| spooled(entry));
-            if let Some(Ok(body)) = copied {
-                if usable == disk::Use::StaleWhileRevalidate {
-                    *then = Some(Then::Refresh);
+            if shown {
+                match self.spooled(entry) {
+                    Ok(body) => {
+                        if usable == disk::Use::StaleWhileRevalidate
+                            && self.cooling(&job.url).is_none()
+                        {
+                            *then = Some(Then::Refresh);
+                        }
+                        return Ok(body);
+                    }
+                    Err(SpoolError::Spool(failure)) => return Err(failure),
+                    Err(SpoolError::Entry) => {
+                        let id = entry.id.clone();
+                        stored = None;
+                        self.unstore_if(&job.url, &key, &id);
+                    }
                 }
-                return Ok(body);
-            }
-            // One that cannot be copied is fetched whole instead.
-            if copied.is_some() || entry.head.validators().is_empty() {
+            } else if entry.head.validators().is_empty() {
                 stored = None;
             }
         }
         let (mut response, received, delay, answered) = loop {
+            // Do not contact the server before its `Retry-After` expires.
+            if let Some((at, message)) = self.cooling(&job.url) {
+                return Err(Failure {
+                    after: Some(at),
+                    ..failed(message)
+                });
+            }
             let mut url = asked_for.clone();
             let started = Instant::now();
             let mut redirects = 0;
             let response = loop {
                 self.fetches.fetch_add(1, Ordering::Relaxed);
                 let mut request = Request::get(url.as_str());
-                for (name, value) in sent {
-                    request.headers.set(name, value);
-                }
+                request.headers.set("accept", ACCEPT);
                 // The validators are the URL's own: no redirect's target gets them.
                 let validated = stored.iter().filter(|_| redirects == 0);
                 for (name, value) in validated.flat_map(|entry| entry.head.validators()) {
@@ -701,16 +838,24 @@ impl Downloads {
                     Some(whole.saturating_duration_since(Instant::now()) + Duration::from_secs(1));
                 // HttpEngine obeys Android's cleartext policy, which refuses `http:`
                 // at the reader's target SDK; the rustls sockets are not under it.
+                // HttpEngine manages `Accept-Encoding` itself (and ignores a caller's),
+                // whereas rustls sends the value we declare here.
                 #[cfg(target_os = "android")]
-                let transport: &dyn Transport = match (url.scheme() == "https")
+                let (transport, uses_rustls): (&dyn Transport, bool) = match (url.scheme()
+                    == "https")
                     .then(crate::canvas::http_engine::transport)
                     .flatten()
                 {
-                    Some(engine) => engine,
-                    None => &*self.transport,
+                    Some(engine) => (engine, false),
+                    None => (&*self.transport, true),
                 };
                 #[cfg(not(target_os = "android"))]
-                let transport = &self.transport;
+                let (transport, uses_rustls) = (&*self.transport, true);
+                if uses_rustls {
+                    request
+                        .headers
+                        .set("accept-encoding", self.rustls_accept_encoding());
+                }
                 let response = transport
                     .open(&request, signal)
                     .map_err(|e| failed(e.to_string()))?;
@@ -746,31 +891,39 @@ impl Downloads {
                 // read: an answer that came through one is not kept.
                 break (response, received, delay, url);
             };
+            let id = entry.id.clone();
             let refreshed =
                 (entry.head).refreshed(response.headers.entries(), &sent, received, delay);
             if let Some(head) = refreshed {
-                if let Ok(body) = spooled(&mut entry) {
-                    drop(entry);
-                    if head.selects(&sent) {
-                        *then = Some(Then::Store(key, head));
-                    } else {
-                        self.unstore(&job.url, &key);
+                match self.spooled(&mut entry) {
+                    Ok(body) => {
+                        drop(entry);
+                        if head.selects(&sent) {
+                            *then = Some(Then::Freshen(key, head, id));
+                        } else if !self.unstore_if(&job.url, &key, &id) {
+                            *then = Some(Then::Superseded);
+                        }
+                        return Ok(body);
                     }
-                    return Ok(body);
+                    Err(SpoolError::Spool(failure)) => return Err(failure),
+                    Err(SpoolError::Entry) => {}
                 }
             }
             // A 304 for another representation, or a stored body that cannot be
-            // read: asked for whole, and the entry goes.
+            // read: asked for whole, and only the entry it validated goes.
             drop(entry);
-            self.unstore(&job.url, &key);
+            self.unstore_if(&job.url, &key, &id);
         };
         // A final answer that is not kept, a 403 or a 200 that may not be
         // stored, takes the stored one with it, as a browser's cache does.
+        // Transient statuses (408, 429, 5xx) leave the stored entry alone so a
+        // stale-while-revalidate picture keeps showing and validators survive.
         // A redirect's target answered for itself as well.
+        let transient = response.status >= 500 || matches!(response.status, 408 | 429);
         let head = disk::Head::of(response.headers.entries(), &sent, received, delay);
         if response.status == 200 && answered == asked_for && head.selects(&sent) {
             *then = Some(Then::Store(key, head));
-        } else {
+        } else if !transient {
             self.unstore(&job.url, &key);
             self.unstore(answered.as_str(), answered.as_str());
         }
@@ -778,7 +931,6 @@ impl Downloads {
         // image; its body is read all the same, as a browser reads it.
         let status = (!(200..300).contains(&response.status)).then(|| {
             let message = format!("HTTP {}", response.status);
-            let transient = response.status >= 500 || matches!(response.status, 408 | 429);
             if !transient {
                 return refused(message);
             }
@@ -816,7 +968,7 @@ impl Downloads {
         if declared.is_some_and(|n| n > self.policy.limit) {
             return Err(over());
         }
-        let (mut body, mut file) = spool()?;
+        let (mut body, mut file) = self.spool()?;
         let mut chunk = vec![0; 64 * 1024];
         loop {
             let n = response
@@ -842,6 +994,13 @@ impl Downloads {
     }
 }
 
+enum SpoolError {
+    /// The stored disk cache entry itself could not be read or was short.
+    Entry,
+    /// Creating or writing the local spool file failed; the disk entry is intact.
+    Spool(Failure),
+}
+
 /// An empty spool file, removed with the body unless it is kept.
 fn spool() -> Result<(Body, std::fs::File), Failure> {
     let path = spool_dir()
@@ -855,16 +1014,6 @@ fn spool() -> Result<(Body, std::fs::File), Failure> {
         status: None,
     };
     Ok((body, file))
-}
-
-/// A stored entry's body in a spool file of its own.
-fn spooled(entry: &mut disk::Entry) -> Result<Arc<Body>, Failure> {
-    let (mut body, mut file) = spool()?;
-    entry
-        .copy_to(&mut file)
-        .map_err(|e| failed(format!("reading the disk cache: {e}")))?;
-    body.len = entry.len;
-    Ok(Arc::new(body))
 }
 
 /// `job` goes after the urgent jobs already waiting and ahead of the
