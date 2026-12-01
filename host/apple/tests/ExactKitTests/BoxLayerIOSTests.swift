@@ -931,13 +931,22 @@ final class BoxLayerIOSTests: XCTestCase {
         var during = ScrollInsetsIOS.Rows()
         during.verticalIndicator = [5, 0, 7, 0]; during.horizontalIndicator = [0, 9, 0, 3]
         ScrollInsetsIOS.write(scroll, in: window, terms: .init(), rows: during)
-        insets(.zero, "the whole-inset writer sees no removed border during the surface")
+        let bare = (vertical: scroll.verticalScrollIndicatorInsets, horizontal: scroll.horizontalScrollIndicatorInsets)
+        /// What D14's writer writes under a padding mask: each inset at least the mask's depth on its edge.
+        func floored(_ written: UIEdgeInsets) -> UIEdgeInsets {
+            let mask = scroll.paddingInset
+            return UIEdgeInsets(top: max(written.top, mask.top), left: max(written.left, mask.left),
+                                bottom: max(written.bottom, mask.bottom), right: max(written.right, mask.right))
+        }
         p.apply(wireBatch([look(["border_radius": 24.0, "border_width": 4.0, "border_width_left": 16.0])]))
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, floored(bare.vertical), "the mask's change writes the insets again, its depth a floor")
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, floored(bare.horizontal))
         ScrollInsetsIOS.write(scroll, in: window, terms: .init(), rows: during)
-        insets(UIEdgeInsets(top: 4, left: 16, bottom: 4, right: 4), "the whole-inset writer adds the current border once during the surface")
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, floored(bare.vertical), "once, however often it writes")
         XCTAssertTrue(scroll.layer.mask === surfaceMask)
         node.layoutResize = .zero; node.applyTransform(); node.applySurface()
-        insets(UIEdgeInsets(top: 4, left: 16, bottom: 4, right: 4), "and after it")
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, floored(bare.vertical), "and after the surface")
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, floored(bare.horizontal))
 
         // D14's writer writes the insets whole: the same rows, with the border and without.
         p.apply(wireBatch([look(["border_radius": 24.0])]))
@@ -949,11 +958,10 @@ final class BoxLayerIOSTests: XCTestCase {
         let written = (vertical: scroll.verticalScrollIndicatorInsets, horizontal: scroll.horizontalScrollIndicatorInsets)
         p.apply(wireBatch([look(["border_radius": 24.0, "border_width": 8.0])]))
         ScrollInsetsIOS.write(scroll, in: window, terms: .init(), rows: rows)
-        let border = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, written.vertical.adding(border), "the writer adds the border's widths")
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, written.horizontal.adding(border))
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, floored(written.vertical), "the border's widths are the writer's floor")
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, floored(written.horizontal))
         ScrollInsetsIOS.write(scroll, in: window, terms: .init(), rows: rows)
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, written.vertical.adding(border), "once, however often it writes")
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, floored(written.vertical), "once, however often it writes")
         p.apply(wireBatch([look(["border_radius": 24.0])]))
         XCTAssertEqual(scroll.verticalScrollIndicatorInsets, written.vertical, "and the border gone leaves what it wrote")
         XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, written.horizontal)

@@ -5,8 +5,7 @@ import UIKit
 /// A native scroll view whose own layout clears some depth of the occupied region on some edges, top right bottom
 /// left, as a grouped list insets its cards from the side safe area its layout uses (LLP 1123 D9: each native scroll
 /// view an owner hosts reports the band it consumes). D14's writer writes the occupied depth less that there, and the
-/// indicators, which the layout does not move, the whole of it, but for the vertical indicator's sides, which take
-/// none (`ScrollInsetsIOS.insets`).
+/// indicators, which the layout does not move, by D14's indicator rule (`ScrollInsetsIOS.insets`).
 package protocol BandConsumer: AnyObject {
     var consumedBand: [CGFloat] { get }
 }
@@ -38,9 +37,18 @@ package struct ScrollInsetsIOS: Equatable {
     /// insets it kept the offset under (`ScrollView.kept(under:)`). Exact's reactions to the insets
     /// run once the writes end (`SafeAreaSteps`). Out of a window, or out of `owner`, the band is
     /// unavailable (D9) and nothing is written; activation writes the scroller when it enters one.
+    ///
+    /// `title` is the depth of a large title's inline bar, projected into the scroller's final frame, for the scroller a
+    /// navigation bar collapses its large title with, which its top indicator takes for the title's part (D14). A
+    /// scroll view the writer has written keeps its inputs, so a padding mask's change writes it again
+    /// (`ScrollView.paddingInset`).
     package static func write(_ scroll: UIScrollView, in owner: UIView, terms: Terms, rows: Rows,
-                              held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil) {
-        guard scroll.window != nil, scroll.isDescendant(of: owner) else { return }
+                              held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil, title: CGFloat? = nil) {
+        guard let window = scroll.window, scroll.isDescendant(of: owner) else { return }
+        (scroll as? ScrollView)?.rewrite = { [weak scroll, weak owner] in
+            guard let scroll, let owner else { return }
+            write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title)
+        }
         SafeAreaSteps.stepping {
             let before = scroll.adjustedContentInset, free = scroll.scrollsItself
             let top = scroll.contentOffset.y + before.top, left = scroll.contentOffset.x + before.left
@@ -54,12 +62,11 @@ package struct ScrollInsetsIOS: Equatable {
                                               bottom: adjusted.bottom - inset.bottom, right: adjusted.right - inset.right))
             // What a lent scroll view's own layout cleared (`LentScrollIOS`), or a native list's
             let consumed = lent ?? (scroll as? BandConsumer)?.consumedBand ?? [0, 0, 0, 0]
-            var next = insets(terms: terms, rows: rows, held: held, band: band(of: scroll, in: owner), platform: platform, consumed: consumed)
-            // The indicators keep inside a padding edge that masks the scroll view (`ScrollView.clip(toPaddingEdge:inset:)`)
-            if let clip = (scroll as? ScrollView)?.paddingInset, clip != .zero {
-                next.verticalIndicator = next.verticalIndicator.adding(clip)
-                next.horizontalIndicator = next.horizontalIndicator.adding(clip)
-            }
+            // The device's own band is the window's safe area over the scroller; the indicators keep inside a padding edge
+            // that masks the scroll view (`ScrollView.clip(toPaddingEdge:inset:)`)
+            let mask = (scroll as? ScrollView).map { edges($0.paddingInset) } ?? [0, 0, 0, 0]
+            let next = insets(terms: terms, rows: rows, held: held, band: band(of: scroll, in: owner), platform: platform,
+                              consumed: consumed, device: band(of: scroll, in: window), title: title, mask: mask)
             let half = 0.5 / max(scroll.traitCollection.displayScale, 1)
             if !near(inset, next.content, half) { scroll.contentInset = next.content }
             if !near(scroll.verticalScrollIndicatorInsets, next.verticalIndicator, half) {
@@ -76,10 +83,13 @@ package struct ScrollInsetsIOS: Equatable {
     }
 
     /// D14's insets from the terms, the rows and the held terms, with the scroller's native `band`,
-    /// UIKit's adjustment `platform` (`adjustedContentInset − contentInset`) and the depth a native
-    /// list's layout clears itself, `consumed` (`BandConsumer`), each top right bottom left.
+    /// UIKit's adjustment `platform` (`adjustedContentInset − contentInset`), the depth a native
+    /// list's layout clears itself, `consumed` (`BandConsumer`), the device's own band over the
+    /// scroller, `device` (the window's safe area), a large title's inline depth, `title`, and a
+    /// padding mask's depth, `mask`, each top right bottom left.
     package static func insets(terms: Terms, rows: Rows, held: [CGFloat] = [0, 0, 0, 0], band: [CGFloat],
-                               platform: [CGFloat], consumed: [CGFloat] = [0, 0, 0, 0]) -> ScrollInsetsIOS {
+                               platform: [CGFloat], consumed: [CGFloat] = [0, 0, 0, 0], device: [CGFloat] = [0, 0, 0, 0],
+                               title: CGFloat? = nil, mask: [CGFloat] = [0, 0, 0, 0]) -> ScrollInsetsIOS {
         var content = [CGFloat](repeating: 0, count: 4), occupied = content
         let containers = terms.container(band: band)
         for e in 0..<4 {
@@ -92,13 +102,23 @@ package struct ScrollInsetsIOS: Equatable {
             let clamped = terms.container[e] && terms.reserved[e] == nil && reaches && consumed[e] == 0
             content[e] = rows.authored[e] + held[e] + (clamped ? max(0, past) : past)
         }
-        // The vertical indicator takes no side band: it lies at the scroll view's side, as UIKit's own does, never over
-        // content that keeps to the band's inner edge (`SafeIndicatorTerm`)
-        let follow = { (authored: [CGFloat], sides: Bool) in
-            (0..<4).map { e in authored[e] + (rows.indicatorsFollow && (sides || e % 2 == 0) ? occupied[e] : 0) }
+        // D14's indicators, written whole with UIKit's adjustment off. A large title's part of the top edge is its inline
+        // bar's depth where Exact reserves nothing there, every other obstruction keeping its whole depth
+        var covered = occupied
+        if let title, terms.reserved[0] == nil { covered[0] = max(min(containers[0], title), terms.keyboard[0], 0) }
+        let indicator = { (authored: [CGFloat]) in
+            (0..<4).map { e -> CGFloat in
+                guard rows.indicatorsFollow else { return authored[e] }
+                // The whole occupied depth where anything beyond the device's own band covers the content; over that band
+                // alone, none, or the band under a positive authored term, as UIKit's adjustment gives a write
+                let beyond = covered[e] > device[e] + within
+                let sum = (beyond ? covered[e] : authored[e] > 0 ? device[e] : 0) + authored[e]
+                // A padding mask's room is a floor: the track stays inside the mask
+                return mask[e] > 0 ? max(sum, mask[e]) : sum
+            }
         }
-        return ScrollInsetsIOS(content: edgeInsets(content), verticalIndicator: edgeInsets(follow(rows.verticalIndicator, false)),
-                               horizontalIndicator: edgeInsets(follow(rows.horizontalIndicator, true)))
+        return ScrollInsetsIOS(content: edgeInsets(content), verticalIndicator: edgeInsets(indicator(rows.verticalIndicator)),
+                               horizontalIndicator: edgeInsets(indicator(rows.horizontalIndicator)))
     }
 
     /// D14's native `band` for `scroll`, top right bottom left, in the scroller's own coordinates,
@@ -147,6 +167,9 @@ package struct ScrollInsetsIOS: Equatable {
             indicatorsFollow = style["scroll_indicator_adjustment"]?.string != "none"
         }
     }
+
+    /// How far an occupied depth may pass the device's band and still be the band alone: under half a pixel at 2x.
+    private static let within: CGFloat = 0.25
 
     private static func near(_ first: UIEdgeInsets, _ second: UIEdgeInsets, _ within: CGFloat) -> Bool {
         abs(first.top - second.top) < within && abs(first.left - second.left) < within
