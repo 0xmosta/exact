@@ -259,6 +259,14 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   the content `position="relative"`, or give the background `z-index=-1`
   inside a parent that stacks. (Signal Clone's call screen, build 16.)
 
+- **A conditional `none` drops the class's value too.** `header class=Head
+  padding-top=(bar ? none : "12px")` was meant to keep `Head`'s padding where `bar`
+  is true; there the header had neither, and the web host's own bar padding (6 px
+  above and below) came back. Cause: an attribute on the element replaces the
+  class's value for that property in both branches, and `none` then sets nothing.
+  Fix: give both branches a value, or choose between two elements, each with its own
+  class, under `if`. (Duo Lab's Panes bar, web, 2026-12-01.)
+
 - **An overlay with `inset=0` covers the screen, not the row it is in.** A lit bar or a
   ring written as in React Native, `position="absolute" inset=0` inside a row, covers
   its nearest positioned ancestor (a route, or the screen when there is none) and

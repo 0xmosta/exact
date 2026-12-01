@@ -184,7 +184,7 @@ only if a second pair of intervals moves it again (`walk.json` in the report).
 `images` checks the instrument against a phone (LLP 1144 D7, "Checking the instrument"). It reads Duo Lab's Images
 screen (`apps/duo-lab`, opened on its `/images` route through `EXACT_LAUNCH_URL`) and a plain UIKit copy of it
 (`images/App.swift`, the copy a development probe ran on the phone, which is not a matched twin of today's Duo Lab: its
-captions and 32-point margins are its own). It reads them on the simulator open flat, as the phone was (`hinge_helper
+captions, 32-point margins and bar subtitle are its own). It reads them on the simulator open flat, as the phone was (`hinge_helper
 set 180`, until the list fills the open display), at the top and at the offsets where the phone's census was taken:
 0.5 s after a person's first fling came to rest, which each upload's `scrolls` record (`PHONE_CENSUS`). The census has
 a definition of its own, which the recorder reproduces (`{"op":"census"}`, `census` in `render.m`): every layer

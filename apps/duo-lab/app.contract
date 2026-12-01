@@ -1,4 +1,4 @@
-use ArrangementScreen, PaneViewport, foldBand, foldFirst, foldSpring from "./arrangement.contract"
+use ArrangementScreen, PaneViewport, Head, foldBand, foldFirst, foldSpring from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 
 // Duo Lab (LLP 1078 D8): the iPhone Duo's layout cases, the first consumer of `device-posture` and the viewport
@@ -95,13 +95,6 @@ style Safe
   padding-right="max(env(-exact-safe-area-corners-inset-right), var(--exact-safe-area-inset-right))"
   padding-bottom="var(--exact-safe-area-inset-bottom)"
   padding-left="max(env(-exact-safe-area-corners-inset-left), var(--exact-safe-area-inset-left))"
-// A header as the agent and the web paint it, clear of the corners; on iOS
-// it is UIKit's navigation bar
-style Head
-  padding-top="calc(env(-exact-safe-area-corners-inset-top) + 8px)"
-  padding-right="calc(env(-exact-safe-area-corners-inset-right) + 16px)"
-  padding-bottom=8
-  padding-left="calc(env(-exact-safe-area-corners-inset-left) + 16px)"
 // A heading a screen draws itself, as large as UIKit's large title on the
 // Duo's panels (28 points bold at the default text size)
 style Title
@@ -285,7 +278,7 @@ component DuoLab
             for entry, i in t.stack key=entry.id
               if t.name == "keyboard" and entry.name != "note"
                 column navigationKey=`${entry.id}` navigationSplit="none" navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" -exact-safe-area="left right" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" and returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" or entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`
-                  header class=Head display="flex" align-items="center" gap=8
+                  header class=Head testId=`${entry.name}-header`
                     text (entry.name == "keyboard" ? "Keyboard" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading" aria-level=2
                     if entry.name == "keyboard-form"
                       button press=checkFocusFirst retainFocus=true testId="keyboard-focus-first"
@@ -379,7 +372,7 @@ component DuoLab
               // device folds (LLP 1115.000 D5.2).
               if entry.name == "scroll"
                 column navigationKey=`${entry.id}` navigationScroll="scroll-cases" -exact-safe-area="left right" class=Screen testId="screen-scroll"
-                  header class=Head
+                  header class=Head testId="scroll-header"
                     text "Scroll" role="heading" aria-level=1 testId="scroll-title"
                   list id="scroll-cases" appearance="auto" listStyle="inset-grouped" class=ReadableList flex=1 min-height=0 testId="scroll-cases"
                     section
@@ -402,9 +395,8 @@ component DuoLab
                         text "Scroll partway, then fold or unfold. The pictures keep the row under the top edge where it was; the document reflows to the new width and keeps your place inside it."
               if entry.name == "images"
                 column navigationKey=`${entry.id}` navigationScroll="image-list" -exact-safe-area="left right" class=Screen testId="screen-images"
-                  header class=Head
+                  header class=Head testId="images-header"
                     text "Pictures" role="heading" aria-level=1 testId="images-title"
-                    text `${rows.length} ${rows.length == 1 ? "row" : "rows"} over four pictures; fold mid-scroll.`
                   list id="image-list" appearance="none" virtualized=true estimated-item-height=236 flex=1 min-height=0 width="100%" box-sizing="border-box" overflow-x="hidden" testId="image-list"
                     for row in rows key=row.id
                       column class=ReadingBody padding-top=12 padding-bottom=0 testId=`image-row-${row.id}`
@@ -412,7 +404,7 @@ component DuoLab
                         text row.caption font-size=13 padding-top=6 color="-exact-secondary-label" testId=`image-caption-${row.id}`
               if entry.name == "reflow"
                 column navigationKey=`${entry.id}` navigationScroll="reflow-scroll" -exact-safe-area="left right" class=Screen testId="screen-reflow"
-                  header class=Head
+                  header class=Head testId="reflow-header"
                     text "A long document" role="heading" aria-level=1 testId="reflow-title"
                   scroll id="reflow-scroll" flex=1 min-height=0 width="100%" box-sizing="border-box" testId="reflow-scroll"
                     column class=ReadingBody gap=16

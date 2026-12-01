@@ -1,3 +1,18 @@
+// A route's header as the web and the agent draw it: one row of Back, the title and the bar's buttons, clear of the
+// panel's corners, at least 3.5rem tall on every screen (56 points at the default text size). That holds a large
+// title's line, which grows with the text, and a Back button sized for a finger (44 points); a long title shortens with
+// an ellipsis. On iOS the header is UIKit's navigation bar
+style Head
+  display="flex"
+  align-items="center"
+  gap=8
+  box-sizing="border-box"
+  min-height="calc(env(-exact-safe-area-corners-inset-top) + 3.5rem)"
+  padding-top="env(-exact-safe-area-corners-inset-top)"
+  padding-right="calc(env(-exact-safe-area-corners-inset-right) + 16px)"
+  padding-bottom=0
+  padding-left="calc(env(-exact-safe-area-corners-inset-left) + 16px)"
+
 // A viewport segment's rectangle, from the viewport's origin
 shape Segment
   x: number
@@ -60,13 +75,13 @@ component ArrangementScreen
   view
     column navigationKey=routeKey navigationBar=(anchored ? "none" : "auto") -exact-safe-area=(sidesOff ? "left right" : none) testId=`screen-${routeName}` position="absolute" inset=0
       if not anchored
-        ArrangementChrome(title=title, nextTitle=nextTitle, prefix=prefix, mode=mode, controls=nativeArrangement, inset=flowed, native=native, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
+        ArrangementChrome(title=title, nextTitle=nextTitle, prefix=prefix, mode=mode, controls=nativeArrangement, native=native, bar=true, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
       // Segment edges are viewport-relative. Keep the chrome inside the first pane whenever the panes anchor, so it adds no
       // offset above them.
       column id=`${prefix}-container` arrangement=(native ? mode : "none") testId=`${prefix}-container` flex=1 min-height=0 position=(flowed ? "static" : "relative") display="flex" flex-direction=(anchored ? "column" : direction) justify-content=(flowed and across ? "space-between" : "flex-start") gap=(folded ? 0 : 12)
         Pane(name="Workspace", prefix=`${prefix}-workspace`, anchored=anchored, flowed=flowed, leading=true, across=across, down=down, sidesOff=sidesOff, native=native, segment=foldWidth(viewport), lowerTop=foldBottom(viewport), spring=spring)
           if anchored
-            ArrangementChrome(title=title, nextTitle=nextTitle, prefix=prefix, mode=mode, controls=nativeArrangement, inset=false, native=false, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
+            ArrangementChrome(title=title, nextTitle=nextTitle, prefix=prefix, mode=mode, controls=nativeArrangement, native=false, bar=false, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
         Pane(name="Activity", prefix=`${prefix}-activity`, anchored=anchored, flowed=flowed, leading=false, across=across, down=down, sidesOff=sidesOff, native=native, segment=foldWidth(viewport), lowerTop=foldBottom(viewport), spring=spring)
       if flowed and down
         column flex="none" height=`calc(100% - ${foldTop(viewport)})`
@@ -78,29 +93,47 @@ component ArrangementChrome
     prefix: string
     mode: string
     controls: bool
-    inset: bool
     native: bool
     openNext: action
     showSplit: action
     showOverlay: action
     showAuthored: action
-  // Over the panes of a fold the chrome keeps clear of the safe area, as it does inside the first
-  derive insetTop = inset ? "calc(12px + max(env(safe-area-inset-top), env(-exact-safe-area-corners-inset-top)))" : "12px"
-  derive insetLeft = inset ? "calc(12px + max(env(safe-area-inset-left), env(-exact-safe-area-corners-inset-left)))" : "12px"
-  derive insetRight = inset ? "calc(12px + max(env(safe-area-inset-right), env(-exact-safe-area-corners-inset-right)))" : "12px"
+    // The route's bar, or a row at the top of the first pane
+    bar: bool
   view
-    header display="flex" flex-wrap="wrap" align-items="center" gap=8 padding-top=insetTop padding-bottom=12 padding-left=insetLeft padding-right=insetRight
-      text title role="heading" aria-level=1
-      if controls
-        button press=showSplit aria-pressed=(mode == "split") testId=`${prefix}-split`
-          text "Split"
-        button press=showOverlay aria-pressed=(mode == "overlay") testId=`${prefix}-overlay`
-          text "Overlay"
-        button press=showAuthored aria-pressed=(mode == "css") testId=`${prefix}-css`
-          text "Authored"
-      button press=openNext testId=`${prefix}-next`
-        text nextTitle
+    // The bar is every screen's `Head`. The row in the pane, whose padding already clears the safe area, pads 12 points
+    // all round and wraps the buttons it has no room for
+    if bar
+      header class=Head testId=`${prefix}-header`
+        ChromeItems(title=title, nextTitle=nextTitle, prefix=prefix, mode=mode, controls=controls, openNext=openNext, showSplit=showSplit, showOverlay=showOverlay, showAuthored=showAuthored)
+    else
+      header display="flex" flex-wrap="wrap" align-items="center" gap=8 padding=12 testId=`${prefix}-header`
+        ChromeItems(title=title, nextTitle=nextTitle, prefix=prefix, mode=mode, controls=controls, openNext=openNext, showSplit=showSplit, showOverlay=showOverlay, showAuthored=showAuthored)
     text (controls ? (mode == "css" ? "Authored responsive layout" : mode == "overlay" ? "UIKit Overlay" : "UIKit Split") : "Responsive layout. Split and Overlay require the native iOS app on iOS 27.1 or later.") padding=12 padding-left=(native ? "calc(12px + var(--exact-safe-area-inset-left))" : "12px") padding-right=(native ? "calc(12px + var(--exact-safe-area-inset-right))" : "12px") testId=`${prefix}-policy`
+
+// The chrome's title and buttons, which a header holds as its own children
+component ChromeItems
+  props
+    title: string
+    nextTitle: string
+    prefix: string
+    mode: string
+    controls: bool
+    openNext: action
+    showSplit: action
+    showOverlay: action
+    showAuthored: action
+  view
+    text title role="heading" aria-level=1
+    if controls
+      button press=showSplit aria-pressed=(mode == "split") testId=`${prefix}-split`
+        text "Split"
+      button press=showOverlay aria-pressed=(mode == "overlay") testId=`${prefix}-overlay`
+        text "Overlay"
+      button press=showAuthored aria-pressed=(mode == "css") testId=`${prefix}-css`
+        text "Authored"
+    button press=openNext testId=`${prefix}-next`
+      text nextTitle
 
 component Pane
   props

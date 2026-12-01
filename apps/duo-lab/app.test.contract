@@ -61,6 +61,48 @@ test "each claim's link opens the screen that shows it"
   expect state nav.tab == "keyboard"
   expect tree has "keyboard-checks"
 
+// On the web every route's header is one row of Back, the title and the bar's buttons, as tall as `Head`'s floor of
+// 3.5rem (56 points at the default text size), so going between two screens with headers keeps the content's top in place
+test "every route's header is the same height" on web
+  size 466x678
+  tap "tab-panes"
+  expect layout "panes-header" height == 56
+  tap "panes-next"
+  clock settle
+  expect layout "pushed-header" height == 56
+  back
+  clock settle
+  tap "tab-arrangement"
+  expect layout "arrangement-1-header" height == 56
+  tap "arrangement-1-next"
+  clock settle
+  expect layout "arrangement-2-header" height == 56
+  tap "tab-scroll"
+  expect layout "scroll-header" height == 56
+  tap "open-images"
+  clock settle
+  expect layout "images-header" height == 56
+  back
+  clock settle
+  tap "open-reflow"
+  clock settle
+  expect layout "reflow-header" height == 56
+  tap "tab-keyboard"
+  expect layout "keyboard-header" height == 56
+  tap "keyboard-open-editor"
+  clock settle
+  expect layout "keyboard-editor-header" height == 56
+  back
+  clock settle
+  tap "keyboard-open-search"
+  clock settle
+  expect layout "keyboard-search-header" height == 56
+  back
+  clock settle
+  tap "keyboard-open-form"
+  clock settle
+  expect layout "keyboard-form-header" height == 56
+
 // The link under the sheet takes a tap again only once Done has closed it
 test "the sheet claim opens a sheet that Done closes"
   tap "item-11"

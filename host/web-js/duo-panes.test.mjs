@@ -59,8 +59,12 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 64, left: 40, right: 24, bottom: 32 } });
     const title = await page.getByTestId('screen-panes').getByRole('heading', { level: 1 }).boundingBox();
     const activity = await page.getByTestId('panes-activity-pane').getByRole('heading', { name: 'Activity', exact: true }).boundingBox();
-    expect(title.y).toBeGreaterThanOrEqual(64 + 12);
-    expect(title.x).toBeGreaterThanOrEqual(40 + 12);
+    // The bar's row starts at the top inset and holds the title
+    const header = await page.getByTestId('panes-header').boundingBox();
+    expect([header.y, header.height]).toEqual([0, 64 + 56]);
+    expect(title.y).toBeGreaterThanOrEqual(64);
+    expect(title.y + title.height).toBeLessThanOrEqual(64 + 56);
+    expect(Math.round(title.x)).toBe(40 + 16);
     expect(activity.x).toBeGreaterThanOrEqual(56);
     expect(activity.x + activity.width).toBeLessThanOrEqual(760);
     // The tab bar, along the bottom of one segment across, keeps its tabs inside the left safe area
