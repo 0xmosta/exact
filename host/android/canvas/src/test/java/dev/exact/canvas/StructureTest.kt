@@ -38,6 +38,12 @@ class StructureTest {
         }
     }
 
+    @Test fun anOpThatRunsPastTheStreamIsRefused() {
+        // An opacity layer whose operand lies beyond the stream's limit.
+        val b = IntBuffer.wrap(intArrayOf(7, 1f.toRawBits())).limit(1) as IntBuffer
+        assertThrows(IndexOutOfBoundsException::class.java) { Structure().read(b) { it } }
+    }
+
     @Test fun aMaskAndClipUnionDoNotEndTheirContainingOpacityLayer() {
         val words = intArrayOf(7, 1f.toRawBits(), 45, 1, 0, 46, 6, 6, 6)
         val s = Structure()

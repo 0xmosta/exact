@@ -15,9 +15,49 @@
 
 use super::{BoxGeometry, BoxPaint, Rect4, Shape};
 use exact_kernel::corner::CornerShape;
-use exact_kernel::{BorderStyle, Dimension};
+use exact_kernel::{BorderStyle, Dimension, Env, Kernel, NodeRef, StyleProps};
+
+/// What radii that read no environment resolve under.
+static NO_ENV: Env = Env::new(0.0, 0.0, 0.0, 0.0);
+
+/// A box's radii from top-left clockwise, and the environment the box's rows
+/// resolve against where one of them reads it: a length may read the safe
+/// area where the box is (LLP 1123 D9). Most read none, and keep no copy.
+pub(super) fn radii(
+    node: &NodeRef<'_>,
+    kernel: &Kernel,
+    s: &StyleProps,
+) -> ([Dimension; 4], Option<Env>) {
+    let radii = [
+        &s.border_radius_top_left,
+        &s.border_radius_top_right,
+        &s.border_radius_bottom_right,
+        &s.border_radius_bottom_left,
+    ];
+    let plain = |d: &&Dimension| {
+        matches!(
+            d,
+            Dimension::Points(_) | Dimension::Percent(_) | Dimension::Calc(..)
+        )
+    };
+    if radii.iter().all(plain) {
+        return (radii.map(Dimension::clone), None);
+    }
+    let env = kernel.env_of(node.id);
+    (radii.map(|d| d.resolve(&env)), Some(env))
+}
 
 impl BoxPaint {
+    /// The border box's radii at its size.
+    pub(super) fn outer_radii(&self, w: f32, h: f32) -> [(f32, f32); 4] {
+        resolve_radii(
+            self.radii.clone(),
+            self.env.as_ref().unwrap_or(&NO_ENV),
+            w,
+            h,
+        )
+    }
+
     /// Where the background paints: the border box, the padding box or the
     /// content box, each with its radii less what it is inset by; `None` for
     /// `text`, which the paragraph paints (`text_clip`).

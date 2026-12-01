@@ -19,6 +19,7 @@ const MAX_SIDE: u32 = 8192;
 impl Painter {
     /// A node's content, through its `filter` when it has a chain and the
     /// backend places a picture (a fully transparent box's walk does not).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn box_content(
         &mut self,
         walk: &mut Walk<'_, '_>,
@@ -27,6 +28,7 @@ impl Painter {
         ts: Transform,
         offset: PaintOffset,
         clip_rect: Option<Rect4>,
+        p: &Presented,
     ) {
         // A running transition's list over the row (LLP 1003.002 D8).
         let moving = (walk.scene.filters)(node.id)
@@ -43,7 +45,7 @@ impl Painter {
         );
         let Some(chain) = chain.filter(|_| pw > 0 && ph > 0 && pw <= MAX_SIDE && ph <= MAX_SIDE)
         else {
-            self.content(walk, node, rect, ts, offset, clip_rect);
+            self.content(walk, node, rect, ts, offset, clip_rect, p);
             return;
         };
         // What the chain reads and writes: the box and what it paints past
@@ -65,7 +67,7 @@ impl Painter {
         // A backend that filters on the GPU draws the box's ops through the
         // chain, so its row stays kept (LLP 1172.023.001 D1).
         if self.backend.push_filter(&chain.primitives, region, ts) {
-            self.content(walk, node, rect, ts, offset, clip_rect);
+            self.content(walk, node, rect, ts, offset, clip_rect, p);
             self.backend.pop_filter();
             return;
         }
@@ -73,7 +75,7 @@ impl Painter {
         self.row_refuse();
         if let Some((recorder, inverse)) = self.recording().zip(ts.invert()) {
             let drawing = self.record_layer(|painter| {
-                painter.content(walk, node, rect, ts, offset, clip_rect);
+                painter.content(walk, node, rect, ts, offset, clip_rect, p);
             });
             let normalized = tape::Recorder::default();
             normalized.nest(Rc::new(drawing), inverse);
@@ -126,7 +128,7 @@ impl Painter {
             Box::new(crate::raster::Raster::transparent_at((x0, y0)));
         picture.begin(cw / s, ch / s, s);
         let frame = self.replace_picture_backend(walk.scene.kernel, picture);
-        self.content(walk, node, rect, ts, offset, clip_rect);
+        self.content(walk, node, rect, ts, offset, clip_rect, p);
         let painted = self
             .restore_picture_backend(walk.scene.kernel, frame)
             .finish();

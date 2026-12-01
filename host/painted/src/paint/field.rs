@@ -898,14 +898,17 @@ pub(crate) fn overflow_clip(
     (ox, oy): (Overflow, Overflow),
 ) -> Option<Shape> {
     const FAR: f32 = 1.0e6;
+    let visible = (ox == Overflow::Visible, oy == Overflow::Visible);
+    if visible == (true, true) {
+        return None;
+    }
     let padding = inset_sides(outer, widths);
     let (x, y, w, h) = padding.rect;
-    match (ox == Overflow::Visible, oy == Overflow::Visible) {
-        (true, true) => None,
-        (false, false) => Some(padding),
-        (true, false) => Some(Shape::rect((x - FAR, y, w + 2.0 * FAR, h))),
-        (false, true) => Some(Shape::rect((x, y - FAR, w, h + 2.0 * FAR))),
-    }
+    Some(match visible {
+        (false, false) => padding,
+        (true, _) => Shape::rect((x - FAR, y, w + 2.0 * FAR, h)),
+        (false, true) => Shape::rect((x, y - FAR, w, h + 2.0 * FAR)),
+    })
 }
 
 /// `outer` inset by (top, right, bottom, left), each radius less the two

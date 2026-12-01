@@ -446,6 +446,10 @@ impl BoxPaint {
         shown: &Presented,
         dark: bool,
     ) -> BoxPaint {
+        // No look holds and no press is under way: nothing changes.
+        if shown.looks == [false; 2] && shown.press_background == 0.0 {
+            return self;
+        }
         let look = |state| {
             node.looks()
                 .iter()

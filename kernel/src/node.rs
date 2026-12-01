@@ -43,6 +43,13 @@ impl<'a> NodeRef<'a> {
             && self.props.semantic_element().is_none()
     }
 
+    /// The node's own rows over its structural defaults, borrowed where it
+    /// has none: [`NodeRef::computed_style`] of no inherited rows, but for
+    /// Bold Text's weight.
+    pub fn effective_style(&self) -> std::borrow::Cow<'a, StyleProps> {
+        self.arena.effective_style(self.slot)
+    }
+
     /// This node's [`NodeFacts`].
     pub fn facts(&self) -> NodeFacts<'a> {
         NodeFacts {

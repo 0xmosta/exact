@@ -913,15 +913,16 @@ internal class Player(private val fonts: Map<Int, Font>) {
 
     /** Whether the radii just read are one (rx, ry) at every corner. */
     private fun uniform(): Boolean {
-        for (k in 2 until 8 step 2) if (radii[k] != radii[0] || radii[k + 1] != radii[1]) return false
-        return true
+        val r = radii
+        return r[2] == r[0] && r[3] == r[1] && r[4] == r[0] && r[5] == r[1] && r[6] == r[0] && r[7] == r[1]
     }
 
     /** x y w h then eight radii at `at`; whether every radius is zero. */
     private fun readRRect(b: IntBuffer, at: Int): Boolean {
-        rect.set(f(b, at), f(b, at + 1), f(b, at) + f(b, at + 2), f(b, at + 1) + f(b, at + 3))
+        val x = f(b, at); val y = f(b, at + 1)
+        rect.set(x, y, x + f(b, at + 2), y + f(b, at + 3))
         var square = true
-        for (k in 0 until 8) { radii[k] = f(b, at + 4 + k); if (radii[k] != 0f) square = false }
+        for (k in 0 until 8) { val r = f(b, at + 4 + k); radii[k] = r; if (r != 0f) square = false }
         return square
     }
 

@@ -112,8 +112,9 @@ pub type Rect4 = (f32, f32, f32, f32);
 // once; geometry is evaluated at the published frame with ordinary f32 order.
 struct BoxPaint {
     radii: [Dimension; 4],
-    /// What a radius that is a calculation with a percentage resolves under.
-    env: exact_kernel::Env,
+    /// What a radius that is a calculation with a percentage resolves under;
+    /// `None` when no radius reads the environment.
+    env: Option<exact_kernel::Env>,
     /// CSS `background-clip` (LLP 1077 D6).
     clip: exact_kernel::BackgroundClip,
     corners: Option<exact_kernel::corner::CornerShape>,
@@ -127,6 +128,7 @@ struct BoxPaint {
     /// The ordered backdrop functions, or the winning material's blur.
     backdrop: BackdropFilter,
 }
+#[derive(Clone, Copy)]
 struct BoxGeometry {
     outer: Shape,
     content: Rect4,
@@ -145,13 +147,22 @@ impl BoxGeometry {
 }
 impl BoxPaint {
     fn capture(node: &NodeRef<'_>, kernel: &Kernel, dark: bool) -> Self {
-        let effective = node.computed_style(exact_kernel::StyleMask::EMPTY);
-        let s = &effective;
+        let effective = node.effective_style();
+        let s = &*effective;
         let widths = s.border_widths();
-        let current = node.computed_row(StyleId::TextColor, |s| s.text_color);
-        let colors = s.border_colors(current);
-        // A length may read the safe area where the box is (LLP 1123 D9)
-        let env = kernel.env_of(node.id);
+        // `currentcolor`, read only when a drawn side, the background or a shadow takes it.
+        let current =
+            std::cell::LazyCell::new(|| node.computed_row(StyleId::TextColor, |s| s.text_color));
+        let fill = s.background_color.unwrap_or_else(|| *current);
+        let colors = match widths.iter().any(|w| *w > 0.0) {
+            true => s.border_colors(*current).map(|c| rgba(c.resolve(dark))),
+            false => [[0; 4]; 4],
+        };
+        let (radii, env) = border::radii(node, kernel, s);
+        // A background the author did not write is the contrast palette's.
+        let contrast = (!s.written.has(StyleId::BackgroundColor))
+            .then(look::contrast)
+            .flatten();
         // Layout resolves percentage padding against the containing block's width.
         let (left, top, right, bottom) = kernel.resolved_padding(node.key).unwrap_or_default();
         // @ref LLP 1053.000 D4 — a material wins over `backdrop-filter`; a
@@ -162,14 +173,8 @@ impl BoxPaint {
                 .expect("the schema declares ultra-thin")
         });
         Self {
-            radii: [
-                s.border_radius_top_left.clone(),
-                s.border_radius_top_right.clone(),
-                s.border_radius_bottom_right.clone(),
-                s.border_radius_bottom_left.clone(),
-            ]
-            .map(|d| d.resolve(&env)),
-            env: env.clone(),
+            radii,
+            env,
             corners: Some(s.rare.corner_shape).filter(|c| !c.is_round()),
             clip: s.background_clip,
             widths,
@@ -179,17 +184,16 @@ impl BoxPaint {
                 s.border_style_bottom,
                 s.border_style_left,
             ],
-            colors: colors.map(|c| rgba(c.resolve(dark))),
-            background: match (look::contrast(), material) {
+            colors,
+            background: match (contrast, material) {
                 (Some(palette), _)
-                    if !s.written.has(StyleId::BackgroundColor)
-                        && s.background_color.is_some_and(|c| c.resolve(dark).a() != 0) =>
+                    if s.background_color.is_some_and(|c| c.resolve(dark).a() != 0) =>
                 {
                     palette.window
                 }
                 // The material's tint (a glass's `-exact-glass-tint` in place of the table's) where the
                 // author painted no background, as the web's rule sits under an inline one (LLP 1053.000 D4).
-                (_, Some(m)) if s.background_color.unwrap_or(current).resolve(dark).a() == 0 => {
+                (_, Some(m)) if fill.resolve(dark).a() == 0 => {
                     if m.ios.starts_with("glass") && s.written.has(StyleId::GlassTint) {
                         rgba(s.rare.glass_tint.resolve(dark))
                     } else if dark {
@@ -198,10 +202,13 @@ impl BoxPaint {
                         m.light
                     }
                 }
-                _ => rgba(s.background_color.unwrap_or(current).resolve(dark)),
+                _ => rgba(fill.resolve(dark)),
             },
             gradients: gradient::Captured::capture(s, dark),
-            shadows: shadow::ShadowPaint::capture(s, rgba(current.resolve(dark)), dark),
+            shadows: match s.box_shadow.shadows() {
+                [] => Vec::new(),
+                _ => shadow::ShadowPaint::capture(s, rgba(current.resolve(dark)), dark),
+            },
             backdrop: material.map_or_else(
                 || s.backdrop_filter.clone(),
                 |m| BackdropFilter(vec![BackdropOp::Blur(m.blur)]),
@@ -216,11 +223,7 @@ impl BoxPaint {
         BoxGeometry {
             inset: (pad[3] + widths[3], pad[0] + widths[0]),
             bleed: [0.0; 4],
-            outer: Shape::elliptical(
-                rect,
-                border::resolve_radii(self.radii.clone(), &self.env, w, h),
-            )
-            .with_corners(self.corners),
+            outer: Shape::elliptical(rect, self.outer_radii(w, h)).with_corners(self.corners),
             content: (
                 x + widths[3] + pad[3],
                 y + widths[0] + pad[0],
@@ -970,6 +973,8 @@ impl Painter {
             hit_parent
         } else if layer.transform() {
             hit_parent.pre_translate(p.layout[0], p.layout[1])
+        } else if !hit_p.moves() {
+            hit_parent
         } else {
             hit_parent.pre_concat(hit_p.transform((x, y, w, h), origin))
         };
@@ -1063,7 +1068,7 @@ impl Painter {
         );
         if !hidden {
             self.without_grid(transformed, |painter| {
-                painter.box_content(walk, &node, rect, ts, offset, clip_rect);
+                painter.box_content(walk, &node, rect, ts, offset, clip_rect, &p);
             });
         }
         if pushed_block {
@@ -1096,6 +1101,7 @@ impl Painter {
         self.layer_close(layer);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn content(
         &mut self,
         walk: &mut Walk<'_, '_>,
@@ -1104,14 +1110,14 @@ impl Painter {
         ts: Transform,
         offset: PaintOffset,
         clip_rect: Option<Rect4>,
+        shown: &Presented,
     ) {
         let owner = walk.boxes.len() - 1;
         let paints_self = paints(walk.scene.kernel, node.id, walk.reveal);
-        let shown = (walk.scene.presented)(node.id);
         // States follow motion (LLP 1061 D7, LLP 1121 D8).
         let mut paint = BoxPaint::capture(node, walk.scene.kernel, self.dark)
             .presented(&shown.colors)
-            .states(node, &shown, self.dark)
+            .states(node, shown, self.dark)
             .grouped(walk, node.id, self.dark);
         self.split_row(node, &mut paint);
         if self.bare(node) {
@@ -1120,12 +1126,15 @@ impl Painter {
         self.clipped = Some((node.id, paint.background));
         let mut geometry = paint.geometry(rect);
         // @ref LLP 1063 — a layout transition's size is the surface's alone, as a reach is (LLP 1123 D13).
-        let mut surface = paint.geometry(grid::outward(
+        let mut surface = match grid::outward(
             shown.reached(shown.surface(rect)),
             shown.reach,
             ts,
             self.scale,
-        ));
+        ) {
+            same if same == rect => geometry,
+            other => paint.geometry(other),
+        };
         self.flight_geometry(node, &mut geometry);
         self.flight_geometry(node, &mut surface);
         // A text node still walks its runs so a visible inline paints.
@@ -1141,7 +1150,7 @@ impl Painter {
             self.extension_strip(
                 kernel,
                 node,
-                &shown,
+                shown,
                 paint.background,
                 surface.outer.rect,
                 rect,
@@ -1231,7 +1240,7 @@ impl Painter {
                     let sheet = node.style.mask.has(StyleId::TintColor)
                         && !node.style.written.has(StyleId::TintColor);
                     let ink = if sheet {
-                        image_tint(node, &shown, self.dark)
+                        image_tint(node, shown, self.dark)
                     } else {
                         presented_color(walk, node, self.dark)
                     };

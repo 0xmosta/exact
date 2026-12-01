@@ -198,10 +198,15 @@ impl Dimension {
     /// padding) reads.
     pub fn at_basis(&self, env: &Env, basis: f32) -> f32 {
         let basis = f64::from(basis);
-        match self.resolve(env) {
-            Dimension::Points(v) => v,
-            Dimension::Percent(p) => calc::narrow(basis * f64::from(p) / 100.0),
-            Dimension::Calc(p, x) => calc::narrow(basis * f64::from(p) / 100.0 + f64::from(x)),
+        // A length that reads no environment is resolved already: a painted radius, each frame.
+        let resolved = match self {
+            Dimension::Points(_) | Dimension::Percent(_) | Dimension::Calc(..) => None,
+            _ => Some(self.resolve(env)),
+        };
+        match resolved.as_ref().unwrap_or(self) {
+            Dimension::Points(v) => *v,
+            Dimension::Percent(p) => calc::narrow(basis * f64::from(*p) / 100.0),
+            Dimension::Calc(p, x) => calc::narrow(basis * f64::from(*p) / 100.0 + f64::from(*x)),
             Dimension::Compare(c) => calc::narrow(c.wide(env, Some(basis)).unwrap_or(0.0)),
             _ => 0.0,
         }
