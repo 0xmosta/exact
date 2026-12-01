@@ -634,12 +634,13 @@ extension NodeView {
     }
 }
 
-#if os(macOS)
 extension CGContext {
     /// Only the shadow of `path`, at CSS's offset and blur: the shape is
     /// filled far off to the left (outside any clip a caller set) and its
     /// shadow is offset back. Shadow metrics use unflipped base space:
-    /// points in an AppKit draw context, pixels in a bitmap context.
+    /// points in an AppKit draw context, pixels in a bitmap context. The Mac's
+    /// captures and the agent's `sample` draw shadows so, since Core
+    /// Animation's CPU renderer leaves them out.
     func castShadow(_ path: CGPath, offset: CGSize, blur: CGFloat, color: CGColor, rule: CGPathFillRule, scale: CGFloat = 1) {
         let box = path.boundingBoxOfPath
         let away = 2 * (box.width + box.height) + 4 * blur + 1000
@@ -650,4 +651,3 @@ extension CGContext {
         fillPath(using: rule)
     }
 }
-#endif

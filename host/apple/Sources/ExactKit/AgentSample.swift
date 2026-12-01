@@ -1,6 +1,7 @@
 // @ref LLP 1100 D12. Core Animation composites in a floating-point bitmap,
 // including supplied frames at the layers the render server normally draws.
-// On iOS 27 render(in:) still clips native extended-range gradients and omits shadows.
+// On iOS 27 render(in:) clips a gradient's extended-range colors and leaves a
+// layer's shadow out: `standInForTheRenderer` draws both itself.
 import AVFoundation
 import CoreImage
 import QuartzCore
@@ -469,6 +470,14 @@ extension Agent {
             }
         }
         #endif
+        #if os(iOS) || os(tvOS)
+        standInForTheRenderer(in: layer, scale: scale, restore: &restore) { shown in
+            let inRoot = shown.convert(shown.bounds, to: layer)
+            guard !inRoot.isNull, !inRoot.isInfinite else { return true }
+            let inBitmap = inRoot.applying(baseCTM).insetBy(dx: -2, dy: -2)
+            return pixelRects.contains { inBitmap.intersects($0) }
+        }
+        #endif
         let values = read()
         func affectsSampledPixels(_ probe: SampleProbe) -> Bool {
             // A probe rendered as a sublayer of `probe.layer` (such as a masked grouped member's stand)
@@ -525,6 +534,80 @@ extension Agent {
         }
         return ["space": "extended-linear-srgb", "values": result]
     }
+
+    #if os(iOS) || os(tvOS)
+    /// What Core Animation's CPU renderer leaves out of `root` as `sample` renders it (iOS 27): a contentless layer's
+    /// shadow, and a gradient's colors past SDR white, which it clips. Each such layer whose box `reaches` a sampled pixel
+    /// shows a picture of what it draws, made in extended linear sRGB at `scale`, until `restore` runs: a caster its
+    /// shadow, under its own sublayers and inside its mask, and a gradient itself, drawn by Core Animation with every
+    /// color divided by the brightest component and brought back up in linear light.
+    private func standInForTheRenderer(in root: CALayer, scale: CGFloat, restore: inout [() -> Void], reaches: (CALayer) -> Bool) {
+        guard let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) else { return }
+        func visit(_ shown: CALayer) {
+            guard !shown.isHidden, shown.opacity > 0 else { return }
+            for child in shown.sublayers ?? [] { visit(child) }
+            if shown.shadowOpacity > 0, shown.contents == nil, let path = shown.shadowPath, let color = shown.shadowColor, reaches(shown),
+               let picture = Self.picture(of: shown.bounds, scale: scale, in: linear, draw: { ctx in
+                   ctx.setAlpha(CGFloat(shown.shadowOpacity))
+                   ctx.castShadow(path, offset: shown.shadowOffset, blur: shown.shadowRadius * 2, color: color, rule: .winding, scale: scale)
+               }) {
+                let stand = CALayer(), opacity = shown.shadowOpacity
+                stand.frame = shown.bounds
+                stand.contents = picture
+                shown.insertSublayer(stand, at: 0)
+                shown.shadowOpacity = 0
+                restore.append { stand.removeFromSuperlayer(); shown.shadowOpacity = opacity }
+            }
+            guard let gradient = shown as? CAGradientLayer, gradient.sublayers?.isEmpty ?? true,
+                  let colors = gradient.colors as? [CGColor], reaches(gradient) else { return }
+            let converted = colors.compactMap { $0.converted(to: linear, intent: .defaultIntent, options: nil)?.components }
+            let head = converted.compactMap { $0.prefix(3).max() }.max() ?? 1
+            guard converted.count == colors.count, converted.allSatisfy({ $0.count == 4 }), head > 1 else { return }
+            let copy = CAGradientLayer()
+            copy.bounds = gradient.bounds
+            copy.type = gradient.type
+            copy.startPoint = gradient.startPoint
+            copy.endPoint = gradient.endPoint
+            copy.locations = gradient.locations
+            copy.colors = converted.compactMap { CGColor(colorSpace: linear, components: [$0[0] / head, $0[1] / head, $0[2] / head, $0[3]]) }
+            guard let picture = Self.picture(of: gradient.bounds, scale: scale, in: linear, gain: head, draw: { copy.render(in: $0) }) else { return }
+            let stand = CALayer()
+            stand.frame = gradient.bounds
+            stand.contents = picture
+            stand.cornerRadius = gradient.cornerRadius
+            stand.cornerCurve = gradient.cornerCurve
+            stand.maskedCorners = gradient.maskedCorners
+            stand.masksToBounds = gradient.cornerRadius > 0
+            gradient.colors = nil
+            gradient.insertSublayer(stand, at: 0)
+            restore.append { stand.removeFromSuperlayer(); gradient.colors = colors }
+        }
+        visit(root)
+    }
+
+    /// A picture of `rect`, a layer's bounds, at `scale` pixels a point in `space` with float components: what `draw`
+    /// draws there, y down, its color multiplied by `gain`. Nil past 16M pixels.
+    private static func picture(of rect: CGRect, scale: CGFloat, in space: CGColorSpace, gain: CGFloat = 1, draw: (CGContext) -> Void) -> CGImage? {
+        let w = Int((rect.width * scale).rounded(.up)), h = Int((rect.height * scale).rounded(.up))
+        guard w > 0, h > 0, w * h <= 1 << 24,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 32, bytesPerRow: w * 16, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+                                      | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: scale, y: -scale)
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        draw(ctx)
+        if gain != 1, let data = ctx.data {
+            let px = data.assumingMemoryBound(to: Float.self), g = Float(gain)
+            for i in stride(from: 0, to: w * h * 4, by: 4) {
+                px[i] *= g
+                px[i + 1] *= g
+                px[i + 2] *= g
+            }
+        }
+        return ctx.makeImage()
+    }
+    #endif
 
     #if os(macOS)
     private typealias CollectedSamples = (pictures: [SamplePicture], glassContainers: [GlassContainerSample])

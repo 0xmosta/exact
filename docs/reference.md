@@ -3079,9 +3079,10 @@ unavailable backdrop: opaque content samples normally while bare or
 translucent glass pixels refuse. Inside a glass group (`NSGlassEffectContainerView`),
 direct glass members composite above ordinary group siblings and potential merge bridges
 within `spacing` refuse conservatively. If a point needs missing pixels, the reply
-names the node and the reason. An opaque cover can still be sampled. On iOS 27
-the layer renderer clips native extended-range gradients and omits layer
-shadows.
+names the node and the reason. An opaque cover can still be sampled. On iOS,
+where Core Animation's layer renderer clips a gradient's extended-range colors
+and leaves box shadows out, the host draws both itself, so a sample reads them
+as the screen shows them.
 
 On iOS and the JS web target, `check` and `verify` count the part of
 `-exact-hit-slop` that accepts a press. A clip cuts that region, and a front
