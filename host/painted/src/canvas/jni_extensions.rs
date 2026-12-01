@@ -330,6 +330,19 @@ macro_rules! canvas_jni_extensions {
             with(|h| h.orientation_applied(&applied, conflict == JNI_TRUE, line.as_deref()));
         }
 
+        /// Whether a native extension currently holds warm OTA replacement
+        /// (`ExtensionContext.holdReplacement`, LLP 1030.003 D5).
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_holdReplacement(
+            env: *mut JNIEnv,
+            _class: jclass,
+            key: jstring,
+            held: jboolean,
+        ) {
+            let key = $crate::canvas::field::text(env, key);
+            with(|h| h.hold_replacement(&key, held == JNI_TRUE));
+        }
+
         /// Activity visibility and process execution eligibility (LLP 1133.033 D2).
         #[no_mangle]
         pub unsafe extern "system" fn Java_dev_exact_canvas_Native_hidden(

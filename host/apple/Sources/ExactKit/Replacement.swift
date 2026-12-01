@@ -210,12 +210,46 @@ package final class ReplacementQueue {
     private var observer: CFRunLoopObserver?
     private var scheduled = false
     private var changedSinceAttempt = false
+    /// Live sessions whose mounted tree currently sets `deliveryHold=true` (LLP 1030.003 D5).
+    private var heldSessions: Set<ObjectIdentifier> = []
+    /// Active Exact package sessions holding warm replacements (`"label:key"`).
+    private var packageHolds: Set<String> = []
+    private var packageHoldObserver: NSObjectProtocol?
 
     init(_ app: ExactApp) {
         self.app = app
+        packageHoldObserver = NotificationCenter.default.addObserver(forName: Notification.Name("exact.replacement.hold"), object: nil, queue: nil) { [weak self] note in
+            guard let info = note.object as? [String: Any],
+                  let session = info["session"] as? String, let key = info["key"] as? String,
+                  let held = info["held"] as? Bool else { return }
+            let token = "\(session):\(key)"
+            let apply = { [weak self] in
+                guard let self else { return }
+                if held {
+                    packageHolds.insert(token)
+                } else if packageHolds.remove(token) != nil {
+                    changed()
+                }
+            }
+            if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
+        }
         #if os(macOS)
         watchInput()
         #endif
+    }
+
+    deinit {
+        if let packageHoldObserver { NotificationCenter.default.removeObserver(packageHoldObserver) }
+    }
+
+    /// Record whether `session`'s mounted tree holds warm OTA replacement (`deliveryHold=true`).
+    func setSessionHold(_ session: ExactSession, _ held: Bool) {
+        let id = ObjectIdentifier(session)
+        if held {
+            heldSessions.insert(id)
+        } else if heldSessions.remove(id) != nil {
+            changed()
+        }
     }
 
     /// Apply now, or keep `attempt` until no interaction holds it and try it
@@ -262,6 +296,11 @@ package final class ReplacementQueue {
 
     /// A session went: the held candidate is dropped once none it was held for is left.
     func destroyed(_ session: ExactSession) {
+        let removedSession = heldSessions.remove(ObjectIdentifier(session)) != nil
+        let prefix = "\(session.label):"
+        let before = packageHolds.count
+        packageHolds = packageHolds.filter { !$0.hasPrefix(prefix) }
+        if removedSession || packageHolds.count != before { changed() }
         guard let held = candidate,
               !held.sessions.contains(where: { $0.session.map { $0 !== session && $0.state != .destroyed } ?? false })
         else { return }
@@ -357,6 +396,7 @@ package final class ReplacementQueue {
             if transitioning((root as? UIWindow)?.rootViewController) { return "gesture" }
             #endif
         }
+        if sessions.contains(where: { heldSessions.contains(ObjectIdentifier($0)) }) || !packageHolds.isEmpty { return "app" }
         return nil
     }
 

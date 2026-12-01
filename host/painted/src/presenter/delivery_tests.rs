@@ -1365,3 +1365,49 @@ fn a_touch_the_reader_took_holds_a_replacement_until_the_finger_lifts() {
     assert_eq!(held, ReloadResult::Held("pointer"));
     assert!(p.set_touching(false));
 }
+
+#[test]
+fn delivery_hold_and_package_hold_defer_replacement_with_app_reason() {
+    let before = crate::test_plan(
+        "component App\n  state active = true\n  action release\n    active = false\n  view\n    column width=200 height=200\n      button press=release testId=\"release\"\n        text \"before\"\n      column display=\"none\"\n        column deliveryHold=active\n          text \"hidden holder\"\n",
+    );
+    let after =
+        crate::test_plan("component App\n  view\n    text \"after\" width=200 height=200\n");
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &before,
+        (),
+        (240., 200.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    // Mounted `deliveryHold=true` under `display: none` holds warm reload with "app".
+    let held = p.reload(&after, ()).unwrap();
+    assert_eq!(held, ReloadResult::Held("app"));
+    p.run_commands(|| ());
+    assert_eq!(p.replacement_pending(), Some("app"));
+    // Clearing `deliveryHold` lets the queued reload apply.
+    let btn = p
+        .host()
+        .kernel()
+        .node_by_key(p.host().kernel().find_by_test_id("release")[0])
+        .unwrap()
+        .id;
+    p.host_mut()
+        .runner_mut()
+        .dispatch(btn, exact_runner::Event::Press)
+        .unwrap();
+    p.run_commands(|| ());
+    assert_eq!(p.replacement_pending(), None);
+
+    // A native package hold defers reload with "app" until released.
+    assert!(!p.set_package_hold("recording:recording".into(), true));
+    let held = p.reload(&before, ()).unwrap();
+    assert_eq!(held, ReloadResult::Held("app"));
+    assert_eq!(p.replacement_pending(), Some("app"));
+    assert!(p.set_package_hold("recording:recording".into(), false));
+    p.run_commands(|| ());
+    assert_eq!(p.replacement_pending(), None);
+}

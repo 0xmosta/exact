@@ -72,7 +72,10 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
     }
 
     private fun error(code: String) = JSONObject().put("error", code)
-    private fun announce() = context.changed("recording.mediaRecorderState")
+    private fun announce() {
+        context.changed("recording.mediaRecorderState")
+        context.holdReplacement(recorders.values.any { it.state != "inactive" }, "recording")
+    }
 
     override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) = later(name, args, null, Cause.none, reply)
 
@@ -288,6 +291,7 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
     override fun dispose(ids: List<String>) { ids.mapNotNull { recorders[it] }.forEach { it.finish("requested", null) {} } }
 
     override fun destroy(done: () -> Unit) {
+        context.holdReplacement(false, "recording")
         meters.values.forEach { it.stop() }
         val left = recorders.values.toList()
         if (left.isEmpty()) return done()

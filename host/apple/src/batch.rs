@@ -95,6 +95,8 @@ pub struct Batch {
     /// Whether the app must finish work an answer started, when that
     /// changed (`Host::finish_moved`).
     pub must_finish: Option<bool>,
+    /// Whether any mounted element holds warm OTA replacement (`Host::delivery_hold_moved`).
+    pub delivery_hold: Option<bool>,
     /// Every navigation root's tabs, a JSON array, when they changed
     /// (`Host::navigation_shapes`, LLP 1115.001 D11).
     pub root_tabs: Option<String>,
@@ -460,6 +462,7 @@ impl Batch {
             && self.wakelock.is_none()
             && self.orientationlock.is_none()
             && self.must_finish.is_none()
+            && self.delivery_hold.is_none()
             && self.root_tabs.is_none()
             && self.route_inspectors.is_none()
     }
@@ -1208,6 +1211,9 @@ impl Batch {
         }
         if let Some(must) = self.must_finish {
             let _ = write!(s, ",\"mustFinish\":{must}");
+        }
+        if let Some(held) = self.delivery_hold {
+            let _ = write!(s, ",\"deliveryHold\":{held}");
         }
         if let Some(warning) = &self.budget_warning {
             s.push_str(",\"budgetWarning\":");

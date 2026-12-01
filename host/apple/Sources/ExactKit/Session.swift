@@ -1175,7 +1175,7 @@ public final class ExactSession {
         defer { if let timed, timed === sampler { timed.batch(batch.seq, ms: outermost ? (CACurrentMediaTime() - began) * 1000 : 0) }; reportAlerts(batch); logJournal(batch.journal); relayStore(batch) }
         defer { if outermost { recordFrameHealthApply(batch, began: began) } }
         if batch.facts { app.buildFactsMoved() } // the app's own `setMode` or `setRootFontSize` (LLP 1122 D4)
-        if let must = batch.mustFinish { finishHold.moved(must) }
+        if let must = batch.mustFinish { finishHold.moved(must) }; if let held = batch.deliveryHold { app.replacements.setSessionHold(self, held) }
         HostLog.capabilities(self, batch)
         if let beneath = batch.beneath { routerBeneath = beneath }
         for op in outputs.routers where op.payload["top"] != nil { routerOp = op.payload; presenter.armFragment(op.payload["activation"]); NavigationMarks.shared.routerChanged(self, payload: op.payload, input: batch.input) } // a scroll to its fragment, which the runner's `scrollToFragment` makes (LLP 1153 D5)

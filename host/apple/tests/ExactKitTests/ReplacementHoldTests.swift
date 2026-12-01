@@ -784,5 +784,35 @@ final class ReplacementHoldTests: XCTestCase {
         XCTAssertEqual(life.ended, [.dropped])
         XCTAssertNil(app.replacements.reason)
     }
+
+    func testDeliveryHoldBatchHoldsReplacementAndNowBypasses() throws {
+        let say = { (json: String) in Batch.decode(Data(json.utf8)) }
+        XCTAssertEqual(say(#"{"ops":[],"deliveryHold":true}"#).deliveryHold, true)
+        XCTAssertFalse(session.changesNothing(say(#"{"ops":[],"deliveryHold":true}"#)))
+        session.apply(say(#"{"ops":[],"deliveryHold":true}"#))
+        XCTAssertEqual(app.replacements.interactionHold, "app")
+        XCTAssertEqual(app.apply(try after()), .held("app"))
+        waitForMainQueue()
+        XCTAssertEqual(label(), "before")
+        // A manual `now: true` reload bypasses `"app"` holds.
+        XCTAssertEqual(app.applyTogether(try after(), label: "reload", resolver: app.resolver, token: 0, now: true) { true }, .applied)
+        XCTAssertEqual(label(), "after")
+        // Re-hold and verify clearing `deliveryHold` resumes a held warm replacement.
+        session.apply(say(#"{"ops":[],"deliveryHold":true}"#))
+        XCTAssertEqual(app.apply(try fixturePlan("REPLACEMENT_HOLD")), .held("app"))
+        session.apply(say(#"{"ops":[],"deliveryHold":false}"#))
+        waitFor("the replacement after deliveryHold clears") { label() == "before" }
+    }
+
+    func testPackageNotificationHoldHoldsReplacementUntilReleased() throws {
+        let note = Notification.Name("exact.replacement.hold")
+        NotificationCenter.default.post(name: note, object: ["session": session.label, "key": "calls", "held": true])
+        XCTAssertEqual(app.replacements.interactionHold, "app")
+        XCTAssertEqual(app.apply(try after()), .held("app"))
+        waitForMainQueue()
+        XCTAssertEqual(label(), "before")
+        NotificationCenter.default.post(name: note, object: ["session": session.label, "key": "calls", "held": false])
+        waitFor("the replacement after package hold releases") { label() == "after" }
+    }
 }
 #endif

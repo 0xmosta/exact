@@ -43,6 +43,7 @@ public final class RecordingModule: ExactPackage {
     private var next = 0
 
     public init(context: ExactPackageContext) { self.context = context }
+    deinit { context.holdReplacement(false, key: "recording") }
 
     /// The synthetic signal at step `i` (one step a 50 ms of the session clock): the recorder's formula (§10).
     static func synthetic(_ i: Int) -> Double {
@@ -105,7 +106,10 @@ public final class RecordingModule: ExactPackage {
 
     var now: Double { context.now() }
 
-    private func announce() { context.changed("recording.mediaRecorderState") }
+    private func announce() {
+        context.holdReplacement(recorders.values.contains { $0.state != "inactive" }, key: "recording")
+        context.changed("recording.mediaRecorderState")
+    }
 
     // MARK: recorders
 

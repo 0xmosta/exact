@@ -468,3 +468,43 @@ fn a_splits_list_under_a_sheet_is_shown_but_not_live() {
     );
     assert_eq!(super::holders(&r), vec![id]);
 }
+
+#[test]
+fn delivery_hold_is_mounted_scoped_even_when_hidden() {
+    let source = r#"component App
+  state shown = true
+  state mounted = true
+  state active = true
+  action toggleShown
+    shown = not shown
+  action toggleMounted
+    mounted = not mounted
+  action toggleActive
+    active = not active
+  view
+    column
+      button press=toggleShown testId="shown"
+        text "shown"
+      button press=toggleMounted testId="mounted"
+        text "mounted"
+      button press=toggleActive testId="active"
+        text "active"
+      column display=(shown ? "flex" : "none")
+        if mounted
+          column testId="holder" deliveryHold=active
+            text "in call"
+"#;
+    let mut r = boot_source(source);
+    assert!(r.delivery_held());
+    // Hiding the subtree (`display: none`) must keep the hold active.
+    press(&mut r, "shown");
+    assert!(r.delivery_held());
+    // Turning the prop false releases the hold.
+    press(&mut r, "active");
+    assert!(!r.delivery_held());
+    press(&mut r, "active");
+    assert!(r.delivery_held());
+    // Unmounting the element releases the hold.
+    press(&mut r, "mounted");
+    assert!(!r.delivery_held());
+}

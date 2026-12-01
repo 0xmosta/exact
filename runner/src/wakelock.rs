@@ -53,6 +53,28 @@ pub fn holders<D: DataSource>(runner: &Runner<D>) -> Vec<ViewId> {
         .collect()
 }
 
+/// Mounted nodes that hold warm OTA replacement now (`deliveryHold=true`,
+/// LLP 1030.003 D5, #2392), in tree order. Intentionally mounted-scoped rather
+/// than displayed-scoped so an ongoing call or dictation in an unselected tab
+/// or covered route continues holding until unmounted or flipped to `false`.
+pub fn delivery_holders<D: DataSource>(runner: &Runner<D>) -> Vec<ViewId> {
+    let kernel = runner.kernel();
+    if !kernel.has_prop(PropId::DeliveryHold) {
+        return Vec::new();
+    }
+    kernel.preorder_where(&kernel.roots(), |_, props| {
+        props.bool(PropId::DeliveryHold) == Some(true)
+    })
+}
+
+impl<D: DataSource> Runner<D> {
+    /// Whether any mounted element in this session holds warm OTA replacement
+    /// (`deliveryHold=true`, LLP 1030.003 D5).
+    pub fn delivery_held(&self) -> bool {
+        !delivery_holders(self).is_empty()
+    }
+}
+
 /// Whether `id` is displayed (the module's rule), `open` holding the
 /// top-layer boxes the host shows.
 pub(crate) fn displayed(kernel: &Kernel, open: &Scrolled, id: ViewId) -> bool {

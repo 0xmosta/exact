@@ -50,9 +50,13 @@ public final class SpeechRecognitionModule: ExactPackage {
     private var next = 0
 
     public init(context: ExactPackageContext) { self.context = context }
+    deinit { context.holdReplacement(false, key: "speech-recognition") }
 
     func say(_ line: String) { context.log("speech-recognition: \(line)") }
-    func announce() { context.changed("speech-recognition.speechRecognitionState") }
+    func announce() {
+        context.holdReplacement(recognitions.values.contains { $0.state != "ended" }, key: "speech-recognition")
+        context.changed("speech-recognition.speechRecognitionState")
+    }
 
     // MARK: the names
 

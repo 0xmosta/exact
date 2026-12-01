@@ -104,9 +104,12 @@ class CallsModule(context: ExtensionContext) : ExactExtension(context) {
     }
 
     override fun destroy(done: () -> Unit) {
+        context.holdReplacement(false, "calls")
         if (live?.get() === this) live = null
         done()
     }
+
+    private fun updateHold() = context.holdReplacement(calls.values.any { it.entry.optString("state") != "ended" }, "calls")
 
     /** The person's act, as the list's declared choice. */
     internal fun choose(id: String, choice: String) {
@@ -153,6 +156,7 @@ class CallsModule(context: ExtensionContext) : ExactExtension(context) {
         }
         // An entry gone from the list without our seeing it end has ended.
         for (id in calls.keys.filter { it !in seen }) calls[id]?.let { call -> work.launch { ended(id, call, JSONObject().put("endedReason", "remote")) } }
+        updateHold()
     }
 
     private fun callType(e: JSONObject) =
@@ -160,6 +164,7 @@ class CallsModule(context: ExtensionContext) : ExactExtension(context) {
 
     private suspend fun ended(id: String, call: Live, e: JSONObject) {
         calls.remove(id)
+        updateHold()
         if (!call.asked.remove("end-person")) {
             val cause = when (e.optString("endedReason")) {
                 "local" -> DisconnectCause.LOCAL

@@ -65,8 +65,13 @@ final class VideoTracks: ExactTrackOwner {
     }
 
     func owns(_ id: String?) -> Bool { id.map { tracks[$0] != nil } ?? false }
+    var hasLiveTracks: Bool { tracks.values.contains { $0.readyState == "live" } }
     private func say(_ line: String) { context.log("media-capture: \(line)") }
-    private func announce() { context.changed("media-capture.mediaStreamTrack"); disclose() }
+    private func announce() {
+        context.holdReplacement(hasLiveTracks, key: "media-capture-video")
+        context.changed("media-capture.mediaStreamTrack")
+        disclose()
+    }
     /// Under the agent, each track for `state.extensions` (§9, Disclosure): its device, settings, consumers' origins,
     /// lease and mute.
     private func disclose() {

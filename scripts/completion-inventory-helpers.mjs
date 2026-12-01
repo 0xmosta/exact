@@ -30,7 +30,7 @@ export function helperClassifications(group) {
       "Contrast::keyword DisplayMode::keyword even_segments Fold::validate Gamut::keyword Geometry::field Geometry::of Geometry::restore Hover::keyword " +
       "Pointer::keyword Posture::from_bits Posture::from_keyword Posture::keyword Preferences::bits Preferences::color_scheme Preferences::from_bits ScreenReader::from_bits ScreenReader::keyword Update::keyword " +
       "Viewport::field Viewport::sized Viewport::validate"],
-    ["runner:runner/src/wakelock.rs", "bound bound_prop holders"],
+    ["runner:runner/src/wakelock.rs", "bound bound_prop delivery_holders holders Runner::delivery_held"],
   ]),
   group("picker results", ["one-shot"], "current picker/share request and its app file roots", "UI-owned",
     "The named public runner-crate source is the picker results API or its value/admission helper. host/painted/src/picker.rs configures app file roots and copies/selects paths for the current picker/share. Persistent copies are separate from the UI continuation receiving them.", [

@@ -645,8 +645,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationBack" | "navigationBar" | "navigationInspector" => AttrTarget::Prop(p(name)),
         // @ref LLP 1125 D11 — the Screen Wake Lock API's one type, on any element.
         "wakelock" => AttrTarget::Prop(p("wakelock")),
-        // @ref LLP 1133.029 D1 — the Screen Orientation API's lock types, on any element.
-        "orientationlock" => AttrTarget::Prop(p("orientationlock")),
+        // @ref LLP 1133.029 D1, LLP 1030.003 D5 — orientation lock and mounted delivery hold, on any element.
+        "orientationlock" | "deliveryHold" => AttrTarget::Prop(p(name)),
         "navigationSource" | "sharedElement" | "arrangement" => AttrTarget::Prop(p(name)),
         // @ref LLP 1013.002 D1 — where the element is shown, by a destination's `id`.
         "portal" => AttrTarget::Prop(p("portal")),

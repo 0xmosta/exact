@@ -69,7 +69,10 @@ class SpeechRecognitionModule(context: ExtensionContext) : ExactExtension(contex
     private var next = 0
 
     internal fun say(line: String) = context.log("speech-recognition: $line")
-    internal fun announce() = context.changed("speech-recognition.speechRecognitionState")
+    internal fun announce() {
+        context.changed("speech-recognition.speechRecognitionState")
+        context.holdReplacement(recognitions.values.any { it.state != "ended" }, "speech-recognition")
+    }
     private fun error(code: String) = JSONObject().put("error", code)
 
     private fun noInfo() = JSONObject().put("id", "").put("leavesDevice", false).put("finalCount", 0).put("transcript", JSONObject.NULL)
@@ -374,6 +377,7 @@ class SpeechRecognitionModule(context: ExtensionContext) : ExactExtension(contex
     }
 
     override fun destroy(done: () -> Unit) {
+        context.holdReplacement(false, "speech-recognition")
         val live = recognitions.values.filter { it.state != "ended" }
         if (live.isEmpty()) return done()
         var left = live.size

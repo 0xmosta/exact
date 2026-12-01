@@ -114,7 +114,7 @@ extension ExactSession {
     /// finish (`Holds.swift`). Its timer deadline is the caller's to compare. Its alerts and
     /// journal lines are no change: a caller that skips it logs them (`logSkipped`).
     func changesNothing(_ batch: Batch) -> Bool {
-        showsNothing(batch) && batch.orientation == nil && batch.error == nil && batch.wakelock == nil && batch.mustFinish == nil
+        showsNothing(batch) && batch.orientation == nil && batch.error == nil && batch.wakelock == nil && batch.mustFinish == nil && batch.deliveryHold == nil
     }
     /// A skipped batch's alerts and journal lines, written as `apply` writes them (LLP 1171 D1: never dropped).
     func logSkipped(_ batch: Batch) {

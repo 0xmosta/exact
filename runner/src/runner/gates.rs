@@ -56,6 +56,7 @@ impl<D: DataSource> Runner<D> {
             || self.store.has_announced()
             || self.kernel.has_prop(exact_kernel::PropId::Wakelock)
             || self.kernel.has_prop(exact_kernel::PropId::Orientationlock)
+            || self.kernel.has_prop(exact_kernel::PropId::DeliveryHold)
         {
             return None;
         }

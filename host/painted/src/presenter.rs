@@ -274,6 +274,8 @@ pub struct Presenter<D: DataSource> {
     /// A touch is down on the shell's view, by its own word
     /// ([`Presenter::set_touching`]).
     touching: bool,
+    /// Active native packages holding warm OTA replacements (`"pkg:key"`, LLP 1030.003 D5).
+    package_holds: std::collections::BTreeSet<String>,
     /// The top-layer surface whose window has a press down, by its serial.
     surface_press: Option<u32>,
     /// When the store checks its stream, with one attached (LLP 1030.006 D5).
@@ -778,6 +780,7 @@ impl<D: DataSource> Presenter<D> {
             waiting: None,
             pressed: 0,
             touching: false,
+            package_holds: std::collections::BTreeSet::new(),
             surface_press: None,
             update_checks: None,
             reader_blesses: false,

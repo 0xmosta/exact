@@ -2401,7 +2401,14 @@ language in its head, including on static hosting.
 
 Applying an update while the app runs (`deliveryActivate()`, `immediate`)
 waits until no request is in flight when the update carries a data module,
-as every update of an app with `app.ts` does. A resource still loading, a
+as every update of an app with `app.ts` does, and while any mounted element in
+a live session sets `deliveryHold=true` (or an active `@exact/calls` call,
+`@exact/speech-recognition` session, `@exact/recording` take, or live
+`@exact/media-capture` track is running; reported as hold reason `"app"`).
+`deliveryHold` is mounted-scoped rather than displayed-scoped, so an active
+call in an unselected tab or covered route keeps its hold until the element
+unmounts or its binding becomes `false`; it never blocks cold-launch activation
+or manual developer reloads. A resource still loading, a
 mutation still sending and a stream that has not delivered its first value
 are in flight; a stream that has is not. The running app keeps the ask and
 applies the update when the requests finish or are cancelled, without a

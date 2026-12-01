@@ -546,6 +546,16 @@ public final class ExactPackageContext {
         NotificationCenter.default.post(name: Notification.Name("exact.leave"), object: ask)
         return ask["allow"] as? Bool ?? true
     }
+
+    /// Hold warm OTA replacements (`"app"`) while an active call, recording,
+    /// capture track, or dictation owned by this package is running (LLP 1030.003 D5).
+    /// Always release (`held: false`) on end and `deinit`. Main thread.
+    public func holdReplacement(_ held: Bool, key: String) {
+        NotificationCenter.default.post(
+            name: Notification.Name("exact.replacement.hold"),
+            object: ["session": label, "key": key, "held": held] as [String: Any]
+        )
+    }
 }
 
 /// The session's window (`ExactPackageContext.presentation`).

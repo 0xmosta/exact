@@ -43,11 +43,17 @@ public final class CallsModule: ExactPackage {
         #endif
     }
 
+    deinit {
+        context.holdReplacement(false, key: "calls")
+    }
+
     public func later(_ name: String, _ args: [String: Any], preferred: Any?, reply: @escaping ([String: Any]) -> Void) {
         switch name {
         case "exact:listed":
+            let entries = args["entries"] as? [[String: Any]] ?? []
+            context.holdReplacement(entries.contains { ($0["state"] as? String) != "ended" }, key: "calls")
             #if os(iOS)
-            if !context.agent { CallProvider.shared.follow(args["entries"] as? [[String: Any]] ?? [], from: self) }
+            if !context.agent { CallProvider.shared.follow(entries, from: self) }
             #endif
             reply([:])
         case "callsStatus": reply(status())

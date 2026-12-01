@@ -361,6 +361,11 @@ class ExtensionContext internal constructor(
     /** The readers of [topic] are asked again (LLP 1016.002). */
     fun changed(topic: String) = Exact.changed(topic)
 
+    /** Hold or release warm over-the-air replacements while this package owns a live session (LLP 1030.003 D5). */
+    fun holdReplacement(held: Boolean, key: String) {
+        try { Native.holdReplacement("$name:$key", held) } catch (_: UnsatisfiedLinkError) {}
+    }
+
     /**
      * Raise the interface's event [event] with [args] (LLP 1133.004 D6): delivered in order, once, with the device's
      * origin. Its one channel to the runner is [changed], as on Apple (`exact-event:`,

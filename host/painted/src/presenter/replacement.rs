@@ -211,6 +211,8 @@ impl<D: DataSource> Presenter<D> {
             Some("pointer")
         } else if self.back_previewing() || self.group_keyed() || !self.scroll_end.held.is_empty() {
             Some("gesture")
+        } else if self.host.runner().delivery_held() || !self.package_holds.is_empty() {
+            Some("app")
         } else {
             None
         }
@@ -287,6 +289,22 @@ impl<D: DataSource> Presenter<D> {
     pub fn set_touching(&mut self, on: bool) -> bool {
         self.touching = on;
         !on && self.replacement_pending().is_some()
+    }
+
+    /// Record whether a native package holds warm OTA replacement (LLP 1030.003 D5).
+    /// Returns whether releasing the hold leaves a replacement waiting for a turn.
+    pub fn set_package_hold(&mut self, key: String, held: bool) -> bool {
+        let changed = if held {
+            self.package_holds.insert(key)
+        } else {
+            self.package_holds.remove(&key)
+        };
+        if changed && !held && self.replacement_pending().is_some() {
+            self.executor.notify();
+            true
+        } else {
+            false
+        }
     }
 
     /// The interaction hold, then today's rules for a module pair: its

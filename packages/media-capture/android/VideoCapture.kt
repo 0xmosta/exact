@@ -70,8 +70,9 @@ internal class VideoTracks(private val context: ExtensionContext, private val ne
     private var opened = false
 
     fun owns(id: String?) = id != null && tracks.containsKey(id)
+    val hasLiveTracks: Boolean get() = tracks.values.any { it.readyState == "live" }
     private fun say(line: String) = context.log("media-capture: $line")
-    private fun announce() { context.changed("media-capture.mediaStreamTrack"); disclose() }
+    private fun announce() { context.changed("media-capture.mediaStreamTrack"); disclose(); context.holdReplacement(hasLiveTracks, "media-capture-video") }
 
     /** Under the agent, each track for `state.extensions` (LLP 1133.008 §9, Disclosure). */
     private fun disclose() = context.state(JSONObject().put("videoTracks", JSONArray(tracks.values.map { t ->

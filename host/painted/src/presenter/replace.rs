@@ -129,6 +129,7 @@ impl<D: DataSource> Presenter<D> {
             waiting: _,
             pressed: _,
             touching: _,
+            package_holds: _,
             surface_press: _,
             update_checks: _,
             reader_blesses: _,

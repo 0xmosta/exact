@@ -940,6 +940,8 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             PropId::Wakelock => "data-exact-wakelock",
             // Read by orientationlock-glue.js (LLP 1133.029 D7).
             PropId::Orientationlock => "data-exact-orientationlock",
+            // Native warm OTA replacement hold (LLP 1030.003 D5); the web reloads on navigation.
+            PropId::DeliveryHold => continue,
             // Read by the JS target's midi.js (LLP 1125 D8): the inputs, newline-joined.
             PropId::MidiInputs => "data-exact-midiinputs",
             PropId::SwipeIndicator => "swipeIndicator",

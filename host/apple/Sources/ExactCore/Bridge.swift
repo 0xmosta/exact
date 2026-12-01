@@ -82,6 +82,8 @@ public struct Batch {
     public var orientation: OrientationRequest? = nil
     /// Whether the app must finish work an answer started, when that changed (`ExactKit/Holds.swift`).
     public var mustFinish: Bool? = nil
+    /// Whether any mounted element holds warm OTA replacement (`deliveryHold=true`, LLP 1030.003 D5).
+    public var deliveryHold: Bool? = nil
     /// Every navigation root's tabs, when they changed (LLP 1115.001 D11).
     public var rootTabs: [RootTabs]? = nil
     public var routeInspectors: [RouteInspector]? = nil

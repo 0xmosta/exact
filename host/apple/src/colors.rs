@@ -114,6 +114,13 @@ impl<D: DataSource> Host<D> {
         moved(&mut self.holds_told.finish, must)
     }
 
+    /// Whether any mounted element holds warm OTA replacement (`deliveryHold=true`,
+    /// LLP 1030.003 D5), when that changed since a batch last said it.
+    pub(super) fn delivery_hold_moved(&mut self) -> Option<bool> {
+        let held = self.runner.delivery_held();
+        moved(&mut self.holds_told.delivery_hold, held)
+    }
+
     /// Take the presenter's resolutions; when anything resolves differently,
     /// re-present what the kernel resolved from the old ones.
     pub fn set_colors(&mut self, report: Vec<(ColorValue, bool, Color)>) -> String {
@@ -209,6 +216,7 @@ pub(super) struct Told {
     wakelock: Option<bool>,
     orientation: Option<String>,
     finish: Option<bool>,
+    delivery_hold: Option<bool>,
 }
 
 fn moved<T: PartialEq + Clone>(told: &mut Option<T>, now: T) -> Option<T> {

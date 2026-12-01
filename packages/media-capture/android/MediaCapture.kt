@@ -161,7 +161,10 @@ class MediaCaptureModule internal constructor(
     }
 
     private fun error(code: String) = JSONObject().put("error", code)
-    private fun announce() = context.changed("media-capture.mediaStreamTrack")
+    private fun announce() {
+        context.changed("media-capture.mediaStreamTrack")
+        context.holdReplacement(tracks.values.any { it.readyState == "live" } || cameras.hasLiveTracks, "media-capture")
+    }
 
     private fun getUserMedia(args: JSONObject, cause: Cause, reply: (JSONObject) -> Unit) {
         // No kind asked for is Media Capture's TypeError, before anything opens.
@@ -408,6 +411,8 @@ class MediaCaptureModule internal constructor(
     override fun destroy(done: () -> Unit) {
         tracks.values.toList().forEach { end(it, "the session ended") }
         cameras.endAll("the session ended")
+        context.holdReplacement(false, "media-capture")
+        context.holdReplacement(false, "media-capture-video")
         Capture.listeners -= this
         done()
     }

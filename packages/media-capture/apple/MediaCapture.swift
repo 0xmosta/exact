@@ -107,6 +107,11 @@ public final class MediaCaptureModule: ExactPackage, ExactTrackOwner {
         process?.listen(self)
     }
 
+    deinit {
+        context.holdReplacement(false, key: "media-capture")
+        context.holdReplacement(false, key: "media-capture-video")
+    }
+
     // MARK: the names
 
     public func later(_ name: String, _ args: [String: Any], preferred: Any?, reply: @escaping ([String: Any]) -> Void) {
@@ -176,7 +181,10 @@ public final class MediaCaptureModule: ExactPackage, ExactTrackOwner {
     }
 
     private func track(_ args: [String: Any]) -> Track? { (args["track"] as? String).flatMap { tracks[$0] } }
-    private func announce() { context.changed("media-capture.mediaStreamTrack") }
+    private func announce() {
+        context.holdReplacement(tracks.values.contains { $0.readyState == "live" } || cameras.hasLiveTracks, key: "media-capture")
+        context.changed("media-capture.mediaStreamTrack")
+    }
 
     private func getUserMedia(_ args: [String: Any], _ reply: @escaping ([String: Any]) -> Void) {
         let constraints = args["audioConstraints"] as? [String: Any] ?? [:]

@@ -421,6 +421,8 @@ object Native {
     @JvmStatic external fun underAgent(name: String): Boolean
     /** Whether the session's storage is a drive's and not the app's own ([ExtensionContext.scratch]). Any thread. */
     @JvmStatic external fun scratchStorage(): Boolean
+    /** Whether a native extension currently holds warm OTA replacement (LLP 1030.003 D5). */
+    @JvmStatic external fun holdReplacement(key: String, held: Boolean)
     /** A package's call of the app's handler, `{"extension", "handle", "handler", "args"}` (LLP 1133.016 D15 item 1):
      *  its number, or -1 with no session; [invoked] reads its answer. */
     @JvmStatic external fun invoke(body: String): Int

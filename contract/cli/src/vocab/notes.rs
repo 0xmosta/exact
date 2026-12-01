@@ -24,6 +24,7 @@ pub(super) fn note(name: &str) -> Option<&'static str> {
         "navigationExtendsUnderOpaqueBars" => "on a route (LLP 1123 D4). \"true\": its view lies under opaque bars too; \"false\", the default: under translucent ones only",
         "navigationVerticalBar" => "on a route (LLP 1123 D4), on an iPhone Duo (iOS 27.1). \"automatic\", the default: its bars may move into the vertical bar; \"disabled\": they stay at the top and bottom, for a screen horizontal bars serve better, as a player's. A stable choice, not one to toggle with the screen's state",
         "navigationVerticalBarCompression" => "on a route (LLP 1123 D4), on an iPhone Duo (iOS 27.1), where its bar items and the tab bar share the vertical bar: \"automatic\", the default, the platform's; \"prefers-bar-items\": the tab bar compresses first; \"prefers-tab-bar\": the bar items do",
+        "deliveryHold" => "on any element (LLP 1030.003 D5). `true` holds warm over-the-air replacements (immediate and queued `deliveryActivate()`) with hold reason \"app\" while the element is mounted — even when hidden in another tab, covered by another route, or `display: none`; `false` (the default) holds nothing. Cold launches and manual developer reloads are unaffected. A no-op on the web. Exact's own live-media packages (`@exact/calls`, `@exact/speech-recognition`, `@exact/recording`, `@exact/media-capture`) hold warm replacements automatically while active.",
         _ => return None,
     })
 }

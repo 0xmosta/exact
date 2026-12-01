@@ -102,6 +102,7 @@ impl<D: DataSource> Host<D> {
         batch.wakelock = self.wakelock_moved();
         batch.orientationlock = self.orientation_moved();
         batch.must_finish = self.finish_moved();
+        batch.delivery_hold = self.delivery_hold_moved();
         self.navigation_shapes(&mut batch);
         // A package view's displayed state, by the same rule, now the
         // presenter's covers are set (LLP 1133.008 D8 item 2).
