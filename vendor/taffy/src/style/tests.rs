@@ -39,6 +39,7 @@ fn defaults_match() {
         item_is_table: false,
         item_is_replaced: false,
         item_is_form_control: false,
+        item_measured_by_width: false,
         item_is_compressible_replaced: false,
         box_sizing: Default::default(),
         #[cfg(feature = "float_layout")]

@@ -18,16 +18,22 @@ pub(crate) fn fit_content_width(
     sizing_mode: crate::tree::SizingMode,
 ) -> f32 {
     use crate::geometry::{AbsoluteAxis, Line, Size};
-    use crate::style::AvailableSpace;
+    use crate::style::{AvailableSpace, CoreStyle};
     use crate::tree::{LayoutInput, RunMode};
+    let text = tree.get_core_container_style(node).is_measured_by_width();
     let mut intrinsic = |width| tree.compute_child_layout(node, LayoutInput {
         known_dimensions, known_dimensions_are_definite, parent_size,
         available_space: Size { width, height: AvailableSpace::MaxContent },
         sizing_mode, axis: AbsoluteAxis::Horizontal.into(), run_mode: RunMode::ComputeSize,
         vertical_margins_are_collapsible: Line::FALSE,
     }).size.width;
-    let min = intrinsic(AvailableSpace::MinContent);
     let max = intrinsic(AvailableSpace::MaxContent);
+    // EXACT PATCH 95: a text's min-content width is at most its max-content width, so a
+    // max-content width that fits is the answer, its min-content width not asked.
+    if text && max <= available_width {
+        return max;
+    }
+    let min = intrinsic(AvailableSpace::MinContent);
     // CSS Sizing 3: max(min-content, min(max-content, available)); min-content
     // wins when the two invert (a negative margin), as Chrome does.
     min.max(available_width.min(max))

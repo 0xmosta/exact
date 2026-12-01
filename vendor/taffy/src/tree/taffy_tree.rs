@@ -21,14 +21,14 @@ use crate::tree::{
     RunMode,
     TraversePartialTree, TraverseTree, StaticPosition,
 };
-use crate::util::debug::{debug_log, debug_log_node};
+use crate::util::debug::{debug_log, debug_log_node, debug_pop_node, debug_push_node};
 use crate::util::sys::{new_vec_with_capacity, ChildrenVec, Vec};
 
 use super::size_counts::{SizeCacheCounts, SizeCounts};
 use super::SizeCachePolicy;
 use super::memo::{Event, Kid, Memo, Recorder, NONE};
 use crate::compute::{
-    compute_cached_layout, compute_hidden_layout, compute_leaf_layout, compute_root_layout, round_layout,
+    compute_hidden_layout, compute_leaf_layout, compute_root_layout, round_layout,
 };
 use crate::CacheTree;
 
@@ -197,7 +197,8 @@ pub struct TaffyTree<NodeContext = ()> {
 
     // EXACT PATCH 9: sparse publication and opt-in replay at proven boundaries.
     changed_layouts: Vec<NodeId>,
-    changed_layout_indices: SecondaryMap<DefaultKey, usize>,
+    // EXACT PATCH 90: dense, so a changed box costs no hash.
+    changed_layout_indices: slotmap::SecondaryMap<DefaultKey, usize>,
     layout_inputs: SecondaryMap<DefaultKey, Replay>,
 
     // EXACT PATCH 13: `calc()` handles resolve through a caller-supplied function.
@@ -228,6 +229,8 @@ pub struct TaffyTree<NodeContext = ()> {
     // EXACT PATCH 72: one count per engine entry, independent of the caller's passes.
     layout_pass: u16,
     size_cache_policy: SizeCachePolicy,
+    // EXACT PATCH 87: the measure function never reads the height offered to a leaf `item_measured_by_width`.
+    heights_free: bool,
     size_counts_enabled: bool,
     size_counts: core::cell::RefCell<SizeCounts>,
 }
@@ -448,6 +451,15 @@ where
         inputs: LayoutInput,
         #[cfg(feature = "block_layout")] block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
+        // EXACT PATCH 87: a leaf measured by its width alone is asked under no height constraint, so
+        // the heights its parent offers it (min-content, max-content, a line's) share one answer.
+        let inputs = match self.taffy.heights_free
+            && inputs.available_space.height != AvailableSpace::MaxContent
+            && self.taffy.nodes[node_id.into()].style.item_measured_by_width
+        {
+            true => LayoutInput { available_space: Size { height: AvailableSpace::MaxContent, ..inputs.available_space }, ..inputs },
+            false => inputs,
+        };
         #[cfg(all(feature = "flexbox", feature = "grid", feature = "block_layout"))]
         if self.rec.is_some() {
             return self.recorded_child_layout(node_id, inputs, block_ctx);
@@ -493,21 +505,13 @@ where
     /// content moves where the padding does not fill the outset. The answer is stored for the
     /// parent's inputs, so that its next ask is answered from the cache.
     fn extended_layout(&mut self, node_id: NodeId, inputs: LayoutInput, outset: Rect<f32>) -> LayoutOutput {
-        if let Some(output) = self.taffy.cache_get(node_id, &inputs) {
-            return output;
-        }
         let known = inputs.known_dimensions;
         let size = match (known.width, known.height) {
             (Some(width), Some(height)) => Size { width, height },
             _ => {
                 let sizing = LayoutInput { run_mode: RunMode::ComputeSize, ..inputs };
-                self.placed_layout(
-                    node_id,
-                    sizing,
-                    #[cfg(feature = "block_layout")]
-                    None,
-                )
-                .size
+                let cached = self.taffy.cache_get(node_id, &sizing);
+                cached.unwrap_or_else(|| self.placed_layout(node_id, sizing, #[cfg(feature = "block_layout")] None)).size
             }
         };
         let reach = Size {
@@ -592,7 +596,9 @@ where
         placed
     }
 
-    /// [`Self::compute_child_layout`] for a box laid out where its parent places it.
+    /// [`Self::compute_child_layout`] for a box laid out where its parent places it, whose cache
+    /// holds no answer for `inputs`. EXACT PATCH 88: its caller has asked the cache, so this only
+    /// stores the result, where `compute_cached_layout` asked again.
     #[inline(always)]
     fn placed_layout(
         &mut self,
@@ -600,12 +606,8 @@ where
         inputs: LayoutInput,
         #[cfg(feature = "block_layout")] block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
-        // We run the following wrapped in "compute_cached_layout", which will check the cache for an entry matching the node and inputs and:
-        //   - Return that entry if exists
-        //   - Else call the passed closure (below) to compute the result
-        //
-        // If there was no cache match and a new result needs to be computed then that result will be added to the cache
-        compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
+        debug_push_node!(node_id);
+        let output = (|tree: &mut Self, node_id: NodeId, inputs: LayoutInput| {
             let display_mode = tree.taffy.nodes[node_id.into()].style.display;
             let has_children = tree.child_count(node_id) > 0;
 
@@ -719,7 +721,10 @@ where
                 tree.taffy.size_counts.get_mut().computed(node_id, &inputs, &output);
             }
             output
-        })
+        })(self, node_id, inputs);
+        self.taffy.cache_store(node_id, &inputs, output);
+        debug_pop_node!();
+        output
     }
 
     /// EXACT PATCH 79: a grid container's layout, by the linked algorithm.
@@ -1423,6 +1428,18 @@ impl<NodeContext> TaffyTree<NodeContext> {
         }
     }
 
+    /// EXACT PATCH 87: whether the measure function never reads the height offered to a leaf
+    /// `item_measured_by_width`; forget every answer, recorded layout (patch 29) and saved
+    /// input (patch 9) when it changes, since each was found under the other setting.
+    pub fn set_heights_free(&mut self, on: bool) {
+        if self.heights_free != on {
+            for node in self.nodes.values_mut() { node.cache.clear(); }
+            self.memo.clear();
+            for replay in self.layout_inputs.values_mut() { *replay = Replay::default(); }
+            self.heights_free = on;
+        }
+    }
+
     /// Enable work counts for tests. Disabled layouts do not collect questions or counts.
     pub fn track_size_computations(&mut self, enabled: bool) {
         self.size_counts_enabled = enabled;
@@ -1525,10 +1542,11 @@ impl<NodeContext> TaffyTree<NodeContext> {
             config: TaffyConfig::default(),
             layout_pass: 0,
             size_cache_policy: SizeCachePolicy::default(),
+            heights_free: false,
             size_counts_enabled: false,
             size_counts: core::cell::RefCell::new(SizeCounts::default()),
             changed_layouts: Vec::new(),
-            changed_layout_indices: SecondaryMap::default(),
+            changed_layout_indices: slotmap::SecondaryMap::new(),
             layout_inputs: SecondaryMap::default(),
             calc_resolver: |_, _| 0.0,
             hoisted_absolutes: SecondaryMap::default(),
@@ -1987,8 +2005,8 @@ impl<NodeContext> TaffyTree<NodeContext> {
     /// EXACT PATCH 9: observe unrounded writes without a whole-tree traversal.
     /// At most one entry per live node, including across nonpublishing passes.
     pub fn take_layout_changes(&mut self) -> Vec<NodeId> {
-        // Do not iterate the sparse map: its retained hash-table capacity can
-        // reflect a much larger preceding layout. Walk exactly the dirty nodes.
+        // Do not iterate the map: it keeps a slot for every key up to the
+        // largest it has held. Walk exactly the dirty nodes.
         for &node in &self.changed_layouts {
             self.changed_layout_indices.remove(node.into());
         }
@@ -2080,6 +2098,14 @@ impl<NodeContext> TaffyTree<NodeContext> {
         self.layout_inputs.get(node.into()).and_then(|r| r.saved)
     }
 
+    /// EXACT PATCH 94: whether `node` holds out-of-flow boxes that are not its children
+    /// ([`Self::set_hoisted_absolutes`], [`Self::set_hoisted_fixed`]).
+    fn holds_hoisted(&self, node: NodeId) -> bool {
+        let key = node.into();
+        self.hoisted_absolutes.get(key).is_some_and(|nodes| !nodes.is_empty())
+            || self.hoisted_fixed.get(key).is_some_and(|nodes| !nodes.is_empty())
+    }
+
     /// Clear caches through `boundary`, inclusive. The caller must either replay
     /// that boundary with its saved inputs or invalidate its ancestors too.
     pub fn mark_dirty_to(&mut self, node: NodeId, boundary: NodeId) {
@@ -2112,6 +2138,61 @@ impl<NodeContext> TaffyTree<NodeContext> {
         { layout.scrollable_overflow_rect = output.scrollable_overflow_rect; }
         view.set_unrounded_layout(node, &layout);
         output
+    }
+
+    /// EXACT PATCH 94 and 96: lay out the `resized` items of `node` (whose cross size alone
+    /// changed) and the absolutely positioned children of `node`, a flex container whose flow is
+    /// otherwise as its last final layout (`inputs`, `previous`) left it, and give `node` the
+    /// scrollable overflow and baseline that layout would (`compute/flexbox/placed.rs`): its new
+    /// output. None, and the caller lays `node` out, for another box, a dirty one, a
+    /// right-to-left one, a replaced, outset or barred one, a marked root, one holding nothing
+    /// in flow or boxes it is not the parent of, and a resized item that is not a leaf
+    /// measuring nothing or not in a single line of definite size.
+    #[cfg(all(feature = "flexbox", feature = "content_size"))]
+    pub fn place_with_measure<MeasureFunction>(
+        &mut self,
+        node: NodeId,
+        inputs: LayoutInput,
+        previous: LayoutOutput,
+        resized: impl Fn(NodeId) -> bool,
+        measure_function: MeasureFunction,
+    ) -> Option<LayoutOutput>
+    where
+        MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
+    {
+        // As `compute_child_layout` dispatches: the flex algorithm laid it out.
+        let data = &self.nodes[node.into()];
+        let children = &self.children[node.into()];
+        let in_flow = children.iter().any(|&c| !self.nodes[c.into()].style.position.is_out_of_flow());
+        let leaves = children
+            .iter()
+            .filter(|&&c| resized(c))
+            .all(|&c| self.children[c.into()].is_empty() && !self.nodes[c.into()].has_context);
+        if data.style.display != Display::Flex
+            || data.style.item_is_replaced
+            || data.style.rare.outset != Rect::ZERO
+            || data.style.rare.bars
+            || data.memo_root
+            || data.cache.is_empty()
+            || !in_flow
+            || !leaves
+            || self.holds_hoisted(node)
+        {
+            return None;
+        }
+        let no_baseline = data.style.rare.no_baseline;
+        self.begin_layout_pass();
+        let mut view = TaffyView::over(self, measure_function);
+        let mut output = crate::compute::flexbox::place_children(&mut view, node, inputs, previous, &resized)?;
+        // As `compute_child_layout` answers the parent (patch 80).
+        if no_baseline {
+            output.baselines = Baselines::NONE;
+        }
+        CacheTree::cache_store(view.taffy, node, &inputs, output);
+        let mut layout = view.taffy.nodes[node.into()].unrounded_layout;
+        layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
+        view.set_unrounded_layout(node, &layout);
+        Some(output)
     }
 
     /// Indicates whether the layout of this node needs to be recomputed
@@ -2397,6 +2478,168 @@ mod tests {
         // The root no longer has any children, so its height should shrink back to zero
         taffy.compute_layout(root, Size::MIN_CONTENT).unwrap();
         assert_eq!(taffy.layout(root).unwrap().size.height, 0f32);
+    }
+
+    /// EXACT PATCH 87: a text that wraps at the width offered, asked by a row's `flex: 1` column at
+    /// several heights, is measured once per width, and laid out as when each height was its own key.
+    #[test]
+    fn a_leaf_measured_by_width_answers_every_height_from_one_entry() {
+        let lay_out = |heights_free: bool| {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            taffy.set_heights_free(heights_free);
+            let text = taffy.new_leaf_with_context(Style { item_measured_by_width: true, ..Default::default() }, ()).unwrap();
+            let column = Style {
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.0,
+                flex_basis: length(0.0),
+                ..Default::default()
+            };
+            let column = taffy.new_with_children(column, &[text]).unwrap();
+            let row = Style { size: Size { width: length(60.0), height: auto() }, ..Default::default() };
+            let row = taffy.new_with_children(row, &[column]).unwrap();
+            // 100 px of text whose longest word is 30 px, in lines 10 px tall.
+            let calls = Cell::new(0);
+            taffy
+                .compute_layout_with_measure(row, Size::MAX_CONTENT, |inputs, _, context, style| {
+                    compute_leaf_layout(inputs, style, |_, _| 0.0, |known, space| {
+                        if context.is_none() {
+                            return Size::ZERO;
+                        }
+                        calls.set(calls.get() + 1);
+                        let wrap = known.width.or(match space.width {
+                            AvailableSpace::Definite(width) => Some(width),
+                            AvailableSpace::MinContent => Some(30.0),
+                            AvailableSpace::MaxContent => None,
+                        });
+                        let at = wrap.map_or(100.0, |width| width.max(30.0));
+                        let lines = (100.0f32 / at).ceil();
+                        Size { width: known.width.unwrap_or(at.min(100.0)), height: known.height.unwrap_or(lines * 10.0) }
+                    })
+                })
+                .unwrap();
+            (calls.get(), *taffy.layout(text).unwrap())
+        };
+        let ((keyed, exact), (shared, by_width)) = (lay_out(false), lay_out(true));
+        assert_eq!(by_width, exact);
+        assert!(shared < keyed, "{shared} measures by width, {keyed} by every height");
+    }
+
+    /// EXACT PATCH 95: a text centred in a column, whose max-content width fits the column, is not
+    /// asked its min-content width, and is laid out as when it was.
+    #[test]
+    fn a_text_whose_max_content_width_fits_is_not_asked_its_min_content_width() {
+        let lay_out = |text: bool| {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            let leaf = Style { item_measured_by_width: text, ..Default::default() };
+            let leaf = taffy.new_leaf_with_context(leaf, ()).unwrap();
+            let column = Style {
+                flex_direction: FlexDirection::Column,
+                align_items: crate::AlignItems::CENTER,
+                size: Size { width: length(60.0), height: auto() },
+                ..Default::default()
+            };
+            let column = taffy.new_with_children(column, &[leaf]).unwrap();
+            // 40 px of text whose longest word is 20 px, in one line 10 px tall.
+            let min_content = Cell::new(0);
+            taffy
+                .compute_layout_with_measure(column, Size::MAX_CONTENT, |inputs, _, context, style| {
+                    compute_leaf_layout(inputs, style, |_, _| 0.0, |known, space| {
+                        if context.is_none() {
+                            return Size::ZERO;
+                        }
+                        let width = match space.width {
+                            AvailableSpace::MinContent => {
+                                min_content.set(min_content.get() + 1);
+                                20.0
+                            }
+                            _ => 40.0,
+                        };
+                        Size { width: known.width.unwrap_or(width), height: known.height.unwrap_or(10.0) }
+                    })
+                })
+                .unwrap();
+            (min_content.get(), *taffy.layout(leaf).unwrap())
+        };
+        let ((asked, before), (none, after)) = (lay_out(false), lay_out(true));
+        assert_eq!(after, before);
+        assert_eq!((none, after.size.width), (0, 40.0));
+        assert!(asked > 0);
+    }
+
+    /// EXACT PATCH 87: a marked root (patch 29) recorded while heights were free is laid out
+    /// again once they are not, its leaf asked the height offered, as in a tree that never
+    /// freed them.
+    #[test]
+    fn turning_heights_free_off_forgets_layouts_recorded_with_it_on() {
+        let lay_out = |toggled: bool| {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            let leaf = taffy.new_leaf_with_context(Style { item_measured_by_width: true, ..Default::default() }, ()).unwrap();
+            let row = Style {
+                align_items: crate::AlignItems::FLEX_START,
+                size: Size { width: length(200.0), height: auto() },
+                ..Default::default()
+            };
+            let row = taffy.new_with_children(row, &[leaf]).unwrap();
+            taffy.set_memo_root(row, true);
+            let column = Style {
+                flex_direction: FlexDirection::Column,
+                size: Size { width: length(200.0), height: length(20.0) },
+                ..Default::default()
+            };
+            let column = taffy.new_with_children(column, &[row]).unwrap();
+            // 40 px wide where it is offered no height, 120 where it is offered at most 20.
+            let mut measure = |inputs, _, context: Option<&mut ()>, style: &Style| {
+                compute_leaf_layout(inputs, style, |_, _| 0.0, |known, space| {
+                    let width = match (context.is_some(), space.height) {
+                        (false, _) => 0.0,
+                        (true, AvailableSpace::Definite(height)) if height <= 20.0 => 120.0,
+                        (true, _) => 40.0,
+                    };
+                    Size { width: known.width.unwrap_or(width), height: known.height.unwrap_or(10.0) }
+                })
+            };
+            if toggled {
+                taffy.set_heights_free(true);
+                taffy.compute_layout_with_measure(column, Size::MAX_CONTENT, &mut measure).unwrap();
+            }
+            taffy.set_heights_free(false);
+            taffy.compute_layout_with_measure(column, Size::MAX_CONTENT, &mut measure).unwrap();
+            *taffy.layout(leaf).unwrap()
+        };
+        assert_eq!(lay_out(true), lay_out(false));
+    }
+
+    /// EXACT PATCH 96: where a later item resized across a line does not qualify to be placed
+    /// alone, an earlier one is not laid out either.
+    #[test]
+    fn a_placement_refused_changes_no_item() {
+        let mut taffy: TaffyTree<()> = TaffyTree::new();
+        let item = || Style { size: Size { width: length(20.0), height: length(10.0) }, ..Default::default() };
+        let (first, second) = (taffy.new_leaf(item()).unwrap(), taffy.new_leaf(item()).unwrap());
+        let row = Style {
+            align_items: crate::AlignItems::FLEX_END,
+            size: Size { width: length(100.0), height: length(50.0) },
+            ..Default::default()
+        };
+        let row = taffy.new_with_children(row, &[first, second]).unwrap();
+        taffy.track_layout_input(row, true);
+        let root = Style { size: Size { width: length(200.0), height: length(200.0) }, ..Default::default() };
+        let root = taffy.new_with_children(root, &[row]).unwrap();
+        taffy.compute_layout(root, Size::MAX_CONTENT).unwrap();
+        let (input, previous) = taffy.last_layout_input(row).unwrap();
+        let before = *taffy.unrounded_layout(first);
+        // The first grows across the row; the second, given a minimum height, does not qualify.
+        let taller = Style { size: Size { width: length(20.0), height: length(30.0) }, ..Default::default() };
+        let bounded = Style { min_size: Size { width: auto(), height: length(5.0) }, ..item() };
+        taffy.set_style_unmarked(first, taller);
+        taffy.set_style_unmarked(second, bounded);
+        taffy.mark_dirty_to(first, first);
+        taffy.mark_dirty_to(second, second);
+        let placed = taffy.place_with_measure(row, input, previous, |c| c == first || c == second, |inputs, _, _, style| {
+            compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| Size::ZERO)
+        });
+        assert_eq!(placed, None);
+        assert_eq!(*taffy.unrounded_layout(first), before);
     }
 
     #[test]

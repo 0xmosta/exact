@@ -172,6 +172,33 @@ impl NodeArena {
         runs.into_iter().nth(at).map(|run| run.text)
     }
 
+    /// Whether every advance along the lines of the paragraph `slot` owns is at least zero: no
+    /// negative `text-indent`, and no run with a negative `letter-spacing` or an inline box with a
+    /// negative padding, border or margin beside it. Then no part of a line is wider than the
+    /// line, so the max-content lines are its lines at any width they fit, and its min-content
+    /// width is at most its max-content width.
+    pub(crate) fn advances_forward(&self, slot: u32) -> bool {
+        self.computed_source(slot, StyleId::TextIndent).text_indent >= 0.0
+            && self.runs_advance_forward(slot)
+    }
+
+    fn runs_advance_forward(&self, slot: u32) -> bool {
+        self.computed_source(slot, StyleId::LetterSpacing)
+            .letter_spacing
+            >= 0.0
+            && (self.props[slot as usize].str(PropId::Text).is_some()
+                || self.children[slot as usize].iter().all(|&child| {
+                    self.node_types[child as usize] != NodeType::Text
+                        || !self.is_shown_run(child)
+                        || {
+                            let edges = crate::text::inline_box::inline_edges(self, child);
+                            edges.start >= 0.0
+                                && edges.end >= 0.0
+                                && self.runs_advance_forward(child)
+                        }
+                }))
+    }
+
     /// The leaves [`Self::text_runs`] makes a run of, in its order: its
     /// texts, and its images (LLP 1011.002).
     pub fn text_leaves(&self, slot: u32, out: &mut Vec<u32>) {

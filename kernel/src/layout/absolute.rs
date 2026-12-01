@@ -21,20 +21,41 @@ pub(super) struct Changes {
     repositioned: IdSet<NodeId>,
     /// Boxes marked dirty for their own content (a text, an intrinsic size).
     dirtied: IdSet<NodeId>,
+    /// The containing blocks this layout's changes replay at, which keep
+    /// their flow's layout (`mark_contained`).
+    pub(super) placing: IdSet<NodeId>,
+    /// Boxes whose engine style changed in its size alone since the last
+    /// layout (`resized_alone`).
+    pub(super) resized: IdSet<NodeId>,
+    /// The boundaries whose replay may place such children of theirs alone,
+    /// their flow otherwise kept (Taffy's patch 96).
+    pub(super) resizing: IdSet<NodeId>,
+    /// The boundaries the last layout replayed that kept their flow.
+    #[cfg(test)]
+    pub(super) placed_alone: usize,
+    /// The boxes that do not clip which this layout kept as their replays
+    /// left them, for `replay::check`.
+    #[cfg(debug_assertions)]
+    pub(super) kept_fixed: Vec<NodeId>,
 }
 
-/// Whether two layouts of one box reach as far in its parent's scrollable
-/// overflow: their border box and their overflow past it agree (Taffy's
-/// `compute_scrollable_overflow_contribution`). Overflow inside the border
-/// box reaches no further.
-pub(super) fn same_reach(a: &taffy::tree::LayoutOutput, b: &taffy::tree::LayoutOutput) -> bool {
+/// Whether two layouts of one box, of `border`, reach as far in its parent's
+/// scrollable overflow: their border box and their overflow past it agree
+/// (Taffy's `compute_scrollable_overflow_contribution`, which offsets the
+/// overflow, kept from the padding box's corner, by the border). Overflow
+/// inside the border box reaches no further.
+pub(super) fn same_reach(
+    a: &taffy::tree::LayoutOutput,
+    b: &taffy::tree::LayoutOutput,
+    border: taffy::Rect<f32>,
+) -> bool {
     let reach = |o: &taffy::tree::LayoutOutput| {
         let r = o.scrollable_overflow_rect.rect();
         [
-            r.left.min(0.0).to_bits(),
-            r.right.max(o.size.width).to_bits(),
-            r.top.min(0.0).to_bits(),
-            r.bottom.max(o.size.height).to_bits(),
+            (r.left + border.left).min(0.0).to_bits(),
+            (r.right + border.left).max(o.size.width).to_bits(),
+            (r.top + border.top).min(0.0).to_bits(),
+            (r.bottom + border.top).max(o.size.height).to_bits(),
         ]
     };
     a.size == b.size
@@ -76,6 +97,61 @@ impl LayoutTree {
             true => self.taffy.saved_layout(node),
             false => self.taffy.last_layout_input(node),
         }
+    }
+
+    /// Clear caches from `node` up to `boundary`, inclusive, or, where
+    /// `boundary` is the containing block `node`'s change is confined to
+    /// (`absolute_boundary`), up to the box it holds absolutely alone: the
+    /// block's flow keeps its layout, and its replay lays out only what it
+    /// holds so (`replay`). A `resized` item clears its own alone.
+    pub(super) fn mark_contained(
+        &mut self,
+        node: NodeId,
+        boundary: NodeId,
+        block: bool,
+        resized: bool,
+    ) {
+        if resized {
+            self.absolute.resizing.insert(boundary);
+            return self.taffy.mark_dirty_to(node, node);
+        }
+        if !block {
+            return self.taffy.mark_dirty_to(node, boundary);
+        }
+        let mut below = node;
+        while let Some(parent) = self.taffy.parent(below).filter(|&p| p != boundary) {
+            below = parent;
+        }
+        if node != boundary {
+            self.taffy.mark_dirty_to(node, below);
+        }
+    }
+
+    /// Whether `style`, `node`'s new engine style, differs from its current
+    /// one in its size across its parent's main axis alone (along it, an
+    /// item's size moves its siblings), and every change since the last
+    /// layout did.
+    pub(super) fn resized_alone(&self, node: NodeId, style: &mut taffy::Style) -> bool {
+        let Ok(old) = self.taffy.style(node) else {
+            return false;
+        };
+        let Some(parent) = self
+            .taffy
+            .parent(node)
+            .and_then(|p| self.taffy.style(p).ok())
+        else {
+            return false;
+        };
+        let alone = !self.deferred.contains_key(&node) || self.absolute.resized.contains(&node);
+        let size = std::mem::replace(&mut style.size, old.size);
+        use taffy::FlexDirection::{Row, RowReverse};
+        let main = match parent.flex_direction {
+            Row | RowReverse => size.width == old.size.width,
+            _ => size.height == old.size.height,
+        };
+        let alone = alone && main && size != old.size && *style == *old;
+        style.size = size;
+        alone
     }
 
     /// Whether `node` is under another root than `root`, one laid out before.

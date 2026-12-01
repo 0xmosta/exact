@@ -801,3 +801,115 @@ fn platform_advances_reach_truncation_and_editing_geometry() {
     let (_, mark) = cut_line(&shown, 0);
     assert_eq!((mark.x, mark.w), (38., 19.));
 }
+
+/// A min-content layout that broke no line keeps the max-content answer, as
+/// a max-content measure gives it; one that wrapped keeps none.
+#[test]
+fn a_word_s_min_content_layout_answers_max_content() {
+    for (text, white_space, held) in [
+        ("word", WhiteSpace::Normal, Some(true)),
+        ("two words", WhiteSpace::Normal, Some(false)),
+        ("two words", WhiteSpace::Nowrap, Some(true)),
+        ("word ", WhiteSpace::PreWrap, None),
+    ] {
+        let s = spec(text, white_space);
+        let mut e = engine(INTER, "Inter");
+        e.measure(&s, AxisOffer::MinContent);
+        let key = e.paragraphs.identity(&s);
+        let answer = e.paragraphs.intrinsic(key, false);
+        let max = engine(INTER, "Inter").measure(&s, AxisOffer::MaxContent);
+        if let Some(held) = held {
+            assert_eq!(answer.is_some(), held, "{text:?}");
+        }
+        assert!(
+            answer.is_none_or(|a| a == max),
+            "{text:?}: {answer:?} {max:?}"
+        );
+    }
+}
+
+/// A letter-spacing of -8 runs "iiii" back over the line: the text is wider at min-content
+/// than at max-content, and breaks at widths its one max-content line fits. Centred in a
+/// column between its two widths it takes its min-content width (CSS Sizing 3 §5.1), and
+/// in a row as wide as its max-content line and its first word it is measured there.
+#[test]
+fn a_line_negative_letter_spacing_runs_back_is_measured_at_each_width() {
+    use exact_kernel::{Kernel, NodeType, Offer, Op, PropId, StyleId, StyleValue};
+    let text = "WWWW WWWW iiiiiiiiiiiiiiii";
+    let spacing = StyleProps::default().with_rows(|rows| {
+        rows.font_size = 16.0;
+        rows.letter_spacing = -8.0;
+    });
+    let s = crate::paint::text_spec(&spacing, text);
+    let mut e = engine(INTER, "Inter");
+    let (min, max) = (
+        e.measure(&s, AxisOffer::MinContent),
+        e.measure(&s, AxisOffer::MaxContent),
+    );
+    let first = e.measure(
+        &crate::paint::text_spec(&spacing, "WWWW"),
+        AxisOffer::MaxContent,
+    );
+    let width = max.width.max(first.width) + 1.0;
+    let wrapped = e.measure(&s, AxisOffer::Definite(width));
+    assert!(min.width > max.width && wrapped.height > max.height);
+    let lay_out = |box_rows: &[(StyleId, StyleValue)], item: &[(StyleId, StyleValue)]| {
+        let style = |id, rows: &[(StyleId, StyleValue)]| {
+            let mut patch = StyleProps::default();
+            for (row, value) in rows {
+                patch.set_dynamic(*row, value).unwrap();
+            }
+            Op::SetStyle {
+                id,
+                patch: Box::new(patch),
+            }
+        };
+        let engine = std::rc::Rc::new(RefCell::new(engine(INTER, "Inter")));
+        let mut k = Kernel::new(Box::new(Measurer(engine)));
+        let ops = [
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::Text,
+            },
+            style(1, box_rows),
+            style(2, &[(StyleId::FontSize, StyleValue::Number(16.0))]),
+            style(2, &[(StyleId::LetterSpacing, StyleValue::Number(-8.0))]),
+            style(2, item),
+            Op::SetProp {
+                id: 2,
+                prop: PropId::Text,
+                value: text.into(),
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
+            Op::AttachRoot { id: 1 },
+        ];
+        k.apply(0, 1, &ops).unwrap();
+        k.compute_layout(1, Offer::definite(400.0, 400.0)).unwrap();
+        k.node(2).unwrap().frame
+    };
+    let flex = (StyleId::Display, StyleValue::Text("flex".into()));
+    let column = [
+        flex.clone(),
+        (StyleId::FlexDirection, StyleValue::Text("column".into())),
+        (StyleId::AlignItems, StyleValue::Text("center".into())),
+        (
+            StyleId::Width,
+            StyleValue::Number(f64::from(min.width + max.width) / 2.0),
+        ),
+    ];
+    assert_eq!(lay_out(&column, &[]).width, min.width);
+    let row = [
+        flex,
+        (StyleId::AlignItems, StyleValue::Text("flex-start".into())),
+        (StyleId::Width, StyleValue::Number(f64::from(width))),
+    ];
+    let grows = [(StyleId::FlexGrow, StyleValue::Number(1.0))];
+    assert_eq!(lay_out(&row, &grows).height, wrapped.height);
+}

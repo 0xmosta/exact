@@ -2663,3 +2663,295 @@ sits at -50, as in Chrome, not at -80. Only the free space the auto margins
 share changes; the offset still comes from the inset that holds.
 
 **Held by** `kernel/tests/it/browser_cases.rs::auto_margins_share_an_inset_modified_containing_block_no_smaller_than_zero`.
+
+## Patch 87: a text that wraps at its width answers every height offered once — Exact only
+
+`Style::item_measured_by_width` says that the measure function answers a
+leaf by the width offered alone, whatever height is offered, as a text
+whose lines wrap at that width does. Under `TaffyTree::set_heights_free`,
+which says that the measure function never reads the height offered to such
+a leaf, `compute_child_layout` asks it under no height constraint, so the
+min-content, max-content and definite heights a flex algorithm offers it
+share one cache entry. Only the available height changes: the requested
+axis and the known sizes stay in the key. A change of the switch clears
+every cache, as a change of the size policy does (patch 72), and with them
+the marked roots' recorded layouts (patch 29) and the saved final inputs
+(patch 9), each found under the other setting.
+
+The kernel marks each text whose advances are all at least zero
+(`NodeArena::advances_forward`: no negative `letter-spacing`, `text-indent`
+or inline padding, border or margin), as patch 95 needs, but for one laid
+out as a grid, whose anonymous grid sizes its rows from the height offered
+(`kernel/src/layout/text_item.rs`). It derives the mark with the engine
+style and again whenever the text's runs change, and sets the switch from
+`TextMeasurer::height_free` for each layout. A fitted text (`-exact-fit`)
+is marked: its scale reads only the width.
+
+In `bench/layout`, Taffy asks a grid's label six times a layout, not
+seven, a feed's text six times at mount, not ten, and once less after an
+edit or a width change. The kernel's cache of a text's measurements, by the
+width offered, answered each call saved, so the host measures as often as
+before: what is saved is Taffy's and the kernel's work per call. A feed's
+mount takes 0.89 of the time it did, and a grid's mount and text edit 0.93
+to 0.95; with each host measure taking 1 µs (`MEASURE_NS=1000`), a feed's
+mount takes 0.96, and the other ops 0.97 to 1.0.
+
+**Held by** `tree::taffy_tree::tests::a_leaf_measured_by_width_answers_every_height_from_one_entry`:
+a text in a row's `flex: 1` column is measured fewer times with the switch
+than without, and laid out the same; and
+`turning_heights_free_off_forgets_layouts_recorded_with_it_on`: a marked
+row recorded with the switch on is laid out as in a tree that never had it
+on, its leaf asked the height offered.
+
+## Patch 88: a box its cache cannot answer asks it once — Exact only
+
+`compute_child_layout` asks a box's cache before reading its rare style
+(patch 80), and on a miss used to lay it out through `compute_cached_layout`,
+which asked the same cache the same question again. `placed_layout` now
+lays the box out and stores the answer without asking; an outset box's
+size probe (patch 80), whose inputs differ from its caller's, still asks
+first. Every miss is one cache lookup shorter: a key built from the inputs
+and a scan of the node's entries.
+
+In `bench/layout`, a feed's ops take 0.95 to 0.97 of the time they did,
+most of a grid's 0.94 to 0.98 and those of `block` 0.94 to 0.96, faster in
+eight to twelve rounds of twelve; with each host measure taking 1 µs, 0.97
+to 0.99. No box moves and no measure is added or saved.
+
+**Held by** the tests of patches 72, 80 and 87 above, which lay boxes out
+through this path, and the layout digests of `bench/layout`.
+
+## Patch 89: items without a ratio or keyword bounds skip their helpers — to upstream
+
+The flex and block algorithms asked every item for its ratio's minimum width
+(patch 12) and its keyword bounds (patch 78), the flex cross size transferred
+every item's bounds through its ratio, and every container resolved its own
+sizes through its ratio. Each helper reads the box's style again to find
+that it has neither. An item now records, when it is generated, whether its
+style has an aspect ratio (`FlexItem::aspect_ratio`, `BlockItem::has_ratio`)
+and whether a minimum or maximum size is a content keyword
+(`keyword_bounds`), and those steps pass over the items that have neither;
+`container_sizes_through_ratio` returns the sizes of a style without a ratio
+as they are. Computed values are unchanged. In `bench/layout`, whose boxes
+have neither, the grid's ops take 0.81 to 0.95 of the time they did
+(`width-cell`, which lays cells out alone, the same), the feed's 0.92 to
+0.97, and those of `block`, the feed with its root and columns
+`display: block`, 0.88 to 0.98.
+
+**Held by** the ratio and keyword-bound suites of patches 12 and 78,
+unchanged, and `bench/layout`'s digests, equal before and after.
+
+## Patch 90: a changed box costs no hash, and a block's items no regrowth — Exact only
+
+`changed_layout_indices`, which keeps one entry per box whose layout changed
+until the kernel takes them (patch 9), is slotmap's dense `SecondaryMap`
+rather than the hashed sparse map. `generate_item_list` sizes its
+`Vec<BlockItem>` to the child count before filling it: the display filter
+hides the length from `collect`, which regrew the vector of items a few times
+for a block of many children. Computed values are unchanged. `bench/layout`
+now takes the changes after each layout, as the kernel does. There the
+`block` tree's ops take 0.89 to 0.96 of the time they did. The dense map
+alone takes `width`, which changes every box's layout, to 0.90 of its time
+on the 1,600-cell grid and 0.93 on the 400-row feed; the other ops are
+about the same.
+
+**Held by** the kernel suite, unchanged;
+`kernel/src/layout/differential_tests.rs`'s
+`unpublished_layout_writes_are_bounded_by_live_nodes` checks the changes a
+layout reports, and `bench/layout`'s digests are equal before and after.
+
+## Patch 91: a container's one flex line is not allocated — to upstream
+
+`collect_flex_lines` returned a `Vec` even for the one line of a single-line
+container: an allocation and a free for each flex container a layout
+visits, and in `bench/layout`'s feed the only allocations a layout made.
+The lines are a `SmallVec` that holds the first line inline (`FlexLines`),
+so the flexbox feature takes `smallvec`, as grid does. Computed values are
+unchanged. In `bench/layout` the feed's ops take 0.89 to 0.97 of the time
+they did, the grid's 0.89 to 1.0 and those of `block` 0.91 to 0.99.
+
+**Held by** the flexbox suites, unchanged, and `bench/layout`'s digests,
+equal before and after.
+
+## Patch 92: a flex item's content minimum is probed when a step needs it — to upstream
+
+A flex item's automatic minimum main size (CSS Flexbox §4.5) is the smaller of
+its specified size and its content's min-content size, floored by its padding
+and border. `determine_flex_base_size` measured the content of every such
+item, though a fixed-size item's minimum can never exceed its own size. Now
+`DeferredMinimum` keeps the probe's cross-axis inputs and the least and
+greatest minimum any content can give (`bounds`), which only the item's own
+style sets. Each step that reads the minimum evaluates its answer at both
+bounds: the hypothetical main size, and a flexed item's clamp in
+`resolve_flexible_lengths`. Both are monotonic in the minimum, so equal
+answers are the answer; otherwise `FlexItem::minimum` probes then, with the
+inputs the eager probe had. `determine_container_main_size` probes every
+deferred item first. Only a non-replaced item whose probe needs no
+fit-content or keyword width is deferred. Nothing is assumed of the content,
+whose minimum may exceed its max-content size.
+
+In `bench/layout`'s grid, a wrapping row of fixed 34×34 cells, the row probed
+every cell at min-content whenever it laid the cell out, and the probe kept
+Taffy from keeping the cell's input for a replay (`last_layout_input`), unless
+the cell clipped and so had a minimum of zero. Taffy now asks a changed label
+six times a layout, not seven, and the grid's ops take 0.72 to 0.96 of the
+time they did. `width-cell-visible`, whose cells do not clip, now replays every
+cell at its boundary instead of laying the grid out from its root, in 0.49 to
+0.50 of the time. The feed has nothing to defer; its ops take 1.00 to 1.04 of
+their time.
+
+**Held by** `kernel/tests/it/flex_auto_minimum.rs`: LLP 1167's four cases, a
+fixed item in a row with room whose content is offered only the item's width,
+and one in a narrower row that shrinks to its content's minimum.
+
+## Patch 93: a row's intrinsic width is the sum of its items' contributions — to upstream
+
+The min-content or max-content main size of a single-line flex row is the sum
+of its items' min-content or max-content contributions and the gaps between
+them (CSS Flexbox §9.9.1, summed as patch 51 sums them). Asked for that width
+alone, Taffy ran the flex algorithm up to the container's main size: each
+item's flex base size and automatic minimum, then its contribution.
+`intrinsic_row_width` (`compute/flexbox.rs`) finds the contributions alone,
+as `determine_container_main_size` does: an item with an automatic width is
+measured under the row's constraint, with the row's inner available height
+clamped by the item's height bounds less its margins; a definite width is
+floored by the item's padding and border; a minimum width floors either, and
+the margins add to it. Without a flex basis, a maximum width or a ratio, no
+contribution depends on the flex base size (patch 51's hypothetical size
+needs a definite one) or on the automatic minimum (which enters only where a
+maximum meets the minimum). The path takes a single-line row asked for its
+width alone under a min-content or max-content constraint, whose height is not
+known, under patch 84's conditions on the container. An item with a ratio,
+replaced content, a flex basis other than `auto`, a keyword width, a maximum
+width or a keyword bound leaves the row to the flex algorithm, as does a known
+height, to which an item may stretch. Unlike a column's width (patch 84), a
+row's is its main size, which the flex algorithm returns before it sizes any
+item's height, having measured each item at its own height as this path does;
+so an item whose width could read its height reads the same one on both, and
+a width asked alone is the width a two-axis answer holds.
+
+In `bench/layout`'s feed, whose rows hold an action row of three padded rows
+around a text, a mount takes 0.8 of the time it did. The text measure count
+and every layout digest are unchanged. Each button label is still measured 14
+times in its row's first layout for four answers: the same width or height is
+asked again under another available height, a stretched height or a parent
+height, which the leaf's cache decides, not this path.
+
+**Held by** `compute/flexbox/intrinsic_tests.rs`
+`a_row_s_intrinsic_width_is_the_sum_of_its_item_contributions` (the probe
+against the row laid out at both constraints),
+`a_row_s_intrinsic_width_reads_its_items_heights_as_the_flex_algorithm_does`
+(thirteen trees whose items' widths could read their heights, at both
+constraints under a definite and an automatic height, against the flex
+algorithm) and the "flex row intrinsic
+width" cases of `kernel/tests/it/fixtures/browser_intrinsic.tsv` against
+Chrome 159. The path sizes rows with gaps, padding, border, margins (one
+negative), minimum widths, definite widths in either box sizing, an absolutely
+positioned and a hidden child, nested padded rows, and those rows in a growing
+column of a squeezed row. It leaves to the flex algorithm a basis the item may
+not shrink or grow from, a maximum width, a maximum below the minimum, a
+ratio, a `content` basis, and a definite height that stretches a wrapping
+column.
+
+## Patch 94: a flex container whose absolutely positioned children alone changed keeps its flow — Exact only
+
+No step of the flex algorithm before the absolute pass reads an absolutely
+positioned child (CSS Flexbox §4.1). Where the kernel shows that only such
+children of a flex container came, went or moved (`kernel/src/layout/
+absolute.rs` `absolute_boundary`), `TaffyTree::place_with_measure` keeps the
+container's flow as its final layout left it: it runs the absolute pass alone,
+lays hidden children out as `compute_preliminary` does, gives each in-flow item
+the order its index gives it, and sets the container's scrollable overflow to
+the union of the flow's (each in-flow item's contribution as
+`calculate_flex_item` adds it, with a scroll container's end padding past the
+item's margin box before its relative offset, patch 67) and the absolute
+pass's, in its layout, its cached final layout and its replay record
+(`compute/flexbox/placed.rs`). A relative item's insets resolve against the
+sizes `compute_flexbox_layout` gives the flex algorithm (`container_sizes`),
+so an axis of automatic size is indefinite there, as in the full layout; a
+container with keyword bounds, which would be measured, answers None. Its
+answer has no baselines for a box that gives none (patch 80), as
+`compute_child_layout`'s has not. Patch 83's `fixed` children are out of flow
+too, and the pass places those the container contains. It answers None, and
+the caller lays the container out, for another box, a dirty one, a
+right-to-left one, a replaced, outset (patch 80) or barred (patch 81) one, a
+marked root, one holding nothing in flow and one holding boxes it is not the
+parent of. The kernel keeps a containing block's flow also where the block
+is the box that clips and holds the change. In `bench/layout`'s grid, where
+a dot is made in or dropped from every cell each frame, the cells' absolute
+passes alone (`dot-placed`) take 0.28 of the time each cell's replay took
+(`dot-cell`), and 0.20 of a layout from the root (`dot`).
+
+**Held by** `kernel/src/layout/absolute_tests.rs` (frames and scroll extents
+bit for bit against a fresh engine; `a_dot_in_a_fixed_cell_keeps_its_flow`,
+a dot made at the top right of a fixed cell that does not clip;
+`a_dot_beside_an_item_offset_by_a_percentage_keeps_the_scroll_extent`, a
+relative item at `top` or `bottom: 50%` in a scrolling column of automatic
+height; `an_item_resized_in_a_row_without_a_baseline_gives_it_none`, a row
+with `safe-area-ignore`) and, in
+debug, by `kernel/src/layout/replay.rs`, which lays such a container out the
+general way on a copy of the tree (each in a tree of up to 512 boxes, the
+first in a larger one) and compares its output and every shown child's
+layout.
+
+## Patch 95: a text whose max-content width fits is not asked its min-content width — Exact only
+
+A box's fit-content width is its max-content width clamped by the available
+width and floored by its min-content width (CSS Sizing 3 §5.2), and
+`fit_content_width` (`compute/common/mod.rs`) asked the box for both. Where
+a text's advances are all at least zero, its min-content width, its longest
+line when every break is taken, is never greater than its max-content
+width, its longest line when none is, so a max-content width that fits the
+available width is the answer. A negative `letter-spacing`, `text-indent` or
+inline margin can make the min-content width the greater, which the floor
+then gives, and the kernel does not mark such a text (patch 87). For a
+leaf `item_measured_by_width`, read through `CoreStyle::is_measured_by_width`,
+the helper asks the max-content width first and the min-content width only
+when that does not fit. Computed values are unchanged.
+
+In `bench/layout`, Taffy asks a grid's label, centred in its cell's column,
+four times a layout, not six, and the host measures it twice, not three
+times. A grid's mount and text edit take 0.85 to 0.86 of the time they did,
+and its other ops 0.96 to 0.97; with each host measure taking 1 µs, the
+mount and text edit take 0.70 to 0.71. No text of the feed, stretched or in
+a row, is asked a fit-content width, and its ops are unchanged.
+
+**Held by** `tree::taffy_tree::tests::a_text_whose_max_content_width_fits_is_not_asked_its_min_content_width`:
+a text centred in a column 60 px wide is not asked its min-content width,
+and is laid out as without the flag; the kernel's Chrome-parity suites
+(`kernel/tests/it/browser_*.rs`), unchanged; and, for texts that are not
+marked, `layout::measurement::tests::a_text_whose_min_content_width_exceeds_its_max_content_width_takes_it`
+(a span's negative margin or letter-spacing) and the painted host's
+`a_line_negative_letter_spacing_runs_back_is_measured_at_each_width`.
+
+## Patch 96: an item resized across a single line keeps the line — Exact only
+
+In a single-line flex container of definite cross size the line is that size
+(CSS Flexbox §9.4 step 8), so an item's cross size moves no other item. Where
+an item's engine style changed in its cross size alone (the kernel's
+`resized_alone`, against its parent's direction), between lengths, and the
+item is a leaf that measures nothing (its main size does not read its cross
+size), is not replaced, has no ratio, cross-axis bound or `auto` cross margin,
+and no item of the line is aligned by its baseline, `place_with_measure`
+lays that item out at its main size and position as they stood and at the
+cross size and position steps 7, 11 and 14 give it (`resize`, in
+`calculate_flex_item`'s order of sums), takes a row's first baseline from its
+first item, and then places the absolutely positioned children and the
+overflow as patch 94 does. The container's size must be given and definite
+on both axes, and it may have no keyword bounds; anything else answers None.
+Every resized item qualifies before any is laid out, so that a None leaves
+the tree as it was. The kernel asks it of a boundary whose child alone was
+resized. In
+`bench/layout`'s grid, where each bar's width changes, the bars laid out
+alone take 0.44 of the time each cell's replay took, for cells that clip
+(`width-resized` against `width-cell`) and cells that do not
+(`width-resized-visible` against `width-cell-visible`), and 0.31 of a layout
+from the root (`width`).
+
+**Held by** `kernel/src/layout/absolute_tests.rs`
+`an_item_resized_across_its_line_is_placed_alone` (each alignment, a margin,
+a row's baseline, a relative item in a scroll container with end padding,
+and the cases laid out whole: a bound, a resize along the line, a wrapping
+container), `tree::taffy_tree::tests::a_placement_refused_changes_no_item`
+(a later item that does not qualify leaves an earlier one as it was) and the
+debug comparison of patch 94.

@@ -691,6 +691,15 @@ pub trait TextMeasurer {
         None
     }
 
+    /// The max-content metrics of the paragraph `stamp` identifies, when this
+    /// measurer already holds them without measuring (a min-content layout
+    /// that broke no line is the max-content one): what a max-content
+    /// measure would answer, to the bit. The kernel asks after a min-content
+    /// measure. Measurers that hold none answer `None`.
+    fn max_content_held(&mut self, _stamp: &ParagraphStamp) -> Option<TextMetrics> {
+        None
+    }
+
     /// @ref LLP 1093 D6 — each line box's bottom, in content coordinates, of
     /// the paragraph the last measure of `request` built: where a column may
     /// end inside it. The kernel asks only for a paragraph that would cross a

@@ -154,6 +154,11 @@ impl Strip {
     fn held(&self) -> usize {
         self.k.tree().boundary_replays
     }
+
+    /// The replays that kept their flow and placed what changed alone.
+    fn placed(&self) -> usize {
+        self.k.tree().absolute.placed_alone
+    }
 }
 
 #[test]
@@ -162,6 +167,7 @@ fn a_dot_made_moved_and_dropped_lays_out_only_its_cells() {
     let ops = strip.dot(100, 12, 3.0);
     strip.apply(&ops);
     assert_eq!(strip.held(), 1, "made in one cell");
+    assert_eq!(strip.placed(), 1, "its flow kept");
     // Moved: dropped from one cell, made in the next.
     let mut ops = vec![
         Op::SetChildren {
@@ -173,9 +179,225 @@ fn a_dot_made_moved_and_dropped_lays_out_only_its_cells() {
     ops.extend(strip.dot(101, 13, 3.0));
     strip.apply(&ops);
     assert_eq!(strip.held(), 2, "one replay per cell");
+    assert_eq!(strip.placed(), 2);
     // Its own inset moves.
     strip.apply(&[style(101, &[(StyleId::Left, StyleValue::Number(6.0))])]);
-    assert_eq!(strip.held(), 1);
+    assert_eq!((strip.held(), strip.placed()), (1, 1));
+}
+
+/// A wrapping row (2) of fixed 17 by 17 cells (10..14), which `clip` or
+/// not, each a column with `cell` rows holding a 5 by 3 bar (30..34).
+fn cells(clip: bool, cell: &[(StyleId, StyleValue<'static>)]) -> Strip {
+    let mut ops = vec![
+        Op::CreateView {
+            id: 1,
+            node_type: NodeType::View,
+        },
+        Op::CreateView {
+            id: 2,
+            node_type: NodeType::View,
+        },
+        style(
+            2,
+            &[
+                (StyleId::Display, text("flex")),
+                (StyleId::FlexDirection, text("row")),
+                (StyleId::FlexWrap, text("wrap")),
+            ],
+        ),
+    ];
+    for id in 10..14 {
+        let mut rows = vec![
+            (StyleId::Display, text("flex")),
+            (StyleId::FlexDirection, text("column")),
+            (StyleId::Width, StyleValue::Number(17.0)),
+            (StyleId::Height, StyleValue::Number(17.0)),
+        ];
+        if clip {
+            rows.push((StyleId::OverflowX, text("hidden")));
+            rows.push((StyleId::OverflowY, text("hidden")));
+        }
+        rows.extend_from_slice(cell);
+        ops.extend([
+            Op::CreateView {
+                id,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: id + 20,
+                node_type: NodeType::View,
+            },
+            style(id, &rows),
+            style(
+                id + 20,
+                &[
+                    (StyleId::Width, StyleValue::Number(5.0)),
+                    (StyleId::Height, StyleValue::Number(3.0)),
+                ],
+            ),
+            Op::SetChildren {
+                id,
+                children: vec![id + 20],
+            },
+        ]);
+    }
+    ops.extend([
+        Op::SetChildren {
+            id: 2,
+            children: (10..14).collect(),
+        },
+        Op::SetChildren {
+            id: 1,
+            children: vec![2],
+        },
+        Op::AttachRoot { id: 1 },
+    ]);
+    laid_out(&ops)
+}
+
+/// The tree `ops` make, rooted at 1, laid out.
+fn laid_out(ops: &[Op]) -> Strip {
+    let mut tree = Strip {
+        k: Kernel::with_monospace(),
+        batch: 1,
+        roots: vec![1],
+    };
+    tree.apply(ops);
+    tree
+}
+
+/// A page (1) 200 by 200 styled `page` holding a box (2) styled `outer` that holds a box (3)
+/// styled `inner`.
+fn nested(
+    page: &[(StyleId, StyleValue)],
+    outer: &[(StyleId, StyleValue)],
+    inner: &[(StyleId, StyleValue)],
+) -> Strip {
+    let size = [
+        (StyleId::Width, StyleValue::Number(200.0)),
+        (StyleId::Height, StyleValue::Number(200.0)),
+    ];
+    laid_out(&[
+        Op::CreateView {
+            id: 1,
+            node_type: NodeType::View,
+        },
+        Op::CreateView {
+            id: 2,
+            node_type: NodeType::View,
+        },
+        Op::CreateView {
+            id: 3,
+            node_type: NodeType::View,
+        },
+        style(1, &size),
+        style(1, page),
+        style(2, outer),
+        style(3, inner),
+        Op::SetChildren {
+            id: 2,
+            children: vec![3],
+        },
+        Op::SetChildren {
+            id: 1,
+            children: vec![2],
+        },
+        Op::AttachRoot { id: 1 },
+    ])
+}
+
+/// A cell's bar (an item of its single-line column) resized across the
+/// column keeps the cell's flow: placed alone (Taffy's patch 96), under each
+/// alignment and with a margin. In a row, the first item resized moves the
+/// row's baseline. A bar that bounds its width, one resized along the
+/// column, or a cell that wraps, is laid out whole.
+#[test]
+fn an_item_resized_across_its_line_is_placed_alone() {
+    let wide = |w: f64| style(31, &[(StyleId::Width, StyleValue::Number(w))]);
+    for align in ["center", "flex-start", "flex-end", "stretch", "end"] {
+        let mut grid = cells(true, &[(StyleId::AlignItems, text(align))]);
+        grid.apply(&[style(31, &[(StyleId::MarginLeft, StyleValue::Number(1.5))])]);
+        grid.apply(&[wide(9.0)]);
+        assert_eq!((grid.held(), grid.placed()), (1, 1), "{align}");
+    }
+    // A relative bar in a positioned cell whose end padding its scroll
+    // extent reaches, then a dot made in it, placed by the same replay.
+    let mut grid = cells(
+        true,
+        &[
+            (StyleId::PositionType, text("relative")),
+            (StyleId::PaddingRight, StyleValue::Number(1.0)),
+            (StyleId::PaddingBottom, StyleValue::Number(2.0)),
+        ],
+    );
+    let relative = [
+        (StyleId::PositionType, text("relative")),
+        (StyleId::Top, StyleValue::Number(1.0)),
+    ];
+    grid.apply(&[style(31, &relative)]);
+    grid.apply(&[wide(19.0)]);
+    assert_eq!(grid.placed(), 1, "a scroll container");
+    let ops = grid.dot(100, 11, 3.0);
+    grid.apply(&ops);
+    assert_eq!(grid.placed(), 1, "a dot in it");
+    let mut grid = cells(
+        true,
+        &[
+            (StyleId::FlexDirection, text("row")),
+            (StyleId::AlignItems, text("flex-end")),
+        ],
+    );
+    grid.apply(&[style(31, &[(StyleId::Height, StyleValue::Number(9.0))])]);
+    assert_eq!(grid.placed(), 1, "the first item, the row's baseline");
+    let mut grid = cells(true, &[]);
+    grid.apply(&[style(31, &[(StyleId::MinWidth, StyleValue::Number(2.0))])]);
+    grid.apply(&[wide(9.0)]);
+    assert_eq!(grid.placed(), 0, "a bounded width");
+    let mut grid = cells(true, &[(StyleId::FlexWrap, text("wrap"))]);
+    grid.apply(&[wide(9.0)]);
+    assert_eq!(grid.placed(), 0, "a wrapping cell");
+    let mut grid = cells(true, &[]);
+    grid.apply(&[style(31, &[(StyleId::Height, StyleValue::Number(9.0))])]);
+    assert_eq!(grid.placed(), 0, "along its line");
+}
+
+/// Cells fixed in size that do not clip, as bench/props lays them out, are
+/// replayed while what their row reads of them stands: a bar resized inside
+/// its cell is placed alone; one resized past the cell's edge, its border
+/// counted, moves the overflow its row adds, and the row is laid out from
+/// the root. In a row
+/// aligned by baselines, a bar resized across keeps its cell's baseline and
+/// one resized along its column moves it.
+#[test]
+fn a_fixed_cell_that_does_not_clip_replays_while_its_reach_stands() {
+    let wide = |w: f64| style(31, &[(StyleId::Width, StyleValue::Number(w))]);
+    let mut grid = cells(
+        false,
+        &[
+            (StyleId::PositionType, text("relative")),
+            (StyleId::AlignItems, text("center")),
+            (StyleId::JustifyContent, text("center")),
+        ],
+    );
+    grid.apply(&[wide(9.0)]);
+    assert_eq!((grid.held(), grid.placed()), (1, 1), "inside its cell");
+    grid.apply(&[wide(25.0)]);
+    assert_eq!(grid.held(), 0, "past its cell's edge");
+    // A left border of 4 makes the cell 21 wide: a bar 19 wide ends 19 from
+    // its padding box's edge, inside 21, but 23 from its border box's.
+    let border = [
+        (StyleId::BorderStyleLeft, text("solid")),
+        (StyleId::BorderWidthLeft, StyleValue::Number(4.0)),
+    ];
+    let mut grid = cells(false, &border);
+    grid.apply(&[wide(19.0)]);
+    assert_eq!(grid.held(), 0, "past its cell's edge by its border");
+    let mut grid = cells(false, &[]);
+    grid.apply(&[style(2, &[(StyleId::AlignItems, text("baseline"))])]);
+    grid.apply(&[wide(9.0)]);
+    assert_eq!(grid.held(), 1, "its cell's baseline stands");
+    grid.apply(&[style(31, &[(StyleId::Height, StyleValue::Number(9.0))])]);
+    assert_eq!(grid.held(), 0, "its cell's baseline moves");
 }
 
 /// A change under the second of two roots waits for that root's layout.
@@ -230,4 +452,123 @@ fn what_the_block_s_ancestors_read_lays_out_from_the_root() {
     let ops = strip.dot(100, 12, 3.0);
     strip.apply(&ops);
     assert_eq!(strip.held(), 0);
+}
+
+/// A wrapping row of fixed 17 by 17 cells that do not clip, each a centred
+/// column holding a bar: a dot made at the top right of one and dropped
+/// keeps the cell's flow (Taffy's patch 94).
+#[test]
+fn a_dot_in_a_fixed_cell_keeps_its_flow() {
+    let mut strip = Strip::new();
+    let mut ops = vec![style(
+        2,
+        &[
+            (StyleId::FlexWrap, text("wrap")),
+            (StyleId::PaddingLeft, StyleValue::Number(4.0)),
+            (StyleId::PaddingTop, StyleValue::Number(4.0)),
+        ],
+    )];
+    for cell in 10..26 {
+        ops.push(style(
+            cell,
+            &[
+                (StyleId::FlexGrow, StyleValue::Number(0.0)),
+                (StyleId::Width, StyleValue::Number(17.0)),
+                (StyleId::Height, StyleValue::Number(17.0)),
+                (StyleId::MarginLeft, StyleValue::Number(0.5)),
+                (StyleId::MarginTop, StyleValue::Number(0.5)),
+                (StyleId::RowGap, StyleValue::Number(1.0)),
+                (StyleId::JustifyContent, text("center")),
+            ],
+        ));
+    }
+    strip.apply(&ops);
+    let dot = [
+        Op::CreateView {
+            id: 100,
+            node_type: NodeType::View,
+        },
+        style(
+            100,
+            &[
+                (StyleId::PositionType, text("absolute")),
+                (StyleId::Top, StyleValue::Number(1.0)),
+                (StyleId::Right, StyleValue::Number(1.0)),
+                (StyleId::Width, StyleValue::Number(3.0)),
+                (StyleId::Height, StyleValue::Number(3.0)),
+            ],
+        ),
+        Op::SetChildren {
+            id: 11,
+            children: vec![31, 100],
+        },
+    ];
+    strip.apply(&dot);
+    assert_eq!((strip.held(), strip.placed()), (1, 1), "mounted");
+    strip.apply(&[
+        Op::SetChildren {
+            id: 11,
+            children: vec![31],
+        },
+        Op::DestroyView { id: 100 },
+    ]);
+    assert_eq!((strip.held(), strip.placed()), (1, 1), "unmounted");
+}
+
+/// A relative item's percentage inset resolves against its column's height, and to 0 where
+/// that height is automatic (CSS 2 §9.4.3, §10.5): a dot placed in a scrolling column of
+/// automatic height leaves the scroll extent its end padding gives it.
+#[test]
+fn a_dot_beside_an_item_offset_by_a_percentage_keeps_the_scroll_extent() {
+    for inset in [StyleId::Bottom, StyleId::Top] {
+        let mut tree = nested(
+            &[(StyleId::Display, text("block"))],
+            &[
+                (StyleId::Display, text("flex")),
+                (StyleId::FlexDirection, text("column")),
+                (StyleId::PositionType, text("relative")),
+                (StyleId::OverflowY, text("scroll")),
+                (StyleId::Width, StyleValue::Number(100.0)),
+                (StyleId::PaddingBottom, StyleValue::Number(20.0)),
+            ],
+            &[
+                (StyleId::PositionType, text("relative")),
+                (inset, text("50%")),
+                (StyleId::Height, StyleValue::Number(50.0)),
+            ],
+        );
+        let mut ops = tree.dot(100, 2, 3.0);
+        ops.pop();
+        ops.push(Op::SetChildren {
+            id: 2,
+            children: vec![3, 100],
+        });
+        tree.apply(&ops);
+        assert_eq!(tree.placed(), 1, "{inset:?}");
+    }
+}
+
+/// A row that gives its parent no baseline (`safe-area-ignore`) gives none when an item
+/// resized across it is placed alone.
+#[test]
+fn an_item_resized_in_a_row_without_a_baseline_gives_it_none() {
+    let mut tree = nested(
+        &[
+            (StyleId::Display, text("flex")),
+            (StyleId::AlignItems, text("baseline")),
+        ],
+        &[
+            (StyleId::Display, text("flex")),
+            (StyleId::AlignItems, text("flex-end")),
+            (StyleId::Width, StyleValue::Number(100.0)),
+            (StyleId::Height, StyleValue::Number(50.0)),
+            (StyleId::SafeAreaIgnore, text("top")),
+        ],
+        &[
+            (StyleId::Width, StyleValue::Number(20.0)),
+            (StyleId::Height, StyleValue::Number(10.0)),
+        ],
+    );
+    tree.apply(&[style(3, &[(StyleId::Height, StyleValue::Number(30.0))])]);
+    assert_eq!((tree.held(), tree.placed()), (1, 1));
 }

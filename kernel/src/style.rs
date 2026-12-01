@@ -1258,6 +1258,7 @@ impl StyleProps {
     }
 }
 
+pub(crate) use engine::measured_by_width;
 pub use engine::taffy_style;
 
 pub(crate) fn style_in_block(

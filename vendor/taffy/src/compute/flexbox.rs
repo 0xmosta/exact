@@ -1,6 +1,10 @@
 //! Computes the [flexbox](https://css-tricks.com/snippets/css/a-guide-to-flexbox/) layout algorithm on [`TaffyTree`](crate::TaffyTree) according to the [spec](https://www.w3.org/TR/css-flexbox-1/)
 mod main_size;
 mod cross_size;
+#[cfg(feature = "content_size")]
+mod placed;
+#[cfg(feature = "content_size")]
+pub(crate) use placed::place_children;
 use main_size::*;
 use cross_size::*;
 
@@ -29,7 +33,7 @@ use super::common::alignment::apply_alignment_fallback;
 use super::common::scrollable_overflow::{
     compute_scrollable_overflow_contribution, finalize_scrollable_overflow, ScrollableOverflowContainer,
 };
-use super::common::sizing_keyword::{keyword_bounds, own_keyword_bounds, OwnKeywordBounds, 
+use super::common::sizing_keyword::{has_keyword_bounds, keyword_bounds, own_keyword_bounds, OwnKeywordBounds,
     measure_keyword_width, resolve_sizing_keyword, SizingKeywordResolution,
 };
 
@@ -52,6 +56,8 @@ struct FlexItem {
     max_size: Size<Option<f32>>,
     /// The aspect ratio of this item
     aspect_ratio: Option<f32>,
+    /// EXACT PATCH 89: whether a minimum or maximum size is a content keyword.
+    keyword_bounds: bool,
     /// The cross-alignment of this item
     align_self: AlignSelf,
 
@@ -73,6 +79,8 @@ struct FlexItem {
     /// The minimum size of the item. This differs from min_size above because it also
     /// takes into account content based automatic minimum sizes
     resolved_minimum_main_size: f32,
+    /// EXACT PATCH 92: the content probe of an automatic minimum no step has read yet.
+    deferred_minimum: Option<DeferredMinimum>,
 
     /// The `position: relative` offset of this item, resolved to (width, height) in the
     /// container's coordinate space (zero for non-relative items)
@@ -151,6 +159,9 @@ impl FlexItem {
             && !self.margin_is_auto.cross_end(dir)
     }
 }
+
+/// EXACT PATCH 91: a container's lines, its first kept inline: most hold one.
+type FlexLines<'a> = smallvec::SmallVec<[FlexLine<'a>; 1]>;
 
 /// A line of [`FlexItem`] used for intermediate computation
 struct FlexLine<'a> {
@@ -269,12 +280,129 @@ pub fn compute_flexbox_layout(
     node: NodeId,
     inputs: LayoutInput,
 ) -> LayoutOutput {
-    let LayoutInput { known_dimensions, parent_size, run_mode, .. } = inputs;
+    let run_mode = inputs.run_mode;
     let own = own_keyword_bounds(tree, node, inputs);
+    let sizes = container_sizes(tree, node, own, inputs);
+    let ContainerSizes { padding, border, min_size, max_size, known: styled_based_known_dimensions, .. } = sizes;
+    let padding_border_sum = padding.sum_axes() + border.sum_axes();
     let style = tree.get_flexbox_container_style(node);
-
-    // Pull these out earlier to avoid borrowing issues
     let contain = style.contain();
+
+    // Short-circuit layout if the container's size is fully determined by the container's size and the run mode
+    // is ComputeSize (and thus the container's size is all that we're interested in)
+    if run_mode == RunMode::ComputeSize {
+        if let Size { width: Some(width), height: Some(height) } = styled_based_known_dimensions {
+            return LayoutOutput::from_outer_size(Size { width, height });
+        }
+
+        // We can also short-circuit if the width is known and only the width has been requested.
+        if inputs.axis == RequestedAxis::Horizontal {
+            if let Some(width) = styled_based_known_dimensions.width {
+                return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+            }
+        }
+    }
+
+    debug_log!("FLEX:", dbg:style.flex_direction());
+
+    let known_dimensions_are_definite = sizes.definite(&style, inputs);
+    // EXACT PATCH 84, 93: a single-line container asked only for its width under a min-content or max-content
+    // constraint takes it from its items' contributions.
+    let intrinsic_width = run_mode == RunMode::ComputeSize
+        && inputs.axis == RequestedAxis::Horizontal
+        && matches!(inputs.available_space.width, AvailableSpace::MinContent | AvailableSpace::MaxContent)
+        && style.flex_wrap() == FlexWrap::NoWrap
+        && style.aspect_ratio().is_none()
+        && !style.is_compressible_replaced()
+        && style.overflow().x == Overflow::Visible
+        && style.overflow().y == Overflow::Visible
+        && contain == Contain::NONE;
+    let is_column = style.flex_direction().is_column();
+    drop(style);
+    if intrinsic_width {
+        let content = if is_column {
+            // Items grow or shrink in a column whose height is known or bounded.
+            let flexes =
+                styled_based_known_dimensions.height.is_some() || min_size.height.is_some() || max_size.height.is_some();
+            intrinsic_column_width(tree, node, inputs.available_space.width, flexes)
+        } else if styled_based_known_dimensions.height.is_none() {
+            let height = inputs.available_space.height.maybe_sub(padding_border_sum.height).maybe_max(0.0);
+            intrinsic_row_width(tree, node, Size { width: inputs.available_space.width, height })
+        } else {
+            None
+        };
+        if let Some(content) = content {
+            let width = (content + padding.horizontal_axis_sum() + border.horizontal_axis_sum())
+                .maybe_clamp(min_size.width, max_size.width)
+                .max(padding_border_sum.width);
+            return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+        }
+    }
+
+    let mut output = compute_preliminary(
+        tree,
+        node,
+        LayoutInput { known_dimensions: styled_based_known_dimensions, known_dimensions_are_definite, ..inputs },
+    );
+
+    // Layout containment suppresses the box's baseline for baseline-alignment purposes
+    if contain.suppresses_baseline() {
+        output.baselines = Baselines::NONE;
+    }
+
+    output
+}
+
+/// A flex container's resolved padding, border and bounds, and the known dimensions it is laid out
+/// at.
+#[derive(Clone, Copy)]
+struct ContainerSizes {
+    padding: Rect<f32>,
+    border: Rect<f32>,
+    min_size: Size<Option<f32>>,
+    max_size: Size<Option<f32>>,
+    known: Size<Option<f32>>,
+    /// The height its style gives, and that clamped by its bounds (none under `ContentSize`).
+    style_height: Option<f32>,
+    clamped_height: Option<f32>,
+}
+
+impl ContainerSizes {
+    /// Which of `known` are definite, for the container `style` laid out under `inputs`.
+    #[inline(always)]
+    fn definite(&self, style: &impl FlexboxContainerStyle, inputs: LayoutInput) -> Size<bool> {
+        // Parent flags apply only to supplied dimensions. Resolved preferred sizes are definite.
+        let mut definite = inputs
+            .known_dimensions_are_definite
+            .zip_map(inputs.known_dimensions, |is_definite, known_dimension| is_definite || known_dimension.is_none());
+        // EXACT PATCH 44: height bounds and an absolute row's measured, capped
+        // auto height supply a used cross size, not a definite flex basis input.
+        // Authored sizes, ratios and opposing insets still supply definite heights.
+        let measured_absolute_height = style.position().is_out_of_flow()
+            && self.style_height.is_none()
+            && style.aspect_ratio().is_none()
+            && self.max_size.height.is_some()
+            && (style.inset().top.is_auto() || style.inset().bottom.is_auto());
+        if style.flex_direction().is_row()
+            && (measured_absolute_height || (inputs.known_dimensions.height.is_none() && self.clamped_height.is_none()))
+        {
+            definite.height = false;
+        }
+        definite
+    }
+}
+
+/// The sizes `compute_flexbox_layout` lays `node` out at under `inputs` (`compute_preliminary`'s
+/// known dimensions), and its own bounds: `own` and those its style gives.
+#[inline(always)]
+fn container_sizes(
+    tree: &mut impl LayoutFlexboxContainer,
+    node: NodeId,
+    own: OwnKeywordBounds,
+    inputs: LayoutInput,
+) -> ContainerSizes {
+    let LayoutInput { known_dimensions, parent_size, .. } = inputs;
+    let style = tree.get_flexbox_container_style(node);
     let padding = style.padding().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
     let border = style.border().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
     let padding_border_sum = padding.sum_axes() + border.sum_axes();
@@ -315,80 +443,16 @@ pub fn compute_flexbox_layout(
     }
 
     // The size of the container should be floored by the padding and border
-    let styled_based_known_dimensions =
-        known_dimensions.or(min_max_definite_size.or(clamped_style_size).maybe_max(padding_border_sum));
-
-    // Short-circuit layout if the container's size is fully determined by the container's size and the run mode
-    // is ComputeSize (and thus the container's size is all that we're interested in)
-    if run_mode == RunMode::ComputeSize {
-        if let Size { width: Some(width), height: Some(height) } = styled_based_known_dimensions {
-            return LayoutOutput::from_outer_size(Size { width, height });
-        }
-
-        // We can also short-circuit if the width is known and only the width has been requested.
-        if inputs.axis == RequestedAxis::Horizontal {
-            if let Some(width) = styled_based_known_dimensions.width {
-                return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
-            }
-        }
+    let known = known_dimensions.or(min_max_definite_size.or(clamped_style_size).maybe_max(padding_border_sum));
+    ContainerSizes {
+        padding,
+        border,
+        min_size,
+        max_size,
+        known,
+        style_height: style_size.height,
+        clamped_height: clamped_style_size.height,
     }
-
-    debug_log!("FLEX:", dbg:style.flex_direction());
-
-    // Parent flags apply only to supplied dimensions. Resolved preferred sizes are definite.
-    let mut known_dimensions_are_definite = inputs
-        .known_dimensions_are_definite
-        .zip_map(known_dimensions, |is_definite, known_dimension| is_definite || known_dimension.is_none());
-    // EXACT PATCH 44: height bounds and an absolute row's measured, capped
-    // auto height supply a used cross size, not a definite flex basis input.
-    // Authored sizes, ratios and opposing insets still supply definite heights.
-    let measured_absolute_height = style.position().is_out_of_flow()
-        && style_size.height.is_none()
-        && style.aspect_ratio().is_none()
-        && max_size.height.is_some()
-        && (style.inset().top.is_auto() || style.inset().bottom.is_auto());
-    if style.flex_direction().is_row()
-        && (measured_absolute_height || (known_dimensions.height.is_none() && clamped_style_size.height.is_none()))
-    {
-        known_dimensions_are_definite.height = false;
-    }
-    // EXACT PATCH 84: a single-line column asked only for its width under a min-content or max-content
-    // constraint takes it from its items' contributions.
-    let intrinsic_column = run_mode == RunMode::ComputeSize
-        && inputs.axis == RequestedAxis::Horizontal
-        && matches!(inputs.available_space.width, AvailableSpace::MinContent | AvailableSpace::MaxContent)
-        && style.flex_direction().is_column()
-        && style.flex_wrap() == FlexWrap::NoWrap
-        && style.aspect_ratio().is_none()
-        && !style.is_compressible_replaced()
-        && style.overflow().x == Overflow::Visible
-        && style.overflow().y == Overflow::Visible
-        && contain == Contain::NONE;
-    drop(style);
-    if intrinsic_column {
-        // Items grow or shrink in a column whose height is known or bounded.
-        let flexes =
-            styled_based_known_dimensions.height.is_some() || min_size.height.is_some() || max_size.height.is_some();
-        if let Some(content) = intrinsic_column_width(tree, node, inputs.available_space.width, flexes) {
-            let width = (content + padding.horizontal_axis_sum() + border.horizontal_axis_sum())
-                .maybe_clamp(min_size.width, max_size.width)
-                .max(padding_border_sum.width);
-            return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
-        }
-    }
-
-    let mut output = compute_preliminary(
-        tree,
-        node,
-        LayoutInput { known_dimensions: styled_based_known_dimensions, known_dimensions_are_definite, ..inputs },
-    );
-
-    // Layout containment suppresses the box's baseline for baseline-alignment purposes
-    if contain.suppresses_baseline() {
-        output.baselines = Baselines::NONE;
-    }
-
-    output
 }
 
 /// EXACT PATCH 84: the min-content or max-content width (`available`) of single-line column `node` is the
@@ -489,7 +553,7 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
     generate_anonymous_flex_items(tree, node, &constants, &mut flex_items);
     // EXACT PATCH 54: a column's automatic inline minimum depends on the
     // flexed height. Resolve it during cross sizing, not before main sizing.
-    for child in flex_items.iter_mut().filter(|_| constants.is_row) {
+    for child in flex_items.iter_mut().filter(|child| constants.is_row && child.aspect_ratio.is_some()) {
         if let Some(width) = crate::compute::ratio::minimum_ratio_width(tree, child.node, constants.node_inner_size, None) {
             child.min_size.width = Some(width).maybe_max(child.min_size.width);
         }
@@ -622,7 +686,7 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
     // 6. Resolve the flexible lengths of all the flex items to find their used main size.
     debug_log!("resolve_flexible_lengths");
     for line in &mut flex_lines {
-        resolve_flexible_lengths(line, &constants);
+        resolve_flexible_lengths(tree, line, &constants);
     }
 
     // 9.4. Cross Size Determination
@@ -1179,6 +1243,7 @@ fn generate_anonymous_flex_items(
                 min_size,
                 max_size,
                 aspect_ratio,
+                keyword_bounds: has_keyword_bounds(child_style.min_size(), child_style.max_size()),
 
                 // EXACT PATCH 20: a `Static` box's insets do nothing.
                 relative_inset: if child_style.position() == Position::Relative {
@@ -1210,6 +1275,7 @@ fn generate_anonymous_flex_items(
                 frozen: false,
 
                 resolved_minimum_main_size: 0.0,
+                deferred_minimum: None,
                 hypothetical_inner_size: Size::zero(),
                 hypothetical_outer_size: Size::zero(),
                 target_size: Size::zero(),
@@ -1237,7 +1303,7 @@ fn resolve_item_keyword_bounds(
     available_width: AvailableSpace,
     items: &mut [FlexItem],
 ) {
-    for item in items.iter_mut() {
+    for item in items.iter_mut().filter(|item| item.keyword_bounds) {
         let stretch = available_width.map_definite_value(|w| (w - item.margin.horizontal_axis_sum()).max(0.0));
         let (min, max) = keyword_bounds(tree, item.node, constants.node_inner_size, item.size, stretch);
         item.min_size = item.min_size.or(min);
@@ -1716,6 +1782,69 @@ fn sum_axis_gaps(gap: f32, num_items: usize) -> f32 {
         // ...otherwise there are (num_items - 1) gaps
         gap * (num_items - 1) as f32
     }
+}
+
+/// EXACT PATCH 93: the min-content or max-content width (`available.width`) of single-line row `node`, whose
+/// height is not known, is the sum of its in-flow items' contributions and the gaps between them (CSS Flexbox
+/// §9.9.1), as `determine_container_main_size` sums them. Without a flex basis, a maximum width or a ratio, no
+/// item's contribution depends on its flex base size or automatic minimum, so neither is found. `available.height`
+/// is the row's inner available height. None, for the flex algorithm, when an item has an aspect ratio, replaced
+/// content, a flex basis other than `auto`, a keyword width, a maximum width or a keyword bound.
+fn intrinsic_row_width(
+    tree: &mut impl LayoutFlexboxContainer,
+    node: NodeId,
+    available: Size<AvailableSpace>,
+) -> Option<f32> {
+    let (mut width, mut items) = (0.0, 0);
+    for index in 0..tree.child_count(node) {
+        let child = tree.get_child_id(node, index);
+        let style = tree.get_flexbox_child_style(child);
+        if style.position().is_out_of_flow() || style.box_generation_mode() == BoxGenerationMode::None {
+            continue;
+        }
+        if style.aspect_ratio().is_some()
+            || style.is_compressible_replaced()
+            || !style.flex_basis().is_auto()
+            || style.size().width.is_sizing_keyword()
+            || !style.max_size().width.is_auto()
+            || has_keyword_bounds(style.min_size(), style.max_size())
+        {
+            return None;
+        }
+        // The container's width is not known, so the item's percentages resolve against nothing.
+        let margin = style.margin().resolve_or_zero(None, |val, basis| tree.calc(val, basis));
+        let padding_border = (style.padding().resolve_or_zero(None, |val, basis| tree.calc(val, basis))
+            + style.border().resolve_or_zero(None, |val, basis| tree.calc(val, basis)))
+        .sum_axes();
+        let adjustment = if style.box_sizing() == BoxSizing::ContentBox { padding_border } else { Size::ZERO };
+        let size = style.size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment);
+        let min = style.min_size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment);
+        let max = style.max_size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment);
+        drop(style);
+        let contribution = match size.width {
+            Some(width) => width.max(padding_border.width),
+            None => {
+                let margin_y = margin.vertical_axis_sum();
+                let height = available
+                    .height
+                    .maybe_clamp(min.height.maybe_add(margin_y), max.height.maybe_add(margin_y))
+                    .maybe_sub(margin_y);
+                tree.measure_child_size(
+                    child,
+                    Size { width: None, height: size.height },
+                    Size::NONE,
+                    Size { width: available.width, height },
+                    SizingMode::ContentSize,
+                    crate::AbsoluteAxis::Horizontal,
+                    Line::FALSE,
+                )
+            }
+        };
+        width += contribution.maybe_max(min.width) + margin.horizontal_axis_sum();
+        items += 1;
+    }
+    let gap = tree.get_flexbox_container_style(node).gap().width;
+    Some(width + sum_axis_gaps(gap.resolve_or_zero(Some(0.0), |val, basis| tree.calc(val, basis)), items))
 }
 
 #[cfg(feature = "flexbox_balance")]

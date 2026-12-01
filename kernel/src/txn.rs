@@ -1333,6 +1333,9 @@ fn invalidate_text(arena: &mut NodeArena, layout: &mut dyn LayoutMirror, slot: u
     arena.flags_mut(owner).insert(NodeFlags::TEXT_DIRTY);
     if let Some(node) = arena.taffy(owner) {
         layout.mark_dirty(node);
+        if let Some(tree) = layout.tree() {
+            tree.runs_changed(arena, owner, node);
+        }
     }
 }
 
