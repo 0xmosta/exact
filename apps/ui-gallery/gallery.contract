@@ -141,16 +141,18 @@ component GalleryDemo
     pickLift: action
   view
     column navigationKey=navigationId -exact-safe-area="left right" navigationBar=(authoredHeader ? "none" : "auto") dynamic-range-limit=limit navigationScroll=`gallery-${section}` position="absolute" inset=0 display="flex" flex-direction="column"
-      header display="flex" align-items="center" column-gap=16 padding="12px 16px"
+      // On the web the header is written as the list's "UI Gallery" header is, its padding and its title's type unsaid,
+      // so the split's two bars are one height (the web does not level them, LLP 1127 D17)
+      header display="flex" align-items="center" column-gap=16 padding=(host == "web" and not authoredHeader ? none : "12px 16px")
         if authoredHeader and compact
           button id="back" press=back aria-label="Back to UI Gallery" testId="gallery-back" appearance="none" padding=8
             image "symbol:back"
-        // Under a native bar (iOS, the Mac) the heading is the platform's
+        // Under a bar (iOS, the Mac, the web) the heading is the platform's
         // title, its type unsaid: iOS draws its bold large title, at the
         // reader's Dynamic Type size. A header the page draws keeps its own.
-        if sectionTitle(section) != "" and (authoredHeader or host == "web")
-          text sectionTitle(section) role="heading" aria-level=1 font-size=(authoredHeader ? 22 : 34) font-weight=600
-        if sectionTitle(section) != "" and not authoredHeader and host != "web"
+        if sectionTitle(section) != "" and authoredHeader
+          text sectionTitle(section) role="heading" aria-level=1 font-size=22 font-weight=600
+        if sectionTitle(section) != "" and not authoredHeader
           text sectionTitle(section) role="heading" aria-level=1
       if section != "hdr" and section != "menus" and section != "drag" and (host != "web" or section == "images" or section == "media") and (section != "media" or nativeFeatures.video)
         // Keep it as tall as the list column's inline navigation bar at least, while the split is expanded, so

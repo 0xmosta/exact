@@ -304,23 +304,17 @@ check('a list and its detail split from 840 px, as at an open iPhone Duo\'s 867,
   expect(await evaluate(`[document.getElementById('r1').hasAttribute('data-exact-split'), shown('r1'), box('r2')[0], box('r2')[2]]`)).toEqual([false, false, 0, 839]);
 }, 867), 60000);
 
-// LLP 1127 D17 on the web: a split's list and detail bars are level, each as tall as the taller, again when one's own
-// content grows; pushed on a phone, each keeps its own height.
-check("a split's list and detail bars are level, each as tall as the taller", () => inChrome(page(tabs(BAR)), async (evaluate, size) => {
+// LLP 1127 D17 on the web (r44): a split's list and detail bars are each their own header's height. The host does not
+// level them; an app that wants them level writes its headers alike.
+check("a split's list and detail bars each keep their own height", () => inChrome(page(tabs(BAR)), async (evaluate) => {
   const bar = (id) => `document.querySelector('#${id} > header').getBoundingClientRect()`;
-  const frames = `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`;
   await evaluate(`select('1')`);
   const own = await evaluate(`${bar('r1')}.height`);
   await evaluate(`push('2', '/people/bo')`);
-  // The list's h1 bar is the taller: it keeps its height, and the detail's h2 bar ends level with it
-  expect(await evaluate(`[${bar('r1')}.height, ${bar('r1')}.bottom === ${bar('r2')}.bottom]`)).toEqual([own, true]);
-  // The detail's bar grows taller of its own (a second row in it): the list's grows to it
+  // The detail's bar grows taller of its own (a second row in it): the list's keeps its height
   await evaluate(`document.querySelector('#r2 > header').append(Object.assign(document.createElement('div'), { style: 'height:120px;width:10px' }))`);
-  await evaluate(frames);
-  expect(await evaluate(`[${bar('r1')}.height > ${own}, ${bar('r1')}.bottom === ${bar('r2')}.bottom]`)).toEqual([true, true]);
-  // A phone pushes the stack: the detail's bar is its own height
-  await size(390);
-  expect(await evaluate(`[document.querySelector('#r2 > header').hasAttribute('data-exact-split-bar'), document.querySelector('#r1 > header').hasAttribute('data-exact-split-bar')]`)).toEqual([false, false]);
+  await evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`);
+  expect(await evaluate(`[document.getElementById('r2').getAttribute('data-exact-split'), ${bar('r1')}.height, ${bar('r2')}.height > ${own} + 100]`)).toEqual(['detail', own, true]);
 }), 60000);
 
 check('the author\'s placeholder in the root route takes the detail pane while nothing is selected, and shows nowhere else', () => {
