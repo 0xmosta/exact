@@ -653,5 +653,73 @@ final class TextRasterIOSTests: XCTestCase {
         XCTAssertEqual(render(plain), render(plainRef), "plain paragraph shows only 8.30% with no stale 8.90% overlap")
         XCTAssertEqual(render(boxed), render(boxedRef), "boxDrawn paragraph shows only 8.30% with no stale 8.90% overlap")
     }
+
+    /// #2471: when a batch moves a scroll offset (such as a following list shifting
+    /// to its measured end) or moves frames while `applying`, previously offscreen
+    /// paragraphs newly inside the viewport must paint before the frame commits.
+    func testBatchScrollShiftAndFrameMovePaintNewlyVisibleOffscreenTextBeforeCommit() throws {
+        let session = ExactApp.shared.makeSession(label: "text-batch-scroll-shift")
+        defer {
+            session.destroy()
+            RegionTextExecutor.queue.isSuspended = false
+            window?.isHidden = true
+        }
+        let p = session.presenter
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+
+        // Hold workers so only synchronous main-thread painting during apply can supply pixels.
+        RegionTextExecutor.queue.isSuspended = true
+        p.textRasters.dropKept()
+
+        // Batch 1: top paragraph visible, three lower paragraphs below the 400 pt viewport.
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "text", "props": ["text": "Visible intro line"], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 3, "kind": "text", "props": ["text": "Landed block one"], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 4, "kind": "text", "props": ["text": "Landed block two"], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 5, "kind": "text", "props": ["text": "Landed block three"], "style": ["font_size": 16.0]],
+            ["op": "create", "id": 6, "kind": "text", "props": ["text": "Frame-moved paragraph"], "style": ["font_size": 16.0]],
+            ["op": "children", "id": 1, "ids": [2, 3, 4, 5, 6]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "content", "id": 1, "w": 400.0, "h": 1600.0],
+            ["op": "frame", "id": 2, "x": 16.0, "y": 40.0, "w": 360.0, "h": 30.0],
+            ["op": "frame", "id": 3, "x": 16.0, "y": 900.0, "w": 360.0, "h": 30.0],
+            ["op": "frame", "id": 4, "x": 16.0, "y": 960.0, "w": 360.0, "h": 30.0],
+            ["op": "frame", "id": 5, "x": 16.0, "y": 1020.0, "w": 360.0, "h": 30.0],
+            ["op": "frame", "id": 6, "x": 16.0, "y": 1500.0, "w": 360.0, "h": 30.0],
+        ]))
+        window.layoutIfNeeded()
+        XCTAssertTrue(try XCTUnwrap(p.views[2]).textRasterReady, "initially visible text paints in batch 1")
+        for id: UInt32 in [3, 4, 5, 6] {
+            let node = try XCTUnwrap(p.views[id])
+            XCTAssertFalse(node.textRasterReady, "offscreen node \(id) stays unpainted while workers are suspended")
+            XCTAssertNil(node.textRaster)
+        }
+
+        // Batch 2: move scroll offset inside the batch (no text prop changes), exposing nodes 3..5.
+        p.apply(wireBatch([
+            ["op": "props", "id": 1, "set": ["scrollTop": "860"]],
+        ]))
+        for id: UInt32 in [3, 4, 5] {
+            let node = try XCTUnwrap(p.views[id])
+            XCTAssertTrue(p.textIsVisible(node), "node \(id) is inside the scrolled viewport")
+            XCTAssertTrue(node.textRasterReady, "node \(id) must paint before the scroll-shift batch commits")
+            XCTAssertNotNil(node.textRaster, "node \(id) must have pixels before commit")
+        }
+        XCTAssertFalse(try XCTUnwrap(p.views[6]).textRasterReady, "node 6 is still below the viewport")
+
+        // Batch 3: shift node 6's frame into the visible band without moving scrollTop.
+        p.apply(wireBatch([
+            ["op": "frame", "id": 6, "x": 16.0, "y": 1080.0, "w": 360.0, "h": 30.0],
+        ]))
+        let movedNode = try XCTUnwrap(p.views[6])
+        XCTAssertTrue(p.textIsVisible(movedNode))
+        XCTAssertTrue(movedNode.textRasterReady, "frame-moved node 6 must paint before batch commits")
+        XCTAssertNotNil(movedNode.textRaster)
+    }
 }
 #endif

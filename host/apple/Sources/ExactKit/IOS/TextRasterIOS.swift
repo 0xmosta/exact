@@ -919,6 +919,7 @@ extension Presenter {
         // A paragraph that never rasters (it truncates as it paints, say)
         // is out before its geometry, which is most of a scan's cost.
         func unsettled(_ node: NodeView) -> Bool { owedText.contains(node.id) && !node.bounds.isEmpty && node.canRasterText }
+        var missing: [NodeView] = []
         textIndex.visit(textViews, reach: 0, viewport: viewport) { node in
             guard unsettled(node) else { return true }
             let c = clips ?? TextClips(viewport, soon: 0, reach: port.height)
@@ -928,9 +929,10 @@ extension Presenter {
             guard !visible.isEmpty else { return true }
             owed = true
             guard node.textRaster == nil || !node.textRasterFrame.contains(visible) else { return true }
-            textRasters.ensure(node, urgent: true)
+            missing.append(node)
             return true
         }
+        if !missing.isEmpty { textRasters.ensureUrgent(missing) }
         // The refresh has work while a paragraph within its least lead
         // (a viewport) lacks pixels. A nested scroller's own port can be
         // near its paragraphs while an outer scroller clips them all away.

@@ -968,7 +968,7 @@ package final class Presenter {
                 let q = waiting
                 waiting = []
                 for (id, f, dropped) in q { if id.map({ textHost($0) != nil }) ?? true { f() } else { dropped() } }
-                scrollPump.batchApplied()
+                scrollPump.batchApplied(moved: moved)
                 ApplyProfile.time("pass.leaves") { leaves?.batchApplied(moved: moved) }
                 #if os(iOS)
                 if !rowFill || statusBarOwed || !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty { resolveStatusBar() }

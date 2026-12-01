@@ -24,6 +24,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     /// Seconds a glimpse took per row it built, per list.
     private var glimpseCosts: [UInt32: TimeInterval] = [:]
     private var textPending = false
+    private var scrolledWhileApplying = false
     private var refreshingText = false
     private var textQueued = false
     private var refreshInterval = 1.0 / 60
@@ -212,7 +213,10 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     }
     /// A scroller moved: sample a collection's travel and schedule its text.
     package func scrolled(_ node: NodeView?) {
-        guard let p = presenter, !p.applying, !inScroll else { return }
+        guard let p = presenter else { return }
+        if p.applying { scrolledWhileApplying = true; return }
+        // Re-entry while this scroll pass already paints visible text and schedules the pump loses nothing.
+        guard !inScroll else { return }
         ImageLink.pixelated?.refresh(in: p)
         inScroll = true
         defer { inScroll = false }
@@ -280,11 +284,19 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     }
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { presenter?.elementScrolls.revealEnded(scrollView) }
 
-    func batchApplied() {
+    func batchApplied(moved: Bool = false) {
         // A list that never scrolls, or whose rows change in place (live
         // prices), leaves launch's pixels and replaced labels in the caches
         // just the same: rest after a change as after a scroll.
         armRest(after: Self.restDelay)
+        let movedOffset = scrolledWhileApplying
+        scrolledWhileApplying = false
+        // A batch that moved a scroll offset (whose scroll callback was skipped
+        // while applying) or moved frames can expose offscreen owed paragraphs;
+        // paint what now shows before this frame commits (expo/exact#2471).
+        if (movedOffset || moved), let p = presenter {
+            p.paintVisibleText()
+        }
         textPending = true
         start()
     }
@@ -506,7 +518,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         restTimer?.invalidate(); restTimer = nil
         travel.removeAll(); costs.removeAll(); glimpseCosts.removeAll()
         updateRasterTravel()
-        textPending = false; textQueued = false
+        textPending = false; scrolledWhileApplying = false; textQueued = false
         lastScroll = -.infinity; lastSlice = -.infinity
         moving.removeAllObjects(); heldForRest = false
     }
