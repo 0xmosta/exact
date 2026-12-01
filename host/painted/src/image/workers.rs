@@ -483,7 +483,7 @@ impl Backend {
     }
     pub(super) fn prepare(&self) -> bool {
         let mut owners = self.owners();
-        owners.sort_unstable_by_key(|source| (source.order(), source.id));
+        owners.sort_by_cached_key(|source| (source.order(), source.id));
         let source = owners.iter().find(|source| {
             if source.remote.as_ref().is_some_and(|load| !load.settled()) {
                 return false;
