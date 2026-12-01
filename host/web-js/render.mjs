@@ -92,6 +92,19 @@ export function shellPlaces(seen) {
 }
 /** Where the build puts the Markdown it compiled: before the shell's entry, whatever a head entry's text spells. */
 export const markdownAt = (shell) => shellPlaces(blanked(shell)).entry;
+/** What of the Markdown it compiled the build puts in the shell, which every page carries: the sources in the order the
+ * app gave them, up to `bound` bytes as the page holds them, and how many are left to the parser. */
+export function boundedMarkdown(compiled, bound) {
+  const kept = [];
+  let bytes = 0;
+  for (const entry of compiled) {
+    const size = Buffer.byteLength(JSON.stringify(entry).replace(/</g, '\\u003c'));
+    if (bytes + size > bound) { break; }
+    kept.push(entry);
+    bytes += size;
+  }
+  return { kept, bytes, left: compiled.length - kept.length };
+}
 // The shell's compiled Markdown (`markdownAt`): its own script element's text, not one a script's text spells.
 const MARKDOWN = '<script type="application/vnd.exact.markdown">';
 const builtMarkdown = (shell, seen) => {

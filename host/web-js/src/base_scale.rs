@@ -285,7 +285,7 @@ fn returns(plan: &Plan, code: &[u8], arm: Option<exact_plan::ArmsId>) -> Option<
 
 /// The region whose frame `depth` frames out of `arm` is (every region
 /// pushes one: a `when`'s, a `match`'s, an `each`'s), when the plan says.
-fn region_at(
+pub(crate) fn region_at(
     plan: &Plan,
     arm: Option<exact_plan::ArmsId>,
     depth: u64,

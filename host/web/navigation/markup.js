@@ -9,17 +9,19 @@ export function renderMarkup(el, json, adopting = false) {
   }
   // Atom pills need activation even when an empty label left no server placeholder.
   if (adopting && !pieces.some(piece => piece[6])) return false;
-  el.replaceChildren();
-  let box = el, start = true;
+  // Build the pieces off the page and insert them once: WebKit checks the look's `:has()` rules again on each
+  // insertion into the page
+  const content = document.createDocumentFragment();
+  let box = content, start = true, markerIndent = null;
   const paragraph = (indent) => {
     if (start) {
       start = false;
-      box = el;
+      box = content;
       if (indent > 0) {
         box = document.createElement("span");
         box.style.display = "block";
         box.style.paddingLeft = `${indent}px`;
-        el.appendChild(box);
+        content.appendChild(box);
       }
     }
     return box;
@@ -65,7 +67,8 @@ export function renderMarkup(el, json, adopting = false) {
       const marker = make();
       marker.style.cssText += "display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0";
       marker.textContent = text;
-      box.style.textIndent = "-40px";
+      if (box === content) markerIndent = "-40px";
+      else box.style.textIndent = "-40px";
       continue;
     }
     // Newlines are `<br>`s: the node's own white-space row still applies to the rest.
@@ -81,5 +84,7 @@ export function renderMarkup(el, json, adopting = false) {
       }
     });
   }
+  if (markerIndent) el.style.textIndent = markerIndent;
+  el.replaceChildren(content);
   return true;
 }

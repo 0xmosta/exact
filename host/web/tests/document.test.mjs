@@ -238,6 +238,8 @@ browserCheck('Markdown adoption keeps every document element and later source ch
     <script type="module" src="/glue.js"></script>`;
   const files = {
     '/markdown.js': readFileSync(resolve(ROOT, 'host/web-js/markdown.js'), 'utf8'),
+    // markdown.js's own import (`../web/load-once.js`) as the fixture's root resolves it
+    '/web/load-once.js': readFileSync(resolve(ROOT, 'host/web/load-once.js'), 'utf8'),
     '/navigation.js': readFileSync(resolve(ROOT, 'host/web/navigation.js'), 'utf8'),
     '/atoms.js': readFileSync(resolve(ROOT, 'host/web/atoms.js'), 'utf8'),
     '/glue.js': `import { renderMarkup } from './navigation.js';

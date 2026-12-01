@@ -133,3 +133,37 @@ fn enum_css_does_not_treat_a_derived_constant_as_a_second_key() {
         "an opaque call must keep the live CSS effect"
     );
 }
+
+// A reader text in a `for` row over a resource's list names every element of the list (`null`), so the build prepares
+// the text of each element, through nested rows, frames between, derives and a component's props.
+#[test]
+fn a_reader_text_in_a_for_row_names_every_element_of_its_list() {
+    let shapes = "shape Block\n  id: number\n  text: string\n  tags: string[]\nshape Section\n  id: number\n  blocks: Block[]\nshape Document\n  blocks: Block[]\n  sections: Section[]\n  lines: string[]\n";
+    let card = "component Card\n  props\n    block: Block\n  view\n    column\n";
+    for (view, components, path) in [
+        ("      for block in doc.blocks key=block.id\n        text block.text markup=\"markdown\"\n", "", "[[0,[0,null,1]]]"),
+        ("      for section in doc.sections key=section.id\n        for block in section.blocks key=block.id\n          text block.text markup=\"markdown\"\n", "", "[[0,[1,null,1,null,1]]]"),
+        ("      for block in doc.blocks key=block.id\n        if block.id > 0\n          text block.text markup=\"markdown\"\n", "", "[[0,[0,null,1]]]"),
+        ("      for line in doc.lines key=line\n        text line markup=\"markdown\"\n", "", "[[0,[2,null]]]"),
+        ("      for block in blocks key=block.id\n        text block.text markup=\"markdown\"\n", "", "[[0,[0,null,1]]]"),
+        ("      for block in doc.blocks key=block.id\n        Card(block=block)\n", "      if block.id > 0\n        text block.text markup=\"markdown\"\n", "[[0,[0,null,1]]]"),
+        ("      for block in doc.blocks key=block.id\n        Card(block=block)\n", "      for tag in block.tags key=tag\n        text block.text markup=\"markdown\"\n", "[[0,[0,null,1]]]"),
+        ("      for block in doc.blocks key=block.id\n        Card(block=block)\n", "component Card\n  props\n    block: Block\n  derive b = block\n  view\n    column\n      for tag in b.tags key=tag\n        text b.text markup=\"markdown\"\n", "[[0,[0,null,1]]]"),
+        ("      for line in [\"a\", \"b\"] key=line\n        text line markup=\"markdown\"\n", "", "[]"),
+    ] {
+        // A component given whole, or the body of `card`'s view
+        let components = match components {
+            "" => String::new(),
+            whole if whole.starts_with("component ") => whole.to_owned(),
+            body => format!("{card}{body}"),
+        };
+        let source = format!("{shapes}component App\n  resource doc = document() as shape Document\n  derive blocks = doc.blocks\n  view\n    column\n{view}{components}");
+        let plan = contract::compile(&source).unwrap();
+        let generated = crate::emit::emit(&plan, false, false).unwrap();
+        assert!(
+            generated.names.contains(&format!("markdownPaths={path};")),
+            "{source}: {}",
+            generated.names
+        );
+    }
+}

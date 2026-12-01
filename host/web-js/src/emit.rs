@@ -694,7 +694,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         pages.join(","),
         crate::facts::viewport_media(plan),
         crate::facts::activation(plan),
-        serde_json::to_string(&em.uses.markdown_paths).unwrap(),
+        markdown::paths_json(&em.uses.markdown_paths),
         commands.iter().any(|name| name == "setScheme")
     );
     let imports: Vec<String> = em.uses.names.iter().cloned().collect();

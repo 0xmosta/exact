@@ -18,14 +18,21 @@ export async function compileReaders(paths, resources) {
   const parse = await prepareMarkdown();
   await Promise.allSettled([...Pending]);
   const out = new Map(globalThis.__exactMarkdown ?? []);
-  for (const [index, ...path] of paths) {
+  for (const source of readerSources(paths, resources)) { out.set(key(source, '', ''), parse(source, '', '')); }
+  return [...out].map(([k, pieces]) => [...JSON.parse(k), pieces]);
+}
+// The texts the build can prepare: each path (`[resource, steps]`, a step of `null` being every element of the list a
+// `for` row iterates) followed through a resource the build's run has answered
+export function readerSources(paths, resources) {
+  const out = [];
+  for (const [index, steps] of paths) {
     const r = resources[index];
     if (!r || r.store || r.failed || r.ticket || r.settled === undefined) { continue; }
-    let value = r.value;
-    for (const field of path) { value = value?.[field]; }
-    if (typeof value === 'string') { out.set(key(value, '', ''), parse(value, '', '')); }
+    let values = [r.value];
+    for (const step of steps) { values = step === null ? values.flatMap(v => Array.isArray(v) ? v : []) : values.map(v => v?.[step]); }
+    for (const v of values) { if (typeof v === 'string') { out.push(v); } }
   }
-  return [...out].map(([k, pieces]) => [...JSON.parse(k), pieces]);
+  return out;
 }
 export function markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup }) {
   let first = adopting() && e.childElementCount > 0 && !e.querySelector('[data-exact-atom]');

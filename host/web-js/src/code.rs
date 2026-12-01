@@ -142,11 +142,20 @@ pub struct Frame {
     pub depth: usize,
 }
 
+/// A step from a resource's value toward a text it shows: a record's field, or every element of the list a `for` row
+/// iterates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Step {
+    Field(usize),
+    Each,
+}
+
 /// Runtime names the generated code uses (for the import lists).
 #[derive(Default)]
 pub struct Uses {
-    /// Resource fields read as Markdown, also prepared before an unopened view mounts.
-    pub markdown_paths: BTreeSet<Vec<usize>>,
+    /// Resource fields read as Markdown, also prepared before an unopened view mounts: the resource, then the steps to
+    /// the text.
+    pub markdown_paths: BTreeSet<(usize, Vec<Step>)>,
     pub names: BTreeSet<String>,
     /// The host commands the plan's actions name (LLP 1047.002 D1): the ones
     /// commands.js exports are imported from it by name and handed to the

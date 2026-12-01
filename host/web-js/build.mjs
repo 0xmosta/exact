@@ -1447,8 +1447,8 @@ if (webTags.length) {
 }
 // Compile known reader text even when the development build emits only a shell.
 if (markdownReaders) {
-  const { markdownAt, renderer } = await import('./render.mjs');
-  const prepared = await renderer(out, { closed: true }).markdown();
+  const { boundedMarkdown, markdownAt, renderer } = await import('./render.mjs');
+  const { kept: prepared, bytes, left } = boundedMarkdown(await renderer(out, { closed: true }).markdown(), 256 * 1024);
   if (prepared.length) {
     const data = JSON.stringify(prepared).replace(/</g, '\\u003c');
     const tag = `<script type="application/vnd.exact.markdown">${data}</script>`;
@@ -1457,8 +1457,9 @@ if (markdownReaders) {
       const path = resolve(out, file), html = readFileSync(path, 'utf8'), at = markdownAt(html);
       if (at >= 0) writeFileSync(path, html.slice(0, at) + tag + html.slice(at));
     }
-    console.log(`${app}: ${prepared.length} Markdown sources compiled`);
+    console.log(`${app}: ${prepared.length} Markdown sources compiled, ${Math.ceil(bytes / 1024)} KB in each page`);
   }
+  if (left) console.log(`${app}: ${left} Markdown sources past 256 KB are left to the parser`);
 }
 if (pages.length && !opt('--render') && !renderAt) console.log(`${app}: no ${renderBin} entry, so its pages render under Bun (--render js)`);
 if (pages.length && how === 'rust') {
