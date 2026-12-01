@@ -229,6 +229,7 @@ fn plist_keys_ignore_translation_prose_and_keep_library_calls() {
         embedded: json!({"version":"2.3.4","buildNumber":"56"}),
         reach: Value::Null,
         painter: None,
+        window_controls_overlay: false,
         game: false,
         host_work: false,
     };
@@ -1178,6 +1179,7 @@ fn signed_fixture() -> (Compat, Value, Vec<u8>) {
         target: "aarch64-apple-ios".into(),
         reach: Value::Null,
         painter: None,
+        window_controls_overlay: false,
         game: false,
         host_work: false,
         embedded: json!({"seq":0,"genesis":true,"entryDigest":null,"plan":{"sha256":head.plan.sha256,"bytes":head.plan.bytes},"assets":assets}),

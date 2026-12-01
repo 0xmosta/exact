@@ -136,6 +136,9 @@ fn fit_rect(rect: Rect, work: Rect, minimum: (i32, i32)) -> Rect {
 #[cfg(windows)]
 pub(crate) use os::{fit, shown_now, take_dpi};
 
+#[cfg(all(windows, test))]
+pub(crate) use os::frame as test_frame;
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod os {
@@ -180,7 +183,7 @@ mod os {
     }
 
     /// The window `hwnd` as Windows reports it now.
-    fn frame(hwnd: HWND) -> Option<Frame> {
+    pub(crate) fn frame(hwnd: HWND) -> Option<Frame> {
         let (mut outer, mut client) = (RECT::default(), RECT::default());
         let mut origin = POINT { x: 0, y: 0 };
         if unsafe {
@@ -226,6 +229,13 @@ mod os {
         } else {
             State::Normal
         };
+        // A custom frame may already extend the client through its top
+        // margin. Keep that zero inset when predicting a hidden DPI change.
+        let top = if state == State::Normal && origin.y == outer.top {
+            0
+        } else {
+            -margins.top
+        };
         Some(Frame {
             on_screen,
             state,
@@ -238,7 +248,7 @@ mod os {
                 origin.x + client.right,
                 origin.y + client.bottom,
             ],
-            margins: [-margins.left, -margins.top, margins.right, margins.bottom],
+            margins: [-margins.left, top, margins.right, margins.bottom],
             work,
         })
     }

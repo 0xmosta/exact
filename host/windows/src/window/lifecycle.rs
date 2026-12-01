@@ -391,3 +391,34 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
     }
 }
+
+impl<D: DataSource + Default + 'static> App<D> {
+    pub(super) fn resized(&mut self) {
+        self.caret.clear();
+        let (Some(window), Some(p)) = (&self.window, &mut self.presenter) else {
+            return;
+        };
+        let size = window.inner_size();
+        self.minimized = window.is_minimized() == Some(true) || size.width == 0 || size.height == 0;
+        p.surface_lifecycle(
+            self.minimized || self.occluded || self.hidden,
+            !self.focused,
+        );
+        self.scale = window.scale_factor();
+        if !self.minimized {
+            if let Some(bar) = &self.titlebar {
+                if let Err(error) = bar.fit(window, p) {
+                    eprintln!("exact-windows: {error}");
+                }
+            }
+            // A resize of the window is a native change, which renews the budget (LLP 1123 D6)
+            let scale = self.scale as f32;
+            let viewport = (size.width as f32 / scale, size.height as f32 / scale);
+            let now = self.started.elapsed().as_secs_f64() * 1000.;
+            if let Some(error) = p.person_resized(now, viewport, scale) {
+                eprintln!("exact-windows: resize: {error}");
+            }
+            window.request_redraw();
+        }
+    }
+}

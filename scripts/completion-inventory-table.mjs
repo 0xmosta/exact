@@ -76,6 +76,7 @@ export const classifications = [
       "Presenter::set_place Presenter::set_preferences Presenter::set_root_font_size Presenter::set_safe_area Presenter::set_segments Presenter::set_system_scheme " +
       "Presenter::set_time Presenter::set_view_scheme"],
     ["painted:host/painted/src/presenter/scrollbar.rs", "Presenter::set_scrollbars"],
+    ["painted:host/painted/src/presenter/titlebar.rs", "Presenter::window_drag_hit Presenter::uses_window_drag_regions"],
     ["painted:host/painted/src/presenter/top.rs", "Presenter::present"],
     ["painted:host/painted/src/presenter/top/status.rs", "Presenter::sync_status_images"],
     ["painted:host/painted/src/presenter/window.rs", "Presenter::chrome Presenter::set_keyboard_progress Presenter::set_window Presenter::window_background"],
@@ -465,7 +466,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/hatch.rs", "Presenter::wake_due_ms Presenter::wants_frames"],
     ["painted:host/painted/src/presenter/height_drag.rs", "Presenter::height_candidate"],
     ["painted:host/painted/src/presenter/layout_json.rs", "Presenter::layout_json Presenter::laid_out_display_none"],
-    ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_hit"],
+    ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_hit_with_region"],
     ["painted:host/painted/src/presenter/media.rs", "Presenter::media_json Presenter::video_in_picture"],
     ["painted:host/painted/src/presenter/painter.rs",
       "Presenter::apple_painter_can_draw Presenter::apple_painter_retry_deadline Presenter::apple_painter_starting Presenter::apple_window_frame " +

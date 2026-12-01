@@ -1612,7 +1612,7 @@ component App
 - The action the task runs clears the message whatever it reads: a gated task is armed at
   commits, not by the clock (docs/agent-pitfalls.md, "A gate reads state at commits").
 
-## titlebar: a row beside the Mac's traffic lights
+## titlebar: a row beside the window's caption controls
 names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
 
 Window Controls Overlay's `env(titlebar-area-x|y|width|height)` is the part of the title
@@ -1626,24 +1626,29 @@ one; it goes away when that header hides or its route says `navigationBar="none"
 With no stack, or before any route has shown a bar while all mounted routes say
 `navigationBar="none"`, navigation brings no toolbar. An authored toolbar or sidebar
 can still supply one.
-Elsewhere the area is undefined: in a browser tab, on iOS, Linux and Windows, and on a
-Mac window that does not cover its title bar. Give each a fallback.
+Give each variable a fallback for hosts without an overlay, including ordinary
+browser tabs, iOS, Linux and windows that do not cover their title bar.
 `"display_override": ["window-controls-overlay"]` in `app.json` gives a Mac window the
 platform's tall title row (an empty unified toolbar, about 52 points) while it shows no
 toolbar of its own, whatever `viewport-fit` says, and the area is that row beside the
-traffic lights; `exactViewport().displayMode` is then `window-controls-overlay`.
+traffic lights. On Windows, if the first plan declares an app region and the
+manifest selects the overlay, the app gets the area beside the native caption
+buttons. Both hosts report `exactViewport().displayMode` as
+`window-controls-overlay` when enabled. On Windows, use `app-region="drag"` for the window's drag area
+and `app-region="no-drag"` on controls inside it. Every screen that shows the overlay
+needs a drag area.
 
 ```contract
 component App
   view
     main viewport-fit="cover" display="flex" flex-direction="column" width="100%" height="100%"
-      row margin-left="env(titlebar-area-x, 0px)" width="env(titlebar-area-width, 100%)" height="env(titlebar-area-height, 0px)" align-items="center"
+      row app-region="drag" margin-left="env(titlebar-area-x, 0px)" width="env(titlebar-area-width, 100%)" height="env(titlebar-area-height, 0px)" align-items="center"
         text "Drafts" role="heading" aria-level=1
       scroll flex=1 min-height=0 padding=16
         text "Body"
 ```
 
-- Nothing moves the traffic lights or sets the row's height: the title bar is AppKit's.
+- The operating system sets the caption controls' position and the title bar's height.
 - With `viewport-fit="cover"` and no toolbar, AppKit excludes a standard native button from
   the title bar's drag region. A painted pressable can fall inside it, even with
   `app-region="no-drag"`. The Mac agent's `tap` can run the action and report `windowDrag=true`

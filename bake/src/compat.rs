@@ -233,6 +233,8 @@ pub struct Compat {
     pub reach: serde_json::Value,
     /// The binary's painter choice, outside the compatibility hash (LLP 1030 D3a).
     pub painter: Option<&'static str>,
+    /// The Windows shell extends content into its native title bar.
+    pub window_controls_overlay: bool,
     /// The manifest declares the game engine; outside the compatibility hash (LLP 1149 D12).
     pub game: bool,
     /// The app's sources hand the executor work no grant names (LLP 1047.001
@@ -282,6 +284,9 @@ impl Compat {
         if let Some(painter) = self.painter {
             s.push_str(",\"painter\":");
             canonical(&serde_json::json!(painter), &mut s);
+        }
+        if self.window_controls_overlay {
+            s.push_str(",\"windowControlsOverlay\":true");
         }
         if self.game {
             s.push_str(",\"game\":true");
@@ -961,6 +966,21 @@ pub(crate) fn compatibility_with_trust(
             "buildNumber": version("EXACT_BUILD_NUMBER", "1")? }),
         reach: serde_json::Value::Null,
         painter: manifest.painter(platform)?,
+        window_controls_overlay: platform == "windows"
+            && manifest
+                .json
+                .get("display_override")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|mode| {
+                    matches!(
+                        *mode,
+                        "window-controls-overlay" | "standalone" | "minimal-ui" | "browser"
+                    )
+                })
+                == Some("window-controls-overlay"),
         game: manifest
             .json
             .get("game")

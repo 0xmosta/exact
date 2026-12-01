@@ -108,6 +108,7 @@ mod tests {
             embedded: Value::Null,
             reach: Value::Null,
             painter: None,
+            window_controls_overlay: false,
             game: false,
             host_work: false,
             check_interval: None,

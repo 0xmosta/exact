@@ -136,6 +136,16 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(super) fn inline_hit(&self, id: ViewId, x: f32, y: f32) -> Option<ViewId> {
+        self.inline_hit_with_region(id, x, y, false)
+    }
+
+    pub(super) fn inline_hit_with_region(
+        &self,
+        id: ViewId,
+        x: f32,
+        y: f32,
+        window_drag: bool,
+    ) -> Option<ViewId> {
         let kernel = self.host.kernel();
         let node = kernel.node(id)?;
         if node.node_type != NodeType::Text || node.props.str(PropId::Text).is_some() {
@@ -149,6 +159,7 @@ impl<D: DataSource> Presenter<D> {
                 != exact_kernel::PointerEvents::None
                 && crate::paint::paints(kernel, leaf.id, None)
                 && (leaf.props.link().is_some()
+                    || window_drag && leaf.style.mask.has(exact_kernel::StyleId::AppRegion)
                     || self
                         .host
                         .runner()

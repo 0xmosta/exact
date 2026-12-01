@@ -32,6 +32,8 @@ mod presents;
 mod service;
 mod session_end;
 mod theme;
+#[allow(unsafe_code)]
+mod titlebar;
 mod tray;
 use frames::{next_frame_deadline, presentation_resumes, FrameSchedule};
 use theme::system_theme;
@@ -44,6 +46,8 @@ struct App<D: DataSource> {
     title: WindowTitle,
     min_size: (f32, f32),
     config: Config,
+    titlebar: Option<titlebar::TitleBar>,
+    own_app: std::rc::Weak<std::cell::RefCell<App<D>>>,
     painter: PainterBoot,
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
@@ -313,6 +317,8 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         title: WindowTitle::default(),
         min_size: (opening.min_width, opening.min_height),
         config,
+        titlebar: None,
+        own_app: Default::default(),
         painter,
         window: None,
         surface: None,
@@ -370,6 +376,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         presents: Default::default(),
     };
     let state = Rc::new(std::cell::RefCell::new(state));
+    state.borrow_mut().own_app = Rc::downgrade(&state);
     let result = event_loop.run_app(&mut file_drop::Window::new(state.clone()));
     let mut state = state.borrow_mut();
     if let Err(e) = result {
@@ -419,29 +426,6 @@ impl<D: DataSource + Default + 'static> App<D> {
     }
     fn now(&self) -> f64 {
         self.started.elapsed().as_secs_f64() * 1000.
-    }
-    fn resized(&mut self) {
-        self.caret.clear();
-        let (Some(window), Some(p)) = (&self.window, &mut self.presenter) else {
-            return;
-        };
-        let size = window.inner_size();
-        self.minimized = window.is_minimized() == Some(true) || size.width == 0 || size.height == 0;
-        p.surface_lifecycle(
-            self.minimized || self.occluded || self.hidden,
-            !self.focused,
-        );
-        self.scale = window.scale_factor();
-        if !self.minimized {
-            // A resize of the window is a native change, which renews the budget (LLP 1123 D6)
-            let scale = self.scale as f32;
-            let viewport = (size.width as f32 / scale, size.height as f32 / scale);
-            let now = self.started.elapsed().as_secs_f64() * 1000.;
-            if let Some(error) = p.person_resized(now, viewport, scale) {
-                eprintln!("exact-windows: resize: {error}");
-            }
-            window.request_redraw();
-        }
     }
     fn deliver_timer(&mut self, fired: Arc<crate::timers::Fired>, now: f64) {
         if let Some(p) = &mut self.presenter {
@@ -538,7 +522,15 @@ impl<D: DataSource + Default + 'static> App<D> {
             size.width as f32 / scale as f32,
             size.height as f32 / scale as f32,
         );
-        if self.scale != scale || p.viewport() != viewport {
+        let titlebar_changed = match &self.titlebar {
+            Some(bar) => bar.fit(window, p)?,
+            None => false,
+        };
+        if titlebar_changed && window.inner_size() != size {
+            window.request_redraw();
+            return Ok(());
+        }
+        if titlebar_changed || self.scale != scale || p.viewport() != viewport {
             self.caret.clear();
             self.scale = scale;
             p.set_drag_slop(file_drop::drag_slop(scale));
@@ -549,6 +541,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
         counters::service(counters::DRAW);
         let service_span = crate::probe::Span::new("draw service", counters::DRAW);
+        let generation = p.host().runner().generation();
         p.pump(now);
         // A presented frame: its tasks, then the hatches' ticks and due
         // `after`s (LLP 1075.003.000.001 §2.4).
@@ -559,6 +552,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         // moments this turn's commits and the window's new size caused; an
         // overlay published here is in the frame painted below.
         p.hatch_turn();
+        if titlebar::refit_replacement(&self.titlebar, window, p, generation)? {
+            return Ok(());
+        }
         let prepared_at = frame_started.elapsed().as_secs_f64() * 1000.;
         p.poll_images();
         drop(service_span);
@@ -602,8 +598,8 @@ impl<D: DataSource + Default + 'static> App<D> {
         else {
             return Err("not a Windows window".into());
         };
-        let owned = exact_ink::device::d3d11::Window::from_owner(window.clone())
-            .map_err(|e| e.to_string())?;
+        let owned =
+            titlebar::surface(window.clone(), self.titlebar.as_ref()).map_err(|e| e.to_string())?;
         let mut frame = p.window_frame(owned.clone())?;
         let caret_rect = (self.focused && p.last_frame_succeeded())
             .then(|| p.caret_frame())
@@ -636,7 +632,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         };
         let paint_ms = (paint.elapsed().as_secs_f64() * 1000. - direct_present_ms).max(0.);
         self.paint_ms += paint_ms;
-        let (handed, direct) = (frame.is_some() || direct_present_ms > 0., frame.is_none());
+        let direct = frame.is_none();
         let present = Instant::now();
         if let Some(frame) = frame {
             let surface = match &mut *surface {
@@ -665,8 +661,13 @@ impl<D: DataSource + Default + 'static> App<D> {
                 ));
             }
             for (out, pixel) in buffer.iter_mut().zip(frame.data().as_chunks::<4>().0) {
-                *out =
-                    (u32::from(pixel[0]) << 16) | (u32::from(pixel[1]) << 8) | u32::from(pixel[2]);
+                *out = 0xff00_0000
+                    | (u32::from(pixel[0]) << 16)
+                    | (u32::from(pixel[1]) << 8)
+                    | u32::from(pixel[2]);
+            }
+            if let Some(bar) = &self.titlebar {
+                bar.clear_gdi(&mut buffer, width.get() as usize);
             }
             buffer.present().map_err(|e| e.to_string())?;
             p.recycle_frame(frame);
@@ -681,7 +682,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             }
             pending.reveal()?;
         }
-        if painting && handed {
+        if painting {
             self.presents.drew(p, direct, self.started);
             // Service work can make the next picture dirty before the idle lookup.
             self.tooltip.update(
@@ -904,7 +905,11 @@ impl<D: DataSource + Default + 'static> App<D> {
             .expect("patch surface")
             .buffer_mut()
             .map_err(|e| e.to_string())?;
-        if let Some(damage) = self.caret.paint(&mut buffer, window.inner_size().width) {
+        let width = window.inner_size().width;
+        if let Some(damage) = self.caret.paint(&mut buffer, width) {
+            if let Some(bar) = &self.titlebar {
+                bar.clear_gdi(&mut buffer, width as usize);
+            }
             buffer
                 .present_with_damage(&[damage])
                 .map_err(|e| e.to_string())?;
@@ -1002,8 +1007,21 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
         boot_phase("presenter-ready");
         match booted {
             Ok((mut p, warning)) => {
+                match titlebar::TitleBar::install(
+                    &window,
+                    &self.config.compat,
+                    &mut p,
+                    titlebar::app_hit(self.own_app.clone()),
+                ) {
+                    Ok(bar) => self.titlebar = bar,
+                    Err(error) => {
+                        self.fail(events, error);
+                        return;
+                    }
+                }
+                let size = window.inner_size();
                 if !self.hidden {
-                    let attached = exact_ink::device::d3d11::Window::from_owner(window.clone())
+                    let attached = titlebar::surface(window.clone(), self.titlebar.as_ref())
                         .map_err(|e| e.to_string())
                         .and_then(|owned| {
                             p.attach_painter_window(owned, [size.width, size.height])

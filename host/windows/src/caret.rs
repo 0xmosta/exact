@@ -222,7 +222,8 @@ impl Patch {
                 for x in left..right {
                     let pixel = p.pixel(x, y).unwrap();
                     pixels.push(
-                        (u32::from(pixel.red()) << 16)
+                        0xff00_0000
+                            | (u32::from(pixel.red()) << 16)
                             | (u32::from(pixel.green()) << 8)
                             | u32::from(pixel.blue()),
                     );
@@ -363,7 +364,10 @@ mod tests {
             p.pixels()
                 .iter()
                 .map(|p| {
-                    (u32::from(p.red()) << 16) | (u32::from(p.green()) << 8) | u32::from(p.blue())
+                    0xff00_0000
+                        | (u32::from(p.red()) << 16)
+                        | (u32::from(p.green()) << 8)
+                        | u32::from(p.blue())
                 })
                 .collect::<Vec<_>>()
         };

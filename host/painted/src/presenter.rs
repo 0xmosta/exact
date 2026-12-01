@@ -166,6 +166,8 @@ mod status_bar;
 pub(crate) mod still;
 mod swipe;
 mod timeline_scroll;
+#[cfg(any(windows, test))]
+mod titlebar;
 pub mod top;
 mod transform;
 mod transform_geometry;
@@ -1352,28 +1354,30 @@ impl<D: DataSource> Presenter<D> {
     fn painted_hit(&self, boxes: &[PaintedBox], x: f32, y: f32, mode: PaintHit) -> Option<ViewId> {
         boxes
             .iter()
-            .map(PaintedBox::for_hit)
             .rev()
             .filter(|b| {
                 self.alert_allows(b.id)
                     && !self.host.flying(b.id)
                     && (b.contains(x, y)
                         && crate::paint::hits(self.host.kernel(), b, x, y)
-                        && (mode != PaintHit::ScrollbarCover || b.inside_rounded_border(x, y))
+                        && (mode != PaintHit::ScrollbarCover
+                            || b.for_hit().inside_rounded_border(x, y))
                         || crate::paint::slop_hits(self.host.kernel(), b, x, y))
                     && !self.host.route_visibility(b.id).1
                     && self.display.allows(self.host.kernel(), b.id)
             })
             .find_map(|b| {
-                let mut hit = b.clone();
                 if mode == PaintHit::Current && !self.brush.region_blocks_action(b.id) {
+                    let mut hit = b.for_hit();
                     let node = self.host.kernel().node(b.id)?;
                     hit.pointer_hit = node
                         .computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
                         != exact_kernel::PointerEvents::None
                         && crate::paint::paints(self.host.kernel(), b.id, None);
+                    self.svg_hit(&hit, x, y)
+                } else {
+                    self.svg_hit(b, x, y)
                 }
-                self.svg_hit(&hit, x, y)
             })
     }
 

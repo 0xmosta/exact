@@ -19,6 +19,7 @@ pub struct Window {
     pub(super) hwnd: HWND,
     visual: Rc<RefCell<std::rc::Weak<Visual>>>,
     background: Rc<Cell<[u8; 4]>>,
+    unpainted: Option<Rc<dyn Fn() -> Option<[i32; 4]>>>,
     _owner: Rc<dyn Any>,
 }
 impl Window {
@@ -37,6 +38,7 @@ impl Window {
             hwnd: HWND(handle.hwnd.get() as *mut _),
             visual: Default::default(),
             background: Rc::new(Cell::new([255; 4])),
+            unpainted: None,
             _owner: owner,
         })
     }
@@ -76,6 +78,7 @@ impl Window {
                     hwnd,
                     visual: Default::default(),
                     background: Rc::new(Cell::new([255; 4])),
+                    unpainted: None,
                     _owner: Rc::new(Owner(hwnd)),
                 }),
                 Err(e) => {
@@ -105,6 +108,22 @@ impl Window {
 
     pub fn background(&self) -> [u8; 4] {
         self.background.get()
+    }
+
+    /// A client-pixel rectangle where the compositor must show system chrome.
+    pub fn with_unpainted(mut self, rect: Rc<dyn Fn() -> Option<[i32; 4]>>) -> Self {
+        self.unpainted = Some(rect);
+        self
+    }
+
+    /// The window reserves system chrome, even while the cutout is empty.
+    pub fn has_unpainted(&self) -> bool {
+        self.unpainted.is_some()
+    }
+
+    /// The physical client region the OS paints itself, when it owns one.
+    pub fn unpainted_rect(&self) -> Option<[i32; 4]> {
+        self.unpainted.as_ref().and_then(|read| read())
     }
 
     pub fn hwnd(&self) -> usize {
@@ -585,6 +604,11 @@ impl D3d11 {
         let activating = !composition.active
             || composition.scene.content.get() != composition.swap.as_raw() as usize;
         let swap = composition.swap.clone();
+        let unpainted = composition
+            ._window
+            .unpainted
+            .as_ref()
+            .and_then(|rect| rect());
         let opaque = !composition.scene.backdrop.get().available;
         let background = composition
             ._window
@@ -616,11 +640,29 @@ impl D3d11 {
                     },
                 )
                 .map_err(|_| Error::Invalid("composition quad".into()))?;
+            if let Some([left, top, right, bottom]) = unpainted {
+                let rect = [
+                    left as f32,
+                    top as f32,
+                    (right - left) as f32,
+                    (bottom - top) as f32,
+                ];
+                let mut clear = Instance::rounded(rect, [0.; 4], [0.; 4]);
+                clear.flags |= flags::REPLACE;
+                encoder
+                    .push_unclipped_in(
+                        clear,
+                        Bindings::default(),
+                        crate::instance::Scissor::from_rect(rect),
+                    )
+                    .map_err(|_| Error::Invalid("composition cutout".into()))?;
+            }
             let mut frame = encoder.finish();
             frame.batches[0].replace = !opaque;
+            let view = view.unwrap();
             self.draw(
                 &frame,
-                &view.unwrap(),
+                &view,
                 size,
                 Some(if opaque { background } else { [0.; 4] }),
                 None,
