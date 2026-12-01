@@ -633,7 +633,7 @@ class ActivitiesTest {
             )))
             assertEquals("Gen A Update", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
-            // 5. Stateless immediate end succeeds even in a cold process when record.json is corrupt.
+            // 5. Immediate end succeeds even in a cold process when record.json is corrupt and even if state is attached.
             Exact.live = false
             Host.assetRootOverride = null
             File(updateDir, "record.json").writeText("{corrupt")
@@ -642,10 +642,65 @@ class ActivitiesTest {
                 "id" to id,
                 "token" to token,
                 "policy" to "immediate",
+                "state" to """{"title":"Final","detail":"Bye"}""",
             )))
             assertTrue(posts(id).isEmpty())
         } finally {
             File(context.noBackupFilesDir, "exact").deleteRecursively()
+        }
+    }
+
+    @Test fun keptFcmEndWithSeqRevokesTokenAndRefusesSubsequentEndOrUpdate() {
+        Activities.rows = mapOf(
+            "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
+        )
+        AssetRoot.prepare(context)
+        val root = AssetRoot.of(context)
+        val digest = "e".repeat(64)
+        File(root, "plans").mkdirs(); File(root, "activities").mkdirs()
+        File(root, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digest"}]""")
+        File(root, "activities/remote.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
+        )
+        try {
+            val id = send("startActivity", "remote", JSONObject().put("title", "Live").put("detail", "1")).getJSONObject("body").getString("id")
+            val token = tokenFor(id)
+
+            // Kept FCM "end" WITH "seq" must revoke token permanently (not restore it from pre-end meta snapshot).
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "end",
+                "id" to id,
+                "token" to token,
+                "seq" to "10",
+                "policy" to "default",
+                "shape" to digest,
+                "state" to """{"title":"Ended Once","detail":"Done"}""",
+            )))
+            assertEquals("Ended Once", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            val storedMeta = JSONObject(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null)!!)
+            assertFalse("token must stay revoked after kept end with seq", storedMeta.has("token") && !storedMeta.isNull("token"))
+
+            // A subsequent FCM "end" or "update" with a higher seq and the old token MUST be rejected.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "end",
+                "id" to id,
+                "token" to token,
+                "seq" to "11",
+                "policy" to "default",
+                "shape" to digest,
+                "state" to """{"title":"Mutated After End","detail":"Bad"}""",
+            )))
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "end",
+                "id" to id,
+                "token" to token,
+                "seq" to "12",
+                "policy" to "immediate",
+            )))
+            assertEquals("Ended Once", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+        } finally {
+            File(root, "plans/activities.json").delete()
+            File(root, "activities/remote.schema.json").delete()
         }
     }
 
@@ -684,18 +739,20 @@ class ActivitiesTest {
             )))
             assertEquals(0, Host.reports.last { it.has("activities") }.getJSONArray("activities").length())
 
-            // Once Android clears Run 1 and Run 2 starts, stale ACTION_DISMISSED & Run 1's token cannot touch Run 2.
+            // Once Android clears Run 1 and Run 2 reuses the SAME id (`id1`), stale ACTION_DISMISSED (old INSTANCE) & Run 1's token cannot touch Run 2.
             manager.cancelAll()
-            val id2 = send("startActivity", "remote", JSONObject().put("title", "Second Run").put("detail", "B")).getJSONObject("body").getString("id")
-            val token2 = tokenFor(id2)
+            Activities.start(context, "remote", JSONObject().put("title", "Second Run").put("detail", "B"), explicitId = id1)
+            shadowOf(Looper.getMainLooper()).idle()
+            Activities.resumed()
+            val token2 = tokenFor(id1)
             assertNotEquals(token1, token2)
             Activities.DismissReceiver().onReceive(context, oldDeleteIntent)
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(Activities.handlePush(context, mapOf(
-                "exact_activity" to "end", "id" to id2, "token" to token1, "policy" to "immediate",
+                "exact_activity" to "end", "id" to id1, "token" to token1, "policy" to "immediate",
             )))
-            assertEquals(2, posts(id2).size)
-            assertEquals("Second Run", posts(id2).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals(2, posts(id1).size)
+            assertEquals("Second Run", posts(id1).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
         } finally {
             File(root, "plans/activities.json").delete()
             File(root, "activities/remote.schema.json").delete()

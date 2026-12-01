@@ -3,4 +3,5 @@
      which a restore could never open, since their Keystore keys stay on the device that made them. -->
 <full-backup-content>
     <exclude domain="file" path="exact-presence/" />
+    <exclude domain="sharedpref" path="exact.activities.meta.xml" />
 </full-backup-content>

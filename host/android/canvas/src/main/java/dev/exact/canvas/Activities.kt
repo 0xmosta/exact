@@ -338,6 +338,7 @@ object Activities {
     ) {
         val (row, extras) = existing(app, id)
         if (!row.push) return
+        if (extras.getLong(ENDED, 0) != 0L) return
         val instance = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() } ?: return
         val meta = readMeta(app, id, instance) ?: return
         val expectedToken = meta.token ?: return
@@ -346,9 +347,9 @@ object Activities {
 
         val rawPolicy = data["policy"] ?: "default"
         val policy: Any = rawPolicy.toLongOrNull() ?: rawPolicy
-        val immediateEndNow = command == "end" && parsedState == null &&
+        val immediateEndNow = command == "end" &&
             (policy == "immediate" || (policy is Number && policy.toLong() <= System.currentTimeMillis()))
-        // Stateless immediate end uses no assets or schemas; always allow cancelling a live notification once authenticated.
+        // Immediate end posts no state and uses no assets or schemas; always cancel an authenticated live notification.
         if (immediateEndNow) {
             markDismissed(id, instance)
             val mark = System.nanoTime()
@@ -386,7 +387,6 @@ object Activities {
                     if (!conformsActivitySchema(app, row.kind, state, validationRoot)) return
                 }
                 end(app, id, state, policy, assetRoot = validationRoot, allowAppStorage = false)
-                if (pushSeq != null && pending[id]?.extras != null) writeMeta(app, id, meta.copy(seq = pushSeq))
             }
             else -> return
         }
@@ -590,7 +590,7 @@ object Activities {
         cancel(id, ID)
     }
 
-    private fun start(
+    internal fun start(
         context: Context,
         kind: String,
         state: JSONObject,
