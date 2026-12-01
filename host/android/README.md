@@ -1457,7 +1457,15 @@ The cut was the smallest one. Left in the reader:
     never reused, as on iOS, and stays the canvas's after the first finger lifts; a finger landing anywhere else is
     nobody's. A cancelled touch, one a scroll took among them, cancels each finger the canvas took.
     Unlike iOS, a finger on another canvas or on a control over the canvas is not that one's. Any other touch is
-    one pointer still: a second finger cancels it, unless it is a scroll, which the second finger then takes.
+    one pointer still: a second finger cancels it, unless it is a scroll, which the second finger then takes. On a
+    transform (`transformDragFor`), exact2 alone decides whether the second finger pairs with the first and what the
+    pair becomes (`contact/pinch.rs`): its pinch or, past the slop together along an axis a scroller takes, that
+    scroller's drag. The reader holds the touch's events from the second finger on, its end included, until exact2's
+    word comes (`Native.paired`, read after each sample the reader sends meanwhile, on the owner thread's queue), then
+    takes them as if it had come at once: a scroll begins at the sample after which the word came, with the way the
+    pair's midpoint went, and follows that midpoint. exact2 tells every way a pair ends, by the touch's end at the
+    latest; where it let go of the touch, what it claimed is no one's and the first finger decides alone. A touch that
+    ended before its word came is taken when the word does, if the next touch is still waiting on its own answer.
   - *The lifecycle's first two parts* (D15): the manifest declares the configuration changes the host takes in
     place, an activity made again adopts the host that runs (`Native.start` on a thread that has one), and the host
     does no frame work while the activity is stopped. Android discards a stopped window's display lists, the reader's

@@ -478,7 +478,8 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         if (led) { led = false; if (Native.refine(-1, 0f) and 1 != 0) produce() }
     }
 
-    private class TouchSample(val x: Float, val y: Float, val tool: Int, val at: Long)
+    /** A move's point, and where the word for a pair that comes after it goes, with its sample ([Paired]). */
+    private class TouchSample(val x: Float, val y: Float, val tool: Int, val at: Long, val paired: Paired?, val h: Int)
     /** The primary finger's moves queued for the exact thread as one batch, which the next move joins: null once the
      * exact thread takes it or another touch event is queued after it, so no move is told before an event that came
      * first. Guarded by [lock]; the main thread writes only the open batch. */
@@ -488,37 +489,47 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     /** A touch: answered within [waitMs] if exact2 is free (as LLP 1072's events are synchronous, so the response is
      * in this frame), else published when it is. Whether it was answered. A move joins the batch still queued before
      * it: its points but the last are velocity samples (action 5), so one commit carries them. */
-    fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)? = null): Boolean {
+    fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)? = null, paired: Paired? = null): Boolean {
         if (action == 2) {
             val batch = ArrayList<TouchSample>()
             synchronized(lock) {
                 val open = moves
                 val to = open ?: batch.also { moves = it }
                 if (history != null) for (h in 0 until history.historySize)
-                    to.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool, history.historyNanos(h)))
-                to.add(TouchSample(x, y, tool, at))
+                    to.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool, history.historyNanos(h), paired, h))
+                to.add(TouchSample(x, y, tool, at, paired, -1))
                 if (open != null) return false
             }
             return answer(waitMs) {
                 synchronized(lock) { if (moves === batch) moves = null }
-                for ((i, s) in batch.withIndex()) Native.touch(if (i == batch.lastIndex) 2 else 5, s.x, s.y, s.tool, s.at)
+                for ((i, s) in batch.withIndex()) {
+                    Native.touch(if (i == batch.lastIndex) 2 else 5, s.x, s.y, s.tool, s.at)
+                    pairTo(s.paired, s.h)
+                }
             }
         }
         endMoves()
         // Android recycles the delivered event as soon as the reader returns.
         val batch = history?.let { MotionEvent.obtain(it) }
         return answer(waitMs) {
-            try { batch?.forwardHistory(tool) } finally { batch?.recycle() }
+            try { batch?.forwardHistory(tool) { h -> pairTo(paired, h) } } finally { batch?.recycle() }
             val list = Native.touch(action, x, y, tool, at)
             if (list != null && released != null) main.post { released(list) }
+            pairTo(paired, -1)
             if (action == 0 && ahead) { handler.removeCallbacks(aheadSlice); handler.post(aheadSlice) }
         }
     }
 
     /** A finger past the touch's first ([Native.finger]) on the exact thread, waiting as a touch does. */
-    fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float, waitMs: Long): Boolean {
+    fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float, waitMs: Long, paired: Paired? = null): Boolean {
         endMoves()
-        return answer(waitMs) { Native.finger(action, id, x, y, tool, at, primaryX, primaryY) }
+        return answer(waitMs) { Native.finger(action, id, x, y, tool, at, peer, peerX, peerY); pairTo(paired, -1) }
+    }
+
+    /** exact2's word for the pair of fingers the reader waits on ([Native.paired]), after sample [h] ([Paired]), to
+     * [done] on the main thread, once it has one. */
+    private fun pairTo(done: Paired?, h: Int) {
+        if (done != null) Native.paired()?.let { w -> postMain { done(h, w) } }
     }
 
     /** [Native.touching] on the exact thread, in order with the touch's own events and waiting for nothing: a

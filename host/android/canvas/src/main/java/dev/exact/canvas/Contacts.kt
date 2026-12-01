@@ -145,6 +145,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         pending.clear(); dropCandidate(); module.clear(); hostedAxes = 0; yields = 0; claims = 0; scrollsAlong = null; releaseInterception()
         if (field) view.fields?.cancel()
         if (engine) view.forward(3, downX, downY, tool, 0L, at = -1L)
+        view.fingers.cancel(notify = !engine)
         engine = false; field = false
     }
 
@@ -155,7 +156,9 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
 
     fun scrollClaimed(x: Float, y: Float, tool: Int) {
         dropCandidate(); module.cancel(); hostedAxes = 0; scrollsAlong = null; hold(null); releaseInterception()
-        if (field || engine) view.forward(3, x, y, tool, 0L, at = -1L)
+        if (field) view.fields?.cancel()
+        if (engine) view.forward(3, x, y, tool, 0L, at = -1L)
+        view.fingers.cancel(notify = !engine)
         field = false; engine = false
     }
 
@@ -267,7 +270,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             if (engine) endEngine()
             scrolling.yieldToHosted()
         }
-        if (scrolling.touch(e, disallowScrolling(e))) {
+        if (scrolling.touch(e, disallowScrolling(e), heard = engine)) {
             driving?.scrolled = true
             hold(null); return true
         }
@@ -375,6 +378,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
     private fun endEngine() {
         hold(null)
         if (engine) view.forward(3, downX, downY, tool, 0L, at = -1L)
+        view.fingers.cancel(notify = !engine)
         engine = false
     }
 

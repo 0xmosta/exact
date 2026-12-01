@@ -40,6 +40,19 @@ macro_rules! canvas_jni_scroll {
             flag(moved)
         }
 
+        /// What became of the pair of fingers the reader waits on
+        /// (`CanvasHost::paired`), once; null while it is undecided.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_paired(
+            env: *mut $crate::canvas::jni_sys::JNIEnv,
+            _class: $crate::canvas::jni_sys::jclass,
+        ) -> $crate::canvas::jni_sys::jintArray {
+            match with(|h| h.paired()).flatten() {
+                Some(words) => ints(env, &words),
+                None => std::ptr::null_mut(),
+            }
+        }
+
         /// The snap position selected by the reader, in its pixels.
         #[no_mangle]
         pub unsafe extern "system" fn Java_dev_exact_canvas_Native_snapTarget(

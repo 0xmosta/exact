@@ -741,9 +741,9 @@ macro_rules! canvas_jni {
                 y: jfloat,
                 tool: jint,
                 at: jlong,
-                primary_x: jfloat, primary_y: jfloat,
+                peer: jint, primary_x: jfloat, primary_y: jfloat,
             ) {
-                with(|h| h.finger(action, id, x, y, tool, at, (primary_x,primary_y)));
+                with(|h| h.finger(action, id, x, y, tool, at, peer, (primary_x,primary_y)));
             }
 
             /// What happened in the window the reader made for surface

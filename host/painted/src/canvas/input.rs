@@ -72,6 +72,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
             }
             return self.touch(2, x, y, tool, at_ns);
         }
+        let waited = self.p.waits_on_pair();
         self.scroll_hold.touch(action);
         self.p.set_pointer_kind(match tool {
             3 => PointerKind::Mouse,
@@ -102,6 +103,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
             }
         });
         self.touched(action, x, y, now, r);
+        if waited {
+            self.p.note_pair(self.scale);
+        }
         if action == 1 {
             if let Some((id, velocity, [kx, ky])) = self.p.take_height_scroll_release() {
                 return Some([
@@ -126,6 +130,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// pixels, by Android's pointer `id`: the canvas holding the touch takes
     /// it first. A second finger can join a photo hold. Other recognizers
     /// keep their first contact, and an ordinary pending press is cancelled.
+    /// `peer`: another finger down at that sample and where it was then (-1
+    /// the touch's own; NaN none), so a pair moved in one sample is measured
+    /// as one.
+    #[allow(clippy::too_many_arguments)]
     pub fn finger(
         &mut self,
         action: i32,
@@ -134,40 +142,52 @@ impl<D: DataSource + Default> CanvasHost<D> {
         y: f32,
         tool: i32,
         at_ns: i64,
+        peer: i32,
         primary: (f32, f32),
     ) {
         let _s = Section::begin(c"exact finger");
+        // The reader waits on what a second finger makes of the touch.
+        let waited = action == 0 || self.p.waits_on_pair();
         let now = self.now();
         let taken = self
             .p
             .canvas_finger(id, action, x / self.scale, y / self.scale, now);
-        if taken {
-            return;
-        }
-        let pos = (x / self.scale, y / self.scale);
-        let event = self.input_clock.android(false, at_ns, now);
-        let id = id as u64;
-        let first = (u64::MAX, (primary.0 / self.scale, primary.1 / self.scale));
-        let peer = primary.0.is_finite().then_some(first);
-        let result = if action == 0 && tool != 1 {
-            Ok(self.p.tracking_transform_pinch())
-        } else {
-            self.p
-                .transform_finger((id, pos), peer, action, now, event)
-                .and_then(|took| {
-                    if !took && action == 0 && peer.is_some() {
-                        self.p.begin_transform_pinch(first, id, pos, event)
-                    } else {
-                        Ok(took)
-                    }
-                })
-        };
-        match result {
-            Ok(false) if action == 0 => {
-                self.touch(3, x, y, 0, -1);
+        if !taken {
+            let pos = (x / self.scale, y / self.scale);
+            let event = self.input_clock.android(false, at_ns, now);
+            let id = id as u64;
+            let own = u64::try_from(peer).unwrap_or(u64::MAX);
+            let first = (own, (primary.0 / self.scale, primary.1 / self.scale));
+            let peer = primary.0.is_finite().then_some(first);
+            let result = if action == 0 && tool != 1 {
+                Ok(self.p.tracking_transform_pinch())
+            } else {
+                self.p
+                    .transform_finger((id, pos), peer, action, now, event)
+                    .and_then(|took| {
+                        if !took && action == 0 && peer.is_some_and(|p| p.0 == u64::MAX) {
+                            self.p.begin_transform_pinch(first, id, pos, event)
+                        } else {
+                            Ok(took)
+                        }
+                    })
+            };
+            match result {
+                Ok(false) if action == 0 => {
+                    self.touch(3, x, y, 0, -1);
+                }
+                Err(e) => self.p.host_mut().log(e),
+                _ => {}
             }
-            Err(e) => self.p.host_mut().log(e),
-            _ => {}
         }
+        if waited {
+            self.p.note_pair(self.scale);
+        }
+    }
+
+    /// What became of the pair of fingers the reader waits on, once
+    /// ([`crate::presenter::Presenter::note_pair`]).
+    pub fn paired(&mut self) -> Option<Vec<i32>> {
+        self.p.take_pair()
     }
 }

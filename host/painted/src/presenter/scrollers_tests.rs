@@ -1074,7 +1074,10 @@ fn reader_under_distinguishes_ancestor_pan_and_touch_action_from_exclusive_gestu
     let under = transform_drag.scrollers_at(200., 80.);
     assert_eq!(under.claims, (false, true));
     assert_eq!(under.hard_claims, (false, true));
-    assert_eq!(transform_drag.reader_under(200., 80., 1.)[0], 0b0000_0010);
+    assert_eq!(
+        transform_drag.reader_under(200., 80., 1.)[0],
+        0b10_0000_0010
+    );
 }
 
 #[test]
@@ -1186,6 +1189,47 @@ fn rtl_overflow_x_scrolls_into_negative_offsets_while_ltr_stays_clamped_at_zero(
     let s_ltr = p.scroller(ltr, &limits).expect("ltr scroller");
     assert_eq!(s_ltr.min.0, 0.0);
     assert!(!s_ltr.axes.0);
+}
+
+#[test]
+fn reader_under_marks_a_touch_a_second_finger_may_pair_on_a_transform() {
+    // The claims are the drag's own; what a pair does is exact2's to decide (`note_pair`).
+    for (touch_action, claims) in [("pan-y", 1), ("pan-x pan-y", 0), ("none", 3)] {
+        let src = format!(
+            r#"component App
+  state n = 0
+  action geom(w: number, h: number, pw: number, ph: number)
+    n = n
+  action release(x: number, y: number, s: number, vx: number, vy: number, vs: number)
+    n = n
+  view
+    scroll width=400 height=400
+      box width=400 height=240 overflow="hidden" box-sizing="border-box"
+        box id="card" width="100%" height="100%" box-sizing="border-box" translate="0px 0px" scale=1
+          box transformDragFor="card" transformgeometry=geom transformrelease=release touch-action="{touch_action}" width=400 height=240
+      box height=600
+"#
+        );
+        let mut p = boot(&src);
+        let w = p.reader_under(400., 240., 2.);
+        assert_eq!(w[0], 512 | claims, "touch-action={touch_action}");
+        // Nothing follows the one scroller's words.
+        assert_eq!(w.len(), 3 + 11, "touch-action={touch_action}");
+    }
+
+    let mut swipe = boot(
+        r#"component App
+  state n = 0
+  action archive
+    n = n + 1
+  view
+    scroll width=400 height=400
+      box swipe=archive swipe-follow="left" width=400 height=120
+      box height=600
+"#,
+    );
+    let w = swipe.reader_under(200., 60., 1.);
+    assert_eq!(w[0] & 512, 0);
 }
 
 #[test]

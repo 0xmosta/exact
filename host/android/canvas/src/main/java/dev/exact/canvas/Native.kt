@@ -113,13 +113,15 @@ object Native {
      * and down; bit 2: the latter is a sheet's drag alone, which a hosted view that disallows interception or declares
      * [NativeModule.DRAG_VERTICAL] keeps, [Contacts]; bits 3 and 4: a nested sheet takes an upward or downward finger
      * drag; bit 5: five nested-sheet words follow the scrollers; bit 6: a long press lifted a reorder row; bits 7 and 8:
-     * sideways or non-sheet vertical claims yield to a hosted view's [NativeModule.dragAxes]), a count, the hosted text field the touch is for (0: none; [Fields]), and eleven numbers a scroller,
+     * sideways or non-sheet vertical claims yield to a hosted view's [NativeModule.dragAxes]; bit 9: a second finger may
+     * pair with this one on a transform, which exact2 then decides alone ([paired])), a count, the hosted text field
+     * the touch is for (0: none; [Fields]), and eleven numbers a scroller,
      * innermost first: its id, flags (bit 0 it takes a sideways drag from here, bit 1 one up or down, bit 2 its
      * rows are a node the reader can move, bit 3 no scrollbar, bit 4 it hears `refresh`, bit 5 its `refreshing`
      * is true, bits 6 and 7 its `keyboardDismissMode`), its revision, then as float bits its offset (x, y), its farthest offset
      * (x, y) and the box it shows in (x, y, width, height). exact2 tells the reader of each of them from then on
-     * ([scrollers]). After the scrollers: the native module view under the point (0: none), then its painted
-     * border box x, y, width and height as float bits, in pixels, its allocation slot and generation, how many long
+     * ([scrollers]). After the scrollers and a nested sheet's words (bit 5): the native module view under the point
+     * (0: none), then its painted border box x, y, width and height as float bits, in pixels, its allocation slot and generation, how many long
      * presses a node has taken so far (wrapping), the session token's low and high words, its painted content origin
      * x and y as float bits, and the node a long press there gives to, a context menu's or a drag's (0: none). Then
      * each scroller's snap, in the same
@@ -248,8 +250,17 @@ object Native {
     @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long): IntArray?
     /** A finger past the touch's first ([Fingers]): 0 down, 1 up, 2 move, 3 cancel, at the view's pixels, by its pointer
      * [id] ([android.view.MotionEvent.getPointerId]). The canvas holding the touch takes it where it lands on that
-     * canvas. A transform binding takes both positions from this event while both fingers are down. */
-    @JvmStatic external fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float)
+     * canvas. [peer] is another finger down and ([peerX], [peerY]) where it was at the same sample: -1 the touch's own,
+     * NaN none. A transform binding takes both positions from this event while both fingers are down. */
+    @JvmStatic external fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float)
+    /** After a finger's down, or a touch or finger while the reader waits on a pair on a transform: what exact2 made of
+     * the pair, once, or null while it is undecided (`Presenter::note_pair`). Each way the pair ends is told, at the
+     * latest after the touch's end. The words: 1 the transform's, 2 a scroll's, 0 exact2 let go of the touch with
+     * neither, 3 neither while exact2 keeps the touch. A scroll's go on with its axis (0 sideways, 1 up and down), how
+     * far the pair's midpoint went along it in pixels as float bits, the pair's two fingers then (pointer ids; -1 the
+     * touch's own, -2 none), and the scroller's eleven words as [under] gives them, when it is still under the touch.
+     * The reader reads it after each sample it sends while it waits, and so knows which sample decided ([Scrolling]). */
+    @JvmStatic external fun paired(): IntArray?
     /** Whether a finger, a pen or a mouse button is down on the view: true at the touch's down, before the reader
      * routes it, and false at its last lift or the system's cancel. A scroll, a field or a hosted view takes a touch
      * that is still down, and exact2 then hears a cancel and no up ([touch]); a replacement waits for the finger

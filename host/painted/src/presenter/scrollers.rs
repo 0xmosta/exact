@@ -98,6 +98,15 @@ pub(super) struct Reader {
     pub(super) lifting_touch: bool,
     pub(super) pending_height_end: Option<exact_kernel::NodeKey>,
     pub(super) height_scroll_release: Option<(exact_kernel::NodeKey, f32)>,
+    /// What a pair became since the reader was last told, for the reader
+    /// that scrolls by itself: a scroller's drag, or (`pair_held`) the
+    /// transform's, which may already have ended. `pair_waits`: the reader
+    /// waits on the word for a pair, and `pair` is that word
+    /// ([`Presenter::note_pair`]).
+    pub(super) pair_scroll: Option<PairScroll>,
+    pub(super) pair_held: bool,
+    pub(super) pair_waits: bool,
+    pub(super) pair: Option<Vec<i32>>,
     tracked: BTreeMap<ViewId, (u32, (f32, f32))>,
     /// The last statement [`Presenter::reader_scrollers`] returned.
     #[cfg(any(target_os = "android", test))]
@@ -108,6 +117,18 @@ pub(super) struct Reader {
     /// (dropped, or stopped at an end): the reader draws it as sent until
     /// a stream acknowledges it.
     missed: bool,
+}
+
+/// Where a pair of fingers became scroller `target`'s drag along `axis` (0
+/// sideways): its midpoint's travel there from where the pair formed, in
+/// points, its fingers (`u64::MAX` the touch's own), and the touch's origin.
+#[derive(Clone, Copy)]
+pub(super) struct PairScroll {
+    pub(super) target: ViewId,
+    pub(super) axis: usize,
+    pub(super) travel: f32,
+    pub(super) fingers: [Option<u64>; 2],
+    pub(super) origin: (f32, f32),
 }
 
 impl Reader {
@@ -732,7 +753,8 @@ impl<D: DataSource> Presenter<D> {
     /// upward and downward claims over a list, bit 5 nested sheet follows,
     /// bit 6 a lifted reorder row, bit 7 sideways claim yields to a hosted
     /// view's `dragAxes`, bit 8 non-sheet vertical claim yields to a hosted
-    /// view's `dragAxes`), a count, the
+    /// view's `dragAxes`, bit 9 a second finger may pair with this one on a
+    /// transform, which the reader then waits on: [`Presenter::note_pair`]), a count, the
     /// hosted text field the touch is for (0: none; LLP 1115.001 D8), and
     /// eleven words a scroller: id, flags (bit 0 it takes a sideways drag
     /// from here, bit 1 one up or down, bit 2 it has rows the reader can
@@ -765,19 +787,16 @@ impl<D: DataSource> Presenter<D> {
             out[0] |= 64;
         }
         let hit = self.hit(x / scale, y / scale);
+        if hit.is_some_and(|hit| self.pinch_binding_at(hit).is_some()) {
+            out[0] |= 512;
+        }
         let tapped = hit.and_then(|hit| self.double_tap_container(hit));
         for s in &under.chain {
             let allows_pinch = hit.is_some_and(|hit| self.allows_touch_zoom(hit, Some(s.id)));
-            let rev = self.reader_revision(s);
             let tap = if tapped == Some(s.id) { DOUBLE_TAP } else { 0 };
             let flags = self.reader_flags(s);
-            out.extend([
-                s.id as i32,
-                (if allows_pinch { flags } else { flags & !ZOOM }) | tap,
-                rev as i32,
-            ]);
-            let px = [s.offset.0, s.offset.1, s.max.0, s.max.1];
-            out.extend(px.iter().chain(&s.port).map(|v| bits(v * scale)));
+            let flags = (if allows_pinch { flags } else { flags & !ZOOM }) | tap;
+            out.extend(self.reader_link(s, flags, scale));
         }
         if let Some((modal, bounds)) = under.nested_sheet {
             out[0] |= 32;
@@ -785,6 +804,30 @@ impl<D: DataSource> Presenter<D> {
             out.extend(bounds.map(|v| bits(v * scale)));
         }
         out
+    }
+
+    /// Scroller `id`'s eleven words in [`Presenter::reader_under`]'s answer
+    /// for a touch at `at` (points), when it is under there.
+    pub(super) fn reader_scroller(
+        &mut self,
+        at: (f32, f32),
+        id: ViewId,
+        scale: f32,
+    ) -> Option<[i32; 11]> {
+        let under = self.scrollers_at(at.0, at.1);
+        let s = under.chain.iter().find(|s| s.id == id)?;
+        let flags = self.reader_flags(s) & !ZOOM;
+        Some(self.reader_link(s, flags, scale))
+    }
+
+    fn reader_link(&mut self, s: &Scroller, flags: i32, scale: f32) -> [i32; 11] {
+        let rev = self.reader_revision(s);
+        let px = [s.offset.0, s.offset.1, s.max.0, s.max.1];
+        let mut words = [s.id as i32, flags, rev as i32, 0, 0, 0, 0, 0, 0, 0, 0];
+        for (word, v) in words[3..].iter_mut().zip(px.iter().chain(&s.port)) {
+            *word = bits(v * scale);
+        }
+        words
     }
 
     /// The scrollers the reader knows, sent when they change or a rejected

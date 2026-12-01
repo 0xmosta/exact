@@ -76,10 +76,10 @@ class HostedTouchTest {
             @Implementation @JvmStatic fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long): IntArray? {
                 touches.add(action)
                 samples.add(y to at)
-                if (action == 4 && takesLongPress) reply[3 + 11 * reply[1] + 7]++
+                if (action == 4 && takesLongPress) reply[3 + 11 * reply[1] + (if (reply[0] and 32 != 0) 5 else 0) + 7]++
                 return null
             }
-            @Implementation @JvmStatic fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float) {
+            @Implementation @JvmStatic fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float) {
                 fingers.add(action to id); fingerPoints.add(x to y)
             }
             @Implementation @JvmStatic fun scrolled(id: Int, x: Float, y: Float, rev: Int) {
@@ -108,6 +108,8 @@ class HostedTouchTest {
 
     private class Fixture(
         val accepts: Boolean = true, scroller: Boolean = false, claims: Int = 0, axis: Int = 2,
+        /** The list is in a nested sheet at its highest detent. */
+        sheet: Boolean = false,
         longClickable: Boolean = false, clickable: Boolean = false, disallow: Boolean = false, nested: Boolean = false,
         /** Which ways the view can scroll its content: (horizontal, direction). */
         var canScroll: (Boolean, Int) -> Boolean = { _, _ -> false },
@@ -164,8 +166,9 @@ class HostedTouchTest {
             Engine.touches.clear(); Engine.scrolls.clear(); Engine.deltas.clear(); Engine.fingers.clear(); Engine.takesLongPress = false; Engine.asks = 0; Engine.beforeReply = null
             Engine.fingerPoints.clear(); Engine.deferReplies = false; Engine.replies.clear(); Engine.asksPending.clear(); Engine.flushing = false
             natives.ensure(7, 2, 200, 300, "{\"module\":\"test-map\",\"slot\":2,\"generation\":3}", 0)
-            Engine.reply = intArrayOf(claims, if (scroller) 1 else 0, 0) +
+            Engine.reply = intArrayOf(claims or (if (sheet) 32 else 0), if (scroller) 1 else 0, 0) +
                 (if (scroller) intArrayOf(9, axis, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0, 300f.toBits(), 600f.toBits()) else intArrayOf()) +
+                (if (sheet) intArrayOf(4, 1, 0, 0, 400f.toBits()) else intArrayOf()) +
                 intArrayOf(7, 10f.toBits(), 20f.toBits(), 200f.toBits(), 300f.toBits(), 2, 3, 0, 0, 0, 10f.toBits(), 20f.toBits(), 0)
         }
         fun fingers(action: Int, ids: IntArray, ys: FloatArray, time: Long, xs: FloatArray = FloatArray(ids.size) { 100f }) {
@@ -939,10 +942,11 @@ class HostedTouchTest {
 
     /** A long press exact2 takes on the page (its menu's, or a drag's that lifts as the finger moves on, LLP 1094.000
      * D7) keeps the rest of the contact from the scroller under it: the move along its axis reaches exact2 and nothing
-     * scrolls. One exact2 does not take leaves the move to the scroller. */
+     * scrolls. One exact2 does not take leaves the move to the scroller. On a transform a second finger may pair with
+     * (bit 9), or in a nested sheet, the answer's words are where production reads them. */
     @Test fun aLongPressExactTakesKeepsTheRestOfTheContactFromAScroller() {
-        for (takes in listOf(false, true)) {
-            val f = Fixture(scroller = true)
+        for (takes in listOf(false, true)) for (pairs in listOf(false, true)) for (sheet in listOf(false, true)) {
+            val f = Fixture(scroller = true, claims = if (pairs) 512 else 0, sheet = sheet)
             f.controller.setup()
             f.activity.setContentView(f.parent)
             f.parent.layout(0, 0, 600, 800)
@@ -955,7 +959,7 @@ class HostedTouchTest {
             assertTrue(Engine.touches.contains(4))
             for ((y, at) in listOf(250f to 600L, 200f to 620L, 150f to 640L)) f.touch(2, x = 250f, y = y, time = down + at)
             f.touch(1, x = 250f, y = 150f, time = down + 660)
-            assertEquals("taken: $takes", takes, Engine.scrolls.isEmpty())
+            assertEquals("taken: $takes, pairs: $pairs, sheet: $sheet", takes, Engine.scrolls.isEmpty())
             if (takes) assertTrue(Engine.touches.containsAll(listOf(2, 1)))
             f.controller.pause().stop().destroy()
         }

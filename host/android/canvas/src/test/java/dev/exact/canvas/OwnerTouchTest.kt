@@ -35,9 +35,13 @@ class OwnerTouchTest {
                 told.add("touch $action ${x.toInt()}")
                 return null
             }
-            @JvmStatic @Implementation fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, primaryX: Float, primaryY: Float) {
+            @JvmStatic @Implementation fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float) {
                 told.add("finger $action ${x.toInt()}")
             }
+            /** What exact2 heard last when it decides what a pair is ([Native.paired]). */
+            var deciding: String? = null
+            @JvmStatic @Implementation fun paired(): IntArray? =
+                if (told.lastOrNull() != deciding) null else { deciding = null; intArrayOf(1) }
             @JvmStatic @Implementation fun touching(on: Boolean) = false
             @JvmStatic @Implementation fun background(applying: Boolean) = -1.0
             @JvmStatic @Implementation fun requests(): IntArray? = null
@@ -50,6 +54,7 @@ class OwnerTouchTest {
     @Before fun setUp() {
         Host.told.clear()
         Host.hearing = null
+        Host.deciding = null
         owner = Owner(false, false, 0) { null }
         // exact2's thread is busy until the test has sent what it queues.
         owner.tell { check(busy.await(5, TimeUnit.SECONDS)) }
@@ -57,10 +62,10 @@ class OwnerTouchTest {
 
     @After fun tearDown() { busy.countDown() }
 
-    private fun touch(action: Int, x: Int, history: MotionEvent? = null) =
-        owner.touch(action, x.toFloat(), 0f, 1, 0L, x.toLong(), history)
+    private fun touch(action: Int, x: Int, history: MotionEvent? = null, paired: Paired? = null) =
+        owner.touch(action, x.toFloat(), 0f, 1, 0L, x.toLong(), history, null, paired)
 
-    private fun finger(action: Int, x: Int) = owner.finger(action, 1, x.toFloat(), 0f, 1, x.toLong(), 0f, 0f, 0L)
+    private fun finger(action: Int, x: Int) = owner.finger(action, 1, x.toFloat(), 0f, 1, x.toLong(), -1, 0f, 0f, 0L)
 
     /** A move to [x] whose batch carries the earlier points [earlier]. */
     private fun moveWith(x: Int, vararg earlier: Int): MotionEvent {
@@ -97,6 +102,18 @@ class OwnerTouchTest {
         touch(0, 0)
         touch(2, 1)
         assertEquals(listOf("touch 0 0", "touch 2 1"), heard())
+    }
+
+    /** exact2's word for a pair goes where the move that sent the point it came after asked, with that point's sample,
+     * though the move joined a batch queued before it. */
+    @Test fun aPairsWordNamesThePointItCameAfter() {
+        Host.deciding = "touch 5 3"
+        val got = ArrayList<String>()
+        touch(2, 2, moveWith(2, 1)) { h, w -> got.add("first $h ${w[0]}") }
+        touch(2, 4, moveWith(4, 3)) { h, w -> got.add("second $h ${w[0]}") }
+        assertEquals(listOf("touch 5 1", "touch 5 2", "touch 5 3", "touch 2 4"), heard())
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf("second 0 1"), got)
     }
 
     /** Moves the main thread sends while exact2's thread tells a batch form the next batch, each point told once. */
