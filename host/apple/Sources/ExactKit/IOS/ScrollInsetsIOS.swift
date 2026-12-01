@@ -273,7 +273,19 @@ extension UIScrollView {
     /// Whether D14's writer holds the scroll view: from its first write (`SafeIndicators.writtenWhole`) the writer alone
     /// writes its content and indicator insets and both adjustment policies, and the host's other writers leave it
     /// (LLP 1123, the insets model's writer). A development build reports any other write to them (`ScrollView`).
-    package var writerHolds: Bool { (self as? any SafeIndicators)?.writtenWhole == true }
+    /// Under the owner layout the writer holds a box's scroll view, or a grouped list's collection, from its creation
+    /// and after it lets it go, so that no other writer changes what the writer's claim finds or gives back; the
+    /// document's viewport only from its first write.
+    package var writerHolds: Bool {
+        guard let own = self as? any SafeIndicators else { return false }
+        return own.writtenWhole || ownerLayoutScroller
+    }
+
+    /// Whether it is a box's scroll view or a grouped list's collection in a session under the owner layout.
+    private var ownerLayoutScroller: Bool {
+        let node = self is Viewport ? nil : (self as? ScrollView)?.scrollingNode ?? (self as? any GroupedScroller)?.scrollingNode
+        return node?.presenter?.session?.ownerLayout == true
+    }
 }
 
 #if os(iOS)

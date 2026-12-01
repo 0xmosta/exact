@@ -203,6 +203,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
         until("a scroller of the route is written") { written() != nil }
         let node = try XCTUnwrap(written()), sv = try XCTUnwrap(node.scrollView as? ScrollView)
         let terms = try XCTUnwrap(node.extras?.scrollTerms), base = try XCTUnwrap(sv.baseline)
+        XCTAssertEqual(base.adjustment, .never, "the claim finds the policy it was made with: no other writer changed it first")
         // A new authored top row, its terms unchanged
         let top = sv.contentInset.top
         var style = node.style

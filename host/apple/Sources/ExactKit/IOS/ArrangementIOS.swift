@@ -517,7 +517,7 @@ package final class ArrangementHost {
         }
         let previous = insetScrollers
         insetScrollers = now
-        for (id, scroll) in previous where now[id] !== scroll && !scroll.writerHolds {
+        for (id, scroll) in previous where now[id] !== scroll {
             let node = presenter.views[id]
             if hiddenPanes.contains(id), let node {
                 // A position carried from another scroll view gives way to a scroll under way, as `applyPendingScroll` has it
@@ -525,6 +525,7 @@ package final class ArrangementHost {
                 let top = carried.map { CGFloat($0) } ?? (scroll.contentOffset.y + node.scrollTopInset(scroll))
                 node.hiddenScroll = CGPoint(x: scroll.contentOffset.x + node.scrollLeftInset(scroll), y: top)
             }
+            if scroll.writerHolds { continue }
             if let node, presenter.navigation.routeSurfaces.values.contains(where: { $0.collapseScroll === node || $0.edgeScroll === node }) { continue }
             if let node {
                 node.keepingScrollTop(of: scroll) { scroll.contentInsetAdjustmentBehavior = .never; node.scrollOrigin = 0 }
