@@ -166,31 +166,34 @@ component Split
             column height=2000
 `;
 
-// A resize into a split and out of it: the detail's scroller hands the page's place to its column, the reader scrolls
-// the column, and the page takes the column's place again, as each last scrolled (not where the browser moves the
-// column's offset while it lays the column out at the new width before the projection).
-chromeTest('a resize hands a route\'s place between the page and its split column', async () => {
+// A split's detail scrolls the page beside its list, which stays where it is as the page scrolls; a resize into the split
+// and out of it keeps the page's place, since the same scroller is the page's in both.
+chromeTest('a split\'s detail scrolls the page beside its list, through a resize', async () => {
   await splitPage(async (page, server) => {
-    const state = () => page.evaluate(() => ({
-      page: document.querySelector('[data-exact-page-scroller]')?.getAttribute('data-testid') ?? null,
-      y: Math.round(scrollY),
-      own: Math.round(document.querySelector('[data-testid="scroll-alpha"]').scrollTop),
-      split: document.querySelector('[data-testid="route-alpha"]').getAttribute('data-exact-split'),
-    }));
+    const state = () => page.evaluate(() => {
+      const box = (id) => { const b = document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); };
+      return {
+        page: document.querySelector('[data-exact-page-scroller]')?.getAttribute('data-testid') ?? null,
+        y: Math.round(scrollY),
+        split: document.querySelector('[data-testid="route-alpha"]').getAttribute('data-exact-split'),
+        list: box('route-home'),
+        detailLeft: box('route-alpha')[0],
+        bar: Math.round(document.querySelector('[data-testid="route-alpha"] > header').getBoundingClientRect().top),
+        wide: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    });
     await page.goto(new URL('/a', server.url).href);
     await page.waitForFunction(() => !!globalThis.exact?.ready && !!document.querySelector('[data-exact-page-scroller]'), null, { timeout: 5000 });
     await page.evaluate(() => scrollTo(0, 700));
-    expect(await state()).toMatchObject({ page: 'scroll-alpha', y: 700 });
+    expect(await state()).toMatchObject({ page: 'scroll-alpha', y: 700, split: null });
     await page.setViewportSize({ width: 1100, height: 600 });
     await page.waitForFunction(() => document.querySelector('[data-testid="route-alpha"]').getAttribute('data-exact-split') === 'detail', null, { timeout: 5000 });
-    expect(await state()).toMatchObject({ page: null, y: 0, own: 700 });
-    await page.evaluate(() => { document.querySelector('[data-testid="scroll-alpha"]').scrollTop = 300; });
-    await page.waitForFunction(() => document.querySelector('[data-testid="scroll-alpha"]').scrollTop === 300);
-    // Once the column's scroll has been heard
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await state()).toEqual({ page: 'scroll-alpha', y: 700, split: 'detail', list: [0, 0, 320, 600], detailLeft: 320, bar: 0, wide: false });
+    await page.evaluate(() => scrollTo(0, 300));
+    expect(await state()).toMatchObject({ page: 'scroll-alpha', y: 300, list: [0, 0, 320, 600], detailLeft: 320, bar: 0 });
     await page.setViewportSize({ width: 390, height: 600 });
-    await page.waitForFunction(() => !!document.querySelector('[data-exact-page-scroller]'), null, { timeout: 5000 });
-    expect(await state()).toMatchObject({ page: 'scroll-alpha', y: 300, split: null });
+    await page.waitForFunction(() => !document.querySelector('[data-testid="route-alpha"]').hasAttribute('data-exact-split'), null, { timeout: 5000 });
+    expect(await state()).toMatchObject({ page: 'scroll-alpha', y: 300, split: null, detailLeft: 0, wide: false });
   });
 }, 240000);
 

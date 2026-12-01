@@ -9656,7 +9656,7 @@
     ["menu-row-gap", "length", "0.5em"],
     ["popover-padding", "length", "1rem"],
     ["popover-margin", "length", 16],
-    ["sheet-wide", "length", 900],
+    ["sheet-wide", "length", 840],
     ["sheet-width", "length", "35rem"],
     ["sheet-height", "length", "45rem"],
     ["sheet-margin", "length", 64],

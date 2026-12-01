@@ -8,6 +8,8 @@ Every route scrolled inside its own box, so Safari drew that box's scroll bar in
 
 Later the same day: with nothing open on a narrow window, the list scrolled the page, and widened past 840 points it never split again. The page's route is in flow while it scrolls the page, which the shell forces with `position: relative !important`, and the split asks for a route positioned `absolute` or `fixed`, read from the route as laid out. Exact now reads the route's own position, the one it had when it began to scroll the page.
 
+On the open Duo the gallery splits, and the detail column scrolled inside its own box, so its scroll bar sat inside Safari's buttons and its HDR pictures showed in standard range. The detail now scrolls the page beside the list, which stays fixed to the window; the gallery writes nothing for it.
+
 ### Lean in
 
 The web host now scrolls the page with a route's own scroller where the window shows that route alone and the route is its bar, boxes above the scroller and the scroller (LLP 1048.003 D4). The bar and the Images section's range bar stay under the window's top as the pictures scroll beneath them, and a push, Back, a resize into a split and back keep each route's place. Nothing in the gallery changed.

@@ -1369,8 +1369,9 @@ export const navigation = {
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
           clearBar(route);
         }
-        // The route the window shows alone: the top, or the one a sheet covers
-        stack === at && offerPage(nav, split ? null : routes.findLast((r, i) => i <= selected && !sheet(r) && sheetAt(routes, i) < 0) ?? null);
+        // The route the window shows alone, the top or the one a sheet covers, or a split's detail beside its list
+        const alone = routes.findLast((r, i) => i <= selected && !sheet(r) && sheetAt(routes, i) < 0) ?? null;
+        stack === at && offerPage(nav, split && alone === routes[0] ? null : alone, split ? found.detail : 0);
         if (!SPLITS) {
           continue;
         }

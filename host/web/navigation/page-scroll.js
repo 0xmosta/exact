@@ -1,9 +1,10 @@
-// @ref LLP 1048.003 D4 — a route that fills the window scrolls the page. Where one route shows alone in the window, the
-// scroller its bar follows (LLP 1115.000 D11.1) is the page's, as an authored `scroll document` is: the document
-// scrolls, so the browser's own scroll bar runs at the window's edge (outside Safari's buttons beside a closed iPhone
-// Duo), its toolbars collapse as the reader scrolls, and Safari shows HDR pictures, which it shows in standard range
-// inside an inner scroller. The projection offers that scroller here; the runtime's marker makes it the page's unless
-// the app writes or follows its own offsets (host/web-js/document.js `markDocument`).
+// @ref LLP 1048.003 D4 — a route that fills the window scrolls the page. Where one route shows alone in the window, or a
+// split's detail beside its list (r6), the scroller its bar follows (LLP 1115.000 D11.1) is the page's, as an authored
+// `scroll document` is: the document scrolls, so the browser's own scroll bar runs at the window's edge (outside
+// Safari's buttons beside a closed iPhone Duo or a split's detail on an open one), its toolbars collapse as the reader
+// scrolls, and Safari shows HDR pictures, which it shows in standard range inside an inner scroller. The projection
+// offers that scroller here; the runtime's marker makes it the page's unless the app writes or follows its own offsets
+// (host/web-js/document.js `markDocument`).
 
 /** Marks the scroller that is the page's in place of an authored `scroll document`. */
 export const PAGE = "data-exact-page-scroller";
@@ -68,10 +69,12 @@ export function contentScroller(route) {
   return scroller?.hasAttribute(PAGE) ? document.scrollingElement : scroller;
 }
 
-/** `nav`'s selected stack shows `route` alone in the window, or no route alone (null: a split, or nothing framed). Only
- * a navigation root that no route holds offers one: a stack inside a route scrolls inside it. Nothing is offered
- * where no runtime makes an offer the page's (the wasm runtime's), or without layout (the server's renderer). */
-export function offerPage(nav, route) {
+/** `nav`'s selected stack shows `route` alone in the window from `start` pixels in from the window's inline start (a
+ * split's detail beside its list, which the shell pins to the window while the detail scrolls the page), or no route so
+ * (null: an empty split, or nothing framed). Only a navigation root that no route holds offers one: a stack inside a
+ * route scrolls inside it. Nothing is offered where no runtime makes an offer the page's (the wasm runtime's), or
+ * without layout (the server's renderer). */
+export function offerPage(nav, route, start = 0) {
   if (!marker || typeof nav.getBoundingClientRect !== "function" || nav.parentElement?.closest("[navigationKey]")) {
     return;
   }
@@ -88,7 +91,7 @@ export function offerPage(nav, route) {
   }
   // Measures a scroller that is not the page's yet: as the page's, it is as tall as its content, and stays so
   if (!scroller.hasAttribute(PAGE) || was?.scroller !== scroller) {
-    const offer = { route, scroller, held: measure(route, scroller), position: was?.route === route ? was.position : getComputedStyle(route).position };
+    const offer = { route, scroller, held: measure(route, scroller, start), position: was?.route === route ? was.position : getComputedStyle(route).position };
     changed ||= was?.route !== route || was.scroller !== scroller || !was.held !== !offer.held;
     offers.set(nav, offer);
   }
@@ -119,14 +122,14 @@ export function pageOffer(owns) {
 }
 
 /** The boxes between the bar and the scroller, `{ el, top, above }` each, where the route lays out as the page's (else
- * null). It does where it fills the window, and its scroller spans the route and ends at its bottom, scrolling up and
- * down only (its computed `overflow-x` is `auto` whenever it scrolls up and down, so its content says), so the document
- * scrolling it lays out what the inner scroller did. Beside the scroller the route holds its bar, which stays at the
+ * null). It does where it fills the window from `start` in, and its scroller spans the route and ends at its bottom,
+ * scrolling up and down only (its computed `overflow-x` is `auto` whenever it scrolls up and down, so its content says),
+ * so the document scrolling it lays out what the inner scroller did. Beside the scroller the route holds its bar, which stays at the
  * window's top (the shell's sticky header); boxes in flow above the scroller, which stay under the bar where they were
  * (`top`, from the route's top; `above`, the boxes whose heights move it); and boxes fixed to the window or showing
  * nothing. Anything else would scroll away with the page, or end at its end. The window is the root, or the viewport
  * while the page scrolls, since the root then grows with the page. */
-function measure(route, scroller) {
+function measure(route, scroller, start) {
   const root = document.getElementById("exact-root"), html = document.documentElement;
   if (!root) {
     return null;
@@ -134,8 +137,8 @@ function measure(route, scroller) {
   const w = html.hasAttribute("data-scrolldocument") ? { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight } : root.getBoundingClientRect();
   const r = route.getBoundingClientRect(), s = scroller.getBoundingClientRect(), style = getComputedStyle(scroller);
   const header = [...route.children].find((child) => child.localName === "header");
-  const near = (a, b) => Math.abs(a - b) < 1;
-  if (!(near(r.left, w.left) && near(r.top, w.top) && near(r.right, w.right) && near(r.bottom, w.bottom)
+  const near = (a, b) => Math.abs(a - b) < 1, rtl = getComputedStyle(route).direction === "rtl";
+  if (!(near(r.left, w.left + (rtl ? 0 : start)) && near(r.top, w.top) && near(r.right, w.right - (rtl ? start : 0)) && near(r.bottom, w.bottom)
     && near(s.left, r.left) && near(s.right, r.right) && near(s.bottom, r.bottom)
     && style.overflowX !== "scroll" && scroller.scrollWidth <= scroller.clientWidth + 1 && style.scrollSnapType === "none")) {
     return null;
