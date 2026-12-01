@@ -50,11 +50,15 @@ private val workers = ThreadPoolExecutor(0, 4, 10, TimeUnit.SECONDS, Synchronous
 
 class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
     private val pending = mutableMapOf<Int, () -> Unit>()
+    private val writer = Writer(context)
 
-    override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) = read(name, null, reply)
+    override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) = call(name, args, null, reply)
 
     override fun later(name: String, args: JSONObject, preferred: Any?, cause: Cause, reply: (JSONObject) -> Unit) =
-        read(name, cause.request, reply)
+        call(name, args, cause.request, reply)
+
+    private fun call(name: String, args: JSONObject, request: Int?, reply: (JSONObject) -> Unit) =
+        if (name == "write" || name == "writeText") writer.later(name, args, reply) else read(name, request, reply)
 
     override fun cancel(request: Int) { pending.remove(request)?.invoke() }
 

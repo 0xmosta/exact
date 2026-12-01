@@ -18,6 +18,7 @@
         },
         "image/png": {
           "type": "path",
+          "targets": ["macos", "ios", "web", "windows"],
           "access": "read",
           "or": "bytes",
           "maxBytes": 2097152
@@ -61,7 +62,7 @@
       "origin": "app",
       "sequence": "write",
       "substitute": {
-        "unsupported": ["android", "linux", "tvos"]
+        "unsupported": ["linux", "tvos"]
       }
     },
     {
@@ -78,7 +79,7 @@
       "origin": "app",
       "sequence": "write",
       "substitute": {
-        "unsupported": ["android", "linux", "tvos"]
+        "unsupported": ["linux", "tvos"]
       }
     }
   ]
