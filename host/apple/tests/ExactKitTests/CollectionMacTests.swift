@@ -310,12 +310,13 @@ final class CollectionMacTests: XCTestCase {
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 248.0],
         ]))
         XCTAssertEqual(clip.bounds.minY, 940, "two posts of 420 came in above the reader")
-        // The next resize is a jump: a correction planned before it is stale.
+        // A resize along the scroll axis lays no row out again: a row
+        // measured before it still moves the reader (LLP 1010 §6.5).
         p.apply(batch([
             ["op": "collections", "items": [snapshot(revision: 3, correction: ["scrollSequence": 0, "offset": 1000, "from": 100])]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0],
         ]))
-        XCTAssertEqual(clip.bounds.minY, 940)
+        XCTAssertEqual(clip.bounds.minY, 1000, "a third post came in above the reader")
     }
     func testClearedSnapshotRetiresStateAndObserver() {
         let (p, _) = fixture()
