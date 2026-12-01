@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { Refusal, refuse, assetIndex, canonicalBytes, canonicalJson, envelopeBytes, portableAssetNames } from './deploy-signing.mjs';
 import { admitHead, authenticatedReleaseFloor, binaryInputFile, cohortFiles, cohortReceipt, keepRecord, nextSeq, recoverCohort, sameCohortPayload } from './deploy-heads.mjs';
 import { bakedEntryAssets, buildBake, classifyArtifacts, nativeManifestMetadata } from './app.mjs';
+import { retainBinarySources } from './source-compat.mjs';
 import { directoryInputNames, watchOutput } from './cargo-dep-info.mjs';
 import { notificationServiceInputChanges, notificationServiceSourceRoot } from './notification-service.mjs';
 import { appleAssetCatalogInventory, launchImageInventory, nativeResourceInventory } from '../host/apple/assets.mjs';
@@ -133,14 +134,15 @@ const namedEntry = (name) => /^(plans|activities)\//.test(name);
 /** The named entries a bake wrote under `dir`, by name. */
 const bakedEntries = (dir) => new Map(['plans', 'activities'].flatMap((tree) => [...(filesystemTree(resolve(dir, tree)) ?? [])].map(([name, bytes]) => [`${tree}/${name}`, bytes])));
 
-/** The module pair as an update carries it (`typescript/`): the plan no
- * longer needs the cohort's source shapes, since the module answers them;
- * the pair needs the prelude runtime the bake found it uses (its receipt's
- * `typescriptRuntime`, `bake/src/compat.rs` `typescript_runtime_of`), which
- * the classifier compares with the cohort's binary, so a module that uses
- * nothing newer still goes to an older binary (LLP 1016.000 D10); and it
- * needs exactly its source's baked grants (`Paired::decode`), within the
- * cohort's ceiling. */
+/** The module pair as an update carries it (`typescript/`): the plan drops
+ * only the sources the TypeScript module replaces, keeping reserved runner
+ * sources, native package sources and any embedded `rustSources` bound to the
+ * installed binary; the pair needs the prelude runtime the bake found it uses
+ * (its receipt's `typescriptRuntime`, `bake/src/compat.rs` `typescript_runtime_of`),
+ * which the classifier compares with the cohort's binary, so a module that uses
+ * nothing newer still goes to an older binary (LLP 1016.000 D10); and it needs
+ * exactly its source's baked grants (`Paired::decode`), within the cohort's
+ * ceiling. */
 function typescriptBundle(bundle, build, baked, cohort) {
   const meta = JSON.parse(baked.receipt), runtime = meta.typescriptRuntime;
   const inputs = cohort.compat.inputs;
@@ -167,8 +169,9 @@ function typescriptBundle(bundle, build, baked, cohort) {
   const other = (a) => !a.name.startsWith('typescript/');
   const artifacts = build.graph.artifacts.filter(other).map((a) => {
     if (a.name !== 'app.plan') return a;
-    const { sources, ...rest } = a.requires;
-    return { ...a, requires: { ...rest, ...runtimeRequired } };
+    const retained = retainBinarySources(a.requires.sources, build.graph.replaceableSources, meta.rustSources);
+    const { sources: _, ...rest } = a.requires;
+    return { ...a, requires: { ...rest, ...(retained ? { sources: retained } : {}), ...runtimeRequired } };
   });
   artifacts.push(...assets.map((a) => ({ name: a.name, sha256: a.sha256, bytes: a.bytes.length, kind: 'bundle', requires })));
   return { bundle: { ...bundle, assets: [...bundle.assets.filter(other), ...assets] }, build: { ...build, graph: { ...build.graph, artifacts } } };

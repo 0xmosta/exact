@@ -6,6 +6,7 @@ import {tmpdir, homedir} from 'node:os';
 import {resolve, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {bakedEntryAssets, classifyArtifacts, nativeManifestMetadata} from './app.mjs';
+import {retainBinarySources} from './source-compat.mjs';
 import {spawnSync as realSpawnSync} from 'node:child_process';
 import {canonicalBytes, classify} from './deploy.mjs';
 import {publicSnapshot, publishedModule, publishStream, streamHead} from './publisher.mjs';
@@ -35,11 +36,11 @@ const built = (...tools) => {
 // needs `runtime` (its receipt's). Bun's native subprocess import bypasses
 // module mocks; explicit bindings also isolate deployment tests.
 // `entries`: the named entries (name to text) the Rust or TypeScript bake makes beside the plan.
-function harness(classify=()=>({bundle:true}), runtime=4, {appBake, bake, graphTool, compatForEnv, cohortRuntime=4, grants='', watch=fs.watch, targets, entries={}, planRequires={}, moduleGrants='', rustModule=true, produced, reuseSignature, graphs, computed=c=>c, bytecodeVersion, openOrigin}={}) {
+function harness(classify=()=>({bundle:true}), runtime=4, {appBake, bake, graphTool, compatForEnv, cohortRuntime=4, grants='', watch=fs.watch, targets, entries={}, planRequires={}, replaceableSources, rustSources, moduleGrants='', rustModule=true, produced, reuseSignature, graphs, computed=c=>c, bytecodeVersion, openOrigin}={}) {
   const root=fs.mkdtempSync(resolve(tmpdir(),'exact-push-profile-'));
   const app={id:'fixture',name:'fixture',displayName:'Fixture',dir:root,target:root,manifest:{app:{origin:root},deploy:{signing:{keys:{test:'public'}}}}};
   const compat={id:'a'.repeat(32),target:'fixture',inputs:{app:'fixture',platform:'linux',store:{L:'A'},rustMode:'native',grantCeiling:grants,keys:{test:'public'},typescriptRuntime:cohortRuntime}};
-  const graph={version:1,sources:{},artifacts:[{name:'app.plan',requires:{sources:{},...planRequires},sha256:sha256(Buffer.from('plan')),bytes:4,kind:'bundle'}]};
+  const graph={version:1,sources:{},...(replaceableSources?{replaceableSources}:{}),artifacts:[{name:'app.plan',requires:{sources:{},...planRequires},sha256:sha256(Buffer.from('plan')),bytes:4,kind:'bundle'}]};
   const cohort={version:1,compat,binary:'binary',sources:{}};
   const build={trust:'production',compat,graph};
   // `targets`: a production build for each [target, rustMode], each its own cohort.
@@ -59,7 +60,7 @@ function harness(classify=()=>({bundle:true}), runtime=4, {appBake, bake, graphT
     process:{env:{EXACT_GAME_PROOF_PROFILE:'gpu-dev',EXACT_UPDATE_TRUST:'development'}},
     console:{log(){}},Refusal:Error,refuse(message){throw Error(message)},
     loadSigner:()=>({keyId:'test'}),resolveApp:()=>app,readBuilds:()=>builds,
-    bakedEntryAssets,bakeOutput:()=>resolve(root,'bake'),binaryInputFile,
+    bakedEntryAssets,bakeOutput:()=>resolve(root,'bake'),binaryInputFile,retainBinarySources,
     // The app's own bake (web, without its wasm): its plan, as the bake output names it.
     buildBake:appBake ?? ((app,platform,target,opts)=>{sealed('app',opts.env);fs.writeFileSync(resolve(opts.output,`${platform}-${target}.plan`),'plan');return {compat:{target,inputs:{platform}},graph:{artifacts:[]}}}),
     cohortReceipt:b=>b===build?cohort:{version:1,compat:b.compat,binary:'binary',sources:{}},classifyArtifacts:classify,
@@ -98,7 +99,7 @@ function harness(classify=()=>({bundle:true}), runtime=4, {appBake, bake, graphT
         fs.writeFileSync(resolve(out,'app.plan'),'plan');
         fs.writeFileSync(resolve(out,'app.hbc'),'bytecode');
         // The runtime the bake found the module uses (`typescript_runtime_of`).
-        fs.writeFileSync(resolve(out,'app.module.json'),JSON.stringify({appId:'fixture',grants:moduleGrants,typescriptRuntime:runtime,...(bytecodeVersion?{bytecodeVersion}:{})}));
+        fs.writeFileSync(resolve(out,'app.module.json'),JSON.stringify({appId:'fixture',grants:moduleGrants,typescriptRuntime:runtime,...(rustSources?{rustSources}:{}),...(bytecodeVersion?{bytecodeVersion}:{})}));
         for(const [name,text] of Object.entries(entries)){fs.mkdirSync(resolve(out,name,'..'),{recursive:true});fs.writeFileSync(resolve(out,name),text);}
       }
       return {status:0,stdout:JSON.stringify(graph)};
@@ -792,25 +793,30 @@ test('a Contract-only deploy checks new source shapes against the installed nati
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('a TypeScript pair currently removes the plan source-shape requirement', async () => {
-  const shape = { params: [], result: '{ frozen: Bool }' };
+test('a TypeScript pair preserves binary source requirements and drops replaced TypeScript sources', async () => {
+  const rec = (...fields) => ({ params: [], result: { kind: 'Record', fields: fields.map(([name, type]) => ({ name, type })) } });
+  const pageNeed = rec(['platform', 'String'], ['frozen', 'Bool']);
+  const appSource = { params: [], result: 'String' }, rustOnly = { params: [], result: 'Number' };
   const { root, app, cohort, streamCandidates } = harness(classifyArtifacts, 4, {
-    planRequires: { sources: { exactPage: shape } },
+    planRequires: { sources: { exactPage: pageNeed, greeting: appSource, rustOnly } },
+    replaceableSources: ['greeting', 'rustOnly'],
+    rustSources: ['rustOnly'],
   });
   try {
     fs.writeFileSync(resolve(root, 'app.ts'), '');
+    cohort.sources.exactPage = rec(['platform', 'String']);
+    cohort.sources.rustOnly = rustOnly;
     const stream = { channel: 'prod', compatibilityId: cohort.compat.id };
-    const [update] = await streamCandidates(
-      app,
-      {},
-      [{ stream, head: { assets: [] }, cohort, platform: 'ios' }],
-      { EXACT_UPDATE_TRUST: 'production', EXACT_GAME_PROOF_PROFILE: 'release' },
-    );
+    const [update] = await streamCandidates(app, {}, [{ stream, head: { assets: [] }, cohort, platform: 'ios' }], { EXACT_UPDATE_TRUST: 'production', EXACT_GAME_PROOF_PROFILE: 'release' });
     const plan = update.build.graph.artifacts.find(artifact => artifact.name === 'app.plan');
-    expect(plan.requires.sources).toBeUndefined();
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+    expect(plan.requires.sources).toEqual({ exactPage: pageNeed, rustOnly });
+    const key = { id: 'test', public: 'public' };
+    const refused = classifyArtifacts(update.build, cohort, key);
+    expect(refused.bundle).toBe(false);
+    expect(refused.needsBinary).toContain('app.plan: sources.exactPage.frozen (missing field)');
+    cohort.sources.exactPage = rec(['frozen', 'Bool'], ['platform', 'String'], ['visibilityState', 'String']);
+    expect(classifyArtifacts(update.build, cohort, key).bundle).toBe(true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test.each([

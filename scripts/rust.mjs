@@ -11,6 +11,7 @@ import { homedir, tmpdir } from 'node:os';
 import nodePath, { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST_DEV, cargoReproducibilityFlags, developmentBuildEnv, readBuilds, resolveApp, rustPolicy, rustRemapFlags } from './app.mjs';
+import { retainBinarySources } from './source-compat.mjs';
 import { channelOrigin } from './origin.mjs';
 import { within } from './paths.mjs';
 import { refreshCargoRustBindings } from './cargo-dep-info.mjs';
@@ -502,8 +503,9 @@ export function rustBundle(app, bundle, build, built) {
   const requires = {rustMode:mode,rustAbi:receipt.abi,rustTarget:receipt.target,grantCeiling:build.compat.inputs.grantCeiling,rustGrants:rustGrants(build.compat)};
   const artifacts = build.graph.artifacts.map(a => {
     if (a.name !== 'app.plan') return a;
-    const {sources, ...rest} = a.requires;
-    return {...a,requires:{...rest,...requires}};
+    const retained = retainBinarySources(a.requires.sources, build.graph.replaceableSources);
+    const {sources: _, ...rest} = a.requires;
+    return {...a,requires:{...rest,...(retained?{sources:retained}:{}),...requires}};
   });
   artifacts.push(...assets.map(a=>({name:a.name,sha256:a.sha256,bytes:a.bytes.length,kind:'bundle',requires})));
   return {bundle:{...base,assets:[...bundle.assets,...assets]},build:{...build,graph:{...build.graph,artifacts}}};

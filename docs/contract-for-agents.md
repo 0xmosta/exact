@@ -6561,13 +6561,13 @@ host reported no chain, as no host does yet.
 `exactSafeAreaUnsettled()` answers `available`, `count`, the boxes the last layout left
 unsettled, and `ids`, the `id`s of those that have one.
 
-A TypeScript-only update currently removes the plan's source-shape requirement
-when it pairs the plan with its module. If that update first reads a field of a
-reserved source that the installed binary predates, delivery can admit the plan
-although the binary cannot answer the field. Release a new native binary and
-cohort before pushing the first use of a new reserved-source field. This applies
-to every reserved source; a C ABI bump alone does not make the paired plan
-require that ABI.
+A TypeScript-only or Rust-module update drops only the plan's replaceable
+application source requirements when pairing the plan with its module;
+reserved sources, native package sources, and any embedded Rust sources remain
+on `app.plan`. Reserved-source results are checked per field against the
+installed cohort (dropping or reordering fields is admitted, while reading a
+field or type absent from the installed binary is refused and requires a new
+binary).
 
 `exactViewport().displayMode` is a string: the current CSS display
 mode on the web, `fullscreen`, `window-controls-overlay` (the tall title row

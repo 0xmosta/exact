@@ -557,11 +557,13 @@ fn read_rust_artifact(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+const MAX_SHAPE_DEPTH: usize = 128;
+
 // Shapes use semantic names and field order, never plan-local row numbers.
 // The same source signature survives unrelated declarations being inserted.
 fn shape(plan: &exact_plan::Plan, ty: exact_plan::TypesId, depth: usize) -> Result<Value, String> {
     use exact_plan::TypeKind;
-    if depth > 128 {
+    if depth > MAX_SHAPE_DEPTH {
         return Err("artifact source shape exceeds 128 levels".into());
     }
     let row = plan.type_(ty);
@@ -648,6 +650,86 @@ pub fn plan_graph(
     Ok(graph)
 }
 
+/// Sources answered by the runner rather than an app data module: their fields
+/// are bound to the installed binary.
+fn is_reserved_source(name: &str) -> bool {
+    exact_plan::runner_owned_source(name) || exact_runner::native_geometry::is_geometry(name)
+}
+
+/// Sources answered by native code in the installed binary (runner-owned
+/// reserved sources and native package extensions), which a paired TypeScript
+/// or Rust logic module cannot replace.
+fn is_binary_source(plan: &exact_plan::Plan, name: &str) -> bool {
+    is_reserved_source(name) || plan.module_named(name).is_some()
+}
+
+fn compatible_container(a: &Value, b: &Value) -> bool {
+    match (
+        a.get("kind").and_then(Value::as_str),
+        b.get("kind").and_then(Value::as_str),
+    ) {
+        (Some("Record"), Some("Record")) => true,
+        (Some(k1 @ ("Option" | "List")), Some(k2)) if k1 == k2 => matches!(
+            (a.get("item"), b.get("item")),
+            (Some(ai), Some(bi)) if ai == bi || compatible_container(ai, bi)
+        ),
+        _ => false,
+    }
+}
+
+/// Union `extra` into `base` for reserved sources that allow multiple readers
+/// with distinct shapes. Identical fields deduplicate, compatible nested
+/// containers merge recursively, and conflicting types for the same field name
+/// are both kept so the classifier refuses a binary that satisfies only one.
+fn merge_reserved_shape(base: &mut Value, extra: &Value, depth: usize) -> Result<(), String> {
+    if depth > MAX_SHAPE_DEPTH {
+        return Err("artifact source shape exceeds 128 levels".into());
+    }
+    if base == extra {
+        return Ok(());
+    }
+    match (
+        base.get("kind").and_then(Value::as_str),
+        extra.get("kind").and_then(Value::as_str),
+    ) {
+        (Some("Record"), Some("Record")) => {
+            let Some(base_fields) = base.get_mut("fields").and_then(Value::as_array_mut) else {
+                return Ok(());
+            };
+            let Some(extra_fields) = extra.get("fields").and_then(Value::as_array) else {
+                return Ok(());
+            };
+            for field in extra_fields {
+                let Some(name) = field.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
+                let extra_ty = &field["type"];
+                if base_fields.iter().any(|f| {
+                    f.get("name").and_then(Value::as_str) == Some(name) && &f["type"] == extra_ty
+                }) {
+                    continue;
+                }
+                if let Some(existing) = base_fields.iter_mut().find(|f| {
+                    f.get("name").and_then(Value::as_str) == Some(name)
+                        && compatible_container(&f["type"], extra_ty)
+                }) {
+                    merge_reserved_shape(&mut existing["type"], extra_ty, depth + 1)?;
+                } else {
+                    base_fields.push(field.clone());
+                }
+            }
+            Ok(())
+        }
+        (Some(a @ ("Option" | "List")), Some(b)) if a == b => {
+            if let (Some(base_item), Some(extra_item)) = (base.get_mut("item"), extra.get("item")) {
+                merge_reserved_shape(base_item, extra_item, depth + 1)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `pictures`: whether an SVG image the app bundles can show an island
 /// (`asset_islands`).
 fn artifact_graph(
@@ -669,6 +751,31 @@ fn artifact_graph(
             json!({"params":params,"result":shape(plan, row.ty, 0)?}),
         );
     }
+    // `plan.sources` keeps only the first reader's shape for runner-owned
+    // sources. Merge every reserved resource reader so requirements cover all
+    // fields the plan can ask the installed binary to fill.
+    for row in &plan.resources {
+        let name = plan.str(row.source);
+        if !is_reserved_source(name) {
+            continue;
+        }
+        let result_ty = if row.each.len != 0 {
+            plan.type_(row.ty)
+                .elem
+                .ok_or("list resource type has no element")?
+        } else {
+            row.ty
+        };
+        let extra = shape(plan, result_ty, 0)?;
+        if let Some(entry) = sources.get_mut(name) {
+            merge_reserved_shape(&mut entry["result"], &extra, 0)?;
+        }
+    }
+    let replaceable_sources: Vec<&str> = sources
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !is_binary_source(plan, name))
+        .collect();
     // Every surface row includes deferred templates and branches. This is
     // prior plan demand, not a claim to enumerate the native module's exports.
     let mut calls = serde_json::Map::new();
@@ -808,7 +915,16 @@ fn artifact_graph(
         json!({})
     };
     if rust {
-        requires.remove("sources");
+        let retained: serde_json::Map<String, Value> = sources
+            .iter()
+            .filter(|(name, _)| is_binary_source(plan, name))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if retained.is_empty() {
+            requires.remove("sources");
+        } else {
+            requires.insert("sources".into(), Value::Object(retained));
+        }
         requires.extend(rust_requirements.as_object().unwrap().clone());
     }
     let plan_bytes = plan.encode();
@@ -921,7 +1037,7 @@ fn artifact_graph(
         }
     }
     Ok(
-        json!({"version":1,"appleIcons":icons,"sources":sources,"extensions":extensions,"surfaceCalls":calls,"loads":loads,"uses":uses,"mediaSession":media_session,"backgroundVideo":exact_runner::uses::uses_background_video(plan),"launchBackground":launch::launch_background(plan),"launchGround":launch::launch_ground(plan),"artifacts":artifacts}),
+        json!({"version":1,"appleIcons":icons,"sources":sources,"replaceableSources":replaceable_sources,"extensions":extensions,"surfaceCalls":calls,"loads":loads,"uses":uses,"mediaSession":media_session,"backgroundVideo":exact_runner::uses::uses_background_video(plan),"launchBackground":launch::launch_background(plan),"launchGround":launch::launch_ground(plan),"artifacts":artifacts}),
     )
 }
 
@@ -1114,5 +1230,7 @@ fn hash(bytes: &[u8]) -> String {
 mod launch;
 #[cfg(test)]
 mod launch_tests;
+#[cfg(test)]
+mod sources_tests;
 #[cfg(test)]
 mod tests;

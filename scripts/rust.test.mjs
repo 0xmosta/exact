@@ -115,6 +115,20 @@ test('mixed Rust receipts use source grants while artifact requirements retain t
   assert.throws(()=>rustReceipt(app,{inputs:{grantCeiling:rust}},plan,bytes,'wasm32-unknown-unknown','wasm'),/source grants/);
 });
 
+test('rustBundle retains binary sources and strips replaceable Rust sources', () => {
+  const app={id:'com.exact.test'},plan=Buffer.from('plan'),bytes=Buffer.from('module');
+  const compat={target:'aarch64-apple-ios',inputs:{rustMode:'wasm',grantCeiling:'',rustGrants:''}};
+  const receipt=rustReceipt(app,compat,plan,bytes,'wasm32-unknown-unknown','wasm');
+  const page={params:[],result:{kind:'Record',fields:[{name:'frozen',type:'Bool'}]}};
+  const pkg={params:[],result:'String'}, appSrc={params:[],result:'Number'};
+  const build={compat,graph:{replaceableSources:['appSrc'],artifacts:[{name:'app.plan',requires:{sources:{exactPage:page,pkg,appSrc}}}]}};
+  const result=rustBundle(app,{plan:{...rustCard('app.plan',plan),bytes:plan},assets:[]},build,{plan,variants:{wasm:{receipt,bytes}}});
+  assert.deepEqual(result.build.graph.artifacts[0].requires.sources,{exactPage:page,pkg});
+  const onlyApp={compat,graph:{replaceableSources:['appSrc'],artifacts:[{name:'app.plan',requires:{sources:{appSrc}}}]}};
+  const stripped=rustBundle(app,{plan:{...rustCard('app.plan',plan),bytes:plan},assets:[]},onlyApp,{plan,variants:{wasm:{receipt,bytes}}});
+  assert.equal(stripped.build.graph.artifacts[0].requires.sources,undefined);
+});
+
 test('publisher companion acquisition binds exact local bytes and isolates concurrent bakes', () => {
   const root=mkdtempSync(resolve(tmpdir(),'exact-rust-record-'));
   try {
