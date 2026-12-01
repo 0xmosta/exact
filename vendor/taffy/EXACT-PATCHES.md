@@ -2651,3 +2651,15 @@ context now runs the grid algorithm; a measured leaf (a text) keeps its
 measure.
 
 **Held by** `kernel/tests/it/browser_cases.rs::a_grid_with_no_items_keeps_its_explicit_tracks`.
+
+## Patch 86: an inset-modified containing block is never negative
+
+`solve_axis` gave an absolutely positioned box's auto margins
+`area - start - end - size - margins` even when the insets alone left less
+than nothing of the containing block. CSS Position 3 §4.1 reduces the inset
+that gives way until the inset-modified containing block is empty, so a
+50px box with `top: 0; bottom: 130px; margin-top: auto` in a 100px block
+sits at -50, as in Chrome, not at -80. Only the free space the auto margins
+share changes; the offset still comes from the inset that holds.
+
+**Held by** `kernel/tests/it/browser_cases.rs::auto_margins_share_an_inset_modified_containing_block_no_smaller_than_zero`.
