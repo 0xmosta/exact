@@ -318,6 +318,31 @@ final class SearchScopeIOSTests: XCTestCase {
         }
     }
 
+    /// A smooth `scrollTop` write lands where it asked as the bar is when the scroll lands, though the filter leaving the
+    /// scope bar in flight moved the offset with the page's band and the bar's room with UIKit's safe area.
+    func testASmoothScrollTopLandsAtItsTargetAsTheFilterLeavesTheBarInFlight() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the bar is a scene window's") }
+        guard #available(iOS 17.4, *) else { throw XCTSkip("`isScrollAnimating` tells the write's flight") }
+        let (session, route) = try fixture()
+        let p = session.presenter, list = try node(session, "list"), sv = try XCTUnwrap(list.scrollView)
+        let css = { sv.contentOffset.y + sv.adjustedContentInset.top }
+        let still = { !sv.isDecelerating && !sv.isScrollAnimating && !Agent(session: session).nativeInFlight() }
+        until("the list is under the bar") { route.collapseScroll === list && sv.adjustedContentInset.top > 0 && still() }
+        list.pendingScrollTop = 600
+        list.applyPendingScroll()
+        until("the list is down") { abs(css() - 600) < 0.5 && still() }
+        var smooth = list.style
+        smooth["scroll_behavior"] = .string("smooth")
+        list.applyStyle(smooth)
+        list.applyProps(set: ["scrollTop": "100"], clear: [])
+        list.applyPendingScroll()
+        XCTAssertTrue(sv.isScrollAnimating, "the write animates, and the filter leaves the bar in flight")
+        p.press(try node(session, "pick-plain").id)
+        until("at its scrollTop under the bar without the search") {
+            route.navigationItem.searchController == nil && abs(css() - 100) < 0.5 && still()
+        }
+    }
+
     /// LLP 1134, amended: under a vertical bar (an iPhone Duo) a filter after the search stays the page's, with no
     /// scope buttons: UIKit would count a scope bar shown there in no bar height, and leave it over the rows.
     func testUnderAVerticalBarAFilterAfterTheSearchStaysThePages() throws {

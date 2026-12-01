@@ -1136,12 +1136,11 @@ extension NodeView {
         afterScrollAnimation = nil
         sv.setContentOffset(initial, animated: animated)
         if animated {
-            // Where it landed, if that is where it was aimed (on y, by its offset or by CSS's: UIKit moves the offset
-            // by what a collapsing title gives up), it goes on to the range as the bar has it then; a touch that
-            // stopped it elsewhere ends it there
+            // The bar can change in flight, and the insets that follow it move the offset, which UIKit's animation
+            // carries to its end (iOS 27.1): it goes on to the position asked for in the range as the bar has it then,
+            // wherever it landed, unless a finger holds the list (a drag that took it dropped this)
             afterScrollAnimation = { [weak self, weak sv] in
-                guard let self, let sv, abs(sv.contentOffset.x - initial.x) < 0.5,
-                      abs(sv.contentOffset.y - initial.y) < 0.5 || abs(sv.contentOffset.y + sv.adjustedContentInset.top - initial.y - inset) < 0.5 else { return nil }
+                guard let self, let sv, !sv.isTracking else { return nil }
                 let next = self.scrollTarget(in: sv, left: left, top: top)
                 return next == sv.contentOffset ? nil : next
             }
