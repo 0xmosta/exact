@@ -2,19 +2,23 @@
 // The scroll render bench (LLP 1144 D6, D7), on an iOS simulator. README.md says what each job holds.
 //   bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]
 //   bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]
+//   bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]
 // Without --sim it makes a simulator on the pinned device and runtime and deletes it after.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { recorderEnv } from '../../host/apple/feel/probe.mjs';
 import { readTree } from '../../host/apple/elements.mjs';
 import { openTouches } from '../../host/apple/touches.mjs';
+import { admitted, CHURN, churnRow, compare, fields, LAUNCHES, merged, qualified, ratios, serialize } from './baseline.mjs';
 import { cases, HOURLY, inks, MIN_FLING_TRAVEL, REPLACE_AT, spec } from './cases.mjs';
 
 const HERE = import.meta.dirname, ROOT = resolve(HERE, '../..');
 const USAGE = 'usage: bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]\n'
-  + '       bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]';
+  + '       bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]\n'
+  + '       bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]';
 /** The device and runtime the baselines are for */
 export const PINNED = { device: 'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-1' };
 export const APPS = {
@@ -406,14 +410,16 @@ export function calibration(base, screen, scale, app) {
   return { problems, added };
 }
 
-async function run(bench, names) {
-  const report = { device: bench.device, cases: {}, capture: {} };
-  bench.capture = {};
+/** `names` measured once in each app into `bench.out`: the report a run writes */
+async function measure(bench, names) {
+  mkdirSync(bench.out, { recursive: true });
+  const report = { device: { ...bench.device, udid: bench.udid }, host: bench.host, fixtures: Object.fromEntries(names.map((n) => [n, bench.fixtures[n]])), cases: {}, capture: {} };
+  bench.capture ??= {};
   for (const app of Object.keys(bench.apps)) {
     bench.touches = await openTouches({ udid: bench.udid, appId: bench.apps[app].id });
     try {
-      // The colour capture is qualified on the controls before any colour or text ink is checked
-      if (names.some((n) => n === 'controls' || n.startsWith('colours') || n.startsWith('text'))) {
+      // The colour capture is qualified on the controls before any colour or text ink is checked, once a simulator
+      if (names.includes('controls') || (!bench.capture[app] && names.some((n) => n.startsWith('colours') || n.startsWith('text')))) {
         const path = report.capture[app] = await controls(bench, app);
         bench.capture[app] = path.problems ? { srgb: false, p3: false, hdr: false, tolerance: 0 } : path;
         console.log(`controls · ${APPS[app].label}: ${path.problems?.join('; ') ?? `the capture (${path.space}) reads sRGB ${path.srgb}, P3 ${path.p3}, HDR ${path.hdr}, ±${path.tolerance}`}`);
@@ -443,15 +449,95 @@ async function run(bench, names) {
     const differences = layoutDifferences(JSON.parse(readFileSync(exact, 'utf8')), JSON.parse(readFileSync(uikit, 'utf8')));
     if (differences.length) (report.layout ??= {})[name] = differences;
   }
+  report.ratios = ratios(report);
   writeFileSync(join(bench.out, 'report.json'), JSON.stringify(report, null, 1));
   for (const [app, { problems, added }] of Object.entries(report.calibration ?? {})) {
     console.log(`calibration · ${APPS[app].label}: ${problems.length ? problems.join('; ') : 'shows the picture added'}; ${added.layers} layers and ${added.bounds} pixels of bounds more`);
   }
   for (const [name, differences] of Object.entries(report.layout ?? {})) console.log(`layout · ${name}: ${differences.join('; ')}`);
-  const unqualified = Object.values(report.cases).flatMap((r) => Object.values(r)).filter((r) => r.error || r.rest?.qualified === false || r.gesture?.qualified === false);
-  const failed = Object.values(report.calibration ?? {}).some((c) => c.problems.length) || Object.values(report.capture).some((c) => c.problems) || report.layout;
-  return unqualified.length || failed ? 1 : 0;
+  return report;
 }
+
+/** Whether `report` measured everything it holds: every case qualified in each app, the controls shown and read in
+ * sRGB, calibration passed and the twins laid out alike */
+function whole(report) {
+  return Object.values(report.cases).every((apps) => Object.values(apps).every(qualified)) && !report.layout
+    && !Object.values(report.calibration ?? {}).some((c) => c.problems.length)
+    && Object.values(report.capture).every((c) => !c.problems && c.srgb);
+}
+
+/** One run of `names`, with Exact's values over UIKit's printed (and kept in `report.json`) and, where a baseline is
+ * committed, its comparison with them printed and kept (`comparison.json`); the exit status says only whether the run
+ * measured everything */
+async function run(bench, names) {
+  const report = await measure(bench, names);
+  for (const [c, r] of Object.entries(report.ratios)) console.log(`ratio · ${c}: Exact over UIKit ${Object.entries(r).map(([k, v]) => `${k} ${typeof v === 'object' ? `+${v.difference}` : v}`).join(', ')}`);
+  if (existsSync(BASELINE)) {
+    const result = compare(JSON.parse(readFileSync(BASELINE, 'utf8')), report);
+    writeFileSync(join(bench.out, 'comparison.json'), JSON.stringify(result, null, 1));
+    for (const [kind, lines] of Object.entries(result)) for (const l of lines) console.log(`baseline · ${kind}: ${l}`);
+    console.log(`baseline · ${result.regressions.length} held fields moved, ${result.excursions.length} churn values outside tolerance, ${result.unfinished.length} not compared, ${result.unadmitted.length} not admitted`);
+  }
+  return whole(report) ? 0 : 1;
+}
+
+/** The committed baseline (README.md, "Baselines") */
+const BASELINE = join(HERE, 'baseline.json');
+
+/** `names` admitted to the baseline (LLP 1144 D7): `launches` launches of each, half on each of two simulators that
+ * `onNewSimulator` makes in turn, each simulator's instrument checked first by the calibration screen and the
+ * controls. A case enters the baseline, replacing what it held, only where every launch qualified in both apps and laid
+ * its rows out alike in them. Only `LAUNCHES` launches admit to the committed file; any other number writes the
+ * baseline it would make into the run's directory. */
+async function admit(bench, names, launches, onNewSimulator) {
+  const existing = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : null;
+  const runs = {}, builds = [];
+  for (const sim of [1, 2]) {
+    await onNewSimulator(async () => {
+      builds.push(bench.device.runtimeBuild);
+      // Refused before 45 minutes of launches where the runtime build has moved and the cases asked would drop others
+      if (launches === LAUNCHES) merged(existing, bench.device, Object.fromEntries(names.map((c) => [c, {}])));
+      Object.assign(bench, { capture: {}, out: join(bench.root, `sim-${sim}`, 'instrument') });
+      const instrument = await measure(bench, ['calibration-base', 'calibration', 'controls']);
+      if (!whole(instrument)) throw new Error(`the instrument did not check out on simulator ${sim}; see ${bench.out}/report.json, and nothing was admitted`);
+      for (let n = 1; n <= launches / 2; n++) {
+        bench.out = join(bench.root, `sim-${sim}`, `launch-${n}`);
+        const report = await measure(bench, names);
+        for (const [c, apps] of Object.entries(report.cases)) {
+          for (const [app, r] of Object.entries(apps)) ((runs[c] ??= {})[app] ??= []).push(report.layout?.[c] ? { ...r, error: `laid out unlike its twin: ${report.layout[c][0]}` } : r);
+        }
+      }
+    });
+  }
+  if (builds[0] !== builds[1]) throw new Error(`the two simulators ran runtime builds ${builds.join(' and ')}; admit on one build`);
+  const cases = {}, refused = [];
+  for (const [c, apps] of Object.entries(runs)) {
+    const short = ['exact', 'uikit'].filter((app) => !(apps[app]?.length === launches && apps[app].every(qualified)));
+    if (short.length) { refused.push(`${c} (${short.map((app) => APPS[app].label).join(', ')})`); continue; }
+    const agreed = (rs) => admitted(rs.map((r) => ({ offsets: r.rest?.offsets, fields: r.rest?.measured.map((m) => fields(m.inventory)), churn: r.gesture && churnRow(r.gesture) })));
+    cases[c] = { fixture: bench.fixtures[c], host: bench.host, launches, exact: agreed(apps.exact), uikit: agreed(apps.uikit) };
+    const { fields: held, churn } = cases[c].exact, values = Object.values(held ?? {}).flat();
+    const sets = churn?.launches.map((row) => row[CHURN.indexOf('sets')]);
+    console.log(`admitted · ${c}: ${[held && `${values.filter((v) => typeof v !== 'object').length} of Exact's ${values.length} field values held`,
+      sets && `its flings set ${Math.min(...sets)} to ${Math.max(...sets)} contents`].filter(Boolean).join('; ')}`);
+  }
+  const file = launches === LAUNCHES ? BASELINE : join(bench.root, 'baseline.json');
+  writeFileSync(file, serialize(merged(launches === LAUNCHES ? existing : null, { ...bench.device, scale: bench.scale, screen: bench.screen }, cases)));
+  console.log(`wrote ${file}${refused.length ? `; not admitted, since not every launch qualified: ${refused.join('; ')}` : ''}`);
+  return refused.length ? 1 : 0;
+}
+
+/** A case's fixture version: a digest of the files that say what its screens show and of the spec each app gets. A
+ * change to the bench's measuring (run.mjs, the recorder) is not in it: that shows as a field that moved. */
+function fixtureVersion(name) {
+  const hash = createHash('sha256');
+  for (const file of ['fixture/rows.json', 'fixture/pictures.swift', 'app.ts', 'app.contract', 'uikit/App.swift']) hash.update(readFileSync(join(HERE, file)));
+  hash.update(JSON.stringify(spec(cases().find((c) => c.name === name))));
+  return hash.digest('hex').slice(0, 16);
+}
+
+/** The Mac that runs the bench, as its model and its macOS and Xcode builds */
+const host = () => [command('sysctl', ['-n', 'hw.model']), `macOS ${command('sw_vers', ['-buildVersion'])}`, `Xcode ${command('xcodebuild', ['-version']).split('\n').at(-1).replace('Build version ', '')}`].join(' · ');
 
 /** Where the two apps place a row's text differently at the top of a case: at another x or width (their accessibility
  * frames). Heights and line breaks are left out: the apps' line pitches differ (QUEUE.md). */
@@ -596,7 +682,7 @@ async function until(what, ms, read) {
 async function main(args) {
   const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const job = args[0];
-  if (!['known', 'run'].includes(job) || args.includes('--help')) {
+  if (!['known', 'run', 'admit'].includes(job) || args.includes('--help')) {
     console.log(USAGE);
     return args.includes('--help') ? 0 : 2;
   }
@@ -605,35 +691,57 @@ async function main(args) {
   const names = asked.some((n) => n.startsWith('calibration')) ? [...new Set([...asked, 'calibration-base', 'calibration'])] : asked;
   const unknown = names.filter((n) => !cases().some((c) => c.name === n));
   if (unknown.length) { console.error(`scroll-render: no case ${unknown.join(', ')}; the cases are ${cases().map((c) => c.name).join(', ')}`); return 2; }
+  const launches = Number(flag('--launches') ?? LAUNCHES);
+  if (job === 'admit') {
+    // Admission builds both apps from this checkout and makes its own simulators
+    const other = ['--apps', '--bundle', '--sim'].filter((f) => args.includes(f));
+    if (other.length) { console.error(`scroll-render: admit takes --cases, --hourly and --launches, not ${other.join(', ')}`); return 2; }
+    if (!(launches >= 2) || launches % 2) { console.error('scroll-render: --launches is an even number, half on each of two simulators'); return 2; }
+  }
   const out = resolve(ROOT, 'target/scroll-render', `${job}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   mkdirSync(out, { recursive: true });
-  const made = !flag('--sim');
-  const udid = flag('--sim') ?? simctl(['create', 'Exact Scroll Render', PINNED.device, PINNED.runtime]);
-  const device = () => Object.entries(JSON.parse(simctl(['list', 'devices', '-j'])).devices).flatMap(([runtime, list]) => list.map((d) => ({ ...d, runtime }))).find((d) => d.udid === udid);
-  const wasBooted = !made && device()?.state === 'Booted';
-  const want = job === 'known' ? ['exact'] : (flag('--apps') ?? 'exact,uikit').split(',');
+  const listed = pictures();
+  // The fixture as the apps are built from it
+  const fixtures = Object.fromEntries(cases().map((c) => [c.name, fixtureVersion(c.name)]));
+  const apps = {};
+  for (const app of job === 'known' ? ['exact'] : (flag('--apps') ?? 'exact,uikit').split(',')) {
+    apps[app] = { ...APPS[app], bundle: app === 'exact' ? flag('--bundle') ?? buildExact(out) : buildTwin(out) };
+  }
+  // The rows the Exact app's data module builds, which the UIKit twin builds the same
+  const { rows } = await import('./app.ts');
+  const bench = { root: out, out, apps, pictures: listed, rows: (c) => rows(spec(c)), fixtures, host: host() };
+  const on = (udid, work) => onSimulator(udid, apps, (u, device) => { Object.assign(bench, { udid: u, device }); return work(); });
+  const code = job === 'admit' ? await admit(bench, names, launches, (work) => on(undefined, work))
+    : await on(flag('--sim'), () => (job === 'known' ? known(bench) : run(bench, names)));
+  console.log(out);
+  return code;
+}
+
+/** `work` on the simulator `udid`, or on one made for it on the pinned device and runtime, with `apps` installed. A
+ * simulator made for it is deleted after, and one it booted shut down, also when the bench is interrupted. */
+async function onSimulator(udid, apps, work) {
+  const made = !udid;
+  udid ??= simctl(['create', 'Exact Scroll Render', PINNED.device, PINNED.runtime]);
+  const listed = () => Object.entries(JSON.parse(simctl(['list', 'devices', '-j'])).devices).flatMap(([runtime, list]) => list.map((d) => ({ ...d, runtime }))).find((d) => d.udid === udid);
+  const wasBooted = !made && listed()?.state === 'Booted';
+  const teardown = () => {
+    for (const app of Object.keys(apps)) simctl(['terminate', udid, APPS[app].id], { allowFailure: true });
+    if (made || !wasBooted) simctl(['shutdown', udid], { allowFailure: true });
+    if (made) simctl(['delete', udid], { allowFailure: true });
+  };
+  const interrupted = (signal) => { teardown(); process.exit(signal === 'SIGINT' ? 130 : 143); };
+  process.once('SIGINT', interrupted).once('SIGTERM', interrupted);
   try {
     simctl(['boot', udid], { allowFailure: true });
     simctl(['bootstatus', udid, '-b'], { timeout: 300_000 });
-    const listed = pictures();
-    const apps = {};
-    for (const app of want) {
-      const bundle = app === 'exact' ? flag('--bundle') ?? buildExact(out) : buildTwin(out);
-      simctl(['install', udid, bundle], { timeout: 120_000 });
-      apps[app] = { ...APPS[app], bundle };
-    }
-    const entry = device();
-    // The rows the Exact app's data module builds, which the UIKit twin builds the same
-    const { rows } = await import('./app.ts');
-    const bench = { out, udid, apps, pictures: listed, rows: (c) => rows(spec(c)), device: { type: entry?.deviceTypeIdentifier, runtime: entry?.runtime } };
-    const code = job === 'known' ? await known(bench) : await run(bench, names);
-    console.log(out);
-    return code;
+    for (const app of Object.values(apps)) simctl(['install', udid, app.bundle], { timeout: 120_000 });
+    const entry = listed();
+    const runtimeBuild = simctl(['getenv', udid, 'SIMULATOR_RUNTIME_BUILD_VERSION']);
+    if (!runtimeBuild) throw new Error(`the simulator ${udid} names no runtime build (SIMULATOR_RUNTIME_BUILD_VERSION), which the baseline is held to; boot one on an installed runtime`);
+    return await work(udid, { type: entry?.deviceTypeIdentifier, runtime: entry?.runtime, runtimeBuild });
   } finally {
-    for (const app of want) simctl(['terminate', udid, APPS[app].id], { allowFailure: true });
-    // A simulator the bench made is deleted, and one it booted is shut down
-    if (made || !wasBooted) simctl(['shutdown', udid], { allowFailure: true });
-    if (made) simctl(['delete', udid], { allowFailure: true });
+    process.off('SIGINT', interrupted).off('SIGTERM', interrupted);
+    teardown();
   }
 }
 

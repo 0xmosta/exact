@@ -7,6 +7,7 @@ time: how long the render server takes is a phone's to measure (LLP 1144 D8).
 
 ```sh
 bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]
+bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]
 bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]
 ```
 
@@ -104,6 +105,39 @@ The calibration screen lays one box of 100 by 50 points and one picture of 96 by
 over its base screen, and either case runs the other. At the top, the UIKit twin's inventory must show exactly two more
 layers, their rectangles' pixels and that picture; Exact's must show the picture and at least those pixels, and its
 layers for the two are its own structure, which the run reports.
+
+## Baselines
+
+`baseline.json` holds what ten qualified launches of one build agree on, for each case it has, and `admit` writes it
+(LLP 1144 D7, "What is held"; the rules are `baseline.mjs`'s). It builds both apps from this checkout, then makes two
+simulators on the pinned device and runtime in turn, checks each one's instrument with the calibration screen and the
+controls, and launches each case five times on each. A case enters the baseline only where every launch qualified in
+both apps and laid its rows out alike in them. Admission replaces the cases it admits and keeps the rest, and before
+any launch it refuses a runtime build other than the baseline's unless it admits every case the baseline holds.
+`--launches` other than ten writes the baseline it would make into the run's directory, not the committed file.
+Admit a case again, and say why, when a change moves one of its held fields.
+
+A field is one count of an inventory at one offset (`fields`): each count and kind, each feature's count and pixels,
+each key of the storage and range maps, the pictures grouped by depth, colour space, headroom and their layer's range
+(their count, pixels, footprint and largest source scale), the whole picture table as a digest, and the surfaces by
+format. The five offsets are held too: offsets that differ mean the content's size changed. A field the ten launches
+agree on is held. One they do not agree on keeps the values they showed and is not compared. The first reveal is in
+no baseline.
+
+Each fling's churn is kept as its row of `CHURN`. The sets, the distinct sources, the two byte counts and the sources
+that cannot be sized carry a tolerance (`tolerance`): the value the ten flings agree on, or else their line in travel,
+since a fling's churn follows how far it travelled nearly on a line. A later fling's value is held to its distance
+from that line at its own travel, within the range of the ten flings' distances widened by its width on each side and
+by at least half a count. A line holds only near the travel it was fitted on: a fling beyond the ten's range of travel,
+widened by its width, is not compared. The
+travel, updates and phase callbacks are kept and not compared: updates count the display's time on the Mac that ran
+them. Only Exact's values are compared with the baseline; `run` prints Exact's over UIKit's for each case.
+
+The baseline records the device, runtime build and scale, and for each case the Mac that admitted it and its fixture's
+version, a digest of the fixture, both apps' sources and the case's spec. A run on another runtime build compares
+nothing. A changed fixture is named beside any field that moved, and another Mac beside churn that left its tolerance.
+`run` compares with the baseline where there is one and prints and keeps what moved (`comparison.json`); its exit
+status says only whether it measured everything.
 
 ## Known counts
 
