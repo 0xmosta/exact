@@ -33,7 +33,8 @@ struct Text {
 
 impl Text {
     /// Whether the host measures the text at `width`: the kernel's cache does not hold it, nor a max-content
-    /// measurement whose lines fit it.
+    /// measurement whose lines fit it. A one-word text's min-content measure also leaves the max-content answer its
+    /// host holds (`TextMeasurer::max_content_held`).
     fn host_measures(&mut self, width: AvailableSpace) -> bool {
         let key = match width {
             AvailableSpace::Definite(w) => w,
@@ -47,13 +48,20 @@ impl Text {
         {
             return false;
         }
+        self.remember(key);
+        if key == -1.0 && self.word == self.chars {
+            self.remember(-2.0);
+        }
+        true
+    }
+
+    fn remember(&mut self, key: f32) {
         if self.measured == self.offers.len() {
             self.offers.rotate_left(1);
             self.measured -= 1;
         }
         self.offers[self.measured] = key;
         self.measured += 1;
-        true
     }
 }
 
