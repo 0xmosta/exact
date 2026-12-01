@@ -811,24 +811,21 @@ final class FrameSamplerTests: XCTestCase {
     /// commit's stall left counts nothing of its own.
     func testACompactCopyOrdersLateFramesByTheirHitch() throws {
         let recording = FrameSampler.Recording()
-        for (t, interval, overrun, own, screen) in [(10.0, 10.0, 21.0, 21.0, 0.0), (40.0, 30.0, 0.0, 0.0, 0.0), (50.0, 10.0, 5.0, 0.0, 0.0), (60.0, 10.0, 0.0, 0.0, 20.0)] {
+        for (t, interval, overrun, own) in [(10.0, 10.0, 21.0, 21.0), (40.0, 30.0, 0.0, 0.0), (50.0, 10.0, 5.0, 5.0), (70.0, 20.0, 0.0, 0.0)] {
             var r = FrameSampler.Record(t: t, interval: interval, missed: Int(interval / 10) - 1, seq: nil, batches: 0, apply: 0)
             r.period = 10; r.overrun = overrun; r.ownOverrun = own
-            if screen > 0 { r.screenLate = screen; r.probed = true }
             recording.keep(r)
         }
         let report = FrameSampler.report(recording, identity: [:])
         let late = try XCTUnwrap(report["late"] as? [[String: Any]])
         XCTAssertEqual(late.map { $0["hitchMs"] as? Double }, [30, 0, 10, 0])
-        XCTAssertEqual(late.last?["screenLate"] as? Double, 20, "the raw diagnostic survives")
-        XCTAssertNil(late.last?["cause"])
         XCTAssertEqual(report["presentation"] as? String, "diagnostic")
         let compact = try XCTUnwrap(try JSONSerialization.jsonObject(with: FrameSampler.compact(report, file: nil, bytes: 1, maxBytes: 8000)) as? [String: Any])
         let columns = try XCTUnwrap(compact["lateColumns"] as? [String]), rows = try XCTUnwrap(compact["late"] as? [[Any]])
         let at = try XCTUnwrap(columns.firstIndex(of: "t"))
         let times = rows.compactMap { $0[at] as? Double }
         XCTAssertEqual(Array(times.prefix(2)), [10, 50])
-        XCTAssertEqual(Set(times.suffix(2)), Set([40, 60]))
+        XCTAssertEqual(Set(times.suffix(2)), Set([40, 70]))
         XCTAssertEqual(compact["presentation"] as? String, "diagnostic")
         XCTAssertEqual(compact["fields"] as? String, report["fields"] as? String)
     }
@@ -863,46 +860,40 @@ final class FrameSamplerTests: XCTestCase {
         XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"nested":{"ms":58.31},"periodMs":8.33,"rows":[[1391.11,-0.67,3,true]]}"#)
     }
 
-    /// The presentation probe's reports (`Recording.shown`): a frame shown
-    /// within half a period of when UIKit expected it is probed and on time,
-    /// one shown later or never shown keeps its raw diagnostic. Only callback
-    /// and commit delays contribute to hitch totals until device qualification.
-    /// A frame late only by the probe keeps what ran in its interval.
-    func testTheProbesReportsMarkFramesLateOnScreen() throws {
+    /// The presentation probe's readings (LLP 1144 D8), kept apart by state:
+    /// presented, and late when over half a period after UIKit expected it;
+    /// presented at zero; no drawable; pending when the recording stopped.
+    /// None makes a frame late or adds a hitch, and a frame late by its
+    /// commit names its reading too.
+    func testTheProbesReadingsAreKeptApartAndMakeNoFrameLate() throws {
         let recording = FrameSampler.Recording()
         let p = 1000.0 / 120
-        for (i, overrun) in [0.0, 0, 3, 0].enumerated() {
+        for (i, overrun) in [0.0, 0, 3, 0, 0, 0].enumerated() {
             var r = FrameSampler.Record(t: Double(i + 1) * p, interval: p, missed: 0, seq: nil, batches: 0, apply: 0)
             r.period = p; r.overrun = overrun; r.main = 1
+            r.probe = i == 5 ? .noDrawable : .pending
             recording.keep(r)
-            recording.awaiting[i + 1] = (i, 100 + Double(i))
+            if i < 5 { recording.awaiting[i + 1] = (i, 100 + Double(i)) }
         }
-        var asked: [(Double, Double)] = []
-        let timings = { (from: CFTimeInterval, to: CFTimeInterval) -> (phases: [String: Any]?, hatches: [String: Any]?) in
-            asked.append((from, to))
-            return (["phases": [["phase": "apply", "ms": 2.0]]], nil)
-        }
-        recording.shown(drawable: 1, presented: 100.003, timings: timings)
-        recording.shown(drawable: 2, presented: 101.010, timings: timings)
-        recording.shown(drawable: 3, presented: 102.0085, timings: timings)
-        recording.shown(drawable: 4, presented: 0, timings: timings)
-        recording.shown(drawable: 5, presented: 104, timings: timings)
+        recording.shown(drawable: 1, presented: 100.003)
+        recording.shown(drawable: 2, presented: 101.010)
+        recording.shown(drawable: 3, presented: 102.0085)
+        recording.shown(drawable: 4, presented: 0)
         let records = recording.records
-        XCTAssertEqual(asked.count, 2, "the frames late on screen or unshown and late by nothing else")
-        XCTAssertEqual(try XCTUnwrap(asked.first?.1), ExactEnv.t0 + 2 * p / 1000, accuracy: 1e-9)
-        XCTAssertEqual(try XCTUnwrap(asked.first?.0), ExactEnv.t0 + p / 1000, accuracy: 1e-9)
-        XCTAssertNotNil(records[1].phases)
-        XCTAssertNil(records[2].phases, "a late commit's frame kept what it had when it was sampled")
-        XCTAssertEqual(records.map(\.probed), [true, true, true, true])
-        XCTAssertEqual(records.map(\.screenLate), [nil, 10, 8.5, nil])
-        XCTAssertEqual(records.map(\.unshown), [false, false, false, true])
-        XCTAssertTrue(recording.awaiting.isEmpty)
-        let totals = try XCTUnwrap(FrameSampler.report(recording, identity: [:])["recording"] as? [String: Any])
-        XCTAssertEqual(totals["probed"] as? Int, 4)
-        XCTAssertEqual(totals["unshown"] as? Int, 1)
-        XCTAssertEqual(totals["lateFrames"] as? Int, 3)
-        XCTAssertEqual(try XCTUnwrap(totals["hitchMs"] as? Double), p, accuracy: 0.01, "only the late commit contributes")
+        XCTAssertEqual(records.map(\.probe), [.presented, .presented, .presented, .zero, .pending, .noDrawable])
+        XCTAssertEqual(records.map(\.screenLate), [nil, 10, 8.5, nil, nil, nil])
+        XCTAssertEqual(recording.awaiting.keys.sorted(), [5])
+        let report = FrameSampler.report(recording, identity: [:])
+        let totals = try XCTUnwrap(report["recording"] as? [String: Any])
+        XCTAssertEqual(totals["probe"] as? [String: Int], ["noDrawable": 1, "pending": 1, "zero": 1, "presented": 3, "presentedLate": 2])
+        XCTAssertEqual(totals["lateFrames"] as? Int, 1, "only the late commit")
+        XCTAssertEqual(try XCTUnwrap(totals["hitchMs"] as? Double), p, accuracy: 0.01)
         XCTAssertEqual(totals["causes"] as? [String: Int], ["update": 1])
+        let late = try XCTUnwrap(report["late"] as? [[String: Any]])
+        XCTAssertEqual(late.first?["probe"] as? String, "presented")
+        XCTAssertEqual(late.first?["screenLate"] as? Double, 8.5)
+        let display = try XCTUnwrap(FrameSampler.report(FrameSampler.Recording(), identity: [:])["recording"] as? [String: Any])
+        XCTAssertNil(display["probe"], "a recording with no probe counts no readings")
         // Two frames UIKit expects on screen at the same time each hear of their own drawable
         let same = FrameSampler.Recording()
         for i in 0..<2 {
@@ -911,25 +902,123 @@ final class FrameSamplerTests: XCTestCase {
             same.keep(r)
             same.awaiting[i + 1] = (i, 200)
         }
-        same.shown(drawable: 2, presented: 200.020, timings: timings)
-        same.shown(drawable: 1, presented: 200.001, timings: timings)
+        same.shown(drawable: 2, presented: 200.020)
+        same.shown(drawable: 1, presented: 200.001)
         XCTAssertEqual(same.records.map(\.screenLate), [nil, 20])
+    }
+
+    /// A recording's motion series (LLP 1144 D8): each kept update in which
+    /// a scroller was dragged, glided, bounced or moved, with its time,
+    /// scroller, offset, phase and overrun, the newest `motionKept`. A finger
+    /// held still and a bounce's turn show their phases. A frame's overrun is
+    /// a commit's where it was judged by its update's deadline, and the main
+    /// thread's turn's where it was not, frame by frame.
+    func testAMotionSeriesHoldsEachMovingUpdatesOffsetAndOutcome() throws {
+        let steps: [(Double, String, Double)] = [(0, "-", 0), (5, "t", 0), (5, "t", 0), (20, "d", 0), (35, "d", 0), (35, "d", 0),
+                                                  (50, "d", 9), (-4, "b", 0), (-2, "b", 0), (-2, "b", 0), (-2, "-", 0)]
+        let motion = try series(motionRecording(steps))
+        XCTAssertEqual(motion["columns"] as? [String], ["t", "scroller", "offset", "phase", "overrun", "turnOverrun"])
+        let rows = try XCTUnwrap(motion["rows"] as? [[Any]])
+        XCTAssertEqual(rows.map { $0[0] as? Double }, (2...10).map { Double($0) * motionPeriod }, "the updates at rest stay out")
+        XCTAssertEqual(rows.map { $0[2] as? Double }, [5, 5, 20, 35, 35, 50, -4, -2, -2])
+        XCTAssertEqual(rows.map { $0[3] as? String }, ["drag", "drag", "glide", "glide", "glide", "glide", "bounce", "bounce", "bounce"])
+        XCTAssertEqual(rows.map { $0[4] as? Double }, [0, 0, 0, 0, 0, 9, 0, 0, 0])
+        XCTAssertTrue(rows.allSatisfy { $0[1] as? String == "list" && $0[5] is NSNull })
+        XCTAssertEqual(motion["dropped"] as? Int, 0)
+        XCTAssertNil(motion["stalls"], "no screen scale, no pixel to judge a step by")
+        // A display link judges by its update's deadline only from when its view is in a window scene
+        let mixed = try XCTUnwrap(try series(motionRecording(steps, byDeadlineFrom: 6))["rows"] as? [[Any]])
+        XCTAssertEqual(mixed.map { $0[4] as? Double }, [nil, nil, nil, nil, nil, 9, 0, 0, 0])
+        XCTAssertEqual(mixed.map { $0[5] as? Double }, [0, 0, 0, 0, 0, nil, nil, nil, nil])
+        // A scroll with no phase flag moves only where its offset changes: an update it did not advance in has no row
+        let moved = try XCTUnwrap(try series(motionRecording([(0, "-", 0), (10, "-", 0), (10, "-", 0), (20, "-", 0)]))["rows"] as? [[Any]])
+        XCTAssertEqual(moved.map { $0[2] as? Double }, [10, 20])
+        // The newest updates are kept, and the rest counted
+        let bounded = try series(motionRecording((0...FrameSampler.motionKept + 2).map { (Double($0), "d", 0) }))
+        let kept = try XCTUnwrap(bounded["rows"] as? [[Any]])
+        XCTAssertEqual(kept.count, FrameSampler.motionKept)
+        XCTAssertEqual(kept.first?[2] as? Double, 3)
+        XCTAssertEqual(bounded["dropped"] as? Int, 3)
+    }
+
+    /// The series' stall candidates: a glide's update, judged by its deadline
+    /// and late by no measure, that repeats the offset before it between
+    /// steps of more than a pixel. A glide's slow end, a step within rounding
+    /// of a pixel, a late commit's or a late gap's repeat, a repeat judged by
+    /// a turn and a drag held still are not.
+    func testAMotionSeriesNamesItsStallCandidates() throws {
+        let steps: [(Double, String, Double)] = [(0, "t", 0), (0, "t", 0), (10, "t", 0), (20, "d", 0), (20, "d", 0), (30, "d", 0),
+                                                  (40, "d", 0), (40, "d", 4), (50, "d", 0), (50.2, "d", 0), (50.4, "d", 0), (50.4, "d", 0), (50.5, "d", 0)]
+        let motion = try series(motionRecording(steps), identity: ["window": ["scale": CGFloat(3)]])
+        XCTAssertEqual(motion["pixel"] as? Double, 0.333)
+        XCTAssertEqual(motion["stalls"] as? [Double], [5 * motionPeriod])
+        let candidates = { (recording: FrameSampler.Recording) in try self.series(recording, identity: ["window": ["scale": CGFloat(3)]])["stalls"] as? [Double] }
+        XCTAssertEqual(try candidates(motionRecording([(59, "d", 0), (60, "d", 0), (60.34, "d", 0), (60.34, "d", 0), (60.68, "d", 0)])), [], "a pixel's step, as offsets round it")
+        XCTAssertEqual(try candidates(motionRecording(Array(steps.prefix(6)), byDeadlineFrom: 6)), [], "judged by a turn")
+        let gap = motionRecording(Array(steps.prefix(6)))
+        gap.records[4] = FrameSampler.Record(t: 5 * motionPeriod, interval: 2 * motionPeriod, missed: 1, seq: nil, batches: 0, apply: 0)
+        gap.records[4].period = motionPeriod; gap.records[4].scroll = (20, "d"); gap.records[4].taken = 0; gap.records[4].byDeadline = true
+        XCTAssertEqual(try candidates(gap), [], "late by its gap")
+        let copy = FrameSampler.withoutMotionRows(FrameSampler.report(motionRecording(steps), identity: ["window": ["scale": CGFloat(3)]]), file: "trace.json")
+        let brief = try XCTUnwrap(copy["motion"] as? [String: Any])
+        XCTAssertNil(brief["rows"])
+        XCTAssertEqual(brief["stalls"] as? [Double], [5 * motionPeriod])
+        XCTAssertEqual(brief["shown"] as? String, "0 of 13 rows: the whole trace, trace.json in the app's temporary directory, has them")
+    }
+
+    /// One UI update's commits (`UpdateTimes`): an update that dispatched
+    /// low-latency events commits twice, and is judged by its last commit,
+    /// with what that commit read, and timed by both.
+    func testAnUpdateIsJudgedByItsLastCommit() {
+        var update = UpdateTimes()
+        XCTAssertFalse(update.heard)
+        update.began = 1
+        update.commitBegins(at: 1.004)
+        update.commitEnded(at: 1.006, scroll: (10, "d"), taken: 0, deadline: 1.010)
+        XCTAssertEqual(update.overrun, 0, "on time after its first commit")
+        update.commitBegins(at: 1.009)
+        update.commitEnded(at: 1.013, scroll: (12, "d"), taken: 1, deadline: 1.011)
+        XCTAssertTrue(update.heard)
+        XCTAssertEqual(update.committing, 0.006, accuracy: 1e-9)
+        XCTAssertEqual(update.overrun, 0.002, accuracy: 1e-9)
+        XCTAssertEqual(update.scroll?.0, 12)
+        XCTAssertEqual(update.taken, 1)
+    }
+
+    private let motionPeriod = 1000.0 / 120
+
+    /// A recording of one scroller at each of `steps`' offset, phase and overrun, judged by its update's deadline
+    /// from frame `byDeadlineFrom` on
+    private func motionRecording(_ steps: [(Double, String, Double)], byDeadlineFrom: Int = 0) -> FrameSampler.Recording {
+        let recording = FrameSampler.Recording()
+        recording.scrollers = [.init(name: "list", from: 0)]
+        for (i, (y, phase, overrun)) in steps.enumerated() {
+            var r = FrameSampler.Record(t: Double(i + 1) * motionPeriod, interval: motionPeriod, missed: 0, seq: nil, batches: 0, apply: 0)
+            r.period = motionPeriod; r.overrun = overrun; r.scroll = (y, phase); r.taken = 0; r.byDeadline = i >= byDeadlineFrom
+            recording.keep(r)
+        }
+        return recording
+    }
+
+    private func series(_ recording: FrameSampler.Recording, identity: [String: Any] = [:]) throws -> [String: Any] {
+        try XCTUnwrap(FrameSampler.report(recording, identity: identity)["motion"] as? [String: Any])
     }
 
     /// Each late frame of a passive recording names its cause: its update's
     /// own work past the deadline (`update`), a main thread busy before the
     /// update began or through a gap (`main`), a gap in which the scroller
-    /// moved while the main thread was idle (`rate`). Probe-only delays have
-    /// no cause. A quiet gap owes no frame and counts one period of time.
+    /// moved while the main thread was idle (`rate`). A frame the probe
+    /// heard was presented at zero is not late. A quiet gap owes no frame and
+    /// counts one period of time.
     func testALateFrameNamesItsCause() throws {
         let recording = FrameSampler.Recording()
         recording.scrollers = [.init(name: "list", from: 0)]
         let p = 1000.0 / 120
         var y = 0.0
         // Far apart, so no gap follows another frame's commit
-        func frame(_ n: Int, interval: Double = p, overrun: Double = 0, start: Double = 0.5, work: Double = 1, main: Double = 1, unshown: Bool = false, quiet: Bool = false) {
+        func frame(_ n: Int, interval: Double = p, overrun: Double = 0, start: Double = 0.5, work: Double = 1, main: Double = 1, probe: FrameSampler.Record.Probe = .presented, quiet: Bool = false) {
             var r = FrameSampler.Record(t: Double(n) * 1000, interval: interval, missed: max(0, Int((interval / p).rounded()) - 1), seq: nil, batches: 0, apply: 0)
-            r.period = p; r.overrun = overrun; r.ownOverrun = overrun; r.commit = 0.5; r.main = main; r.unshown = unshown; r.quiet = quiet; r.probed = true
+            r.period = p; r.overrun = overrun; r.ownOverrun = overrun; r.commit = 0.5; r.main = main; r.probe = probe; r.quiet = quiet
             r.update = (start, 0.1, 0.2, work, 0.05)
             y += 10
             r.scroll = (y, "d"); r.taken = 0
@@ -940,16 +1029,16 @@ final class FrameSamplerTests: XCTestCase {
         frame(3, overrun: 3, start: 10)
         frame(4, interval: 2 * p, main: 15)
         frame(5, interval: 2 * p, main: 1)
-        frame(6, unshown: true)
+        frame(6, probe: .zero)
         frame(7, interval: 10 * p, main: 0.5, quiet: true)
         // A frame at 80 Hz with the main thread free for most of its gap: the system's rate
         frame(8, interval: 1.5 * p, main: 1.5)
         let report = FrameSampler.report(recording, identity: [:])
         let late = try XCTUnwrap(report["late"] as? [[String: Any]])
-        XCTAssertEqual(late.map { $0["cause"] as? String }, ["update", "main", "main", "rate", nil, "rate"])
+        XCTAssertEqual(late.map { $0["cause"] as? String }, ["update", "main", "main", "rate", "rate"])
         let totals = try XCTUnwrap(report["recording"] as? [String: Any])
         XCTAssertEqual(totals["causes"] as? [String: Int], ["update": 1, "main": 2, "rate": 2])
-        XCTAssertEqual(totals["lateFrames"] as? Int, 6)
+        XCTAssertEqual(totals["lateFrames"] as? Int, 5)
         XCTAssertEqual(totals["missed"] as? Int, 3, "a quiet gap misses nothing")
         XCTAssertEqual(try XCTUnwrap(totals["ms"] as? Double), 10.5 * p, accuracy: 0.01, "and stands for one period")
         XCTAssertEqual(totals["hz"] as? Double, (8 / (10.5 * p / 1000)).rounded())

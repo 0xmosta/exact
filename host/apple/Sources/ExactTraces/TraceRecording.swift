@@ -79,7 +79,8 @@ extension ExactSession {
         do { url = try FrameSampler.save(data, in: FrameSampler.traceDirectory, stamp: stamps.string(from: Date()).replacingOccurrences(of: ":", with: "-")) } catch {
             log("stopTrace_EXPERIMENTAL: the whole trace was not saved: \(error.localizedDescription)")
         }
-        let copied = maxBytes.map { FrameSampler.compact(report, file: url?.lastPathComponent, bytes: data.count, maxBytes: $0) } ?? data
+        let copied = maxBytes.map { FrameSampler.compact(report, file: url?.lastPathComponent, bytes: data.count, maxBytes: $0) }
+            ?? FrameSampler.traceJSON(FrameSampler.withoutMotionRows(report, file: url?.lastPathComponent)) ?? data
         let text = String(decoding: copied, as: UTF8.self)
         lastRecordedTrace = url
         let saved = url.map { ", saved to \($0.path)" } ?? ", not saved"
@@ -175,13 +176,53 @@ extension FrameSampler {
         overrun > 0 && period > 0 ? period * (overrun / period).rounded(.up) : 0
     }
 
-    /// Whether a recorded frame was late by any measure; a quiet gap owed no frame
-    static func isLate(_ r: Record) -> Bool { (r.missed > 0 && !r.quiet) || r.overrun > 0 || r.screenLate != nil || r.unshown }
+    /// Whether a recorded frame was late: a gap that owed frames, or a commit past its deadline. The presentation
+    /// probe's readings make no frame late (LLP 1144 D8).
+    static func isLate(_ r: Record) -> Bool { (r.missed > 0 && !r.quiet) || r.overrun > 0 }
+
+    /// The newest updates a recording's motion series keeps: about 34 s at 120 Hz (LLP 1144 D8)
+    static let motionKept = 4_096
+
+    /// The motion series' stall candidates, by record: a glide's update judged by its deadline and late by no measure,
+    /// whose offset repeats the update before's, between steps of more than `pixel` on either side, all on one scroller
+    /// in consecutive updates. A glide's slow end, an edge it stops at and a snap's settle step a pixel or less, so they
+    /// are not candidates. A step is compared with a pixel and the offsets' rounding to 0.01 pt.
+    static func stalls(_ records: [Record], _ kept: [Int], phases: [String], scrollers: [String], pixel: Double) -> [Int] {
+        guard kept.count >= 4 else { return [] }
+        return (2..<kept.count - 1).compactMap { k -> Int? in
+            let i = kept[k]
+            guard kept[k - 2] == i - 2, kept[k + 1] == i + 1, phases[i] == "glide", phases[i - 1] == "glide",
+                  records[i].byDeadline, !isLate(records[i]),
+                  Set(scrollers[(i - 2)...(i + 1)]).count == 1,
+                  let a = records[i - 2].scroll?.0, let b = records[i - 1].scroll?.0, let c = records[i].scroll?.0, let d = records[i + 1].scroll?.0
+            else { return nil }
+            let step = pixel + 0.01
+            return c == b && abs(b - a) > step && abs(d - c) > step ? i : nil
+        }
+    }
+
+    /// `report` without its motion series' rows, which are most of a long recording's bytes: a copy to paste keeps
+    /// the rest and the series' stall candidates, and says where the rows are
+    static func withoutMotionRows(_ report: [String: Any], file: String?) -> [String: Any] {
+        guard var motion = report["motion"] as? [String: Any] else { return report }
+        let rows = (motion["rows"] as? [Any])?.count ?? 0
+        motion["rows"] = nil; motion["columns"] = nil
+        motion["shown"] = "0 of \(rows) rows: " + (file.map { "the whole trace, \($0) in the app's temporary directory, has them" } ?? "the whole trace was not saved")
+        var out = report
+        out["motion"] = motion
+        return out
+    }
+
+    /// A trace's number as a `Double`, whatever type it was stored as
+    static func number(_ value: Any?) -> Double? { (value as? Double) ?? (value as? CGFloat).map(Double.init) ?? (value as? NSNumber)?.doubleValue }
+    /// The motion series' columns: `overrun` is null for a frame not judged by a UI update's deadline
+    /// (`Record.byDeadline`), and `turnOverrun` holds its turn's timing
+    static let motionColumns = ["t", "scroller", "offset", "phase", "overrun", "turnOverrun"]
 
     /// A recording as an agent reads it: its segments by scroll phase and
     /// scroller, totals by phase, its late frames with what the main thread
-    /// did in each, and what on screen costs the render server
-    /// (`renderInventory`), when it was read.
+    /// did in each, its motion series, and what on screen costs the render
+    /// server (`renderInventory`), when it was read.
     static func report(_ recording: Recording, identity: [String: Any], render: [String: Any]? = nil) -> [String: Any] {
         let r2 = { (x: Double) in (x * 100).rounded() / 100 }
         let records = recording.records
@@ -201,8 +242,7 @@ extension FrameSampler {
             return now != then ? "moving" : p
         }
         // Count the latest callback or commit delay once. A gap after a late commit counts only
-        // the delay that commit did not already explain. Probe readings stay diagnostic until
-        // device qualification and do not contribute to hitch totals or cause classification.
+        // the delay that commit did not already explain.
         // `update` names work past the update deadline; `main` names a busy main thread; `rate`
         // names a gap while content moved and the main thread was free for at least one period
         var hitch: [Double] = [], causes: [String?] = [], carried = 0.0
@@ -218,7 +258,7 @@ extension FrameSampler {
         }
 
         struct Totals {
-            var ms = 0.0, frames = 0, missed = 0, late = 0, hitch = 0.0, main = 0.0, worst = 0.0, maxMain = 0.0, probed = 0, unshown = 0
+            var ms = 0.0, frames = 0, missed = 0, late = 0, hitch = 0.0, main = 0.0, worst = 0.0, maxMain = 0.0, probe: [String: Int] = [:]
             var updates = 0, work = 0.0, maxWork = 0.0, commit = 0.0, own = 0.0, maxOwn = 0.0, causes: [String: Int] = [:]
         }
         func add(_ t: inout Totals, _ i: Int) {
@@ -227,8 +267,8 @@ extension FrameSampler {
             t.ms += r.quiet ? r.period : r.interval; t.frames += 1; t.missed += r.quiet ? 0 : r.missed; t.hitch += hitch[i]
             if FrameSampler.isLate(r) { t.late += 1 }
             if let cause = causes[i] { t.causes[cause, default: 0] += 1 }
-            if r.probed { t.probed += 1 }
-            if r.unshown { t.unshown += 1 }
+            if let probe = r.probe { t.probe[probe.rawValue, default: 0] += 1 }
+            if r.screenLate != nil { t.probe["presentedLate", default: 0] += 1 }
             t.main += r.main ?? 0; t.worst = max(t.worst, r.quiet ? r.period : r.interval); t.maxMain = max(t.maxMain, r.main ?? 0)
             if let u = r.update {
                 t.updates += 1; t.work += u.work; t.maxWork = max(t.maxWork, u.work); t.commit += r.commit ?? 0
@@ -238,8 +278,11 @@ extension FrameSampler {
         func json(_ t: Totals) -> [String: Any] {
             var o: [String: Any] = ["ms": r2(t.ms), "frames": t.frames, "missed": t.missed, "lateFrames": t.late, "hitchMs": r2(t.hitch),
              "hitchMsPerS": t.ms > 0 ? r2(t.hitch / (t.ms / 1000)) : 0, "worstIntervalMs": r2(t.worst),
-             "meanMainMs": t.frames > 0 ? r2(t.main / Double(t.frames)) : 0, "maxMainMs": r2(t.maxMain), "probed": t.probed, "unshown": t.unshown,
+             "meanMainMs": t.frames > 0 ? r2(t.main / Double(t.frames)) : 0, "maxMainMs": r2(t.maxMain),
              "hz": t.ms > 0 ? (Double(t.frames) / (t.ms / 1000)).rounded() : 0, "causes": t.causes]
+            if !t.probe.isEmpty {
+                o["probe"] = (Record.Probe.allCases.map(\.rawValue) + ["presentedLate"]).reduce(into: [String: Int]()) { $0[$1] = t.probe[$1] ?? 0 }
+            }
             if t.updates > 0 {
                 let n = Double(t.updates)
                 o["meanWorkMs"] = r2(t.work / n); o["maxWorkMs"] = r2(t.maxWork); o["meanCommitMs"] = r2(t.commit / n)
@@ -285,6 +328,18 @@ extension FrameSampler {
             o["target"] = nil
             return o
         }
+        // Each kept update in which a scroller was dragged, glided, bounced or moved, with its offset and its outcome
+        let moving = records.indices.filter { phases[$0] != "rest" }, kept = Array(moving.suffix(motionKept))
+        let rows = kept.map { i -> [Any] in
+            let r = records[i]
+            return [r.t, scrollers[i], r.scroll?.0 ?? NSNull(), phases[i], r.byDeadline ? r.overrun : NSNull(), r.byDeadline ? NSNull() : r.overrun]
+        }
+        var motion: [String: Any] = ["columns": motionColumns, "rows": rows, "dropped": moving.count - rows.count]
+        if let scale = number((identity["window"] as? [String: Any])?["scale"]), scale > 0 {
+            let pixel = 1 / scale
+            motion["pixel"] = (pixel * 1000).rounded() / 1000
+            motion["stalls"] = Self.stalls(records, kept, phases: phases, scrollers: scrollers, pixel: pixel).map { records[$0].t }
+        }
         let all = records.indices.reduce(into: Totals()) { add(&$0, $1) }
         var out: [String: Any] = [
             "exactTrace": "recording",
@@ -298,6 +353,7 @@ extension FrameSampler {
             "segments": segments,
             "late": lateJSON,
             "lateShown": "\(lateJSON.count) of \(lateCount)",
+            "motion": motion,
             "hatches": HatchDiagnosticsLink.available ? "timed" : "not timed in a production build",
         ]
         if let render { out["render"] = render.merging(["columns": renderColumns]) { a, _ in a } }
@@ -310,9 +366,9 @@ extension FrameSampler {
     static let renderColumns = ["kind", "place", "node", "top", "height", "count"]
     /// Late frames a compact copy keeps before the render inventory's rows
     static let compactLateFirst = 12
-    static let compactTotals = ["frames", "ms", "hz", "missed", "lateFrames", "hitchMsPerS", "causes", "worstIntervalMs", "meanMainMs", "maxMainMs", "meanWorkMs", "maxWorkMs", "meanCommitMs", "probed", "unshown", "ownMeanMs", "ownMaxMs"]
+    static let compactTotals = ["frames", "ms", "hz", "missed", "lateFrames", "hitchMsPerS", "causes", "worstIntervalMs", "meanMainMs", "maxMainMs", "meanWorkMs", "maxWorkMs", "meanCommitMs", "probe", "ownMeanMs", "ownMaxMs"]
     static let compactSegments = ["phase", "scroller", "from", "ms", "frames", "hz", "missed", "lateFrames", "hitchMsPerS", "causes", "worstIntervalMs", "meanMainMs", "maxMainMs", "meanWorkMs", "maxWorkMs", "scrolledPt"]
-    static let compactLate = ["t", "phase", "cause", "hitchMs", "interval", "quiet", "missed", "overrun", "start", "events", "links", "work", "commit", "screenLate", "unshown", "main", "batches", "apply", "unattributed", "phases", "hatches", "phasesCoverage", "coverage", "scroller", "offset"]
+    static let compactLate = ["t", "phase", "cause", "hitchMs", "interval", "quiet", "missed", "overrun", "start", "events", "links", "work", "commit", "probe", "screenLate", "main", "batches", "apply", "unattributed", "phases", "hatches", "phasesCoverage", "coverage", "scroller", "offset"]
 
     /// A trace as JSON with sorted keys and each number in its shortest form:
     /// `JSONSerialization` writes a `Double` with 17 significant digits (8.33
@@ -352,6 +408,11 @@ extension FrameSampler {
         let late = (report["late"] as? [[String: Any]] ?? []).sorted { lateness($0) > lateness($1) }
         let lateFrames = (report["recording"] as? [String: Any])?["lateFrames"] as? Int ?? late.count
         let render = report["render"] as? [String: Any], renderRows = render?["rows"] as? [[Any]] ?? []
+        // The motion series stays in the whole trace; the compact copy says how much of it there is
+        let motion = (report["motion"] as? [String: Any]).map { m -> String in
+            let rows = (m["rows"] as? [Any])?.count ?? 0, stalls = (m["stalls"] as? [Any])?.count
+            return "\(rows) rows" + (stalls.map { " and \($0) stall candidates" } ?? "") + ", in the whole trace"
+        }
         func build(segments m: Int, render k: Int = 0, late n: Int) -> Data {
             let segments = worstSegments.prefix(m).sorted().map { row(allSegments[$0], compactSegments) }
             var out: [String: Any] = [
@@ -371,6 +432,7 @@ extension FrameSampler {
                 "shown": "\(segments.count) of \(allSegments.count) scroll segments, \(min(n, late.count)) of \(lateFrames) late frames",
                 "full": file.map { "\($0) in the app's temporary directory, \(bytes) bytes" } ?? "not saved",
             ]
+            if let motion { out["motion"] = motion }
             if let render {
                 var kept: [String: Any] = ["columns": renderColumns, "rows": Array(renderRows.prefix(k)), "shown": "\(min(k, renderRows.count)) of \(renderRows.count)"]
                 for key in ["mounted", "layers", "bounds", "features", "private"] { kept[key] = render[key] }

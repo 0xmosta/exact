@@ -67,15 +67,21 @@ package final class FrameSampler: NSObject {
     package struct Record {
         package let t: Double, interval: Double, missed: Int, seq: (UInt64, UInt64)?, batches: Int, apply: Double
         package var period = 0.0
-        /// How late the frame's commit was, milliseconds (0: on time): on iOS
-        /// and tvOS 18 and later, past its UI update's completion deadline
-        /// (`committed`); elsewhere, how long past the frame's target the
+        /// How late the frame's commit was, milliseconds (0: on time): where
+        /// `byDeadline`, how far past its UI update's completion deadline its
+        /// last commit ended; elsewhere, how long past the frame's target the
         /// main thread's turn ended.
         package var overrun = 0.0
+        /// Whether `overrun` is judged by a UI update's completion deadline:
+        /// in a passive recording, or a display link's on iOS and tvOS 18 and
+        /// later once its view is in a window scene (`committed`). Each frame
+        /// says so, since a display link can start judging that way mid-recording.
+        package var byDeadline = false
         /// How long Core Animation's commit of the UI update whose lateness
         /// `overrun` holds took, ms, the layout and drawing of the layers that
         /// needed it included: on iOS and tvOS 18 and later, from the update
-        /// link's `beforeCATransactionCommit` to its `afterCATransactionCommit`.
+        /// link's `beforeCATransactionCommit` to its `afterCATransactionCommit`,
+        /// and its low-latency commit's too in a passive recording.
         package var commit: Double?
         /// A late frame's hatch calls (LLP 1075.003.000.001 §3.1): those that
         /// overlapped its interval, each charged its overlap, with `coverage`.
@@ -93,11 +99,17 @@ package final class FrameSampler: NSObject {
         /// In a recording: which of its taken scrollers (`Recording.scrollers`)
         /// `scroll` was read from, as the turn committed it.
         package var taken: Int?
-        /// In a recording with a presentation probe: whether the probe
-        /// reported this frame, how much later than UIKit expected it
-        /// reached the screen when that was over half a period, ms, and
-        /// whether it never did.
-        package var probed = false, screenLate: Double?, unshown = false
+        /// In a recording with a presentation probe, what it said of this
+        /// frame (LLP 1144 D8), and when it was `presented`, how much later
+        /// than UIKit expected it reached the screen, ms, when that was over
+        /// half a period. Diagnostic: it makes no frame late.
+        package var probe: Probe?, screenLate: Double?
+        /// The probe's readings, kept apart: it had no drawable ready to
+        /// present with the frame, had not heard of it when the recording
+        /// stopped or the probe was removed, heard it was presented at zero
+        /// (as for a frame the render server skipped for a later one), or
+        /// heard when it was presented.
+        package enum Probe: String, CaseIterable { case noDrawable, pending, zero, presented }
         /// How late the commit of the UI update this frame was sampled in
         /// was, ms, which ran after it: a stall the next callback's gap may
         /// hold again. `overrun` also holds a commit from an update that
@@ -105,8 +117,8 @@ package final class FrameSampler: NSObject {
         package var ownOverrun = 0.0
         /// A passive recording's UI update (`UpdateRecorder`), ms: from its
         /// `modelTime` to its event dispatch, its events, its display links'
-        /// callbacks, its work from event dispatch to the end of its commit,
-        /// and the recorder's own main-thread time in it.
+        /// callbacks, its work from event dispatch to the end of its last
+        /// commit, and the recorder's own main-thread time in it.
         package var update: (start: Double, events: Double, links: Double, work: Double, own: Double)?
         /// A passive recording's idle gap before new work, which owed no frame.
         package var quiet = false
@@ -115,8 +127,8 @@ package final class FrameSampler: NSObject {
             o["seq"] = seq.map { [$0.0, $0.1] } ?? NSNull()
             if let commit { o["commit"] = commit }
             if let main { o["main"] = main }
+            if let probe { o["probe"] = probe.rawValue }
             if let screenLate { o["screenLate"] = screenLate }
-            if unshown { o["unshown"] = true }
             if quiet { o["quiet"] = true }
             if let update { o["start"] = update.start; o["events"] = update.events; o["links"] = update.links; o["work"] = update.work; o["own"] = update.own }
             if let scroll { o["scroll"] = [scroll.0, scroll.1] }
@@ -191,9 +203,9 @@ package final class FrameSampler: NSObject {
         /// them, and which taken scroller it was then: one taken since is not
         /// the one this offset is from.
         var committed: (offset: Double, phase: String, taken: Int)?
-        /// The kept frames whose presentation the probe has yet to report,
-        /// by the number of the probe's drawable each holds: the frame's
-        /// index, and when UIKit expected it on screen.
+        /// The kept frames whose presentation the probe has yet to report
+        /// (`pending`), by the number of the probe's drawable each holds:
+        /// the frame's index, and when UIKit expected it on screen.
         var awaiting: [Int: (frame: Int, expected: CFTimeInterval)] = [:]
         /// The device's thermal state when the recording began
         package let thermal = ProcessInfo.processInfo.thermalState
@@ -203,25 +215,14 @@ package final class FrameSampler: NSObject {
             return true
         }
         /// The probe's report for the frame that holds drawable `drawable`:
-        /// shown at `presented`, or never (0). A frame it finds late, and
-        /// late by nothing else, gets what ran in its interval then from
-        /// `timings`, as a frame late when it was sampled got it.
-        func shown(drawable: Int, presented: CFTimeInterval,
-                   timings: (_ from: CFTimeInterval, _ to: CFTimeInterval) -> (phases: [String: Any]?, hatches: [String: Any]?)) {
+        /// shown at `presented`, or at zero.
+        func shown(drawable: Int, presented: CFTimeInterval) {
             guard let entry = awaiting.removeValue(forKey: drawable) else { return }
-            let i = entry.frame, expected = entry.expected
-            let wasLate = (records[i].missed > 0 && !records[i].quiet) || records[i].overrun > 0
-            records[i].probed = true
-            if presented > 0 {
-                let late = ((presented - expected) * 1000 * 100).rounded() / 100
-                if late > records[i].period / 2 { records[i].screenLate = late }
-            } else {
-                records[i].unshown = true
-            }
-            guard !wasLate, records[i].screenLate != nil || records[i].unshown else { return }
-            let to = ExactEnv.t0 + records[i].t / 1000, ran = timings(to - records[i].interval / 1000, to)
-            records[i].phases = ran.phases
-            records[i].hatches = ran.hatches
+            let i = entry.frame
+            guard presented > 0 else { records[i].probe = .zero; return }
+            records[i].probe = .presented
+            let late = ((presented - entry.expected) * 1000 * 100).rounded() / 100
+            if late > records[i].period / 2 { records[i].screenLate = late }
         }
     }
     /// Five minutes at 120 Hz.
@@ -408,6 +409,8 @@ package final class FrameSampler: NSObject {
         link.isEnabled = true
         updateLink = link
         byDeadline = true
+        // A turn's lateness carried so far is not a commit's, which the next frame is judged by
+        overrun = 0; overrunCommit = nil
         #endif
     }
 
@@ -493,6 +496,7 @@ package final class FrameSampler: NSObject {
         var record = Record(t: r2((now - ExactEnv.t0) * 1000), interval: r2(interval), missed: missedHere, seq: seq, batches: pending.batches, apply: r2(pending.apply))
         record.period = r2(p)
         record.overrun = r2(overrun)
+        record.byDeadline = byDeadline
         record.commit = overrunCommit
         if tracked != nil, let c = committed { record.scroll = (r2(c.0), c.1) }
         if recording != nil { record.main = r2(busy * 1000); busy = 0 }

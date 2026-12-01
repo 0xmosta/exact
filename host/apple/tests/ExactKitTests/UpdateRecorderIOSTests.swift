@@ -46,7 +46,7 @@ final class UpdateRecorderIOSTests: XCTestCase {
         XCTAssertGreaterThan(recording.records.compactMap(\.update?.own).max() ?? 0, 0)
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(recorder.probe).presentations, 4)
         #if targetEnvironment(simulator)
-        XCTAssertEqual(recording.records.filter(\.probed).count, 0, "the simulator's Metal reports nothing")
+        XCTAssertTrue(recording.records.allSatisfy { $0.probe == .pending || $0.probe == .noDrawable }, "the simulator's Metal reports nothing")
         #endif
     }
 
@@ -137,6 +137,47 @@ final class UpdateRecorderIOSTests: XCTestCase {
         XCTAssertEqual(frames.first { ($0["overrun"] as? Double ?? 0) > 8 }?["cause"] as? String, "update")
     }
 
+    /// The motion series (LLP 1144 D8): a scroller the app moves in each
+    /// update's display-link callbacks has a row for each update, holding the
+    /// offset that update committed and its commit's outcome.
+    func testTheMotionSeriesHoldsTheOffsetEachUpdateCommitted() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("n/a: UIUpdateLink is iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "a UI update link observes a window scene's updates") }
+        let (session, window) = try windowed()
+        defer { _ = session.sampler?.endRecording(); session.destroy(); window.isHidden = true }
+        let sampler = try XCTUnwrap(session.sampler)
+        XCTAssertTrue(sampler.beginRecording())
+        let recording = try XCTUnwrap(sampler.recording)
+        sampler.stop()
+        let view = session.presenter.viewport
+        let scroll = UIScrollView(frame: view.bounds)
+        scroll.contentSize = CGSize(width: view.bounds.width, height: view.bounds.height * 20)
+        view.addSubview(scroll)
+        defer { scroll.removeFromSuperview() }
+        FrameSampler.scrolled(scroll, in: session, person: false)
+        // Each update's offset, by when UIKit expects it on screen, as a recorded frame's `t` holds it
+        var moved: [Double: Double] = [:]
+        let ticker = Ticker {
+            guard let info = UIUpdateInfo.current(for: view) else { return }
+            scroll.contentOffset.y += 7
+            moved[((info.estimatedPresentationTime - ExactEnv.t0) * 1000 * 100).rounded() / 100] = scroll.contentOffset.y
+        }
+        let link = CADisplayLink(target: ticker, selector: #selector(Ticker.tick))
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        func rows() -> [[Any]] { (FrameSampler.report(recording, identity: [:])["motion"] as? [String: Any])?["rows"] as? [[Any]] ?? [] }
+        func matched() -> [[Any]] { rows().filter { ($0[0] as? Double).flatMap { moved[$0] } != nil } }
+        until("eight updates that moved the scroller are kept") { matched().count >= 8 }
+        link.isPaused = true
+        let times = rows().compactMap { $0[0] as? Double }
+        XCTAssertEqual(times, Array(Set(times)).sorted(), "one row an update, in order")
+        for row in matched() {
+            XCTAssertEqual(row[2] as? Double, (row[0] as? Double).flatMap { moved[$0] }, "the offset its update committed")
+            XCTAssertEqual(row[3] as? String, "moving")
+            XCTAssertNotNil(row[4] as? Double, "its commit's overrun, judged by its deadline")
+        }
+    }
+
     /// A main thread busy between updates delays the next one: that frame
     /// is late, and its cause is the main thread.
     func testAMainThreadBusyBeforeAnUpdateIsItsCause() throws {
@@ -186,7 +227,7 @@ final class UpdateRecorderIOSTests: XCTestCase {
             let wait = Date().addingTimeInterval(0.2)
             while Date() < wait { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
         }
-        let gaps = recording.records.dropFirst(kept).filter { $0.missed > 0 && $0.overrun <= 0 && $0.screenLate == nil && !$0.unshown }
+        let gaps = recording.records.dropFirst(kept).filter { $0.missed > 0 && $0.overrun <= 0 }
         XCTAssertFalse(gaps.isEmpty, "the recording sees an idle gap without a late commit")
         XCTAssertTrue(gaps.allSatisfy(\.quiet), "an idle gap owes no frame")
         let late = try XCTUnwrap(FrameSampler.report(recording, identity: [:])["late"] as? [[String: Any]])
@@ -267,14 +308,11 @@ final class UpdateRecorderIOSTests: XCTestCase {
         probe.heard(waits[1].number, at: waits[1].expected + 2 * period / 1000)
         probe.heard(waits[0].number, at: waits[0].expected)
         let frames = waits.map(\.frame)
-        until("the next update takes the reports in") { frames.allSatisfy { recording.records[$0].probed } }
+        until("the next update takes the reports in") { frames.allSatisfy { recording.records[$0].probe != .pending } }
         XCTAssertNil(recording.records[frames[0]].screenLate)
         XCTAssertEqual(try XCTUnwrap(recording.records[frames[1]].screenLate), 2 * period, accuracy: 0.01)
-        XCTAssertEqual(frames.map { recording.records[$0].unshown }, [false, false, true])
-        XCTAssertEqual(recording.records.filter(\.probed).count, 3, "and no other frame")
-        let report = FrameSampler.report(recording, identity: [:])
-        let causes = try XCTUnwrap(report["late"] as? [[String: Any]]).compactMap { $0["cause"] as? String }
-        XCTAssertFalse(causes.contains("render"), "unqualified presentation diagnostics do not classify a hitch")
+        XCTAssertEqual(frames.map { recording.records[$0].probe }, [.presented, .presented, .zero])
+        XCTAssertEqual(recording.records.filter { $0.probe == .presented || $0.probe == .zero }.count, 3, "and no other frame")
         #endif
     }
 
