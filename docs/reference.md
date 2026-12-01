@@ -2669,6 +2669,22 @@ keys, the ones a library the app links reads from its bundle:
   updates. The deploy table and the install page list each key under what the app
   can reach.
 
+For Apple's SKAdNetwork attribution keys on iOS (`SKAdNetworkItems` and
+`NSAdvertisingAttributionReportEndpoint`), use `host.ios.adAttribution` instead of
+`host.ios.infoPlist`:
+
+```json
+"host": { "ios": { "adAttribution": {
+  "skAdNetworkIds": ["v9wttpbfk9.skadnetwork"],
+  "reportEndpoint": "https://example.com"
+} } }
+```
+
+Each identifier in `skAdNetworkIds` must be unique and lowercase (`<id>.skadnetwork`),
+and `reportEndpoint` must be a bare `https://` origin. Both keys are written only to the
+main iOS/iPadOS app bundle (never tvOS, App Clip, or macOS), listed in the reach table,
+and recorded as binary inputs.
+
 ### Language and direction on macOS
 
 The Mac window and a document's unsaid layout direction follow AppKit's process

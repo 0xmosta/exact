@@ -124,7 +124,10 @@ export const withVendorReach = (rows, manifest) => rows && [...rows, ...['ios', 
   const keys = manifest.host?.[platform]?.infoPlist;
   return Object.keys(keys && typeof keys === 'object' && !Array.isArray(keys) ? keys : {}).map(key => ({
     grant: `Info.plist ${key} (${platform === 'ios' ? 'iOS' : 'macOS'})`, purpose: null, enforced: `nothing; declared by app.json host.${platform}.infoPlist` }));
-})];
+}), ...(manifest.host?.ios?.adAttribution?.skAdNetworkIds?.length ? [{
+  grant: 'Info.plist SKAdNetworkItems (iOS)', purpose: null, enforced: 'nothing; declared by app.json host.ios.adAttribution' }] : []),
+...(manifest.host?.ios?.adAttribution?.reportEndpoint ? [{
+  grant: 'Info.plist NSAdvertisingAttributionReportEndpoint (iOS)', purpose: null, enforced: 'nothing; declared by app.json host.ios.adAttribution' }] : [])];
 
 export function installData(manifest, build = {}) {
   const errors = installProblems(manifest);

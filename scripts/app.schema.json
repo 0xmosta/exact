@@ -888,6 +888,15 @@
                 "felicaSystemCodes": {"type": "array", "items": {"type": "string", "pattern": "^(?![Ff]{4}$)[0-9A-Fa-f]{4}$"}}
               }
             },
+            "adAttribution": {
+              "description": "StoreKit Ad Network attribution configuration (LLP 1069.008 D4), written only to the main iOS/iPadOS app bundle's Info.plist (not tvOS, App Clip, or macOS): `skAdNetworkIds` writes `SKAdNetworkItems` (unique lowercase `<id>.skadnetwork` entries) and `reportEndpoint` writes `NSAdvertisingAttributionReportEndpoint` (an HTTPS origin).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "skAdNetworkIds": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9]+\\.skadnetwork$"}},
+                "reportEndpoint": {"type": "string", "pattern": "^https://[^\\s/?#]+/?$"}
+              }
+            },
             "team": { "type": "string" }
           },
           "additionalProperties": false
