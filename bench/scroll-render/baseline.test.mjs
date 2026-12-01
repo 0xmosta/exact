@@ -35,6 +35,16 @@ test('an inventory\'s fields are its counts, its tallies split, its pictures cou
   expect(g['storage.images.digest']).not.toBe(f['storage.images.digest']);
 });
 
+test('a picture table\'s digest keeps no order of the tree\'s, and keeps which pictures share a source', () => {
+  const sourced = (x, source) => picture(x, 240).with(COLUMNS.indexOf('source'), source);
+  const digest = (...images) => fields(inventory({ storage: { images, imageColumns: COLUMNS } }))['storage.images.digest'];
+  const shared = digest(sourced(0, 0), sourced(100, 1), sourced(200, 0));
+  // The same pictures listed, and their sources numbered, in another order
+  expect(digest(sourced(200, 1), sourced(100, 0), sourced(0, 1))).toBe(shared);
+  // The pictures at 0 and 100 sharing a source in place of those at 0 and 200
+  expect(digest(sourced(0, 0), sourced(100, 0), sourced(200, 1))).not.toBe(shared);
+});
+
 test('a field is held where every launch has its value, a launch that lacks it counting 0, and else varies', () => {
   const launch = (text, extra, offsets = [0, 100]) => ({ offsets, fields: [{ text, layers: 3 }, { text, layers: 3, ...extra }], churn: [2000, text, 5, 0, 0, 0, 90, 180] });
   const out = admitted([launch(4, {}), launch(4, { gradient: 1 }), launch(5, {})]);

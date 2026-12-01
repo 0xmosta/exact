@@ -125,7 +125,8 @@ committed file. Admit a case again, and say why, when a change moves one of its 
 A field is one count of an inventory at one offset (`fields`): each count and kind, each feature's count and pixels,
 each key of the storage and range maps, the pictures grouped by depth, colour space, headroom and their layer's range
 (their count, pixels, footprint and largest source scale), the whole picture table as a digest, and the surfaces by
-format. The five offsets are held too: offsets that differ mean the content's size changed. A field the ten launches
+format. The digest sorts the table, since a recycling list's cells need not keep their order in the tree from launch to
+launch; it keeps which pictures share a source. The five offsets are held too: offsets that differ mean the content's size changed. A field the ten launches
 agree on is held. One they do not agree on keeps the values they showed and is not compared. The first reveal is in
 no baseline.
 

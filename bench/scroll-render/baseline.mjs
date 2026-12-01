@@ -46,7 +46,7 @@ export function fields(inv) {
     add(`${format}.footprint`, c('footprint'));
     out[`${format}.largestSourceScale`] = Math.max(out[`${format}.largestSourceScale`] ?? 0, c('sourceScale') ?? 0);
   }
-  put('storage.images.digest', digest(storage.images ?? []));
+  put('storage.images.digest', digest(inOrder(storage.images ?? [], (storage.imageColumns ?? []).indexOf('source'))));
   for (const c of (storage.surfaces ?? []).map(reader(storage.surfaceColumns ?? []))) {
     add(`storage.surfaces.${c('format')}.count`, 1);
     add(`storage.surfaces.${c('format')}.allocSize`, c('allocSize'));
@@ -55,6 +55,20 @@ export function fields(inv) {
   return out;
 }
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
+
+/** A picture table sorted by everything but its source ordinals, which are numbered again in that order. The walk
+ * lists pictures, and numbers their sources, in the tree's order, which the siblings of a recycling list need not keep
+ * from launch to launch; which pictures share a source is kept. */
+function inOrder(rows, source) {
+  const key = (row) => JSON.stringify(row.filter((_, i) => i !== source));
+  const sorted = rows.map((row) => [key(row), row]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, row]) => row);
+  if (source < 0) return sorted;
+  const ordinals = new Map();
+  return sorted.map((row) => {
+    if (!ordinals.has(row[source])) ordinals.set(row[source], ordinals.size);
+    return row.with(source, ordinals.get(row[source]));
+  });
+}
 
 /** What a case's launches in one app agree on (`launches`: each one's `offsets` and `fields` at each offset, and its
  * fling's `churn` row in `CHURN`'s order): the offsets, and for each field its value at each offset, held where every
