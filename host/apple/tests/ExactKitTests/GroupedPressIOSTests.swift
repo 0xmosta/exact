@@ -295,15 +295,16 @@ final class GroupedPressIOSTests: GroupedListFixture {
             cell.layoutIfNeeded()
         }
         let strip = try XCTUnwrap(cell.subviews.first { type(of: $0) == UIView.self && $0.frame.minX >= cell.bounds.maxX - 0.5 }, "a strip past the cell's right edge")
-        func shown(_ view: UIView) -> CGRect { let pres = view.layer.presentation() ?? view.layer; return pres.convert(pres.bounds, to: nil) }
-        // Each frame the display draws, from the animation's first
+        func shown(_ view: UIView) -> CGRect? { view.layer.presentation().map { $0.convert($0.bounds, to: nil) } }
+        // Each frame the display draws, from the animation's first; a tick before the commit that makes the strip has
+        // no copy of it, and draws none
         final class Frames: NSObject { var each: () -> Void = {}; @objc func tick() { each() } }
         let frames = Frames(), link = CADisplayLink(target: frames, selector: #selector(Frames.tick))
         var seen: [CGFloat] = []
         frames.each = {
-            let edge = shown(cell).maxX
+            guard let edge = shown(cell)?.maxX, let drawn = shown(strip) else { return }
             seen.append(edge)
-            XCTAssertEqual(shown(strip).minX, edge, accuracy: 0.5, "the strip meets the cell's edge at \(edge)")
+            XCTAssertEqual(drawn.minX, edge, accuracy: 0.5, "the strip meets the cell's edge at \(edge)")
         }
         link.add(to: .main, forMode: .common)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.7))

@@ -96,7 +96,9 @@ extension GroupedListView {
         #endif
         var frame = owner.scrollFrame
         if !owner.reachGiven { frame.origin.x -= reach.left; frame.size.width += reach.left + reach.right }
-        assign(collection, \.frame, frame)
+        // Moved in an animation UIKit has open only where the last frame showed the list (`moveOrPlace`): results
+        // a search shows again take their place at once, as UIKit fades its results in
+        owner.moveOrPlace { assign(collection, \.frame, frame) }
         let cells = plainReach
         for case let cell as GroupedCell in collection.visibleCells where cell.sideReach != cells { cell.sideReach = cells }
         let band = [collection.sideBand.left, collection.sideBand.right, foldReach.left, foldReach.right]
