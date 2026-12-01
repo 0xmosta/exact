@@ -119,7 +119,7 @@ pub(super) fn changed(
         rows = rows.union(NodeArena::alert_rows());
     }
     if before.header != after.header {
-        arena.refresh_sticky(slot);
+        arena.refresh_style_sets(slot);
         rows = rows.union(NodeArena::header_rows());
     }
     if before.tab_bar != after.tab_bar {

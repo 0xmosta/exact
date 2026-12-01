@@ -111,6 +111,8 @@ extension Presenter {
                 // A row that scrolls sideways inside the route's scroller runs under the sides that scroller reaches
                 sides = sidesSettled(in: route) ? nestedSideReach(of: v, in: route.node) : v.sideInset
             }
+            // The kernel's reach takes the band's place (LLP 1123 D13)
+            if v.reachGiven { (found.band, own) = (.zero, .zero) }
             if v.pageBand != found.band || v.bandInset != own { v.setPageBand(found.band, inset: own) }
             v.setSideReach(sides)
             bars += found.topLifts.map { ($0.bar, v, $0.over, .top) } + found.bottomLifts.map { ($0.bar, v, $0.over, .bottom) }
@@ -286,8 +288,9 @@ extension NodeView {
     /// Reach (LLP 1123 D13): the scroll view's frame grows past the box by `reach` on each edge,
     /// as the kernel's terms give it, keeping CSS `scrollTop` and `scrollLeft` unclamped. D14's
     /// writer, called next, measures every term from the reached frame, writes the insets that put
-    /// the content back where layout put it, and clamps the offset to the range they make; so
-    /// activation applies reach first and the writer after it, as reach grows and as it shrinks.
+    /// the content back where layout put it, and clamps the offset to the range they make; so its
+    /// reach is applied first and the writer after it (`OwnerBlocks.applyReach`), as reach grows
+    /// and as it shrinks.
     package func setReach(_ reach: UIEdgeInsets) {
         guard scrollView != nil else { reachBox(reach); return }
         let changed = !reachGiven || reach != self.reach

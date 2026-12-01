@@ -157,6 +157,53 @@ fn untyped_json_by(v: &Value, out: &mut String, number: fn(f64, &mut String)) {
     }
 }
 
+/// A scroller's terms for its host's writer (LLP 1123 D13, D14) as the object the agent's `node`
+/// reply and the Apple host's `scrollTerms` op carry, each edge top right bottom left: `reach`,
+/// `reserved` (`null` where Exact reserves nothing), `keyboard`, `bandReaches` and `container`.
+pub fn scroll_terms(t: &exact_kernel::ScrollTerms, out: &mut String) {
+    use exact_num::Piece;
+    out.push_str("{\"reach\":");
+    edges(t.reach, out);
+    out.push_str(",\"reserved\":[");
+    for (i, r) in t.reserved.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match r {
+            Some(r) => num(f64::from(r)).push_to(out),
+            None => out.push_str("null"),
+        }
+    }
+    out.push_str("],\"keyboard\":");
+    edges(t.keyboard, out);
+    for (name, flags) in [("bandReaches", t.band_reaches), ("container", t.container)] {
+        out.push_str(",\"");
+        out.push_str(name);
+        out.push_str("\":[");
+        for (i, flag) in flags.into_iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(if flag { "true" } else { "false" });
+        }
+        out.push(']');
+    }
+    out.push('}');
+}
+
+/// Four lengths, top right bottom left, as a JSON array.
+pub fn edges(values: [f32; 4], out: &mut String) {
+    use exact_num::Piece;
+    out.push('[');
+    for (i, v) in values.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        num(f64::from(v)).push_to(out);
+    }
+    out.push(']');
+}
+
 /// Format a finite number as JSON, or `null`, without a temporary string.
 pub fn num(n: f64) -> Num {
     Num(n)

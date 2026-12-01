@@ -88,7 +88,7 @@ impl NodeArena {
         if restyled || scrolled != crate::kernel::area::scroll_axes(self, slot) {
             self.observations.moved(slot);
         }
-        self.refresh_sticky(slot);
+        self.refresh_style_sets(slot);
     }
 
     /// Distinct styles the arena holds for its nodes, beyond the initial one.

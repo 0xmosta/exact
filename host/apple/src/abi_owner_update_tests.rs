@@ -570,3 +570,69 @@ fn one_call_applies_an_owners_update_a_registration_and_the_sessions_update() {
     );
     assert_eq!(seen, (210.0, true, 30.0));
 }
+
+#[test]
+fn under_the_owner_layout_a_batch_carries_the_terms_and_the_reach_that_changed() {
+    // A route under the owner layout holds a scroller at its top and a filled box at its bottom:
+    // with a band, the batch carries the scroller's terms and the box's reach; the same update
+    // again carries neither; with the band gone the scroller's terms go again, reaching nothing,
+    // and the box's reach is taken back
+    let plan = contract::compile(
+        "component Page\n  view\n    column\n      box testId=\"route\" width=390 height=844\n        box testId=\"scroller\" height=400 overflow-y=\"scroll\"\n          box height=900\n        box testId=\"fill\" height=363 background-color=\"#336699\"\n",
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.set_launch_modes(2);
+    bridge.boot(&plan, StorageModule::default(), Hooks::none(), 390.0, 844.0);
+    let k = bridge.host.as_ref().unwrap().runner().kernel();
+    let id = |test: &str| k.node_by_key(k.find_by_test_id(test)[0]).unwrap().id;
+    let (route, scroller, fill) = (id("route"), id("scroller"), id("fill"));
+    let band = |band| OwnerUpdate {
+        band,
+        ..OwnerUpdate::default()
+    };
+    let sent = |batch: &str| -> Vec<serde_json::Value> {
+        let batch: serde_json::Value = serde_json::from_str(batch).unwrap();
+        assert!(batch["error"].is_null(), "{batch}");
+        let ops = batch["ops"].as_array().cloned().unwrap_or_default();
+        ops.into_iter()
+            .filter(|op| op["op"] == "scrollTerms" || op["op"] == "reach")
+            .collect()
+    };
+    let banded = record(route, &band(Some([47.0, 0.0, 34.0, 0.0])).encode());
+    let first = sent(&covers(
+        &mut bridge,
+        &[block(route, 390.0), banded.clone()].concat(),
+    ));
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(first[0]["id"], scroller);
+    assert_eq!(
+        first[0]["scrollTerms"]["reach"],
+        serde_json::json!([47, 0, 0, 0])
+    );
+    assert_eq!(
+        first[0]["scrollTerms"]["bandReaches"],
+        serde_json::json!([true, true, true, true])
+    );
+    assert_eq!(
+        first[1],
+        serde_json::json!({"op": "reach", "id": fill, "reach": [0, 0, 34, 0]})
+    );
+    assert_eq!(
+        sent(&covers(&mut bridge, &banded)),
+        Vec::<serde_json::Value>::new()
+    );
+    let gone = sent(&covers(&mut bridge, &record(route, &band(None).encode())));
+    assert_eq!(gone.len(), 2, "{gone:?}");
+    assert_eq!(gone[0]["id"], scroller);
+    assert_eq!(
+        gone[0]["scrollTerms"]["reach"],
+        serde_json::json!([0, 0, 0, 0])
+    );
+    assert_eq!(
+        gone[0]["scrollTerms"]["bandReaches"],
+        serde_json::json!([false, false, false, false])
+    );
+    assert_eq!(gone[1], serde_json::json!({"op": "reach", "id": fill}));
+}

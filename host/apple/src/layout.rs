@@ -91,6 +91,7 @@ impl<D: DataSource> Host<D> {
         if self.layout_withheld {
             batch.withhold(!batch.layout_provisional);
         }
+        self.emit_reach(&mut batch);
         batch.facts = self.facts_moved();
         batch.landing = self.runner.data_timer_landing();
         batch.stored = std::mem::take(&mut self.stored);

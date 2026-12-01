@@ -493,6 +493,39 @@ fn only_a_laid_out_scroller_has_terms() {
 }
 
 #[test]
+fn the_scrollers_and_the_boxes_that_can_reach_follow_their_type_and_style() {
+    // 4 scrolls by its style and 6, a scroll view by its type, unstyled and unattached, by its
+    // type; 3 paints a plain fill, 5 nothing, and 7 to 9 are unstyled
+    let fill = (StyleId::BackgroundColor, "#336699");
+    let held = [
+        (3, vec![fill]),
+        (4, scroller(&[])),
+        (5, vec![(StyleId::Height, "10")]),
+    ];
+    let mut k = owner_with(Some(BAND), &[], &held, &[], &[6], None);
+    let ids = |k: &Kernel, keys: Vec<crate::NodeKey>| {
+        let mut ids: Vec<ViewId> = keys
+            .into_iter()
+            .map(|key| k.arena.local_id(k.arena.resolve(key).unwrap()))
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(&k, k.scrollers()), [4, 6]);
+    assert_eq!(ids(&k, k.reaching_boxes()), [3]);
+    // A rotation draws 3 through a transform, 5 names an edge, 4 stops scrolling and 6 goes
+    let ops = [
+        style(3, vec![], &[(StyleId::Rotate, "10deg")]),
+        style(5, vec![], &reach("top")),
+        style(4, vec![], &[(StyleId::OverflowY, "visible")]),
+        Op::DestroyView { id: 6 },
+    ];
+    k.apply(0, 2, &ops).unwrap();
+    assert_eq!(ids(&k, k.scrollers()), Vec::<ViewId>::new());
+    assert_eq!(ids(&k, k.reaching_boxes()), [5]);
+}
+
+#[test]
 fn an_owners_root_that_scrolls_holds_its_padding_on_the_keyboard() {
     // Under `resizes-content` the root's 10 of safe-area padding rides on the keyboard's top: the
     // root reaches and reserves that 10 alone, and takes no keyboard

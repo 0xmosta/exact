@@ -124,13 +124,14 @@ final class OwnerUpdateIOSTests: XCTestCase {
             let (route, view) = try firstRoute(session)
             let safe = view.safeAreaInsets.top
             XCTAssertGreaterThan(safe, 0, "the route lies under bars")
-            /// The top of the first box the route lays out, in its controller's view.
+            /// The top of the first box the route lays out, in its controller's view: its laid-out box, which its drawing
+            /// may reach past (D13).
             func top() -> CGFloat? {
                 var boxes: [UIView] = [route.node]
                 while let box = boxes.first {
                     boxes.removeFirst()
                     let nodes = box.subviews.compactMap { $0 as? NodeView }
-                    if let first = nodes.first(where: { $0.bounds.height > 0 }) { return first.convert(first.bounds, to: view).minY }
+                    if let first = nodes.first(where: { $0.bounds.height > 0 }) { return first.convert(first.laidOutBox, to: view).minY }
                     boxes += nodes
                 }
                 return nil
@@ -161,6 +162,25 @@ final class OwnerUpdateIOSTests: XCTestCase {
             window?.isHidden = true
         }
         XCTAssertEqual(covered, [true, false], "a cover without the owner layout, none under it")
+    }
+
+    /// Under the owner layout a route's top scroller reaches under its bar, and D14's writer puts its content back below
+    /// it from the kernel's terms: its scroll view runs to the route view's top, and its adjusted top inset is the band
+    /// it lies under (LLP 1123 D13, D14).
+    func testUnderTheOwnerLayoutARoutesTopScrollerReachesUnderItsBarAndIsWritten() throws {
+        let session = try fixture(ownerLayout: true)
+        let (_, view) = try firstRoute(session)
+        let written = { () -> UIScrollView? in
+            session.presenter.views.values.compactMap { v -> UIScrollView? in
+                guard v.extras?.scrollTerms != nil, let sv = v.scrollView as? ScrollView, sv.writtenWhole, sv.isDescendant(of: view) else { return nil }
+                return sv
+            }.min { $0.convert($0.bounds, to: view).minY < $1.convert($1.bounds, to: view).minY }
+        }
+        until("a scroller of the route is written") { written() != nil }
+        let sv = try XCTUnwrap(written())
+        XCTAssertGreaterThan(view.safeAreaInsets.top, 0, "the route lies under a bar")
+        XCTAssertEqual(sv.convert(sv.bounds, to: view).minY, 0, accuracy: 0.5, "it reaches the route view's top")
+        XCTAssertEqual(sv.adjustedContentInset.top, view.safeAreaInsets.top, accuracy: 0.5, "its content starts below the bar")
     }
 
     /// The session's update is the session view's in the document's space (LLP 1123 D2): its band is the safe area

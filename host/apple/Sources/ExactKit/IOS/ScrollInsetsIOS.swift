@@ -21,8 +21,9 @@ package protocol BandConsumer: AnyObject {
 /// container region, it adds the occupied depth less *P* whatever its sign, so a negative inset
 /// inside the root reaches the scroller, a scroller under another takes none of the band that one
 /// took, and an ignored region cancels *P*. On an edge a native scroll view's own layout consumes
-/// (`BandConsumer`), it adds the occupied depth less what that layout clears, less *P*. Activation
-/// (stage 5) writes every scroller through it; until then only its tests do.
+/// (`BandConsumer`), it adds the occupied depth less what that layout clears, less *P*. Under the
+/// owner layout each of Exact's scrollers is written through it from the kernel's terms
+/// (`NodeView.writeTerms`); native lists and lent views join at activation (stage 5).
 package struct ScrollInsetsIOS: Equatable {
     package var content: UIEdgeInsets
     package var verticalIndicator: UIEdgeInsets
@@ -36,7 +37,7 @@ package struct ScrollInsetsIOS: Equatable {
     /// grid, and clamped to the new range unless the scroll view is moving itself, and records the
     /// insets it kept the offset under (`ScrollView.kept(under:)`). Exact's reactions to the insets
     /// run once the writes end (`SafeAreaSteps`). Out of a window, or out of `owner`, the band is
-    /// unavailable (D9) and nothing is written; activation writes the scroller when it enters one.
+    /// unavailable (D9) and nothing is written; `ScrollView` writes it again when it enters one.
     ///
     /// `title` is the depth of a large title's inline bar, projected into the scroller's final frame, for the scroller a
     /// navigation bar collapses its large title with, which its top indicator takes for the title's part (D14). A
@@ -184,4 +185,17 @@ package struct ScrollInsetsIOS: Equatable {
         UIEdgeInsets(top: edges[0], left: edges[3], bottom: edges[2], right: edges[1])
     }
 }
+
+#if os(iOS)
+extension NodeView {
+    /// D14's writer for its scroll view, from the kernel's terms (`OwnerBlocks.applyReach`) and its rows, in the view
+    /// of the controller that presents it, its owner's (`ViewPresentation.controller`). Nothing without terms, out of a
+    /// window or under no controller.
+    package func writeTerms() {
+        guard let sv = scrollView, let terms = extras?.scrollTerms, let owner = ViewPresentation.controller(for: self, layout: true)?.view
+        else { return }
+        ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style))
+    }
+}
+#endif
 #endif

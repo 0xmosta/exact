@@ -94,7 +94,7 @@ pub(crate) fn prop_changed(
     if prop != crate::PropId::Popover {
         return false;
     }
-    arena.refresh_sticky(slot);
+    arena.refresh_style_sets(slot);
     if let Some(node) = arena.taffy(slot) {
         layout.restyle(arena, slot, node);
     }

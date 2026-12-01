@@ -789,16 +789,8 @@ pub fn node<D: DataSource>(runner: &Runner<D>, id: u32) -> String {
     }
     // A scroller's terms for its host's writer (LLP 1123 D13, D14), each top right bottom left
     if let Some(t) = kernel.scroll_terms(node.key) {
-        let edges = |v: [f32; 4]| v.map(|x| num(x as f64).to_string()).join(",");
-        let _ = write!(
-            s,
-            ",\"scrollTerms\":{{\"reach\":[{}],\"reserved\":[{}],\"keyboard\":[{}],\"bandReaches\":[{}],\"container\":[{}]}}",
-            edges(t.reach),
-            t.reserved.map(|r| r.map_or("null".into(), |x| num(x as f64).to_string())).join(","),
-            edges(t.keyboard),
-            t.band_reaches.map(|b| b.to_string()).join(","),
-            t.container.map(|c| c.to_string()).join(",")
-        );
+        s.push_str(",\"scrollTerms\":");
+        crate::json::scroll_terms(&t, &mut s);
     }
     // A non-scrolling box's reach (LLP 1123 D13) where it reaches on some edge, each top right
     // bottom left
@@ -806,11 +798,8 @@ pub fn node<D: DataSource>(runner: &Runner<D>, id: u32) -> String {
         .box_reach(node.key)
         .filter(|r| r.iter().any(|&x| x != 0.0))
     {
-        let _ = write!(
-            s,
-            ",\"reach\":[{}]",
-            r.map(|x| num(x as f64).to_string()).join(",")
-        );
+        s.push_str(",\"reach\":");
+        crate::json::edges(r, &mut s);
     }
     // A box's extension (LLP 1123 D13): how far its picture is mirrored past its border box, each
     // top right bottom left

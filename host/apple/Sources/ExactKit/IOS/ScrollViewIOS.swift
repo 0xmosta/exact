@@ -251,7 +251,16 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)
+        // UIKit moved the band over it: the writer measures it anew with the same terms
+        if writtenWhole { rewrite?() }
     }
+    #if os(iOS)
+    package override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // The writer skips a scroller out of a window: it writes one that enters a window now
+        if window != nil, let node = scrollingNode, node.scroll === self { node.writeTerms() }
+    }
+    #endif
     /// UIKit exposes an indicator and its thumb to accessibility even when
     /// the axis has no range. Keep the requested visibility across resizes
     /// and content changes, including CSS `none` and native hatch writes.

@@ -76,6 +76,7 @@ pub use owner_update::{
 };
 pub use provenance::{Contribution, Operation};
 pub use regions::{RegionKind, ReservedRegion};
+pub(crate) use scroll_terms::reach_sets;
 pub use scroll_terms::ScrollTerms;
 pub use session_update::SessionUpdate;
 pub use sticky::StickyConstraint;

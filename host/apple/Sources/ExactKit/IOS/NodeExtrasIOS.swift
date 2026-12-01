@@ -256,6 +256,8 @@ final class NodeExtras {
     /// Whether the kernel has given its reach (`setReach`), zero included: until then a grouped list reaches by its own
     /// rule (`GroupedListView.sideReach`).
     var reachGiven = false
+    /// The kernel's terms for its scroller, which D14's writer writes it from (`NodeView.writeTerms`).
+    var scrollTerms: ScrollTerms?
     /// The bottom inset a keyboard toolbar gives its scroll view (`KeyboardToolbarIOS.swift`).
     var keyboardInset: CGFloat = 0
     /// A control bar over a scroller's content (LLP 1131 D3, D4): its sibling that holds the scroller, which

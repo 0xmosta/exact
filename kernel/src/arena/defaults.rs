@@ -122,13 +122,15 @@ pub(crate) struct DefaultContext {
 }
 
 impl NodeArena {
-    pub(crate) fn refresh_sticky(&mut self, slot: u32) {
+    /// The sets a slot's style puts it in: sticky, a scroller, a box that can reach.
+    pub(crate) fn refresh_style_sets(&mut self, slot: u32) {
         // Sticky for layout: a popover's platform start's sticky is not.
         if crate::style::top_layer::layout_position(self, slot) == crate::PositionType::Sticky {
             self.sticky_slots.insert(slot);
         } else {
             self.sticky_slots.remove(slot);
         }
+        self.refresh_reach_sets(slot);
         // What moves a box in or out of sticky moves it out of or into the
         // top layer: its block follows at the next layout.
         let lifted = crate::style::top_layer::lifted(self, slot);
@@ -146,6 +148,22 @@ impl NodeArena {
             self.top_layer_slots.insert(slot);
         } else {
             self.top_layer_slots.remove(slot);
+        }
+    }
+
+    /// Puts the slot in the scrollers or the boxes that can reach, or neither, as its type and
+    /// style make it (`Kernel::scrollers`, `Kernel::reaching_boxes`).
+    pub(crate) fn refresh_reach_sets(&mut self, slot: u32) {
+        let (scrolls, reaches) = crate::kernel::reach_sets(self, slot);
+        for (set, member) in [
+            (&mut self.reach_slots.0, scrolls),
+            (&mut self.reach_slots.1, reaches),
+        ] {
+            if member {
+                set.insert(slot);
+            } else {
+                set.remove(slot);
+            }
         }
     }
 

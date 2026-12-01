@@ -131,6 +131,8 @@ mod layout;
 #[path = "turn_motion_tests.rs"]
 mod turn_motion_tests;
 use layout::{content_size, published_content_box};
+#[path = "reach.rs"]
+mod reach;
 #[path = "resize.rs"]
 mod resize;
 #[path = "scale.rs"]
@@ -278,6 +280,7 @@ pub struct Host<D: DataSource> {
     fit_routes: Vec<(ViewId, Option<[f32; 10]>)>,
     /// Each sticky node's constraint as the presenter last heard it (LLP 1083).
     stickies: IdMap<ViewId, exact_kernel::StickyConstraint>,
+    reach_sent: reach::ReachSent,
     /// The scrollers scroll and view timelines read (LLP 1057.003 D5).
     timeline_scrolls: timeline_scroll::TimelineScrolls,
     /// Each multi-column record as the presenter last heard it (LLP 1093 D7).
@@ -691,6 +694,7 @@ impl<D: DataSource> Host<D> {
             inert_entry: false,
             fit_routes: Vec::new(),
             stickies: IdMap::default(),
+            reach_sent: Default::default(),
             timeline_scrolls: Default::default(),
             fragments: IdMap::default(),
             tables: IdMap::default(),

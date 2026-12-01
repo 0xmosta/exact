@@ -66,6 +66,27 @@ impl Kernel {
         space.placed().then(|| terms(arena, slot, &space))
     }
 
+    /// Every live scroller, whose terms a host writes after each layout (D14).
+    pub fn scrollers(&self) -> Vec<NodeKey> {
+        self.arena
+            .reach_slots
+            .0
+            .iter()
+            .map(|slot| self.arena.key(slot))
+            .collect()
+    }
+
+    /// Every live box, no scroller, whose style can reach past its border box (D13): a host asks
+    /// [`Self::box_reach`] of these after each layout, and of no other box.
+    pub fn reaching_boxes(&self) -> Vec<NodeKey> {
+        self.arena
+            .reach_slots
+            .1
+            .iter()
+            .map(|slot| self.arena.key(slot))
+            .collect()
+    }
+
     /// How far the box `key`, no scroller, reaches past its laid-out border box on each edge, top
     /// right bottom left, in points in its layout's space (D13): on each edge
     /// `-exact-safe-area-reach` names, or under `auto` where it paints a plain colour fill, to the
@@ -392,8 +413,16 @@ fn box_reached(arena: &NodeArena, slot: u32) -> [bool; 4] {
 /// shadow or a material, as a SwiftUI colour's background ignores the safe area and a UIKit view's
 /// background colour fills its bounds.
 fn plain_fill(arena: &NodeArena, slot: u32) -> bool {
+    let material = arena
+        .props(slot)
+        .str(crate::PropId::BackgroundMaterial)
+        .is_some();
+    !material && plain_style(arena.style(slot))
+}
+
+/// Whether the style `s` paints a plain colour fill, its material aside ([`plain_fill`]).
+fn plain_style(s: &StyleProps) -> bool {
     use crate::style::ColorValue;
-    let s = arena.style(slot);
     // A colour paints in either appearance, which the host picks: `currentColor`, a role and a
     // platform colour do
     let coloured = match s.background_color {
@@ -414,17 +443,31 @@ fn plain_fill(arena: &NodeArena, slot: u32) -> bool {
         &s.border_radius_bottom_right,
         &s.border_radius_bottom_left,
     ];
-    let material = arena
-        .props(slot)
-        .str(crate::PropId::BackgroundMaterial)
-        .is_some();
     coloured
         && fills
-        && !material
         && s.border_widths().iter().all(|&w| w == 0.0)
         && radius
             .iter()
             .all(|r| matches!(r, Dimension::Points(p) if *p == 0.0))
         && s.background_image == Default::default()
         && s.box_shadow.0.is_empty()
+}
+
+/// Whether `slot` is a scroller, and whether its type and style let it reach past its border box
+/// (D13), for the arena's sets, which follow its own style alone: a box that can reach is one
+/// [`box_reached`] could find reaching on an edge whatever its direction (inherited), the edges it
+/// extends on and its material (a prop), which [`Kernel::box_reach`] then reads.
+pub(crate) fn reach_sets(arena: &NodeArena, slot: u32) -> (bool, bool) {
+    if area::scroll_view(arena, slot) {
+        return (true, false);
+    }
+    let style = arena.style(slot);
+    let reaches = arena.node_type(slot) == crate::NodeType::View
+        && area::overflow(arena, slot) == (Overflow::Visible, Overflow::Visible)
+        && !drawn_through(style)
+        && match style.rare.safe_area_reach == SafeAreaReach::Auto {
+            true => plain_style(style),
+            false => style.rare.safe_area_reach_edges != 0,
+        };
+    (false, reaches)
 }
