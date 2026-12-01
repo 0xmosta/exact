@@ -801,3 +801,29 @@ fn platform_advances_reach_truncation_and_editing_geometry() {
     let (_, mark) = cut_line(&shown, 0);
     assert_eq!((mark.x, mark.w), (38., 19.));
 }
+
+/// A min-content layout that broke no line keeps the max-content answer, as
+/// a max-content measure gives it; one that wrapped keeps none.
+#[test]
+fn a_word_s_min_content_layout_answers_max_content() {
+    for (text, white_space, held) in [
+        ("word", WhiteSpace::Normal, Some(true)),
+        ("two words", WhiteSpace::Normal, Some(false)),
+        ("two words", WhiteSpace::Nowrap, Some(true)),
+        ("word ", WhiteSpace::PreWrap, None),
+    ] {
+        let s = spec(text, white_space);
+        let mut e = engine(INTER, "Inter");
+        e.measure(&s, AxisOffer::MinContent);
+        let key = e.paragraphs.identity(&s);
+        let answer = e.paragraphs.intrinsic(key, false);
+        let max = engine(INTER, "Inter").measure(&s, AxisOffer::MaxContent);
+        if let Some(held) = held {
+            assert_eq!(answer.is_some(), held, "{text:?}");
+        }
+        assert!(
+            answer.is_none_or(|a| a == max),
+            "{text:?}: {answer:?} {max:?}"
+        );
+    }
+}

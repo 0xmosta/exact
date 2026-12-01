@@ -1000,6 +1000,11 @@ impl TextEngine {
         let source = self.source(key, None);
         let width = minimum.then(|| source.min_content().ceil());
         let mut metrics = paragraph_metrics(&self.layout_source(&source, width, WidthUse::Measure));
+        // A min-content layout that broke no line is the max-content one: its
+        // metrics answer that offer too (`TextMeasurer::max_content_held`).
+        if minimum && source.unbroken() && self.paragraphs.intrinsic(key, false).is_none() {
+            self.paragraphs.set_intrinsic(key, false, metrics);
+        }
         // Min-content is the widest unbreakable run, not the widest line at that
         // width: a preserved trailing space counts toward a line but not toward
         // min-content, as in Chrome.

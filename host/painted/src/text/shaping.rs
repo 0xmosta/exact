@@ -688,6 +688,18 @@ impl ShapedSource {
             })
             .fold(0.0, f32::max)
     }
+    /// Whether the last layout broke each hard line into one line, unclamped
+    /// and unbalanced: its lines are then the layout's at no width, and its
+    /// metrics the max-content ones, to the bit.
+    pub(super) fn unbroken(&self) -> bool {
+        self.spec.line_clamp == 0
+            && self.spec.text_wrap_style != exact_kernel::TextWrapStyle::Balance
+            && self
+                .data
+                .lines
+                .iter()
+                .all(|line| line.layout.lock().expect("layout lock").layout.len() == 1)
+    }
     fn layout_widths(&self, width: Option<f32>) -> f32 {
         let (lines, _) = self.break_lines(width, false, None, None, false);
         lines.lines.iter().map(|l| l.w).fold(0.0, f32::max)

@@ -64,6 +64,11 @@ impl TextMeasurer for Measurer {
     fn height_free(&self) -> bool {
         true
     }
+    fn max_content_held(&mut self, stamp: &ParagraphStamp) -> Option<TextMetrics> {
+        let mut engine = self.0.borrow_mut();
+        let (key, _) = engine.paragraphs.identified(stamp)?;
+        engine.paragraphs.intrinsic(key, false)
+    }
     fn measure_known(
         &mut self,
         stamp: &ParagraphStamp,
