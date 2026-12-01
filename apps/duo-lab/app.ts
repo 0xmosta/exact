@@ -50,6 +50,8 @@ function paragraph(next: () => number, sentences: number): string {
 // ------------------------------------------------------------- Fold's items
 // What a fold does to a layout (docs/recipes/foldables.md, Apple's iPhone Duo talks): each a claim the app shows, a line
 // on what to look for, a body of short paragraphs, and where the app shows it ("" where this screen does)
+// The note screen, which three claims open, so a test of one link covers all three
+const NOTE = '/keyboard/note';
 const ITEMS: [string, string, string[], string, string][] = [
   ['Folding makes two segments', 'Folded partway, the inner display becomes two segments.', [
     'Held like a book, the two segments sit side by side. Held like a laptop, one sits above the other.',
@@ -69,14 +71,14 @@ const ITEMS: [string, string, string[], string, string][] = [
   ['A pane of controls moves as a whole', 'A form keeps its width: centred on one segment, on the trailing one on a book fold.', [
     'A pane of controls keeps about one panel\'s width. On one segment it is centred; on a book fold it moves to the trailing segment, near the outer display as the device closes, where the system moves an alert.',
     'It scrolls only where its controls do not fit.',
-  ], '/keyboard/note', 'Note sheet in Keyboard'],
+  ], NOTE, 'Note sheet in Keyboard'],
   ['Controls go on the lower segment', 'On a laptop fold, a sheet keeps to the bottom segment.', [
     'The bottom segment rests on the table, where the fingers are. A sheet there is capped at the top of that segment.',
-  ], '/keyboard/note', 'Note sheet in Keyboard'],
+  ], NOTE, 'Note sheet in Keyboard'],
   ['A fold keeps what a field holds', 'Type, then fold: the text stays.', [
     'Folded like a laptop, the keyboard covers the bottom segment.',
     'The text of a field survives a change of posture. The system may still end editing as the device moves between its displays.',
-  ], '/keyboard/note', 'Note sheet in Keyboard'],
+  ], NOTE, 'Note sheet in Keyboard'],
   ['Closed, the Duo is a narrow phone', 'The outer display is one segment, as narrow as a phone.', [
     'The same screens lay out for the outer display, with their bars along its side.',
   ], '', ''],

@@ -804,9 +804,10 @@ async function suite({ open: openSession, check: record }, reset) {
   // 3. Duo Lab's authored fold, image, text and combination screens.
   if (leg('lab')) {
     // Duo Lab's authored cases across folds, each from the device opened flat; then upright and open for the drive below
-    const authored = await runTests({ host: 'ios', app: 'duo-lab', chrome: 'platform', file: resolve(ROOT, 'scripts/duo/fold.test.contract') });
-    check(authored.passed === authored.results.length, `Duo Lab's fold cases: ${authored.results.flatMap(t => t.failures).join(', ')}`);
-    reset.hinge();
+    try {
+      const authored = await runTests({ host: 'ios', app: 'duo-lab', chrome: 'platform', file: resolve(ROOT, 'scripts/duo/fold.test.contract') });
+      check(authored.passed === authored.results.length, `Duo Lab's fold cases: ${authored.results.flatMap(t => t.failures).join(', ')}`);
+    } catch (e) { check(false, `Duo Lab's fold cases: ${e.message}`); } finally { reset.hinge(); }
     const s = await open({ host: 'ios', app: 'duo-lab' });
     try {
       where = 'lab';

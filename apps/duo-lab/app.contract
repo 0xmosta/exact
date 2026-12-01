@@ -495,10 +495,10 @@ component DuoLab
           image "symbol:book"
           text "Fold"
         button role="tab" aria-controls="panel-panes" aria-selected=(nav.tab == "panes") press=selectTab("panes") testId="tab-panes" -exact-layout-transition=spring flex-grow=(twoAcross ? 0 : 1) flex-shrink=(twoAcross ? 0 : 1) flex-basis=tabBasis
-          image "symbol:icon.split"
+          image "symbol:layers"
           text "Panes"
         button role="tab" aria-controls="panel-arrangement" aria-selected=(nav.tab == "arrangement") press=selectTab("arrangement") testId="tab-arrangement" -exact-layout-transition=spring flex-grow=(twoAcross ? 0 : 1) flex-shrink=(twoAcross ? 0 : 1) flex-basis=tabBasis
-          image "symbol:layers"
+          image "symbol:icon.split"
           text "Arrange"
         button role="tab" aria-controls="panel-scroll" aria-selected=(nav.tab == "scroll") press=selectTab("scroll") testId="tab-scroll" -exact-layout-transition=spring flex=1 margin-left=tabBand
           image "symbol:photo"
