@@ -587,9 +587,11 @@ extension NodeView {
     /// over a route's bottom-edge scroller (`reachBottom`), which stays
     /// UIKit's to inset once the title collapses another: the scrollport's
     /// top is the bar's bottom, whatever its height (UIKit keeps the offset
-    /// plus that inset fixed while the title collapses), or past native content room.
+    /// plus that inset fixed while the title collapses), or past native content room. A scroll view D14's writer holds
+    /// has it past its adjusted inset, against which the writer keeps `scrollTop` as it writes (`ScrollInsetsIOS.write`),
+    /// so a change of its reach alone, before the writer writes the inset that goes with it, keeps the offset.
     package func scrollTopInset(_ sv: UIScrollView) -> CGFloat {
-        let base = scrollOrigin > 0 || sv.contentInsetAdjustmentBehavior != .never
+        let base = sv.writerHolds || scrollOrigin > 0 || sv.contentInsetAdjustmentBehavior != .never
             ? sv.adjustedContentInset.top : (extras?.nativeScrollContentInsets.top ?? 0) + bandInset.top
         return base - ((sv as? ScrollView)?.contentShift.y ?? 0)
     }
@@ -646,7 +648,7 @@ extension NodeView {
     /// Where CSS's `scrollLeft` 0 is in UIKit's offsets: past the scroller's left inset when UIKit
     /// insets it, or past native content room and its side reach, as `scrollTopInset` is for `scrollTop`.
     package func scrollLeftInset(_ sv: UIScrollView) -> CGFloat {
-        let base = sv.contentInsetAdjustmentBehavior != .never
+        let base = sv.writerHolds || sv.contentInsetAdjustmentBehavior != .never
             ? sv.adjustedContentInset.left : (extras?.nativeScrollContentInsets.left ?? 0) + sideInset.left
         return base - ((sv as? ScrollView)?.contentShift.x ?? 0)
     }

@@ -233,6 +233,29 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(sv.contentOffset.y + sv.adjustedContentInset.top, scrollTop, accuracy: 0.5)
     }
 
+    /// Under the owner layout CSS `scrollTop` 0 is a written scroller's top at rest, past the inset D14's writer gives it:
+    /// an authored `scrollTop` scrolls its content that far past its start, measured as the writer keeps it, though the
+    /// write collapses the large title the route's bar follows it with and the band it reaches under shrinks (LLP 1123
+    /// D14).
+    func testUnderTheOwnerLayoutAnAuthoredScrollTopIsMeasuredFromTheScrollersStart() throws {
+        let session = try fixture(ownerLayout: true)
+        let (_, view) = try firstRoute(session)
+        let p = session.presenter
+        let written = {
+            p.views.values.first { $0.extras?.scrollTerms != nil && ($0.scrollView as? ScrollView)?.writtenWhole == true && $0.isDescendant(of: view) }
+        }
+        until("a scroller of the route is written") { written() != nil }
+        let node = try XCTUnwrap(written()), sv = try XCTUnwrap(node.scrollView as? ScrollView)
+        let scrolled = { sv.contentOffset.y + sv.adjustedContentInset.top }, band = sv.adjustedContentInset.top
+        XCTAssertGreaterThan(band, 0, "the writer insets it below the band it reaches under")
+        XCTAssertEqual(scrolled(), 0, accuracy: 0.5, "it rests at its start")
+        XCTAssertEqual(sv.contentOffset.y + node.scrollTopInset(sv), 0, accuracy: 0.5, "where `scrollTop` is 0")
+        p.apply(wireBatch([["op": "props", "id": Int(node.id), "set": ["scrollTop": "40"]]]))
+        until("the write lands 40 past the start") { abs(scrolled() - 40) <= 0.5 && !Agent(session: session).nativeInFlight() }
+        XCTAssertEqual(sv.contentOffset.y + node.scrollTopInset(sv), 40, accuracy: 0.5, "and `scrollTop` reads 40")
+        XCTAssertLessThan(sv.adjustedContentInset.top, band, "the large title collapsed with it")
+    }
+
     /// Under the owner layout the top indicator of the scroller a route collapses its large title with clears the title's
     /// inline bar while the title is large (LLP 1123 D14, the title's part; `ScrollInsetsIOSTests` checks the inline
     /// bar's height against UIKit's).
