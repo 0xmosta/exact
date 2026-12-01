@@ -499,13 +499,16 @@
      are as the page scrolls. */
   html[data-scrolldocument="route"] :is([data-exact-page-stack] > [navigationKey], [data-exact-page-stack] > [data-exact-list-item] > [navigationKey]):not([data-exact-frame]) { position: fixed !important; }
   /* Its bar stays over the content that scrolls under it, as a clear bar does, and so does each box between the bar
-     and the scroller, where it was under the bar, on the bar's ground unless it has its own. */
+     and the scroller, where it was under the bar, on the bar's ground unless it has its own. The bar and the boxes are
+     fixed to the window where they were, between the edges of the box each lies in (navigation/page-scroll.js `hold`),
+     and the route keeps their room above its scroller. */
   html[data-scrolldocument="route"] :is([data-exact-page-stack] > [navigationKey], [data-exact-page-stack] > [data-exact-list-item] > [navigationKey])[data-exact-frame] > header { z-index: 1; }
-  html[data-scrolldocument="route"] [data-exact-frame] > [data-exact-page-held] { position: sticky !important; top: var(--exact-page-top) !important; z-index: 1; }
+  html[data-scrolldocument="route"] [data-exact-frame] > [data-exact-page-held] { position: fixed !important; inset: var(--exact-page-top) var(--exact-page-right) auto var(--exact-page-left) !important; width: auto !important; margin-block: 0 !important; z-index: 1; }
+  html[data-scrolldocument="route"] [data-exact-frame][data-exact-page-holds]::before { content: ""; display: block; flex: none; height: var(--exact-page-room); }
   /* A split's detail that scrolls the page lies in flow from where the detail starts, beside its list, which the rule
      above pins to the window as the stack's other route; at a fold it moves as the column does (split-motion.js). */
-  html[data-scrolldocument="route"] #exact-root [data-exact-split="detail"][data-exact-frame] { margin-inline-start: calc(var(--exact-split-detail, var(--exact-split, 320px)) + var(--exact-split-move)) !important; inset-inline-start: auto !important; }
-  :where(html[data-scrolldocument="route"] [data-exact-frame] > [data-exact-page-held]) { background-color: var(--exact-background); }
+  html[data-scrolldocument="route"] #exact-root [data-exact-split="detail"][data-exact-frame] { --exact-page-start: calc(var(--exact-split-detail, var(--exact-split, 320px)) + var(--exact-split-move)); margin-inline-start: var(--exact-page-start) !important; inset-inline-start: auto !important; }
+  :where(html[data-scrolldocument="route"] [data-exact-frame] > [data-exact-page-held]:not(header)) { background-color: var(--exact-background); }
   [data-itemheight], [data-estimateditemheight] { overflow-anchor: none; } /* List keys own the reading anchor. */
   /* LLP 1055 D3: an `svg` is a block, as every node is (declared deviation from HTML's inline replaced svg). */
   img, video, svg { display: block; }

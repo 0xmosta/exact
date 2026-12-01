@@ -15,7 +15,7 @@
 // host's `documentHead` writes them (document-glue.js). Where no head sets a
 // title it is the selected route's header's heading, else the app's name
 // (navigation.js `pageTitle`, both web targets': LLP 1115.000 D4.1).
-import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, viewParent, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, onPageOffer, placeOf, keepPlace } from "./navigation.js";
+import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, viewParent, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from "./navigation.js";
 import { rt as Link } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
 import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation } from "./rt.js";
@@ -260,6 +260,7 @@ export function markDocument() {
   Path = path;
   const stack = offered ? viewParent(offer.route) : null;
   if (stack !== Stack) { Stack?.removeAttribute("data-exact-page-stack"); stack?.setAttribute("data-exact-page-stack", ""); Stack = stack; }
+  holdPage(offered ? offer : null);
   // A lock keeps the place of the page it locked, so it is let go before the page's scroller changes and taken again
   // once the new one has its place
   if (offered !== Offered || page && Page !== page) syncDocumentScrollLock([]);
