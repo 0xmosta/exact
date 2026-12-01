@@ -393,6 +393,39 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
 
     /// A native button's prominent style is a prominent item, tinted by its
     /// `accent-color`, in the macOS 26 design (LLP 1069.011.000 D2).
+    /// Composite a dot or string badge onto a macOS toolbar symbol image (#2489).
+    private static func compositeBadge(_ badge: ButtonFace.ItemBadge, onto base: NSImage, node: NodeView) -> NSImage {
+        let dark = node.drawsDark, elevated = node.window is SheetWindow
+        let bgChannels = badge.background.channels(dark: dark, contrast: node.drawsHighContrast, elevated: elevated,
+                                                   tint: node.ownTint(for: badge.background))
+        let fill = bgChannels.map { TextEngine.color($0) } ?? .systemRed
+        let fgChannels = badge.foreground?.channels(dark: dark, contrast: node.drawsHighContrast, elevated: elevated,
+                                                    tint: node.ownTint(for: badge.foreground))
+        let ink = fgChannels.map { TextEngine.color($0) } ?? .white
+        let size = NSSize(width: max(base.size.width, 20), height: max(base.size.height, 20))
+        let out = NSImage(size: size, flipped: true) { rect in
+            let glyph = base.isTemplate ? FaceSymbol.tinted(base, dark ? .white : .labelColor) : base
+            let origin = NSPoint(x: (rect.width - base.size.width) / 2, y: (rect.height - base.size.height) / 2)
+            glyph.draw(in: NSRect(origin: origin, size: base.size))
+            if let text = badge.text {
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: ink]
+                let measured = (text as NSString).size(withAttributes: attrs)
+                let h: CGFloat = 13, w = max(h, ceil(measured.width) + 6)
+                let pill = NSRect(x: rect.width - w, y: 0, width: w, height: h)
+                fill.setFill()
+                NSBezierPath(roundedRect: pill, xRadius: h / 2, yRadius: h / 2).fill()
+                (text as NSString).draw(at: NSPoint(x: pill.midX - measured.width / 2, y: pill.midY - measured.height / 2), withAttributes: attrs)
+            } else {
+                let d: CGFloat = 7
+                fill.setFill()
+                NSBezierPath(ovalIn: NSRect(x: rect.width - d, y: 0, width: d, height: d)).fill()
+            }
+            return true
+        }
+        out.isTemplate = false
+        return out
+    }
+
     private func prominence(_ item: NSToolbarItem, _ node: NodeView, _ face: ButtonFace?) {
         guard #available(macOS 26.0, *) else { return }
         let prominent = LinkedDesign.liquidGlass
@@ -700,6 +733,14 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             // Standard toolbar items own their image sizing, tint and glass.
             // An svg-only icon's path is a template image too (stage 9 A2).
             let symbol = face?.symbol ?? image?.faceSymbol ?? ""
+            let itemBadge = face?.itemBadge
+            let badgeKey = itemBadge.map { b in
+                let elevated = node.window is SheetWindow
+                let bg = b.background.channels(dark: node.drawsDark, contrast: node.drawsHighContrast, elevated: elevated, tint: node.ownTint(for: b.background)) ?? []
+                let fg = b.foreground?.channels(dark: node.drawsDark, contrast: node.drawsHighContrast, elevated: elevated, tint: node.ownTint(for: b.foreground)) ?? []
+                return "|\(b.text ?? "<dot>")|\(bg)|\(fg)|\(node.drawsDark)"
+            } ?? ""
+            let symbolKey = symbol + badgeKey
             let painted = BadgeFace(node) == nil ? MacBarFace(node) : nil
             if let painted {
                 item.image = painted.image
@@ -710,9 +751,10 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             } else if symbol.isEmpty {
                 if item.image !== image?.image { item.image = image?.image }
                 symbols.removeValue(forKey: node.id)
-            } else if symbols[node.id] != symbol {
-                item.image = FaceSymbol.image(symbol, points: FaceSymbol.toolbarPoints)
-                symbols[node.id] = symbol
+            } else if symbols[node.id] != symbolKey {
+                let base = FaceSymbol.image(symbol, points: FaceSymbol.toolbarPoints)
+                item.image = base.flatMap { img in itemBadge.map { Self.compositeBadge($0, onto: img, node: node) } ?? img }
+                symbols[node.id] = symbolKey
             }
             let bordered = face?.macos != "borderless"
             if item.isBordered != bordered { item.isBordered = bordered }

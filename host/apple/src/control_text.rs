@@ -181,6 +181,7 @@ pub(crate) fn button_measure(
     let face = exact_kernel::PressFace {
         label: None,
         badge: None,
+        item_badge: None,
         ..r.face.clone()
     };
     let face = crate::button::face_json(Some(&face), Some(&r.style), r.button_style.as_deref());

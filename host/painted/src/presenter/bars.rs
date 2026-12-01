@@ -417,6 +417,18 @@ impl<D: DataSource> Presenter<D> {
         let _accent = crate::paint::accent_scope(&node);
         let tint = (node.style.written.has(exact_kernel::StyleId::TextColor))
             .then(|| crate::paint::rgba(node.text_color().resolve(dark)));
+        let item_badge = if badge.is_none() {
+            kernel
+                .press_face(id)
+                .and_then(|f| f.item_badge)
+                .map(|b| look::ItemBadge {
+                    text: b.text,
+                    fill: crate::paint::rgba(b.background.resolve(dark)),
+                    ink: b.foreground.map(|c| crate::paint::rgba(c.resolve(dark))),
+                })
+        } else {
+            None
+        };
         Some(Button {
             node: id,
             title: row.title,
@@ -424,6 +436,7 @@ impl<D: DataSource> Presenter<D> {
             symbol: if badge.is_some() { None } else { row.symbol },
             symbol_direction: row.symbol_direction,
             badge,
+            item_badge,
             // An inert button is no enabled item, as an inert tab is none,
             // and nor is one under a disabled header or box: a press on it
             // in the page reaches nothing (`press_enabled`).

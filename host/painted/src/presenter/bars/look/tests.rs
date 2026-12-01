@@ -82,6 +82,7 @@ fn truncated_rtl_bar_labels_fit_and_center_in_their_targets() {
             destructive: false,
             tint: None,
             badge: None,
+            item_badge: None,
         }],
         scrolled: false,
     };
@@ -288,6 +289,7 @@ fn a_title_has_the_room_what_leads_and_trails_leave_it() {
         destructive: false,
         tint: None,
         badge: None,
+        item_badge: None,
     };
     let top = Top {
         route: 1,
@@ -659,6 +661,7 @@ fn rtl_bars_mirror_directional_symbols_and_respect_item_direction() {
         symbol: Some(role.into()),
         symbol_direction,
         badge: None,
+        item_badge: None,
         enabled: true,
         destructive: false,
         tint: None,

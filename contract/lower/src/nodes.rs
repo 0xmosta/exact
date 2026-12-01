@@ -17,6 +17,7 @@ pub(super) struct ElementStep<'n> {
     pub(super) stacks: bool,
     pub(super) horizontal_flex: Option<bool>,
     pub(super) nav_place: routes::NavPlace,
+    pub(super) bar_context: bool,
     /// How many element levels below this one a list's rows are (LLP 1121
     /// D8's `lower-state-target`): 1 a cell list's, 3 a grouped list's
     /// (its sections' group's); 0 none.
@@ -1309,6 +1310,22 @@ impl Lowerer<'_> {
         );
         // A nested popover supplies its own rows; it is no row of its parent's.
         let menu_row = self.menu_parent.is_some() && menu_parent.is_none();
+        let bar_context = if tag == "header"
+            || expanded.iter().rev().find(|a| a.name == "toolbarPlacement").is_some_and(|a| {
+                matches!(&a.value, Expr::Str(v, _) if matches!(v.as_str(), "bottom" | "window" | "navigation"))
+            })
+        {
+            true
+        } else if matches!(tag.as_str(), "popover" | "dialog")
+            || expanded.iter().any(|a| a.name == "popover")
+            || expanded.iter().rev().find(|a| a.name == "role").is_some_and(|a| {
+                matches!(&a.value, Expr::Str(v, _) if v == "menu")
+            })
+        {
+            false
+        } else {
+            self.bar_context
+        };
         Ok(ElementStep {
             id,
             children,
@@ -1336,6 +1353,7 @@ impl Lowerer<'_> {
                 warnings::horizontal_flex(t.fixed_styles, expanded)
             },
             nav_place,
+            bar_context,
             // A row that says `delete=` is its swipe's `scroll` (swipe_rows.rs):
             // the author's row is the scroll's content, a row still.
             rows: if grouped_list {

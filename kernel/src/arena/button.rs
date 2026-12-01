@@ -288,18 +288,30 @@ impl NodeArena {
                         face.leading = face.title.is_none() && face.subtitle.is_none();
                     }
                 }
-                _ if self.is_tab_badge(slot, child) => {
-                    if let Some(text) = self.badge_text(child) {
-                        badges.push(text);
+                _ if self.is_badge_box(slot, child) => {
+                    if let Some(badge) = self.read_badge(child) {
+                        badges.push(badge);
                     }
                 }
                 _ => face.fits = false,
             }
         }
         face.fits &= texts <= 1 && images <= 1;
-        // One badge box, or none: two are not a badge.
-        if let [only] = badges.as_mut_slice() {
-            face.badge = Some(std::mem::take(only));
+        // One badge box beside a face, or none: a box alone is a drawn face
+        // (avatar/monogram), and two badge boxes make none.
+        let has_face = face.title.is_some() || face.symbol.is_some() || face.raster;
+        if has_face {
+            if let [only] = badges.as_mut_slice() {
+                face.badge = only.text.clone();
+                face.item_badge = Some(std::mem::replace(
+                    only,
+                    crate::ButtonBadge {
+                        text: None,
+                        background: crate::style::ColorValue::Fixed(crate::Color::TRANSPARENT),
+                        foreground: None,
+                    },
+                ));
+            }
         }
         face.placement = match (self.style(slot).flex_direction, face.leading) {
             (crate::FlexDirection::Column | crate::FlexDirection::ColumnReverse, true) => {
@@ -314,40 +326,89 @@ impl NodeArena {
         Some(face)
     }
 
-    /// Whether `child` is the badge of tab `slot` (LLP 1075.003 §9.9), which
-    /// lowering admits beside a tab's face when the tab names its panel: a
-    /// box whose only child is a text. It is no part of the face.
-    pub(crate) fn is_tab_badge(&self, slot: u32, child: u32) -> bool {
-        self.props(slot).str(PropId::AccessibilityRole) == Some("tab")
+    /// Whether `slot` is inside a navigation bar or toolbar (not inside a
+    /// popover, dialog, or menu nested under that bar).
+    pub(crate) fn inside_bar(&self, slot: u32) -> bool {
+        let mut parent = self.parent(slot);
+        while let Some(p) = parent {
+            let props = self.props(p);
+            if matches!(props.str(PropId::SemanticTag), Some("header"))
+                || matches!(
+                    props.str(PropId::ToolbarPlacement),
+                    Some("bottom" | "window" | "navigation")
+                )
+            {
+                return true;
+            }
+            if matches!(props.str(PropId::SemanticTag), Some("popover" | "dialog"))
+                || props.get(PropId::Popover).is_some()
+                || props.str(PropId::AccessibilityRole) == Some("menu")
+            {
+                return false;
+            }
+            parent = self.parent(p);
+        }
+        false
+    }
+
+    /// Whether `child` is a badge box of tab or bar button `slot` (LLP 1075.003
+    /// §9.9, #2489): a box holding either nothing (indicator dot) or one text.
+    pub(crate) fn is_badge_box(&self, slot: u32, child: u32) -> bool {
+        let panel_tab = self.props(slot).str(PropId::AccessibilityRole) == Some("tab")
             && self
                 .props(slot)
                 .get(PropId::AccessibilityControls)
-                .is_some()
+                .is_some();
+        (panel_tab || self.inside_bar(slot))
             && self.node_type(child) == NodeType::View
-            && matches!(self.children(child), [only] if self.node_type(*only) == NodeType::Text)
+            && (self.children(child).is_empty()
+                || matches!(self.children(child), [only] if self.node_type(*only) == NodeType::Text))
     }
 
-    /// A tab's badge box's text, when the box shows: neither it nor its text
-    /// is `display: none` or fully transparent, its fill is visible, and its
-    /// text is not empty, as the Apple hosts' scan of the views had it.
-    fn badge_text(&self, badge: u32) -> Option<String> {
-        let text = *self.children(badge).first()?;
+    /// A tab or bar button's badge box when it shows: neither it nor its text
+    /// is `display: none` or fully transparent, its fill is visible, and if it
+    /// holds text the text is non-empty.
+    fn read_badge(&self, badge: u32) -> Option<crate::ButtonBadge> {
         let shown = |s: u32| {
             let style = self.style(s);
             style.display != crate::Display::None && style.opacity > 0.0
         };
         let fill = self.style(badge).background_color?;
-        if !shown(badge)
-            || !shown(text)
-            || (fill.resolve(false).a() == 0 && fill.resolve(true).a() == 0)
-        {
+        if !shown(badge) || (fill.resolve(false).a() == 0 && fill.resolve(true).a() == 0) {
             return None;
         }
-        let mut runs = Vec::new();
-        self.text_runs(text, &mut runs);
-        let words: String = runs.iter().map(|r| &*r.text).collect();
-        let words = words.trim();
-        (!words.is_empty()).then(|| words.to_owned())
+        match self.children(badge) {
+            [] => Some(crate::ButtonBadge {
+                text: None,
+                background: fill,
+                foreground: None,
+            }),
+            [text] => {
+                if !shown(*text) {
+                    return None;
+                }
+                let mut runs = Vec::new();
+                self.text_runs(*text, &mut runs);
+                let words: String = runs.iter().map(|r| &*r.text).collect();
+                let words = words.trim();
+                if words.is_empty() {
+                    return None;
+                }
+                let foreground = if self.style(*text).written.has(StyleId::TextColor) {
+                    Some(self.style(*text).text_color)
+                } else if self.style(badge).written.has(StyleId::TextColor) {
+                    Some(self.style(badge).text_color)
+                } else {
+                    None
+                };
+                Some(crate::ButtonBadge {
+                    text: Some(words.to_owned()),
+                    background: fill,
+                    foreground,
+                })
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn button_inputs(&self, slot: u32) -> ButtonInputs {

@@ -410,6 +410,19 @@ pub struct ButtonRasterImage {
     pub size: Option<(f32, f32)>,
 }
 
+/// A badge child on a tab or bar button (LLP 1075.003 §9.9, #2489): either a
+/// string badge (`text: Some(...)`) or an indicator dot (`text: None`), with
+/// its box's fill and any explicitly authored text foreground color.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ButtonBadge {
+    /// The badge's text, or `None` for an indicator dot.
+    pub text: Option<String>,
+    /// The badge box's `background-color` (always visible when present).
+    pub background: crate::style::ColorValue,
+    /// Explicitly authored `color` on the badge text or box, `None` when unsaid.
+    pub foreground: Option<crate::style::ColorValue>,
+}
+
 /// A button's face (LLP 1069.011.000 D1): what every host projection shows
 /// of it — a toolbar item, a tab, a menu row, a swipe action, a shortcut —
 /// read live from its direct children, a custom `button` (`Pressable`) and a
@@ -439,11 +452,13 @@ pub struct PressFace {
     /// and one `image`, with nothing else (LLP 1069.011.000 D1). A native
     /// button can additionally carry `subtitle` without fitting a projection.
     pub fits: bool,
-    /// A tab's badge (LLP 1075.003 §9.9): the text of the one shown, filled
-    /// box beside a tab's face that holds only a text, which a tab bar shows
-    /// as its item's badge. None for every other button, and where a tab has
-    /// no such box or two.
+    /// A tab or bar button's text badge (LLP 1075.003 §9.9): the text of the
+    /// one shown, filled box beside its face that holds only a text. None for
+    /// indicator dots, other buttons, and where a button has no such box or two.
     pub badge: Option<String>,
+    /// A tab or bar button's full badge metadata (dot or text, with authored
+    /// colors) when one filled badge box sits beside the button's face (#2489).
+    pub item_badge: Option<ButtonBadge>,
 }
 
 /// Whether `node` is an `option`: a text node the `option` tag made.

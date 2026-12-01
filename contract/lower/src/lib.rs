@@ -302,6 +302,8 @@ pub(crate) struct Lowerer<'a> {
     menu_parent: Option<menu_rows::Parent>,
     /// Where the element being lowered sits relative to a navigation root.
     nav_place: routes::NavPlace,
+    /// Whether the element being lowered is inside a navigation bar or toolbar (not a popover/dialog/menu inside it).
+    bar_context: bool,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
 }
 
@@ -476,6 +478,7 @@ fn lower_with_sites(
         role_cache: alert_role::RoleCache::default(),
         menu_parent: None,
         nav_place: Default::default(),
+        bar_context: false,
         host_transforms: Default::default(),
         arm_scopes: BTreeMap::new(),
         font_stacks: BTreeMap::new(),
@@ -1001,6 +1004,7 @@ impl<'a> Lowerer<'a> {
                 let bounded = std::mem::replace(&mut self.parent_bounded_column, step.bounded);
                 let stacks = std::mem::replace(&mut self.parent_stacks, step.stacks);
                 let nav_place = std::mem::replace(&mut self.nav_place, step.nav_place);
+                let bar_context = std::mem::replace(&mut self.bar_context, step.bar_context);
                 let parent_axis =
                     std::mem::replace(&mut self.parent_horizontal_flex, step.horizontal_flex);
                 // A grouped list's rows are its sections' group's (a
@@ -1025,6 +1029,7 @@ impl<'a> Lowerer<'a> {
                 self.site_parent = site_parent;
                 self.in_dl_group = in_dl_group;
                 self.parent_horizontal_flex = parent_axis;
+                self.bar_context = bar_context;
                 self.nav_place = nav_place;
                 self.row_depth = row_depth;
                 self.parent_bounded_column = bounded;

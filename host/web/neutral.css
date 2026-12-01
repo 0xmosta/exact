@@ -400,11 +400,17 @@
      author wrote `appearance: none` on, or anything in it (navigation.js makes no item of it). A symbol
      beside words (a title's chevron, a chip's) or inside a box of the item's keeps its size (the LLP says how iOS
      draws those). Only native face text is ignored when empty; custom text can still draw an authored box. */
-  #exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header[data-exact-bar] :is(button, [data-exact-on~="press"]):not([data-exact-said~="appearance"], :is([data-exact-said~="appearance"], [role="tablist"], [role="status"], [popover], dialog, :is(button, [data-exact-on~="press"]):not(:has([data-exact-text][role="heading"]))) *, :has(> :not(img[data-symbol-path], :where(button[data-button-style]) > [data-exact-text]:empty))) {
+  #exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header[data-exact-bar] :is(button, [data-exact-on~="press"]):not([data-exact-said~="appearance"], :is([data-exact-said~="appearance"], [role="tablist"], [role="status"], [popover], dialog, :is(button, [data-exact-on~="press"]):not(:has([data-exact-text][role="heading"]))) *, :has(> :not(img[data-symbol-path], :where(button[data-button-style]) > [data-exact-text]:empty, :where(button[data-button-style]) > :not(img, [data-exact-text]):where(:empty, :has(> [data-exact-text]:only-child))))) {
     & > img[data-symbol-path] { font-size: 1.2941rem !important; width: calc(var(--exact-symbol-scale, 1) * 1em) !important; height: calc(var(--exact-symbol-scale, 1) * 1em) !important; }
     & > img[data-symbol-path]:not([data-symbol-path=""], [data-symbol-source^="symbol:icon||"]) { --exact-symbol-scale: 1.2; }
     &[data-button-style] > img[data-symbol-path] { margin: calc((1rem - var(--exact-symbol-scale, 1) * 1em) / 2); }
   }
+  /* A bar button's badge (#2489: a filled box beside a header or bottom-toolbar button's face, empty for an
+     indicator dot or holding one text): shares the symbol's cell so the button keeps its size; what the author
+     wrote on the box wins. */
+  :where(#exact-root :is(header, [toolbarPlacement="bottom"]) button[data-button-style]:not([role="tab"]) > :not(img, [data-exact-text])) { grid-area: image; justify-self: start; align-self: start; margin-inline-start: calc(50% + .3125rem); box-sizing: border-box; border-radius: .5625rem; background-color: var(--exact-system-red); pointer-events: none; }
+  :where(#exact-root :is(header, [toolbarPlacement="bottom"]) button[data-button-style]:not([role="tab"]) > :not(img, [data-exact-text]):empty) { min-width: calc(1.125rem / 2); height: calc(1.125rem / 2); }
+  :where(#exact-root :is(header, [toolbarPlacement="bottom"]) button[data-button-style]:not([role="tab"]) > :not(img, [data-exact-text]):not(:empty)) { min-width: 1.125rem; height: 1.125rem; padding-inline: .3125rem; display: flex; align-items: center; justify-content: center; color: #fff; font-size: .8125rem; font-weight: 400; white-space: nowrap; }
   /* A pressable nobody styled in a bar dims where a pointer hovers, as a bar button dims under a finger on iOS, in
      place of the unsaid wash, which would fill a box the button does not show (around a chevron or a word). It dims
      to the shell's press dim. The rule weighs no more than

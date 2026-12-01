@@ -132,6 +132,7 @@ fn its_face_is_its_children_read_live() {
             label: None,
             fits: true,
             badge: None,
+            item_badge: None,
         }
     );
     r.dispatch(b, Event::Press).unwrap();
@@ -675,6 +676,7 @@ fn every_button_has_a_face_custom_or_native() {
             label: Some("Save it".into()),
             fits: true,
             badge: None,
+            item_badge: None,
         })
     );
     let raster = face("raster").unwrap();
@@ -1325,4 +1327,64 @@ fn a_tab_that_names_its_panel_keeps_its_badge_beside_its_face() {
         r.kernel().node(view_of(&r, "tab")).unwrap().node_type,
         NodeType::Pressable
     );
+}
+
+/// #2489: a button inside a navigation `header` or `toolbarPlacement="bottom"`
+/// admits one badge box (an empty filled box for an indicator dot, or a box
+/// holding one text) beside its face and stays a native button; an in-page
+/// button or a popover menu row inside the header still refuses it.
+#[test]
+fn a_bar_button_keeps_a_dot_or_string_badge_beside_its_face() {
+    let header_app = |attrs: &str, badge: &str| {
+        app(&format!(
+            "header\n  text \"List\" role=\"heading\" aria-level=1\n  button press=go aria-label=\"Filter\" testId=\"filter\"{attrs}\n    image \"symbol:sf/line.3.horizontal.decrease.circle\"\n{badge}"
+        ))
+    };
+    let dot = "    if n > 0\n      box width=8 height=8 border-radius=4 background-color=\"AccentColor\"\n";
+    let mut r = boot(&header_app("", dot));
+    let at = view_of(&r, "filter");
+    assert_eq!(
+        r.kernel().node(at).unwrap().node_type,
+        NodeType::Control,
+        "header bar button with dot badge stays native"
+    );
+    assert_eq!(r.kernel().press_face(at).unwrap().item_badge, None);
+    r.dispatch(at, Event::Press).unwrap();
+    let face = r.kernel().press_face(view_of(&r, "filter")).unwrap();
+    assert!(face.fits);
+    assert_eq!(face.badge, None, "dot badge carries no text");
+    let item_badge = face.item_badge.expect("dot item_badge");
+    assert_eq!(item_badge.text, None);
+    assert_eq!(item_badge.foreground, None);
+
+    // String badge with explicit foreground color on a header button.
+    let count = "    if n > 0\n      box background-color=\"#ff3b30\"\n        text `${n}` color=\"#ffffff\"\n";
+    let mut r = boot(&header_app(" appearance=\"auto\"", count));
+    let at = view_of(&r, "filter");
+    r.dispatch(at, Event::Press).unwrap();
+    let face = r.kernel().press_face(view_of(&r, "filter")).unwrap();
+    assert_eq!(face.badge.as_deref(), Some("1"));
+    let item_badge = face.item_badge.expect("string item_badge");
+    assert_eq!(item_badge.text.as_deref(), Some("1"));
+    assert!(item_badge.foreground.is_some());
+
+    // Two badge boxes on a bar button are refused under explicit appearance="auto".
+    let two = format!("{dot}    box background-color=\"#ff3b30\"\n      text \"!\"\n");
+    let (id, says) = refused(&format!(
+        "header\n  text \"List\" role=\"heading\" aria-level=1\n  button press=go aria-label=\"Filter\" appearance=\"auto\"\n    image \"symbol:sf/line.3.horizontal.decrease.circle\"\n{two}"
+    ));
+    assert_eq!(id, "lower-button-style-attr", "{says}");
+    assert!(says.contains("one badge"), "{says}");
+
+    // An in-page button refuses a dot badge box under appearance="auto".
+    let (id, says) = refused(&format!(
+        "button press=go aria-label=\"Filter\" appearance=\"auto\"\n  image \"symbol:sf/line.3.horizontal.decrease.circle\"\n{dot}"
+    ));
+    assert_eq!(id, "lower-button-style-attr", "{says}");
+
+    // A menu popover authored inside a header does not inherit bar badge admission.
+    let (id, says) = refused(
+        "header\n  text \"List\" role=\"heading\" aria-level=1\n  column popover=\"auto\" id=\"m\" role=\"menu\"\n    button press=go aria-label=\"Item\" appearance=\"auto\"\n      image \"symbol:star\"\n      if n > 0\n        box width=8 height=8 border-radius=4 background-color=\"AccentColor\"\n",
+    );
+    assert_eq!(id, "lower-button-style-attr", "{says}");
 }

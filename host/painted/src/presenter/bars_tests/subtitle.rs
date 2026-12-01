@@ -667,6 +667,7 @@ fn subtitle_aligns_and_clips_to_allocated_column_in_ltr_and_rtl() {
         symbol: Some("star".into()),
         symbol_direction: exact_kernel::Direction::Ltr,
         badge: None,
+        item_badge: None,
         enabled: true,
         destructive: false,
         tint: None,

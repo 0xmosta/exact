@@ -72,7 +72,9 @@ pub mod wire;
 
 pub use arena::text_style::bolder;
 pub use bars::{AccessoryRefusal, Bar, HeaderShape, RootTabs};
-pub use control::{Choice, ControlKind, PressFace, Progress, Range, RoleStep, RoleStop, TypeAhead};
+pub use control::{
+    ButtonBadge, Choice, ControlKind, PressFace, Progress, Range, RoleStep, RoleStop, TypeAhead,
+};
 pub use control_measurement::{
     ButtonFaceStyle, ButtonFonts, ButtonImagePlacement, ButtonMeasure, ButtonMeasureRequest,
     ControlFont, ControlTextStyles, FieldChrome, FieldChromeRequest, FieldKind,

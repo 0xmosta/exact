@@ -71,6 +71,21 @@ pub(crate) fn face_json_named(
         json.push_str(",\"badge\":");
         quote(badge, &mut json);
     }
+    // Full tab/bar button badge metadata (dot or text + authored colors, #2489).
+    if let Some(item_badge) = &face.item_badge {
+        json.push_str(",\"itemBadge\":{\"text\":");
+        match &item_badge.text {
+            Some(t) => quote(t, &mut json),
+            None => json.push_str("null"),
+        }
+        json.push_str(",\"background\":");
+        crate::style::push_color_value(&mut json, item_badge.background);
+        if let Some(fg) = item_badge.foreground {
+            json.push_str(",\"foreground\":");
+            crate::style::push_color_value(&mut json, fg);
+        }
+        json.push('}');
+    }
     json.push_str(",\"image\":");
     if let Some(image) = &face.image {
         json.push_str(&format!("{{\"view\":{},\"source\":", image.view));
@@ -464,6 +479,55 @@ mod tests {
         assert_eq!(wrong["style"], "chunky");
         assert_eq!(wrong["ios"], "bordered");
         assert_eq!(wrong["known"], false);
+    }
+
+    #[test]
+    fn face_json_serializes_dot_and_string_item_badges() {
+        let dot = PressFace {
+            symbol: Some("sf/line.3.horizontal.decrease.circle".into()),
+            fits: true,
+            item_badge: Some(exact_kernel::ButtonBadge {
+                text: None,
+                background: exact_kernel::style::ColorValue::Fixed(exact_kernel::Color(
+                    0x007A_FFFF,
+                )),
+                foreground: None,
+            }),
+            ..Default::default()
+        };
+        let dot_json: serde_json::Value =
+            serde_json::from_str(&face_json(Some(&dot), None, None)).unwrap();
+        assert!(dot_json.get("badge").is_none());
+        assert!(dot_json["itemBadge"]["text"].is_null());
+        assert_eq!(
+            dot_json["itemBadge"]["background"],
+            serde_json::json!([0, 122, 255, 255])
+        );
+        assert!(dot_json["itemBadge"].get("foreground").is_none());
+
+        let counted = PressFace {
+            symbol: Some("sf/bell".into()),
+            fits: true,
+            badge: Some("100".into()),
+            item_badge: Some(exact_kernel::ButtonBadge {
+                text: Some("100".into()),
+                background: exact_kernel::style::ColorValue::Fixed(exact_kernel::Color(
+                    0xFF3B_30FF,
+                )),
+                foreground: Some(exact_kernel::style::ColorValue::Fixed(exact_kernel::Color(
+                    0xFFFF_FFFF,
+                ))),
+            }),
+            ..Default::default()
+        };
+        let count_json: serde_json::Value =
+            serde_json::from_str(&face_json(Some(&counted), None, None)).unwrap();
+        assert_eq!(count_json["badge"], "100");
+        assert_eq!(count_json["itemBadge"]["text"], "100");
+        assert_eq!(
+            count_json["itemBadge"]["foreground"],
+            serde_json::json!([255, 255, 255, 255])
+        );
     }
     struct NoData;
     impl exact_runner::DataSource for NoData {

@@ -1311,14 +1311,16 @@ impl Painter {
                 self.symbol_face(symbol, &layout.symbol_style, rect, tint, ts);
             }
         }
-        if let (Some(badge), Some(root)) = (&face.badge, rows.neutral_tab_root) {
-            // From the symbol's middle toward its trailing side, its top on
-            // the symbol's; a tab of a title alone has it after the title.
-            let at = if face.symbol.is_some() {
-                (sx + layout.symbol / 2.0, sy)
-            } else {
-                let end = layout.title.as_ref().map_or(0.0, |p| p.width);
-                (tx + (layout.text.0 + end) / 2.0, ty)
+        if let Some((badge, root)) = face.item_badge.as_ref().zip(
+            rows.neutral_tab_root
+                .or_else(|| node.inside_neutral_header().then_some(rows.root_font_size)),
+        ) {
+            let at = match face.symbol.is_some() {
+                true => (sx + layout.symbol / 2.0, sy),
+                false => (
+                    tx + (layout.text.0 + layout.title.as_ref().map_or(0.0, |p| p.width)) / 2.0,
+                    ty,
+                ),
             };
             self.tab_badge(node.id, badge, at, root, rtl, &layout.title_style, ts);
         }
@@ -1350,14 +1352,14 @@ impl Painter {
     fn tab_badge(
         &mut self,
         node: exact_kernel::ViewId,
-        text: &str,
+        badge: &exact_kernel::ButtonBadge,
         at: (f32, f32),
         root: f32,
         rtl: bool,
         title: &StyleProps,
         ts: Transform,
     ) {
-        let length = |id| {
+        let metric = |id| {
             exact_kernel::style::metrics::length_in(
                 id,
                 exact_kernel::style::metrics::Column::Neutral,
@@ -1366,12 +1368,20 @@ impl Painter {
             )
             .expect("neutral tab badge metric")
         };
-        let (height, pad) = (
-            length(metric::TABBAR_BADGE_HEIGHT),
-            length(metric::TABBAR_BADGE_PADDING),
+        let (height, pad, fill) = (
+            metric(metric::TABBAR_BADGE_HEIGHT),
+            metric(metric::TABBAR_BADGE_PADDING),
+            rgba(badge.background.resolve(self.dark)),
         );
+        let Some(text) = badge.text.as_deref() else {
+            let dot = height / 2.0;
+            let x = if rtl { at.0 - pad - dot } else { at.0 + pad };
+            self.backend
+                .fill(&Shape::new((x, at.1, dot, dot), [dot / 2.0; 4]), fill, ts);
+            return;
+        };
         let mut style = title.clone();
-        style.font_size = length(metric::TABBAR_BADGE_FONT);
+        style.font_size = metric(metric::TABBAR_BADGE_FONT);
         style.font_weight = 400;
         style.white_space = WhiteSpace::Nowrap;
         let p = self
@@ -1382,11 +1392,14 @@ impl Painter {
         let x = if rtl { at.0 - pad - width } else { at.0 + pad };
         self.backend.fill(
             &Shape::new((x, at.1, width, height), [height / 2.0; 4]),
-            look::role("-exact-system-red", self.dark),
+            fill,
             ts,
         );
+        let color = badge
+            .foreground
+            .map_or([255; 4], |c| rgba(c.resolve(self.dark)));
         let palette = [crate::text::RunPaint {
-            color: [255; 4],
+            color,
             source: node,
         }];
         let origin = (
@@ -1404,86 +1417,6 @@ fn control_scale(size: ControlSize) -> f32 {
         ControlSize::Small => 0.875,
         ControlSize::Medium => 1.0,
         ControlSize::Large => 1.125,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn request() -> ButtonMeasureRequest {
-        ButtonMeasureRequest {
-            face: exact_kernel::PressFace {
-                title: Some("A native title with several words to wrap".into()),
-                fits: true,
-                ..Default::default()
-            },
-            style: ButtonFaceStyle {
-                root_font_size: 16.0,
-                neutral_bar_symbol: None,
-                neutral_tab_root: None,
-                neutral_role_floor: false,
-                neutral_menu_row: false,
-                title: StyleProps::default(),
-                subtitle: None,
-                symbol: StyleProps::default(),
-                button: StyleProps::default(),
-                image_gap: None,
-                segment: None,
-            },
-            button_style: None,
-            width: AxisOffer::MaxContent,
-        }
-    }
-    #[test]
-    fn synchronous_height_for_width_wraps_clamps_and_counts_padding_once() {
-        let engine = crate::text::fixtures::shared();
-        let mut engine = engine.borrow_mut();
-        let mut r = request();
-        let natural = measure(&mut engine, &r);
-        assert!(!natural.provisional);
-        r.width = AxisOffer::Definite(120.0);
-        let wrapped = measure(&mut engine, &r);
-        assert!(wrapped.height > natural.height);
-        r.style.title.line_clamp = 1;
-        let clamped = measure(&mut engine, &r);
-        assert!(clamped.height < wrapped.height);
-        r.width = AxisOffer::MaxContent;
-        r.style.title.line_clamp = 0;
-        let before = measure(&mut engine, &r);
-        for id in [StyleId::PaddingTop, StyleId::PaddingBottom] {
-            r.style
-                .button
-                .set_dynamic(id, &exact_kernel::StyleValue::Number(20.0))
-                .unwrap();
-        }
-        let after = measure(&mut engine, &r);
-        assert_eq!(after.height - before.height, 26.0);
-    }
-    #[test]
-    fn semantic_subtitle_symbol_placement_sizes_and_authored_axes_share_the_measure() {
-        let engine = crate::text::fixtures::shared();
-        let mut engine = engine.borrow_mut();
-        let mut r = request();
-        r.face.title = Some("Lock".into());
-        let title = measure(&mut engine, &r);
-        r.face.subtitle = Some("Protected".into());
-        r.style.subtitle = Some(StyleProps::default());
-        let subtitle = measure(&mut engine, &r);
-        assert!(subtitle.height > title.height);
-        r.face.symbol = Some("lock".into());
-        let leading = measure(&mut engine, &r);
-        assert!(leading.width > subtitle.width);
-        r.face.placement = ButtonImagePlacement::Top;
-        let top = measure(&mut engine, &r);
-        assert!(top.height > leading.height);
-        r.style.button.control_size = ControlSize::Large;
-        let large = measure(&mut engine, &r);
-        assert!(large.height > top.height);
-        r.style
-            .symbol
-            .set_dynamic(StyleId::FontSize, &exact_kernel::StyleValue::Number(40.0))
-            .unwrap();
-        assert!(measure(&mut engine, &r).height > large.height);
     }
 }
 

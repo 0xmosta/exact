@@ -129,6 +129,14 @@ fn disabled(mut ink: [u8; 4]) -> [u8; 4] {
     ink
 }
 
+/// A dot or string badge beside a bar button's face (#2489).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemBadge {
+    pub text: Option<String>,
+    pub fill: [u8; 4],
+    pub ink: Option<[u8; 4]>,
+}
+
 /// A header's button as the top bar shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Button {
@@ -144,6 +152,8 @@ pub struct Button {
     pub symbol_direction: Direction,
     /// Its constrained badge face (filled box holding a picture, text or symbol).
     pub badge: Option<Badge>,
+    /// A dot or string badge beside the button's face (#2489).
+    pub item_badge: Option<ItemBadge>,
     /// Not `disabled`.
     pub enabled: bool,
     /// `destructive`.
@@ -564,12 +574,25 @@ impl Layout {
                 (None, Some(role), _) => {
                     let rect = (at + (ICON_BUTTON - icon) / 2.0, middle(icon), icon, icon);
                     items.push(Item::Symbol(role.clone(), rect, ink, b.symbol_direction));
+                    if let Some(ib) = &b.item_badge {
+                        Self::item_badge(engine, ib, rect, b.node, inputs, &mut items);
+                    }
                     (circle(at), ink)
                 }
                 (None, None, Some(p)) => {
                     let tall = (p.height + 20.0).max(TEXT_BUTTON.1);
                     let text = (label_x(p, at + w / 2.0, 0.5), middle(p.height));
                     items.push(Item::Text(p.clone(), text, ink, b.node, None));
+                    if let Some(ib) = &b.item_badge {
+                        Self::item_badge(
+                            engine,
+                            ib,
+                            text_rect(p, text),
+                            b.node,
+                            inputs,
+                            &mut items,
+                        );
+                    }
                     (
                         Shape::new((at, middle(tall), w, tall), [tall / 2.0; 4]),
                         ink,
@@ -688,6 +711,43 @@ impl Layout {
         let fill = told(Material::Error, dark, 0xFFB3_261E, 0xFFF2_B8B5);
         items.push(Item::Fill(Shape::new(pill, [h / 2.0; 4]), fill));
         let ink = told(Material::OnError, dark, 0xFFFF_FFFF, 0xFF60_1410);
+        let at = (
+            label_x(&p, pill.0 + w / 2.0, 0.5),
+            pill.1 + (h - p.height) / 2.0,
+        );
+        items.push(Item::Text(p, at, ink, node, None));
+    }
+
+    /// A bar button's dot or text badge (#2489): Material's 6 dp small dot or
+    /// large badge pill, using authored fill/ink when provided.
+    fn item_badge(
+        engine: &mut TextEngine,
+        badge: &ItemBadge,
+        anchor: Rect4,
+        node: ViewId,
+        inputs: &Inputs,
+        items: &mut Vec<Item>,
+    ) {
+        let Some(text) = badge.text.as_deref() else {
+            let dot = 6.0;
+            let rect = (anchor.0 + anchor.2 - dot, anchor.1, dot, dot);
+            items.push(Item::Fill(Shape::new(rect, [dot / 2.0; 4]), badge.fill));
+            return;
+        };
+        let dark = inputs.dark;
+        let p = paragraph(engine, text, LABEL_SMALL, inputs.font_scale, None);
+        let h = BADGE.max(p.height);
+        let w = (p.width + 2.0 * BADGE_PADDING).max(h);
+        let pill = (
+            anchor.0 + anchor.2 - BADGE_OFFSET.0,
+            anchor.1 - h + BADGE_OFFSET.1,
+            w,
+            h,
+        );
+        items.push(Item::Fill(Shape::new(pill, [h / 2.0; 4]), badge.fill));
+        let ink = badge
+            .ink
+            .unwrap_or_else(|| told(Material::OnError, dark, 0xFFFF_FFFF, 0xFF60_1410));
         let at = (
             label_x(&p, pill.0 + w / 2.0, 0.5),
             pill.1 + (h - p.height) / 2.0,

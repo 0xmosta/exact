@@ -250,9 +250,16 @@ package struct ButtonFace: Equatable {
     var leading = true
     package var label: String?
     package var fits = true
-    /// A tab's badge (LLP 1075.003 §9.9): the text of the filled box beside
+    /// A tab's text badge (LLP 1075.003 §9.9): the text of the filled box beside
     /// its face, which the kernel reads from the tab's children.
     var badge: String?
+    /// A tab or bar button's badge metadata (dot or text + authored colors, #2489).
+    package struct ItemBadge: Equatable {
+        package var text: String?
+        package var background: BatchValue
+        package var foreground: BatchValue?
+    }
+    package var itemBadge: ItemBadge?
     package var style: String?
     var ios = ButtonFace.unsaid
     var iosBefore26 = ButtonFace.unsaid
@@ -279,6 +286,13 @@ package struct ButtonFace: Equatable {
         label = o["label"] as? String
         fits = o["fits"] as? Bool ?? true
         badge = o["badge"] as? String
+        if let ib = o["itemBadge"] as? [String: Any], let bg = ib["background"] {
+            itemBadge = ItemBadge(
+                text: ib["text"] as? String,
+                background: ButtonFaceRows.decode(bg),
+                foreground: ib["foreground"].map(ButtonFaceRows.decode)
+            )
+        }
         style = o["style"] as? String
         ios = o["ios"] as? String ?? ios
         iosBefore26 = o["iosBefore26"] as? String ?? iosBefore26
@@ -337,19 +351,19 @@ package struct ButtonFaceRows: Equatable {
     var imageGap: CGFloat?
     init() {}
     init(_ object: [String: Any]) {
-        func value(_ v: Any) -> BatchValue {
-            if let s = v as? String { return .string(s) }
-            if let n = v as? NSNumber { return .number(n.doubleValue) }
-            if let a = v as? [Any] { return .array(a.map(value)) }
-            if let o = v as? [String: Any] {
-                let values = o.mapValues(value)
-                if let c = CalculatedLength(values) { return .calculation(c) }
-                return .object(values)
-            }
-            return .null
-        }
-        func rows(_ name: String) -> NodeStyle { (object[name] as? [String: Any] ?? [:]).mapValues(value) }
+        func rows(_ name: String) -> NodeStyle { (object[name] as? [String: Any] ?? [:]).mapValues(Self.decode) }
         title = rows("title"); subtitle = rows("subtitle"); symbol = rows("symbol"); button = rows("button")
         imageGap = (object["imageGap"] as? NSNumber).map { CGFloat($0.doubleValue) }
+    }
+    static func decode(_ v: Any) -> BatchValue {
+        if let s = v as? String { return .string(s) }
+        if let n = v as? NSNumber { return .number(n.doubleValue) }
+        if let a = v as? [Any] { return .array(a.map(decode)) }
+        if let o = v as? [String: Any] {
+            let values = o.mapValues(decode)
+            if let c = CalculatedLength(values) { return .calculation(c) }
+            return .object(values)
+        }
+        return .null
     }
 }

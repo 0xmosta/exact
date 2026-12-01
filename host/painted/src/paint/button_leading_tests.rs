@@ -197,3 +197,81 @@ fn neutral_control_text_kernel_and_painter_share_pinned_font_lines() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+fn request() -> ButtonMeasureRequest {
+    ButtonMeasureRequest {
+        face: exact_kernel::PressFace {
+            title: Some("A native title with several words to wrap".into()),
+            fits: true,
+            ..Default::default()
+        },
+        style: ButtonFaceStyle {
+            root_font_size: 16.0,
+            neutral_bar_symbol: None,
+            neutral_tab_root: None,
+            neutral_role_floor: false,
+            neutral_menu_row: false,
+            title: StyleProps::default(),
+            subtitle: None,
+            symbol: StyleProps::default(),
+            button: StyleProps::default(),
+            image_gap: None,
+            segment: None,
+        },
+        button_style: None,
+        width: AxisOffer::MaxContent,
+    }
+}
+
+#[test]
+fn synchronous_height_for_width_wraps_clamps_and_counts_padding_once() {
+    let engine = crate::text::fixtures::shared();
+    let mut engine = engine.borrow_mut();
+    let mut r = request();
+    let natural = measure(&mut engine, &r);
+    assert!(!natural.provisional);
+    r.width = AxisOffer::Definite(120.0);
+    let wrapped = measure(&mut engine, &r);
+    assert!(wrapped.height > natural.height);
+    r.style.title.line_clamp = 1;
+    let clamped = measure(&mut engine, &r);
+    assert!(clamped.height < wrapped.height);
+    r.width = AxisOffer::MaxContent;
+    r.style.title.line_clamp = 0;
+    let before = measure(&mut engine, &r);
+    for id in [StyleId::PaddingTop, StyleId::PaddingBottom] {
+        r.style
+            .button
+            .set_dynamic(id, &exact_kernel::StyleValue::Number(20.0))
+            .unwrap();
+    }
+    let after = measure(&mut engine, &r);
+    assert_eq!(after.height - before.height, 26.0);
+}
+
+#[test]
+fn semantic_subtitle_symbol_placement_sizes_and_authored_axes_share_the_measure() {
+    let engine = crate::text::fixtures::shared();
+    let mut engine = engine.borrow_mut();
+    let mut r = request();
+    r.face.title = Some("Lock".into());
+    let title = measure(&mut engine, &r);
+    r.face.subtitle = Some("Protected".into());
+    r.style.subtitle = Some(StyleProps::default());
+    let subtitle = measure(&mut engine, &r);
+    assert!(subtitle.height > title.height);
+    r.face.symbol = Some("lock".into());
+    let leading = measure(&mut engine, &r);
+    assert!(leading.width > subtitle.width);
+    r.face.placement = ButtonImagePlacement::Top;
+    let top = measure(&mut engine, &r);
+    assert!(top.height > leading.height);
+    r.style.button.control_size = ControlSize::Large;
+    let large = measure(&mut engine, &r);
+    assert!(large.height > top.height);
+    r.style
+        .symbol
+        .set_dynamic(StyleId::FontSize, &exact_kernel::StyleValue::Number(40.0))
+        .unwrap();
+    assert!(measure(&mut engine, &r).height > large.height);
+}

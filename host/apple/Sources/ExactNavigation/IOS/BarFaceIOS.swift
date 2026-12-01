@@ -63,6 +63,129 @@ struct BarDotFace: Equatable {
 }
 #endif
 
+/// A bar button's badge (dot or string, #2489): maps to `UIBarButtonItem.Badge`
+/// on iOS 26+ and composites onto the bar icon on earlier OS versions and tvOS.
+struct BarItemBadge: Equatable {
+    let text: String?
+    let bgLight: [Double], bgDark: [Double]
+    let bgFollowsTint: Bool
+    let bgTintShare: Double?
+    let fgLight: [Double]?, fgDark: [Double]?
+    let fgFollowsTint: Bool
+
+    init?(native badge: ButtonFace.ItemBadge, on button: NodeView) {
+        guard let light = Self.channels(badge.background, on: button, dark: false),
+              let dark = Self.channels(badge.background, on: button, dark: true),
+              light[3] > 0 || dark[3] > 0 else { return nil }
+        text = badge.text
+        bgLight = light; bgDark = dark
+        bgFollowsTint = badge.background.tintAlpha == 1
+        bgTintShare = badge.background.tintAlpha
+        if let fg = badge.foreground,
+           let fl = Self.channels(fg, on: button, dark: false),
+           let fd = Self.channels(fg, on: button, dark: true) {
+            fgLight = fl; fgDark = fd
+            fgFollowsTint = fg.tintAlpha == 1
+        } else {
+            fgLight = nil; fgDark = nil; fgFollowsTint = false
+        }
+    }
+
+    init?(custom box: NodeView, on button: NodeView) {
+        guard !box.isParagraph, box.kind != "image",
+              !box.isHidden, box.style["display"]?.string != "none", box.alpha > 0,
+              let bgValue = box.style["background_color"],
+              let light = Self.channels(bgValue, on: box, dark: false),
+              let dark = Self.channels(bgValue, on: box, dark: true),
+              light[3] > 0 || dark[3] > 0,
+              !(button.presenter?.flats.children(of: box.id) ?? []).contains(where: { button.presenter?.flats.leaves[$0] != nil }) else { return nil }
+        let kids = box.childNodes
+        let label: String?
+        let fgValue: BatchValue?
+        if kids.isEmpty {
+            label = nil; fgValue = nil
+        } else if kids.count == 1, let child = kids.first, child.isParagraph,
+                  !child.isHidden, child.style["display"]?.string != "none", child.alpha > 0 {
+            let trimmed = child.accessibleText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            label = trimmed
+            if child.wrote("text_color") { fgValue = child.style["text_color"] }
+            else if box.wrote("text_color") { fgValue = box.style["text_color"] }
+            else { fgValue = nil }
+        } else {
+            return nil
+        }
+        text = label
+        bgLight = light; bgDark = dark
+        bgFollowsTint = bgValue.tintAlpha == 1
+        bgTintShare = bgValue.tintAlpha
+        if let fgValue,
+           let fl = Self.channels(fgValue, on: box, dark: false),
+           let fd = Self.channels(fgValue, on: box, dark: true) {
+            fgLight = fl; fgDark = fd
+            fgFollowsTint = fgValue.tintAlpha == 1
+        } else {
+            fgLight = nil; fgDark = nil; fgFollowsTint = false
+        }
+    }
+
+    private static func channels(_ value: BatchValue, on node: NodeView, dark: Bool) -> [Double]? {
+        value.channels(dark: dark, contrast: node.drawsHighContrast, elevated: node.drawsElevated,
+                       tint: value.namesTint ? node.carriedTint : nil)
+    }
+
+    var source: String {
+        let fmt: ([Double]?) -> String = { c in c?.map { String($0) }.joined(separator: ",") ?? "" }
+        return "\(text ?? "<dot>")|\(fmt(bgLight))|\(fmt(bgDark))|\(bgFollowsTint)|\(fmt(fgLight))|\(fmt(fgDark))|\(fgFollowsTint)"
+    }
+
+    #if os(iOS)
+    @MainActor
+    @available(iOS 26.0, *)
+    func nativeBadge(accent: UIColor?) -> UIBarButtonItem.Badge {
+        var badge: UIBarButtonItem.Badge = text.map { .string($0) } ?? .indicator()
+        badge.backgroundColor = bgFollowsTint
+            ? (accent ?? SystemColor.tint(1))
+            : UIColor { TextEngine.color($0.userInterfaceStyle == .dark ? bgDark : bgLight) }
+        if fgFollowsTint {
+            badge.foregroundColor = accent ?? SystemColor.tint(1)
+        } else if let fl = fgLight, let fd = fgDark {
+            badge.foregroundColor = UIColor { TextEngine.color($0.userInterfaceStyle == .dark ? fd : fl) }
+        }
+        return badge
+    }
+    #endif
+
+    /// Fallback for iOS < 26 and tvOS: draw the dot or pill onto the upper-right of the icon image.
+    func composite(onto base: UIImage, tint: UIColor, dimmed: Bool, dark: Bool) -> UIImage {
+        let fillRaw = TextEngine.color(dark ? bgDark : bgLight)
+        let fill = bgFollowsTint ? tint : (dimmed ? bgTintShare.map { fillRaw.dimmedTint(share: $0) } ?? fillRaw : fillRaw)
+        let size = CGSize(width: max(base.size.width, 22), height: max(base.size.height, 22))
+        let format = UIGraphicsImageRendererFormat.default()
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            let glyph = base.withTintColor(tint, renderingMode: .alwaysOriginal)
+            let origin = CGPoint(x: (size.width - base.size.width) / 2, y: (size.height - base.size.height) / 2)
+            glyph.draw(in: CGRect(origin: origin, size: base.size))
+            if let text {
+                let fg = fgFollowsTint ? tint : fgLight.flatMap { l in fgDark.map { TextEngine.color(dark ? $0 : l) } } ?? .white
+                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: fg]
+                let measured = (text as NSString).size(withAttributes: attrs)
+                let h: CGFloat = 14
+                let w = max(h, ceil(measured.width) + 6)
+                let rect = CGRect(x: size.width - w + 2, y: -2, width: w, height: h)
+                fill.setFill()
+                UIBezierPath(roundedRect: rect, cornerRadius: h / 2).fill()
+                (text as NSString).draw(at: CGPoint(x: rect.midX - measured.width / 2, y: rect.midY - measured.height / 2), withAttributes: attrs)
+            } else {
+                let d: CGFloat = 8
+                let rect = CGRect(x: size.width - d, y: 0, width: d, height: d)
+                fill.setFill()
+                UIBezierPath(ovalIn: rect).fill()
+            }
+        }.withRenderingMode(.alwaysOriginal)
+    }
+}
+
 /// UIKit keeps a bar item's original bitmap unchanged when its tint dims. This view hears the
 /// bar's effective tint changes so only faces containing tint ink are baked again.
 final class BarFaceTintView: UIView {
@@ -81,6 +204,9 @@ extension NavigationHost {
                 #if os(tvOS)
                 if let dot = made.item.dot, dot.tintShare != nil { made.bar.image = dot.image(dimmed: dimmed) }
                 #endif
+                if !HeaderShape.Item.usesNativeBarBadge, let ib = made.item.itemBadge, ib.bgTintShare != nil {
+                    made.bar.image = made.item.image(dimmed: dimmed)
+                }
             }
         }
     }

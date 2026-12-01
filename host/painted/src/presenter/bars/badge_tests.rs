@@ -348,6 +348,7 @@ fn disabled_large_font_and_rtl_badges_behave_cleanly() {
             destructive: false,
             tint: None,
             badge: Some(badge.clone()),
+            item_badge: None,
         }],
         trailing: vec![],
         scrolled: false,
@@ -394,6 +395,7 @@ fn disabled_large_font_and_rtl_badges_behave_cleanly() {
             destructive: false,
             tint: None,
             badge: Some(pic_badge),
+            item_badge: None,
         }],
         ..top_disabled
     };

@@ -1218,6 +1218,14 @@ extension NavigationHost {
         if i.menu { item.preferredMenuElementOrder = MenuHost.order(i.menuOrder) }
         if i.disabled || i.accessibilityDisabled { item.accessibilityTraits.insert(.notEnabled) }
         else { item.accessibilityTraits.remove(.notEnabled) }
+        // `aria-pressed` on a bar item maps to accessibility state only, never `isSelected` (which forces capsule chrome; #2489).
+        if let pressed = i.pressed {
+            item.accessibilityTraits.insert(.toggleButton)
+            item.accessibilityValue = pressed == "mixed" ? "2" : pressed == "true" ? "1" : "0"
+        } else {
+            item.accessibilityTraits.remove(.toggleButton)
+            item.accessibilityValue = nil
+        }
         // A plain item's face in its authored `color`, else in its own accent; a prominent item's
         // tint is its fill, which `color` is not and its accent is. A painted face keeps the bar's.
         var prominent = false
@@ -1252,6 +1260,8 @@ extension NavigationHost {
             #if !os(tvOS)
             item.hidesSharedBackground = i.badge != nil && !i.ownGlass
             item.sharesBackground = !i.ownGlass
+            let badgeAccent = i.accent ?? presenter.views[i.id]?.ownAccent
+            item.badge = i.itemBadge?.nativeBadge(accent: badgeAccent)
             #endif
         }
         return item
