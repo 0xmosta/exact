@@ -188,5 +188,50 @@ extension SearchLevelsIOSTests {
         XCTAssertTrue(drawn.minX < row.maxX && drawn.maxX > row.minX, "the field lies over the results' column. \(facts)")
         XCTAssertLessThanOrEqual(row.maxY, drawn.minY + 0.5, "the last row ends above the field. \(facts)")
     }
+
+    /// On the folded iPhone Duo the list a search covers keeps its rows as the search opens and closes: the results
+    /// cover it and go, and its rows are drawn as they were, never laid out at another width or moving while the results
+    /// fade.
+    func testAFoldedListKeepsItsRowsAsItsSearchOpensAndCloses() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(fullScreen: true)
+        try fixture.navigate("/visual")
+        let window = try XCTUnwrap(window)
+        let list = try XCTUnwrap(try fixture.node("books").scrollView)
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        func rows() -> [CGRect] { list.subviews.filter { $0 is UICollectionViewCell && !$0.isHidden }.map(screen).sorted { $0.minY < $1.minY } }
+        func facts(_ moment: String) -> String {
+            "\(moment): rows \(rows().map { "\(Int($0.minX))..\(Int($0.maxX))@\(Int($0.minY))" }), list \(screen(list)), list safe area \(list.safeAreaInsets), "
+                + "route safe area \(fixture.list.view.safeAreaInsets), window \(window.bounds), traits \(window.traitCollection.horizontalSizeClass.rawValue)"
+        }
+        let before = rows(), atRest = facts("before")
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        let during = facts("during")
+        func presented(_ view: UIView) -> CGRect {
+            guard let p = view.layer.presentation(), let w = window.layer.presentation() else { return screen(view) }
+            return p.convert(p.bounds, to: w)
+        }
+        var moving: [String] = []
+        let start = CACurrentMediaTime()
+        let sampler = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in
+            for cell in list.subviews where cell is UICollectionViewCell && !cell.isHidden && cell.window != nil {
+                let drawn = presented(cell), laid = screen(cell)
+                if abs(drawn.minX - laid.minX) > 0.5 || abs(drawn.width - laid.width) > 0.5 || abs(drawn.minY - laid.minY) > 0.5 {
+                    moving.append(String(format: "%.3f", CACurrentMediaTime() - start) + " drawn \(drawn) laid \(laid)")
+                }
+            }
+        }
+        RunLoop.main.add(sampler, forMode: .common)
+        fixture.search.controller.isActive = false
+        fixture.settle("the search closes")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        sampler.invalidate()
+        let after = facts("after")
+        XCTAssertEqual(rows().map(\.width), before.map(\.width), "the rows keep their width. \(atRest) | \(during) | \(after)")
+        XCTAssertEqual(moving.count, 0, "rows drawn on their way at \(moving.count) samples: " + moving.prefix(3).joined(separator: "; ") + " | \(atRest) | \(during) | \(after)")
+    }
 }
 #endif
