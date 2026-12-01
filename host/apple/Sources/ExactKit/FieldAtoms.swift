@@ -21,6 +21,15 @@ extension TextArea {
     private var atomStorage: NSAttributedString? { textStorage }
     private var atomOrigin: CGPoint { CGPoint(x: textContainerInset.left, y: textContainerInset.top) }
     #endif
+    /// Whether the person can edit the text, so a task's box toggles. tvOS has no editable text view (`isEditable` is
+    /// unavailable there).
+    var takesEdits: Bool {
+        #if os(tvOS)
+        false
+        #else
+        isEditable
+        #endif
+    }
 
     private func segmentFrame(_ range: NSRange, manager: NSTextLayoutManager, content: NSTextContentManager, origin: CGPoint) -> CGRect? {
         guard let from = content.location(content.documentRange.location, offsetBy: range.location),
@@ -89,7 +98,7 @@ extension TextArea {
     /// `toggleTask` path, emitting standard `input` without stealing focus (#2418).
     @discardableResult
     package func toggleTask(_ range: NSRange) -> Bool {
-        guard let owner, !owner.disabled, !owner.inert, isEditable else { return false }
+        guard let owner, !owner.disabled, !owner.inert, takesEdits else { return false }
         return owner.toggleMarkupTask(at: range)
     }
 
@@ -497,7 +506,7 @@ extension TextArea {
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let field, let owner = field.owner, !owner.disabled, !owner.inert else { return false }
             let pt = g.location(in: field)
-            return (field.isSelectable && field.atom(at: pt) != nil) || (field.isEditable && field.task(at: pt) != nil)
+            return (field.isSelectable && field.atom(at: pt) != nil) || (field.takesEdits && field.task(at: pt) != nil)
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
         @objc func tapped(_ g: UITapGestureRecognizer) {
@@ -514,7 +523,7 @@ extension TextArea {
                 }
                 return
             }
-            if field.isEditable, let hit = field.task(at: pt) {
+            if field.takesEdits, let hit = field.task(at: pt) {
                 _ = ExactSession.personAct(at: field) { field.toggleTask(hit.range) }
             }
         }
@@ -595,7 +604,7 @@ package final class TaskElement: UIAccessibilityElement {
     private func updateAccessibility() {
         accessibilityLabel = task.spokenName
         accessibilityValue = task.checked ? "1" : "0"
-        let enabled = field.map { $0.isEditable && $0.owner?.disabled != true } ?? false
+        let enabled = field.map { $0.takesEdits && $0.owner?.disabled != true } ?? false
         accessibilityTraits = enabled ? [.button, .toggleButton] : [.button, .toggleButton, .notEnabled]
     }
     package override var accessibilityFrame: CGRect {
