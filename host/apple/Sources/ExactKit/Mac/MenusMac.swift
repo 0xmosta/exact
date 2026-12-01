@@ -530,8 +530,10 @@ package final class MenuHost: NSObject {
         for old in leaving { old.finish() }
         choosing.forEach { $0.cancel() }; choosing.removeAll()
         picking.forEach { $0.cancelled = true }; picking.removeAll()
+        afterTracking.removeAll()
         popovers.removeAll(); presentations.removeAll()
         pointerDown = nil; escapeHeld = false
+        invocationOwner = nil; dismissedByClick = nil; itemMenu = nil; menuOpener = MenuOpener()
     }
     func children(_ parent: NSView, _ wanted: [NodeView]) {
         for entry in entries {

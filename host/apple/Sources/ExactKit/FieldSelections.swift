@@ -462,16 +462,21 @@ package final class FieldSelections {
     }
 
     func reset() {
+        inputSource = nil
         changedTasks.removeAll()
         inputDetails.removeAll()
+        for act in editActs.values { presenter.session?.releaseAct(act) }
+        editActs.removeAll()
         editIntent.removeAll()
         composing.removeAll()
         editing.removeAll()
+        replacing.removeAll()
         last.removeAll()
         scripted.removeAll()
         pending.removeAll()
         #if os(macOS)
         pressFocus.removeAll()
+        pressed.removeAll()
         #endif
     }
 }

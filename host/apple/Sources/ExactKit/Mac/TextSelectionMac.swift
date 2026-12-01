@@ -372,6 +372,23 @@ package final class TextSelection {
         invalidate()
     }
 
+    /// The document is replaced: drop cached walks, selection ranges, and gesture state without firing events.
+    func reset() {
+        shown = nil; ordered = nil
+        paragraphContainers.removeAll()
+        indices.removeAll()
+        positions.removeAll()
+        painted.removeAll()
+        reported.removeAll()
+        requested = nil
+        leaving = nil; gesture += 1; motion = 0; pendingBegin = false; deferredDrag = nil; deferredEnd = nil
+        anchor = nil; focus = nil; anchorIndex = 0; focusIndex = 0; dragged = false
+        list = nil; logicalAnchor = nil; logicalFocus = nil; allListText = false
+        pressed = nil; clickOrigin = nil; holding = false
+        forgetMenuText()
+        menuText = nil
+    }
+
     /// Where the focus goes decides whether the selection survives it. As on
     /// the web, a press on a `button` (or its label) leaves the selection and
     /// its highlight as they are, so its action reads it; a link is

@@ -302,7 +302,16 @@ final class SegmentHost: SegmentHosting {
     }
 
     func reset() {
-        for id in Array(controls.keys) { restore(owner: id) }
+        for (childID, wasHidden) in hidden {
+            presenter.views[childID]?.isHidden = wasHidden
+        }
+        for control in controls.values { control.removeFromSuperview() }
+        controls.removeAll()
+        members.removeAll()
+        hidden.removeAll()
+        sizes.removeAll()
+        reports.removeAll()
+        decisions.removeAll()
     }
 }
 #endif

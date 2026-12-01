@@ -290,8 +290,10 @@ final class GroupedListHost: GroupedLists {
     func reset() {
         for list in lists.values { list.remove() }
         lists.removeAll()
+        reads.removeAll()
         told.removeAll()
         covered.removeAll()
+        tellOwed = false
     }
 
     /// The list that draws `id`, a row or a row's toggle or detail button.

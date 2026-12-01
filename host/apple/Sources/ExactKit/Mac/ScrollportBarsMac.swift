@@ -56,6 +56,10 @@ package enum ScrollportBars {
     nonisolated(unsafe) static let states = NSMapTable<Presenter, State>.weakToStrongObjects()
     nonisolated(unsafe) static let holders = NSMapTable<NodeView, ScrollportHolder>.weakToWeakObjects()
 
+    package static func reset(in presenter: Presenter) {
+        states.removeObject(forKey: presenter)
+    }
+
     private static func state(of presenter: Presenter) -> State {
         if let state = states.object(forKey: presenter) { return state }
         let made = State()

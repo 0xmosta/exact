@@ -80,7 +80,7 @@ final class NavigationHost {
     func groundChanged() { for ground in grounds.values { ground.needsDisplay = true }; split.groundChanged() }
     func reset() {
         refused.removeAll(); panels.removeAll(); shown.removeAll(); selection = nil; barRoute = false; root = nil; routeless = false
-        oneLocationAsked = nil; sheets = []; keptSheets.removeAll(); split.reset(); transitions.reset()
+        oneLocationAsked = nil; sheets = []; keptSheets.removeAll(); sheetsRead = false; crossFading = false; split.reset(); transitions.reset()
         poppedRoute = nil
         if let shown = routePopover { routePopover = nil; shown.closing = true; shown.popover.close(); shown.finish() }
         for ground in grounds.values { ground.removeFromSuperview() }

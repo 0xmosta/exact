@@ -423,6 +423,7 @@ package final class AlertHost {
     }
     func reset() {
         if let owner = presented { withdraw(owner) }
+        answering = nil
     }
 
     /// The alert's button for an authored one, while it is up.

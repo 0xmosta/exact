@@ -246,6 +246,7 @@ final class SplitHost {
         held.removeAll(); rowOf.removeAll(); seen.removeAll(); kept.removeAll(); ended.removeAll()
         heardSplit = nil
         shown = nil; heardPress = nil; lastDetail = nil; selected = nil; placeholder = nil; veiled = nil
+        groundList = nil; placeholderRestyled = false; queued = false
         mark(nil)
         controller?.split(false, width: nil, empty: false)
     }

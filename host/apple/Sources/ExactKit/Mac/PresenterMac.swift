@@ -117,8 +117,8 @@ package final class Presenter {
     /// Reordering a list's rows: the lists family's (`ReorderLink`).
     lazy package var reorders: any ReorderHosting = ReorderLink.make?(self) ?? NoReorders()
     private var scrollObserver: NSObjectProtocol?
-    private var visibleText: [UInt32: NSRect] = [:]
-    private var textViewportIndex: TextViewportIndex?
+    var visibleText: [UInt32: NSRect] = [:]
+    var textViewportIndex: TextViewportIndex?
     /// The native menu arm (LLP 1021 D3).
     package lazy var menus = MenuHost(presenter: self)
     package lazy var dialogs = DialogHost(self)
@@ -356,7 +356,7 @@ package final class Presenter {
     var asksForFrames: Bool { pumpLink != nil }
     private let pumpTarget = PumpTarget()
     private var inScrollCallback = false
-    private var textPending = false
+    var textPending = false
     private var pumping = false
     private var pumpSchedule = PumpSchedule()
     private var pumpScreen: UInt32?
@@ -545,7 +545,7 @@ package final class Presenter {
         pump()
     }
 
-    private func stopPump() {
+    func stopPump() {
         pumpSchedule.cancel()
         pumpLink?.invalidate()
         pumpLink = nil
@@ -654,71 +654,11 @@ package final class Presenter {
         for v in views.values where v.kind == "image" && v.imageSource == name { v.loadImage(name) }
     }
 
-    /// A restart: every view goes.
-    func reset() {
+    /// Run `body` with `resetting` set (see `PresenterResetMac.swift`).
+    func whileResetting(_ body: () -> Void) {
         resetting = true // (from its first teardown: a view it removes may end an edit)
         defer { resetting = false }
-        MainActor.assumeIsolated { HeldState.retire(self) } // before its views leave the map (HeldState.swift)
-        WakeLockLink.hold?(self, false); releaseOrientationLock()
-        routeInspectors = [:]
-        rootTabs = [:] // the new host's first batch says them again
-        cancelPageElementScroll(viewport.contentView)
-        resetFragments()
-        focusEvents.reset(); TipLink.installed?.withdraw(owner: self)
-        pointerHeld = nil; pointerPath = []; pointerSource = nil; mouseChain.bubbledPress?.cancel()
-        mouseChain.early = nil; mouseChain.reported = []; mouseChain.heldUp = nil; mouseChain.releaseAfterBubbling = false
-        elements.reset()
-        blocks.forgetRects() // the new runtime's ids are its own
-        flightHost.reset()
-        viewport.invalidateDocumentFit()
-        session?.regions.reset()
-        session?.rasters?.reset()
-        mouseSwipe.cancel()
-        mouseLayoutPan.abandon()
-        mouseDrags.height.cancel()
-        mouseDrags.transform.cancel()
-        reorders.mouse.cancel()
-        reorders.abandon()
-        collections.reset()
-        dataTables.reset()
-        tables.reset()
-        leaves?.reset()
-        autofocusProcessed.removeAll()
-        menus.reset()
-        dialogs.reset()
-        toolbar.reset() // its header's cover goes with `covers.reset()` below, untold
-        navigation.reset()
-        inputGates.reset()
-        sidebar.reset()
-        statusItems.reset()
-        covers.reset()
-        segments.reset()
-        controls.reset()
-        fieldSelections.reset()
-        edited = nil
-        session?.canvases.reset()
-        for id in Array(leaving.keys) { _ = endExit(id) }
-        views.values.forEach { $0.forget() }
-        root.subviews.forEach { $0.removeFromSuperview() }
-        views.removeAll(); inlineOwners.removeAll()
-        stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
-        hoveredInline = nil
-        hoveredNodes = []; hovered = nil
-        chrome = ChromeIndex()
-        AriaCarriers.forget(presenter: self)
-        scrollers.removeAll()
-        subsystemTracked.removeAll()
-        pendingScrolls.removeAll()
-        drags.reset()
-        videoVisibility?.reset()
-        selection.structureChanged(); selection.clear() // a selection of the retired tree, unreported
-        visibleText.removeAll()
-        textViewportIndex = nil
-        stopPump()
-        listTravel.removeAll()
-        listFillCosts.removeAll()
-        textPending = false; dirtyCursorRects.removeAll()
-        listViews.removeAll()
+        body()
     }
 
     /// Size the document to its roots, never smaller than the viewport.
@@ -815,7 +755,7 @@ package final class Presenter {
     var onScrolled: ((UInt32?, Double, Double) -> Void)?
     var onListIndex: ((UInt32, String) -> Int?)?
     var onListText: ((UInt32, (String, Int, Int, Bool?)?, (String, Int, Int, Bool?)?) -> String)?
-    private(set) var listViews: [UInt32: NodeView] = [:]
+    var listViews: [UInt32: NodeView] = [:]
     /// Views this batch renewed for another list item (RenewMac.swift), and the accessibility watch that allows it.
     var renewing = Set<UInt32>(), rowReuseWatch: [NSKeyValueObservation] = []
 
@@ -964,7 +904,7 @@ package final class Presenter {
     var regionMeasures = PositionArea.MeasureCache()
     /// In `reset`, from its first teardown (FocusEvents keeps the focus it last reported: ResetGate).
     private(set) var resetting = false
-    private var pendingGeometry: (() -> Void)?
+    var pendingGeometry: (() -> Void)?
     private var drainingGeometry = false
 
     private func settleGeometry() {
@@ -990,7 +930,7 @@ package final class Presenter {
         pendingGeometry = update
         return true
     }
-    private var waiting: [(UInt32, () -> Void)] = []
+    var waiting: [(UInt32, () -> Void)] = []
     var afterBatchWork: [() -> Void] = []
     /// The staged batch the next apply publishes, and the views its reveal took out (`StagedApply.swift`).
     var revealing: StagePlan?, preparing: StagePlan?
@@ -1072,8 +1012,8 @@ package final class Presenter {
     package func intrinsic(_ id: UInt32, _ size: CGSize?) { onIntrinsic?([(id, size)]) }
     /// Symbols report after the batch that creates them: all sizes from a turn
     /// reach the runner under one layout, as on iOS, not a layout each.
-    private struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
-    private var intrinsicSizes: [QueuedIntrinsic] = []
+    struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
+    var intrinsicSizes: [QueuedIntrinsic] = []
     func queueIntrinsicSize(_ view: NodeView, generation: Int, _ size: CGSize?) {
         if intrinsicSizes.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.flushIntrinsicSizes() }

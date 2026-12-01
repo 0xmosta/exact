@@ -443,14 +443,23 @@ final class CollectionHost: ListHosting {
         generation += 1; queued = false; batchDepth = 0; correcting = false
         stopTracking?(); stopTracking = nil
         // A list's animation goes with it, stopped where the port is (LLP 1070.000 §2.5).
-        for view in animating { stopAnimation(view) }
+        #if os(iOS) || os(tvOS)
+        let stopIDs = Set(animating).union(startOwed).union(offsetDrivers.keys)
+        #else
+        let stopIDs = Set(animating).union(startOwed)
+        #endif
+        for view in stopIDs { stopAnimation(view) }
+        animationTargets.removeAll(); owedTargets.removeAll(); startOwed.removeAll()
+        pendingSerial.removeAll(); pendingToken.removeAll(); animationSerial.removeAll(); animationMoved.removeAll()
         entries.removeAll(); dirty.removeAll(); interaction = nil; contactEvent = nil
         fillPending.removeAll(); sliceLimits.removeAll(); glimpses.removeAll(); glimpsing.removeAll()
-        building = nil; retireOwed.removeAll(); fillLimits.removeAll(); fillSent.removeAll()
+        building = nil; retireOwed.removeAll(); fillLimits.removeAll(); fillSent.removeAll(); fillLatency.removeAll()
         budget = CollectionTurnBudget(); rescuing.removeAll()
         refreshPins = false; lastVisited = 0
         resting.removeAll()
         #if os(iOS) || os(tvOS)
+        offsetDrivers.values.forEach { $0.cancel() }; offsetDrivers.removeAll()
+        batchLeaving.removeAll(); rideOwed.removeAll(); riding.removeAll()
         focusFound = nil
         #else
         hadWindow = false

@@ -34,13 +34,13 @@ package final class Presenter {
     var inputStarted: CFTimeInterval?
     /// A booted session's autofocus waits for its first activation.
     var launchAutofocusReleased = false
-    private var projectionSyncOwed = false
+    var projectionSyncOwed = false
     /// Nodes whose frame or content box applied since the batch or projection
     /// sync last looked, those applied after a batch among them: their lists
     /// redraw separators by them
-    private var geometryApplied: [UInt32] = []
+    var geometryApplied: [UInt32] = []
     /// The views `children` ops put under a parent they were not under (`placeChildren`).
-    private var placedAnew: [UInt32] = []
+    var placedAnew: [UInt32] = []
     /// Where each open context preview's source was (`ContextPositionIOS.swift`).
     var contextAnchors: [UInt32: ContextAnchor] = [:]
     /// Views whose drawn origin a batch moved (`PixelGridIOS.swift`).
@@ -194,7 +194,7 @@ package final class Presenter {
     lazy package var modals: any ModalHosting = NavigationLink.makeModals?(self) ?? NoModals()
     package lazy var owners = OwnerBlocks(self)
     #if os(iOS)
-    private var arrangementHost: AnyObject?
+    var arrangementHost: AnyObject?
     @available(iOS 27.1, *)
     package var arrangements: ArrangementHost {
         if let host = arrangementHost as? ArrangementHost { return host }
@@ -238,7 +238,7 @@ package final class Presenter {
     /// A reveal of the focused editor an interactive keyboard drag held (`payOwedReveal`).
     var revealOwed = false
     /// The first root, as of the last batch, whose overflow the session's page scrolls.
-    private(set) weak var documentRoot: NodeView? {
+    weak var documentRoot: NodeView? {
         didSet { KeyboardDrag.bind(viewport, to: documentRoot) } // A destroyed root has already read nil
     }
     private var aspectFitWord: String? // the first root's `-exact-safe-area-aspect-fit` as last read (LLP 1123 D16)
@@ -354,65 +354,11 @@ package final class Presenter {
         for v in views.values where v.kind == "image" && v.imageSource == name { v.loadImage(name) }
     }
 
-    /// A restart: every view goes.
-    func reset() {
-        resetting = true; defer { resetting = false }
-        if let v = viewport as? Viewport { v.authoredBars = [:]; v.edgeBars.values.forEach { $0.value.map(ControlBars.detach) }; v.edgeBars = [:]; v.scrollportBars = []; v.childLists = [:] }
-        listRowDependencies = nil
-        resetFragments()
-        MainActor.assumeIsolated { HeldState.retire(self) } // before its views leave the map (HeldState.swift)
-        WakeLockLink.hold?(self, false) // the new host's first batch says it again
-        rootTabs = [:] // the new host's first batch says them again
-        releaseOrientationLock()
-        focusEvents.reset(); TipLink.installed?.withdraw(owner: self)
-        // Every hatched node ends first, its view and platform object there.
-        elements.reset(); deferredPresses.reset()
-        flightHost.reset(); canvasKey = nil
-        session?.transformInputHold?.cancel()
-        reorders.abandon()
-        session?.rasters?.reset()
-        collections.reset(); elementScrolls.cancelAll()
-        autofocusProcessed.removeAll()
-        segments.reset()
-        accent.release()
-        groupedLists?.reset()
-        controls.reset()
-        fieldSelections.reset()
-        edited = nil
-        menus.reset()
-        #if os(iOS)
-        dragOut?.reset()
-        dragIn?.reset()
-        #endif
-        swipeActions.reset(); rowCells.reset()
-        pool.reset()
-        leaves?.reset()
-        flats.reset()
-        #if os(iOS)
-        if #available(iOS 27.1, *) { arrangements.reset() }
-        #endif
-        owners.reset {
-            modals.reset()
-            navigation.reset(); navigation.rebooting()
-        }
-        session?.canvases.reset()
-        for id in Array(leaving.keys) { _ = endExit(id) }
-        views.values.forEach { $0.forget() }
-        root.subviews.forEach { $0.removeFromSuperview() }
-        chrome = ChromeIndex(); documentRoot = nil; revealOwed = false
-        AriaCarriers.forget(presenter: self)
-        views.removeAll(); inlineOwners.removeAll()
-        stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
-        scrollers.removeAll(); pendingScrolls.removeAll(); materialNodes.removeAll(); contextNodes.removeAll()
-        hoveredInline = nil
-        scrollPump.reset()
-        textViews.removeAll()
-        owedText.removeAll()
-        movingText.removeAll()
-        listViews.removeAll()
-        drags.reset(); nativeGeometry.reset()
-        videoVisibility?.reset()
-        pageGeometryOwed = false
+    /// Run `body` with `resetting` set (see `PresenterResetIOS.swift`).
+    func whileResetting(_ body: () -> Void) {
+        resetting = true
+        defer { resetting = false }
+        body()
     }
 
     /// Size the document to its roots and what overflows one that does not clip (`content`), never smaller
@@ -709,10 +655,10 @@ package final class Presenter {
     var hoveredInline: UInt32?
     var inlineHoverTransition: UInt64 = 0
     /// The modifiers held for the press being sent (its `MouseEvent`'s; gallery F20).
-    private(set) var pressHeld = ""
+    var pressHeld = ""
     /// Where its touch lifted in the viewport, its `MouseEvent`'s `clientX`/`clientY`
     /// (LLP 1021 D2); none for a key's press, which DOM puts at 0, 0.
-    private(set) var pressPoint: CGPoint?
+    var pressPoint: CGPoint?
     /// `at`: the touch's point in the window.
     package func press(_ id: UInt32, held: String = "", at: CGPoint? = nil, bubbled: Bool = false) {
         fieldSelections.flush(); navigation.finishBootOwner()
@@ -768,7 +714,7 @@ package final class Presenter {
     /// host), and never while a batch is being applied — it waits for the
     /// batch to finish, then goes if its view survived it.
     private(set) package var applying = false
-    private var waiting: [(UInt32?, () -> Void, dropped: () -> Void)] = []
+    var waiting: [(UInt32?, () -> Void, dropped: () -> Void)] = []
     /// Paragraphs whose presented colour a batch changed, painted as it ends.
     var presentedText: Set<UInt32> = []
     /// Each painted popover's region not yet told the kernel, the latest, with the view it is for (`tellRegion`).
@@ -844,8 +790,8 @@ package final class Presenter {
     package func afterBatch(_ work: @escaping () -> Void) { if applying { waiting.append((nil, work, {})) } else { work() } }
     /// Symbols and projected controls report after the batch that creates
     /// them: all sizes from a turn reach the runner under one layout.
-    private struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
-    private var intrinsicSizes: [QueuedIntrinsic] = []
+    struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
+    var intrinsicSizes: [QueuedIntrinsic] = []
     package func queueIntrinsicSize(_ view: NodeView, generation: Int, _ size: CGSize?) {
         if intrinsicSizes.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.flushIntrinsicSizes() }
@@ -1443,7 +1389,7 @@ package final class Presenter {
         onTitle?(title)
     }
     struct CanvasKey: Equatable { let root: ObjectIdentifier?; let channels: [Double]?; var theme = ThemeRoles.generation }
-    private var canvasKey: CanvasKey?
+    var canvasKey: CanvasKey?
     func paintCanvas() {
         // The root's colour, resolved and compared only when what it is made
         // of changes: every batch asked UIKit for a colour it then compared.

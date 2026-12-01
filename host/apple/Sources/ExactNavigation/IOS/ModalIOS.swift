@@ -1001,6 +1001,8 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     private func endPress(_ layer: Presentation) { presenter.pressHandoff?.drop(layer.route) }
 
     func reset() {
+        refusedRoute = nil
+        zoomGuard = nil
         // Dismiss native owners from the top down, each keeping what it shows
         // for its dismissal. New projection waits until all retired owners finish.
         for layer in layers.reversed() {

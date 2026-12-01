@@ -52,6 +52,8 @@ package protocol TextSelecting: AnyObject {
     func interactionHolds(_ gesture: UIGestureRecognizer, on paragraph: NodeView) -> Bool
     /// Nothing selected any more.
     func clear()
+    /// The document is replaced: detach all selection interactions and observers.
+    func reset()
     #if EXACT_AGENT
     /// The agent's `tap <id> dblclick` or `contextmenu` on selectable text,
     /// `point` in the window: the word there is selected, as a double tap
@@ -82,6 +84,7 @@ package final class NoTextSelection: TextSelecting {
     package func copy(_ node: NodeView) -> Bool { false }
     package func interactionHolds(_ gesture: UIGestureRecognizer, on paragraph: NodeView) -> Bool { false }
     package func clear() {}
+    package func reset() {}
     #if EXACT_AGENT
     package func agentSelect(_ hit: UIView, at point: CGPoint, event: String) -> [String: Any]? { nil }
     #endif

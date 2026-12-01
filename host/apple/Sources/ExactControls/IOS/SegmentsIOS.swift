@@ -666,7 +666,19 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
     }
 
     func reset() {
-        for id in Array(members.keys) { restore(owner: id) }
+        if let adopted = adoptedList, presenter.views[adopted.id] === adopted { adopted.hiddenByHost = false }
+        adoptedList = nil
+        for (childID, wasHidden) in hidden {
+            presenter.views[childID]?.isHidden = wasHidden
+        }
+        for control in controls.values { control.removeFromSuperview() }
+        for bar in bars.values { bar.removeFromSuperview() }
+        controls.removeAll()
+        bars.removeAll()
+        members.removeAll()
+        hidden.removeAll()
+        sizes.removeAll()
+        naturals.removeAll()
         decisions.removeAll()
     }
 }

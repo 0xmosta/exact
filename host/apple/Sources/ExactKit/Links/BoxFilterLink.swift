@@ -57,6 +57,8 @@ package protocol BoxFilterSet: AnyObject {
     func filtered(above view: PlatformView) -> Bool
     /// The batch ended: draw what it touched.
     func render()
+    /// The document is replaced: forget all filtered boxes and queued redraws.
+    func reset()
 }
 
 /// The slots are set before any session is made, and read on the main thread.

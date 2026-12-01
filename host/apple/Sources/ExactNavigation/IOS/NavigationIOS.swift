@@ -542,12 +542,12 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// The runtime restarts (`Presenter.reset`): its next boot covers the
     /// tablist again, for its first batch to adopt or give back.
     func rebooting() {
-        bootCoverSeen = false
-        heardSplit = nil
-        heldSync = nil
-        syncContinuation?.cancel()
-        syncContinuation = nil
-        syncYieldReported = false
+        bootCoverSeen = false; heardSplit = nil; heldSync = nil
+        syncContinuation?.cancel(); syncContinuation = nil; syncYieldReported = false
+        reportedDiagnostics.removeAll(); refusedKey = nil
+        #if os(iOS)
+        dialogBars.removeAll()
+        #endif
     }
 
     /// A native primary container coming or going changes the view the

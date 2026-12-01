@@ -232,11 +232,14 @@ package final class ControlHost: NSObject {
         bars.removeAll()
         animating.removeAll()
         reported.removeAll()
+        measured.removeAll()
         kinds.removeAll()
         menus.removeAll()
         lastRange.removeAll()
         appliedRange.removeAll()
         faces.removeAll()
+        selectMenus.removeAll()
+        radioGroups.removeAll()
     }
 }
 

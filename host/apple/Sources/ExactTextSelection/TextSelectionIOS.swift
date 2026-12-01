@@ -192,6 +192,13 @@ final class TextSelectionHost: TextSelecting {
         texts.forEach { $0.clear() }
         syncDismissObservers()
     }
+    func reset() {
+        suppressedTapTouch = nil
+        let held = texts
+        texts.removeAll()
+        held.forEach { $0.detach() }
+        syncDismissObservers()
+    }
     /// One selection on the page: `keep`'s.
     func selected(in keep: SelectableText) {
         suppressedTapTouch = nil

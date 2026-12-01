@@ -85,7 +85,7 @@ final class SwipeActionsHost: SwipeActionsHosting {
     func refusal(of owner: NodeView) -> String? { refusals[owner.id] }
     func reset() {
         for row in rows.values { row.discard() }
-        rows.removeAll(); refusals.removeAll()
+        rows.removeAll(); refusals.removeAll(); kept.removeAll()
         #if os(iOS)
         painted.reset(); openRows.removeAll()
         dismissal.view?.removeGestureRecognizer(dismissal)

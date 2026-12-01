@@ -347,6 +347,7 @@ package final class TableHost {
         feeds.values.forEach { $0.remove() }
         feeds.removeAll()
         sectionTables.removeAll()
+        splitList = nil
         said.removeAll()
         rowChildren.removeAll()
         nextRow.removeAll()

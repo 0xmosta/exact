@@ -213,7 +213,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     func detach() {
         let adopted = header?.segments
         syncing = true
-        reset()
+        reset(keepingDocument: true)
         window = nil
         syncing = false
         settle(adopted)
@@ -239,7 +239,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
 
     private func refuse(_ reason: String) {
         if refusal != reason { presenter.session?.log("window toolbar: \(reason)"); refusal = reason }
-        reset()
+        reset(keepingDocument: true)
     }
 
     /// Restore the authored visibility before a batch can change it. Hidden
@@ -257,7 +257,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         besideParts = []
     }
 
-    func reset() {
+    func reset(keepingDocument: Bool = false) {
         // Taking the toolbar off resizes the window's content, which can lay
         // the page out and apply a batch: its pass must not install the
         // toolbar again while this one is letting it go.
@@ -285,6 +285,14 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         hatched = false; appItems.removeAll()
         delegateProxy?.retire()
         delegateProxy = nil
+        if !keepingDocument {
+            reads = BarReads()
+            inputs = nil
+            offered.removeAll()
+            refusal = nil
+            headTitle(nil)
+            headEdited(false)
+        }
         if hadToolbar { onChange?(); keepContent(content) }
     }
 
@@ -614,7 +622,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     private func present() {
         presents += 1
         prepare()
-        guard let window, presenter.root.window === window else { reset(); return }
+        guard let window, presenter.root.window === window else { reset(keepingDocument: true); return }
         let declared = declaration(in: window)
         let header = declared == nil ? readHeader(in: window) : nil
         let beside = declared == nil ? readBeside(in: window) : nil
@@ -642,12 +650,12 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         // sidebar; the toolbar stays, as it stays for a stack.
         let sidebar = presenter.sidebar.installed(in: window), sidebarItems = sidebar && presenter.sidebar.inToolbar(of: window)
         let inspector = showsInspector
-        guard declared != nil || header != nil || beside != nil || held || sidebar || inspector else { reset(); return }
+        guard declared != nil || header != nil || beside != nil || held || sidebar || inspector else { reset(keepingDocument: true); return }
         // A host that takes its toolbar back wins. Never overwrite it on a tick.
         guard window.toolbar == nil || window.toolbar === toolbar else { refuse("window owner installed another toolbar"); return }
         // Whether a toolbar is customizable is said when it is made, with its identity.
         let customizing = customizableIdentifier(declared)
-        if let toolbar, (customizing ?? "") != (toolbar.allowsUserCustomization ? toolbar.identifier : "") { reset() }
+        if let toolbar, (customizing ?? "") != (toolbar.allowsUserCustomization ? toolbar.identifier : "") { reset(keepingDocument: true) }
         if declared == nil, header == nil, beside == nil { items.removeAll(); symbols.removeAll() }
         owner = declared?.owner ?? header?.header; heading = declared?.heading
         self.header = header

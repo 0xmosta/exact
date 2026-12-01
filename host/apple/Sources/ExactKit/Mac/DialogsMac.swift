@@ -228,6 +228,9 @@ package final class DialogHost {
         routeSync.running = true
         while let dialog = active { close(dialog, restoreFocus: false, notify: false) }
         routeSync = (was, false)
+        downBehind = false
+        accessibilityBlocker = nil
+        drawnDefault = nil
     }
     /// A children op still addresses the authored parent, even while a dialog
     /// is in the top layer. Removing that edge retires its presentation.

@@ -348,6 +348,8 @@ package final class ControlHost: NSObject {
         for bar in bars.values { bar.removeFromSuperview() }
         bars.removeAll()
         reported.removeAll()
+        measured.removeAll()
+        waiting.removeAll()
         kinds.removeAll()
         menus.removeAll()
         lastRange.removeAll()

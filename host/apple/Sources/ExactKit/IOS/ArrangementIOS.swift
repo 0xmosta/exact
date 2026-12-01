@@ -632,7 +632,7 @@ package final class ArrangementHost {
 
     func reset() {
         for entry in entries.values { retire(entry) }
-        entries = [:]; requests = [:]; authored = [:]; refusals = [:]; children = [:]; hidden = []; insets = LocalInsetsReport()
+        entries = [:]; requests = [:]; authored = [:]; refusals = [:]; children = [:]; hidden = []; reaches = [:]; insets = LocalInsetsReport()
         syncInsets()
     }
 }

@@ -91,6 +91,12 @@ final class TextIndex {
     private(set) var visits = 0
     #endif
 
+    func reset() {
+        ports.removeAll()
+        loose.removeAll()
+        built = nil
+    }
+
     /// Each of `views` whose bounds may meet its scroller's port grown by
     /// `reach` (in `viewport`'s points), and every paragraph whose place is
     /// not indexed. A paragraph not visited has no band at that reach

@@ -675,24 +675,21 @@ package final class MenuHost {
         if confirmation == nil { presenter.navigation.presentationCleared() }
     }
     func reset() {
-        focus.reset()
-        resetConfirmation()
-        sheets.reset()
+        focus.reset(); resetConfirmation(); sheets.reset(); barMenuClosed(dismissing: true)
         overlays.values.forEach {
             #if os(iOS)
             ($0 as? MenuButton)?.dismissMenu()
             #endif
             $0.removeFromSuperview()
         }
-        overlays.removeAll()
+        overlays.removeAll(); menuShapes.removeAll()
         #if os(iOS)
-        nativeMenus.values.forEach(Self.endNativeMenu); nativeMenus.removeAll()
+        nativeMenus.values.forEach(Self.endNativeMenu); nativeMenus.removeAll(); context.reset()
         #endif
         for name in Array(agentOpen.keys) { drop(name) }
-        #if os(iOS)
-        context.reset()
-        #endif
-        laidOut.removeAll()
+        laidOut.removeAll(); coverPending = false
+        given.removeAll(); givenHeaders.removeAll(); presentedMenu.removeAll()
+        invocationOwner = nil; presentationOwner = nil
     }
 
     /// The top-layer boxes given back to layout to show in Exact's views.

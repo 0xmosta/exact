@@ -410,4 +410,10 @@ final class BoxFilters: BoxFilterSet {
         draw(fresh)
         pictured = views.values.contains { $0.view?.boxFilter?.snapshots == true }
     }
+
+    func reset() {
+        views.removeAll()
+        pending.removeAll()
+        pictured = false
+    }
 }

@@ -702,6 +702,14 @@ package final class OwnerBlocks {
         toldSideBars = [:]
         blockRects = [:]
         rootOffsets = [:]
+        #if os(iOS)
+        toldUpdates = [:]
+        pending = [:]
+        toldSession = nil
+        termsCame.removeAll()
+        termsQueued.removeAll()
+        draining.removeAll()
+        #endif
         revealOwed = false
     }
 }

@@ -24,6 +24,15 @@ final class KeyboardToolbars {
     private var rideQueued = false
     init(_ presenter: Presenter) { self.presenter = presenter }
 
+    func reset() {
+        for inset in insets.values {
+            if let sv = inset.scroll { adjust(-inset.amount, on: sv, keyboard: 0) }
+        }
+        insets.removeAll()
+        lifted.removeAll()
+        rideQueued = false
+    }
+
     /// Transfer an existing keyboard inset after replacement geometry settles.
     func backendChanged() {
         guard presenter.interactiveWidget == "overlays-content",

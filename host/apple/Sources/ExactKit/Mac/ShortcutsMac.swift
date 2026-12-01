@@ -377,6 +377,21 @@ package final class ShortcutHost: NSObject, NSMenuItemValidation {
     /// The command that is Settings… (LLP 1030.004 D5).
     private var settingsItem: UInt32?
     init(presenter: Presenter) { self.presenter = presenter }
+    /// The document is replaced: remove its menu items and restore host chords and standard items.
+    func reset() {
+        for item in Array(items.values) + [fileSeparator, settingsSeparator, editSeparator, viewSeparator] { item.menu?.removeItem(item) }
+        items.removeAll()
+        itemSymbols.removeAll()
+        appWide.removeAll()
+        settingsItem = nil
+        rekey([])
+        release(keeping: [])
+        for item in replaced { item.isHidden = item.identifier == DevMenu.zoomAlternate }
+        replaced.removeAll()
+        for menu in [fileMenu, applicationMenu, navigationMenu, editMenu, viewMenu, windowMenu, helpMenu] {
+            (menu as? ShortcutMenu)?.removeStandardItems([])
+        }
+    }
     func attach(_ file: ShortcutMenu, application: ShortcutMenu? = nil, navigation: ShortcutMenu? = nil,
                 edit: ShortcutMenu? = nil, view: ShortcutMenu? = nil, window: ShortcutMenu? = nil, help: ShortcutMenu? = nil) {
         for item in Array(items.values) + [fileSeparator, settingsSeparator, editSeparator, viewSeparator] { item.menu?.removeItem(item) }

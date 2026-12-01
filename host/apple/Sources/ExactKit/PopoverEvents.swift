@@ -24,6 +24,7 @@ final class PopoverEvents {
     }
     private var pending: [Key: Pending] = [:]
     init(_ presenter: Presenter) { self.presenter = presenter }
+    func reset() { pending.removeAll() }
     func changed(_ node: NodeView, open: Bool) {
         guard node.props["popover"] != nil, node.handlers.contains("toggle") else { return }
         let key = Key(node)

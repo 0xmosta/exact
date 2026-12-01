@@ -263,8 +263,20 @@ package final class BlockHost {
     /// a sheet keeps what it showed while it leaves (RouteSheetMac.swift).
     package var onDestroyed: ((NodeView) -> Void)?
 
-    /// The runtime is replaced: no rectangle it sent stands.
-    func forgetRects() { rects = [:] }
+    /// The runtime is replaced: every hosted block leaves its container and no state carries over.
+    func reset() {
+        for entry in entries.values {
+            (entry.node.superview as? BlockView)?.laidOut = nil
+            entry.node.removeFromSuperview()
+        }
+        entries.removeAll()
+        used.removeAll()
+        margined.removeAll()
+        rects.removeAll()
+        toldUpdates.removeAll()
+        pending.removeAll()
+        turns = 0
+    }
 
     /// Whether any block table currently tracks `id`.
     func hasEntry(_ id: UInt32) -> Bool {
