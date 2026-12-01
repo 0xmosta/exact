@@ -302,6 +302,124 @@ fn wait_readable(_: &crate::executor::Executor, limit: Duration) {
     std::thread::sleep(limit.min(Duration::from_millis(2)));
 }
 
+/// Maximum bytes read from a confined widget asset or `app:/` raster file.
+pub const MAX_CONFINED_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Read a regular file at relative path `rel` strictly beneath `base`,
+/// refusing symlinks at `base` and every traversed component via handle-based
+/// `openat(..., O_NOFOLLOW)`, and refusing files larger than `max_bytes`.
+pub fn read_confined(base: &Path, rel: &str, max_bytes: u64) -> Option<Vec<u8>> {
+    if rel.is_empty() || rel.contains('\0') || rel.contains('\\') {
+        return None;
+    }
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts.is_empty()
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || *p == "." || *p == "..")
+    {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        read_confined_unix(base, &parts, max_bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        read_confined_fallback(base, &parts, max_bytes)
+    }
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn read_confined_unix(base: &Path, parts: &[&str], max_bytes: u64) -> Option<Vec<u8>> {
+    use std::ffi::CString;
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let c_base = CString::new(base.as_os_str().as_bytes()).ok()?;
+    let base_fd = unsafe {
+        libc::open(
+            c_base.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if base_fd < 0 {
+        return None;
+    }
+    let mut dir = unsafe { OwnedFd::from_raw_fd(base_fd) };
+    let (dirs, leaf) = parts.split_at(parts.len() - 1);
+    for seg in dirs {
+        let c_seg = CString::new(*seg).ok()?;
+        let next = unsafe {
+            libc::openat(
+                dir.as_raw_fd(),
+                c_seg.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if next < 0 {
+            return None;
+        }
+        dir = unsafe { OwnedFd::from_raw_fd(next) };
+    }
+    let c_leaf = CString::new(leaf[0]).ok()?;
+    let file_fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c_leaf.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+        )
+    };
+    if file_fd < 0 {
+        return None;
+    }
+    let file = unsafe { std::fs::File::from_raw_fd(file_fd) };
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    let mut out = Vec::with_capacity(meta.len().min(max_bytes) as usize);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() as u64 <= max_bytes).then_some(out)
+}
+
+#[cfg(not(unix))]
+fn read_confined_fallback(base: &Path, parts: &[&str], max_bytes: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    if std::fs::symlink_metadata(base)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
+    let mut current = base.to_path_buf();
+    for seg in parts {
+        current.push(seg);
+        if std::fs::symlink_metadata(&current)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+    }
+    let file = std::fs::File::open(&current).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    let mut out = Vec::with_capacity(meta.len().min(max_bytes) as usize);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() as u64 <= max_bytes).then_some(out)
+}
+
 /// What every boot of this host links (`Host::boot_decoded`): the grammars
 /// a style row may need, and the colours this host draws (sRGB).
 fn link_grammars() {

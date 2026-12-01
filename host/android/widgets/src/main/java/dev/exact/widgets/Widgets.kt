@@ -4,6 +4,7 @@ import android.annotation.TargetApi
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -71,47 +72,103 @@ internal object Widgets {
     private fun run(context: Context, kind: String, refresh: Boolean, ids: IntArray?) {
         val store = Store(context, kind)
         val now = System.currentTimeMillis().toDouble()
-        var timeline = store.timeline()
-        if (refresh || timeline == null || store.due() <= now) {
-            val budget = if (warm) WARM else COLD
-            warm = true
-            val answer = Native.timeline(dir(context), kind.toByteArray(), now, budget).decodeToString()
-            timeline = try {
-                Timeline.admit(answer).also { store.keep(it, it.refreshDue(now)) }
-            } catch (e: IllegalArgumentException) {
-                Log.w(TAG, "widget $kind: refresh: ${e.message}")
-                store.retry(now + Timeline.RETRY)
-                timeline
-            }
-        }
         val manager = AppWidgetManager.getInstance(context)
-        val placed = ids ?: manager.getAppWidgetIds(ComponentName(context, providerOf(context, kind) ?: return))
-        var due = store.due()
-        timeline?.next(now)?.let { due = minOf(due, it) }
+        val provider = providerOf(context, kind) ?: return
+        val allPlaced = manager.getAppWidgetIds(ComponentName(context, provider))
+        val placed = ids ?: allPlaced
+        var due = now + Timeline.RETRY
+        var timeline: Timeline? = null
         var instant = Double.POSITIVE_INFINITY
         try {
-            for (id in placed) {
-                try {
-                    render(context, manager, kind, id, timeline, now)?.let { instant = minOf(instant, it) }
-                } catch (e: Exception) {
-                    Log.w(TAG, "widget $kind #$id: $e")
+            val invalidated = store.isRevisionStale()
+            if (invalidated) store.clear()
+            timeline = store.timeline()
+            var showUnavailable = false
+            var refreshed = false
+            if (refresh || invalidated || timeline == null || store.due() <= now) {
+                refreshed = true
+                val budget = if (warm) WARM else COLD
+                warm = true
+                val answer = Native.timeline(dir(context), kind.toByteArray(), now, budget).decodeToString()
+                if (Timeline.isEmptyArray(answer)) {
+                    Log.w(TAG, "widget $kind: refresh returned empty timeline")
+                    store.clear()
+                    store.retry(now + Timeline.RETRY)
+                    timeline = null
+                    showUnavailable = true
+                } else {
+                    timeline = try {
+                        Timeline.admit(answer).also { store.keep(it, it.refreshDue(now)) }
+                    } catch (e: IllegalArgumentException) {
+                        Log.w(TAG, "widget $kind: refresh: ${e.message}")
+                        store.retry(now + Timeline.RETRY)
+                        if (invalidated) {
+                            showUnavailable = true
+                            null
+                        } else {
+                            timeline
+                        }
+                    }
                 }
             }
+            due = store.due().takeIf { it > now } ?: (now + Timeline.RETRY)
+            timeline?.next(now)?.let { due = minOf(due, it) }
+            val mustReplace = invalidated || refreshed || showUnavailable
+            for (id in placed) {
+                try {
+                    val next = if (showUnavailable) {
+                        publishUnavailable(context, manager, kind, id)
+                        null
+                    } else {
+                        render(context, manager, kind, id, timeline, now, mustReplace)
+                    }
+                    Store.saveInstant(context, id, next)
+                    next?.let { instant = minOf(instant, it) }
+                } catch (e: Exception) {
+                    Log.w(TAG, "widget $kind #$id: $e")
+                    if (mustReplace) publishUnavailable(context, manager, kind, id)
+                }
+            }
+            // Preserve sibling placements' earlier countdown/interval deadlines during partial updates (e.g. resize).
+            for (sibling in allPlaced) {
+                if (sibling in placed) continue
+                Store.instant(context, sibling)?.takeIf { it > now }?.let { instant = minOf(instant, it) }
+            }
         } finally {
-            alarm(context, kind, minOf(due, approach(instant, now)))
+            val target = minOf(due, approach(instant, now))
+            if (target.isFinite()) alarm(context, kind, target)
         }
     }
 
-    /** When to wake for a render due at [instant]. Android lets an inexact alarm run up to three quarters of its lead
-     * late, so one set far ahead of a countdown's end would leave the countdown below zero for minutes (D6). Until the
-     * instant is within [LAST_LEAD], the alarm is set halfway there and set again when it runs; the last one is then at
-     * most 45 seconds late. */
+    /**
+     * When to wake for a render due at [instant]. Android's inexact alarms can drift proportionally to lead time (and
+     * on API 31+ may be further deferred under power restrictions or Doze). Halving long leads until within
+     * [LAST_LEAD] keeps countdown ticks closer to their target without requiring exact-alarm privileges.
+     */
     internal fun approach(instant: Double, now: Double): Double =
         if (instant - now > LAST_LEAD) now + (instant - now) / 2 else instant
 
+    private fun publishUnavailable(context: Context, manager: AppWidgetManager, kind: String, id: Int) {
+        val row = Row.of(context, kind)
+        val links = links(context, id)
+        runCatching {
+            manager.updateAppWidget(id, Inflater.unavailable(context, links.open(), row?.title))
+        }.onFailure { e ->
+            Log.w(TAG, "widget $kind #$id: unavailable fallback: $e")
+        }
+    }
+
     /** Render placement [id] from [timeline]'s current entry (the preview without one); when the render next changes
-     * by itself (a countdown's instant), or null. */
-    private fun render(context: Context, manager: AppWidgetManager, kind: String, id: Int, timeline: Timeline?, now: Double): Double? {
+     * by itself (a countdown's instant), or null. On failure when [mustReplace], publishes an account-free fallback. */
+    private fun render(
+        context: Context,
+        manager: AppWidgetManager,
+        kind: String,
+        id: Int,
+        timeline: Timeline?,
+        now: Double,
+        mustReplace: Boolean,
+    ): Double? {
         val sizes = sizes(manager, id)
         val row = Row.of(context, kind)
         val props = timeline?.current(now)?.props ?: row?.preview
@@ -121,30 +178,49 @@ internal object Widgets {
             now, context.resources.configuration.fontScale).decodeToString())
         if (answer.has("error")) {
             Log.w(TAG, "widget $kind: render: ${answer.getString("error")}")
+            if (mustReplace) publishUnavailable(context, manager, kind, id)
             return null
         }
         val rendered = answer.getJSONArray("sizes")
         val appId = answer.optString("appId").ifEmpty { null }
         val elapsed = SystemClock.elapsedRealtime()
         val links = links(context, id)
+        val keyguard = isKeyguard(manager, id)
         val roots = List(rendered.length()) { i -> Node.parse(rendered.getJSONObject(i).getJSONObject("root")) }
         val next = roots.mapNotNull { changes(it, now) }.minOrNull()
         val views = try {
-            inflateWithinBudget(context, links, now, elapsed, appId, sizes, roots)
+            inflateWithinBudget(
+                context, links, now, elapsed, appId, sizes, roots,
+                keyguard = keyguard,
+                confinedReader = { base, parts ->
+                    Native.readConfined(base.absolutePath.toByteArray(), parts.joinToString("/").toByteArray())
+                },
+            )
         } catch (e: Unsupported) {
             Log.w(TAG, "widget $kind: ${e.message}")
+            if (mustReplace) publishUnavailable(context, manager, kind, id)
             return null
         } ?: run {
             Log.w(TAG, "widget $kind: views stayed past $MAX_BYTES bytes even at minimum bitmap scale")
+            if (mustReplace) publishUnavailable(context, manager, kind, id)
             return null
         }
         try {
             manager.updateAppWidget(id, views)
         } catch (e: RuntimeException) {
             Log.w(TAG, "widget $kind #$id: updateAppWidget: $e")
+            if (mustReplace) publishUnavailable(context, manager, kind, id)
             return null
         }
         return next
+    }
+
+    internal fun isKeyguard(manager: AppWidgetManager, id: Int): Boolean {
+        val category = manager.getAppWidgetOptions(id).getInt(
+            AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
+            AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN,
+        )
+        return (category and AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD) != 0
     }
 
     /** Conservative bitmap memory ceiling across all size variants in one update (below AppWidgetService's 6*W*H cap). */
@@ -165,6 +241,8 @@ internal object Widgets {
         roots: List<Node>,
         maxBytes: Int = MAX_BYTES,
         maxBitmapBytes: Long = maxBitmapMemoryBytes(context),
+        keyguard: Boolean = false,
+        confinedReader: (File, List<String>) -> ByteArray? = WidgetAssets::readConfinedJvm,
     ): RemoteViews? {
         val density = context.resources.displayMetrics.density
         val start = density.coerceAtMost(3f)
@@ -181,6 +259,7 @@ internal object Widgets {
                 variants[sizes[i]] = Inflater(
                     context, links, now, elapsed,
                     bitmapScale = scale, appId = appId, bitmapBudget = budget,
+                    keyguard = keyguard, confinedReader = confinedReader,
                 ).widget(roots[i], INSET)
             }
             val views = if (variants.size == 1) variants.values.first() else RemoteViews(variants)
@@ -209,6 +288,23 @@ internal object Widgets {
             intervalNext,
             node.children.mapNotNull { changes(it, now) }.minOrNull(),
         ).minOrNull()
+    }
+
+    /** Compute the next kind-wide alarm target across [due], [timeline], and all placed IDs' saved instants. */
+    internal fun nextAlarmTarget(
+        context: Context,
+        due: Double,
+        timeline: Timeline?,
+        allPlaced: IntArray,
+        now: Double,
+    ): Double {
+        var target = due
+        timeline?.next(now)?.let { target = minOf(target, it) }
+        var instant = Double.POSITIVE_INFINITY
+        for (id in allPlaced) {
+            Store.instant(context, id)?.takeIf { it > now }?.let { instant = minOf(instant, it) }
+        }
+        return minOf(target, approach(instant, now))
     }
 
     /** The placement's sizes in dp (`OPTION_APPWIDGET_SIZES`, else the portrait and landscape sizes), at most 16. */
@@ -266,20 +362,39 @@ internal object Widgets {
 }
 
 /** A kind's kept timeline and when its next refresh is due, and each placement's chosen configuration, outside backup
- * (`noBackupFilesDir/exact-widgets`): a timeline can hold account content. The timeline is kept with the APK it was
- * made under, so an update of the APK discards it (D8). */
+ * (`noBackupFilesDir/exact-widgets`): a timeline can hold account content. The timeline is kept with the APK cohort
+ * and app revision it was made under, so an APK upgrade or foreground app session discards stale data (D8). */
 internal class Store(private val context: Context, private val kind: String) {
     private val file = File(root(context), "$kind.json")
 
-    private fun read(): JSONObject? = runCatching { JSONObject(file.readText()) }.getOrNull()?.takeIf { it.optString("cohort") == cohort(context) }
+    private fun readRaw(): JSONObject? = runCatching { JSONObject(file.readText()) }.getOrNull()
+
+    private fun read(): JSONObject? = readRaw()?.takeIf {
+        it.optString("cohort") == cohort(context) && it.optString("revision") == appRevision(context)
+    }
+
+    fun isRevisionStale(): Boolean {
+        val raw = readRaw() ?: return false
+        return raw.optString("cohort") != cohort(context) || raw.optString("revision") != appRevision(context)
+    }
 
     fun timeline(): Timeline? = read()?.optJSONArray("timeline")?.let { runCatching { Timeline.admit(it.toString()) }.getOrNull() }
 
     fun due(): Double = read()?.optDouble("due", 0.0) ?: 0.0
 
-    fun keep(timeline: Timeline, due: Double) = write(JSONObject().put("cohort", cohort(context)).put("timeline", org.json.JSONArray(timeline.json())).put("due", due))
+    fun keep(timeline: Timeline, due: Double) = write(
+        JSONObject()
+            .put("cohort", cohort(context))
+            .put("revision", appRevision(context))
+            .put("timeline", org.json.JSONArray(timeline.json()))
+            .put("due", due),
+    )
 
-    fun retry(due: Double) = write((read() ?: JSONObject().put("cohort", cohort(context))).put("due", due))
+    fun retry(due: Double) = write(
+        (read() ?: JSONObject().put("cohort", cohort(context)).put("revision", appRevision(context))).put("due", due),
+    )
+
+    fun clear() { file.delete() }
 
     private fun write(o: JSONObject) {
         val temporary = File(file.parentFile, ".${file.name}.tmp")
@@ -295,22 +410,58 @@ internal class Store(private val context: Context, private val kind: String) {
             return "${info.longVersionCode}-${info.lastUpdateTime}"
         }
 
+        private fun appRevision(context: Context): String =
+            runCatching { File(root(context), "app-revision").readText().trim() }.getOrDefault("")
+
         private fun configurationFile(dir: File, id: Int) = File(dir, "configuration-$id.json")
 
         private fun configurationFile(context: Context, id: Int) = configurationFile(root(context), id)
+
+        private fun instantFile(dir: File, id: Int) = File(dir, "instant-$id.txt")
 
         fun configuration(context: Context, id: Int): String? = runCatching { configurationFile(context, id).readText() }.getOrNull()
 
         fun configure(context: Context, id: Int, choices: JSONObject) = configurationFile(context, id).writeText(choices.toString())
 
-        fun forget(context: Context, id: Int) { configurationFile(context, id).delete() }
+        fun saveInstant(context: Context, id: Int, next: Double?) {
+            val f = instantFile(root(context), id)
+            if (next == null || !next.isFinite()) {
+                f.delete()
+            } else {
+                val tmp = File(f.parentFile, ".${f.name}.tmp")
+                tmp.writeText(next.toString())
+                if (!tmp.renameTo(f)) {
+                    f.writeText(next.toString())
+                    tmp.delete()
+                }
+            }
+        }
 
-        /** Remap restored configurations in parallel through temporary files so overlapping shifts and cycles never
-         * clobber a source waiting to move. */
+        fun instant(context: Context, id: Int): Double? =
+            runCatching { instantFile(root(context), id).readText().trim().toDouble() }.getOrNull()?.takeIf { it.isFinite() }
+
+        fun forget(context: Context, id: Int) {
+            val dir = root(context)
+            configurationFile(dir, id).delete()
+            instantFile(dir, id).delete()
+        }
+
+        /** Remap restored configurations and instants in parallel through temporary files so overlapping shifts and
+         * cycles never clobber a source waiting to move. */
         fun move(context: Context, old: IntArray, new: IntArray) {
+            moveSeries(root(context), old, new, ::configurationFile, "configuration")
+            moveSeries(root(context), old, new, ::instantFile, "instant")
+        }
+
+        private fun moveSeries(
+            dir: File,
+            old: IntArray,
+            new: IntArray,
+            fileOf: (File, Int) -> File,
+            tag: String,
+        ) {
             val pairs = old.zip(new)
             if (pairs.isEmpty()) return
-            val dir = root(context)
             val token = java.util.UUID.randomUUID().toString()
             val staged = ArrayList<Pair<File, Int>>()
             val clear = ArrayList<Int>()
@@ -321,8 +472,8 @@ internal class Store(private val context: Context, private val kind: String) {
                     keep += to
                     continue
                 }
-                val temp = File(dir, ".configuration-restore-$token-$index.tmp")
-                if (configurationFile(dir, from).renameTo(temp)) {
+                val temp = File(dir, ".$tag-restore-$token-$index.tmp")
+                if (fileOf(dir, from).renameTo(temp)) {
                     staged += temp to to
                 } else {
                     clear += to
@@ -330,10 +481,10 @@ internal class Store(private val context: Context, private val kind: String) {
             }
             val targets = staged.map { it.second }.toSet()
             for (to in clear) {
-                if (to !in targets && to !in keep) configurationFile(dir, to).delete()
+                if (to !in targets && to !in keep) fileOf(dir, to).delete()
             }
             for ((temp, to) in staged) {
-                val target = configurationFile(dir, to)
+                val target = fileOf(dir, to)
                 if (!temp.renameTo(target)) {
                     target.delete()
                     if (!temp.renameTo(target)) temp.delete()

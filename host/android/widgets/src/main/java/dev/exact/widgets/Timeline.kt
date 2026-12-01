@@ -26,6 +26,10 @@ internal class Timeline(val entries: List<Entry>) {
         /** A failed refresh is tried again this much later (ms), as on iOS. */
         const val RETRY = 15 * 60_000.0
 
+        /** Whether a refresh explicitly answered an empty timeline `[]` (no entries to display). */
+        fun isEmptyArray(json: String): Boolean =
+            runCatching { JSONArray(json).length() == 0 }.getOrDefault(false)
+
         /** A refresh's answer, admitted as Apple admits it (`Timeline.swift`): 1 to 100 entries within 1 MiB, dates
          * finite and strictly increasing. Throws what it refuses. */
         fun admit(json: String): Timeline {

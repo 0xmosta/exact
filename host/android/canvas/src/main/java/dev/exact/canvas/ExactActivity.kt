@@ -995,7 +995,21 @@ open class ExactActivity : Activity() {
     private fun updateWidgets() {
         if (Build.VERSION.SDK_INT < 31) return
         val manager = getSystemService(android.appwidget.AppWidgetManager::class.java) ?: return
-        for (info in manager.getInstalledProvidersForPackage(packageName, null)) {
+        val providers = manager.getInstalledProvidersForPackage(packageName, null)
+        if (providers.isEmpty()) return
+        // Mark that the foreground app ran (and may have changed account/store state) so `:widgets`
+        // never reuses a pre-sign-out cached timeline if the subsequent refresh fails or returns empty.
+        runCatching {
+            val dir = java.io.File(noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+            val tmp = java.io.File(dir, ".app-revision.tmp")
+            val rev = java.io.File(dir, "app-revision")
+            tmp.writeText(java.util.UUID.randomUUID().toString())
+            if (!tmp.renameTo(rev)) {
+                rev.writeText(tmp.readText())
+                tmp.delete()
+            }
+        }
+        for (info in providers) {
             val ids = manager.getAppWidgetIds(info.provider)
             if (ids.isEmpty()) continue
             sendBroadcast(android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE).setComponent(info.provider)

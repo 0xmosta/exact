@@ -132,4 +132,43 @@ class WidgetsTest {
         )
         assertNotNull(bounded)
     }
+
+    @Test
+    fun app_revision_invalidates_kept_timeline_empty_array_is_detected_and_unavailable_fallback_is_small() {
+        val store = Store(context, "account")
+        val tl = Timeline.admit("""[{"date":1000,"props":{"user":"Alice"}}]""")
+        store.keep(tl, 900_000.0)
+        assertNotNull(store.timeline())
+        assertTrue(!store.isRevisionStale())
+
+        // Foreground app session (e.g. sign-out) writes a new app-revision token.
+        File(storeDir, "app-revision").writeText("rev-after-signout")
+        assertTrue(store.isRevisionStale())
+        assertNull("stale revision must not serve previous account timeline", store.timeline())
+
+        assertTrue(Timeline.isEmptyArray("[]"))
+        assertTrue(!Timeline.isEmptyArray("""[{"date":1,"props":{}}]"""))
+        assertTrue(!Timeline.isEmptyArray("""{"error":"offline"}"""))
+
+        val open = PendingIntent.getActivity(context, 0, Intent(Intent.ACTION_MAIN), PendingIntent.FLAG_IMMUTABLE)
+        val fallback = Inflater.unavailable(context, open, "My Account")
+        assertTrue("fallback parcel stays tiny", Widgets.parcelBytes(fallback) < 8_192)
+    }
+
+    @Test
+    fun sibling_placement_countdown_instant_survives_partial_update_and_restore() {
+        val now = 1_000_000.0
+        Store.saveInstant(context, 10, now + 30_000.0)
+        Store.saveInstant(context, 11, null)
+        // Resizing placement 11 alone still keeps placement 10's 30s countdown alarm.
+        val target = Widgets.nextAlarmTarget(context, now + 900_000.0, null, intArrayOf(10, 11), now)
+        assertEquals(now + 30_000.0, target, 0.0)
+
+        // Restore remaps saved instants alongside configurations, and delete clears them.
+        Provider().onRestored(context, intArrayOf(10, 11), intArrayOf(11, 12))
+        assertNull(Store.instant(context, 10))
+        assertEquals(now + 30_000.0, Store.instant(context, 11)!!, 0.0)
+        Provider().onDeleted(context, intArrayOf(11))
+        assertNull(Store.instant(context, 11))
+    }
 }

@@ -1,15 +1,15 @@
 //! The snapshot tree (LLP 1126.003 D2): each box at its frame in its
-//! parent's, its full CSS paint geometry (fills, gradients, elliptical and
-//! shaped corners, uniform or per-side solid/dashed/dotted borders, and
-//! `clip-path`), each text node as the kernel's lines with families and
-//! decorations, and the leaves (`time`, `image`/`symbol:`, `progress`).
+//! parent's, its admitted snapshot CSS paint geometry (fills, linear/radial
+//! gradients, per-corner and elliptical radii, uniform solid/dashed/dotted
+//! borders, and `clip-path`), each text node as the kernel's lines with
+//! generic families and decorations, and the leaves (`time`, `image`/`symbol:`,
+//! `progress`).
 //!
 //! Colours are read from the kernel's unresolved `ColorValue`: a role is
 //! carried as the Material role the reader's palette gives it, so the
 //! launcher resolves it (`{"m": index, "a": percent}`); anything else as its
 //! light and dark ARGB (`{"l", "d"}`).
 
-use crate::paint::border::PathOp;
 use crate::paint::text_spec;
 use crate::presenter::palette;
 use crate::text::markup::{STRIKE, UNDERLINE};
@@ -18,9 +18,9 @@ use exact_kernel::gradient::{Geometry, Gradient};
 use exact_kernel::style::roles;
 use exact_kernel::svg::Seg;
 use exact_kernel::{
-    BorderStyle, ColorValue, Direction, FillRule, Kernel, NodeRef, NodeType, ObjectFit, Overflow,
-    PropId, PropValue, StyleId, StyleMask, StyleProps, SymbolSet, TextAlign, TextDecorationLine,
-    ViewId,
+    BorderStyle, ColorValue, Dimension, Direction, FillRule, Kernel, NodeRef, NodeType, ObjectFit,
+    Overflow, PropId, PropValue, StyleId, StyleMask, StyleProps, SymbolSet, TextAlign,
+    TextDecorationLine, ViewId,
 };
 use exact_plan::{Plan, StackMemberKind};
 use serde_json::{json, Map, Value};
@@ -180,79 +180,17 @@ fn paint(
             raw_widths[i].max(0.0)
         }
     });
-    if !s.rare.corner_shape.is_round() && radii.iter().any(|&(h, v)| h > 0.0 && v > 0.0) {
-        let shape =
-            crate::paint::Shape::elliptical((0.0, 0.0, n.frame.width, n.frame.height), radii)
-                .with_corners(Some(s.rare.corner_shape));
-        let mut ops = Vec::new();
-        crate::paint::border::shape_path(&mut ops, &shape);
-        out.insert("outline".into(), path_ops_json(&ops));
-        if widths.iter().any(|w| *w > 0.0) {
-            let inset_outline = |scale: f32| {
-                let d = widths.map(|w| w * scale);
-                let rect = (
-                    d[3],
-                    d[0],
-                    (n.frame.width - d[3] - d[1]).max(0.0),
-                    (n.frame.height - d[0] - d[2]).max(0.0),
-                );
-                let less =
-                    |(a, b): (f32, f32), dx: f32, dy: f32| ((a - dx).max(0.0), (b - dy).max(0.0));
-                let ir = crate::paint::border::reduced(
-                    [
-                        less(radii[0], d[3], d[0]),
-                        less(radii[1], d[1], d[0]),
-                        less(radii[2], d[1], d[2]),
-                        less(radii[3], d[3], d[2]),
-                    ],
-                    rect.2,
-                    rect.3,
-                );
-                let mut inner_ops = Vec::new();
-                crate::paint::border::shaped_rect(
-                    &mut inner_ops,
-                    rect,
-                    ir,
-                    Some(&s.rare.corner_shape),
-                );
-                path_ops_json(&inner_ops)
-            };
-            out.insert("innerOutline".into(), inset_outline(1.0));
-            if styles
-                .iter()
-                .any(|st| matches!(st, BorderStyle::Dashed | BorderStyle::Dotted))
-            {
-                out.insert("midOutline".into(), inset_outline(0.5));
-            }
-        }
-    }
     if widths.iter().any(|w| *w > 0.0) {
         let current = n.computed_row(StyleId::TextColor, |st| st.text_color);
         let colors = s.border_colors(current);
-        let uniform = widths.iter().all(|w| (*w - widths[0]).abs() <= 0.01)
-            && colors.iter().all(|c| *c == colors[0])
-            && styles.iter().all(|st| *st == styles[0]);
-        if uniform {
-            let style = border_style_name(styles[0]);
-            let mut b = Map::new();
-            b.insert("width".into(), num(widths[0]));
-            b.insert("color".into(), color_json(colors[0]));
-            if style != "solid" {
-                b.insert("style".into(), style.into());
-            }
-            out.insert("border".into(), Value::Object(b));
-        } else {
-            let sides: Vec<Value> = (0..4)
-                .map(|i| {
-                    json!({
-                        "width": num(widths[i]),
-                        "color": color_json(colors[i]),
-                        "style": border_style_name(styles[i]),
-                    })
-                })
-                .collect();
-            out.insert("borders".into(), Value::Array(sides));
+        let style = border_style_name(styles[0]);
+        let mut b = Map::new();
+        b.insert("width".into(), num(widths[0]));
+        b.insert("color".into(), color_json(colors[0]));
+        if style != "solid" {
+            b.insert("style".into(), style.into());
         }
+        out.insert("border".into(), Value::Object(b));
     }
 
     let layers = s.background_image.layers();
@@ -266,8 +204,11 @@ fn paint(
         let grads: Vec<Value> = layers
             .iter()
             .map(|g| gradient_json(g, padding_box))
+            .filter(|v| !v.is_null())
             .collect();
-        out.insert("gradients".into(), Value::Array(grads));
+        if !grads.is_empty() {
+            out.insert("gradients".into(), Value::Array(grads));
+        }
     }
 
     if s.rare.clip_path.has_path() {
@@ -324,44 +265,10 @@ fn border_style_name(st: BorderStyle) -> &'static str {
 }
 
 fn gradient_json(g: &Gradient, (px, py, pw, ph): (f32, f32, f32, f32)) -> Value {
-    let (ramp, geometry, repeat) = if g.repeating {
-        match (g.cycle(pw, ph, false), g.cycle(pw, ph, true)) {
-            (Some((rl, geom)), Some((rd, _))) => {
-                // If `cycle` collapsed a zero/microscopic period to an averaged solid colour,
-                // preserve both light and dark collapsed colours.
-                let collapsed = rl.stops.len() == 2
-                    && g.stops.len() >= 2
-                    && rl.stops[0].color == rl.stops[1].color
-                    && rl.stops[0].color != g.stops[0].color;
-                if collapsed {
-                    return json!({
-                        "kind": "solid",
-                        "color": color_pair(rl.stops[0].color.resolve(false), rd.stops[0].color.resolve(true)),
-                    });
-                }
-                (rl, geom, true)
-            }
-            _ => {
-                let (rl, geom) = g.placed(pw, ph, false);
-                let (rd, _) = g.placed(pw, ph, true);
-                let collapsed = rl.stops.len() == 2
-                    && g.stops.len() >= 2
-                    && rl.stops[0].color == rl.stops[1].color
-                    && rl.stops[0].color != g.stops[0].color;
-                if collapsed {
-                    return json!({
-                        "kind": "solid",
-                        "color": color_pair(rl.stops[0].color.resolve(false), rd.stops[0].color.resolve(true)),
-                    });
-                }
-                (rl, geom, false)
-            }
-        }
-    } else if g.needs_box() {
-        let (ramp, geom) = g.placed(pw, ph, false);
-        (ramp, geom, false)
+    let (ramp, geometry) = if g.needs_box() {
+        g.placed(pw, ph, false)
     } else {
-        (g.clone(), g.geometry(pw, ph), false)
+        (g.clone(), g.geometry(pw, ph))
     };
 
     if let Geometry::Radial { radii, .. } = geometry {
@@ -384,7 +291,6 @@ fn gradient_json(g: &Gradient, (px, py, pw, ph): (f32, f32, f32, f32)) -> Value 
             out.insert("y0".into(), num(start.1 + py));
             out.insert("x1".into(), num(end.0 + px));
             out.insert("y1".into(), num(end.1 + py));
-            out.insert("repeat".into(), repeat.into());
         }
         Geometry::Radial { center, radii } => {
             out.insert("kind".into(), "radial".into());
@@ -393,11 +299,9 @@ fn gradient_json(g: &Gradient, (px, py, pw, ph): (f32, f32, f32, f32)) -> Value 
             out.insert("rx".into(), num(radii.0));
             out.insert("ry".into(), num(radii.1));
         }
-        Geometry::Conic { center, from } => {
-            out.insert("kind".into(), "conic".into());
-            out.insert("cx".into(), num(center.0 + px));
-            out.insert("cy".into(), num(center.1 + py));
-            out.insert("from".into(), num(from));
+        Geometry::Conic { .. } => {
+            // Snapshot admission (`contract/cli/src/snapshot/values.rs`) refuses conic gradients.
+            return Value::Null;
         }
     }
 
@@ -423,6 +327,15 @@ fn gradient_json(g: &Gradient, (px, py, pw, ph): (f32, f32, f32, f32)) -> Value 
             .map(|s| json!({ "at": num(s.at / 100.0), "color": color_json(s.color) }))
             .collect();
         out.insert("stops".into(), Value::Array(stops));
+        if ramp
+            .interpolation(false)
+            .is_some_and(|i| i.css() == "in srgb-linear")
+            || ramp
+                .interpolation(true)
+                .is_some_and(|i| i.css() == "in srgb-linear")
+        {
+            out.insert("srgbLinear".into(), true.into());
+        }
     }
     Value::Object(out)
 }
@@ -462,6 +375,17 @@ fn image_json(
     let x_pct = (pos.x.at_basis(&env, 100.0) - x_px) / 100.0;
     let y_px = pos.y.at_basis(&env, 0.0);
     let y_pct = (pos.y.at_basis(&env, 100.0) - y_px) / 100.0;
+    let compare_css = |d: &Dimension| -> Value {
+        if let Dimension::Compare(c) = d {
+            let mut css = String::new();
+            c.css(&mut css);
+            Value::String(css)
+        } else {
+            Value::Null
+        }
+    };
+    let x_expr = compare_css(&pos.x);
+    let y_expr = compare_css(&pos.y);
 
     let text_color = n.computed_row(StyleId::TextColor, |st| st.text_color);
     let color = s.tint_color.unwrap_or(text_color);
@@ -478,6 +402,9 @@ fn image_json(
         "position".into(),
         json!([num(x_pct), num(x_px), num(y_pct), num(y_px)]),
     );
+    if !x_expr.is_null() || !y_expr.is_null() {
+        out.insert("posExpr".into(), json!([x_expr, y_expr]));
+    }
     if content_radii.iter().any(|&(rx, ry)| rx > 0.0 || ry > 0.0) {
         out.insert(
             "contentRadii".into(),
@@ -521,8 +448,6 @@ fn image_json(
                 );
             }
         }
-    } else if s.mask.has(StyleId::TintColor) {
-        out.insert("tint".into(), color_json(color));
     }
     Value::Object(out)
 }
@@ -606,12 +531,22 @@ fn access(n: &NodeRef<'_>, out: &mut Map<String, Value>) {
     }
     let level = n
         .props
-        .str(PropId::AccessibilityHeadingLevel)
-        .and_then(|l| l.parse::<u8>().ok());
+        .get(PropId::AccessibilityHeadingLevel)
+        .and_then(|v| match v {
+            PropValue::Int(i) if (1..=6).contains(i) => Some(*i as u8),
+            PropValue::Float(f) if f.is_finite() && (1.0..=6.0).contains(f) => Some(*f as u8),
+            PropValue::Str(s) => s.parse::<u8>().ok().filter(|l| (1..=6).contains(l)),
+            _ => None,
+        });
     if let Some(level) = level {
         out.insert("heading".into(), level.into());
     }
-    if n.props.str(PropId::AccessibilityElementsHidden) == Some("true") {
+    let hidden = match n.props.get(PropId::AccessibilityElementsHidden) {
+        Some(PropValue::Bool(b)) => *b,
+        Some(PropValue::Str(s)) => s == "true",
+        _ => false,
+    };
+    if hidden {
         out.insert("hidden".into(), true.into());
     }
 }
@@ -709,7 +644,7 @@ fn lines(
                 let color = run_info.map(|(c, _)| c);
                 let dec =
                     run_info.map_or(inherited_dec, |(_, d)| d) | (r.mark & (UNDERLINE | STRIKE));
-                let (family, font_asset) = resolve_font(plan, r.family, r.weight, r.italic);
+                let family = resolve_font(plan, r.family);
                 let mut item = Map::new();
                 item.insert("x".into(), num(left + from));
                 item.insert("width".into(), num(to - from));
@@ -729,9 +664,6 @@ fn lines(
                 }
                 if family != "sans-serif" {
                     item.insert("family".into(), family.into());
-                }
-                if let Some(asset) = font_asset {
-                    item.insert("fontAsset".into(), asset.into());
                 }
                 Some(Value::Object(item))
             })
@@ -798,75 +730,24 @@ fn run_meta(kernel: &Kernel, n: &NodeRef<'_>, inherited_dec: u8, out: &mut Vec<(
 }
 
 /// Resolve a plan font stack id into its generic family (`sans-serif`, `serif`,
-/// `monospace`) and, when the stack names a bundled `@font-face`, the best
-/// matching face's asset source path for `(weight, italic)`.
-fn resolve_font<'a>(
-    plan: &'a Plan,
-    family_index: u16,
-    weight: u16,
-    italic: bool,
-) -> (&'static str, Option<&'a str>) {
+/// `monospace`). Bundled `@font-face` faces are refused by snapshot admission.
+fn resolve_font(plan: &Plan, family_index: u16) -> &'static str {
     let Some(stack) = plan.stacks.get(family_index as usize) else {
-        return ("sans-serif", None);
+        return "sans-serif";
     };
-    let mut generic: Option<&'static str> = None;
-    let mut asset: Option<&'a str> = None;
     for member_id in stack.members.iter() {
         let member = plan.stack_member(member_id);
         match member.kind {
-            StackMemberKind::Family => {
-                if asset.is_none() {
-                    if let Some(fid) = member.family {
-                        let fam = plan.familie(fid);
-                        if fam.faces.len > 0 {
-                            let best = fam.faces.iter().map(|i| plan.face(i)).min_by_key(|face| {
-                                let style_penalty = u32::from(face.italic != italic) * 1000;
-                                let weight_dist =
-                                    if weight >= face.weight && weight <= face.weight_max {
-                                        0
-                                    } else {
-                                        u32::from(weight.abs_diff(face.weight))
-                                            .min(u32::from(weight.abs_diff(face.weight_max)))
-                                    };
-                                style_penalty + weight_dist
-                            });
-                            if let Some(face) = best {
-                                asset = Some(plan.str(face.source));
-                            }
-                        }
-                    }
-                }
-            }
-            StackMemberKind::Serif | StackMemberKind::UiSerif => {
-                generic.get_or_insert("serif");
-            }
-            StackMemberKind::Monospace | StackMemberKind::UiMonospace => {
-                generic.get_or_insert("monospace");
-            }
+            StackMemberKind::Serif | StackMemberKind::UiSerif => return "serif",
+            StackMemberKind::Monospace | StackMemberKind::UiMonospace => return "monospace",
             StackMemberKind::SansSerif
             | StackMemberKind::UiSansSerif
             | StackMemberKind::SystemUi
-            | StackMemberKind::UiRounded => {
-                generic.get_or_insert("sans-serif");
-            }
+            | StackMemberKind::UiRounded => return "sans-serif",
+            StackMemberKind::Family => {}
         }
     }
-    (generic.unwrap_or("sans-serif"), asset)
-}
-
-fn path_ops_json(ops: &[PathOp]) -> Value {
-    Value::Array(
-        ops.iter()
-            .map(|op| match *op {
-                PathOp::Move(x, y) => json!(["M", num(x), num(y)]),
-                PathOp::Line(x, y) => json!(["L", num(x), num(y)]),
-                PathOp::Cubic(a, b, c, d, x, y) => {
-                    json!(["C", num(a), num(b), num(c), num(d), num(x), num(y)])
-                }
-                PathOp::Close => json!(["Z"]),
-            })
-            .collect(),
-    )
+    "sans-serif"
 }
 
 fn svg_path_json(path: &exact_kernel::svg::Path) -> Value {

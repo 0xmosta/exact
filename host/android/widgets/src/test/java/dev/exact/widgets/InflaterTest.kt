@@ -27,12 +27,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.nio.file.Files
 
 /** Snapshot trees, in the shape `host/painted/src/snapshot/tree.rs` writes, inflated and applied as a launcher does. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class InflaterTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val now = 1_000_000.0
@@ -56,8 +58,9 @@ class InflaterTest {
     private fun root(children: String, more: String = "") =
         Node.parse(JSONObject("""{"x":0,"y":0,"w":126,"h":126,"background":{"m":3,"a":100}$more,"children":[$children]}"""))
 
-    private fun apply(node: Node, appId: String? = null): View =
-        Inflater(context, links, now, elapsed, appId = appId).widget(node, Widgets.INSET).apply(context, FrameLayout(context))
+    private fun apply(node: Node, appId: String? = null, keyguard: Boolean = false): View =
+        Inflater(context, links, now, elapsed, appId = appId, keyguard = keyguard)
+            .widget(node, Widgets.INSET).apply(context, FrameLayout(context))
 
     private fun all(view: View): List<View> =
         listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { all(view.getChildAt(it)) } else emptyList()
@@ -153,15 +156,15 @@ class InflaterTest {
 
     @Test
     fun gradients_render_on_boxes_and_widget_root() {
-        val linear = """{"kind":"linear","x0":0,"y0":0,"x1":126,"y1":18,"repeat":false,"stops":[
+        val linear = """{"kind":"linear","x0":0,"y0":0,"x1":126,"y1":18,"stops":[
             {"at":0,"color":{"m":0,"a":100}},{"at":1,"color":{"m":12,"a":100}}]}"""
+        val linearSrgbLinear = """{"kind":"linear","x0":0,"y0":0,"x1":126,"y1":18,"srgbLinear":true,"stops":[
+            {"at":0,"color":{"m":0,"a":100}},{"at":1,"color":{"l":-16776961,"d":-16776961}}]}"""
         val radial = """{"kind":"radial","cx":63,"cy":9,"rx":60,"ry":20,"stops":[
             {"at":0,"color":{"l":-65536,"d":-65536}},{"at":1,"color":{"l":0,"d":0}}]}"""
-        val conic = """{"kind":"conic","cx":63,"cy":9,"from":45,"stops":[
-            {"at":0,"color":{"l":-16776961,"d":-16776961}},{"at":1,"color":{"l":-16711936,"d":-16711936}}]}"""
         val view = apply(root(
             box(0f, """"radius":8,"gradients":[$linear,$radial]""") + "," +
-                box(24f, """"radii":[[12,6],[4,4],[12,6],[4,4]],"gradients":[$conic]"""),
+                box(24f, """"radii":[[12,6],[4,4],[12,6],[4,4]],"gradients":[$linearSrgbLinear]"""),
             more = ""","gradients":[$linear]""",
         ))
         assertEquals(View.GONE, view.findViewById<View>(R.id.exact_widget_fill).visibility)
@@ -174,25 +177,17 @@ class InflaterTest {
     }
 
     @Test
-    fun rounded_dashed_dotted_and_multicolor_borders_render_cleanly() {
+    fun rounded_dashed_dotted_and_elliptical_borders_render_cleanly() {
         val rounded = box(0f, """"radius":8,"border":{"width":2,"color":{"m":0,"a":100}}""")
         val dashed = box(24f, """"radius":6,"border":{"width":2,"color":{"m":4,"a":100},"style":"dashed"}""")
-        val multi = box(48f, """"radius":4,"borders":[
-            {"width":2,"color":{"l":-65536,"d":-65536},"style":"solid"},
-            {"width":2,"color":{"l":-16711936,"d":-16711936},"style":"dotted"},
-            {"width":2,"color":{"l":-16776961,"d":-16776961},"style":"dashed"},
-            {"width":0,"color":{"l":0,"d":0},"style":"none"}]""")
-        val singleSide = box(72f, """"borders":[
-            {"width":0,"color":{"l":0,"d":0},"style":"none"},
-            {"width":0,"color":{"l":0,"d":0},"style":"none"},
-            {"width":1,"color":{"m":10,"a":100},"style":"solid"},
-            {"width":0,"color":{"l":0,"d":0},"style":"none"}]""")
-        val view = apply(root("$rounded,$dashed,$multi,$singleSide"))
+        val dotted = box(48f, """"radii":[[12,6],[4,4],[12,6],[4,4]],"border":{"width":2,"color":{"l":-65536,"d":-65536},"style":"dotted"}""")
+        val view = apply(root("$rounded,$dashed,$dotted"))
         val images = all(view.findViewById(R.id.exact_widget_content)).filterIsInstance<ImageView>()
-        assertEquals(4, images.size)
-        // Rounded single-colour border keeps live Material tinting via imageTintList.
+        assertEquals(3, images.size)
+        // Single-colour uniform borders keep live Material tinting via imageTintList.
         assertNotNull(images[0].imageTintList)
         assertNotNull(images[1].imageTintList)
+        assertNotNull(images[2].imageTintList)
     }
 
     @Test
@@ -339,5 +334,174 @@ class InflaterTest {
             {"start":0,"end":4,"x":0,"width":32,"size":16,"color":{"m":4,"a":100}},
             {"start":4,"end":8,"x":32,"width":32,"size":16,"color":{"m":5,"a":100}}]}"""
         assertEquals(listOf("red ", "blue"), texts(apply(root(box(0f, """"lines":[$spaced]""")))))
+    }
+
+    @Test
+    fun keyguard_redacts_private_backgrounds_borders_text_and_links_in_native_and_composited_paths() {
+        val red = 0xFFFF0000.toInt()
+        val green = 0xFF00FF00.toInt()
+        // Native-view path: private red box with green border + private text + public sibling.
+        val nativeNode = root(
+            """{"x":0,"y":0,"w":80,"h":24,"privacy":"private","href":"/secret","background":{"l":$red,"d":$red},
+                "border":{"width":2,"color":{"l":$green,"d":$green}},"lines":[${line("Secret $900")}]},
+               {"x":0,"y":30,"w":80,"h":20,"privacy":"public","lines":[${line("Public label")}]}""",
+            more = ""","privacy":"public"""",
+        )
+        val unlocked = apply(nativeNode, keyguard = false)
+        assertEquals(listOf("Secret $900", "Public label"), texts(unlocked))
+        assertEquals(listOf("/secret"), asked)
+        asked.clear()
+
+        val locked = apply(nativeNode, keyguard = true)
+        assertEquals(listOf("Public label"), texts(locked))
+        assertTrue("private link suppressed on keyguard", asked.isEmpty())
+        assertEquals("Unlock to view", locked.findViewById<View>(android.R.id.background).contentDescription)
+        // No view under exact_widget_content may carry the private red fill or green border tint.
+        val tints = all(locked.findViewById(R.id.exact_widget_content)).filterIsInstance<ImageView>()
+            .mapNotNull { it.imageTintList?.defaultColor }
+        assertFalse("private red background must not survive keyguard", red in tints)
+        assertFalse("private green border must not survive keyguard", green in tints)
+
+        // Composited-subtree path: pixel-level assertion matching Apple's ActivityRegionTests.
+        val compNode = Node.parse(JSONObject("""{"x":0,"y":0,"w":80,"h":40,"opacity":0.8,"privacy":"private",
+            "background":{"l":$red,"d":$red},"border":{"width":4,"color":{"l":$green,"d":$green}},
+            "children":[{"x":4,"y":4,"w":72,"h":20,"lines":[${line("Balance")}]}]}"""))
+        val painter = Painter(context, Inflater.ROLES, 1f)
+        fun countRed(bmp: Bitmap): Int {
+            var n = 0
+            for (py in 0 until bmp.height) for (px in 0 until bmp.width) {
+                val c = bmp.getPixel(px, py)
+                if ((c ushr 24) > 20 && ((c ushr 16) and 0xFF) > ((c and 0xFF) + 100)) n++
+            }
+            return n
+        }
+        fun countGreen(bmp: Bitmap): Int {
+            var n = 0
+            for (py in 0 until bmp.height) for (px in 0 until bmp.width) {
+                val c = bmp.getPixel(px, py)
+                if ((c ushr 24) > 20 && ((c ushr 8) and 0xFF) > (((c ushr 16) and 0xFF) + 100)) n++
+            }
+            return n
+        }
+        val clearBmp = painter.renderSubtree(compNode, 1f, now, keyguard = false, inheritedPublic = false)!!.bitmaps.light
+        val redCount = countRed(clearBmp)
+        val greenCount = countGreen(clearBmp)
+        assertTrue("unlocked composite paints red fill (red=$redCount)", redCount > 100)
+        assertTrue("unlocked composite paints green border (green=$greenCount, red=$redCount, p0_0=${Integer.toHexString(clearBmp.getPixel(0, 0))}, p1_1=${Integer.toHexString(clearBmp.getPixel(1, 1))}, p20_20=${Integer.toHexString(clearBmp.getPixel(20, 20))}, p2_20=${Integer.toHexString(clearBmp.getPixel(2, 20))})", greenCount > 50)
+        val lockedSub = painter.renderSubtree(compNode, 1f, now, keyguard = true, inheritedPublic = false)!!
+        assertTrue(lockedSub.redactedAny)
+        assertEquals("locked composite drops all private red pixels", 0, countRed(lockedSub.bitmaps.light))
+        assertEquals("locked composite drops all private green border pixels", 0, countGreen(lockedSub.bitmaps.light))
+    }
+
+    @Test
+    fun text_only_root_keeps_accessible_text_and_not_silent() {
+        val textRoot = Node.parse(JSONObject("""{"x":0,"y":0,"w":126,"h":40,"background":{"m":3,"a":100},
+            "lines":[${line("Next train in 4 minutes")}]}"""))
+        val view = apply(textRoot)
+        val tv = all(view).filterIsInstance<TextView>().single { it.text.toString() == "Next train in 4 minutes" }
+        assertTrue(tv.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO)
+        assertEquals("Next train in 4 minutes", tv.contentDescription)
+    }
+
+    @Test
+    fun clipped_links_outside_clip_path_are_dropped_and_compositing_handles_overflow_root_opacity_and_indeterminate() {
+        // Triangle clipPath: (20,0) -> (40,40) -> (0,40). Link at (0,0,8,8) is completely clipped away; (16,24,8,8) is inside.
+        val tri = """{"x":0,"y":0,"w":40,"h":40,"background":{"m":0,"a":100},
+            "clipPath":{"evenOdd":false,"ops":[["M",20,0],["L",40,40],["L",0,40],["Z"]]},
+            "children":[
+                {"x":0,"y":0,"w":8,"h":8,"href":"/clipped-away","label":"Ghost"},
+                {"x":16,"y":24,"w":8,"h":8,"href":"/visible","label":"Inside"}]}"""
+        val triView = apply(root(tri))
+        assertEquals(listOf("/visible"), asked)
+        val clickables = all(triView.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
+        assertEquals(1, clickables.size)
+        assertEquals("Inside", clickables[0].contentDescription)
+        asked.clear()
+
+        // Overflow-visible translucent group expands backing bitmap to include overflowing child at x=30..50.
+        val overflowNode = Node.parse(JSONObject("""{"x":0,"y":0,"w":40,"h":20,"opacity":0.5,"background":{"l":-16776961,"d":-16776961},
+            "children":[{"x":30,"y":0,"w":20,"h":20,"background":{"l":-65536,"d":-65536}}]}"""))
+        val painter = Painter(context, Inflater.ROLES, 1f)
+        val sub = painter.renderSubtree(overflowNode, 1f, now)!!
+        assertEquals(50f, sub.width, 0.5f)
+        val px45 = sub.bitmaps.light.getPixel(45, 10)
+        assertTrue("overflowing child pixels rendered past parent width (px=${Integer.toHexString(px45)}, px10=${Integer.toHexString(sub.bitmaps.light.getPixel(10, 10))}, w=${sub.bitmaps.light.width})", (px45 ushr 24) > 0)
+
+        // Indeterminate progress inside translucent overlapping group overlays native indeterminate ProgressBar (not 35%).
+        val indetGroup = """{"x":0,"y":0,"w":100,"h":30,"opacity":0.8,"background":{"m":7,"a":100},
+            "children":[{"x":10,"y":8,"w":80,"h":12,"label":"Syncing","progress":{"value":0,"max":1,"indeterminate":true,"color":{"m":0,"a":100}}}]}"""
+        val indetView = apply(root(indetGroup))
+        val bar = all(indetView.findViewById(R.id.exact_widget_content)).filterIsInstance<ProgressBar>().single()
+        assertTrue("indeterminate progress stays indeterminate inside composited group", bar.isIndeterminate)
+
+        // Root opacity with overlapping children composites into one bitmap (avoiding 0.75 overlap alpha).
+        val opaqueRoot = Node.parse(JSONObject("""{"x":0,"y":0,"w":80,"h":40,"opacity":0.5,"background":{"m":3,"a":100},
+            "children":[
+                {"x":0,"y":0,"w":40,"h":20,"background":{"l":-65536,"d":-65536}},
+                {"x":20,"y":0,"w":40,"h":20,"background":{"l":-16776961,"d":-16776961}}]}"""))
+        val rootComp = apply(opaqueRoot)
+        val contentImages = all(rootComp.findViewById(R.id.exact_widget_content)).filterIsInstance<ImageView>()
+        assertEquals(1, contentImages.size)
+
+        // Triangle-clipped container with a live countdown still composites the clipped backdrop.
+        val timerClip = """{"x":0,"y":0,"w":80,"h":60,"background":{"l":-65536,"d":-65536},
+            "clipPath":{"evenOdd":false,"ops":[["M",40,0],["L",80,60],["L",0,60],["Z"]]},
+            "children":[{"x":28,"y":36,"w":24,"h":16,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]}]}"""
+        val timerView = apply(root(timerClip))
+        val timerImages = all(timerView.findViewById(R.id.exact_widget_content)).filterIsInstance<ImageView>()
+        assertEquals("clipped container still composites despite countdown child", 1, timerImages.size)
+    }
+
+    @Test
+    fun stale_extracted_app_assets_and_symlinked_roots_are_ignored_and_math_object_position_and_rtl_tracking_work() {
+        val appDir = File(context.filesDir, "app").apply { mkdirs() }
+        val staleImg = File(appDir, "assets/stale.png").apply {
+            parentFile!!.mkdirs()
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+        }
+        val done = File(appDir, ".done").apply { writeText("stale-cohort-123") }
+        val outside = File(context.filesDir, "outside-root").apply { mkdirs() }
+        File(outside, "leak.png").writeBytes(byteArrayOf(5, 6, 7, 8))
+        val linkedBase = File(context.filesDir, "data/exact/dev.exact.linked").apply { mkdirs() }
+        val linkedData = File(linkedBase, "data")
+        linkedData.deleteRecursively()
+        Files.createSymbolicLink(linkedData.toPath(), outside.toPath())
+        try {
+            val p = Painter(context, Inflater.ROLES, 1f, appId = "dev.exact.linked")
+            assertNull("stale filesDir/app asset must be ignored when .done mismatches", p.loadConfinedBytes("assets/stale.png"))
+            assertNull("symlinked app:/data root must be refused", p.loadConfinedBytes("app:/data/leak.png"))
+        } finally {
+            linkedData.delete()
+            linkedBase.deleteRecursively()
+            outside.deleteRecursively()
+            done.delete()
+            staleImg.delete()
+        }
+
+        // Nonlinear object-position math evaluation.
+        assertEquals(10f, WidgetAssets.evalLengthExpr("min(100%, 10px)", 50f)!!, 0.01f)
+        assertEquals(12f, WidgetAssets.evalLengthExpr("clamp(4px, 50%, 12px)", 100f)!!, 0.01f)
+        assertEquals(25f, WidgetAssets.evalLengthExpr("calc(50% - 5px)", 60f)!!, 0.01f)
+
+        // srgb-linear gradient produces brighter gamma-decoded midpoint than plain srgb.
+        val painter = Painter(context, Inflater.ROLES, 1f)
+        val srgbGrad = GradientLayer.parse(JSONObject("""{"kind":"linear","x0":0,"y0":0,"x1":100,"y1":0,"stops":[
+            {"at":0,"color":{"l":-65536,"d":-65536}},{"at":1,"color":{"l":-16776961,"d":-16776961}}]}"""))
+        val linGrad = GradientLayer.parse(JSONObject("""{"kind":"linear","x0":0,"y0":0,"x1":100,"y1":0,"srgbLinear":true,"stops":[
+            {"at":0,"color":{"l":-65536,"d":-65536}},{"at":1,"color":{"l":-16776961,"d":-16776961}}]}"""))
+        val midSrgb = painter.renderBackground(100f, 10f, null, listOf(srgbGrad), List(4) { Radius(0f, 0f) }, null, 1f)!!.light.getPixel(50, 5)
+        val midLin = painter.renderBackground(100f, 10f, null, listOf(linGrad), List(4) { Radius(0f, 0f) }, null, 1f)!!.light.getPixel(50, 5)
+        assertTrue("srgb-linear midpoint red channel exceeds srgb (${(midLin ushr 16) and 0xFF} > ${(midSrgb ushr 16) and 0xFF})",
+            ((midLin ushr 16) and 0xFF) > ((midSrgb ushr 16) and 0xFF) + 30)
+        val rtlZero = Line.parse(JSONObject("""{"text":"مرحبا بك","x":0,"top":0,"height":18,"baseline":14,"width":10,"rtl":true,"runs":[
+            {"start":0,"end":5,"x":5,"width":5,"size":16,"letterSpacing":0,"color":{"m":4,"a":100}},
+            {"start":5,"end":8,"x":0,"width":5,"size":16,"letterSpacing":0,"color":{"m":4,"a":100}}]}"""))
+        val rtlMixed = Line.parse(JSONObject("""{"text":"مرحبا بك","x":0,"top":0,"height":18,"baseline":14,"width":10,"rtl":true,"runs":[
+            {"start":0,"end":5,"x":5,"width":5,"size":16,"letterSpacing":0,"color":{"m":4,"a":100}},
+            {"start":5,"end":8,"x":0,"width":5,"size":16,"letterSpacing":8,"color":{"m":4,"a":100}}]}"""))
+        val r0 = painter.renderTextLine(rtlZero, 1f)!!
+        val r1 = painter.renderTextLine(rtlMixed, 1f)!!
+        assertTrue("mixed RTL letter spacing widens rendered bitmap (${r1.width} > ${r0.width})", r1.width > r0.width)
     }
 }

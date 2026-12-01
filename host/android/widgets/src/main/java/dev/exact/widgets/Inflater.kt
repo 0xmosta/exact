@@ -3,6 +3,9 @@ package dev.exact.widgets
 import android.app.PendingIntent
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Matrix
+import android.graphics.Path
+import android.graphics.Region
 import android.graphics.drawable.Icon
 import android.text.SpannableString
 import android.text.Spanned
@@ -15,11 +18,14 @@ import android.view.Gravity
 import android.view.View
 import android.widget.RemoteViews
 import java.io.File
+import java.util.Collections
+import java.util.IdentityHashMap
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Paint the launcher's views cannot draw yet (LLP 1126.003 D2): the render fails, and the provider shows the last good
- * entry or its placeholder rather than drawing the widget otherwise. */
+/** Paint the launcher's views cannot draw yet (LLP 1126.003 D2): the render fails, and the provider shows a fallback or
+ * the last good entry rather than drawing the widget otherwise. */
 internal class Unsupported(what: String) : Exception("not drawn on Android yet: $what")
 
 /** Where a widget's taps go (LLP 1126.003 D6): a link's URL, else the app. */
@@ -32,9 +38,9 @@ internal interface Links {
  * A snapshot tree as `RemoteViews` (LLP 1126.003 D2, D3): every view placed flat in the widget's content by margin and
  * size, nesting only for a box that clips or a link's box; one single-line `TextView` per kernel line and colour, at
  * the kernel's baseline; colour roles as the module's colour resources, which the launcher resolves. Geometry that
- * `RemoteViews` cannot express directly (gradients, rounded/dashed/dotted borders, elliptical/shaped outlines,
- * `clip-path`, symbols, rasters, circular rings, bundled fonts, mid-word/RTL colour changes, and composited opacity
- * groups) renders through [Painter] as live-tinted alpha masks or dual light/dark `Icon`s.
+ * `RemoteViews` cannot express directly (linear/radial gradients, rounded/dashed/dotted borders, elliptical corners,
+ * `clip-path`, symbols, rasters, circular rings, mid-word/RTL colour changes, and composited opacity groups) renders
+ * through [Painter] as live-tinted alpha masks or dual light/dark `Icon`s.
  */
 @android.annotation.TargetApi(31)
 internal class Inflater(
@@ -46,40 +52,75 @@ internal class Inflater(
     appId: String? = null,
     assetRoots: List<File> = emptyList(),
     bitmapBudget: Painter.Budget = Painter.Budget(),
+    private val keyguard: Boolean = false,
+    allowAppStorage: Boolean = true,
+    confinedReader: (File, List<String>) -> ByteArray? = WidgetAssets::readConfinedJvm,
 ) {
     private val pkg = context.packageName
     private val density = context.resources.displayMetrics.density
-    private val painter = Painter(context, ROLES, bitmapScale, appId, assetRoots, bitmapBudget)
+    private val painter = Painter(context, ROLES, bitmapScale, appId, assetRoots, bitmapBudget, allowAppStorage, confinedReader)
     private var linkIndex = 0
+    private var redactedAny = false
 
     /** The widget: [root] laid out at the launcher's size less [inset] a side, the system's content margin. */
     fun widget(root: Node, inset: Float): RemoteViews {
         val views = RemoteViews(pkg, R.layout.exact_widget_root)
-        // The entry's root background (solid or gradient) fills the widget edge-to-edge under its system clip.
-        val rootGradient = if (root.gradients.isNotEmpty()) {
-            val fullW = root.width + 2f * inset
-            val fullH = root.height + 2f * inset
-            painter.renderBackground(
-                fullW, fullH, root.background, root.gradients,
-                List(4) { Radius(0f, 0f) }, null, null, root.opacity, offsetX = inset, offsetY = inset,
-            )
-        } else null
-        if (rootGradient != null) {
-            views.setViewVisibility(R.id.exact_widget_fill, View.GONE)
-            views.setViewVisibility(R.id.exact_widget_fill_picture, View.VISIBLE)
-            setDualBitmap(views, R.id.exact_widget_fill_picture, rootGradient)
-        } else {
+        val rootPublic = root.privacy == "public"
+        val rootRedact = keyguard && !rootPublic
+        val rootComposites = shouldCompositeSubtree(root, depth = 1, isRoot = true)
+        val rootFullBleedComposite = rootComposites && root.clipPath == null && root.opacity < 1f && overlaps(root)
+
+        if (rootComposites && (root.clipPath != null || rootFullBleedComposite)) {
+            // Root background paints inside the single composited bitmap so clip-path or group opacity is atomic.
             views.setViewVisibility(R.id.exact_widget_fill, View.VISIBLE)
             views.setViewVisibility(R.id.exact_widget_fill_picture, View.GONE)
-            // Always reset tint and alpha on exact_widget_fill so reapply() never leaks a previous render's fill/alpha.
-            val bg = root.background ?: Color(3, 100, 0, 0)
-            color(views, R.id.exact_widget_fill, "setImageTintList", bg, root.opacity, forceAlpha = true)
+            color(views, R.id.exact_widget_fill, "setImageTintList", Color(3, 100, 0, 0), 0f, forceAlpha = true)
+        } else if (rootRedact) {
+            if (root.background != null || root.gradients.isNotEmpty()) redactedAny = true
+            views.setViewVisibility(R.id.exact_widget_fill, View.VISIBLE)
+            views.setViewVisibility(R.id.exact_widget_fill_picture, View.GONE)
+            color(views, R.id.exact_widget_fill, "setImageTintList", Color(3, 100, 0, 0), root.opacity, forceAlpha = true)
+        } else {
+            // The entry's root background (solid or gradient) fills the widget edge-to-edge under its system clip.
+            val rootGradient = if (root.gradients.isNotEmpty()) {
+                val fullW = root.width + 2f * inset
+                val fullH = root.height + 2f * inset
+                painter.renderBackground(
+                    fullW, fullH, root.background, root.gradients,
+                    List(4) { Radius(0f, 0f) }, null, root.opacity, offsetX = inset, offsetY = inset,
+                )
+            } else null
+            if (rootGradient != null) {
+                views.setViewVisibility(R.id.exact_widget_fill, View.GONE)
+                views.setViewVisibility(R.id.exact_widget_fill_picture, View.VISIBLE)
+                setDualBitmap(views, R.id.exact_widget_fill_picture, rootGradient)
+            } else {
+                views.setViewVisibility(R.id.exact_widget_fill, View.VISIBLE)
+                views.setViewVisibility(R.id.exact_widget_fill_picture, View.GONE)
+                // Always reset tint and alpha on exact_widget_fill so reapply() never leaks a previous render's fill/alpha.
+                val bg = root.background ?: Color(3, 100, 0, 0)
+                color(views, R.id.exact_widget_fill, "setImageTintList", bg, root.opacity, forceAlpha = true)
+            }
         }
-        // A link at the root takes the whole widget's tap, as `widgetURL` does on iOS.
-        views.setOnClickPendingIntent(android.R.id.background, root.href?.let { links.link(it, linkIndex++) } ?: links.open())
+        // On a locked keyguard, never attach a private root href; taps unlock and open the app.
+        val rootIntent = if (!keyguard || rootPublic) root.href?.let { links.link(it, linkIndex++) } ?: links.open()
+        else links.open()
+        views.setOnClickPendingIntent(android.R.id.background, rootIntent)
         // The launcher reapplies an update to the views it has, where `addView` appends: the content starts empty.
         views.removeAllViews(R.id.exact_widget_content)
-        contents(views, R.id.exact_widget_content, root, inset, inset, 1, 1f, hidden = root.hidden, isRoot = true)
+        if (rootComposites) {
+            if (root.picture.isNotEmpty()) throw Unsupported(root.picture.first())
+            if (root.clipPath?.empty != true) {
+                compositeSubtree(
+                    views, R.id.exact_widget_content, root, inset, inset,
+                    alpha = root.opacity, hidden = root.hidden, isPublic = rootPublic,
+                    fullBleedInset = if (rootFullBleedComposite) inset else 0f,
+                )
+            }
+        } else {
+            contents(views, R.id.exact_widget_content, root, inset, inset, 1, 1f, hidden = root.hidden, isPublic = rootPublic, isRoot = true)
+        }
+        views.setContentDescription(android.R.id.background, if (redactedAny) "Unlock to view" else null)
         return views
     }
 
@@ -92,6 +133,7 @@ internal class Inflater(
         depth: Int,
         opacity: Float,
         hidden: Boolean,
+        isPublic: Boolean,
         isRoot: Boolean = false,
     ) {
         node.picture.firstOrNull()?.let { throw Unsupported(it) }
@@ -100,59 +142,153 @@ internal class Inflater(
         val y = oy + node.y
         val isHidden = hidden || node.hidden
         val alpha = opacity * node.opacity
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> isPublic
+        }
+        val redact = keyguard && !publicNode
 
-        if (!isRoot && shouldCompositeSubtree(node, depth)) {
-            compositeSubtree(parent, parentId, node, x, y, alpha, isHidden)
+        if (!isRoot && shouldCompositeSubtree(node, depth, isRoot = false)) {
+            compositeSubtree(parent, parentId, node, x, y, alpha, isHidden, publicNode)
             return
         }
 
-        if (!isRoot && (node.clip || node.href != null) && depth < MAX_DEPTH) {
+        val activeHref = if (!keyguard || publicNode) node.href else null
+        if (!isRoot && (node.clip || activeHref != null) && depth < MAX_DEPTH) {
             val box = RemoteViews(pkg, if (node.clip) R.layout.exact_widget_box else R.layout.exact_widget_link)
             place(box, R.id.exact_widget_view, x, y, node.width, node.height)
             if (node.clip) box.setViewOutlinePreferredRadius(R.id.exact_widget_view, node.radius, COMPLEX_UNIT_DIP)
-            node.href?.let { box.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
-            val containerLabeled = !isHidden && node.label != null && node.image == null && node.lines.isEmpty() && node.progress == null
+            activeHref?.let { box.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
+            val containerLabeled = !isHidden && !redact && node.label != null && node.image == null && node.lines.isEmpty() && node.progress == null
             if (containerLabeled) box.setContentDescription(R.id.exact_widget_view, node.label)
-            own(box, R.id.exact_widget_view, node, 0f, 0f, depth + 1, alpha, describe = !isHidden && !containerLabeled, hidden = isHidden)
+            own(box, R.id.exact_widget_view, node, 0f, 0f, depth + 1, alpha, describe = !isHidden && !containerLabeled, hidden = isHidden, isPublic = publicNode)
             parent.addView(parentId, box)
             return
         }
-        own(parent, parentId, node, x, y, depth, alpha, describe = !isRoot && !isHidden, hidden = isHidden, isRoot = isRoot)
+        own(parent, parentId, node, x, y, depth, alpha, describe = !isHidden, hidden = isHidden, isPublic = publicNode, isRoot = isRoot)
     }
 
     /** Whether [node] must render offscreen into one composited layer rather than separate child views. */
-    private fun shouldCompositeSubtree(node: Node, depth: Int): Boolean {
-        if (hasLiveChronometer(node)) return false
+    private fun shouldCompositeSubtree(node: Node, depth: Int, isRoot: Boolean): Boolean {
         if (node.opacity < 1f && overlaps(node)) return true
         val hasContent = node.children.isNotEmpty() || node.lines.isNotEmpty() || node.progress != null || node.image != null
-        if (node.clipPath != null && hasContent) return true
+        if (node.clipPath != null && (hasContent || isRoot)) return true
         if (node.clip && !node.hasUniformRoundCorners() && hasContent) return true
-        if (depth >= MAX_DEPTH && (node.clip || node.href != null)) return true
+        if (!isRoot && depth >= MAX_DEPTH && (node.clip || node.href != null)) return true
         return false
-    }
-
-    private fun hasLiveChronometer(node: Node): Boolean {
-        if (node.time != null && isLiveTime(node.time) && node.lines.isNotEmpty()) return true
-        return node.children.any(::hasLiveChronometer)
     }
 
     private fun isLiveTime(time: Time): Boolean =
         (time.format == "timer" || time.format == "countdown") && (time.format == "timer" || time.datetime > nowMs)
 
-    private fun compositeSubtree(parent: RemoteViews, parentId: Int, node: Node, x: Float, y: Float, alpha: Float, hidden: Boolean) {
-        val rendered = painter.renderSubtree(node, alpha / node.opacity.coerceAtLeast(1e-6f), nowMs) ?: return
-        // Exclude descendant link text from the parent image so TalkBack announces nested links once on their overlays.
-        val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true)
-        val layout = if (desc != null || node.href != null) R.layout.exact_widget_image else R.layout.exact_widget_image_silent
+    private class NativeOverlay(
+        val node: Node,
+        val x: Float,
+        val y: Float,
+        val alpha: Float,
+        val hidden: Boolean,
+        val kind: String, // "chronometer" or "indeterminate"
+    )
+
+    private fun compositeSubtree(
+        parent: RemoteViews,
+        parentId: Int,
+        node: Node,
+        x: Float,
+        y: Float,
+        alpha: Float,
+        hidden: Boolean,
+        isPublic: Boolean,
+        fullBleedInset: Float = 0f,
+    ) {
+        val overlays = ArrayList<NativeOverlay>()
+        val skipNodes = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
+        collectNativeOverlays(
+            node, x, y, alpha, hidden, isPublic,
+            clipRect = null, clipPaths = emptyList(), isRoot = true,
+            out = overlays, skipNodes = skipNodes,
+        )
+        val parentAlpha = alpha / node.opacity.coerceAtLeast(1e-6f)
+        val rendered = painter.renderSubtree(
+            node, parentAlpha, nowMs,
+            keyguard = keyguard, inheritedPublic = isPublic,
+            skipOverlayNodes = skipNodes, fullBleedInset = fullBleedInset,
+        ) ?: return
+        if (rendered.redactedAny) redactedAny = true
+        // Exclude descendant link text and redacted content from the parent image so TalkBack announces links once.
+        val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = isPublic)
+        val activeHref = if (!keyguard || isPublic) node.href else null
+        val layout = if (desc != null || activeHref != null) R.layout.exact_widget_image else R.layout.exact_widget_image_silent
         val view = RemoteViews(pkg, layout)
-        place(view, R.id.exact_widget_view, x, y, node.width, node.height)
-        setDualBitmap(view, R.id.exact_widget_view, rendered)
+        place(view, R.id.exact_widget_view, x + rendered.offsetX, y + rendered.offsetY, rendered.width, rendered.height)
+        setDualBitmap(view, R.id.exact_widget_view, rendered.bitmaps)
         if (desc != null) view.setContentDescription(R.id.exact_widget_view, desc)
-        node.href?.let { view.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
+        activeHref?.let { view.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
         parent.addView(parentId, view)
-        // Preserve descendant tap targets over the composited bitmap, clipped to ancestor overflow bounds.
-        val initialClip = if (node.clip) floatArrayOf(x, y, x + node.width, y + node.height) else null
-        addLinkOverlays(parent, parentId, node, x, y, isRoot = true, hidden = hidden, clipRect = initialClip)
+
+        // Overlay unclipped live chronometers & indeterminate progress bars above the composited bitmap.
+        for (ov in overlays) {
+            if (ov.kind == "chronometer") {
+                val time = ov.node.time ?: continue
+                val line = ov.node.lines.firstOrNull() ?: continue
+                parent.addView(parentId, chronometer(line, time, ov.x, ov.y, ov.alpha, ov.hidden, ov.node.label))
+            } else if (ov.kind == "indeterminate") {
+                val prog = ov.node.progress ?: continue
+                renderProgress(parent, parentId, ov.node, prog, ov.x, ov.y, ov.alpha, ov.hidden, ov.node.label)
+            }
+        }
+        // Preserve descendant tap targets over the composited bitmap, clipped to ancestor overflow and clip-path bounds.
+        addLinkOverlays(parent, parentId, node, x, y, isRoot = true, hidden = hidden, isPublic = isPublic, clipRect = null, clipPaths = emptyList())
+    }
+
+    /** Collect unclipped live chronometers and indeterminate progress bars that can overlay a composited subtree natively. */
+    private fun collectNativeOverlays(
+        node: Node,
+        ox: Float,
+        oy: Float,
+        accumAlpha: Float,
+        hidden: Boolean,
+        inheritedPublic: Boolean,
+        clipRect: FloatArray?,
+        clipPaths: List<Path>,
+        isRoot: Boolean,
+        out: MutableList<NativeOverlay>,
+        skipNodes: MutableSet<Node>,
+    ) {
+        if (node.clipPath?.empty == true) return
+        val x = if (isRoot) ox else ox + node.x
+        val y = if (isRoot) oy else oy + node.y
+        val alpha = if (isRoot) accumAlpha else accumAlpha * node.opacity
+        val isHidden = hidden || node.hidden
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> inheritedPublic
+        }
+        val redact = keyguard && !publicNode
+        val nextPaths = appendClipPath(clipPaths, node.clipPath, x, y)
+
+        if (!redact) {
+            val countdown = node.time?.takeIf(::isLiveTime)
+            if (countdown != null && node.lines.isNotEmpty() && alpha >= 0.999f &&
+                boxInsideClips(x, y, x + node.width, y + node.height, clipRect, nextPaths)
+            ) {
+                skipNodes.add(node)
+                out.add(NativeOverlay(node, x, y, alpha, isHidden, "chronometer"))
+            }
+            if (node.progress?.indeterminate == true &&
+                boxInsideClips(x, y, x + node.width, y + node.height, clipRect, nextPaths)
+            ) {
+                skipNodes.add(node)
+                out.add(NativeOverlay(node, x, y, alpha, isHidden, "indeterminate"))
+            }
+        }
+
+        val childClip = intersectRect(clipRect, if (node.clip) floatArrayOf(x, y, x + node.width, y + node.height) else null)
+        for (child in node.children) {
+            collectNativeOverlays(child, x, y, alpha, isHidden, publicNode, childClip, nextPaths, isRoot = false, out = out, skipNodes = skipNodes)
+        }
     }
 
     private fun addLinkOverlays(
@@ -163,48 +299,136 @@ internal class Inflater(
         oy: Float,
         isRoot: Boolean,
         hidden: Boolean,
+        isPublic: Boolean,
         clipRect: FloatArray?,
+        clipPaths: List<Path>,
     ) {
         if (node.clipPath?.empty == true) return
         val x = if (isRoot) ox else ox + node.x
         val y = if (isRoot) oy else oy + node.y
         val isHidden = hidden || node.hidden
-        if (!isRoot && node.href != null) {
-            var left = x
-            var top = y
-            var right = x + node.width
-            var bottom = y + node.height
-            if (clipRect != null) {
-                left = maxOf(left, clipRect[0])
-                top = maxOf(top, clipRect[1])
-                right = minOf(right, clipRect[2])
-                bottom = minOf(bottom, clipRect[3])
-            }
-            if (right > left && bottom > top) {
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> isPublic
+        }
+        val nextPaths = appendClipPath(clipPaths, node.clipPath, x, y)
+        val allowHref = !keyguard || publicNode
+
+        if (!isRoot && allowHref && node.href != null) {
+            val clipped = clipHitRect(x, y, x + node.width, y + node.height, clipRect, nextPaths)
+            if (clipped != null) {
                 val hit = RemoteViews(pkg, R.layout.exact_widget_link)
-                place(hit, R.id.exact_widget_view, left, top, right - left, bottom - top)
+                place(hit, R.id.exact_widget_view, clipped[0], clipped[1], clipped[2] - clipped[0], clipped[3] - clipped[1])
                 hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(node.href, linkIndex++))
-                if (!isHidden) subtreeDescription(node)?.let { hit.setContentDescription(R.id.exact_widget_view, it) }
+                if (!isHidden) subtreeDescription(node, inheritedPublic = publicNode)?.let { hit.setContentDescription(R.id.exact_widget_view, it) }
                 parent.addView(parentId, hit)
             }
         }
-        val childClip = if (node.clip) {
-            if (clipRect == null) floatArrayOf(x, y, x + node.width, y + node.height)
-            else floatArrayOf(maxOf(clipRect[0], x), maxOf(clipRect[1], y), minOf(clipRect[2], x + node.width), minOf(clipRect[3], y + node.height))
-        } else clipRect
-        for (child in node.children) addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, clipRect = childClip)
+        val childClip = intersectRect(clipRect, if (node.clip) floatArrayOf(x, y, x + node.width, y + node.height) else null)
+        for (child in node.children) {
+            addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, isPublic = publicNode, clipRect = childClip, clipPaths = nextPaths)
+        }
     }
 
-    private fun subtreeDescription(node: Node, skipChildLinks: Boolean = false, isRoot: Boolean = true): String? {
+    private fun appendClipPath(existing: List<Path>, clip: ClipPath?, x: Float, y: Float): List<Path> {
+        if (clip == null || clip.empty || clip.ops.isEmpty()) return existing
+        val p = painter.buildPath(clip.ops)
+        p.fillType = if (clip.evenOdd) Path.FillType.EVEN_ODD else Path.FillType.WINDING
+        val m = Matrix()
+        m.setTranslate(x, y)
+        p.transform(m)
+        return existing + p
+    }
+
+    private fun intersectRect(a: FloatArray?, b: FloatArray?): FloatArray? {
+        if (a == null) return b
+        if (b == null) return a
+        return floatArrayOf(maxOf(a[0], b[0]), maxOf(a[1], b[1]), minOf(a[2], b[2]), minOf(a[3], b[3]))
+    }
+
+    /** Intersect a link rect with rectangular overflow clip and every active `clipPath` via `Region`. */
+    private fun clipHitRect(l: Float, t: Float, r: Float, b: Float, clipRect: FloatArray?, clipPaths: List<Path>): FloatArray? {
+        var left = l; var top = t; var right = r; var bottom = b
+        if (clipRect != null) {
+            left = maxOf(left, clipRect[0]); top = maxOf(top, clipRect[1])
+            right = minOf(right, clipRect[2]); bottom = minOf(bottom, clipRect[3])
+        }
+        if (right <= left || bottom <= top) return null
+        if (clipPaths.isEmpty()) return floatArrayOf(left, top, right, bottom)
+        var region = Region(
+            (left * HIT_SCALE).roundToInt(), (top * HIT_SCALE).roundToInt(),
+            (right * HIT_SCALE).roundToInt(), (bottom * HIT_SCALE).roundToInt(),
+        )
+        if (region.isEmpty) return null
+        val scaleMatrix = Matrix().apply { setScale(HIT_SCALE, HIT_SCALE) }
+        for (cp in clipPaths) {
+            val scaled = Path(cp)
+            scaled.transform(scaleMatrix)
+            val next = Region()
+            next.setPath(scaled, region)
+            region = next
+            if (region.isEmpty) return null
+        }
+        val bounds = region.bounds
+        val rl = bounds.left / HIT_SCALE
+        val rt = bounds.top / HIT_SCALE
+        val rr = bounds.right / HIT_SCALE
+        val rb = bounds.bottom / HIT_SCALE
+        return if (rr > rl && rb > rt) floatArrayOf(rl, rt, rr, rb) else null
+    }
+
+    /** Whether a box `[l, t, r, b]` lies completely inside every active overflow clip and `clipPath`. */
+    private fun boxInsideClips(l: Float, t: Float, r: Float, b: Float, clipRect: FloatArray?, clipPaths: List<Path>): Boolean {
+        if (r <= l || b <= t) return false
+        if (clipRect != null && (l < clipRect[0] - 0.5f || t < clipRect[1] - 0.5f || r > clipRect[2] + 0.5f || b > clipRect[3] + 0.5f)) {
+            return false
+        }
+        if (clipPaths.isEmpty()) return true
+        val box = Region(
+            (l * HIT_SCALE).roundToInt(), (t * HIT_SCALE).roundToInt(),
+            (r * HIT_SCALE).roundToInt(), (b * HIT_SCALE).roundToInt(),
+        )
+        if (box.isEmpty) return false
+        val scaleMatrix = Matrix().apply { setScale(HIT_SCALE, HIT_SCALE) }
+        for (cp in clipPaths) {
+            val scaled = Path(cp)
+            scaled.transform(scaleMatrix)
+            val inside = Region()
+            inside.setPath(scaled, box)
+            // If subtracting `inside` from `box` leaves any area, part of the box lies outside the clip path.
+            val outside = Region(box)
+            outside.op(inside, Region.Op.DIFFERENCE)
+            if (!outside.isEmpty) return false
+        }
+        return true
+    }
+
+    private fun subtreeDescription(
+        node: Node,
+        skipChildLinks: Boolean = false,
+        isRoot: Boolean = true,
+        inheritedPublic: Boolean = true,
+    ): String? {
         if (node.hidden || node.clipPath?.empty == true) return null
-        if (skipChildLinks && !isRoot && node.href != null) return null
-        node.label?.let { return it }
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> inheritedPublic
+        }
+        val redact = keyguard && !publicNode
+        if (skipChildLinks && !isRoot && !redact && node.href != null) return null
+        if (!redact) {
+            node.label?.let { return it }
+        }
         val parts = mutableListOf<String>()
-        if (node.lines.isNotEmpty()) {
+        if (!redact && node.lines.isNotEmpty()) {
             val joined = node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
             if (joined.isNotEmpty()) parts.add(joined)
         }
-        for (child in node.children) subtreeDescription(child, skipChildLinks, isRoot = false)?.let { parts.add(it) }
+        for (child in node.children) {
+            subtreeDescription(child, skipChildLinks, isRoot = false, inheritedPublic = publicNode)?.let { parts.add(it) }
+        }
         return parts.joinToString(" ").ifEmpty { null }
     }
 
@@ -219,13 +443,34 @@ internal class Inflater(
         alpha: Float,
         describe: Boolean,
         hidden: Boolean,
+        isPublic: Boolean,
         isRoot: Boolean = false,
     ) {
-        if (!isRoot) {
-            if (node.gradients.isNotEmpty()) {
+        val redact = keyguard && !isPublic
+
+        if (!isRoot && (node.background != null || node.gradients.isNotEmpty())) {
+            if (redact) {
+                redactedAny = true
+                val neutral = Color(4, 15, 0, 0)
+                if (node.hasUniformRoundCorners() && node.clipPath == null) {
+                    val fill = RemoteViews(pkg, R.layout.exact_widget_paint)
+                    place(fill, R.id.exact_widget_view, x, y, node.width, node.height)
+                    fill.setViewOutlinePreferredRadius(R.id.exact_widget_view, node.radius, COMPLEX_UNIT_DIP)
+                    paint(fill, R.id.exact_widget_view, neutral, alpha)
+                    parent.addView(parentId, fill)
+                } else {
+                    painter.renderSolidMask(node)?.let { mask ->
+                        val fill = RemoteViews(pkg, R.layout.exact_widget_image_silent)
+                        place(fill, R.id.exact_widget_view, x, y, node.width, node.height)
+                        setBitmapIcon(fill, R.id.exact_widget_view, mask)
+                        paint(fill, R.id.exact_widget_view, neutral, alpha)
+                        parent.addView(parentId, fill)
+                    }
+                }
+            } else if (node.gradients.isNotEmpty()) {
                 painter.renderBackground(
                     node.width, node.height, node.background, node.gradients,
-                    node.cornerRadii(), node.outline, node.clipPath, alpha,
+                    node.cornerRadii(), node.clipPath, alpha,
                 )?.let { bg ->
                     val fill = RemoteViews(pkg, R.layout.exact_widget_image_silent)
                     place(fill, R.id.exact_widget_view, x, y, node.width, node.height)
@@ -250,124 +495,140 @@ internal class Inflater(
                 }
             }
         }
-        renderBorders(parent, parentId, node, x, y, alpha)
+        if (node.hasBorder()) {
+            if (redact) {
+                redactedAny = true
+            } else {
+                renderBorder(parent, parentId, node, node.border!!, x, y, alpha)
+            }
+        }
 
-        var described = !describe || hidden
-        val description = if (hidden) null else (node.label ?: node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { null })
+        var described = !describe || hidden || redact
+        val description = if (hidden || redact) null else (node.label ?: node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { null })
 
         node.image?.let { img ->
-            renderImage(parent, parentId, node, img, x, y, alpha, hidden, if (!described) node.label else null)
-            if (node.label != null) described = true
+            if (redact) {
+                redactedAny = true
+                val cb = img.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
+                val pill = RemoteViews(pkg, R.layout.exact_widget_paint)
+                place(pill, R.id.exact_widget_view, x + cb[0], y + cb[1], cb[2], cb[3])
+                pill.setViewOutlinePreferredRadius(R.id.exact_widget_view, min(cb[2], cb[3]) * 0.2f, COMPLEX_UNIT_DIP)
+                paint(pill, R.id.exact_widget_view, Color(4, 15, 0, 0), alpha)
+                parent.addView(parentId, pill)
+            } else {
+                renderImage(parent, parentId, node, img, x, y, alpha, hidden, if (!described) node.label else null)
+                if (node.label != null) described = true
+            }
         }
 
         // Contract's countdown stops at zero and its timer is an absolute duration; a `Chronometer` does neither, so it
         // draws a countdown only while its instant is ahead and the kernel's text after (LLP 1126.003 D6).
-        val countdown = node.time?.takeIf(::isLiveTime)
-        for ((i, line) in node.lines.withIndex()) {
-            if (countdown != null && i == 0 && line.runs.isNotEmpty()) {
-                parent.addView(parentId, chronometer(line, countdown, x, y, alpha, hidden, if (!described) node.label else null))
-                described = true
-                continue
+        if (redact && node.lines.isNotEmpty()) {
+            redactedAny = true
+            for (line in node.lines) {
+                val pillH = (line.height * 0.65f).coerceAtLeast(6f)
+                val pillY = line.top + (line.height - pillH) / 2f
+                val pillW = maxOf(line.width, 16f)
+                val pill = RemoteViews(pkg, R.layout.exact_widget_paint)
+                place(pill, R.id.exact_widget_view, x + line.x, y + pillY, pillW, pillH)
+                pill.setViewOutlinePreferredRadius(R.id.exact_widget_view, pillH / 2f, COMPLEX_UNIT_DIP)
+                paint(pill, R.id.exact_widget_view, Color(4, 18, 0, 0), alpha)
+                parent.addView(parentId, pill)
             }
-            if (canRenderNatively(line)) {
-                for (group in groups(line)) {
-                    val shown = spanned(line, group)
-                    val first = group.first()
-                    val letterSpacingEm = if (first.size > 0f) first.letterSpacing / first.size else 0f
-                    val speak = !hidden && !described
-                    val textView = text(shown, group, line.rtl, node.heading != null && speak, silent = !speak, alpha = alpha, letterSpacingEm = letterSpacingEm)
-                    if (speak && description != null) {
-                        textView.setContentDescription(R.id.exact_widget_view, description)
-                    }
-                    if (speak) described = true
-                    val drawn = measure(shown, first.size, line.rtl, letterSpacingEm)
-                    val left = group.minOf { it.x }
-                    val width = group.maxOf { it.x + it.width } - left
-                    place(textView, R.id.exact_widget_view, x + left, y + line.baseline - drawn.baseline,
-                        maxOf(width, drawn.width) + SLACK, drawn.height)
-                    parent.addView(parentId, textView)
+        } else {
+            val countdown = node.time?.takeIf(::isLiveTime)
+            for ((i, line) in node.lines.withIndex()) {
+                if (countdown != null && i == 0 && line.runs.isNotEmpty()) {
+                    parent.addView(parentId, chronometer(line, countdown, x, y, alpha, hidden, if (!described) node.label else null))
+                    described = true
+                    continue
                 }
-            } else {
-                painter.renderTextLine(line, alpha)?.let { rendered ->
-                    val speak = !hidden && !described && description != null
-                    val view = RemoteViews(pkg, if (speak) R.layout.exact_widget_image else R.layout.exact_widget_image_silent)
-                    place(view, R.id.exact_widget_view, x + rendered.x, y + rendered.y, rendered.width, rendered.height)
-                    if (rendered.maskColor != null) {
-                        setBitmapIcon(view, R.id.exact_widget_view, rendered.bitmaps.light)
-                        paint(view, R.id.exact_widget_view, rendered.maskColor, alpha)
-                    } else {
-                        setDualBitmap(view, R.id.exact_widget_view, rendered.bitmaps)
+                if (canRenderNatively(line)) {
+                    for (group in groups(line)) {
+                        val shown = spanned(line, group)
+                        val first = group.first()
+                        val letterSpacingEm = if (first.size > 0f) first.letterSpacing / first.size else 0f
+                        val speak = !hidden && !described
+                        val textView = text(shown, group, line.rtl, node.heading != null && speak, silent = !speak, alpha = alpha, letterSpacingEm = letterSpacingEm)
+                        if (speak && description != null) {
+                            textView.setContentDescription(R.id.exact_widget_view, description)
+                        }
+                        if (speak) described = true
+                        val drawn = measure(shown, first.size, line.rtl, letterSpacingEm)
+                        val left = group.minOf { it.x }
+                        val width = group.maxOf { it.x + it.width } - left
+                        place(textView, R.id.exact_widget_view, x + left, y + line.baseline - drawn.baseline,
+                            maxOf(width, drawn.width) + SLACK, drawn.height)
+                        parent.addView(parentId, textView)
                     }
-                    if (speak) {
-                        view.setContentDescription(R.id.exact_widget_view, description)
-                        described = true
+                } else {
+                    painter.renderTextLine(line, alpha)?.let { rendered ->
+                        val speak = !hidden && !described && description != null
+                        val view = RemoteViews(pkg, if (speak) R.layout.exact_widget_image else R.layout.exact_widget_image_silent)
+                        place(view, R.id.exact_widget_view, x + rendered.x, y + rendered.y, rendered.width, rendered.height)
+                        if (rendered.maskColor != null) {
+                            setBitmapIcon(view, R.id.exact_widget_view, rendered.bitmaps.light)
+                            paint(view, R.id.exact_widget_view, rendered.maskColor, alpha)
+                        } else {
+                            setDualBitmap(view, R.id.exact_widget_view, rendered.bitmaps)
+                        }
+                        if (speak) {
+                            view.setContentDescription(R.id.exact_widget_view, description)
+                            described = true
+                        }
+                        parent.addView(parentId, view)
                     }
-                    parent.addView(parentId, view)
                 }
             }
         }
 
         node.progress?.let { progress ->
-            renderProgress(parent, parentId, node, progress, x, y, alpha, hidden, if (!described) node.label else null)
+            if (redact) {
+                redactedAny = true
+                if (progress.circular) {
+                    painter.renderCircularProgressMask(node.width, node.height, 0f)?.let { mask ->
+                        val view = RemoteViews(pkg, R.layout.exact_widget_image_silent)
+                        place(view, R.id.exact_widget_view, x, y, node.width, node.height)
+                        setBitmapIcon(view, R.id.exact_widget_view, mask)
+                        paint(view, R.id.exact_widget_view, Color(4, 18, 0, 0), alpha)
+                        parent.addView(parentId, view)
+                    }
+                } else {
+                    val h = node.height.coerceAtLeast(2f)
+                    val track = RemoteViews(pkg, R.layout.exact_widget_paint)
+                    place(track, R.id.exact_widget_view, x, y, node.width, h)
+                    track.setViewOutlinePreferredRadius(R.id.exact_widget_view, h / 2f, COMPLEX_UNIT_DIP)
+                    paint(track, R.id.exact_widget_view, Color(4, 18, 0, 0), alpha)
+                    parent.addView(parentId, track)
+                }
+            } else {
+                renderProgress(parent, parentId, node, progress, x, y, alpha, hidden, if (!described) node.label else null)
+            }
         }
-        for (child in node.children) contents(parent, parentId, child, x, y, depth, alpha, hidden)
+        for (child in node.children) contents(parent, parentId, child, x, y, depth, alpha, hidden, isPublic = isPublic)
     }
 
-    private fun renderBorders(parent: RemoteViews, parentId: Int, node: Node, x: Float, y: Float, alpha: Float) {
-        val sides = node.borderSides() ?: return
-        val visible = sides.filter { it.visible() }
-        if (visible.isEmpty()) return
-
-        val uniformSquareSolid = !node.isRounded() && node.outline == null && node.clipPath == null &&
-            sides.all { it.visible() && it.style == "solid" && it.width == sides[0].width && it.color == sides[0].color }
-        if (uniformSquareSolid) {
-            val w = sides[0].width
+    private fun renderBorder(parent: RemoteViews, parentId: Int, node: Node, b: Border, x: Float, y: Float, alpha: Float) {
+        if (!b.visible()) return
+        if (!node.isRounded() && node.clipPath == null && b.style == "solid") {
+            val w = b.width
             for ((ex, ey, ew, eh) in listOf(
                 floatArrayOf(x, y, node.width, w), floatArrayOf(x, y + node.height - w, node.width, w),
                 floatArrayOf(x, y, w, node.height), floatArrayOf(x + node.width - w, y, w, node.height),
             )) {
                 val edge = RemoteViews(pkg, R.layout.exact_widget_paint)
                 place(edge, R.id.exact_widget_view, ex, ey, ew, eh)
-                paint(edge, R.id.exact_widget_view, sides[0].color, alpha)
+                paint(edge, R.id.exact_widget_view, b.color, alpha)
                 parent.addView(parentId, edge)
             }
             return
         }
-
-        val singleSquareSolidSide = !node.isRounded() && node.outline == null && node.clipPath == null &&
-            visible.size == 1 && visible[0].style == "solid"
-        if (singleSquareSolidSide) {
-            val sideIndex = sides.indexOfFirst { it.visible() }
-            val b = sides[sideIndex]
-            val rect = when (sideIndex) {
-                0 -> floatArrayOf(x, y, node.width, b.width)
-                1 -> floatArrayOf(x + node.width - b.width, y, b.width, node.height)
-                2 -> floatArrayOf(x, y + node.height - b.width, node.width, b.width)
-                else -> floatArrayOf(x, y, b.width, node.height)
-            }
-            val edge = RemoteViews(pkg, R.layout.exact_widget_paint)
-            place(edge, R.id.exact_widget_view, rect[0], rect[1], rect[2], rect[3])
-            paint(edge, R.id.exact_widget_view, b.color, alpha)
-            parent.addView(parentId, edge)
-            return
-        }
-
-        val distinctColors = visible.map { it.color }.distinct()
-        if (distinctColors.size == 1) {
-            painter.renderBorderMask(node, sides)?.let { mask ->
-                val view = RemoteViews(pkg, R.layout.exact_widget_image_silent)
-                place(view, R.id.exact_widget_view, x, y, node.width, node.height)
-                setBitmapIcon(view, R.id.exact_widget_view, mask)
-                paint(view, R.id.exact_widget_view, distinctColors[0], alpha)
-                parent.addView(parentId, view)
-            }
-        } else {
-            painter.renderBorders(node, sides, alpha)?.let { dual ->
-                val view = RemoteViews(pkg, R.layout.exact_widget_image_silent)
-                place(view, R.id.exact_widget_view, x, y, node.width, node.height)
-                setDualBitmap(view, R.id.exact_widget_view, dual)
-                parent.addView(parentId, view)
-            }
+        painter.renderBorderMask(node, b)?.let { mask ->
+            val view = RemoteViews(pkg, R.layout.exact_widget_image_silent)
+            place(view, R.id.exact_widget_view, x, y, node.width, node.height)
+            setBitmapIcon(view, R.id.exact_widget_view, mask)
+            paint(view, R.id.exact_widget_view, b.color, alpha)
+            parent.addView(parentId, view)
         }
     }
 
@@ -396,13 +657,11 @@ internal class Inflater(
             return
         }
         if (img.src.startsWith("symbol:")) return
-        val tint = img.tint
-        val bmp = painter.renderRaster(node, img, asTemplateMask = tint != null) ?: return
+        val bmp = painter.renderRaster(node, img) ?: return
         val view = RemoteViews(pkg, layout)
         place(view, R.id.exact_widget_view, x, y, node.width, node.height)
         setBitmapIcon(view, R.id.exact_widget_view, bmp)
-        if (tint != null) paint(view, R.id.exact_widget_view, tint, alpha)
-        else if (alpha < 1f) view.setFloat(R.id.exact_widget_view, "setAlpha", alpha)
+        if (alpha < 1f) view.setFloat(R.id.exact_widget_view, "setAlpha", alpha)
         if (speak) view.setContentDescription(R.id.exact_widget_view, label)
         parent.addView(parentId, view)
     }
@@ -460,7 +719,7 @@ internal class Inflater(
             val y = oy + n.y
             var layers = 0
             if (n.background != null || n.gradients.isNotEmpty()) layers++
-            if (n.borderSides()?.any { it.visible() } == true) layers++
+            if (n.hasBorder()) layers++
             if (n.lines.isNotEmpty()) layers++
             if (n.progress != null) layers++
             if (n.image != null) layers++
@@ -480,7 +739,6 @@ internal class Inflater(
 
     private fun canRenderNatively(line: Line): Boolean {
         if (line.runs.isEmpty()) return true
-        if (line.runs.any { it.fontAsset != null }) return false
         val split = groups(line)
         if (split.size > 1) {
             if (line.rtl) return false
@@ -656,6 +914,30 @@ internal class Inflater(
 
         /** A progress bar's integer steps per unit of its value. */
         private const val SCALE = 1000f
+
+        /** Fixed-point resolution (quarter-dp) for `Region` clip-path hit-testing. */
+        private const val HIT_SCALE = 4f
+
+        /** Account-free fallback view published when a refreshed/invalidated widget fails to render or returns empty. */
+        fun unavailable(context: Context, open: PendingIntent, title: String? = null): RemoteViews {
+            val pkg = context.packageName
+            val views = RemoteViews(pkg, R.layout.exact_widget_root)
+            views.setViewVisibility(R.id.exact_widget_fill, View.VISIBLE)
+            views.setViewVisibility(R.id.exact_widget_fill_picture, View.GONE)
+            views.setColorStateList(R.id.exact_widget_fill, "setImageTintList", ROLES[3])
+            views.setFloat(R.id.exact_widget_fill, "setAlpha", 1f)
+            views.setOnClickPendingIntent(android.R.id.background, open)
+            views.removeAllViews(R.id.exact_widget_content)
+            val label = RemoteViews(pkg, R.layout.exact_widget_text)
+            label.setTextViewTextSize(R.id.exact_widget_view, COMPLEX_UNIT_DIP, 14f)
+            label.setTextViewText(R.id.exact_widget_view, title?.takeIf { it.isNotBlank() } ?: "Unavailable")
+            label.setColorStateList(R.id.exact_widget_view, "setTextColor", ROLES[4])
+            label.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_LEFT, Widgets.INSET, COMPLEX_UNIT_DIP)
+            label.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_TOP, Widgets.INSET, COMPLEX_UNIT_DIP)
+            views.addView(R.id.exact_widget_content, label)
+            views.setContentDescription(android.R.id.background, null)
+            return views
+        }
 
         internal fun styleOf(run: Run): Int {
             val weight = ((run.weight + 50) / 100).coerceIn(1, 9)

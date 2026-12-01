@@ -32,6 +32,27 @@ macro_rules! widgets_jni {
                 $crate::android::bind_assets(env, manager);
             }
 
+            /// Read a regular file at `rel` strictly beneath `base` via handle-based
+            /// `openat(..., O_NOFOLLOW)` confinement, returning null when refused or absent.
+            #[no_mangle]
+            pub unsafe extern "system" fn Java_dev_exact_widgets_Native_readConfined(
+                env: *mut JNIEnv,
+                _class: jclass,
+                base: jbyteArray,
+                rel: jbyteArray,
+            ) -> jbyteArray {
+                let base = $crate::canvas::jni::utf8(env, base);
+                let rel = $crate::canvas::jni::utf8(env, rel);
+                match $crate::snapshot::read_confined(
+                    std::path::Path::new(&base),
+                    &rel,
+                    $crate::snapshot::MAX_CONFINED_BYTES,
+                ) {
+                    Some(bytes) => $crate::canvas::jni::bytes(env, &bytes),
+                    None => std::ptr::null_mut(),
+                }
+            }
+
             $crate::widgets_jni!(@module $module, $separate);
 
             fn plan(kind: &str) -> Option<&'static [u8]> {

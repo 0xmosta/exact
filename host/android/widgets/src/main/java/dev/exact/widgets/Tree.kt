@@ -15,11 +15,7 @@ internal class Node(
     val background: Color?,
     val radius: Float,
     val radii: List<Radius>?,
-    val outline: List<PathCmd>?,
-    val innerOutline: List<PathCmd>?,
-    val midOutline: List<PathCmd>?,
     val border: Border?,
-    val borders: List<Border>?,
     val gradients: List<GradientLayer>,
     val clipPath: ClipPath?,
     val opacity: Float,
@@ -49,11 +45,10 @@ internal class Node(
 
     /** Whether the corners can be expressed by Android's uniform `setViewOutlinePreferredRadius`. */
     fun hasUniformRoundCorners(): Boolean =
-        radii == null && outline == null
+        radii == null
 
-    /** The four border sides (top, right, bottom, left) when any side is visible. */
-    fun borderSides(): List<Border>? =
-        borders ?: border?.let { b -> List(4) { b } }
+    /** Whether this box has a visible border. */
+    fun hasBorder(): Boolean = border?.visible() == true
 
     companion object {
         fun parse(o: JSONObject): Node = Node(
@@ -61,11 +56,7 @@ internal class Node(
             background = o.optJSONObject("background")?.let(Color::parse),
             radius = o.float("radius"),
             radii = o.optJSONArray("radii")?.let(::parseRadii),
-            outline = o.optJSONArray("outline")?.let(::parsePathOps),
-            innerOutline = o.optJSONArray("innerOutline")?.let(::parsePathOps),
-            midOutline = o.optJSONArray("midOutline")?.let(::parsePathOps),
             border = o.optJSONObject("border")?.let(Border::parse),
-            borders = o.optJSONArray("borders")?.objects()?.takeIf { it.size == 4 }?.map(Border::parse),
             gradients = o.optJSONArray("gradients").objects().map(GradientLayer::parse),
             clipPath = o.optJSONObject("clipPath")?.let(ClipPath::parse),
             opacity = if (o.has("opacity")) o.float("opacity") else 1f,
@@ -134,8 +125,7 @@ internal class GradientLayer(
     val cy: Float,
     val rx: Float,
     val ry: Float,
-    val from: Float,
-    val repeat: Boolean,
+    val srgbLinear: Boolean,
     val stops: List<GradientStop>,
     val lightStops: List<FixedStop>,
     val darkStops: List<FixedStop>,
@@ -157,7 +147,7 @@ internal class GradientLayer(
                 kind = o.optString("kind", "linear"),
                 x0 = o.float("x0"), y0 = o.float("y0"), x1 = o.float("x1"), y1 = o.float("y1"),
                 cx = o.float("cx"), cy = o.float("cy"), rx = o.float("rx"), ry = o.float("ry"),
-                from = o.float("from"), repeat = o.optBoolean("repeat"),
+                srgbLinear = o.optBoolean("srgbLinear"),
                 stops = stops, lightStops = lightStops, darkStops = darkStops,
                 solid = o.optJSONObject("color")?.let(Color::parse),
             )
@@ -220,7 +210,6 @@ internal class Run(
     val underline: Boolean = false,
     val strike: Boolean = false,
     val family: String = "sans-serif",
-    val fontAsset: String? = null,
 ) {
     companion object {
         fun parse(o: JSONObject) = Run(
@@ -237,7 +226,6 @@ internal class Run(
             underline = o.optBoolean("underline"),
             strike = o.optBoolean("strike"),
             family = o.optString("family", "sans-serif").ifEmpty { "sans-serif" },
-            fontAsset = o.optString("fontAsset").ifEmpty { null },
         )
     }
 }
@@ -321,23 +309,32 @@ internal class Image(
     val src: String,
     val fit: String,
     val color: Color?,
-    val tint: Color?,
     val contentBox: FloatArray?,
     val contentRadii: List<Radius>?,
     val position: FloatArray,
+    val posExpr: Array<String?>?,
     val symbol: SymbolData?,
 ) {
     companion object {
-        fun parse(o: JSONObject) = Image(
-            src = o.optString("src"),
-            fit = o.optString("fit", "fill").ifEmpty { "fill" },
-            color = o.optJSONObject("color")?.let(Color::parse),
-            tint = o.optJSONObject("tint")?.let(Color::parse),
-            contentBox = o.optJSONArray("contentBox")?.takeIf { it.length() == 4 }?.let { it.floats(4, FloatArray(4)) },
-            contentRadii = o.optJSONArray("contentRadii")?.let(::parseRadii),
-            position = o.optJSONArray("position").floats(4, floatArrayOf(0.5f, 0f, 0.5f, 0f)),
-            symbol = o.optJSONObject("symbol")?.let(SymbolData::parse),
-        )
+        fun parse(o: JSONObject): Image {
+            val exprArr = o.optJSONArray("posExpr")?.takeIf { it.length() == 2 }
+            val posExpr = exprArr?.let { a ->
+                arrayOf(
+                    if (a.isNull(0)) null else a.optString(0).ifEmpty { null },
+                    if (a.isNull(1)) null else a.optString(1).ifEmpty { null },
+                )
+            }
+            return Image(
+                src = o.optString("src"),
+                fit = o.optString("fit", "fill").ifEmpty { "fill" },
+                color = o.optJSONObject("color")?.let(Color::parse),
+                contentBox = o.optJSONArray("contentBox")?.takeIf { it.length() == 4 }?.let { it.floats(4, FloatArray(4)) },
+                contentRadii = o.optJSONArray("contentRadii")?.let(::parseRadii),
+                position = o.optJSONArray("position").floats(4, floatArrayOf(0.5f, 0f, 0.5f, 0f)),
+                posExpr = posExpr,
+                symbol = o.optJSONObject("symbol")?.let(SymbolData::parse),
+            )
+        }
     }
 }
 

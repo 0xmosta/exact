@@ -262,7 +262,7 @@ android {
             res.resolve("xml/exact_widget_$i.xml").writeText("<appwidget-provider xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
                 "    android:minWidth=\"${dp(w)}\" android:minHeight=\"${dp(h)}\" android:targetCellWidth=\"$w\" android:targetCellHeight=\"$h\"\n" +
                 "    android:minResizeWidth=\"${dp(w)}\" android:minResizeHeight=\"${dp(h)}\" android:resizeMode=\"horizontal|vertical\"\n" +
-                "    android:updatePeriodMillis=\"1800000\" android:widgetCategory=\"home_screen\"\n" +
+                "    android:updatePeriodMillis=\"1800000\" android:widgetCategory=\"home_screen|not_keyguard\"\n" +
                 "    android:description=\"@string/exact_widget_${i}_description\"\n" +
                 "    android:initialLayout=\"@layout/exact_widget_${i}_initial\" android:previewLayout=\"@layout/exact_widget_${i}_initial\"" +
                 (if (configured) "\n    android:configure=\"dev.exact.widgets.Configure\" android:widgetFeatures=\"reconfigurable|configuration_optional\"" else "") +

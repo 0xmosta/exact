@@ -173,3 +173,71 @@ component Card
     assert_eq!(run["family"], "serif");
     assert_eq!(run["underline"], true);
 }
+
+#[test]
+fn accessibility_hidden_heading_linear_role_gradient_and_nonlinear_object_position() {
+    let src = r#"shape Props
+  title: string
+component Card
+  props
+    title: string
+  view
+    column gap=4
+      text title role="heading" aria-level=2
+      text "Decorative" aria-hidden=true
+      view width=80 height=20 background-image="linear-gradient(in srgb-linear, AccentColor, #0000ff)"
+      image "assets/cover.png" width=80 height=40 object-fit="contain" object-position="min(100%, 10px) 50%"
+"#;
+    let plan = compile_widget("a11y", src, json!({"title": "Updates"}));
+    let envelope = render_envelope(&plan, "a11y", (200.0, 200.0));
+    let children = envelope["sizes"][0]["root"]["children"].as_array().unwrap();
+    assert_eq!(children[0]["heading"], 2, "{}", children[0]);
+    assert_eq!(children[1]["hidden"], true, "{}", children[1]);
+    assert_eq!(
+        children[2]["gradients"][0]["srgbLinear"], true,
+        "{}",
+        children[2]
+    );
+    let pos_expr = children[3]["image"]["posExpr"].as_array().unwrap();
+    assert_eq!(pos_expr[0], "min(100%, 10px)", "{}", children[3]);
+    assert!(pos_expr[1].is_null(), "{}", children[3]);
+}
+
+#[test]
+fn read_confined_refuses_symlinks_at_root_intermediate_and_leaf_and_enforces_cap() {
+    use exact_painted::snapshot::read_confined;
+    let tmp = std::env::temp_dir().join(format!("exact-confined-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let root = tmp.join("root");
+    let sub = root.join("sub");
+    let outside = tmp.join("outside");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(sub.join("ok.bin"), b"hello").unwrap();
+    std::fs::write(outside.join("secret.bin"), b"secret").unwrap();
+
+    assert_eq!(
+        read_confined(&root, "sub/ok.bin", 64).as_deref(),
+        Some(&b"hello"[..])
+    );
+    assert!(read_confined(&root, "sub/ok.bin", 4).is_none());
+    assert!(read_confined(&root, "../outside/secret.bin", 64).is_none());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let linked_root = tmp.join("linked-root");
+        symlink(&outside, &linked_root).unwrap();
+        assert!(read_confined(&linked_root, "secret.bin", 64).is_none());
+
+        let linked_dir = root.join("escape-dir");
+        symlink(&outside, &linked_dir).unwrap();
+        assert!(read_confined(&root, "escape-dir/secret.bin", 64).is_none());
+
+        let linked_leaf = sub.join("escape.bin");
+        symlink(outside.join("secret.bin"), &linked_leaf).unwrap();
+        assert!(read_confined(&root, "sub/escape.bin", 64).is_none());
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -12,12 +12,9 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.SpannableString
@@ -26,27 +23,30 @@ import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.style.ForegroundColorSpan
+import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.TextAppearanceSpan
-import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
 import java.io.File
-import java.nio.file.Files
+import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Software `Canvas` painter for widget snapshot primitives that `RemoteViews` cannot express natively (LLP 1126.003):
  *
- * - Single-colour geometry (rounded/dashed/dotted borders, elliptical/shaped fills, `symbol:` paths, circular progress
- *   rings, single-colour custom-font text) renders as a white (`#FFFFFFFF`) alpha-mask `Bitmap`, tinted live by the
- *   launcher via `setImageTintList` so Material You dynamic colours and dark mode update without waking `:widgets`.
- * - Multi-colour geometry (CSS linear/radial/conic gradients, multi-colour borders, multi-colour mid-word or RTL text,
- *   composited opacity/clip-path subtrees) renders light and dark `Bitmap`s (or one bitmap when scheme-invariant),
- *   delivered via `RemoteViews.setIcon(..., light, dark)` so the launcher switches dark mode automatically.
+ * - Single-colour geometry (rounded/dashed/dotted borders, elliptical fills, `symbol:` paths, circular progress rings)
+ *   renders as a white (`#FFFFFFFF`) alpha-mask `Bitmap`, tinted live by the launcher via `setImageTintList` so
+ *   Material You dynamic colours and dark mode update without waking `:widgets`.
+ * - Multi-colour geometry (CSS linear/radial gradients, multi-colour mid-word or RTL text, composited opacity/clip-path
+ *   subtrees) renders light and dark `Bitmap`s (or one bitmap when scheme-invariant), delivered via
+ *   `RemoteViews.setIcon(..., light, dark)` so the launcher switches dark mode automatically.
  */
 @TargetApi(31)
 internal class Painter(
@@ -56,6 +56,8 @@ internal class Painter(
     private val appId: String? = null,
     private val assetRoots: List<File> = emptyList(),
     private val budget: Budget = Budget(),
+    private val allowAppStorage: Boolean = true,
+    private val confinedReader: (File, List<String>) -> ByteArray? = WidgetAssets::readConfinedJvm,
 ) {
     /** Shared bitmap memory accumulator across all size variants of one widget update pass. */
     internal class Budget(val maxBytes: Long = MAX_RENDER_BYTES) {
@@ -89,9 +91,26 @@ internal class Painter(
         val height: Float,
     )
 
+    /** A composited subtree bitmap with its visual bounds offset relative to the node's origin (dp). */
+    internal class RenderedSubtree(
+        val bitmaps: DualBitmap,
+        val offsetX: Float,
+        val offsetY: Float,
+        val width: Float,
+        val height: Float,
+        val redactedAny: Boolean,
+    )
+
+    private class LetterSpacingSpan(private val em: Float) : MetricAffectingSpan() {
+        override fun updateDrawState(tp: TextPaint) { tp.letterSpacing = em }
+        override fun updateMeasureState(tp: TextPaint) { tp.letterSpacing = em }
+    }
+
     private val lightContext: Context by lazy { themed(false) }
     private val darkContext: Context by lazy { themed(true) }
-    private val typefaces = HashMap<String, Typeface?>()
+    private val rawBytesCache = HashMap<String, ByteArray?>()
+    private var rawBytesCachedTotal = 0L
+    private var extractedAppFreshCached: Boolean? = null
 
     private fun themed(dark: Boolean): Context {
         val cfg = Configuration(context.resources.configuration)
@@ -122,7 +141,7 @@ internal class Painter(
         val remaining = budget.remaining()
         val estBytes = (rawW * shrink).roundToInt().toLong() * (rawH * shrink).roundToInt().toLong() * 4L
         if (estBytes > remaining && estBytes > 0L) {
-            shrink *= kotlin.math.sqrt(remaining.toDouble() / estBytes.toDouble()).toFloat()
+            shrink *= sqrt(remaining.toDouble() / estBytes.toDouble()).toFloat()
         }
         val w = (rawW * shrink).roundToInt().coerceAtLeast(1)
         val h = (rawH * shrink).roundToInt().coerceAtLeast(1)
@@ -144,11 +163,6 @@ internal class Painter(
     // Geometry & Shapes
     // -------------------------------------------------------------------------
 
-    fun shapePath(width: Float, height: Float, radii: List<Radius>, outline: List<PathCmd>?): Path {
-        if (!outline.isNullOrEmpty()) return buildPath(outline)
-        return roundedRectPath(0f, 0f, width, height, radii)
-    }
-
     fun buildPath(ops: List<PathCmd>): Path {
         val p = Path()
         for (cmd in ops) {
@@ -167,18 +181,22 @@ internal class Painter(
         val p = Path()
         if (w <= 0f || h <= 0f) return p
         val r = reduced(radii, w, h)
+        if (r.all { it.rx <= 0f && it.ry <= 0f }) {
+            p.addRect(x, y, x + w, y + h, Path.Direction.CW)
+            return p
+        }
         val tl = r[0]; val tr = r[1]; val br = r[2]; val bl = r[3]
         val right = x + w
         val bottom = y + h
         p.moveTo(x + tl.rx, y)
         p.lineTo(right - tr.rx, y)
-        p.cubicTo(right - tr.rx * (1f - K), y, right, y + tr.ry * (1f - K), right, y + tr.ry)
+        if (tr.rx > 0f || tr.ry > 0f) p.cubicTo(right - tr.rx * (1f - K), y, right, y + tr.ry * (1f - K), right, y + tr.ry)
         p.lineTo(right, bottom - br.ry)
-        p.cubicTo(right, bottom - br.ry * (1f - K), right - br.rx * (1f - K), bottom, right - br.rx, bottom)
+        if (br.rx > 0f || br.ry > 0f) p.cubicTo(right, bottom - br.ry * (1f - K), right - br.rx * (1f - K), bottom, right - br.rx, bottom)
         p.lineTo(x + bl.rx, bottom)
-        p.cubicTo(x + bl.rx * (1f - K), bottom, x, bottom - bl.ry * (1f - K), x, bottom - bl.ry)
+        if (bl.rx > 0f || bl.ry > 0f) p.cubicTo(x + bl.rx * (1f - K), bottom, x, bottom - bl.ry * (1f - K), x, bottom - bl.ry)
         p.lineTo(x, y + tl.ry)
-        p.cubicTo(x, y + tl.ry * (1f - K), x + tl.rx * (1f - K), y, x + tl.rx, y)
+        if (tl.rx > 0f || tl.ry > 0f) p.cubicTo(x, y + tl.ry * (1f - K), x + tl.rx * (1f - K), y, x + tl.rx, y)
         p.close()
         return p
     }
@@ -209,37 +227,35 @@ internal class Painter(
     }
 
     // -------------------------------------------------------------------------
-    // Box Fills, Gradients & Borders
+    // Box Fills, Gradients & Uniform Borders
     // -------------------------------------------------------------------------
 
-    /** White alpha-mask for a single-colour box fill with elliptical/shaped corners or clip-path. */
+    /** White alpha-mask for a single-colour box fill with elliptical corners or clip-path. */
     fun renderSolidMask(node: Node): Bitmap? = bitmap(node.width, node.height) { canvas ->
         if (!applyClipPath(canvas, node.clipPath)) return@bitmap
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
             style = Paint.Style.FILL
         }
-        canvas.drawPath(shapePath(node.width, node.height, node.cornerRadii(), node.outline), paint)
+        canvas.drawPath(roundedRectPath(0f, 0f, node.width, node.height, node.cornerRadii()), paint)
     }
 
-    /** Multi-layer CSS background (optional base colour + gradients) clipped to shape & clip-path. */
+    /** Multi-layer CSS background (optional base colour + linear/radial gradients) clipped to shape & clip-path. */
     fun renderBackground(
         width: Float,
         height: Float,
         background: Color?,
         gradients: List<GradientLayer>,
         radii: List<Radius>,
-        outline: List<PathCmd>?,
         clipPath: ClipPath?,
         alpha: Float,
         offsetX: Float = 0f,
         offsetY: Float = 0f,
     ): DualBitmap? {
         val schemeAware = background?.isSchemeAware() == true || gradients.any { it.isSchemeAware() }
-        // Smooth gradients need less pixel density than crisp text/icons; capping keeps multi-size RemoteViews lean.
-        val fillScale = if (gradients.isNotEmpty() && clipPath == null && outline == null) GRADIENT_MAX_SCALE else scale
+        val fillScale = if (gradients.isNotEmpty() && clipPath == null) GRADIENT_MAX_SCALE else scale
         return dual(width, height, schemeAware, fillScale) { canvas, dark ->
-            drawBackground(canvas, width, height, background, gradients, radii, outline, clipPath, alpha, dark, offsetX, offsetY)
+            drawBackground(canvas, width, height, background, gradients, radii, clipPath, alpha, dark, offsetX, offsetY)
         }
     }
 
@@ -250,7 +266,6 @@ internal class Painter(
         background: Color?,
         gradients: List<GradientLayer>,
         radii: List<Radius>,
-        outline: List<PathCmd>?,
         clipPath: ClipPath?,
         alpha: Float,
         dark: Boolean,
@@ -262,8 +277,7 @@ internal class Painter(
             canvas.restoreToCount(saved)
             return
         }
-        val shape = shapePath(width, height, radii, outline)
-        canvas.clipPath(shape)
+        canvas.clipPath(roundedRectPath(0f, 0f, width, height, radii))
         if (background != null) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = resolveColor(background, dark, alpha)
@@ -302,7 +316,6 @@ internal class Painter(
             canvas.drawRect(0f, 0f, width, height, paint)
             return
         }
-        val tile = if (layer.repeat) Shader.TileMode.REPEAT else Shader.TileMode.CLAMP
         val shader: Shader = when (layer.kind) {
             "linear" -> {
                 val x0 = layer.x0 + offsetX
@@ -314,7 +327,7 @@ internal class Painter(
                     canvas.drawRect(0f, 0f, width, height, paint)
                     return
                 }
-                LinearGradient(x0, y0, x1, y1, colors, positions, tile)
+                LinearGradient(x0, y0, x1, y1, colors, positions, Shader.TileMode.CLAMP)
             }
             "radial" -> {
                 val rx = layer.rx
@@ -327,21 +340,11 @@ internal class Painter(
                 val cx = layer.cx + offsetX
                 val cy = layer.cy + offsetY
                 RadialGradient(cx, cy, rx, colors, positions, Shader.TileMode.CLAMP).also { s ->
-                    if (kotlin.math.abs(rx - ry) > 1e-4f) {
+                    if (abs(rx - ry) > 1e-4f) {
                         val m = Matrix()
                         m.setScale(1f, ry / rx, cx, cy)
                         s.setLocalMatrix(m)
                     }
-                }
-            }
-            "conic" -> {
-                val cx = layer.cx + offsetX
-                val cy = layer.cy + offsetY
-                SweepGradient(cx, cy, colors, positions).also { s ->
-                    val m = Matrix()
-                    // CSS conic-gradient 0deg is 12 o'clock; Android SweepGradient 0deg is 3 o'clock.
-                    m.setRotate(layer.from - 90f, cx, cy)
-                    s.setLocalMatrix(m)
                 }
             }
             else -> return
@@ -350,7 +353,7 @@ internal class Painter(
         canvas.drawRect(0f, 0f, width, height, paint)
     }
 
-    /** Resolve stops for [dark] and expand transparent edges to match CSS premultiplied interpolation. */
+    /** Resolve stops for [dark], applying CSS `in srgb-linear` resampling for role stops and premultiplied transparent expansion. */
     private fun resolveGradientStops(layer: GradientLayer, dark: Boolean, alpha: Float): Pair<IntArray, FloatArray> {
         val raw: List<Pair<Float, Int>> = if (layer.lightStops.isNotEmpty()) {
             val src = if (dark && layer.darkStops.isNotEmpty()) layer.darkStops else layer.lightStops
@@ -359,7 +362,8 @@ internal class Painter(
                 s.at.coerceIn(0f, 1f) to ((s.argb and 0x00FFFFFF) or (a shl 24))
             }
         } else {
-            layer.stops.map { s -> s.at.coerceIn(0f, 1f) to resolveColor(s.color, dark, alpha) }
+            val resolved = layer.stops.map { s -> s.at.coerceIn(0f, 1f) to resolveColor(s.color, dark, alpha) }
+            if (layer.srgbLinear && resolved.size >= 2) resampleSrgbLinear(resolved) else resolved
         }
         if (raw.isEmpty()) return IntArray(0) to FloatArray(0)
         // Expand transparent stops so unpremultiplied paths never blend through black/grey.
@@ -380,7 +384,6 @@ internal class Painter(
         }
         if (expanded.first().first > 0f) expanded.add(0, 0f to expanded.first().second)
         if (expanded.last().first < 1f) expanded.add(1f to expanded.last().second)
-        // Ensure monotonic positions for Android shaders.
         var lastPos = 0f
         val colors = IntArray(expanded.size)
         val positions = FloatArray(expanded.size)
@@ -393,152 +396,99 @@ internal class Painter(
         return colors to positions
     }
 
-    /** White alpha-mask for a single-colour border (rounded, elliptical, dashed, dotted, or partial sides). */
-    fun renderBorderMask(node: Node, sides: List<Border>): Bitmap? = bitmap(node.width, node.height) { canvas ->
-        if (!applyClipPath(canvas, node.clipPath)) return@bitmap
-        val white = Color(null, 100, android.graphics.Color.WHITE, android.graphics.Color.WHITE)
-        val whiteSides = sides.map { if (it.visible()) it.copy(color = white) else it }
-        drawBorders(canvas, node.width, node.height, node.cornerRadii(), node.outline, node.innerOutline, node.midOutline, whiteSides, 1f, dark = false)
-    }
-
-    /** Multi-colour border rendered into light & dark bitmaps with exact CSS corner-join quadrilaterals. */
-    fun renderBorders(node: Node, sides: List<Border>, alpha: Float): DualBitmap? {
-        val schemeAware = sides.any { it.visible() && it.color.isSchemeAware() }
-        return dual(node.width, node.height, schemeAware) { canvas, dark ->
-            if (!applyClipPath(canvas, node.clipPath)) return@dual
-            drawBorders(canvas, node.width, node.height, node.cornerRadii(), node.outline, node.innerOutline, node.midOutline, sides, alpha, dark)
+    private fun resampleSrgbLinear(stops: List<Pair<Float, Int>>): List<Pair<Float, Int>> {
+        val out = ArrayList<Pair<Float, Int>>(stops.size * 8)
+        for (i in 0 until stops.size - 1) {
+            val (p0, c0) = stops[i]
+            val (p1, c1) = stops[i + 1]
+            out.add(p0 to c0)
+            if (p1 <= p0) continue
+            val a0 = (c0 ushr 24) / 255f
+            val r0 = srgbToLinear(((c0 ushr 16) and 0xFF) / 255f) * a0
+            val g0 = srgbToLinear(((c0 ushr 8) and 0xFF) / 255f) * a0
+            val b0 = srgbToLinear((c0 and 0xFF) / 255f) * a0
+            val a1 = (c1 ushr 24) / 255f
+            val r1 = srgbToLinear(((c1 ushr 16) and 0xFF) / 255f) * a1
+            val g1 = srgbToLinear(((c1 ushr 8) and 0xFF) / 255f) * a1
+            val b1 = srgbToLinear((c1 and 0xFF) / 255f) * a1
+            val steps = 8
+            for (k in 1 until steps) {
+                val t = k.toFloat() / steps
+                val a = a0 + (a1 - a0) * t
+                val argb = if (a <= 1e-6f) {
+                    0
+                } else {
+                    val r = linearToSrgb(((r0 + (r1 - r0) * t) / a).coerceIn(0f, 1f))
+                    val g = linearToSrgb(((g0 + (g1 - g0) * t) / a).coerceIn(0f, 1f))
+                    val b = linearToSrgb(((b0 + (b1 - b0) * t) / a).coerceIn(0f, 1f))
+                    ((a * 255f).roundToInt().coerceIn(0, 255) shl 24) or
+                        ((r * 255f).roundToInt().coerceIn(0, 255) shl 16) or
+                        ((g * 255f).roundToInt().coerceIn(0, 255) shl 8) or
+                        (b * 255f).roundToInt().coerceIn(0, 255)
+                }
+                out.add((p0 + (p1 - p0) * t) to argb)
+            }
         }
+        out.add(stops.last())
+        return out
     }
 
-    private fun drawBorders(
+    private fun srgbToLinear(c: Float): Float =
+        if (c <= 0.04045f) c / 12.92f else ((c + 0.055f) / 1.055f).pow(2.4f)
+
+    private fun linearToSrgb(c: Float): Float =
+        if (c <= 0.0031308f) c * 12.92f else 1.055f * c.pow(1f / 2.4f) - 0.055f
+
+    /** White alpha-mask for a uniform border (rounded, elliptical, dashed, or dotted). */
+    fun renderBorderMask(node: Node, border: Border): Bitmap? = bitmap(node.width, node.height) { canvas ->
+        if (!applyClipPath(canvas, node.clipPath)) return@bitmap
+        drawBorder(canvas, node.width, node.height, node.cornerRadii(), border, android.graphics.Color.WHITE)
+    }
+
+    private fun drawBorder(
         canvas: Canvas,
         width: Float,
         height: Float,
         radii: List<Radius>,
-        outline: List<PathCmd>?,
-        innerOutline: List<PathCmd>?,
-        midOutline: List<PathCmd>?,
-        sides: List<Border>,
-        alpha: Float,
-        dark: Boolean,
+        border: Border,
+        argb: Int,
     ) {
-        if (sides.size != 4 || width <= 0f || height <= 0f) return
-        val w = FloatArray(4) { i -> if (sides[i].visible()) sides[i].width else 0f }
-        if (w.all { it <= 0f }) return
-
+        if (!border.visible() || width <= 0f || height <= 0f) return
+        val bw = border.width
         val outerRadii = reduced(radii, width, height)
-        val ix = w[3]
-        val iy = w[0]
-        val iw = max(0f, width - w[3] - w[1])
-        val ih = max(0f, height - w[0] - w[2])
+        val iw = max(0f, width - 2f * bw)
+        val ih = max(0f, height - 2f * bw)
         val innerRadii = reduced(
-            listOf(
-                Radius(max(0f, outerRadii[0].rx - w[3]), max(0f, outerRadii[0].ry - w[0])),
-                Radius(max(0f, outerRadii[1].rx - w[1]), max(0f, outerRadii[1].ry - w[0])),
-                Radius(max(0f, outerRadii[2].rx - w[1]), max(0f, outerRadii[2].ry - w[2])),
-                Radius(max(0f, outerRadii[3].rx - w[3]), max(0f, outerRadii[3].ry - w[2])),
-            ),
+            outerRadii.map { Radius(max(0f, it.rx - bw), max(0f, it.ry - bw)) },
             iw, ih,
         )
-
-        val outerPath = shapePath(width, height, outerRadii, outline)
-        val innerPath = if (!innerOutline.isNullOrEmpty()) buildPath(innerOutline)
-        else roundedRectPath(ix, iy, iw, ih, innerRadii)
+        val outerPath = roundedRectPath(0f, 0f, width, height, outerRadii)
+        val innerPath = roundedRectPath(bw, bw, iw, ih, innerRadii)
         val ring = Path().apply {
             fillType = Path.FillType.EVEN_ODD
             addPath(outerPath)
             if (iw > 0f && ih > 0f) addPath(innerPath)
         }
-
-        val visibleSolid = (0 until 4).filter { w[it] > 0f && sides[it].style == "solid" }
-        val visiblePattern = (0 until 4).filter { w[it] > 0f && (sides[it].style == "dashed" || sides[it].style == "dotted") }
-        val square = outerRadii.all { it.rx <= 0f && it.ry <= 0f } && outline.isNullOrEmpty()
-        val solidExtend = if (square && width >= w[1] + w[3] && height >= w[0] + w[2]) 0f else 1f
-        val solidQuads = sideQuads(width, height, ix, iy, iw, ih, innerRadii, extend = solidExtend)
-        // Always clip to outerPath so even concave corner-shape inner paths never leak outside the border box.
-        val outerSaved = canvas.save()
-        canvas.clipPath(outerPath)
-
-        // Solid sides: if every visible side is solid and shares one resolved colour, fill the whole ring in one pass.
-        if (visibleSolid.isNotEmpty()) {
-            val resolvedColors = visibleSolid.map { resolveColor(sides[it].color, dark, alpha) }
-            if (visiblePattern.isEmpty() && visibleSolid.size == w.count { it > 0f } && resolvedColors.distinct().size == 1) {
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = resolvedColors[0]
-                    style = Paint.Style.FILL
-                }
-                canvas.drawPath(ring, paint)
-            } else {
-                // Group solid sides by colour so shared corners have no antialiasing seam.
-                val groups = LinkedHashMap<Int, MutableList<Int>>()
-                for (i in visibleSolid.indices) {
-                    val side = visibleSolid[i]
-                    groups.getOrPut(resolvedColors[i]) { mutableListOf() }.add(side)
-                }
-                for ((argb, groupSides) in groups) {
-                    val saved = canvas.save()
-                    val clip = Path()
-                    for (side in groupSides) addQuad(clip, solidQuads[side])
-                    canvas.clipPath(clip)
-                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = argb
-                        style = Paint.Style.FILL
-                    }
-                    canvas.drawPath(ring, paint)
-                    canvas.restoreToCount(saved)
-                }
+        if (border.style == "solid") {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = argb
+                style = Paint.Style.FILL
             }
+            canvas.drawPath(ring, paint)
+            return
         }
-
-        // Patterned (dashed / dotted) sides stroked along the inset centreline inside the border ring + side quad.
-        if (visiblePattern.isNotEmpty()) {
-            val patternQuads = sideQuads(width, height, ix, iy, iw, ih, innerRadii, extend = 0f)
-            val uniformPattern = visiblePattern.size == 4 &&
-                w.all { it == w[0] } &&
-                sides.all { it.style == sides[0].style } &&
-                sides.map { resolveColor(it.color, dark, alpha) }.distinct().size == 1
-
-            val mx = w[3] / 2f
-            val my = w[0] / 2f
-            val mw = max(0f, width - (w[3] + w[1]) / 2f)
-            val mh = max(0f, height - (w[0] + w[2]) / 2f)
-            val midRadii = reduced(
-                List(4) { i -> Radius((outerRadii[i].rx + innerRadii[i].rx) / 2f, (outerRadii[i].ry + innerRadii[i].ry) / 2f) },
-                mw, mh,
-            )
-            val midPath = if (!midOutline.isNullOrEmpty()) buildPath(midOutline)
-            else roundedRectPath(mx, my, mw, mh, midRadii)
-
-            if (uniformPattern) {
-                val saved = canvas.save()
-                canvas.clipPath(ring)
-                canvas.drawPath(midPath, patternPaint(sides[0].style, w[0], resolveColor(sides[0].color, dark, alpha)))
-                canvas.restoreToCount(saved)
-            } else {
-                for (side in visiblePattern) {
-                    val saved = canvas.save()
-                    canvas.clipPath(ring)
-                    val quadClip = Path().also { addQuad(it, patternQuads[side]) }
-                    canvas.clipPath(quadClip)
-                    val bw = w[side]
-                    val paint = patternPaint(sides[side].style, bw, resolveColor(sides[side].color, dark, alpha))
-                    if (outerRadii.any { it.rx > 0f || it.ry > 0f } || !midOutline.isNullOrEmpty()) {
-                        canvas.drawPath(midPath, paint)
-                    } else {
-                        val line = Path()
-                        when (side) {
-                            0 -> { line.moveTo(0f, bw / 2f); line.lineTo(width, bw / 2f) }
-                            1 -> { line.moveTo(width - bw / 2f, 0f); line.lineTo(width - bw / 2f, height) }
-                            2 -> { line.moveTo(0f, height - bw / 2f); line.lineTo(width, height - bw / 2f) }
-                            else -> { line.moveTo(bw / 2f, 0f); line.lineTo(bw / 2f, height) }
-                        }
-                        canvas.drawPath(line, paint)
-                    }
-                    canvas.restoreToCount(saved)
-                }
-            }
-        }
-        canvas.restoreToCount(outerSaved)
+        val half = bw / 2f
+        val mw = max(0f, width - bw)
+        val mh = max(0f, height - bw)
+        val midRadii = reduced(
+            List(4) { i -> Radius((outerRadii[i].rx + innerRadii[i].rx) / 2f, (outerRadii[i].ry + innerRadii[i].ry) / 2f) },
+            mw, mh,
+        )
+        val midPath = roundedRectPath(half, half, mw, mh, midRadii)
+        val saved = canvas.save()
+        canvas.clipPath(ring)
+        canvas.drawPath(midPath, patternPaint(border.style, bw, argb))
+        canvas.restoreToCount(saved)
     }
 
     private fun patternPaint(style: String, width: Float, argb: Int): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -559,69 +509,6 @@ internal class Painter(
             val gap = if (width >= 3f) width else width * 2f
             pathEffect = DashPathEffect(floatArrayOf(dash, gap), 0f)
         }
-    }
-
-    /** Chord-extended corner-join quadrilaterals matching `host/painted/src/paint/border.rs:side_quads`. */
-    private fun sideQuads(
-        w: Float,
-        h: Float,
-        ix: Float,
-        iy: Float,
-        iw: Float,
-        ih: Float,
-        innerRadii: List<Radius>,
-        extend: Float,
-    ): Array<FloatArray> {
-        val ox = floatArrayOf(0f, w, w, 0f)
-        val oy = floatArrayOf(0f, 0f, h, h)
-        val nx = floatArrayOf(ix, ix + iw, ix + iw, ix)
-        val ny = floatArrayOf(iy, iy, iy + ih, iy + ih)
-        val axDir = floatArrayOf(1f, -1f, -1f, 1f)
-        val byDir = floatArrayOf(1f, 1f, -1f, -1f)
-        val jOx = FloatArray(4); val jOy = FloatArray(4)
-        val jPx = FloatArray(4); val jPy = FloatArray(4)
-        for (c in 0 until 4) {
-            val oX = ox[c]; val oY = oy[c]
-            var pX = nx[c]; var pY = ny[c]
-            val r = innerRadii[c]
-            if (r.rx > 0f || r.ry > 0f) {
-                val aX = pX + axDir[c] * r.rx; val aY = pY
-                val bX = pX; val bY = pY + byDir[c] * r.ry
-                lineIntersection(oX, oY, pX, pY, aX, aY, bX, bY)?.let { (hx, hy) -> pX = hx; pY = hy }
-            }
-            val dx = pX - oX; val dy = pY - oY
-            val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-            if (len > 0f && extend > 0f) {
-                val ux = dx / len * extend; val uy = dy / len * extend
-                jOx[c] = oX - ux; jOy[c] = oY - uy
-                jPx[c] = pX + ux; jPy[c] = pY + uy
-            } else {
-                jOx[c] = oX; jOy[c] = oY
-                jPx[c] = pX; jPy[c] = pY
-            }
-        }
-        return Array(4) { side ->
-            val next = (side + 1) % 4
-            floatArrayOf(jOx[side], jOy[side], jPx[side], jPy[side], jPx[next], jPy[next], jOx[next], jOy[next])
-        }
-    }
-
-    private fun lineIntersection(
-        x1: Float, y1: Float, x2: Float, y2: Float,
-        x3: Float, y3: Float, x4: Float, y4: Float,
-    ): Pair<Float, Float>? {
-        val denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
-        if (kotlin.math.abs(denom) < 1e-6f) return null
-        val t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / denom
-        return (x1 + t * (x2 - x1)) to (y1 + t * (y2 - y1))
-    }
-
-    private fun addQuad(path: Path, q: FloatArray) {
-        path.moveTo(q[0], q[1])
-        path.lineTo(q[2], q[3])
-        path.lineTo(q[4], q[5])
-        path.lineTo(q[6], q[7])
-        path.close()
     }
 
     // -------------------------------------------------------------------------
@@ -690,7 +577,7 @@ internal class Painter(
     private class DecodedRaster(val bitmap: Bitmap, val naturalW: Float, val naturalH: Float)
 
     /** Decode and place a raster image (`app:/data|cache|tmp/...` or bundled `assets/...`). */
-    fun renderRaster(node: Node, image: Image, asTemplateMask: Boolean = false): Bitmap? {
+    fun renderRaster(node: Node, image: Image): Bitmap? {
         val cb = image.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
         val cw = cb[2]; val ch = cb[3]
         if (cw <= 0f || ch <= 0f) return null
@@ -698,14 +585,14 @@ internal class Painter(
         return try {
             bitmap(node.width, node.height) { canvas ->
                 if (!applyClipPath(canvas, node.clipPath)) return@bitmap
-                drawRaster(canvas, node, image, decoded, asTemplateMask)
+                drawRaster(canvas, node, image, decoded)
             }
         } finally {
             if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
         }
     }
 
-    private fun drawRaster(canvas: Canvas, node: Node, image: Image, decoded: DecodedRaster, asTemplateMask: Boolean) {
+    private fun drawRaster(canvas: Canvas, node: Node, image: Image, decoded: DecodedRaster) {
         val cb = image.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
         val cx = cb[0]; val cy = cb[1]; val cw = cb[2]; val ch = cb[3]
         if (cw <= 0f || ch <= 0f) return
@@ -722,44 +609,89 @@ internal class Painter(
             else -> cw to ch
         }
         val pos = image.position
-        val dx = cx + pos[1] + pos[0] * (cw - dw)
-        val dy = cy + pos[3] + pos[2] * (ch - dh)
+        val exprX = image.posExpr?.getOrNull(0)
+        val exprY = image.posExpr?.getOrNull(1)
+        val offX = exprX?.let { WidgetAssets.evalLengthExpr(it, cw - dw) } ?: (pos[1] + pos[0] * (cw - dw))
+        val offY = exprY?.let { WidgetAssets.evalLengthExpr(it, ch - dh) } ?: (pos[3] + pos[2] * (ch - dh))
+        val dx = cx + offX
+        val dy = cy + offY
 
         val saved = canvas.save()
         val contentRadii = image.contentRadii ?: List(4) { Radius(0f, 0f) }
-        val clipShape = if (!node.innerOutline.isNullOrEmpty()) buildPath(node.innerOutline)
-        else if (!node.outline.isNullOrEmpty() && node.borderSides()?.any { it.visible() } != true) buildPath(node.outline)
-        else roundedRectPath(cx, cy, cw, ch, contentRadii)
-        canvas.clipPath(clipShape)
-        if (!node.innerOutline.isNullOrEmpty() || !node.outline.isNullOrEmpty()) {
-            canvas.clipRect(cx, cy, cx + cw, cy + ch)
-        }
+        canvas.clipPath(roundedRectPath(cx, cy, cw, ch, contentRadii))
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        if (asTemplateMask) {
-            paint.colorFilter = PorterDuffColorFilter(android.graphics.Color.WHITE, PorterDuff.Mode.SRC_IN)
-        }
         canvas.drawBitmap(decoded.bitmap, null, RectF(dx, dy, dx + dw, dy + dh), paint)
         canvas.restoreToCount(saved)
     }
 
     private fun decodeRaster(src: String, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
         if (src.isEmpty() || src.startsWith("symbol:")) return null
-        val file = resolveConfinedFile(src)
-        if (file != null) {
-            return decodeFile(file, targetW, targetH, fit)
-        }
-        if (!src.startsWith("app:/")) {
-            val assetPath = sanitizeRelativeAsset(src) ?: return null
-            return decodeAsset(assetPath, targetW, targetH, fit)
-        }
-        return null
+        val bytes = readRasterBytes(src) ?: return null
+        return decodeBytes(bytes, targetW, targetH, fit)
     }
 
-    private fun decodeFile(file: File, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
+    /** Read raw raster bytes once per source via handle-based `O_NOFOLLOW` confinement (capped at 8 MiB). */
+    private fun readRasterBytes(src: String): ByteArray? {
+        if (rawBytesCache.containsKey(src)) return rawBytesCache[src]
+        val bytes = loadConfinedBytes(src)
+        if (bytes != null && rawBytesCachedTotal + bytes.size <= WidgetAssets.MAX_RASTER_BYTES) {
+            rawBytesCachedTotal += bytes.size
+            rawBytesCache[src] = bytes
+        } else if (bytes == null) {
+            rawBytesCache[src] = null
+        }
+        return bytes
+    }
+
+    internal fun loadConfinedBytes(src: String): ByteArray? {
+        if (src.isEmpty() || src.contains('\u0000') || src.contains('\\')) return null
+        if (src.startsWith("app:/")) {
+            if (!allowAppStorage) return null
+            val id = appId?.takeIf(WidgetAssets::isSafeAppId) ?: return null
+            val parts = src.removePrefix("app:/").split('/')
+            if (parts.size < 2) return null
+            val rel = parts.drop(1)
+            if (rel.any { it.isEmpty() || it == "." || it == ".." }) return null
+            val (base, fullParts) = when (parts[0]) {
+                "data" -> context.filesDir to (listOf("data", "exact", id, "data") + rel)
+                "cache" -> context.cacheDir to (listOf("exact", id, "cache") + rel)
+                "tmp" -> context.cacheDir to (listOf("exact", id, "temporary") + rel)
+                else -> return null
+            }
+            return confinedReader(base, fullParts)
+        }
+        val relPath = WidgetAssets.sanitizeRelativeAsset(src) ?: return null
+        val relParts = relPath.split('/')
+        for (root in assetRoots) {
+            confinedReader(root, relParts)?.let { return it }
+            if (!relPath.startsWith("assets/")) {
+                confinedReader(root, listOf("assets") + relParts)?.let { return it }
+            }
+        }
+        if (isExtractedAppFresh()) {
+            confinedReader(context.filesDir, listOf("app") + relParts)?.let { return it }
+            if (!relPath.startsWith("assets/")) {
+                confinedReader(context.filesDir, listOf("app", "assets") + relParts)?.let { return it }
+            }
+        }
+        return WidgetAssets.readApkAssetBytes(context, relPath)
+    }
+
+    private fun isExtractedAppFresh(): Boolean {
+        extractedAppFreshCached?.let { return it }
+        val expected = runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            "${info.longVersionCode}-${info.lastUpdateTime}"
+        }.getOrNull() ?: return false.also { extractedAppFreshCached = false }
+        val stamp = confinedReader(context.filesDir, listOf("app", ".done"))?.decodeToString()?.trim()
+        return (stamp == expected).also { extractedAppFreshCached = it }
+    }
+
+    private fun decodeBytes(bytes: ByteArray, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
         var natW = 0
         var natH = 0
         val bmp = runCatching {
-            val source = ImageDecoder.createSource(file)
+            val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 natW = info.size.width
                 natH = info.size.height
@@ -767,34 +699,13 @@ internal class Painter(
             }
         }.getOrNull()
         if (bmp != null) {
-            return DecodedRaster(bmp, if (natW > 0) natW.toFloat() else bmp.width.toFloat(), if (natH > 0) natH.toFloat() else bmp.height.toFloat())
+            return DecodedRaster(
+                bmp,
+                if (natW > 0) natW.toFloat() else bmp.width.toFloat(),
+                if (natH > 0) natH.toFloat() else bmp.height.toFloat(),
+            )
         }
-        return runCatching { decodeFileFallback(file, targetW, targetH, fit) }.getOrNull()
-    }
-
-    private fun decodeAsset(assetPath: String, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
-        val candidates = if (assetPath.startsWith("assets/")) {
-            listOf("app/$assetPath", assetPath, assetPath.removePrefix("assets/"))
-        } else {
-            listOf("app/assets/$assetPath", "app/$assetPath", "assets/$assetPath", assetPath)
-        }
-        val candidate = candidates.firstOrNull { path ->
-            runCatching { context.assets.open(path).close(); true }.getOrDefault(false)
-        } ?: return null
-        var natW = 0
-        var natH = 0
-        val bmp = runCatching {
-            val source = ImageDecoder.createSource(context.assets, candidate)
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                natW = info.size.width
-                natH = info.size.height
-                configureDecoder(decoder, natW, natH, targetW, targetH, fit)
-            }
-        }.getOrNull()
-        if (bmp != null) {
-            return DecodedRaster(bmp, if (natW > 0) natW.toFloat() else bmp.width.toFloat(), if (natH > 0) natH.toFloat() else bmp.height.toFloat())
-        }
-        return runCatching { decodeAssetFallback(candidate, targetW, targetH, fit) }.getOrNull()
+        return runCatching { decodeBytesFallback(bytes, targetW, targetH, fit) }.getOrNull()
     }
 
     private fun configureDecoder(decoder: ImageDecoder, natW: Int, natH: Int, targetW: Float, targetH: Float, fit: String) {
@@ -823,101 +734,41 @@ internal class Painter(
             val shrink = min(maxSide / w, maxSide / h)
             w *= shrink; h *= shrink
         }
+        val remaining = budget.remaining()
+        val estBytes = w.toDouble() * h.toDouble() * 4.0
+        if (estBytes > remaining && estBytes > 0.0) {
+            val shrink = sqrt(remaining.toDouble() / estBytes).toFloat()
+            w *= shrink; h *= shrink
+        }
         decoder.setTargetSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
     }
 
-    private fun decodeFileFallback(file: File, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
+    private fun decodeBytesFallback(bytes: ByteArray, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val sample = computeSampleSize(bounds.outWidth, bounds.outHeight, targetW, targetH, fit)
-        val bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }) ?: return null
         return DecodedRaster(bmp, bounds.outWidth.toFloat(), bounds.outHeight.toFloat())
     }
 
-    private fun decodeAssetFallback(candidate: String, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.assets.open(candidate).use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val sample = computeSampleSize(bounds.outWidth, bounds.outHeight, targetW, targetH, fit)
-        val bmp = context.assets.open(candidate).use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            })
-        } ?: return null
-        return DecodedRaster(bmp, bounds.outWidth.toFloat(), bounds.outHeight.toFloat())
-    }
-
     private fun computeSampleSize(natW: Int, natH: Int, targetW: Float, targetH: Float, fit: String): Int {
         val maxW = if (fit == "none") min(natW, MAX_DIM) else max(1, min(MAX_DIM, ceil(targetW).toInt()))
         val maxH = if (fit == "none") min(natH, MAX_DIM) else max(1, min(MAX_DIM, ceil(targetH).toInt()))
+        val remaining = budget.remaining()
         var sample = 1
         while (natW / sample > MAX_DIM || natH / sample > MAX_DIM ||
+            (natW / sample).toLong() * (natH / sample).toLong() * 4L > remaining ||
             (natW / (sample * 2) >= maxW && natH / (sample * 2) >= maxH)
         ) {
+            if (natW / (sample * 2) < 1 || natH / (sample * 2) < 1) break
             sample *= 2
         }
         return sample
     }
-
-    /** Confine `app:/data|cache|tmp/...` and asset files strictly inside their canonical root (refusing `..` & symlinks). */
-    internal fun resolveConfinedFile(src: String): File? {
-        if (src.contains('\u0000') || src.contains('\\')) return null
-        if (src.startsWith("app:/")) {
-            val id = appId?.takeIf { isSafeAppId(it) } ?: return null
-            val parts = src.removePrefix("app:/").split('/')
-            if (parts.size < 2) return null
-            val root = when (parts[0]) {
-                "data" -> File(context.filesDir, "data/exact/$id/data")
-                "cache" -> File(context.cacheDir, "exact/$id/cache")
-                "tmp" -> File(context.cacheDir, "exact/$id/temporary")
-                else -> return null
-            }
-            val rel = parts.drop(1)
-            return walkConfined(root, rel)
-        }
-        val relPath = sanitizeRelativeAsset(src) ?: return null
-        val relParts = relPath.split('/')
-        val roots = assetRoots + listOf(File(context.filesDir, "app"))
-        for (root in roots) {
-            walkConfined(root, relParts)?.let { return it }
-            if (!relPath.startsWith("assets/")) {
-                walkConfined(root, listOf("assets") + relParts)?.let { return it }
-            }
-        }
-        return null
-    }
-
-    private fun walkConfined(root: File, parts: List<String>): File? {
-        if (parts.isEmpty() || parts.any { it.isEmpty() || it == "." || it == ".." }) return null
-        if (!root.isDirectory) return null
-        val base = runCatching { root.canonicalFile }.getOrNull() ?: return null
-        var current = base
-        for (seg in parts) {
-            current = File(current, seg)
-            if (runCatching { Files.isSymbolicLink(current.toPath()) }.getOrDefault(true)) return null
-        }
-        val resolved = runCatching { current.canonicalFile }.getOrNull() ?: return null
-        val basePrefix = base.path.trimEnd(File.separatorChar) + File.separatorChar
-        if (!resolved.path.startsWith(basePrefix) || !resolved.isFile) return null
-        return resolved
-    }
-
-    private fun sanitizeRelativeAsset(src: String): String? {
-        val cleaned = src.trimStart('/')
-        if (cleaned.isEmpty() || cleaned.contains('\u0000') || cleaned.contains('\\')) return null
-        val parts = cleaned.split('/')
-        if (parts.any { it.isEmpty() || it == "." || it == ".." }) return null
-        return cleaned
-    }
-
-    private fun isSafeAppId(id: String): Boolean =
-        id.isNotEmpty() && id != "." && id != ".." && !id.startsWith('.') && !id.contains("..") &&
-            id.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '.' || it == '-' || it == '_' }
 
     // -------------------------------------------------------------------------
     // Circular Progress Ring
@@ -958,13 +809,39 @@ internal class Painter(
         }
     }
 
+    /** Clipped fallback indicator for an indeterminate progress bar inside a non-rect `clipPath`: an open activity arc. */
+    private fun drawIndeterminateFallback(canvas: Canvas, width: Float, height: Float, argb: Int) {
+        val side = min(width, height)
+        if (side <= 0f) return
+        val stroke = (side * 0.14f).coerceIn(2f, 6f)
+        val inset = stroke / 2f
+        val left = (width - side) / 2f + inset
+        val top = (height - side) / 2f + inset
+        val oval = RectF(left, top, left + side - stroke, top + side - stroke)
+        val baseAlpha = argb ushr 24
+        val rgb = argb and 0x00FFFFFF
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = stroke
+            color = rgb or ((baseAlpha * 0.22f).roundToInt().coerceIn(0, 255) shl 24)
+        }
+        canvas.drawOval(oval, trackPaint)
+        val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = stroke
+            strokeCap = Paint.Cap.ROUND
+            color = argb
+        }
+        canvas.drawArc(oval, -45f, 270f, false, arcPaint)
+    }
+
     // -------------------------------------------------------------------------
-    // Custom-Font & Multi-Colour / RTL Text Line Rendering
+    // Multi-Colour / RTL / Mixed-Tracking Text Line Rendering
     // -------------------------------------------------------------------------
 
     /**
      * Render a kernel text [line] onto a bitmap when native `RemoteViews` `TextView` splitting cannot represent it
-     * (mid-word colour change, multi-colour RTL line, mixed `letter-spacing`, or a bundled `@font-face` asset).
+     * (mid-word colour change, multi-colour RTL line, or mixed `letter-spacing` within one colour group).
      */
     fun renderTextLine(line: Line, alpha: Float): RenderedLine? {
         if (line.text.isEmpty() || line.runs.isEmpty()) return null
@@ -1003,11 +880,9 @@ internal class Painter(
         val runs = line.runs
         if (runs.isEmpty()) return 0f
         val first = runs.first()
-        val firstEm = if (first.size > 0f) first.letterSpacing / first.size else 0f
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = first.size
             typeface = typefaceFor(first)
-            if (firstEm != 0f) letterSpacing = firstEm
             if (first.tabular) fontFeatureSettings = "tnum"
         }
         val spannable = buildLineSpannable(line, first, 1f, dark = false, forceWhite = true)
@@ -1027,13 +902,13 @@ internal class Painter(
             val a = run.start.coerceIn(0, spannable.length)
             val b = run.end.coerceIn(a, spannable.length)
             if (a >= b) continue
-            if (run.fontAsset == null) {
-                spannable.setSpan(TextAppearanceSpan(context, Inflater.styleOf(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } else {
-                spannable.setSpan(TypefaceSpan(typefaceFor(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (first.size > 0f && kotlin.math.abs(run.size - first.size) > 0.01f) {
+            spannable.setSpan(TextAppearanceSpan(context, Inflater.styleOf(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (first.size > 0f && abs(run.size - first.size) > 0.01f) {
                 spannable.setSpan(RelativeSizeSpan(run.size / first.size), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val runEm = if (run.size > 0f) run.letterSpacing / run.size else 0f
+            if (runEm != 0f) {
+                spannable.setSpan(LetterSpacingSpan(runEm), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             val argb = if (forceWhite) android.graphics.Color.WHITE
             else resolveColor(run.color ?: defaultInk, dark, alpha)
@@ -1058,44 +933,14 @@ internal class Painter(
         if (runs.isEmpty()) return
         val defaultInk = Color(4, 100, 0, 0)
         val first = runs.first()
-        val firstEm = if (first.size > 0f) first.letterSpacing / first.size else 0f
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = first.size
             typeface = typefaceFor(first)
-            if (firstEm != 0f) letterSpacing = firstEm
             if (first.tabular) fontFeatureSettings = "tnum"
             color = if (forceWhite) android.graphics.Color.WHITE
             else resolveColor(first.color ?: defaultInk, dark, alpha)
         }
-
-        val uniformLetterSpacing = runs.all { r ->
-            val em = if (r.size > 0f) r.letterSpacing / r.size else 0f
-            kotlin.math.abs(em - firstEm) <= 1e-4f
-        }
-        val uniformFont = runs.all { it.fontAsset == first.fontAsset && it.family == first.family }
-        if (!line.rtl && (!uniformLetterSpacing || !uniformFont)) {
-            // Draw each run at its exact kernel x offset with its own Typeface & letter-spacing.
-            for (run in runs) {
-                val a = run.start.coerceIn(0, line.text.length)
-                val b = run.end.coerceIn(a, line.text.length)
-                val sub = line.text.substring(a, b)
-                if (sub.isEmpty()) continue
-                val rp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                    textSize = run.size
-                    typeface = typefaceFor(run)
-                    letterSpacing = if (run.size > 0f) run.letterSpacing / run.size else 0f
-                    if (run.tabular) fontFeatureSettings = "tnum"
-                    isUnderlineText = run.underline
-                    isStrikeThruText = run.strike
-                    color = if (forceWhite) android.graphics.Color.WHITE
-                    else resolveColor(run.color ?: defaultInk, dark, alpha)
-                }
-                canvas.drawText(sub, originX + (run.x - line.x), baselineY, rp)
-            }
-            return
-        }
-
-        // Single StaticLayout preserves Arabic/Hebrew bidi joining and mid-word kerning across colour boundaries.
+        // Single StaticLayout preserves Arabic/Hebrew bidi joining, mid-word kerning, and per-run LetterSpacingSpan.
         val spannable = buildLineSpannable(line, first, alpha, dark, forceWhite)
         val desired = Layout.getDesiredWidth(spannable, paint) + 2f
         val layoutWidth = ceil(max(maxWidth, desired)).toInt().coerceAtLeast(1)
@@ -1114,11 +959,6 @@ internal class Painter(
     }
 
     private fun typefaceFor(run: Run): Typeface {
-        run.fontAsset?.let { asset ->
-            loadBundledTypeface(asset)?.let { base ->
-                return Typeface.create(base, run.weight.coerceIn(100, 900), run.italic)
-            }
-        }
         val base = when (run.family) {
             "serif" -> Typeface.SERIF
             "monospace" -> Typeface.MONOSPACE
@@ -1127,55 +967,113 @@ internal class Painter(
         return Typeface.create(base, run.weight.coerceIn(100, 900), run.italic)
     }
 
-    private fun loadBundledTypeface(asset: String): Typeface? = typefaces.getOrPut(asset) {
-        resolveConfinedFile(asset)?.let { file ->
-            runCatching { Typeface.createFromFile(file) }.getOrNull()
-        } ?: run {
-            val cleaned = sanitizeRelativeAsset(asset) ?: return@getOrPut null
-            val candidates = if (cleaned.startsWith("assets/")) {
-                listOf("app/$cleaned", cleaned, cleaned.removePrefix("assets/"))
-            } else {
-                listOf("app/assets/$cleaned", "app/$cleaned", "assets/$cleaned", cleaned)
-            }
-            candidates.firstNotNullOfOrNull { path ->
-                runCatching { Typeface.createFromAsset(context.assets, path) }.getOrNull()
-            }
-        }
-    }
-
     // -------------------------------------------------------------------------
     // Full Subtree Compositing (overlapping opacity, clip-path containers, deep trees)
     // -------------------------------------------------------------------------
 
-    fun renderSubtree(node: Node, alpha: Float, nowMs: Double): DualBitmap? {
-        val schemeAware = isSubtreeSchemeAware(node)
-        val decodedRasters = java.util.IdentityHashMap<Node, DecodedRaster>()
-        fun prefetch(n: Node) {
-            val img = n.image
-            if (img != null && img.symbol == null) {
-                val cb = img.contentBox ?: floatArrayOf(0f, 0f, n.width, n.height)
-                decodeRaster(img.src, cb[2] * scale, cb[3] * scale, img.fit)?.let { decodedRasters[n] = it }
+    fun renderSubtree(
+        node: Node,
+        alpha: Float,
+        nowMs: Double,
+        keyguard: Boolean = false,
+        inheritedPublic: Boolean = true,
+        skipOverlayNodes: Set<Node> = emptySet(),
+        fullBleedInset: Float = 0f,
+    ): RenderedSubtree? {
+        val bounds = if (fullBleedInset > 0f) {
+            RectF(-fullBleedInset, -fullBleedInset, node.width + fullBleedInset, node.height + fullBleedInset).also { r ->
+                if (!node.clip && node.clipPath == null) r.union(visualBounds(node))
             }
-            for (c in n.children) prefetch(c)
+        } else {
+            visualBounds(node)
         }
-        prefetch(node)
-        return try {
-            dual(node.width, node.height, schemeAware) { canvas, dark ->
-                drawSubtreeNode(canvas, node, 0f, 0f, alpha, dark, nowMs, isRoot = true, rasters = decodedRasters)
+        if (bounds.width() <= 0f || bounds.height() <= 0f) return null
+        val schemeAware = isSubtreeSchemeAware(node, keyguard, inheritedPublic)
+        var redactedAny = false
+        val bitmaps = dual(bounds.width(), bounds.height(), schemeAware) { canvas, dark ->
+            canvas.save()
+            canvas.translate(-bounds.left, -bounds.top)
+            if (fullBleedInset > 0f) {
+                val rootPublic = node.privacy == "public"
+                val rootRedact = keyguard && !rootPublic
+                val ownAlpha = alpha * node.opacity
+                if (ownAlpha < 1f) {
+                    canvas.saveLayerAlpha(null, (ownAlpha * 255f).roundToInt().coerceIn(0, 255))
+                }
+                val bg = if (rootRedact) Color(3, 100, 0, 0) else (node.background ?: Color(3, 100, 0, 0))
+                val grads = if (rootRedact) emptyList() else node.gradients
+                canvas.save()
+                canvas.translate(-fullBleedInset, -fullBleedInset)
+                drawBackground(
+                    canvas, node.width + 2f * fullBleedInset, node.height + 2f * fullBleedInset,
+                    bg, grads, List(4) { Radius(0f, 0f) }, null, 1f, dark,
+                    offsetX = fullBleedInset, offsetY = fullBleedInset,
+                )
+                canvas.restore()
+                if (drawSubtreeNode(
+                        canvas, node, 0f, 0f, 1f, dark, nowMs,
+                        isRoot = true, keyguard = keyguard, inheritedPublic = inheritedPublic,
+                        skipOverlayNodes = skipOverlayNodes, skipSelfBackground = true, skipSelfAlpha = true,
+                    )
+                ) redactedAny = true
+            } else {
+                if (drawSubtreeNode(
+                        canvas, node, 0f, 0f, alpha, dark, nowMs,
+                        isRoot = true, keyguard = keyguard, inheritedPublic = inheritedPublic,
+                        skipOverlayNodes = skipOverlayNodes,
+                    )
+                ) redactedAny = true
             }
-        } finally {
-            for (d in decodedRasters.values) if (!d.bitmap.isRecycled) d.bitmap.recycle()
-        }
+            canvas.restore()
+        } ?: return null
+        return RenderedSubtree(bitmaps, bounds.left, bounds.top, bounds.width(), bounds.height(), redactedAny)
     }
 
-    private fun isSubtreeSchemeAware(node: Node): Boolean {
+    /** Visual union bounds of [node] in its own coordinate space, expanding across `overflow: visible` descendants. */
+    internal fun visualBounds(node: Node): RectF {
+        val out = RectF(0f, 0f, node.width.coerceAtLeast(0f), node.height.coerceAtLeast(0f))
+        if (node.clip || node.clipPath != null) return out
+        fun expand(n: Node, ox: Float, oy: Float) {
+            val l = ox
+            val t = oy
+            val r = ox + n.width
+            val b = oy + n.height
+            if (r > l && b > t) out.union(l, t, r, b)
+            for (line in n.lines) {
+                val ll = ox + line.x
+                val lt = oy + line.top
+                val lr = ll + max(line.width, line.runs.maxOfOrNull { it.x + it.width }?.minus(line.x) ?: 0f)
+                val lb = lt + line.height
+                if (lr > ll && lb > lt) out.union(ll, lt, lr, lb)
+            }
+            if (n.clip || n.clipPath != null) return
+            for (c in n.children) expand(c, ox + c.x, oy + c.y)
+        }
+        for (line in node.lines) {
+            val ll = line.x
+            val lt = line.top
+            val lr = ll + max(line.width, line.runs.maxOfOrNull { it.x + it.width }?.minus(line.x) ?: 0f)
+            val lb = lt + line.height
+            if (lr > ll && lb > lt) out.union(ll, lt, lr, lb)
+        }
+        for (c in node.children) expand(c, c.x, c.y)
+        return out
+    }
+
+    private fun isSubtreeSchemeAware(node: Node, keyguard: Boolean, inheritedPublic: Boolean): Boolean {
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> inheritedPublic
+        }
+        if (keyguard && !publicNode) return true // Placeholder neutral role adapts to light/dark.
         if (node.background?.isSchemeAware() == true) return true
         if (node.gradients.any { it.isSchemeAware() }) return true
-        if (node.borderSides()?.any { it.visible() && it.color.isSchemeAware() } == true) return true
+        if (node.border?.let { it.visible() && it.color.isSchemeAware() } == true) return true
         if (node.progress?.color?.isSchemeAware() == true) return true
-        if (node.image?.let { (it.symbol != null && it.color == null) || it.color?.isSchemeAware() == true || it.tint?.isSchemeAware() == true } == true) return true
+        if (node.image?.let { (it.symbol != null && it.color == null) || it.color?.isSchemeAware() == true } == true) return true
         if (node.lines.any { l -> l.runs.any { it.color == null || it.color.isSchemeAware() } }) return true
-        return node.children.any(::isSubtreeSchemeAware)
+        return node.children.any { isSubtreeSchemeAware(it, keyguard, publicNode) }
     }
 
     private fun drawSubtreeNode(
@@ -1187,11 +1085,23 @@ internal class Painter(
         dark: Boolean,
         nowMs: Double,
         isRoot: Boolean,
-        rasters: Map<Node, DecodedRaster> = emptyMap(),
-    ) {
+        keyguard: Boolean,
+        inheritedPublic: Boolean,
+        skipOverlayNodes: Set<Node>,
+        skipSelfBackground: Boolean = false,
+        skipSelfAlpha: Boolean = false,
+    ): Boolean {
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> inheritedPublic
+        }
+        val redact = keyguard && !publicNode
+        var redacted = false
+
         val x = if (isRoot) 0f else ox + node.x
         val y = if (isRoot) 0f else oy + node.y
-        val ownAlpha = if (isRoot) parentAlpha * node.opacity else node.opacity
+        val ownAlpha = if (skipSelfAlpha) 1f else if (isRoot) parentAlpha * node.opacity else node.opacity
         val saved = canvas.save()
         canvas.translate(x, y)
         if (ownAlpha < 1f) {
@@ -1199,80 +1109,129 @@ internal class Painter(
         }
         if (!applyClipPath(canvas, node.clipPath)) {
             canvas.restoreToCount(saved)
-            return
+            return false
         }
-        if (node.background != null || node.gradients.isNotEmpty()) {
-            drawBackground(canvas, node.width, node.height, node.background, node.gradients, node.cornerRadii(), node.outline, null, 1f, dark)
+        if (!skipSelfBackground && (node.background != null || node.gradients.isNotEmpty())) {
+            if (redact) {
+                redacted = true
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = resolveColor(Color(4, 15, 0, 0), dark)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawPath(roundedRectPath(0f, 0f, node.width, node.height, node.cornerRadii()), paint)
+            } else {
+                drawBackground(canvas, node.width, node.height, node.background, node.gradients, node.cornerRadii(), null, 1f, dark)
+            }
         }
-        node.borderSides()?.let { sides ->
-            drawBorders(canvas, node.width, node.height, node.cornerRadii(), node.outline, node.innerOutline, node.midOutline, sides, 1f, dark)
+        node.border?.takeIf { it.visible() }?.let { b ->
+            if (redact) {
+                redacted = true
+            } else {
+                drawBorder(canvas, node.width, node.height, node.cornerRadii(), b, resolveColor(b.color, dark))
+            }
         }
         if (node.clip) {
-            val sides = node.borderSides()
-            val bw = FloatArray(4) { i -> if (sides != null && sides[i].visible()) sides[i].width else 0f }
-            val ix = bw[3]
-            val iy = bw[0]
-            val iw = max(0f, node.width - bw[3] - bw[1])
-            val ih = max(0f, node.height - bw[0] - bw[2])
+            val bw = if (!redact && node.border?.visible() == true) node.border.width else 0f
+            val iw = max(0f, node.width - 2f * bw)
+            val ih = max(0f, node.height - 2f * bw)
             val outerR = reduced(node.cornerRadii(), node.width, node.height)
             val innerR = reduced(
-                listOf(
-                    Radius(max(0f, outerR[0].rx - bw[3]), max(0f, outerR[0].ry - bw[0])),
-                    Radius(max(0f, outerR[1].rx - bw[1]), max(0f, outerR[1].ry - bw[0])),
-                    Radius(max(0f, outerR[2].rx - bw[1]), max(0f, outerR[2].ry - bw[2])),
-                    Radius(max(0f, outerR[3].rx - bw[3]), max(0f, outerR[3].ry - bw[2])),
-                ),
+                outerR.map { Radius(max(0f, it.rx - bw), max(0f, it.ry - bw)) },
                 iw, ih,
             )
-            val clipShape = if (!node.innerOutline.isNullOrEmpty()) buildPath(node.innerOutline)
-            else if (!node.outline.isNullOrEmpty() && bw.all { it <= 0f }) buildPath(node.outline)
-            else roundedRectPath(ix, iy, iw, ih, innerR)
-            canvas.clipPath(clipShape)
+            canvas.clipPath(roundedRectPath(bw, bw, iw, ih, innerR))
         }
         node.image?.let { img ->
-            if (img.symbol != null) {
+            if (redact) {
+                redacted = true
+                val cb = img.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = resolveColor(Color(4, 15, 0, 0), dark)
+                    style = Paint.Style.FILL
+                }
+                val r = img.contentRadii ?: List(4) { Radius(min(cb[2], cb[3]) * 0.2f, min(cb[2], cb[3]) * 0.2f) }
+                canvas.drawPath(roundedRectPath(cb[0], cb[1], cb[2], cb[3], r), paint)
+            } else if (img.symbol != null) {
                 val argb = resolveColor(img.color ?: Color(4, 100, 0, 0), dark)
                 drawSymbol(canvas, node, img, img.symbol, argb)
             } else {
-                rasters[node]?.let { decoded ->
-                    val tint = img.tint?.let { resolveColor(it, dark) }
-                    if (tint != null) {
-                        val savedImg = canvas.saveLayer(0f, 0f, node.width, node.height, null)
-                        drawRaster(canvas, node, img, decoded, asTemplateMask = true)
-                        canvas.drawColor(tint, PorterDuff.Mode.SRC_IN)
-                        canvas.restoreToCount(savedImg)
-                    } else {
-                        drawRaster(canvas, node, img, decoded, asTemplateMask = false)
+                val cb = img.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
+                val decoded = decodeRaster(img.src, cb[2] * scale, cb[3] * scale, img.fit)
+                if (decoded != null) {
+                    try {
+                        drawRaster(canvas, node, img, decoded)
+                    } finally {
+                        if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
                     }
                 }
             }
         }
         node.progress?.let { prog ->
-            val argb = resolveColor(prog.color, dark)
-            val frac = if (prog.indeterminate) 0.35f else prog.fraction(nowMs)
-            if (prog.circular) {
-                drawCircularProgress(canvas, node.width, node.height, frac, argb)
-            } else {
-                val h = node.height.coerceAtLeast(2f)
-                val r = h / 2f
-                val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = (argb and 0x00FFFFFF) or (((argb ushr 24) * 0.22f).roundToInt().coerceIn(0, 255) shl 24)
+            if (redact) {
+                redacted = true
+                val argb = resolveColor(Color(4, 18, 0, 0), dark)
+                if (prog.circular) {
+                    drawCircularProgress(canvas, node.width, node.height, 0f, argb)
+                } else {
+                    val h = node.height.coerceAtLeast(2f)
+                    val r = h / 2f
+                    val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb }
+                    canvas.drawRoundRect(0f, 0f, node.width, h, r, r, track)
                 }
-                canvas.drawRoundRect(0f, 0f, node.width, h, r, r, track)
-                val fillW = (node.width * frac).coerceIn(0f, node.width)
-                if (fillW > 0f) {
-                    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb }
-                    canvas.drawRoundRect(0f, 0f, fillW, h, r, r, fill)
+            } else if (node !in skipOverlayNodes) {
+                val argb = resolveColor(prog.color, dark)
+                if (prog.indeterminate) {
+                    drawIndeterminateFallback(canvas, node.width, node.height, argb)
+                } else {
+                    val frac = prog.fraction(nowMs)
+                    if (prog.circular) {
+                        drawCircularProgress(canvas, node.width, node.height, frac, argb)
+                    } else {
+                        val h = node.height.coerceAtLeast(2f)
+                        val r = h / 2f
+                        val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = (argb and 0x00FFFFFF) or (((argb ushr 24) * 0.22f).roundToInt().coerceIn(0, 255) shl 24)
+                        }
+                        canvas.drawRoundRect(0f, 0f, node.width, h, r, r, track)
+                        val fillW = (node.width * frac).coerceIn(0f, node.width)
+                        if (fillW > 0f) {
+                            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb }
+                            canvas.drawRoundRect(0f, 0f, fillW, h, r, r, fill)
+                        }
+                    }
                 }
             }
         }
-        for (line in node.lines) {
-            drawLineToCanvas(canvas, line, line.x, line.baseline, max(node.width, line.width) + 4f, 1f, dark, forceWhite = false)
+        if (node.lines.isNotEmpty() && node !in skipOverlayNodes) {
+            if (redact) {
+                redacted = true
+                val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = resolveColor(Color(4, 18, 0, 0), dark)
+                    style = Paint.Style.FILL
+                }
+                for (line in node.lines) {
+                    val pillH = (line.height * 0.65f).coerceAtLeast(6f)
+                    val pillY = line.top + (line.height - pillH) / 2f
+                    val pillW = max(line.width, 16f)
+                    val r = pillH / 2f
+                    canvas.drawRoundRect(line.x, pillY, line.x + pillW, pillY + pillH, r, r, pillPaint)
+                }
+            } else {
+                for (line in node.lines) {
+                    drawLineToCanvas(canvas, line, line.x, line.baseline, max(node.width, line.width) + 4f, 1f, dark, forceWhite = false)
+                }
+            }
         }
         for (child in node.children) {
-            drawSubtreeNode(canvas, child, 0f, 0f, 1f, dark, nowMs, isRoot = false, rasters = rasters)
+            if (drawSubtreeNode(
+                    canvas, child, 0f, 0f, 1f, dark, nowMs,
+                    isRoot = false, keyguard = keyguard, inheritedPublic = publicNode,
+                    skipOverlayNodes = skipOverlayNodes,
+                )
+            ) redacted = true
         }
         canvas.restoreToCount(saved)
+        return redacted
     }
 
     companion object {

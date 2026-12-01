@@ -971,18 +971,22 @@ On Android 12 and later a row with a `system*` family is a home-screen widget
 `systemLarge`, `systemExtraLarge` and `systemExtraLargePortrait` four square, and it resizes from there. The
 same component is laid out at the launcher's size in the system's colours, and
 the same `refresh` keeps its timeline. Accessory families have no Android
-counterpart. The Android renderer draws fills, linear/radial/conic gradients,
-uniform and per-side solid/dashed/dotted borders, elliptical corners and corner
-shapes, `clip-path`, `symbol:` icons, bundled and `app:/` raster images,
-linear/indeterminate/circular/interval progress views, serif/monospace/bundled
-fonts, underline/strikethrough, letter spacing, and overlapping opacity groups
-while preserving nested links, live light/dark switching, and live Material You
-tinting on single-colour masks (multi-colour bitmaps such as gradients and
-composited groups re-resolve dynamic roles on refresh). If a
-render still fails or exceeds the binder parcel or bitmap memory budget, the widget keeps its
-last good entry. A tap follows the entry's `link` (one at the root takes the
-whole widget), else opens the app, and the app asks its widgets to refresh
-whenever it leaves the foreground.
+counterpart. The Android renderer draws the cross-platform snapshot subset:
+fills, nonrepeating linear and radial gradients (in `srgb` and `srgb-linear`),
+uniform solid, dashed, and dotted borders, per-corner and elliptical radii,
+`clip-path`, `symbol:` icons, bundled and `app:/` raster images,
+linear/indeterminate/circular/interval progress views, `sans-serif`/`serif`/`monospace`
+system fonts, underline and strikethrough, letter spacing, RTL and mid-word
+colour runs, and overlapping opacity groups while preserving nested links, live
+light/dark switching, and live Material You tinting on single-colour masks
+(multi-colour bitmaps such as gradients and composited groups re-resolve dynamic
+roles on refresh). Lock-screen placements default-redact private content unless
+marked `data-privacy="public"`. When a foreground app update invalidates the
+kept timeline or a refresh returns empty and rendering fails or exceeds the
+binder parcel or bitmap memory budget, the widget publishes an account-free
+fallback view rather than leaving the previous entry on screen. A tap follows
+the entry's `link` (one at the root takes the whole widget), else opens the app,
+and the app asks its widgets to refresh whenever it leaves the foreground.
 
 On iOS and macOS, an optional `configuration` lets the person choose in Edit Widget
 (LLP 1126; LLP 1133.023). The
