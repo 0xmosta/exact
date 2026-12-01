@@ -305,7 +305,7 @@ impl<D: DataSource> Presenter<D> {
         if page.axes.0 || page.axes.1 {
             chain.push(page);
         }
-        let (mut claims, hard_claims) = self.claims_at(hit);
+        let (mut claims, hard_claims) = self.claims_at(hit, x);
         let mut sheet = false;
         let mut sheet_directions = (false, false);
         let mut nested_sheet = None;
@@ -352,7 +352,7 @@ impl<D: DataSource> Presenter<D> {
     /// along: what its candidates accept (`contact.rs`), alongside the subset
     /// (`hard_claims`) that comes from an exclusive Exact gesture rather than
     /// a strict ancestor `pan` or CSS `touch-action` (LLP 1133.008 D8 item 6).
-    fn claims_at(&self, hit: ViewId) -> ((bool, bool), (bool, bool)) {
+    fn claims_at(&self, hit: ViewId, at_x: f32) -> ((bool, bool), (bool, bool)) {
         let kernel = self.host.kernel();
         let Some(key) = kernel.node(hit).map(|n| n.key) else {
             return ((false, false), (false, false));
@@ -378,7 +378,13 @@ impl<D: DataSource> Presenter<D> {
                 // Before then only touch-action keeps the list from scrolling.
                 Candidate::Arrange(_) => ((false, false), false),
                 Candidate::Height { .. } => ((false, true), true),
-                Candidate::Swipe(_) => ((true, false), true),
+                Candidate::Swipe(_) => {
+                    if self.in_gesture_edge(at_x) {
+                        ((false, false), false)
+                    } else {
+                        ((true, false), true)
+                    }
+                }
                 Candidate::Transform(b) => (
                     kernel.node_by_key(b.handle).map_or((false, false), |n| {
                         let action = n.style.touch_action;

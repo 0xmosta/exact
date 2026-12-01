@@ -301,11 +301,11 @@ impl<D: DataSource> Presenter<D> {
             self.scroll_end_release(id);
         }
         let limits = self.collection_scroll_limits();
-        let max = self.scroller(id, &limits).map(|s| s.max);
-        let target = rest.zip(max).map(|(r, max)| {
+        let bounds = self.scroller(id, &limits).map(|s| (s.min, s.max));
+        let target = rest.zip(bounds).map(|(r, (min, max))| {
             (
-                r.0.clamp(0., max.0.max(0.)) as f64,
-                r.1.clamp(0., max.1.max(0.)) as f64,
+                r.0.clamp(min.0, max.0.max(min.0)) as f64,
+                r.1.clamp(min.1, max.1.max(min.1)) as f64,
             )
         });
         self.scroll_drag(
