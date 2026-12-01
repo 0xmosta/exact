@@ -125,6 +125,11 @@ impl Kernel {
     /// is owed.
     pub fn update_owner(&mut self, view: ViewId, update: OwnerUpdate) -> Result<bool, KernelError> {
         self.check_owner_update(view, &update)?;
+        // A report that changes what a geometry fact reads (LLP 1123 D6)
+        let kept = self
+            .reports
+            .owner_changes(view, &update)
+            .then(|| update.clone());
         let mut owed = self.set_owner_targets(view, update.targets)?;
         owed |= self.set_owner_margins(view, update.margins)?;
         owed |= self.set_owner_segments(view, update.segments)?;
@@ -137,6 +142,9 @@ impl Kernel {
         owed |= slot.is_some_and(|s| self.track_band(Some(s), update.configuration));
         if let Some(s) = slot {
             self.set_regions(Some(s), update.regions);
+        }
+        if let Some(kept) = kept {
+            self.reports.owner(view, kept, owed);
         }
         Ok(owed)
     }

@@ -46,6 +46,7 @@ mod provenance;
 pub(crate) mod readers;
 mod regions;
 mod replacement;
+mod reports;
 mod root_fit;
 mod segments;
 mod session_update;
@@ -405,6 +406,8 @@ pub struct Kernel {
     provisional_layouts: u64,
     /// The layouts made whose frames and observations stand.
     layouts: u64,
+    /// What hosts' reports changed of the geometry facts' inputs (LLP 1123 D6).
+    reports: reports::Reports,
     receipts: VecDeque<RetainedReceipt>,
     document_commit: Option<Box<txn::DocumentCommit>>,
     region: Option<crate::region::RegionState>,
@@ -513,6 +516,7 @@ impl Kernel {
             incarnation: 1,
             provisional_layouts: 0,
             layouts: 0,
+            reports: Default::default(),
             receipts: VecDeque::new(),
             document_commit: None,
             region: None,
@@ -662,6 +666,7 @@ impl Kernel {
         let mut result = self.region_pass(slot, offer, inputs)?;
         self.solve_region_observations(slot, offer, inputs, &withheld, &mut result)?;
         self.layouts += 1;
+        self.reports.laid_out(&self.arena);
         Ok(result)
     }
 
@@ -806,6 +811,7 @@ impl Kernel {
         let relayout = &mut |k: &mut Kernel| Ok(k.lay_out_roots(slot, offer)?);
         self.solve_observations(slot, relayout, &[], &mut receipt)?;
         self.layouts += 1;
+        self.reports.laid_out(&self.arena);
         receipt.epoch = self.epoch;
         if engine(&mut self.layout).provisional_chrome() {
             self.provisional_layouts += 1;
@@ -1134,6 +1140,7 @@ impl Kernel {
             incarnation: self.incarnation,
             provisional_layouts: self.provisional_layouts,
             layouts: self.layouts,
+            reports: self.reports.clone(),
             receipts: VecDeque::new(),
             document_commit: None,
             region: None,

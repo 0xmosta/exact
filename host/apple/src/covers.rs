@@ -197,7 +197,9 @@ impl<D: DataSource> Host<D> {
             self.runner.kernel_mut().set_host_block_shown(view, how);
         }
         error = error.or(blocked);
-        needs_layout |= owed;
+        // A report that changed what a layout measures brings the geometry facts current in the
+        // same pass, though no style owes the layout (LLP 1123 D6)
+        needs_layout |= owed || self.runner.kernel().facts_await_layout();
         for &(view, list) in margins {
             if let Err(e) = self.runner.kernel_mut().set_grouped_margins(view, list) {
                 error.get_or_insert(format!("grouped margins: {e:?}"));

@@ -41,6 +41,11 @@ impl Kernel {
     /// [`Kernel::check_session_update`] refuses one. Returns whether a layout is owed.
     pub fn update_session(&mut self, update: SessionUpdate) -> Result<bool, KernelError> {
         self.check_session_update(&update)?;
+        // A report that changes what a geometry fact reads (LLP 1123 D6)
+        let kept = self
+            .reports
+            .session_changes(&update)
+            .then(|| update.clone());
         let mut owed = self.set_session_band(update.band)?;
         owed |= self.set_session_targets(update.targets)?;
         owed |= self.set_session_keyboard_report(update.keyboard)?;
@@ -48,6 +53,9 @@ impl Kernel {
         self.set_window_map(None, update.window_map);
         owed |= self.track_band(None, update.configuration);
         self.set_regions(None, update.regions);
+        if let Some(kept) = kept {
+            self.reports.session(kept, owed);
+        }
         Ok(owed)
     }
 

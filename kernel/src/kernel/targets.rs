@@ -212,6 +212,8 @@ impl Kernel {
         registered.insert(key, next);
         let readers = self.with_captures(readers);
         self.restyle_readers(&readers);
+        // A registration is what a geometry fact's chain reads (LLP 1123 D6)
+        self.reports.changed(!readers.is_empty());
         Ok(!readers.is_empty())
     }
 

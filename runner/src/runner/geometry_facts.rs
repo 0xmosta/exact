@@ -26,6 +26,9 @@ pub(super) struct Facts {
     answered: HashMap<usize, u64>,
     /// The kernel's count of layouts when a delivery last read them.
     read_at: u64,
+    /// The kernel's revision of what hosts' reports changed when a delivery last read them
+    /// (`Kernel::facts_revision`).
+    read_revision: u64,
     /// The commits the current chain made.
     chain: u32,
     /// Whether the last delivery committed, so the layout the next one reads is that commit's
@@ -660,12 +663,14 @@ impl<D: DataSource> Runner<D> {
         if self.geometry.marked {
             return self.deliver_budgeted();
         }
-        let layouts = self.facts_layouts();
-        if layouts == self.geometry.read_at {
+        let (layouts, revision) = (self.facts_layouts(), self.facts_revision());
+        if self.facts_await_layout()
+            || (layouts, revision) == (self.geometry.read_at, self.geometry.read_revision)
+        {
             self.geometry.committed = false;
             return Ok(None);
         }
-        self.geometry.read_at = layouts;
+        (self.geometry.read_at, self.geometry.read_revision) = (layouts, revision);
         // Start a chain at a layout no delivery's commit made: an external change, or the first
         if !std::mem::take(&mut self.geometry.committed) {
             self.geometry.chain = 0;
@@ -690,12 +695,15 @@ impl<D: DataSource> Runner<D> {
     /// [`Self::deliver_geometry`] under the session's one budget: a comparison is made at a new
     /// layout or where one is owed; at a spent budget it is held, owed, and alerted once.
     fn deliver_budgeted(&mut self) -> Result<Option<CommitReceipt>, RunnerError> {
-        let layouts = self.facts_layouts();
-        let g = &mut self.geometry;
-        if layouts == g.read_at && !g.owed {
+        let (layouts, revision) = (self.facts_layouts(), self.facts_revision());
+        if self.facts_await_layout() {
             return Ok(None);
         }
-        g.read_at = layouts;
+        let g = &mut self.geometry;
+        if (layouts, revision) == (g.read_at, g.read_revision) && !g.owed {
+            return Ok(None);
+        }
+        (g.read_at, g.read_revision) = (layouts, revision);
         // This comparison supersedes any refused before it.
         g.refused = false;
         let (candidates, lists) = self.candidates(layouts);
@@ -808,6 +816,22 @@ impl<D: DataSource> Runner<D> {
             Some(_) => self.geometry.page_layouts,
             None => self.kernel.layouts(),
         }
+    }
+
+    /// The kernel's revision of what hosts' reports changed of the facts' inputs, where the kernel
+    /// lays out: a report that changes one without owing a layout is compared at the layout count it
+    /// finds (LLP 1123 D6). A page that lays out reports none to the kernel.
+    fn facts_revision(&self) -> u64 {
+        match self.page_box() {
+            Some(_) => 0,
+            None => self.kernel.facts_revision(),
+        }
+    }
+
+    /// Whether a report the kernel accepted owes a layout that has not yet stood, so no comparison
+    /// reads its inputs against the frames of the layout before it.
+    fn facts_await_layout(&self) -> bool {
+        self.page_box().is_none() && self.kernel.facts_await_layout()
     }
 
     fn page_box(&self) -> Option<crate::geometry::PageBoxRead> {

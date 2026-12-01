@@ -188,6 +188,82 @@ fn a_band_reported_before_its_layout_reaches_the_fact_after_it() {
 }
 
 #[test]
+fn a_band_in_a_session_report_waits_for_a_layout() {
+    // A band in the session's report owes no layout where no style reads it, and the facts wait
+    // for the next layout all the same, as when the band is set alone: a comparison before it
+    // would pair the band with the last layout's frames
+    use exact_kernel::SessionUpdate;
+    let mut r = hero("120", "");
+    lay_out(&mut r);
+    assert!(r.refresh_geometry().unwrap().is_some());
+    let banded = SessionUpdate {
+        band: [20.0, 0.0, 0.0, 0.0],
+        ..SessionUpdate::default()
+    };
+    assert!(!r.kernel_mut().update_session(banded).unwrap());
+    assert!(r.kernel().facts_await_layout());
+    assert!(r.refresh_geometry().unwrap().is_none());
+    lay_out(&mut r);
+    assert!(!r.kernel().facts_await_layout());
+    assert!(r.refresh_geometry().unwrap().is_some());
+    assert_eq!(shown(&r), (120.0, 2.0, 20.0));
+}
+
+#[test]
+fn a_report_that_changes_only_what_a_fact_reads_is_compared_at_the_same_layout() {
+    // A window map is read as its host gave it: a report that moves an owner's map, or
+    // withdraws it, reaches the fact with no layout after it, at the same layout count, and the
+    // same report again delivers nothing
+    use exact_kernel::{BlockAxis, HostBlock, OwnerUpdate, WindowMap};
+    let mut r = boot(
+        "component App
+  resource g = exactGeometry(\"card\", \"window\") as shape Hero
+  view
+    column
+      column id=\"route\" width=390 height=844
+        column height=100
+        column id=\"card\" height=50
+",
+    )
+    .unwrap();
+    let slot = r.kernel().find_by_id("route")[0].index;
+    let route = r.kernel().arena().local_id(slot);
+    let block = HostBlock {
+        tactic: Default::default(),
+        width: BlockAxis::Is(390.0),
+        height: BlockAxis::Is(844.0),
+    };
+    r.kernel_mut().set_host_block(route, Some(block)).unwrap();
+    let map = |window_map| OwnerUpdate {
+        window_map,
+        ..OwnerUpdate::default()
+    };
+    r.kernel_mut().update_owner(route, map(None)).unwrap();
+    lay_out(&mut r);
+    r.refresh_geometry().unwrap();
+    assert_eq!(fields(&r, "g")[2], Value::Option(None));
+    let layouts = r.kernel().layouts();
+    let moved = map(Some(WindowMap([1.0, 0.0, 0.0, 1.0, 20.0, 40.0])));
+    assert!(!r.kernel_mut().update_owner(route, moved.clone()).unwrap());
+    assert!(!r.kernel().facts_await_layout());
+    assert!(
+        r.refresh_geometry().unwrap().is_some(),
+        "the moved map, with no layout"
+    );
+    let frame: Vec<f64> = some(&fields(&r, "g")[2]).iter().map(number).collect();
+    assert_eq!(frame, [20.0, 140.0, 390.0, 50.0]);
+    r.kernel_mut().update_owner(route, moved).unwrap();
+    assert!(
+        r.refresh_geometry().unwrap().is_none(),
+        "the same report again"
+    );
+    r.kernel_mut().update_owner(route, map(None)).unwrap();
+    assert!(r.refresh_geometry().unwrap().is_some(), "the map withdrawn");
+    assert_eq!(fields(&r, "g")[2], Value::Option(None));
+    assert_eq!(r.kernel().layouts(), layouts, "at the same layout count");
+}
+
+#[test]
 fn each_external_layout_starts_a_chain() {
     // `hero` is half the window: each width in turn is a chain of one commit, none held at the
     // bound, whether the next delivery finds that commit laid out and nothing changed (the

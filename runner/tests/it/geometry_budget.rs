@@ -456,3 +456,46 @@ fn a_window_resize_the_host_identifies_renews_and_one_it_does_not_spends() {
         .count();
     assert_eq!(published, 7);
 }
+
+#[test]
+fn a_report_that_moves_only_a_window_map_is_compared_at_the_same_layout_count() {
+    // `hero` also reads its frame in the window, through the session's map: a report that moves
+    // only the map is compared, and delivered from the budget, with no layout after it
+    use exact_kernel::{SessionUpdate, WindowMap};
+    let source = "shape Rect
+  x: number
+  y: number
+  width: number
+  height: number
+shape Hero
+  available: bool
+  generation: number
+  frame: option<Rect>
+component App
+  resource w = exactGeometry(\"hero\", \"window\") as shape Hero
+  view
+    column
+      column id=\"hero\" width=120 height=40
+";
+    let mut r = Runner::boot(
+        contract::compile(source).unwrap(),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.mark_inputs(true);
+    let map = |x: f32| SessionUpdate {
+        window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, x, 0.0])),
+        ..SessionUpdate::default()
+    };
+    r.kernel_mut().update_session(map(0.0)).unwrap();
+    assert!(deliver(&mut r));
+    assert!(!deliver(&mut r), "settled");
+    let layouts = r.kernel().layouts();
+    assert!(!r.kernel_mut().update_session(map(30.0)).unwrap());
+    assert!(r.refresh_geometry().unwrap().is_some(), "the moved map");
+    assert_eq!(r.kernel().layouts(), layouts);
+    assert!(r.refresh_geometry().unwrap().is_none(), "once");
+}
