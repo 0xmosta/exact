@@ -36,9 +36,9 @@ final class KeyboardSheetIOSTests: XCTestCase {
         return try XCTUnwrap((state["resources"] as? [String: Any])?["viewport"] as? [String: Any])
     }
 
-    private func fixture(_ scene: UIWindowScene) throws -> ExactSession {
+    private func fixture(_ scene: UIWindowScene, ownerLayout: Bool = false) throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_KEYBOARD_SHEET_PLAN"], "build.mjs --test --ios compiles keyboard-sheet.contract")
-        let session = ExactApp.shared.makeSession(label: "keyboard-sheet")
+        let session = ExactApp.shared.makeSession(label: "keyboard-sheet", ownerLayout: ownerLayout)
         self.session = session
         let view = ExactView(session: session)
         let host = UIViewController()
@@ -60,7 +60,19 @@ final class KeyboardSheetIOSTests: XCTestCase {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "a sheet and the system keyboard need the hosted app's window scene")
         }
-        let session = try fixture(scene)
+        try toolbarSitsOnTheKeys(try fixture(scene))
+    }
+
+    /// Under the owner layout the sheet's block stays its controller's bounds and the kernel clears the keyboard's
+    /// occupancy from it, which covers the bottom band (LLP 1123 D3, D7): the toolbar still sits on the keys.
+    func testUnderTheOwnerLayoutASheetsKeyboardToolbarSitsOnTheKeys() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "a sheet and the system keyboard need the hosted app's window scene")
+        }
+        try toolbarSitsOnTheKeys(try fixture(scene, ownerLayout: true))
+    }
+
+    private func toolbarSitsOnTheKeys(_ session: ExactSession) throws {
         let p = session.presenter
         XCTAssertEqual(p.keyboardPolicy, "resizes-content")
         XCTAssertEqual(try viewport()["keyboardHeight"] as? Double, 0)

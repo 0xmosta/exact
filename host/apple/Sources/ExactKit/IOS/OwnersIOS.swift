@@ -378,6 +378,9 @@ package final class OwnerBlocks {
             return block
         }
         if let search = presenter.navigation.searchContentBlock(in: view) { return search }
+        // Under the owner layout the block is the controller's bounds, which the kernel clears the keyboard's occupancy
+        // from (LLP 1123 D3, D7); a block that also ended at the keys would have its bottom band cleared above them
+        if presenter.session?.ownerLayout == true { return block }
         // Outside paired search, an editor in the content shortens its own block.
         guard editor?.isDescendant(of: view) == true else { return block }
         #if !os(tvOS)
