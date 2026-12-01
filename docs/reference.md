@@ -1362,8 +1362,9 @@ row with one is shown (Android refuses the sends of the others):
 and `largeIcon` name `string` or `option<string>` fields; `chip` is the chip's
 text (`setShortCriticalText`), which Android shows whole only under seven
 characters, and which takes the chip from the time; `url` is the deep link
-opened on notification tap; `largeIcon` loads a bounded `assets/...` or
-`app:/...` image. `when` names a `number` (or `option<number>`) field of Unix
+opened on notification tap; `largeIcon` loads a bounded `assets/...` image (in-app
+sends also allow `app:/...`; remote FCM pushes restrict `largeIcon` to bundled
+`assets/...` paths). `when` names a `number` (or `option<number>`) field of Unix
 milliseconds, controlled by optional `chronometer` (`"auto"`, `"countdown"`,
 `"elapsed"`, or `"none"`): under `"auto"`, future timestamps count down live
 (`setChronometerCountDown(true)`) and past ones count up. `progress` names a
@@ -1399,13 +1400,19 @@ elsewhere) and per-activity `promoted: bool` (`FLAG_PROMOTED_ONGOING`).
 `openURL("app-settings:live-updates")` opens Android 16+'s Live Updates
 promotion settings (`ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS`) when
 available, falling back to the app's notification or details settings on
-Android, the app's Settings page on iOS and macOS, and refusing like
-`app-settings:` on the web. For `push: true` activities, data-only FCM messages
-carrying `exact_activity` (`"start"`, `"update"`, `"end"`), required `id`,
-`kind` (on `"start"`), `state` JSON up to 4 KB (optional on `"end"`, reusing
-persisted state when kept), and optional `shape`, `alert`, `stale`, and
-`policy` advance the Live Update directly even while the app is in the
-background. The activity's id is its
+Android, the app's Settings page on iOS, System Settings' Notifications pane on
+macOS, and refusing like `app-settings:` on the web. For `push: true`
+activities, each started activity exposes a locally generated capability `token`
+in `exactActivities().activities[].token` (revoked immediately on end or
+dismissal); data-only FCM messages carrying `exact_activity` (`"update"` or
+`"end"`), required `id` and matching `token`, `state` JSON up to 4 KB (optional
+on `"end"`, reusing persisted state when kept), and optional `shape`, `seq`
+(monotonic ordering guard), `alert`, `stale`, and `policy` advance that Live
+Update directly even while the app is in the background, validated against the
+activity's pinned generation's `plans/activities.json` digest and
+`activities/<kind>.schema.json`. Starting a new activity from FCM falls through
+to the app's headless `push` handler so the app verifies the signed-in account
+before calling `startActivity`. The activity's id is its
 notification's tag, so a relaunched process lists it again. If the person
 dismisses it, `deleteIntent` cleans up its summary and updates
 `exactActivities()` immediately, and a later send to it is refused. A send is

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { androidNotificationResources, googleServices, resourceText, valuesDirectory } from './android-channels.mjs';
+import { androidNotificationResources, googleServices, resourceText, stageAndroidActivitySchemas, valuesDirectory } from './android-channels.mjs';
 import { validate } from './app.mjs';
 import { readPng } from './app-icons.mjs';
 import { encodePng } from './png.mjs';
@@ -54,6 +54,27 @@ test('the mapped live activities ride as a raw list the reader reads, and none w
   assert.ok(!existsSync(resolve(res, 'raw/exact_activities.json')));
 }));
 
+test('stageAndroidActivitySchemas stages plans/activities.json and activities/*.schema.json into assets/app and clears stale files', () => inDir((dir) => {
+  const out = resolve(dir, 'out'), staged = resolve(dir, 'staged');
+  mkdirSync(resolve(out, 'plans'), { recursive: true });
+  mkdirSync(resolve(out, 'activities'), { recursive: true });
+  writeFileSync(resolve(out, 'plans/activities.json'), '[{"kind":"trip","shape":"abc"}]');
+  writeFileSync(resolve(out, 'activities/trip.schema.json'), '{"type":"object"}');
+  writeFileSync(resolve(out, 'activities/trip.d.ts'), 'export type State = {};');
+
+  stageAndroidActivitySchemas(out, staged);
+  assert.equal(readFileSync(resolve(staged, 'assets/app/plans/activities.json'), 'utf8'), '[{"kind":"trip","shape":"abc"}]');
+  assert.equal(readFileSync(resolve(staged, 'assets/app/activities/trip.schema.json'), 'utf8'), '{"type":"object"}');
+  assert.ok(!existsSync(resolve(staged, 'assets/app/activities/trip.d.ts')));
+
+  // Removing activities from bake output clears previously staged schemas on rebuild.
+  rmSync(resolve(out, 'plans/activities.json'));
+  rmSync(resolve(out, 'activities'), { recursive: true, force: true });
+  stageAndroidActivitySchemas(out, staged);
+  assert.ok(!existsSync(resolve(staged, 'assets/app/plans/activities.json')));
+  assert.ok(!existsSync(resolve(staged, 'assets/app/activities')));
+}));
+
 test('app.schema.json validates live_activities[].android actions and icons with app.mjs validate()', () => {
   const root = JSON.parse(readFileSync(resolve(import.meta.dirname, 'app.schema.json'), 'utf8'));
   const androidNode = root.properties.live_activities.items.properties.android;
@@ -62,11 +83,11 @@ test('app.schema.json validates live_activities[].android actions and icons with
   // Valid actions (root route "/", url, urlField, dismiss: true, explicit dismiss: false with url) and valid icon paths pass.
   assert.deepEqual(check({
     title: 'title',
-    icon: 'symbol:local-shipping',
+    icon: 'symbol:send',
     trackerIcon: 'assets/icons/bike.png',
     actions: [
       { title: 'Home', url: '/' },
-      { title: 'Open', url: '/orders/42', dismiss: false, icon: 'symbol:open-in-new' },
+      { title: 'Open', url: '/orders/42', dismiss: false, icon: 'symbol:copy' },
       { title: 'Dismiss', dismiss: true },
     ],
   }), []);

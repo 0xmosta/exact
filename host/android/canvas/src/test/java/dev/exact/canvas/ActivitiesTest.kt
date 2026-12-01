@@ -3,8 +3,11 @@ package dev.exact.canvas
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.os.Build
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,10 +23,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** What a live activity posts (LLP 1126 D13) on Android 14 and 15, including rich fields, dismissal, and FCM pushes. */
+/** What a live activity posts (LLP 1126 D13) on Android 14–17, including rich fields, dismissal, privacy, and FCM pushes. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34, 35], manifest = Config.NONE, shadows = [ActivitiesTest.Host::class])
 class ActivitiesTest {
@@ -31,9 +35,15 @@ class ActivitiesTest {
     class Host {
         companion object {
             val reports = ArrayList<JSONObject>()
+            var assetRootOverride: String? = null
+            val openAppCalls = ArrayList<String>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun activities(report: String) { reports += JSONObject(report) }
-            @JvmStatic @Implementation fun assetRoot(): String? = null
+            @JvmStatic @Implementation fun assetRoot(): String? = assetRootOverride
+            @JvmStatic @Implementation fun openApp(uri: String): ParcelFileDescriptor? {
+                openAppCalls += uri
+                return null
+            }
         }
     }
 
@@ -43,8 +53,14 @@ class ActivitiesTest {
 
     @Before fun setUp() {
         Host.reports.clear()
+        Host.assetRootOverride = null
+        Host.openAppCalls.clear()
         Exact.live = false
         manager.cancelAll()
+        context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences("exact.asset_root", Context.MODE_PRIVATE).edit().clear().apply()
+        Activities.resetForTests()
         manager.createNotificationChannel(NotificationChannel("trips", "Trips", NotificationManager.IMPORTANCE_DEFAULT))
         Activities.application = context
         Activities.rows = mapOf("departure" to Activities.Row("departure", "trips", "label", "detail", "done", null, "at"))
@@ -52,8 +68,22 @@ class ActivitiesTest {
 
     @After fun tearDown() {
         Exact.live = false
+        Host.assetRootOverride = null
+        Host.openAppCalls.clear()
         manager.cancelAll()
-        Activities.rows = null
+        context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences("exact.asset_root", Context.MODE_PRIVATE).edit().clear().apply()
+        Activities.resetForTests()
+    }
+
+    private fun tokenFor(id: String): String {
+        val last = Host.reports.last { it.has("activities") }.getJSONArray("activities")
+        for (i in 0 until last.length()) {
+            val item = last.getJSONObject(i)
+            if (item.getString("id") == id) return item.getString("token")
+        }
+        error("no token reported for $id")
     }
 
     private fun state(label: String, done: Double) = JSONObject().put("label", label).put("detail", "Platform 2").put("done", done).put("at", System.currentTimeMillis() + 600_000)
@@ -73,12 +103,13 @@ class ActivitiesTest {
     private fun StatusBarNotification.ongoing() = notification.flags and Notification.FLAG_ONGOING_EVENT != 0
     private fun listed() = Host.reports.last { it.has("activities") }.getJSONArray("activities").length()
 
-    @Test fun eachActivityIsAGroupOfItsOwnWhoseSummaryNeverAlertsNorAsksForPromotion() {
+    @Test fun eachActivityIsAPrivateGroupOfItsOwnWhoseSummaryNeverAlertsNorAsksForPromotion() {
         val ids = listOf(start("Departure 1"), start("Departure 2"), start("Departure 3"))
         for (id in ids) {
             val (summary, child) = posts(id).partition { it.summary() }.let { it.first.single() to it.second.single() }
-            assertEquals(id, child.notification.group)
-            assertEquals(id, summary.notification.group)
+            assertTrue("activity group uses private per-instance prefix", child.notification.group.startsWith("dev.exact.activity:$id:"))
+            assertNotEquals("activity group must not collide with bare id", id, child.notification.group)
+            assertEquals(child.notification.group, summary.notification.group)
             assertTrue(child.ongoing() && summary.ongoing())
             assertTrue(child.notification.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
             assertFalse(summary.notification.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
@@ -119,8 +150,9 @@ class ActivitiesTest {
         val id = start("Departure 1")
         send("endActivity", id, state("Arrived", 1.0), "default")
         val summary = posts(id).single { it.summary() }
+        val group = posts(id).single { !it.summary() }.notification.group
         manager.notify(id, summary.id, Notification.Builder(context, "trips").setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setGroup(id).setGroupSummary(true).setOngoing(true).build())
+            .setGroup(group).setGroupSummary(true).setOngoing(true).build())
         Activities.resumed()
         val after = posts(id).single { it.summary() }.notification
         assertEquals(0, after.flags and Notification.FLAG_ONGOING_EVENT)
@@ -222,7 +254,56 @@ class ActivitiesTest {
         assertEquals(0, listed())
     }
 
-    @Test fun chronometerNoneWithoutWhenAndNullMetricFieldsAndProgressStyleClamping() {
+    @Test fun secretVisibilityAppliesToChildInitialEndedAndRepairedSummaryAndGroupNeverCollidesWithOrdinaryNotifications() {
+        Activities.rows = mapOf(
+            "secretTrip" to Activities.Row(
+                kind = "secretTrip",
+                channel = "trips",
+                title = "title",
+                visibility = "secret",
+            ),
+        )
+        // Post an unrelated ordinary notification using group "trip".
+        manager.notify(
+            "ordinary",
+            777,
+            Notification.Builder(context, "trips")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Ordinary message")
+                .setGroup("trip")
+                .build(),
+        )
+        val id = send("startActivity", "secretTrip", JSONObject().put("title", "Private Trip")).getJSONObject("body").getString("id")
+        val (summary1, child1) = posts(id).partition { it.summary() }.let { it.first.single().notification to it.second.single().notification }
+        assertEquals(Notification.VISIBILITY_SECRET, child1.visibility)
+        assertEquals("initial summary must inherit VISIBILITY_SECRET", Notification.VISIBILITY_SECRET, summary1.visibility)
+
+        // End with default policy -> ended summary also carries VISIBILITY_SECRET.
+        send("endActivity", id, JSONObject().put("title", "Done"), "default")
+        val endedSummary = posts(id).single { it.summary() }.notification
+        assertEquals("ended summary must inherit VISIBILITY_SECRET", Notification.VISIBILITY_SECRET, endedSummary.visibility)
+
+        // Shed summary repair in report() preserves VISIBILITY_SECRET too.
+        manager.notify(
+            id,
+            posts(id).single { it.summary() }.id,
+            Notification.Builder(context, "trips")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setGroup(child1.group)
+                .setGroupSummary(true)
+                .setOngoing(true)
+                .build(),
+        )
+        Activities.resumed()
+        assertEquals("repaired summary must inherit VISIBILITY_SECRET", Notification.VISIBILITY_SECRET, posts(id).single { it.summary() }.notification.visibility)
+
+        // Ending immediately cancels only the activity's private group, leaving the ordinary notification intact.
+        send("endActivity", id, JSONObject().put("title", "Gone"), "immediate")
+        assertTrue(posts(id).isEmpty())
+        assertTrue("unrelated ordinary notification must survive", manager.activeNotifications.any { it.tag == "ordinary" && it.id == 777 })
+    }
+
+    @Test fun strictValidationRefusesMalformedRecordsAndExercisesApi36ProgressStyleIndeterminateColorAndApi37MetricStyle() {
         Activities.rows = mapOf(
             "metricsKind" to Activities.Row(
                 kind = "metricsKind",
@@ -236,29 +317,100 @@ class ActivitiesTest {
                 channel = "trips",
                 title = "title",
                 progress = "progress",
+                indeterminate = "busy",
                 segments = "segments",
                 points = "points",
                 chip = "chip",
             ),
         )
-        val metricsPayload = JSONObject()
-            .put("title", "Stats")
-            .put(
+        // Malformed metric (`value: null`), malformed segment (`length: 0`), and malformed point (`position: -1`) are refused.
+        val badMetricReply = send(
+            "startActivity",
+            "metricsKind",
+            JSONObject().put("title", "Stats").put(
                 "metrics",
                 JSONArray()
                     .put(JSONObject().put("label", "Pace").put("value", "5:00/km"))
                     .put(JSONObject().put("label", "HR").put("value", JSONObject.NULL)),
-            )
-        val mId = send("startActivity", "metricsKind", metricsPayload).getJSONObject("body").getString("id")
+            ),
+        )
+        assertEquals(400, badMetricReply.getInt("status"))
+
+        val badSegReply = send(
+            "startActivity",
+            "progressKind",
+            JSONObject().put("title", "Delivery").put("progress", 0.5).put("busy", false).put("chip", "4 min")
+                .put("segments", JSONArray().put(JSONObject().put("length", 0)))
+                .put("points", JSONArray()),
+        )
+        assertEquals(400, badSegReply.getInt("status"))
+
+        val badPointReply = send(
+            "startActivity",
+            "progressKind",
+            JSONObject().put("title", "Delivery").put("progress", 0.5).put("busy", false).put("chip", "4 min")
+                .put("segments", JSONArray().put(JSONObject().put("length", 10)))
+                .put("points", JSONArray().put(JSONObject().put("position", -0.2))),
+        )
+        assertEquals(400, badPointReply.getInt("status"))
+
+        // Valid metrics under pre-37 formats as key-value text and hides timestamp with chronometer=none.
+        val validMetrics = JSONObject().put("title", "Stats").put(
+            "metrics",
+            JSONArray()
+                .put(JSONObject().put("label", "Pace").put("value", "5:00/km"))
+                .put(JSONObject().put("label", "HR").put("value", "148 bpm"))
+                .put(JSONObject().put("label", "Dist").put("value", "6.2 km"))
+                .put(JSONObject().put("label", "Cal").put("value", "410")),
+        )
+        val mId = send("startActivity", "metricsKind", validMetrics).getJSONObject("body").getString("id")
         val mChild = posts(mId).single { !it.summary() }.notification
         assertFalse("chronometer=none hides timestamp even without when", mChild.extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true))
-        val mText = mChild.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
-        assertEquals("Pace: 5:00/km", mText)
+        assertEquals("Pace: 5:00/km · HR: 148 bpm · Dist: 6.2 km · Cal: 410", mChild.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
 
-        // Segments with huge values clamp safely without Int overflow, and points use 0..1 fraction.
+        // API 36 ProgressStyle + indeterminate segment color + shortCriticalText + promoted flag.
+        var lastStyledByProgress: Boolean? = null
+        var lastIndeterminate: Boolean? = null
+        var lastProgress: Int? = null
+        var lastSegments: List<Pair<Int, Int?>> = emptyList()
+        var lastPoints: List<Pair<Int, Int?>> = emptyList()
+        var lastChip: String? = null
+        var lastPromoted: Boolean? = null
+        var lastMetrics: List<Pair<String, String>> = emptyList()
+        Activities.nativeStyles = object : ActivityStyles.NativeStyles {
+            override fun applyProgressStyle(
+                builder: Notification.Builder,
+                styledByProgress: Boolean,
+                indeterminate: Boolean,
+                progress: Int?,
+                segments: List<Pair<Int, Int?>>,
+                points: List<Pair<Int, Int?>>,
+                trackerIcon: Icon?,
+                startIcon: Icon?,
+                endIcon: Icon?,
+            ) {
+                lastStyledByProgress = styledByProgress
+                lastIndeterminate = indeterminate
+                lastProgress = progress
+                lastSegments = segments
+                lastPoints = points
+            }
+            override fun applyMetricStyle(builder: Notification.Builder, metrics: List<Pair<String, String>>) {
+                lastMetrics = metrics
+            }
+            override fun setShortCriticalText(builder: Notification.Builder, text: String) {
+                lastChip = text
+            }
+            override fun setRequestPromotedOngoing(builder: Notification.Builder, requested: Boolean) {
+                lastPromoted = requested
+            }
+        }
+        Activities.sdkIntOverride = 36
+
         val progressPayload = JSONObject()
             .put("title", "Delivery")
             .put("progress", 0.5)
+            .put("busy", false)
             .put("chip", "4 min")
             .put(
                 "segments",
@@ -273,320 +425,280 @@ class ActivitiesTest {
                     .put(JSONObject().put("position", 1.0).put("color", JSONObject.NULL)),
             )
         val pId = send("startActivity", "progressKind", progressPayload).getJSONObject("body").getString("id")
-        val pChild = posts(pId).single { !it.summary() }.notification
-        assertEquals("Delivery", pChild.extras.getString(Notification.EXTRA_TITLE))
-        if (Build.VERSION.SDK_INT >= 36) {
-            assertEquals("4 min", pChild.shortCriticalText)
-        }
+        assertEquals("Delivery", posts(pId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(true, lastStyledByProgress)
+        assertEquals(false, lastIndeterminate)
+        assertEquals(listOf(1_000_000 to Color.parseColor("#2563EB"), 1_000_000 to null), lastSegments)
+        assertEquals(1_000_000, lastProgress)
+        assertEquals(listOf(1_000_000 to Color.parseColor("#10B981"), 2_000_000 to null), lastPoints)
+        assertEquals("4 min", lastChip)
+        assertEquals(true, lastPromoted)
+
+        // Indeterminate ProgressStyle preserves authored color as a single supplied segment.
+        val indetPayload = JSONObject(progressPayload.toString()).put("busy", true)
+        send("updateActivity", pId, indetPayload, JSONObject.NULL, JSONObject.NULL)
+        assertEquals(true, lastIndeterminate)
+        assertNull(lastProgress)
+        assertEquals(listOf(100 to Color.parseColor("#2563EB")), lastSegments)
+
+        // API 37 MetricStyle receives up to 3 (value, label) pairs without BigText fallback.
+        Activities.sdkIntOverride = 37
+        val m37Id = send("startActivity", "metricsKind", validMetrics).getJSONObject("body").getString("id")
+        assertEquals(listOf("5:00/km" to "Pace", "148 bpm" to "HR", "6.2 km" to "Dist"), lastMetrics)
+        assertNull(posts(m37Id).single { !it.summary() }.notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
     }
 
-    @Test fun fcmPushRunsSafelyFromBackgroundThreadBlocksHijackAndValidatesShapeAndSchema() {
+    @Test fun fcmPushRequiresCapabilityTokenFailsClosedWithoutSchemaBlocksAppStorageAndFallsThroughForStartAndUnknown() {
         Activities.rows = mapOf(
-            "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
+            "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", largeIcon = "icon", push = true),
             "localOnly" to Activities.Row(kind = "localOnly", channel = "trips", title = "title", push = false),
         )
-        // Start a non-push activity locally and verify FCM cannot hijack its ID.
-        val localId = send("startActivity", "localOnly", JSONObject().put("title", "Private Local")).getJSONObject("body").getString("id")
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "start",
-            "kind" to "remote",
-            "id" to localId,
-            "state" to """{"title":"Hijacked","detail":"Bad"}""",
-        )))
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("Private Local", posts(localId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+        // Unrecognized command ("sync") and "start" fall through (return false) to app headless push handler.
+        assertFalse(Activities.handlePush(context, mapOf("foo" to "bar")))
+        assertFalse(Activities.handlePush(context, mapOf("exact_activity" to "sync")))
+        assertFalse(Activities.handlePush(context, mapOf("exact_activity" to "start", "kind" to "remote", "id" to "q-1", "state" to """{"title":"Alice"}""")))
 
-        // Materialize shape registry + state schema into AssetRoot and verify shape & schema validation.
+        // Start a push-enabled and a non-push activity locally.
         AssetRoot.prepare(context)
         val root = AssetRoot.of(context)
+        val digest = "a".repeat(64)
         File(root, "plans").mkdirs()
         File(root, "activities").mkdirs()
-        val digest = "a".repeat(64)
         File(root, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digest"}]""")
         File(root, "activities/remote.schema.json").writeText(
-            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["title","detail"],"additionalProperties":false}""",
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"anyOf":[{"type":"string"},{"type":"null"}]},"icon":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["title","detail","icon"],"additionalProperties":false}""",
         )
-
-        // Wrong shape digest is refused.
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "start",
-            "kind" to "remote",
-            "id" to "shape-bad",
-            "shape" to "b".repeat(64),
-            "state" to """{"title":"Old","detail":null}""",
-        )))
-        assertTrue(posts("shape-bad").isEmpty())
-
-        // Extra undeclared field is refused by schema.
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "start",
-            "kind" to "remote",
-            "id" to "schema-bad",
-            "shape" to digest,
-            "state" to """{"title":"Bad","detail":null,"extra":1}""",
-        )))
-        assertTrue(posts("schema-bad").isEmpty())
-
-        // Oversized (>4096 bytes) state and bad IDs are refused.
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "start",
-            "kind" to "remote",
-            "id" to "bad id with spaces",
-            "state" to """{"title":"Bad","detail":null}""",
-        )))
-        assertTrue(posts("bad id with spaces").isEmpty())
-        val huge = "x".repeat(4100)
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "start",
-            "kind" to "remote",
-            "id" to "huge-state",
-            "state" to """{"title":"$huge","detail":null}""",
-        )))
-        assertTrue(posts("huge-state").isEmpty())
-
-        // Background-thread FCM delivery hands off to main thread, settles pending, and reports live.
-        Exact.live = true
-        Host.reports.clear()
-        val executor = Executors.newSingleThreadExecutor()
         try {
-            val future = executor.submit<Boolean> {
-                Activities.handlePush(context, mapOf(
-                    "exact_activity" to "start",
-                    "kind" to "remote",
-                    "id" to "bg-push-1",
-                    "shape" to digest,
-                    "state" to """{"title":"Gate Open","detail":"B12"}""",
-                ))
-            }
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (!future.isDone && System.nanoTime() < deadline) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(10)
-            }
-            assertTrue(future.get(5, TimeUnit.SECONDS))
-            shadowOf(Looper.getMainLooper()).idle()
-            assertEquals("Gate Open", posts("bg-push-1").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
-            assertTrue("foreground report emitted after background push settled", Host.reports.any { it.has("activities") })
+            val localId = send("startActivity", "localOnly", JSONObject().put("title", "Private Local")).getJSONObject("body").getString("id")
+            val remoteId = send(
+                "startActivity",
+                "remote",
+                JSONObject().put("title", "Order Placed").put("detail", "Kitchen").put("icon", JSONObject.NULL),
+            ).getJSONObject("body").getString("id")
+            val token = tokenFor(remoteId)
+            assertEquals(64, token.length)
+            // Push token must NEVER leak into notification extras (readable by NotificationListenerService).
+            val extras = posts(remoteId).single { !it.summary() }.notification.extras
+            assertFalse(extras.keySet().any { k -> extras.get(k)?.toString()?.contains(token) == true })
 
-            // Stateless immediate end cancels without requiring `state`.
-            val endFuture = executor.submit<Boolean> {
-                Activities.handlePush(context, mapOf(
-                    "exact_activity" to "end",
-                    "id" to "bg-push-1",
-                    "policy" to "immediate",
-                ))
-            }
-            val endDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (!endFuture.isDone && System.nanoTime() < endDeadline) {
+            // Non-push activity reports null token and cannot be mutated via FCM.
+            val lastList = Host.reports.last { it.has("activities") }.getJSONArray("activities")
+            val localEntry = (0 until lastList.length()).map { lastList.getJSONObject(it) }.single { it.getString("id") == localId }
+            assertTrue(localEntry.isNull("token"))
+
+            // Missing or wrong token is rejected.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to remoteId, "shape" to digest,
+                "state" to """{"title":"No Token","detail":null,"icon":null}""",
+            )))
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to remoteId, "token" to "0".repeat(64), "shape" to digest,
+                "state" to """{"title":"Wrong Token","detail":null,"icon":null}""",
+            )))
+            assertEquals("Order Placed", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // Wrong shape digest or extra undeclared schema field is rejected.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to remoteId, "token" to token, "shape" to "b".repeat(64),
+                "state" to """{"title":"Wrong Shape","detail":null,"icon":null}""",
+            )))
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to remoteId, "token" to token, "shape" to digest,
+                "state" to """{"title":"Extra","detail":null,"icon":null,"extra":1}""",
+            )))
+            assertEquals("Order Placed", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // Missing activities/<kind>.schema.json MUST fail closed (never accept unvalidated push state).
+            val schemaFile = File(root, "activities/remote.schema.json")
+            val savedSchema = schemaFile.readText()
+            schemaFile.delete()
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to remoteId, "token" to token, "shape" to digest,
+                "state" to """{"title":"Missing Schema","detail":"Bad","icon":null}""",
+            )))
+            assertEquals("Order Placed", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            schemaFile.writeText(savedSchema)
+
+            // Remote FCM push MUST NOT open app:/ storage for largeIcon.
+            Host.openAppCalls.clear()
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to remoteId, "token" to token, "shape" to digest, "seq" to "5",
+                "state" to """{"title":"Courier En Route","detail":"2 min","icon":"app:/data/secret.png"}""",
+            )))
+            assertEquals("Courier En Route", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            assertTrue("remote FCM push must never call Native.openApp for app:/ largeIcon", Host.openAppCalls.isEmpty())
+
+            // Out-of-order delayed push (seq <= 5) is dropped; seq=6 succeeds.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to remoteId, "token" to token, "shape" to digest, "seq" to "4",
+                "state" to """{"title":"Stale Seq","detail":"Old","icon":null}""",
+            )))
+            assertEquals("Courier En Route", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to remoteId, "token" to token, "shape" to digest, "seq" to "6",
+                "state" to """{"title":"Arriving Now","detail":"Outside","icon":null}""",
+            )))
+            assertEquals("Arriving Now", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // Background-thread FCM handoff updates on main thread cleanly (event-based wait, zero Thread.sleep).
+            Exact.live = true
+            Host.reports.clear()
+            val executor = Executors.newSingleThreadExecutor()
+            val started = CountDownLatch(1)
+            try {
+                val endFuture = executor.submit<Boolean> {
+                    started.countDown()
+                    Activities.handlePush(context, mapOf(
+                        "exact_activity" to "end",
+                        "id" to remoteId,
+                        "token" to token,
+                        "policy" to "immediate",
+                    ))
+                }
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                // Pump main looper until handoff finishes.
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!endFuture.isDone && System.nanoTime() < deadline) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Thread.yield()
+                }
+                assertTrue(endFuture.get(5, TimeUnit.SECONDS))
                 shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(10)
+                assertTrue(posts(remoteId).isEmpty())
+                assertTrue("foreground report emitted after background push settled", Host.reports.any { it.has("activities") })
+            } finally {
+                executor.shutdownNow()
             }
-            assertTrue(endFuture.get(5, TimeUnit.SECONDS))
-            shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(posts("bg-push-1").isEmpty())
+
+            // App with zero push-enabled rows returns false for all exact_activity pushes.
+            Activities.rows = mapOf("localOnly" to Activities.Row(kind = "localOnly", channel = "trips", title = "title", push = false))
+            assertFalse(Activities.handlePush(context, mapOf("exact_activity" to "update", "id" to "x", "token" to token, "state" to """{"title":"A"}""")))
         } finally {
-            executor.shutdownNow()
             File(root, "plans/activities.json").delete()
             File(root, "activities/remote.schema.json").delete()
         }
     }
 
-    @Test fun fcmPushStartsUpdatesAndEndsPushEnabledActivitiesAndIgnoresNonPushOnes() {
-        Activities.rows = mapOf(
-            "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
-            "localOnly" to Activities.Row(kind = "localOnly", channel = "trips", title = "title", push = false),
-        )
-        // Non-activity FCM payload is not consumed.
-        assertFalse(Activities.handlePush(context, mapOf("foo" to "bar")))
-
-        // Non-push activity is consumed (no crash) but refused from posting.
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "start",
-            "kind" to "localOnly",
-            "id" to "local-1",
-            "state" to """{"title":"Nope"}""",
-        )))
-        assertTrue(posts("local-1").isEmpty())
-
-        // Push-enabled activity starts, updates, and ends directly from FCM data map.
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "start",
-            "kind" to "remote",
-            "id" to "push-1",
-            "state" to """{"title":"Flight Boarding","detail":"Gate B12"}""",
-        )))
-        assertEquals("Flight Boarding", posts("push-1").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
-
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "update",
-            "id" to "push-1",
-            "state" to """{"title":"Final Call","detail":"Gate B12"}""",
-        )))
-        assertEquals("Final Call", posts("push-1").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
-
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "end",
-            "id" to "push-1",
-            "policy" to "immediate",
-            "state" to """{"title":"Departed","detail":"Gate B12"}""",
-        )))
-        assertTrue(posts("push-1").isEmpty())
-    }
-
-    @Test fun coldFcmPushUsesBlessedOtaGenerationAndFailsClosedOnUnblessedOtaOrCorruptSchema() {
+    @Test fun otaUpgradeKeepsActiveActivityPinnedToStartingGenerationSchemaAndStatelessEndStillWorks() {
         Activities.rows = mapOf(
             "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
         )
-        Exact.live = false
-        AssetRoot.prepare(context)
-        val apkRoot = AssetRoot.of(context)
-        File(apkRoot, "plans").mkdirs()
-        File(apkRoot, "activities").mkdirs()
-        val apkDigest = "1".repeat(64)
-        val otaDigest = "2".repeat(64)
-        File(apkRoot, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$apkDigest"}]""")
-        File(apkRoot, "activities/remote.schema.json").writeText(
+        Exact.live = true
+        val updateDir = File(context.noBackupFilesDir, "exact/demo/update")
+        val otaA = File(updateDir, "entries/ota_gen_a/assets")
+        val otaB = File(updateDir, "entries/ota_gen_b/assets")
+        File(otaA, "plans").mkdirs(); File(otaA, "activities").mkdirs()
+        File(otaB, "plans").mkdirs(); File(otaB, "activities").mkdirs()
+        val digestA = "1".repeat(64)
+        val digestB = "2".repeat(64)
+        File(otaA, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digestA"}]""")
+        File(otaA, "activities/remote.schema.json").writeText(
             """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
         )
-
-        val updateDir = File(context.noBackupFilesDir, "exact/demo/update")
-        val otaAssets = File(updateDir, "entries/ota_gen_1/assets")
-        File(otaAssets, "plans").mkdirs()
-        File(otaAssets, "activities").mkdirs()
-        File(otaAssets, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$otaDigest"}]""")
-        File(otaAssets, "activities/remote.schema.json").writeText(
+        File(otaB, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digestB"}]""")
+        File(otaB, "activities/remote.schema.json").writeText(
             """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"gate":{"type":"string"}},"required":["title","detail","gate"],"additionalProperties":false}""",
         )
-        File(updateDir, "record.json").writeText("""{"selected":"ota_gen_1"}""")
+        File(updateDir, "record.json").writeText("""{"selected":"ota_gen_a"}""")
+        Host.assetRootOverride = otaA.path
+        AssetRoot.recordActiveRoot(context, otaA.path)
 
         try {
-            // 1. Unblessed OTA selected on disk (recordActiveRoot not called yet): fails closed, never falls back to APK!
-            assertTrue(Activities.handlePush(context, mapOf(
-                "exact_activity" to "start",
-                "kind" to "remote",
-                "id" to "cold-unblessed",
-                "shape" to apkDigest,
-                "state" to """{"title":"Stale APK","detail":"Should fail"}""",
-            )))
-            assertTrue("unblessed OTA must fail closed", posts("cold-unblessed").isEmpty())
+            // 1. Start activity under Generation A.
+            val id = send("startActivity", "remote", JSONObject().put("title", "Gen A Start").put("detail", "Step 1")).getJSONObject("body").getString("id")
+            val token = tokenFor(id)
 
-            // 2. Once OTA generation is blessed, cold FCM push resolves OTA (not APK), accepting OTA schema & rejecting APK shape.
-            AssetRoot.recordActiveRoot(context, otaAssets.path)
-            assertTrue(Activities.handlePush(context, mapOf(
-                "exact_activity" to "start",
-                "kind" to "remote",
-                "id" to "cold-apk-shape",
-                "shape" to apkDigest,
-                "state" to """{"title":"Wrong","detail":"Old","gate":"A1"}""",
-            )))
-            assertTrue("old APK shape must be rejected under active OTA", posts("cold-apk-shape").isEmpty())
+            // 2. Install Generation B (adds required `gate` field); process switches to B.
+            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_b","lastGood":"ota_gen_a"}""")
+            Host.assetRootOverride = otaB.path
+            AssetRoot.recordActiveRoot(context, otaB.path)
 
-            assertTrue(Activities.handlePush(context, mapOf(
-                "exact_activity" to "start",
-                "kind" to "remote",
-                "id" to "cold-ota-ok",
-                "shape" to otaDigest,
-                "state" to """{"title":"OTA Boarding","detail":"Now","gate":"C4"}""",
-            )))
-            assertEquals("OTA Boarding", posts("cold-ota-ok").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
-
-            // 3. Blessed A continues serving cold pushes while a newer OTA B waits for next launch (selected=B, lastGood=A).
-            val otaAssets2 = File(updateDir, "entries/ota_gen_2/assets")
-            File(otaAssets2, "plans").mkdirs()
-            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","lastGood":"ota_gen_1"}""")
+            // 3. Update carrying A's digest and valid A state (no `gate`) MUST succeed against pinned Generation A's schema!
             assertTrue(Activities.handlePush(context, mapOf(
                 "exact_activity" to "update",
-                "id" to "cold-ota-ok",
-                "shape" to otaDigest,
-                "state" to """{"title":"OTA Updated","detail":"Soon","gate":"C4"}""",
+                "id" to id,
+                "token" to token,
+                "shape" to digestA,
+                "state" to """{"title":"Gen A Update","detail":"Step 2"}""",
             )))
-            assertEquals("OTA Updated", posts("cold-ota-ok").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("Gen A Update", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
-            // 4. Stateless immediate end succeeds even when root becomes Unknown (e.g. corrupt record.json).
+            // 4. Update carrying B's digest for the A-pinned notification is refused cleanly.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update",
+                "id" to id,
+                "token" to token,
+                "shape" to digestB,
+                "state" to """{"title":"Gen B Mismatch","detail":"X","gate":"G1"}""",
+            )))
+            assertEquals("Gen A Update", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // 5. Stateless immediate end succeeds even in a cold process when record.json is corrupt.
+            Exact.live = false
+            Host.assetRootOverride = null
             File(updateDir, "record.json").writeText("{corrupt")
             assertTrue(Activities.handlePush(context, mapOf(
                 "exact_activity" to "end",
-                "id" to "cold-ota-ok",
+                "id" to id,
+                "token" to token,
                 "policy" to "immediate",
             )))
-            assertTrue("stateless immediate end must cancel even when root is Unknown", posts("cold-ota-ok").isEmpty())
-
-            // 5. Recorded entry zero fails closed when record.json has a non-null lastGood OTA.
-            AssetRoot.recordActiveRoot(context, null)
-            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","lastGood":"ota_gen_1"}""")
-            assertTrue(Activities.handlePush(context, mapOf(
-                "exact_activity" to "start",
-                "kind" to "remote",
-                "id" to "cold-apk-blocked-by-lastgood",
-                "shape" to apkDigest,
-                "state" to """{"title":"Should Fail","detail":"Blocked"}""",
-            )))
-            assertTrue("recorded null root must fail closed when lastGood is non-null", posts("cold-apk-blocked-by-lastgood").isEmpty())
-
-            // 6. Blessed entry zero continues serving cold pushes while first OTA waits for next launch (selected=B, lastGood=null).
-            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","lastGood":null}""")
-            assertTrue(Activities.handlePush(context, mapOf(
-                "exact_activity" to "start",
-                "kind" to "remote",
-                "id" to "cold-apk-blessed",
-                "shape" to apkDigest,
-                "state" to """{"title":"Entry Zero Live","detail":"Active"}""",
-            )))
-            assertEquals("Entry Zero Live", posts("cold-apk-blessed").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
-
-            // 7. Corrupted schema JSON fails closed instead of bypassing validation.
-            AssetRoot.recordActiveRoot(context, otaAssets.path)
-            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_1"}""")
-            File(otaAssets, "activities/remote.schema.json").writeText("{not-json")
-            assertTrue(Activities.handlePush(context, mapOf(
-                "exact_activity" to "start",
-                "kind" to "remote",
-                "id" to "cold-corrupt",
-                "shape" to otaDigest,
-                "state" to """{"title":"Should Fail","detail":"Now","gate":"C4"}""",
-            )))
-            assertTrue("corrupt schema must fail closed", posts("cold-corrupt").isEmpty())
+            assertTrue(posts(id).isEmpty())
         } finally {
-            context.getSharedPreferences("exact.asset_root", android.content.Context.MODE_PRIVATE).edit().clear().apply()
             File(context.noBackupFilesDir, "exact").deleteRecursively()
-            File(apkRoot, "plans/activities.json").delete()
-            File(apkRoot, "activities/remote.schema.json").delete()
         }
     }
 
-    @Test fun staleDismissedBroadcastDoesNotCorruptRestartedActivityWithSameId() {
+    @Test fun staleDismissAndRevokedTokenNeverCorruptRestartedActivityAndSlowCancelNeverReportsNullState() {
         Activities.rows = mapOf(
             "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
         )
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "start",
-            "kind" to "remote",
-            "id" to "reuse-1",
-            "state" to """{"title":"First Run","detail":"A"}""",
-        )))
-        val oldDeleteIntent = android.content.Intent(shadowOf(posts("reuse-1").single { !it.summary() }.notification.deleteIntent).savedIntent)
+        AssetRoot.prepare(context)
+        val root = AssetRoot.of(context)
+        val digest = "d".repeat(64)
+        File(root, "plans").mkdirs(); File(root, "activities").mkdirs()
+        File(root, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digest"}]""")
+        File(root, "activities/remote.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
+        )
+        try {
+            val id1 = send("startActivity", "remote", JSONObject().put("title", "First Run").put("detail", "A")).getJSONObject("body").getString("id")
+            val token1 = tokenFor(id1)
+            val child1 = posts(id1).single { !it.summary() }.notification
+            val oldDeleteIntent = android.content.Intent(shadowOf(child1.deleteIntent).savedIntent)
 
-        // Simulate user swiping away (shade removes notification before deleteIntent broadcast arrives).
-        manager.cancelAll()
-        Thread.sleep(5)
+            // Slow cancellation: DismissReceiver fires ACTION_DISMISSED while Android still lists the old child.
+            Exact.live = true
+            Host.reports.clear()
+            Activities.DismissReceiver().onReceive(context, oldDeleteIntent)
+            // Exhaust settlePush's 40*25ms retry window while the child is still present in NotificationManager.
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+            // Even past settlePush's retries, report() must keep the dismissed instance suppressed and never emit "state":"null".
+            Activities.resumed()
+            val afterSlow = Host.reports.last { it.has("activities") }.getJSONArray("activities")
+            assertEquals("dismissed instance stays suppressed until Android removes it", 0, afterSlow.length())
+            // Delayed update using Run 1's revoked token is refused.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id1, "token" to token1, "shape" to digest,
+                "state" to """{"title":"Revived","detail":"No"}""",
+            )))
+            assertEquals(0, Host.reports.last { it.has("activities") }.getJSONArray("activities").length())
 
-        // New FCM start reuses explicit id `reuse-1` with a newer STARTED timestamp.
-        assertTrue(Activities.handlePush(context, mapOf(
-            "exact_activity" to "start",
-            "kind" to "remote",
-            "id" to "reuse-1",
-            "state" to """{"title":"Second Run","detail":"B"}""",
-        )))
-        assertEquals(2, posts("reuse-1").size)
-
-        // Delayed ACTION_DISMISSED from First Run arrives now — must NOT cancel Second Run's summary or erase its state.
-        Activities.DismissReceiver().onReceive(context, oldDeleteIntent)
-        shadowOf(Looper.getMainLooper()).idle()
-        val remaining = posts("reuse-1")
-        assertEquals("both child and summary must survive stale ACTION_DISMISSED", 2, remaining.size)
-        assertEquals("Second Run", remaining.single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
-        val savedState = context.getSharedPreferences("exact.activities", android.content.Context.MODE_PRIVATE).getString("reuse-1", null)
-        assertNotNull("saved state must survive stale ACTION_DISMISSED", savedState)
-        assertTrue(savedState!!.contains("Second Run"))
+            // Once Android clears Run 1 and Run 2 starts, stale ACTION_DISMISSED & Run 1's token cannot touch Run 2.
+            manager.cancelAll()
+            val id2 = send("startActivity", "remote", JSONObject().put("title", "Second Run").put("detail", "B")).getJSONObject("body").getString("id")
+            val token2 = tokenFor(id2)
+            assertNotEquals(token1, token2)
+            Activities.DismissReceiver().onReceive(context, oldDeleteIntent)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "end", "id" to id2, "token" to token1, "policy" to "immediate",
+            )))
+            assertEquals(2, posts(id2).size)
+            assertEquals("Second Run", posts(id2).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+        } finally {
+            File(root, "plans/activities.json").delete()
+            File(root, "activities/remote.schema.json").delete()
+        }
     }
 }

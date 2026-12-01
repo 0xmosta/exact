@@ -43,7 +43,7 @@ import { androidLibraryArgs, backupExcludeArgs, systemWidgets, carAppService, co
 import { APP_ANDROID_LOCK_COMMAND, mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
 import { androidLinkFilters, androidLinkNotes } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
-import { CHANNELS_RECEIVER, androidNotificationResources, googleServices } from './android-channels.mjs';
+import { CHANNELS_RECEIVER, androidNotificationResources, googleServices, stageAndroidActivitySchemas } from './android-channels.mjs';
 import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
@@ -1152,7 +1152,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
   const started = new Date().toISOString(), uses = planUses(out);
   const kotlinRoots = [...READER_SOURCES, resolve(app.dir, 'modules/android')];
   const kotlin = {paths:kotlinRoots, missing:kotlinRoots.filter(path => !existsSync(path)), watchedDirectories:packageDirectories(kotlinRoots), products:[]};
-  packageStaticTrees(app.dir, resolve(staged, 'assets/app'), ['assets']);
+  packageStaticTrees(app.dir, resolve(staged, 'assets/app'), ['assets']); stageAndroidActivitySchemas(out, staged);
   // The modules' shader text (LLP 1030 D8), which the host registers from `shaders/` under the asset root.
   if (gpu.length) copyShaders(app, resolve(staged, 'assets/app/shaders'));
   // The library's baked identity is the one the APK installs under, as `assertAppleIdentity` holds an Apple build to it

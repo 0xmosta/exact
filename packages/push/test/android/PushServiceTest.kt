@@ -44,6 +44,8 @@ class PushServiceTest {
             @JvmStatic @Implementation fun dataActive(unshown: Boolean) = active
             @JvmStatic @Implementation fun underAgent(name: String) = false
             @JvmStatic @Implementation fun storeDrain(ms: Int) = true
+            @JvmStatic @Implementation fun assetRoot(): String? = null
+            @JvmStatic @Implementation fun activities(report: String) {}
             @JvmStatic @Implementation fun changed(topic: String) {
                 if (topic.startsWith("exact-wake:")) wakes += JSONObject(topic.removePrefix("exact-wake:"))
                 if (topic.startsWith("exact-wake-expired:")) expired += JSONObject(topic.removePrefix("exact-wake-expired:")).getString("id")
@@ -185,6 +187,16 @@ class PushServiceTest {
         manager.createNotificationChannel(
             android.app.NotificationChannel("trips", "Trips", android.app.NotificationManager.IMPORTANCE_DEFAULT),
         )
+        dev.exact.canvas.AssetRoot.prepare(app)
+        val root = dev.exact.canvas.AssetRoot.of(app)
+        val digest = "c".repeat(64)
+        java.io.File(root, "plans").mkdirs()
+        java.io.File(root, "activities").mkdirs()
+        java.io.File(root, "plans/activities.json").writeText("""[{"kind":"delivery","shape":"$digest"}]""")
+        java.io.File(root, "activities/delivery.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}""",
+        )
+        dev.exact.canvas.Activities.application = app
         dev.exact.canvas.Activities.rows = mapOf(
             "delivery" to dev.exact.canvas.Activities.Row(
                 kind = "delivery",
@@ -194,12 +206,29 @@ class PushServiceTest {
             ),
         )
         try {
+            // Start the activity in-app first so it receives its locally revocable capability push token.
+            dev.exact.canvas.Activities.request(
+                JSONObject()
+                    .put("ticket", 1)
+                    .put("command", "startActivity")
+                    .put("args", org.json.JSONArray().put("delivery").put(JSONObject().put("title", "Preparing")))
+                    .toString(),
+            )
+            main.idle()
+            val postedBefore = manager.activeNotifications.single {
+                it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0
+            }
+            val id = postedBefore.tag
+            val meta = JSONObject(app.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null)!!)
+            val token = meta.getString("token")
+
             val service = Robolectric.buildService(PushService::class.java).get()
             val message = RemoteMessage.Builder("sender")
                 .setMessageId("live-update-42")
-                .addData("exact_activity", "start")
-                .addData("kind", "delivery")
-                .addData("id", "order-42")
+                .addData("exact_activity", "update")
+                .addData("id", id)
+                .addData("token", token)
+                .addData("shape", digest)
                 .addData("state", """{"title":"Driver nearby"}""")
                 .build()
             val delivery = worker.submit { service.onMessageReceived(message) }
@@ -210,16 +239,38 @@ class PushServiceTest {
             }
             delivery.get(5, TimeUnit.SECONDS)
             main.idle()
-            assertEquals("exact_activity push must not boot headless session", 0, Session.boots)
-            assertTrue("exact_activity push must not raise generic push wake", Session.wakes.isEmpty())
+            assertEquals("exact_activity update push must not boot headless session", 0, Session.boots)
+            assertTrue("exact_activity update push must not raise generic push wake", Session.wakes.isEmpty())
             val posted = manager.activeNotifications.firstOrNull {
-                it.tag == "order-42" && it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0
+                it.tag == id && it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0
             }
-            assertNotNull("Live Update notification must be posted directly", posted)
+            assertNotNull("Live Update notification must be updated directly", posted)
             assertEquals("Driver nearby", posted!!.notification.extras.getString(android.app.Notification.EXTRA_TITLE))
+
+            // Unrecognized command ("sync") and "start" must NOT be swallowed; they fall through to headless push wake.
+            val startMsg = RemoteMessage.Builder("sender")
+                .setMessageId("start-fallthrough")
+                .addData("exact_activity", "start")
+                .addData("kind", "delivery")
+                .addData("id", "order-99")
+                .addData("state", """{"title":"Queued start"}""")
+                .build()
+            val fallthrough = worker.submit { service.onMessageReceived(startMsg) }
+            val wakeLimit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (Session.wakes.isEmpty() && !fallthrough.isDone && System.nanoTime() < wakeLimit) {
+                settle()
+                Thread.sleep(20)
+            }
+            assertEquals("start push must fall through to app headless push handler", 1, Session.wakes.size)
+            completed(Session.wakes.single().getString("id"))
+            fallthrough.get(5, TimeUnit.SECONDS)
         } finally {
             manager.cancelAll()
-            dev.exact.canvas.Activities.rows = null
+            app.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).edit().clear().apply()
+            app.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).edit().clear().apply()
+            java.io.File(root, "plans/activities.json").delete()
+            java.io.File(root, "activities/delivery.schema.json").delete()
+            dev.exact.canvas.Activities.resetForTests()
         }
     }
 }

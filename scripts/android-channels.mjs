@@ -3,7 +3,7 @@
 // (`xml/exact_channels.xml`, `Channels.kt`), their names and descriptions as string resources per strings table,
 // their sounds in `res/raw`, the status bar's small icon from the manifest's `monochrome` icon, and Firebase's
 // options from `google-services.json` for an app that pushes.
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { encodePng } from './png.mjs';
@@ -114,6 +114,28 @@ export function androidNotificationResources(manifest, dir, res, { channels, loc
     .map(([name, text]) => `    <string name="${name}" translatable="false">${resourceText(text)}</string>\n`).join('')}</resources>\n`);
   if (!icon) write('drawable/exact_notification.xml', '<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@android:drawable/ic_popup_reminder" />\n');
   return { icon: !!icon };
+}
+
+/** Stage baked Live Activity registry (`plans/activities.json`) and state schemas (`activities/<kind>.schema.json`)
+ * into the APK's `assets/app/` tree so `AssetRoot` validates FCM Live Update pushes under entry zero (LLP 1126 D13). */
+export function stageAndroidActivitySchemas(out, staged) {
+  const dstPlans = resolve(staged, 'assets/app/plans/activities.json');
+  const dstSchemas = resolve(staged, 'assets/app/activities');
+  rmSync(dstPlans, { force: true });
+  rmSync(dstSchemas, { recursive: true, force: true });
+  const srcPlans = resolve(out, 'plans/activities.json');
+  if (existsSync(srcPlans)) {
+    mkdirSync(dirname(dstPlans), { recursive: true });
+    copyFileSync(srcPlans, dstPlans);
+  }
+  const srcSchemas = resolve(out, 'activities');
+  if (existsSync(srcSchemas)) {
+    for (const name of readdirSync(srcSchemas)) {
+      if (!name.endsWith('.schema.json')) continue;
+      mkdirSync(dstSchemas, { recursive: true });
+      copyFileSync(resolve(srcSchemas, name), resolve(dstSchemas, name));
+    }
+  }
 }
 
 /** The receiver that makes the channels again when the app is updated, with no session (D1), inside the manifest

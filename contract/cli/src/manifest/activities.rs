@@ -177,6 +177,22 @@ fn check_label(at: &str, value: &Value) -> Result<String, String> {
         .ok_or_else(|| format!("{at} must be a non-empty string without control characters"))
 }
 
+fn is_known_android_symbol(sym: &str) -> bool {
+    if let Some(sf) = sym.strip_prefix("sf/") {
+        return !sf.is_empty()
+            && exact_kernel::generated::SYMBOL_ROLES.iter().any(|role| {
+                exact_kernel::generated::symbol(role).is_some_and(|(apple, _, _, _)| apple == sf)
+            });
+    }
+    if exact_kernel::generated::symbol_role(sym).is_some() {
+        return true;
+    }
+    let normalized = sym.replace(['.', '_'], "-");
+    normalized
+        .strip_suffix("-fill")
+        .is_some_and(|base| exact_kernel::generated::symbol_role(base).is_some())
+}
+
 fn check_symbol_or_asset(at: &str, value: &Value, allow_asset: bool) -> Result<String, String> {
     let raw = value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
         if allow_asset {
@@ -186,8 +202,13 @@ fn check_symbol_or_asset(at: &str, value: &Value, allow_asset: bool) -> Result<S
         }
     })?;
     if let Some(sym) = raw.strip_prefix("symbol:") {
-        if sym.is_empty() || sym.chars().any(|c| c.is_control() || c.is_whitespace()) {
-            return Err(format!("{at} must name a valid symbol after `symbol:`"));
+        if sym.is_empty()
+            || sym.chars().any(|c| c.is_control() || c.is_whitespace())
+            || !is_known_android_symbol(sym)
+        {
+            return Err(format!(
+                "{at} names unknown symbol `{sym}`; use a declared symbol role or alias from the symbol table"
+            ));
         }
         return Ok(raw.to_owned());
     }

@@ -137,6 +137,8 @@ object AssetRoot {
             it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_'
         }
 
+    internal fun verifyOtaDir(context: Context, dir: File): File? = verifiedOtaDir(context, dir)
+
     private fun verifiedOtaDir(context: Context, dir: File): File? {
         val base = try { context.noBackupFilesDir.canonicalFile } catch (_: IOException) { return null }
         val basePrefix = base.path.trimEnd(File.separatorChar) + File.separator

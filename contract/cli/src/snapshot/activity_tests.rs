@@ -577,6 +577,18 @@ fn android_mapping_refuses_unknown_keys_and_needs_a_title() {
             "android.icon must be `symbol:<name>`",
         ),
         (
+            json!({"title":"title","icon":"symbol:local-shipping"}),
+            "names unknown symbol `local-shipping`",
+        ),
+        (
+            json!({"title":"title","trackerIcon":"symbol:directions-bike"}),
+            "names unknown symbol `directions-bike`",
+        ),
+        (
+            json!({"title":"title","actions":[{"title":"Open","url":"/ok","icon":"symbol:open-in-new"}]}),
+            "names unknown symbol `open-in-new`",
+        ),
+        (
             json!({"title":"title","trackerIcon":"assets/./bike.png"}),
             "android.trackerIcon must be `symbol:<name>` or an `assets/...` path",
         ),
@@ -854,8 +866,8 @@ component Activity
         chronometer: Some("countdown".into()),
         visibility: Some("public".into()),
         styled_by_progress: Some(true),
-        icon: Some("symbol:local-shipping".into()),
-        tracker_icon: Some("symbol:directions-bike".into()),
+        icon: Some("symbol:send".into()),
+        tracker_icon: Some("symbol:search".into()),
         actions: vec![
             crate::manifest::AndroidActivityAction {
                 title: "Open".into(),

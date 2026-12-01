@@ -226,31 +226,15 @@ internal class Requests(private val activity: ExactActivity) {
         activity.startActivity(intent)
     }
 
-    /** Open Android 16+ Live Updates promotion settings when available, falling back cleanly on OEM errors. */
+    /**
+     * Open Android 16+ Live Updates promotion settings when available, falling back cleanly on OEM errors.
+     * Attempts each candidate directly without `resolveActivity()` preflight (Android 11+ package visibility can
+     * filter Settings intents from `resolveActivity()` even when `startActivity()` can launch them).
+     */
     private fun openLiveUpdatesSettings() {
-        val pm = activity.packageManager
-        val candidates = buildList {
-            if (Build.VERSION.SDK_INT >= 36) {
-                add(
-                    Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
-                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName),
-                )
-            }
-            add(
-                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName),
-            )
-            add(
-                Intent(
-                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", activity.packageName, null),
-                ),
-            )
-        }
+        val candidates = liveUpdatesSettingsIntents(activity.packageName, sdkIntOverride ?: Build.VERSION.SDK_INT)
         var lastError: RuntimeException? = null
-        for ((index, candidate) in candidates.withIndex()) {
-            val isFallback = index == candidates.lastIndex
-            if (!isFallback && candidate.resolveActivity(pm) == null) continue
+        for (candidate in candidates) {
             try {
                 activity.startActivity(candidate)
                 return
@@ -455,6 +439,28 @@ internal class Requests(private val activity: ExactActivity) {
             val n = w[at]
             val bytes = ByteArray(n) { k -> (w[at + 1 + k / 4] ushr (8 * (k % 4))).toByte() }
             return String(bytes, Charsets.UTF_8) to at + 1 + (n + 3) / 4
+        }
+
+        /** Test-only SDK override for exercising API 36+ Live Updates promotion settings intents on JDK 17 JVM tests. */
+        internal var sdkIntOverride: Int? = null
+
+        internal fun liveUpdatesSettingsIntents(packageName: String, sdkInt: Int): List<Intent> = buildList {
+            if (sdkInt >= 36) {
+                add(
+                    Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName),
+                )
+            }
+            add(
+                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName),
+            )
+            add(
+                Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null),
+                ),
+            )
         }
 
         private const val TAG = "exact"

@@ -169,12 +169,14 @@ final class Adapter: ExactSessionDelegate {
         guard !target.isEmpty else { return answer(false) }
         // A link beside a document the person chose (LLP 1069.010 D1).
         if target.hasPrefix("doc:/") { ExactDocuments.deliver([target], to: session); return answer(true) }
-        // The app's settings (LLP 1133.002 D11): macOS has no page per app, so
-        // Privacy & Security's Location Services, the one permission a module
-        // asks for today. Under the agent, journaled only.
+        // The app's settings (LLP 1133.002 D11): macOS has no per-app settings page,
+        // so `app-settings:live-updates` opens System Settings' Notifications pane and
+        // `app-settings:` opens Privacy & Security's Location Services. Under the agent, journaled only.
         if target == "app-settings:" || target == "app-settings:live-updates" {
-            let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices"
-            session.log("openURL app-settings: opens \(pane)\(agentMode ? " (not under the agent)" : "")")
+            let pane = target == "app-settings:live-updates"
+                ? "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+                : "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices"
+            session.log("openURL \(target) opens \(pane)\(agentMode ? " (not under the agent)" : "")")
             guard let url = URL(string: pane) else { return answer(false) }
             return answer(agentMode ? registered(url) : NSWorkspace.shared.open(url))
         }
