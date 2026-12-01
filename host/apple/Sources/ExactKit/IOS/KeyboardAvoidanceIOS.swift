@@ -285,50 +285,28 @@ final class PinnedRoom {
 
 // @ref LLP 1115.000 D9.1 — how a drag puts the keyboard away.
 extension NodeView {
-    /// What a drag on this node's scroller does to the keyboard. Unsaid, on
-    /// a scroller that scrolls vertically, the keyboard follows a drag that
-    /// reaches it (`.interactive`), as a hand-built list or form has it; it
-    /// never takes the keyboard from someone who was only scrolling. While
-    /// its route's bar search field is being typed in, a drag puts the
-    /// keyboard away (`.onDrag`), as SwiftUI's `searchable` list does and as
-    /// Contacts and Mail do, the search staying open. A sideways scroller
-    /// keeps UIKit's `.none`. An authored `keyboardDismissMode` wins, `none`
-    /// included: the prop has no default row, so unsaid it is absent from
-    /// the node's props, and absence is the whole test.
+    /// What a drag on this node's scroller does to the keyboard: the authored
+    /// `keyboardDismissMode`, else UIKit's documented default, `.none`, which
+    /// leaves the keyboard up. The prop has no default row, so unsaid it is
+    /// absent from the node's props.
     package var keyboardDismissal: UIScrollView.KeyboardDismissMode {
         switch props["keyboardDismissMode"] {
-        case "interactive": return .interactive
-        case "on-drag": return .onDrag
-        case "interactive-with-accessory": return .interactiveWithAccessory
-        case "on-drag-with-accessory": return .onDragWithAccessory
-        case "none": return .none
-        default:
-            guard scrollsVertically else { return .none }
-            #if os(iOS)
-            let route = ViewPresentation.controllers(for: self, layout: true).lazy.compactMap { $0 as? any RouteSurface }.first
-            if route?.searchBarEditing == true { return .onDrag }
-            #endif
-            return .interactive
+        case "interactive": .interactive
+        case "on-drag": .onDrag
+        case "interactive-with-accessory": .interactiveWithAccessory
+        case "on-drag-with-accessory": .onDragWithAccessory
+        default: .none
         }
     }
-    /// Written again when the prop or the axes the node scrolls change; a
-    /// grouped list's collection view takes it from here (`mount`).
-    func updateKeyboardDismissal() {
-        guard let scroll = scrollView else { return }
-        #if os(iOS)
-        KeyboardDrag.watch(scroll) { [weak self] in self }
-        #endif
-        if scroll.keyboardDismissMode != keyboardDismissal { scroll.keyboardDismissMode = keyboardDismissal }
+    /// Binds the node's scroller to it as its style gives it one, a grouped
+    /// list's collection view too (`mount`): the binding writes its mode,
+    /// now and as the prop commits (`KeyboardDrag.bind`).
+    func bindKeyboardDismissal() {
+        if let scroll = scrollView { KeyboardDrag.bind(scroll, to: self) }
     }
 }
 
 extension Presenter {
-    /// A bar's search field began or ended editing: the scrollers under it
-    /// take their drag's answer again (`keyboardDismissal`).
-    package func searchEditingChanged() {
-        for id in scrollers { views[id]?.updateKeyboardDismissal() }
-    }
-
     /// Return with `enterkeyhint="next"`: the next field, shown as focus
     /// shows any (`reveal`). In a grouped list that is the list's own order,
     /// which its cells among a window's views are not, and a row scrolled

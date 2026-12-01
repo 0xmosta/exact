@@ -89,12 +89,6 @@ package final class Viewport: ScrollView {
     }
     package override init(frame: CGRect) {
         super.init(frame: frame)
-        #if os(iOS)
-        // The page's own scroller takes the keyboard down with a drag that
-        // reaches it, as a scroller's unsaid `keyboardDismissMode` does
-        // (`NodeView.keyboardDismissal`, LLP 1115.000 D9.1).
-        keyboardDismissMode = .interactive
-        #endif
     }
     package required init?(coder: NSCoder) { nil }
     // tvOS focuses exact2's own nodes (RemoteTVOS), so its search sees every view.

@@ -1,6 +1,6 @@
 # Recipe: a chat thread
 
-A transcript open at its newest message, over a composer.
+A transcript at its newest message over a composer.
 
 ```contract
 routes nav
@@ -34,7 +34,7 @@ component Chat
         column navigationKey=`${e.id}` navigationScroll="transcript" position="absolute" inset=0
           header
             h2 "Ada"
-          list id="transcript" appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=true flex=1 min-height=0
+          list id="transcript" appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=true flex=1 min-height=0 keyboardDismissMode="interactive"
             for m in thread key=m.id
               row justify-content=(m.mine ? "flex-end" : "flex-start") padding="3px 12px"
                 text m.body padding="8px 12px" border-radius=18 max-width="75%" white-space="pre-wrap" overflow-wrap="break-word"
@@ -72,7 +72,6 @@ test "a send lands"
   expect text "message-1" == "Yes, at noon"
 ```
 
-- `interactive-widget` keeps the composer over the keyboard; Send keeps it up.
-- `scrollFollowEnd` follows from the end. Paging with `bun exact.mjs pattern chat`.
-- `pre-wrap` keeps line breaks. `break-word` wraps URLs. Name group senders.
-- [Large live histories](large-live-list.md).
+- `interactive-widget` keeps the composer on the keys; Send keeps them up.
+- `scrollFollowEnd` keeps the newest message in view for a reader at the end. [Paging](long-lists.md).
+- `pre-wrap` keeps line breaks; `break-word` wraps URLs. Name group senders.

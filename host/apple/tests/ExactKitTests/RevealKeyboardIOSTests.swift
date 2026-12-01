@@ -542,12 +542,6 @@ final class RevealKeyboardIOSTests: XCTestCase {
         XCTAssertEqual(reply["scrolled"] as? Bool, false, "\(reply)")
         XCTAssertEqual(try middle(session), 720, accuracy: 0.5)
     }
-    func testThePageScrollerDismissesTheKeyboardInteractively() {
-        let (session, window) = session("page-dismissal", widget: nil, scroller: false)
-        defer { window.isHidden = true; session.destroy() }
-        XCTAssertEqual(session.presenter.viewport.keyboardDismissMode, .interactive)
-    }
-
 
     func testKeyboardRevealLeavesAnInteractiveDragAlone() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "keyboard reveal needs a mounted native editor") }
@@ -562,10 +556,11 @@ final class RevealKeyboardIOSTests: XCTestCase {
         let scroll = KeyboardDragScroll(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.contentSize = CGSize(width: 400, height: 2000)
-        scroll.keyboardDismissMode = .interactive
         p.viewport.addSubview(scroll)
         scroll.addSubview(node)
         owner.scroll = scroll
+        // The presenter counts the drags of scroll views bound to its nodes
+        KeyboardDrag.bind(scroll, to: owner)
         let field = UITextField(frame: node.bounds)
         node.addSubview(field)
         window.makeKeyAndVisible()
@@ -595,6 +590,16 @@ final class RevealKeyboardIOSTests: XCTestCase {
         scroll.keyboardDismissMode = .onDrag
         p.revealEditorAsTheKeysMove()
         XCTAssertGreaterThan(scroll.contentOffset.y, 0, "a scroller that dismisses the keyboard on drag does not stop the reveal")
+        // A commit that takes the interactive mode from under a resting finger runs the reveal the drag held after its
+        // batch, with no move or lift of the finger
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["keyboardDismissMode": "interactive"], "clear": []]]))
+        XCTAssertEqual(scroll.keyboardDismissMode, .interactive, "the node's mode reaches the scroller bound to it")
+        scroll.contentOffset = .zero
+        p.revealEditorAsTheKeysMove()
+        XCTAssertEqual(scroll.contentOffset, .zero, "the finger owns the offset again")
+        p.apply(wireBatch([["op": "props", "id": 2, "set": [:], "clear": ["keyboardDismissMode"]]]))
+        XCTAssertEqual(scroll.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "cleared: UIKit's")
+        XCTAssertGreaterThan(scroll.contentOffset.y, 0, "the held reveal runs after the batch that cleared the mode")
     }
 
     func testAHostedNativeEditorIsRevealedWhenTheKeyboardMoves() throws {

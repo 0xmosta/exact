@@ -111,16 +111,16 @@ final class GroupedListIOSTests: GroupedListFixture {
     }
 
     /// LLP 1115.000 D9.1: the collection view is what a finger drags, so it
-    /// puts the keyboard away as the list's own scroll would: following the
-    /// drag with nothing written, and as the author says otherwise.
-    func testADragOnTheListTakesTheKeyboardAsItsScrollWould() throws {
+    /// takes the list's mode: UIKit's `.none` with nothing written, the
+    /// author's once written, and UIKit's again once cleared.
+    func testTheListsCollectionTakesItsKeyboardDismissMode() throws {
         let p = presenter { self.model() }
         let l = try list(p)
-        XCTAssertEqual(l.collection.keyboardDismissMode, .interactive, "unsaid: the keyboard follows the drag")
+        XCTAssertEqual(l.collection.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "unsaid: UIKit's")
         p.apply(wireBatch([["op": "props", "id": 1, "set": ["keyboardDismissMode": "on-drag"], "clear": []]]))
         XCTAssertEqual(l.collection.keyboardDismissMode, .onDrag, "an authored mode reaches the list that shows")
-        p.apply(wireBatch([["op": "props", "id": 1, "set": ["keyboardDismissMode": "none"], "clear": []]]))
-        XCTAssertEqual(l.collection.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none)
+        p.apply(wireBatch([["op": "props", "id": 1, "set": [:], "clear": ["keyboardDismissMode"]]]))
+        XCTAssertEqual(l.collection.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "cleared: UIKit's again")
     }
 
     /// LLP 1115.000 D11.3: pull-to-refresh is on the list that shows. The

@@ -136,8 +136,8 @@ for (const timing of ['agent', 'platform']) {
   } finally { await s.close(); }
 }
 
-// The default interactive dismissal (LLP 1115 D9.1), with the finger held
-// below the resized viewport. Read the keyboard before the synthesizer lifts.
+// The interactive dismissal the fixture's scroller asks for, with the finger
+// held below the resized viewport. Read the keyboard before the synthesizer lifts.
 {
   const dir = mkdtempSync(resolve(ROOT, 'target/exact-keyboard-touch-'));
   const plan = resolve(dir, 'caret.plan');

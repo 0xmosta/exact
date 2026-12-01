@@ -1085,7 +1085,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // UIKit keeps each accessibility property a view is given, an unchanged
         // one too, in an associated object table: so each is set only on change.
         if super.accessibilityElementsHidden != hidesAccessibility { super.accessibilityElementsHidden = hidesAccessibility }
-        updateKeyboardDismissal()
+        if set["keyboardDismissMode"] != nil || clear.contains("keyboardDismissMode") { presenter?.keyboardDismissalCommitted(self) }
         updateMaterial()
         applyTextArea()
         if let f = field { applyField(f, set: set, clear: clear) }
@@ -1293,7 +1293,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             sv.showsHorizontalScrollIndicator = (ox == "scroll" || ox == "auto") && indicators
             sv.showsVerticalScrollIndicator = (oy == "scroll" || oy == "auto") && indicators
         }
-        updateKeyboardDismissal()
+        bindKeyboardDismissal()
         fitScroll()
         syncShadowClip()
         syncScrollCorner()

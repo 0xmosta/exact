@@ -96,7 +96,7 @@ package final class KeyboardSampleIOS {
         prune()
         if holds.isEmpty { carried = nil }
         // The newest holder whose drags the keys still follow: one whose dismissal changed while it held gives way
-        let padding = holds.last(where: { $0.scroll.scroll.map(Self.interactive) ?? false })?.padding() ?? 0
+        let padding = holds.last(where: { $0.scroll.scroll.map(KeyboardDrag.interactive) ?? false })?.padding() ?? 0
         let guide = following.keyboardLayoutGuide
         if guide.keyboardDismissPadding != padding { guide.keyboardDismissPadding = padding }
     }
@@ -104,10 +104,6 @@ package final class KeyboardSampleIOS {
     private func prune() {
         let window = following.window
         holds.removeAll { $0.scroll.scroll.map { $0.window !== window } ?? true }
-    }
-
-    private static func interactive(_ scroll: UIScrollView) -> Bool {
-        scroll.keyboardDismissMode == .interactive || scroll.keyboardDismissMode == .interactiveWithAccessory
     }
 
     /// The keyboard now, `nil` while none shows or the sampler is out of its window.

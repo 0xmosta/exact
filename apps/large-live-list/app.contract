@@ -254,7 +254,7 @@ component Transcript
           text `${window.rows.length} loaded / ${window.total} total` testId="range" font-variant-numeric="tabular-nums"
           text `${window.unread} unread` testId="unread" font-variant-numeric="tabular-nums"
           text `${window.queued} queued` testId="queued" font-variant-numeric="tabular-nums"
-        list id="transcript" testId="transcript" appearance="none" virtualized=true estimated-item-height=28 reach-margin="0px" scroll-start="end" scrollFollowEnd=(cursor == "") scroll=scrolled reachstart=earlier reachend=later flex=1 min-height=0
+        list id="transcript" testId="transcript" appearance="none" virtualized=true keyboardDismissMode="interactive" estimated-item-height=28 reach-margin="0px" scroll-start="end" scrollFollowEnd=(cursor == "") scroll=scrolled reachstart=earlier reachend=later flex=1 min-height=0
           for message in window.rows key=message.id
             text message.body testId=`message-${message.id}` padding="4px 12px" min-height=28 box-sizing="border-box"
         row gap=8 padding=8

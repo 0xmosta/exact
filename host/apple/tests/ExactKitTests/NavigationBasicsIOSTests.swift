@@ -184,6 +184,26 @@ final class NavigationBasicsIOSTests: XCTestCase {
         XCTAssertEqual(route.bottomClearance, clearance)
     }
 
+    /// A route's page viewport takes the route's `keyboardDismissMode` as the route's props commit, and gives it up as
+    /// they clear it, while the owners' reports wait behind a slice and with no layout of the route in between
+    /// (LLP 1115.000 D9.1).
+    func testARoutesPageTakesAndClearsItsDismissModeWithTheCommitWhileOwnerReportsWait() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "a native route mounts its page in the hosted window") }
+        let session = try fixture("route-page-dismiss-mode", plan: "EXACT_PUSHED_TITLE_PLAN"), p = session.presenter
+        p.apply(wireBatch([["op": "props", "id": Int(try node(session, "app").id), "set": ["interactiveWidget": "resizes-visual"]]]))
+        try tapNode(session, "home-open-viewport")
+        XCTAssertEqual(Agent(session: session).clock(["settle": true])["settled"] as? Bool, true)
+        let route = try XCTUnwrap(p.navigationHost.primaryNavigation?.topViewController as? RouteController)
+        let page = try XCTUnwrap(route.contentViewport), id = Int(route.node.id)
+        XCTAssertEqual(page.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "unsaid: UIKit's")
+        session.holdFillForTests()
+        p.apply(wireBatch([["op": "props", "id": id, "set": ["keyboardDismissMode": "interactive"], "clear": []]]))
+        XCTAssertEqual(page.keyboardDismissMode, .interactive, "the route's mode reaches its page with the commit")
+        p.apply(wireBatch([["op": "props", "id": id, "set": [:], "clear": ["keyboardDismissMode"]]]))
+        XCTAssertEqual(page.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "and leaves it with the commit that clears it")
+        XCTAssertFalse(p.interactiveKeyboardDrag)
+    }
+
     func testVisualKeyboardInsetsRevealALowNativeRouteFieldWithoutAnInnerScroller() throws {
         guard hostedWindowScene() != nil else {
             throw missing("scene", "keyboard ownership requires the hosted app responder chain")

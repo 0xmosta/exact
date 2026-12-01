@@ -8,9 +8,10 @@ import XCTest
 /// there, outside its own views, and the field read before then stays collapsed, so what reads the field reads it fresh.
 final class HeaderSearchFieldIOSTests: XCTestCase {
     /// The field that edits is the search bar's field as it reads now, a new one on the folded iPhone Duo, and the
-    /// route takes it as its search: the keys become its safe area, their edge on the keys' top, and a real drag of its
-    /// scroller puts them away while the search is typed in, as SwiftUI's `searchable` list does, the search staying
-    /// open; then the scroller's drag is the keys' again and the safe area is as it was (`header-search-keys.contract`).
+    /// route takes it as its search: the keys become its safe area, their edge on the keys' top. A real drag of its
+    /// scroller, whose keyboard dismissal is unsaid, scrolls it and leaves the keys up while the search field edits, as a
+    /// hand-built search controller's list does (LLP 1115.000 D9.1). Once the field lets go, the keys go, the search
+    /// stays open and the safe area is as it was (`header-search-keys.contract`).
     func testTheFieldThatEditsTheBarsSearchIsTheRoutesSearch() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit places a search field only in a scene") }
         guard #available(iOS 26.0, *) else { throw XCTSkip("integrated search is iOS 26's") }
@@ -35,7 +36,7 @@ final class HeaderSearchFieldIOSTests: XCTestCase {
         let controller = try XCTUnwrap(route()), search = try XCTUnwrap(controller.navigationItem.searchController)
         let surface = controller.surface
         let list = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "list" }?.scroll)
-        XCTAssertEqual(list.keyboardDismissMode, .interactive, "unsaid, a drag the keys follow")
+        XCTAssertEqual(list.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "unsaid: UIKit's")
         let sampler = KeyboardSampleIOS.install(in: window)
         waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
         XCTAssertFalse(p.editsInBar(of: surface), "no search edits yet")
@@ -65,7 +66,7 @@ final class HeaderSearchFieldIOSTests: XCTestCase {
         waitFor("the presenter takes it as the bar's search editing", cap: 3, facts: {
             "the route's header field is the one that edits \(controller.headerSearchEditor === editing) (\(String(describing: controller.headerSearchEditor.map { $0.convert($0.bounds, to: window) }))), the keyboard's editor is it \(p.keyboardEditor === editing), first responder \(String(describing: FirstResponder.current.map { type(of: $0) }))"
         }) { p.editsInBar(of: surface) }
-        waitFor("a drag of the scroller puts the keys away while the search is typed in", cap: 5) { list.keyboardDismissMode == .onDrag }
+        XCTAssertEqual(list.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "UIKit's while the search field edits too")
         // The route's safe area, UIKit's own, reaches the toolbar that carries the field on the keys: read together
         // with the field that edits and the docked keys, its edge stands above the field by that toolbar's room
         let keys = try XCTUnwrap(sampler.sample).frame
@@ -80,7 +81,7 @@ final class HeaderSearchFieldIOSTests: XCTestCase {
                 facts: { "safe-area edge \(edge()), field \(search.searchBar.searchTextField.convert(search.searchBar.searchTextField.bounds, to: surface)), keys \(String(describing: sampler.sample?.frame)), baseline \(baseline)" }) { onKeys() }
         XCTAssertGreaterThan(surface.safeAreaInsets.bottom, baseline, "the keys add to the route's safe area")
         XCTAssertEqual(surface.frame, frame, "the route keeps its frame")
-        // A real drag up the scroller, above that edge, scrolls it, puts the keys away and leaves the search open
+        // A real drag up the scroller, above that edge, scrolls it and leaves the field editing on the keys
         let offset = list.contentOffset.y, x = window.bounds.midX, top = window.convert(CGPoint(x: 0, y: edge()), from: surface).y
         let start = CGPoint(x: x, y: top - 30)
         XCTAssertTrue(window.hitTest(start, with: nil)?.isDescendant(of: list) == true, "the drag starts in the scroller")
@@ -88,13 +89,17 @@ final class HeaderSearchFieldIOSTests: XCTestCase {
         let end = try TouchRunner.aim(CGPoint(x: x, y: top - 190), in: window)
         drag.merge(["op": "drag", "to": end["point"]!, "screenTo": end["screen"]!, "velocity": 300, "press": 0.05, "hold": 0.2]) { _, new in new }
         XCTAssertEqual(try touch.ask(drag)["done"] as? Bool, true, "a real drag of the scroller")
-        waitFor("the drag puts the keys away", cap: 5, facts: { "keys \(String(describing: sampler.sample?.frame)), first responder \(search.searchBar.searchTextField.isFirstResponder)" }) {
-            !search.searchBar.searchTextField.isFirstResponder && (sampler.sample.map { $0.frame.minY >= window.bounds.maxY - 0.5 } ?? true)
-        }
+        waitFor("the scroller comes to rest", cap: 5) { !list.isTracking && !list.isDecelerating }
         XCTAssertGreaterThan(list.contentOffset.y, offset, "the drag scrolled the scroller")
+        XCTAssertTrue(editing.isFirstResponder && editing === search.searchBar.searchTextField, "the field still edits")
+        XCTAssertEqual(try XCTUnwrap(sampler.sample).frame, keys, "the keys stay up")
+        // The field lets go: the keys go and the search stays open
+        XCTAssertTrue(editing.resignFirstResponder())
+        waitFor("the keys go", cap: 5, facts: { "keys \(String(describing: sampler.sample?.frame))" }) {
+            sampler.sample.map { $0.frame.minY >= window.bounds.maxY - 0.5 } ?? true
+        }
         XCTAssertTrue(search.isActive, "the search stays open")
         XCTAssertFalse(p.editsInBar(of: surface), "no search edits once the keys are away")
-        waitFor("a drag the keys follow again", cap: 5) { list.keyboardDismissMode == .interactive }
         // The keys no longer count: what stays is UIKit's for the open search's own bar, if any, and Exact adds nothing
         let added = { ContributionsIOS.of(controller).insets(of: ContributionsIOS.Identity(node: controller.node.id, operation: .keyboardInsets)).bottom }
         waitFor("the route's safe area without the keys", cap: 5, facts: { "safe area \(surface.safeAreaInsets.bottom), keys were \(window.bounds.maxY - keys.minY), Exact's keyboard inset \(added())" }) {

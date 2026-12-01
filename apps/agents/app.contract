@@ -244,7 +244,7 @@ component Agents
               for x in ["none", "low", "medium", "high", "xhigh"] key=x
                 button press=setEffort(x) role="menuitemradio" aria-checked=(data.effort == x) popovertarget="effort-menu" popovertargetaction="hide" testId=`effort-${x}`
                   text effortName(x)
-            list id="transcript" appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=true flex=1 min-height=0 padding-top=12 padding-bottom=110 testId="transcript"
+            list id="transcript" appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=true keyboardDismissMode="interactive" flex=1 min-height=0 padding-top=12 padding-bottom=110 testId="transcript"
               for m in data.messages key=m.id
                 column align-items="center" padding="0 20px" testId=`turn-${m.id}`
                   if m.mine

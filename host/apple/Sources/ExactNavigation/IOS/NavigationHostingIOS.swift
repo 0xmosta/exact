@@ -22,13 +22,6 @@ extension RouteController: RouteSurface {
         nil
         #endif
     }
-    var searchBarEditing: Bool {
-        #if os(iOS)
-        search?.controller.searchBar.searchTextField.isEditing == true
-        #else
-        false
-        #endif
-    }
     var hosting: (any NavigationHosting)? { host }
     #if os(iOS)
     func bandEdges(top: UIScrollView?, bottom: UIScrollView?) {

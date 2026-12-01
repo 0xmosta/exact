@@ -243,9 +243,6 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
             view.addSubview(backdrop)
             scroller.backgroundColor = .clear
             scroller.contentInsetAdjustmentBehavior = .never
-            #if os(iOS)
-            scroller.keyboardDismissMode = .interactive
-            #endif
             scroller.delegate = self
             scroller.frame = view.bounds
             scroller.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -275,7 +272,6 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
             controller.paintSurface()
             controller.scheduleTerminalSyncIfNeeded()
         }
-        scroller.keyboardDismissMode = .interactive
         #endif
         scroller.delegate = self
         scroller.frame = view.bounds

@@ -40,8 +40,7 @@ final class SearchKeyboardIOSTests: XCTestCase {
         XCTAssertTrue(field.isFirstResponder, "the field focuses again")
     }
 
-    /// The keyboard put away from an empty field (a drag on the content, as `keyboardDismissMode` resigns it) leaves
-    /// the search open, as UIKit leaves a hand-built one.
+    /// An empty field that resigns leaves the search open, as UIKit leaves a hand-built one.
     func testAnEmptySearchStaysOpenAsEditingEnds() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents a search in a transition only in a window a scene holds") }
         let (_, _, search) = try openSearch()

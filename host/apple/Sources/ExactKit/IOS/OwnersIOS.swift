@@ -197,11 +197,7 @@ extension Presenter {
     /// once UIKit has ended the scroll view's drag and set the keyboard's end, unless another drag holds it still.
     func keyboardDragEnded() {
         guard revealOwed else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.revealOwed, !self.interactiveKeyboardDrag else { return }
-            self.revealOwed = false
-            self.revealSettledEditor()
-        }
+        DispatchQueue.main.async { [weak self] in self?.payOwedReveal() }
     }
 
     /// Reveal after native blocks and any pending list fill have settled.

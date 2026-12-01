@@ -25,15 +25,17 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
     // reuses the cell of a row scrolled out of view, and relative to the list, which a fold moves to another column
     const scrolled = async () => (await session.layout('results-list')).node.space.window.y - (await session.layout('tail-2')).node.space.window.y;
     const initial = await scrolled();
+    check((await session.state()).keyboard.visible, 'search: the keys show before the drag');
     // A person's short drag, held before it lifts so the list does not coast: the first result stays in view, as a tap
     // on one out of view would scroll it back first
-    await session.tap('results-list', { drag: { from: [120, 220], dx: 0, dy: -40, over: 300, hold: 300 } });
+    const dragged = await session.tap('results-list', { drag: { from: [120, 220], dx: 0, dy: -40, over: 300, hold: 300 } });
+    check(dragged.delivery === 'platform', 'search: UIKit receives the drag on the results');
     await settle(session);
     const offset = await scrolled();
     check(offset > initial + 1, 'search: the results scroll before pushing detail');
-    // A drag can lower the keyboard; the editor takes focus again so that Back has a responder to restore
-    await tap('search');
-    check((await session.state()).focus.editor === search.id, 'search: the editor has focus before the result opens');
+    // The results' dismissal is unsaid, UIKit's `.none`: the drag leaves the editor its focus and the keys
+    const afterDrag = await session.state();
+    check(afterDrag.focus.editor === search.id && afterDrag.keyboard.visible, 'search: the editor keeps its focus and the keys through the drag');
     await tap('result-a');
     const detail = await session.state();
     check(detail.navigation.url === '/book/a' && detail.navigation.stack.length === 2, 'search: Home and its direct child are the only visits');

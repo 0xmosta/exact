@@ -3,7 +3,7 @@ Add a chat thread to the Exact app in this folder: a transcript that opens at it
 
 1. If this folder is not an Exact app (it has no exact.mjs and app.contract), stop and tell me.
 2. If I did not say where the messages come from and who is in the thread, propose it from the app and ask me before you write code. Use the recipe's local `loadThread` and `sendMessage` sources in app.ts until I give you a server.
-3. In app.contract, add a `resource` for the thread, a `mutation` for a sent message that `refreshes` the thread `then` scrolls to the end, and a `draft` state. Draw the transcript as a `list` with `virtualized=true`, `scroll-start="end"` and `scrollFollowEnd=true`, and give each message `overflow-wrap="anywhere"`.
+3. In app.contract, add a `resource` for the thread, a `mutation` for a sent message that `refreshes` the thread `then` scrolls to the end, and a `draft` state. Draw the transcript as a `list` with `virtualized=true`, `scroll-start="end"`, `scrollFollowEnd=true` and `keyboardDismissMode="interactive"`, so a drag that reaches the keyboard pulls it down as in Messages, and give each message `overflow-wrap="anywhere"`.
 4. Draw the composer below it: a `textarea` with `field-sizing="content"` and a Send button that is disabled while the draft is empty or a send is pending, with `retainFocus=true`. Give the screen `interactive-widget="resizes-content"`, so the composer stays over the keyboard.
 5. Post trims the draft, sends it, clears it and keeps focus in the composer.
 6. Add a test in app.test.contract that types a message, taps Send, runs `clock data`, and expects the composer to be empty and the message in the transcript.

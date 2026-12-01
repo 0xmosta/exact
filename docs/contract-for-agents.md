@@ -7557,9 +7557,10 @@ for `press`, `hold` or `during`; use native device input to verify those gesture
 `into keyboard` (library: `drag.into: 'keyboard'`) lets the end pass the
 viewport's bottom, down to the screen minus its bottom safe area. It requires
 an iOS simulator with `--touch platform` and the software keyboard up at the
-press. The start stays in the viewport. For a held dismissal, write
-`tap transcript drag 0 200 hold 1000 into keyboard during "state"` and compare
-`keyboard.top` with the finger's endpoint.
+press. The start stays in the viewport. For a held dismissal on a transcript
+whose `keyboardDismissMode` is `"interactive"`, write `tap transcript drag 0 200
+hold 1000 into keyboard during "state"` and compare `keyboard.top` with the
+finger's endpoint.
 
 Append `then dx dy [over ms] [hold ms] [during "op" …]` to script another leg
 with the same finger, in a drive or a test file. For example:

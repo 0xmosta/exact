@@ -627,7 +627,6 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         #if os(iOS)
         bindEditor()
         #endif
-        host?.presenter.searchEditingChanged()
         // UIKit begins the field's editing again while a close it began goes on, after the close took the keys away
         // (`willDismissSearchController`): no focus of the person's, so the app hears none and the keys go again
         if dismissing {
@@ -653,7 +652,6 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     func searchBarTextDidEndEditing(_ bar: UISearchBar) {
         if controller.transitionCoordinator == nil { DispatchQueue.main.async { [weak self] in self?.settle() } }
-        host?.presenter.searchEditingChanged()
         let completion = editingCompletion
         editingCompletion = nil
         if let field, let presenter = host?.presenter, presenter.views[field.id] === field {

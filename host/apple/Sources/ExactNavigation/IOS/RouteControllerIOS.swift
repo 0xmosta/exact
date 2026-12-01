@@ -17,7 +17,6 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     weak var bootSurface: UIView?
     var surface: UIView { bootSurface ?? view }
     var contentMount: UIView { contentViewport ?? surface }
-    private var viewportKeyboardDismissal: UIScrollView.KeyboardDismissMode { node.props["keyboardDismissMode"] == nil ? .interactive : node.keyboardDismissal }
     /// What Exact last projected into the navigation item, and that plus
     /// what the route hatch last saw; whether the hatch has run; the header
     /// lifted into the bar; the content scroll view a hatch was handed.
@@ -432,9 +431,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             scroll.documentNode = node
             scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             scroll.contentInsetAdjustmentBehavior = .never
-            scroll.keyboardDismissMode = viewportKeyboardDismissal
+            KeyboardDrag.bind(scroll, to: node) // It scrolls the route's overflow
             #if os(iOS)
-            KeyboardDrag.watch(scroll) { [weak scroll] in scroll?.documentNode }
             scroll.scrollsToTop = false
             #endif
             scroll.delegate = self
@@ -507,7 +505,6 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         let allocation = block ?? presenter.owners.block(in: view)
         let frame = ExactEnv.authoredChrome ? allocation : view.bounds
         if scroll.frame != frame { scroll.frame = frame }
-        scroll.keyboardDismissMode = viewportKeyboardDismissal
         scroll.scrollsX = pageScrollAxes?.x ?? true
         scroll.scrollsY = pageScrollAxes?.y ?? true
         let extent = CGSize(width: max(node.bounds.width, node.style["overflow_x"]?.string == "visible" || node.style["overflow_x"] == nil ? node.content.width : 0),

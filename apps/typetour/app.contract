@@ -323,7 +323,7 @@ component TypeTour
                   text (e.params.thread == "nico" ? "N" : e.params.thread == "crew" ? "TC" : e.params.thread == "mom" ? "M" : e.params.thread == "james" ? "J" : e.params.thread == "builds" ? "Ex" : "O") font-family="Exciting Lilt" font-weight=700 font-size=17 color="-exact-label"
                 text (e.params.thread == "nico" ? "Nico" : e.params.thread == "crew" ? "Type Crew" : e.params.thread == "mom" ? "Mom" : e.params.thread == "james" ? "James" : e.params.thread == "builds" ? "Expose Builds" : "Dr. Ortega's Office") font-size=11 font-weight=500 line-clamp=1
               box width=72
-            scroll flex=1 min-height=0
+            scroll keyboardDismissMode="interactive" flex=1 min-height=0
               column padding=16 gap=6
                 text (e.params.thread == "ortega" ? "Friday 4:02 PM" : e.params.thread == "builds" ? "Saturday 11:20 PM" : e.params.thread == "mom" or e.params.thread == "james" ? "Yesterday 6:15 PM" : "Today 8:31 AM") font-size=12 font-weight=500 color="-exact-secondary-label" text-align="center" padding-bottom=10
                 if e.params.thread == "nico"

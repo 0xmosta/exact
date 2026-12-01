@@ -3,21 +3,31 @@ import ObjectiveC
 import UIKit
 
 extension Presenter {
-    /// A finger drags a scroller in an interactive dismiss mode, the keyboard following it: the session's page, a
-    /// node's scroller or a primary route's page.
-    var interactiveKeyboardDrag: Bool {
-        let drags = { (sv: UIScrollView) in
-            [.interactive, .interactiveWithAccessory].contains(sv.keyboardDismissMode) && (sv.isTracking || sv.isDragging)
-        }
-        return drags(viewport) || scrollers.contains { views[$0]?.scrollView.map(drags) ?? false }
-            || navigation.primaryRouteSurfaces.contains { $0.contentViewport.map(drags) ?? false }
+    /// A finger drags a scroller in an interactive dismiss mode, the keyboard following it: any scroll view bound to
+    /// one of this presenter's nodes (`KeyboardDrag.bind`).
+    var interactiveKeyboardDrag: Bool { keyboardDrags.allObjects.contains(where: \.followsFinger) }
+
+    /// `node`'s `keyboardDismissMode` was committed: each scroll view that scrolls its overflow takes it.
+    func keyboardDismissalCommitted(_ node: NodeView) {
+        for drag in keyboardDrags.allObjects where drag.node === node { drag.write() }
+    }
+
+    /// Runs a reveal a drag held (`revealOwed`) once no interactive drag holds it: as a drag ends, and after a batch
+    /// that took the mode from under a finger.
+    func payOwedReveal() {
+        guard revealOwed, !interactiveKeyboardDrag else { return }
+        revealOwed = false
+        revealSettledEditor()
     }
 }
-#endif
 
-#if os(iOS)
-
-/// A scroller's keyboard drag (LLP 1123 D7). While a finger drags the scroll view in an interactive dismiss mode, the
+/// A scroll view bound to the node whose overflow it scrolls (LLP 1115.000 D9.1, LLP 1123 D7): a node's own scroller,
+/// a grouped list's collection view, the session's page under its document root, a route's page under the route. The
+/// binding is the one writer of the scroll view's `keyboardDismissMode`, the node's, as the two are bound and as the
+/// node's prop commits (`write`), and it is what the presenter asks whether a finger drags the keyboard
+/// (`Presenter.interactiveKeyboardDrag`).
+///
+/// On iOS it also follows the scroll view's pan. While a finger drags the scroll view in an interactive dismiss mode, the
 /// drag holds its window's dismiss padding (`KeyboardSampleIOS.hold`): its node's `-exact-keyboard-dismiss-padding` in
 /// the window's points, read again whenever the window settles its padding, or, while the window's first responder is
 /// a route bar's search field UIKit carried onto the keys, at least the field's top, taken as the window's drags begin.
@@ -27,8 +37,11 @@ extension Presenter {
 /// back as it was (§"Evidence: measured on expo/exact", "Keyboard dismissal").
 package final class KeyboardDrag: NSObject {
     private weak var scroll: UIScrollView?
-    private var node: () -> NodeView?
+    /// The node whose overflow the scroll view scrolls, which says its mode and its padding.
+    private(set) weak var node: NodeView?
+    #if os(iOS)
     private weak var holding: KeyboardSampleIOS?
+    #endif
     /// The bar's search field UIKit carried onto the keys as the window's drags began, and how far its top was above
     /// theirs then, at rest: the field is part of the keys for the whole drag while it still edits (`carriedOnKeys`).
     /// The window's sampler holds the one copy for its run of drags (`KeyboardSampleIOS.carried`).
@@ -39,25 +52,62 @@ package final class KeyboardDrag: NSObject {
 
     nonisolated(unsafe) private static var key: UInt8 = 0
 
-    private init(_ scroll: UIScrollView, node: @escaping () -> NodeView?) {
+    private init(_ scroll: UIScrollView) {
         self.scroll = scroll
-        self.node = node
         super.init()
     }
 
-    /// Watches `scroll`'s drags, whose padding is `node`'s: once per scroll view, a later call naming its node again.
+    /// Binds `scroll` to `node`, whose overflow it scrolls, or to none: once per scroll view, a later call naming its
+    /// node again. The scroll view takes the node's mode now, UIKit's `.none` with no node.
     @discardableResult
-    package static func watch(_ scroll: UIScrollView, node: @escaping () -> NodeView?) -> KeyboardDrag {
-        if let drag = objc_getAssociatedObject(scroll, &key) as? KeyboardDrag {
-            drag.node = node
-            return drag
+    package static func bind(_ scroll: UIScrollView, to node: NodeView?) -> KeyboardDrag {
+        let drag: KeyboardDrag
+        if let bound = objc_getAssociatedObject(scroll, &key) as? KeyboardDrag {
+            drag = bound
+        } else {
+            drag = KeyboardDrag(scroll)
+            objc_setAssociatedObject(scroll, &key, drag, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            #if os(iOS)
+            scroll.panGestureRecognizer.addTarget(drag, action: #selector(panned(_:)))
+            #endif
         }
-        let drag = KeyboardDrag(scroll, node: node)
-        objc_setAssociatedObject(scroll, &key, drag, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        scroll.panGestureRecognizer.addTarget(drag, action: #selector(panned(_:)))
+        if drag.node !== node {
+            drag.node?.presenter?.keyboardDrags.remove(drag)
+            drag.node = node
+        }
+        node?.presenter?.keyboardDrags.add(drag)
+        drag.write()
         return drag
     }
 
+    /// Whether a finger drags the scroll view in a mode in which the keyboard follows it.
+    var followsFinger: Bool {
+        guard let scroll else { return false }
+        return Self.interactive(scroll) && (scroll.isTracking || scroll.isDragging)
+    }
+
+    static func interactive(_ scroll: UIScrollView) -> Bool {
+        scroll.keyboardDismissMode == .interactive || scroll.keyboardDismissMode == .interactiveWithAccessory
+    }
+
+    /// Writes the node's mode to the scroll view. A change under a finger is settled at once: the drag takes the
+    /// window's dismiss padding or gives way in it as the mode now says (`track`), and a reveal it held runs after the
+    /// batch if no drag holds it any more (`Presenter.payOwedReveal`).
+    package func write() {
+        guard let scroll else { return }
+        let mode = node?.keyboardDismissal ?? .none
+        guard scroll.keyboardDismissMode != mode else { return }
+        scroll.keyboardDismissMode = mode
+        #if os(iOS)
+        let pan = scroll.panGestureRecognizer.state
+        if holding != nil || pan == .began || pan == .changed { track(.changed) }
+        #endif
+        if let presenter = node?.presenter, presenter.revealOwed {
+            presenter.afterBatch { [weak presenter] in presenter?.payOwedReveal() }
+        }
+    }
+
+    #if os(iOS)
     @objc private func panned(_ pan: UIPanGestureRecognizer) { track(pan.state) }
 
     /// Follows the scroll view's pan through `state`.
@@ -65,7 +115,7 @@ package final class KeyboardDrag: NSObject {
         guard let scroll else { return }
         switch state {
         case .began, .changed:
-            let interactive = scroll.keyboardDismissMode == .interactive || scroll.keyboardDismissMode == .interactiveWithAccessory
+            let interactive = Self.interactive(scroll)
             // A drag that holds the padding keeps its place among the window's drags while its scroller's dismissal
             // changes, the window passing over it while that is not interactive (`KeyboardSampleIOS.settlePadding`)
             guard interactive || holding != nil, let window = scroll.window, let sampler = KeyboardSampleIOS.existing(in: window) else { return release() }
@@ -80,7 +130,7 @@ package final class KeyboardDrag: NSObject {
             sampler.hold(for: scroll) { [weak self] in self?.padding() ?? 0 }
         default:
             release()
-            node()?.presenter?.keyboardDragEnded()
+            node?.presenter?.keyboardDragEnded()
         }
     }
 
@@ -91,7 +141,7 @@ package final class KeyboardDrag: NSObject {
     /// as things are then, not as they were.
     private func padding() -> CGFloat {
         guard let scroll, let window = scroll.window else { return 0 }
-        let authored = max(0, CGFloat(node()?.style["keyboard_dismiss_padding"]?.number ?? 0))
+        let authored = max(0, CGFloat(node?.style["keyboard_dismiss_padding"]?.number ?? 0))
         let held = scroll.convert(CGRect(x: 0, y: 0, width: 0, height: authored), to: window).height
         // Still the search of its item, editing in this window, outside this scroller and every navigation bar, where
         // UIKit moves a field it no longer integrates
@@ -141,7 +191,11 @@ package final class KeyboardDrag: NSObject {
         holding?.release(scroll)
         holding = nil
     }
+    #endif
 }
+#endif
+
+#if os(iOS)
 /// The owner of a route bar's search field, which the bar makes the field's delegate: the navigation item the search
 /// is on, while that item still holds the search's controller (LLP 1123 D7).
 package protocol BarSearchOwner: AnyObject {
