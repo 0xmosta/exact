@@ -71,6 +71,9 @@ component TextStyles
         text "HDR white · 1×" color=one font-size=22
         text "HDR white · 4×" color=four font-size=22 testId="text-hdr"
         text "HDR text shadow" color=one text-shadow=`0 0 5px ${four}` font-size=22
+      // Where the platform draws text in standard range, the HDR colors are plain white (app.ts `hdrWhite`)
+      if one == "#ffffff"
+        text "Text shows in HDR on Apple platforms. Here the HDR rows are plain white, as this platform draws text in standard range." class=TextCaption testId="text-hdr-note"
       column class=TextPanel backgroundMaterial="ultra-thin" overflow="hidden"
         text "Vibrant system label" color="-exact-label" font-size=22 testId="text-vibrant"
         text "Vibrant secondary label" color="-exact-secondary-label" font-size=17
