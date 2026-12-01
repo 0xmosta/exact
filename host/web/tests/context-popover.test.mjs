@@ -187,3 +187,66 @@ engineTest.chromium('an authored laid-out dialog with runtime role="alertdialog"
     expect(live.afterRemove.before).toContain('Sure?');
   } finally { await browser.close(); }
 }, 30000);
+
+engineTest.chromium('a role="menu" popover flips up in a narrow viewport and scrolls when taller than the viewport (#2573)', async () => {
+  const browser = await suiteBrowser('chromium');
+  try {
+    const css = withLook(read('../index.html')).match(/<style>([\s\S]*?)<\/style>/)[1];
+    const nav = read('../navigation.js');
+    const makeHtml = (count, widthPx, how, invTop = 620) => `<style>${css}</style>
+      <div id="exact-root" style="height:852px">
+        ${how === 'ctx' ? '<div id="target" style="position:fixed;inset:0"></div>' : `<button id="inv" popovertarget="menu" style="position:fixed;left:180px;top:${invTop}px;width:40px;height:36px">...</button>`}
+        <div id="menu" popover="auto" role="menu" style="display:flex;flex-direction:column;${widthPx ? `width:${widthPx}px` : ''}">
+          ${Array.from({ length: count }, (_, i) => `<button data-button-style="plain" type="button" id="item-${i}">Item ${i}</button>`).join('')}
+        </div>
+      </div>
+      <script type="module">${nav}
+        {
+          const target = document.getElementById('target'), menu = document.getElementById('menu');
+          target?.addEventListener('contextmenu', (event) => { event.preventDefault(); contextAt(event, () => [menu, target]); });
+          window.ready = true;
+        }
+      </script>`;
+
+    const measure = async (count, widthPx, how, x, y) => {
+      const tab = await browser.newPage({ viewport: { width: 393, height: 852 } });
+      try {
+        await tab.setContent(makeHtml(count, widthPx, how, y));
+        await tab.waitForFunction('window.ready === true');
+        if (how === 'ctx') await tab.mouse.click(x, y, { button: 'right' });
+        else await tab.click('#inv');
+        await tab.waitForFunction(() => document.getElementById('menu').matches(':popover-open'));
+        return await tab.evaluate((n) => {
+          const m = document.getElementById('menu');
+          const r = m.getBoundingClientRect();
+          const scrollable = m.scrollHeight > m.clientHeight;
+          if (scrollable) m.scrollTop = m.scrollHeight;
+          const last = document.getElementById(`item-${n - 1}`).getBoundingClientRect();
+          return {
+            left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom),
+            inViewport: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+            scrollable,
+            lastVisible: last.top >= r.top && last.bottom <= r.bottom + 1 && last.bottom <= innerHeight,
+            insetX: m.style.getPropertyValue('--exact-inset-x'),
+          };
+        }, count);
+      } finally { await tab.close(); }
+    };
+
+    const wideLower = await measure(8, 240, 'ctx', 196, 633);
+    expect(wideLower).toMatchObject({ inViewport: true, bottom: 633, lastVisible: true, insetX: '' });
+
+    const wideUpper = await measure(8, 240, 'ctx', 196, 100);
+    expect(wideUpper).toMatchObject({ inViewport: true, top: 100, lastVisible: true, insetX: '' });
+
+    const tallContext = await measure(30, 240, 'ctx', 196, 633);
+    expect(tallContext).toMatchObject({ inViewport: true, scrollable: true, lastVisible: true });
+
+    const wideInvokerLower = await measure(8, 240, 'inv', 0, 620);
+    expect(wideInvokerLower.inViewport).toBe(true);
+    expect(wideInvokerLower.bottom).toBeLessThanOrEqual(620);
+
+    const tallInvoker = await measure(30, 240, 'inv', 0, 620);
+    expect(tallInvoker).toMatchObject({ inViewport: true, scrollable: true, lastVisible: true });
+  } finally { await browser.close(); }
+}, 30000);

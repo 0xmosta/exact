@@ -10,11 +10,13 @@ export function contextAt(e, find) {
     if (e.clientX || e.clientY) {
       p.style.setProperty("--exact-context-x", `${e.clientX}px`);
       p.style.setProperty("--exact-context-y", `${e.clientY}px`);
+      p.toggleAttribute("data-exact-popover-lower", e.clientY > innerHeight / 2);
       p.exactAt ??= (p.addEventListener("toggle", (t) => {
         if (t.newState === "closed") {
           for (const axis of "xy") {
             p.style.removeProperty(`--exact-context-${axis}`);
           }
+          p.removeAttribute("data-exact-popover-lower");
         }
       }), true);
     }
@@ -152,6 +154,7 @@ export function popoverCommand(method, id, source, say) {
 }
 /** LLP 1021 D2: a popover whose author wrote `left` or `top`, and no `position-area` (which CSS lets win, the insets then offsetting it in its cell), opens at that point, not at its invoker. Its insets are left on it as `--exact-inset-x`, `-y` while it is open (`auto` for an axis with none), and again as they change; written away while it is open, or overruled by a `position-area`, `right` or `bottom`, they go, and its invoker places it again. They are for the page's sheet to place it by and to flip it the other way from the point where it does not fit, as a context menu at the pointer (neutral.css). Only where that sheet's `inset: auto` holds its other sides is a `left` or `top` the author's: the user agent's `inset: 0` writes all four, as does an author's `right` or `bottom`. */
 function insetAt(p, open) {
+  if (!open && p.style.getPropertyValue("--exact-context-x")) return;
   const set = (axis, v) => {
     if (p.style.getPropertyValue(`--exact-inset-${axis}`) !== v) {
       v ? p.style.setProperty(`--exact-inset-${axis}`, v) : p.style.removeProperty(`--exact-inset-${axis}`);
@@ -175,7 +178,7 @@ function insetAt(p, open) {
     && !has(p.style.left) && !has(p.style.top) && !has(p.style.right) && !has(p.style.bottom);
   p.exactInsetAuthor = !uaZero && (right !== "auto" || bottom !== "auto") && !hasArea;
   p.exactInsetInline = has(p.style.right) || has(p.style.bottom);
-  p.exactInsetOn = !p.exactInsetAuthor && !(left === "auto" && top === "auto") && !hasArea;
+  p.exactInsetOn = !uaZero && !p.exactInsetAuthor && !(left === "auto" && top === "auto") && !hasArea;
   set("x", p.exactInsetOn ? left : "");
   set("y", p.exactInsetOn ? top : "");
   p.toggleAttribute("data-exact-inset-author", p.exactInsetAuthor);
@@ -221,7 +224,13 @@ export function placePopovers() {
     if (e.target.hasAttribute("popover") && e.newState === "open") {
       popoverSources.set(e.target, e.source ?? null);
       e.target.toggleAttribute("data-exact-chooser", !!e.source?.checkVisibility() && e.target.getAttribute("role") === "alertdialog" && !e.target.querySelector(":scope > [data-exact-text], input"));
+      if (!e.target.style.getPropertyValue("--exact-context-x")) {
+        const anchorY = e.source?.getBoundingClientRect?.().bottom ?? 0;
+        e.target.toggleAttribute("data-exact-popover-lower", anchorY > innerHeight / 2);
+      }
       insetAt(e.target);
+    } else if (e.target.hasAttribute("popover") && e.newState === "closed") {
+      e.target.removeAttribute("data-exact-popover-lower");
     }
     // a chooser (LLP 1021) its invoker opened, the invoker still shown: neutral.css draws it there, as a menu
   }, true);

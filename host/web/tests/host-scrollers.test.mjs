@@ -15,6 +15,7 @@ const COVERS = {
   '#exact-root [role="tablist"][data-exact-sidebar-tabs]': '[role="tablist"][data-exact-sidebar-tabs]',
   ':where(#exact-root [role="tablist"][data-exact-tab-bar])': '[role="tablist"][data-exact-tab-bar]',
   '#exact-root [data-exact-route-popover]:popover-open': '[data-exact-route-popover]',
+  ':where(#exact-root [popover]:is([role="menu"], [data-exact-chooser]))': '[popover]:is([role="menu"], [data-exact-chooser])',
   ':where(#exact-root dialog[role="alertdialog"]:not([data-exact-authored-dialog]) > [data-alertpart="message"])': 'dialog[role="alertdialog"] > [data-alertpart="message"]',
 };
 

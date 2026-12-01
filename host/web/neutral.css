@@ -510,7 +510,8 @@
      with no row for its cancel where Escape and a click outside cancel (any popover but a `manual` one). The page is
      not told the kernel's shape, so one with text stays centred even where the kernel calls it a chooser. */
   :where(#exact-root [popover]) { border: none; border-radius: calc(12px * var(--exact-curve-reach)); corner-shape: var(--exact-curve); padding: 0; background-color: var(--exact-secondary-grouped-background); color: var(--exact-label); box-shadow: var(--exact-raised); }
-  :where(#exact-root [popover]:is([role="menu"], [data-exact-chooser])) { box-sizing: border-box; min-width: 11rem; max-width: min(20rem, calc(100vw - 16px)); padding: 4px; }
+  :where(#exact-root [popover]:is([role="menu"], [data-exact-chooser])) { box-sizing: border-box; min-width: 11rem; max-width: min(20rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+  :where(#exact-root [popover]:is([role="menu"], [data-exact-chooser]) > *) { flex-shrink: 0; }
   /* A popover of the author's own content keeps it off its edges by the web's margin, as UIKit's and AppKit's keep a
      view controller's content inside its layout margins (16 pt); the browser has none of its own. In `rem`, so it is
      one value across the page that follows the reader's text size, not the popover's font. */
@@ -522,19 +523,32 @@
      takes none. */
   @supports (position-area: block-end) {
     :where(#exact-root [popover]:is(:not([role="alertdialog"]), [data-exact-chooser])) { inset: auto; margin: 4px 16px 4px 0; position-area: block-end span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+    :where(#exact-root [popover]:is([role="menu"], [data-exact-chooser])) { position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --exact-menu-down-span, --exact-menu-clamp; }
+    :where(#exact-root [popover]:is([role="menu"], [data-exact-chooser])[data-exact-popover-lower]) { position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --exact-menu-up-span, --exact-menu-clamp-bottom; }
     :where(:root:dir(rtl)) :where(#exact-root [popover]:is(:not([role="alertdialog"]), [data-exact-chooser])) { margin-left: 16px; margin-right: 0; }
-    :where(#exact-root [popover][style*="--exact-context-x"]) { margin: 0; position-area: none; left: var(--exact-context-x); top: var(--exact-context-y); position-try-fallbacks: --exact-context-start, --exact-context-up, --exact-context-up-start; }
-    :where(#exact-root [popover][style*="--exact-inset-x"]) { margin-inline: 0; position-area: none; position-try-fallbacks: --exact-inset-start, --exact-inset-up, --exact-inset-up-start; }
+    :where(#exact-root [popover][style*="--exact-context-x"]) { margin: 0; position-area: none; left: var(--exact-context-x); top: var(--exact-context-y); position-try-fallbacks: --exact-context-start, --exact-context-up, --exact-context-up-start, --exact-context-clamp-x, --exact-context-clamp; }
+    :where(#exact-root [popover][style*="--exact-context-x"][data-exact-popover-lower]) { position-try-fallbacks: --exact-context-start, --exact-context-up, --exact-context-up-start, --exact-context-up-clamp-x, --exact-context-clamp-bottom; }
+    :where(#exact-root [popover][style*="--exact-inset-x"]) { margin-inline: 0; position-area: none; position-try-fallbacks: --exact-inset-start, --exact-inset-up, --exact-inset-up-start, --exact-inset-up-clamp-x, --exact-inset-clamp-bottom; }
     :where(#exact-root [popover][data-exact-inset-author]:is(:not([role="alertdialog"]), [data-exact-chooser])) { margin: 0; position-area: none; position-try-fallbacks: none; }
   }
   #exact-root [data-exact-chooser]:not([popover="manual" i]) > button:not([data-exact-on~="press"]) { display: none !important; }
   :where(#exact-root [data-exact-chooser][aria-label])::before { content: attr(aria-label) / ""; display: block; padding: .25em .625em; color: var(--exact-secondary-label); font-size: smaller; }
+  @position-try --exact-menu-down-span { position-area: block-end span-all; margin: 4px 8px; }
+  @position-try --exact-menu-up-span { position-area: block-start span-all; margin: 4px 8px; }
+  @position-try --exact-menu-clamp { position-area: none; margin: 0; left: auto; right: 8px; top: 8px; bottom: auto; }
+  @position-try --exact-menu-clamp-bottom { position-area: none; margin: 0; left: auto; right: 8px; top: auto; bottom: 8px; }
   @position-try --exact-context-start { left: auto; right: calc(100% - var(--exact-context-x)); }
   @position-try --exact-context-up { top: auto; bottom: calc(100% - var(--exact-context-y)); }
   @position-try --exact-context-up-start { left: auto; right: calc(100% - var(--exact-context-x)); top: auto; bottom: calc(100% - var(--exact-context-y)); }
+  @position-try --exact-context-clamp-x { left: auto; right: 8px; }
+  @position-try --exact-context-up-clamp-x { left: auto; right: 8px; top: auto; bottom: calc(100% - var(--exact-context-y)); }
+  @position-try --exact-context-clamp { left: auto; right: 8px; top: 8px; bottom: auto; }
+  @position-try --exact-context-clamp-bottom { left: auto; right: 8px; top: auto; bottom: 8px; }
   @position-try --exact-inset-start { left: auto; right: calc(100% - var(--exact-inset-x)); }
   @position-try --exact-inset-up { top: auto; bottom: calc(100% - var(--exact-inset-y)); }
   @position-try --exact-inset-up-start { left: auto; right: calc(100% - var(--exact-inset-x)); top: auto; bottom: calc(100% - var(--exact-inset-y)); }
+  @position-try --exact-inset-up-clamp-x { left: auto; right: 8px; top: auto; bottom: calc(100% - var(--exact-inset-y)); }
+  @position-try --exact-inset-clamp-bottom { left: auto; right: 8px; top: auto; bottom: 8px; }
   /* A menu's rows take the menu's ink: the label's, which the menu's surface says, or a colour the author wrote on the
      menu, as a written background is its surface. */
   :where(#exact-root :is([role="menu"], [data-exact-chooser])) { color: var(--exact-label); }
