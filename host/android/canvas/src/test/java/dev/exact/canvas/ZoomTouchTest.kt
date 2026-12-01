@@ -67,6 +67,7 @@ class ZoomTouchTest {
                 if (phase == 1) factors.add(factor) else told.add(if (phase == 0) "pinch $id" else "pinched $id")
             }
             @JvmStatic @Implementation fun zoomTap(phase: Int, x: Float, y: Float) { told.add(if (phase == 0) "second tap" else "double tap") }
+            @JvmStatic @Implementation fun refresh(id: Int) { told.add("refresh $id") }
         }
     }
 
@@ -187,5 +188,26 @@ class ZoomTouchTest {
         touch(MotionEvent.ACTION_UP, 200f to 300f, step = 500)
         assertNull(thread.moved[1])
         assertEquals(100f - slop, thread.moved[2]!![1], 0.01f)
+    }
+
+    @Test fun aPinchThatTakesOverAPullToRefreshLetsGoOfThePull() {
+        // The photo at its fit, in a page that hears `refresh`: a drag down pulls the page.
+        val page = intArrayOf(2, 2 or 16, 0, 0, 0, 0, 900f.toBits(), 0, 0, 400f.toBits(), 800f.toBits())
+        touch(MotionEvent.ACTION_DOWN, 200f to 300f)
+        answer(reply(zoomable, page))
+        for (k in 1..4) touch(MotionEvent.ACTION_MOVE, 200f to 300f + 40f * k)
+        touch(MotionEvent.ACTION_POINTER_DOWN, 200f to 460f, 200f to 560f, index = 1)
+        for (k in 1..6) touch(MotionEvent.ACTION_MOVE, 200f to 460f - 10f * k, 200f to 560f + 10f * k)
+        touch(MotionEvent.ACTION_POINTER_UP, 200f to 400f, 200f to 620f, index = 1)
+        touch(MotionEvent.ACTION_UP, 200f to 400f)
+        assertTrue(Host.told.contains("pinch 1"))
+        // A later pull of another list refreshes that list.
+        val list = intArrayOf(3, 2 or 16, 0, 0, 0, 0, 900f.toBits(), 0, 0, 400f.toBits(), 800f.toBits())
+        touch(MotionEvent.ACTION_DOWN, 200f to 300f)
+        answer(reply(list))
+        for (k in 1..5) touch(MotionEvent.ACTION_MOVE, 200f to 300f + 40f * k)
+        touch(MotionEvent.ACTION_UP, 200f to 500f)
+        assertEquals("refresh 3", Host.told.last())
+        assertFalse(Host.told.contains("refresh 2"))
     }
 }

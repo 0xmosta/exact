@@ -25,6 +25,7 @@ internal class Dismissal(private val view: ExactView) {
 
     /** A drag of a scroller whose [mode] is [Scrolling.Scroller.dismiss]'s began. */
     fun began(mode: Int) {
+        if (following) lifted(0f)
         following = mode == INTERACTIVE
         if (mode == ON_DRAG) view.fields?.dismiss()
     }

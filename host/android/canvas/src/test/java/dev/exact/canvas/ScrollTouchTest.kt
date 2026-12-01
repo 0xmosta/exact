@@ -80,7 +80,11 @@ class ScrollTouchTest {
         companion object {
             @JvmStatic @Implementation fun __staticInitializer__() {}
             val sheetPositions = ArrayList<Pair<Float, Boolean>>()
-            @JvmStatic @Implementation fun sheetDrag(id: Int, generation: Int, top: Float, ended: Boolean, velocity: Float) { sheetPositions.add(top to ended) }
+            val sheetVelocities = ArrayList<Float>()
+            @JvmStatic @Implementation fun sheetDrag(id: Int, generation: Int, top: Float, ended: Boolean, velocity: Float) {
+                sheetPositions.add(top to ended)
+                if (ended) sheetVelocities.add(velocity)
+            }
             val fieldInputs = ArrayList<Int>()
             @JvmStatic @Implementation fun fieldInput(id: Int, generation: Int, kind: Int) { fieldInputs.add(kind) }
             @JvmStatic @Implementation fun fieldAction(id: Int, generation: Int, action: Int) {}
@@ -114,6 +118,7 @@ class ScrollTouchTest {
         val owner = Owner(false, false, 0) { null }
         thread = Shadow.extract(owner)
         Host.told.clear(); Host.ends.clear()
+        Host.sheetPositions.clear(); Host.sheetVelocities.clear()
         Host.fieldInputs.clear()
         view.owner = owner
         view.ownerStarted(true)
@@ -771,6 +776,99 @@ class ScrollTouchTest {
         touch(MotionEvent.ACTION_MOVE, 900f to 200f)
         assertEquals(-400f, thread.moved.getValue(1), 0.01f)
         touch(MotionEvent.ACTION_UP, 900f to 200f)
+    }
+
+    // A sheet and its list share a release: which of them takes the finger's velocity.
+
+    /** exact2's answer for a touch on [list] in sheet 9, its top at [top] between its highest detent, 100, and its
+     * lowest, 600; [then] follows the sheet's words (the module's, and the list's snap). */
+    private fun onSheet(list: IntArray, top: Float, then: IntArray = IntArray(0)) =
+        reply(list).also { it[0] = 32 } + intArrayOf(9, 1, top.toBits(), 100f.toBits(), 600f.toBits()) + then
+
+    @Test fun aDownwardFlingTheListHasRoomForIsTheListsWhereverTheSheetIs() {
+        for (top in listOf(300f, 120f)) {
+            setUp()
+            down(500f); answer(onSheet(scroller(1, 400f), top))
+            // Up raises the sheet, toward or to its highest detent; down then scrolls the list back, short of its start.
+            move(480f); move(420f)
+            move(460f); move(520f); move(580f); move(640f); up(640f)
+            assertEquals("sheet from $top", 0f, Host.sheetVelocities.single(), 0f)
+            assertEquals("end 1 flings", Host.told.last())
+            assertTrue(view.scrolling().timerActive)
+        }
+        // A list at its start has no room: the flick lowers the sheet, which takes it, and the list does not fling.
+        setUp()
+        down(500f); answer(onSheet(scroller(1, 0f), 140f))
+        move(475f); move(440f)
+        move(480f); move(530f); move(580f); move(630f); up(630f)
+        assertTrue(Host.sheetVelocities.single() > 0f)
+        assertFalse(view.scrolling().timerActive)
+    }
+
+    @Test fun aSnappingListFlingsToTheStopItsVelocityReaches() {
+        // Mandatory, a stop every 100 px up and down.
+        val snap = intArrayOf(4, 0, 0, 800f.toBits(), 6) +
+            (0..5).fold(IntArray(0)) { a, k -> a + intArrayOf((100f * k).toBits(), (100f * k).toBits(), 0) }
+        down(500f); answer(onSheet(scroller(1, 400f), 300f, IntArray(13) + snap))
+        move(480f); move(420f)
+        move(460f); move(520f); move(580f); move(640f); up(640f)
+        // Let go of at 180, the nearest stop is 200: the fling goes past it.
+        assertTrue("rests at ${Host.ends.single()[3]}", Host.ends.single()[3] <= 100f)
+        assertEquals(0f, Host.sheetVelocities.single(), 0f)
+    }
+
+    @Test fun aFlickTheSheetTakesStillPutsTheFollowedKeyboardAway() {
+        val finished = ArrayList<Boolean>()
+        val keyboard = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader,
+            arrayOf(android.view.WindowInsetsAnimationController::class.java)) { _, m, args ->
+            when (m.name) {
+                "getShownStateInsets" -> android.graphics.Insets.of(0, 0, 0, 300)
+                // Pulled less than half away: only the finger's velocity puts it away.
+                "getCurrentInsets" -> android.graphics.Insets.of(0, 0, 0, 250)
+                "getHiddenStateInsets" -> android.graphics.Insets.NONE
+                "finish" -> { finished.add(args[0] as Boolean); null }
+                else -> if (m.returnType == Boolean::class.javaPrimitiveType) false else null
+            }
+        }
+        val dismissal = ReflectionHelpers.getField<Any>(view.scrolling(), "dismissal")
+        ReflectionHelpers.setField(ReflectionHelpers.getField<Any>(dismissal, "control"), "held", keyboard)
+        // The list scrolls back to its start and the rest of the flick lowers the sheet.
+        down(300f); answer(onSheet(scroller(1, 50f).also { it[1] = 2 or (Dismissal.INTERACTIVE shl 6) }, 300f))
+        move(340f); move(400f); move(460f); up(460f)
+        assertTrue(Host.sheetVelocities.single() > 0f)
+        assertEquals("the keyboard goes", listOf(false), finished)
+    }
+
+    @Test fun aPullToRefreshAtTheHighestDetentKeepsItsRelease() {
+        down(500f); answer(onSheet(refreshable(), 140f))
+        // Up raises the sheet to its highest detent; down pulls the list, at its start, past the threshold.
+        move(470f); move(440f)
+        move(480f); move(560f); move(640f); move(720f); up(720f)
+        assertEquals("refresh 1", Host.told.last())
+        assertEquals("the sheet stays", 0f, Host.sheetVelocities.single(), 0f)
+    }
+
+    @Test fun aHandoffOrANewDownEndsTheDragAndTheKeyboardsFollowing() {
+        val following = {
+            ReflectionHelpers.getField<Boolean>(ReflectionHelpers.getField<Any>(view.scrolling(), "dismissal"), "following")
+        }
+        val interactive = scroller(1, 0f).also { it[1] = 2 or (Dismissal.INTERACTIVE shl 6) }
+        down(400f); answer(reply(interactive))
+        move(370f); move(320f)
+        assertTrue(following())
+        view.scrolling().yieldToHosted()
+        assertFalse(following())
+        assertEquals("end 1", Host.told.last())
+        // A down that replaces one that never lifted.
+        setUp()
+        down(400f); answer(reply(interactive))
+        move(370f); move(320f)
+        down(400f)
+        assertFalse(following())
+        assertEquals("end 1", Host.told.last())
+        answer(reply(interactive))
+        move(370f)
+        assertEquals("the next drag is told its own start", listOf("end 1", "start 1", "move 1"), Host.told.takeLast(3))
     }
 
     private fun ExactView.scrolling(): Scrolling =

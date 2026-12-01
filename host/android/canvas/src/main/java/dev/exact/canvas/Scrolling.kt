@@ -188,7 +188,13 @@ internal class Scrolling(private val view: ExactView) {
         override fun pan(s: Scroller, dx: Float, dy: Float) = panBoth(s, dx, dy)
         override fun tell(f: () -> Unit) = this@Scrolling.tell(f)
         override fun took(x: Float, y: Float, tool: Int) {
-            if (mode == DRAGGING) { edged()?.edges?.forEach { it?.onRelease() }; lifted(0f, false) }
+            if (mode == DRAGGING) {
+                settleSheet(0f)
+                dismissal.lifted(0f)
+                pulling?.let { pulled(it, false) }
+                edged()?.edges?.forEach { it?.onRelease() }
+                lifted(0f, false)
+            }
             if (mode != FLINGING) mode = IDLE
             if (!replaying) view.cancelContact(x, y, tool)
         }
@@ -210,6 +216,9 @@ internal class Scrolling(private val view: ExactView) {
     fun touch(e: MotionEvent, disallowIntercept: Boolean = false): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             settleSheet(0f)
+            dismissal.lifted(0f)
+            // A down that replaces one never lifted ends its drag.
+            if (mode == DRAGGING) lifted(0f, false)
             caughtSharedFling = false
             val ended = early.any { it.actionMasked == MotionEvent.ACTION_UP || it.actionMasked == MotionEvent.ACTION_CANCEL }
             val first = down
@@ -317,6 +326,8 @@ internal class Scrolling(private val view: ExactView) {
     /** This sequence no longer belongs to scrolling; unrelated refreshes and edge effects stay visible. */
     fun yieldToHosted() {
         settleSheet(0f)
+        dismissal.lifted(0f)
+        if (mode == DRAGGING) lifted(0f, false)
         caughtSharedFling = false
         zooming.stopped()
         if (mode == WATCHING || mode == DRAGGING) mode = IDLE
@@ -523,11 +534,15 @@ internal class Scrolling(private val view: ExactView) {
         val s = sheet ?: return false
         sheet = null
         if (!s.moved) return false
-        val listTakesRelease = s.top <= s.highest && (velocity > 0f || active.any { it.at(false) > 0f })
+        // Below its highest detent the sheet takes a fling up. A fling down is the list's while it can still scroll
+        // toward its start, as Material 3's sheet gives its content first use of one
+        // (ConsumeSwipeWithinBottomSheetBoundsNestedScrollConnection), and a pull to refresh keeps its release.
+        val listTakesRelease = pulling != null ||
+            (if (velocity > 0f) s.top <= s.highest else active.any { it.at(false) > 0f })
         val fingerVelocity = if (listTakesRelease) 0f else -velocity
         tell { Native.sheetDrag(s.id, s.generation, s.top, true, fingerVelocity) }
         view.tick()
-        return s.top > s.highest && (velocity > 0f || active.all { it.at(false) <= 0f })
+        return !listTakesRelease
     }
 
     /** The finger moved [delta] px along the drag's axis (toward the end positive), at ([x], [y]). */
@@ -787,8 +802,9 @@ internal class Scrolling(private val view: ExactView) {
             t.computeCurrentVelocity(1000, maxFling.toFloat())
             v = -(if (sideways) t.getXVelocity(pointer) else t.getYVelocity(pointer))
         }
-        if (settleSheet(v)) v = 0f
+        // The keyboard follows the finger, whichever of the sheet and the list takes its velocity.
         dismissal.lifted(if (sideways) 0f else -v)
+        if (settleSheet(v)) v = 0f
         pulling?.let { s -> lifted(v, false); mode = IDLE; pulled(s, lifted); return }
         val edged = edged()
         val stretched = edged != null && STRETCH && edged.edges.any { it != null && it.distance != 0f }
