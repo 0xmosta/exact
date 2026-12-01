@@ -145,8 +145,28 @@ extension NavigationHost {
             $0 is UINavigationBar || $0 is UIToolbar || $0.isHidden || $0.alpha < 0.01
         }) {
             occupancy.bar = view.convert(bar.bounds, from: bar)
+        } else if occupancy.docked, let field = Self.fieldOverKeys(bar.searchTextField, keys: occupancy.keyboard, in: view) {
+            occupancy.bar = field
         }
         return occupancy
+    }
+
+    /// The field UIKit carries above the docked keys as a bar's search opens there (iOS 26): a capsule of its own over
+    /// the whole window, which the safe area of no view takes, so what lies under it clears it as it clears the keys. The
+    /// capsule is the nearest view around the field taller than it that still lies above the keys, else the field.
+    private static func fieldOverKeys(_ field: UISearchTextField, keys: CGRect, in view: UIView) -> CGRect? {
+        guard field.window === view.window, !field.isHidden, !keys.isNull else { return nil }
+        let shown = view.convert(field.bounds, from: field)
+        guard shown.height > 0, shown.maxY <= keys.minY + 1, shown.maxY >= keys.minY - 2 * shown.height else { return nil }
+        var at = field.superview
+        while let holder = at {
+            let around = view.convert(holder.bounds, from: holder)
+            if around.height > shown.height + 0.5 {
+                return around.contains(shown) && around.maxY <= keys.minY + 1 && around.height < 3 * shown.height ? around : shown
+            }
+            at = holder.superview
+        }
+        return shown
     }
 }
 #endif

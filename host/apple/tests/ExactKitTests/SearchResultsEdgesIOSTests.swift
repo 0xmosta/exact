@@ -157,5 +157,36 @@ extension SearchLevelsIOSTests {
         XCTAssertGreaterThan(rows, 0, "rows were sampled. \(fixture.searchFacts)")
         XCTAssertEqual(moving.count, 0, "rows drawn on their way at \(moving.count) of \(rows) samples: " + moving.prefix(12).joined(separator: "; "))
     }
+
+    /// Results in the detail column clear the search field UIKit carries above the keys from the sidebar's bar: UIKit
+    /// fits that field into the safe area of the sidebar's own views, not the detail's, so the results' list takes it
+    /// into its inset, and its last row ends above the field.
+    func testDetailResultsClearTheSearchFieldAboveTheKeys() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/visual")
+        let window = try XCTUnwrap(window)
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("Fuji")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys and the results are in place")
+        if let keys = KeyboardSampleIOS.existing(in: window)?.sample, !keys.frame.intersects(window.bounds) {
+            throw XCTSkip("the simulator laid the keyboard out at \(keys.frame), outside this window \(window.bounds); run this class alone")
+        }
+        let results = try XCTUnwrap(fixture.search.results)
+        XCTAssertTrue(results.parent === fixture.split.detail, fixture.searchFacts)
+        let list = try XCTUnwrap(try fixture.node("results-list").scrollView)
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        let insets = list.adjustedContentInset
+        list.setContentOffset(CGPoint(x: list.contentOffset.x, y: max(-insets.top, list.contentSize.height + insets.bottom - list.bounds.height)), animated: false)
+        list.layoutIfNeeded()
+        let row = try XCTUnwrap(list.subviews.filter { $0 is UICollectionViewCell && !$0.isHidden }.map(screen).max { $0.maxY < $1.maxY })
+        let field = fixture.search.bindEditor(), drawn = screen(field)
+        let chain = sequence(first: field as UIView, next: \.superview).prefix(8).map { "\(type(of: $0)) \(screen($0))" }.joined(separator: " < ")
+        let facts = "last row \(row), field \(drawn), keys top \(String(describing: fixture.session.presenter.keyboardTop)), list \(screen(list)) "
+            + "insets \(list.adjustedContentInset), field's views \(chain)"
+        XCTAssertTrue(drawn.minX < row.maxX && drawn.maxX > row.minX, "the field lies over the results' column. \(facts)")
+        XCTAssertLessThanOrEqual(row.maxY, drawn.minY + 0.5, "the last row ends above the field. \(facts)")
+    }
 }
 #endif
