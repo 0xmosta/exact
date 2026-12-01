@@ -1,5 +1,6 @@
 #if os(iOS)
 @testable import ExactKit
+@testable import ExactNavigation
 import UIKit
 import XCTest
 
@@ -142,6 +143,24 @@ final class OwnerUpdateIOSTests: XCTestCase {
             window?.isHidden = true
         }
         XCTAssertLessThan(tops[1], tops[0], "with no update sent, the content root clears none of the band")
+    }
+
+    /// Under the owner layout no cover pads a route or insets its scrollers, which its content root and D14's writer do
+    /// (LLP 1123, the amendment of 2026-11-29, "the insets model"); without it, a route under bars is covered.
+    func testUnderTheOwnerLayoutNoCoverPadsARoute() throws {
+        var covered: [Bool] = []
+        for on in [false, true] {
+            let session = try fixture(ownerLayout: on)
+            let (route, _) = try firstRoute(session)
+            let host = session.presenter.navigationHost
+            let ids = [route.node.id] + route.node.subviews.compactMap { ($0 as? NodeView)?.scrollView != nil ? ($0 as? NodeView)?.id : nil }
+            if on { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) } else { until("the route under bars is covered") { host.covers[route.node.id] != nil } }
+            covered.append(ids.contains { host.covers[$0] != nil })
+            session.destroy()
+            sessions.removeAll { $0 === session }
+            window?.isHidden = true
+        }
+        XCTAssertEqual(covered, [true, false], "a cover without the owner layout, none under it")
     }
 
     /// The session's update is the session view's in the document's space (LLP 1123 D2): its band is the safe area

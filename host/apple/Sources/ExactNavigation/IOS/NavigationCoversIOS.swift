@@ -302,6 +302,7 @@ extension NavigationHost {
         wanted.merge(dialogBarCovers) { a, _ in a }
         #endif
         var extras: [ObjectIdentifier: ClearanceInset] = [:]
+        let ownerLayout = presenter.session?.ownerLayout == true
         for c in controllers.values where presenter.views[c.node.id] === c.node {
             // A lifted header takes no room, on a stack yet or not (`coverLifted`).
             for node in c.coveredBarNodes { wanted[node.id] = NavigationHost.cover(of: node, in: c) }
@@ -315,6 +316,9 @@ extension NavigationHost {
                 if c.surface.window != nil { for id in [c.node, c.collapseScroll, c.edgeScroll].compactMap({ $0?.id }) { wanted[id] = covers[id] } }
                 continue
             }
+            // Under the owner layout the route's content root clears its band, and D14's writer insets its scrollers
+            // (LLP 1123, the amendment of 2026-11-29, "the insets model"): no cover pads the route or insets them
+            if ownerLayout { continue }
             // A presented route's controller takes its sheet's whole view, and
             // the document's insets (`env()`) are not the sheet's: its route is
             // covered for its own safe area whatever the document's fit (LLP
