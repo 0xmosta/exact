@@ -56,6 +56,7 @@ function cohortForStream(receipt, stream) {
 function headFiles(origin, app, stream) {
   const configured = origin.url ?? channelOrigin(app.manifest, stream.channel);
   const root = new URL(/^https?:\/\//.test(configured) ? `${configured.replace(/\/+$/, '')}/` : 'https://origin.invalid/');
+  if (root.username || root.password) refuse('the stream origin must not carry credentials');
   const headUrl = new URL(`${streamPath(stream)}/exact.json`, root);
   return { headUrl, async read(card, base = headUrl) {
     const url = resolveCardURL(base, card.url);
@@ -66,11 +67,16 @@ function headFiles(origin, app, stream) {
   } };
 }
 
-// Same-origin HTTP file cards use the same URL rules as exact-update.
+// Same-origin HTTP file cards use the same URL rules as exact-update, comparing
+// origins in WHATWG ASCII form (IDN punycode, lowercase scheme, effective port).
 function resolveCardURL(base, reference) {
-  const absolute = reference.includes('://') || reference.startsWith('//');
+  if (reference.includes('\\') || /[\x00-\x20]/.test(reference)) {
+    refuse('the file card must name an HTTP file on the stream origin');
+  }
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(reference)?.[1] ?? null;
+  const absolute = Boolean((scheme && reference.startsWith(`${scheme}://`)) || reference.startsWith('//'));
   const authority = /^(?:https?:)?\/\/([^/?#]+)/.exec(reference);
-  if (reference.includes('\\') || (absolute ? !authority || authority[1].includes('@') : reference.includes(':') && !reference.startsWith('/'))) {
+  if (absolute ? !authority || authority[1].includes('@') || authority[1].endsWith(':') : Boolean(scheme)) {
     refuse('the file card must name an HTTP file on the stream origin');
   }
   const rawPath = (absolute ? reference.slice(authority[0].length) : reference).split(/[?#]/, 1)[0];
@@ -82,7 +88,9 @@ function resolveCardURL(base, reference) {
       depth--;
     } else depth++;
   }
-  const url = new URL(reference, base);
+  let url;
+  try { url = new URL(reference, base); }
+  catch { refuse('the file card must name an HTTP file on the stream origin'); }
   if (url.origin !== base.origin || url.username || url.password) refuse('the file card must name an HTTP file on the stream origin');
   url.hash = '';
   return url;

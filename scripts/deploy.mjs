@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { APK_COMMAND, binaryCommand, changesAgainst, defaultRelease, publishedModule, publishStream, readBinaryInputFile, streamCandidates, streams, sunsetFor } from './publisher.mjs';
+import { APK_COMMAND, binaryCommand, defaultRelease, headChanges, publishedModule, publishStream, readBinaryInputFile, streamCandidates, streams, sunsetFor } from './publisher.mjs';
 import { requireReleasePins } from '../game/inputs.mjs';
 // `exact deploy` — the publisher (LLP 1030.000 D3 the verb, D4 the policies,
 // D5 one library in its own process, D7 where things live; LLP 1030 D3 the
@@ -919,7 +919,10 @@ export async function classify({ app, opts, origin, channel, snapshot, release, 
     // A plan whose first frame the binary's own data crate baked is for the binary built from that crate (LLP 1030.007
     // D5): an older binary keeps its bundle, and only a new binary carries the change.
     if (update?.nativeData?.length) { check.bundle = false; check.warnings = []; check.missing = [`its binary predates these native sources: ${update.nativeData.join(', ')}`]; }
-    const changes=admission?.usable?changesAgainst(selectedBundle,admission.head,sunsetFor(app,stream)):head?[{name:'exact.json',change:'repair',note:admission.problem}]:changesAgainst(selectedBundle,null,sunsetFor(app,stream));
+    const changes = headChanges(admission, selectedBundle, sunsetFor(app, stream), {
+      hasHead: Boolean(head),
+      requireCohort: Boolean(installed),
+    });
     let seq=admission?.seq;
     if(changes.length && (check.bundle || item.platform)) {
       try {seq=await nextSeq(origin,app,stream,admission,`the head at ${origin.describe()}/${streamPath(stream)}/exact.json`);}
@@ -1187,8 +1190,10 @@ async function deployCaptured(opts, capsule) {
   if (!Array.isArray(receipts) || receipts.some((r) => typeof r?.path !== 'string' || r.build?.version !== 1 || r.build.compat?.inputs?.app !== app.id)) refuse('the private deploy capsule names malformed production receipts');
   const knownStreams = platforms.length ? await streams(origin, app, channel, { deploying: true, platforms, builds: receipts.map((r) => r.build) }) : [];
   const anchors = new Map(receipts.map((r) => [r.build.compat.id, r.path]));
-  const nativeBakes = platforms.filter(platform => platform !== 'android' && (!knownStreams.some(s => s.platform === platform && s.cohort)
-    || knownStreams.some(s => s.platform === platform && s.needsEvidenceBake)));
+  const nativeBakes = platforms.filter(platform => platform !== 'android' && (
+    !knownStreams.some(s => s.platform === platform && s.cohort)
+    || knownStreams.some(s => (s.platform === platform || s.platform === null) && (s.needsEvidenceBake || s.needsCohortBake))
+  ));
   const webOnly = app.manifest.game === undefined && !namesNative(app.manifest);
   log(`snapshot ${snapshot.id}${snapshot.sources.length > 1 ? ` (${snapshot.sources.map((source) => `${source.roles.join('+')} ${source.commit.slice(0, 7)}`).join(', ')})` : ''}${snapshot.dirty ? ' + uncommitted changes (--dirty)' : ''}; ${webOnly ? 'building the web root, no stream named,' : 'baking'} into ${run}`);
   const web = webOnly ? null : bake(app, run, exactRoot, sourceRoot);

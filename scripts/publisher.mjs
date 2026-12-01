@@ -57,20 +57,21 @@ export async function streams(origin, app, channel, { deploying = false, platfor
     try { if (found && JSON.parse(found.bytes).app?.id !== app.id) continue; } catch { /* admitHead says why */ }
     const admission = found ? await admitHead(origin, found, app, stream) : null;
     const build = productionBuilds.find(build => build.compat.id === compatibilityId);
-    const record = deploying && !(admission?.usable && admission.authenticated)
+    const record = deploying && !(admission?.usable && admission.authenticated && admission.cohort)
       ? await recoverCohort(origin, app, stream, admission, build) : null;
     if (deploying && !found && !record) {
       const history = await origin.list(`${streamPath(stream)}/releases`, { includeHidden: true });
       if (history?.length === 0 || history === null && origin.kind === 'directory') continue;
     }
     const head = admission?.usable && admission.authenticated ? admission.head : null;
-    const cohort = head ? admission.cohort : record?.cohort;
+    const cohort = (admission?.authenticated ? admission.cohort : null) ?? record?.cohort;
     const platform = cohort?.compat?.inputs?.platform ?? record?.platform ?? null;
     if (platforms.length && platform && !platforms.includes(platform)) continue;
     if (!cohort) {
       const problem = head ? 'the head carries no cohort receipt' : `the head is not admissible (${admission?.problem ?? record?.cohortProblem ?? 'unauthenticated'})`;
       if (!deploying) refuse(`${streamPath(stream)}: ${problem}; run deploy`);
-      out.push({ stream, platform, problem });
+      const needsCohortBake = Boolean((admission?.authenticated && admission.head.cohortReceipt) || record?.cohortCard);
+      out.push({ stream, platform, problem, ...(needsCohortBake ? { needsCohortBake } : {}) });
       continue;
     }
     const needsEvidenceBake = deploying && cohort.binaryInputs
@@ -441,6 +442,21 @@ export function changesAgainst(bundle, head, sunset = null) {
   return changes;
 }
 
+/** Changes a stream head needs: payload and sunset diffs, or a repair when the
+ * head is unusable or lacks a cohort receipt that signed history carries. */
+export function headChanges(admission, bundle, sunset, { hasHead = false, requireCohort = false } = {}) {
+  if (admission?.usable) {
+    const changes = changesAgainst(bundle, admission.head, sunset);
+    if (requireCohort && !admission.cohort) {
+      return [{ name: 'exact.json', change: 'repair', note: 'the head carries no cohort receipt' }, ...changes];
+    }
+    return changes;
+  }
+  return hasHead
+    ? [{ name: 'exact.json', change: 'repair', note: admission.problem }]
+    : changesAgainst(bundle, null, sunset);
+}
+
 /** A stream's asset index, a blob beside the ones it names: its cards
  * resolve against its own URL, so each is `./<sha256>`. Null for no assets. */
 export function streamIndex(bundle) {
@@ -514,9 +530,10 @@ export async function publishStream({ origin, row, bundle, compat, app, signer, 
       const restoreFrom = startingCohort ? build : recoveryBuild;
       restoreEvidence = (await readBinaryInputFile(origin, installed, restoreFrom))?.restore;
     }
-    const changes = admission?.usable
-      ? changesAgainst(bundle, admission.head, sunsetFor(app, stream))
-      : current ? [{ name: 'exact.json', change: 'repair', note: admission.problem }] : changesAgainst(bundle, null, sunsetFor(app, stream));
+    const changes = headChanges(admission, bundle, sunsetFor(app, stream), {
+      hasHead: Boolean(current),
+      requireCohort: Boolean(cohortCard),
+    });
     if (admission?.usable && !changes.length && admission.seq > (opts.seqAbove ?? 0)) {
       if (restoreEvidence) await putVerifiedBlob(origin, restoreEvidence);
       const note = restoreEvidence ? 'the head already names this bundle. Restored its signed binary input receipt' : 'the head is admissible and already names this bundle';

@@ -6,9 +6,9 @@
 # policies) / LLP 1030 D3a (the compatibility id names the stream) / D9 (an
 # unknown record codec selects entry zero) / LLP 1030.000 §4 stage 4.
 #
-# Depends on hashing, verification, and a JSON reader — nothing of exact2's.
-# The network is a closure the host supplies, so this crate opens no socket and
-# a host runs the check on whatever executor it already has.
+# Depends on hashing, verification, JSON, and WHATWG URL host parsing — nothing
+# of exact2's. The network is a closure the host supplies, so this crate opens
+# no socket and a host runs the check on whatever executor it already has.
 [package]
 name = "exact-update"
 version.workspace = true
@@ -27,6 +27,8 @@ sha2 = "0.10"
 # carries the signature (LLP 1026 D11). No key generation, no PEM, no batch.
 ed25519-dalek = { version = "2.1", default-features = false }
 serde_json = "1.0"
+# WHATWG host canonicalization (IDNA ASCII and IPv4), matching the JS publisher's `new URL`.
+url = "2.5"
 
 # `flock(2)`, which std's `File::try_lock` does not offer on Android.
 [target.'cfg(target_os = "android")'.dependencies]

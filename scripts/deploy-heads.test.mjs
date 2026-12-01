@@ -2,14 +2,16 @@
 // authenticated, reading over the network only the records this machine has not authenticated before.
 import { afterAll, expect, test } from 'bun:test';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { admitHead, authenticatedReleaseFloor, binaryInputFile, cohortFiles, cohortReceipt, keepRecord, latestRecord, nextSeq, sameCohortPayload } from './deploy-heads.mjs';
 import { binarySourceInputs } from './cargo-dep-info.mjs';
 import { canonicalBytes, classify } from './deploy.mjs';
 import { envelopeBytes } from './deploy-signing.mjs';
-import { publishStream, readBinaryInputFile, streamHead } from './publisher.mjs';
+import { publishStream, readBinaryInputFile, streamHead, streams } from './publisher.mjs';
+import { streamBundle } from './texture-families.mjs';
 import { blobPath, DirectoryOrigin, HttpsOrigin, sha256, streamPath } from './origin.mjs';
 
 const cache = mkdtempSync(join(tmpdir(), 'exact-release-seqs-'));
@@ -260,4 +262,231 @@ test('binarySourceInputs produces identical binary-inputs and cohort digests reg
     expect(restored.bytes).toEqual(firstFile.bytes);
     expect(restored.restore.sha256).toBe(firstFile.sha256);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test.each(['without release record', 'with release record'])('a healthy older iOS cohort does not suppress the bake that recovers the current cohort receipt (%s)', async mode => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-multi-cohort-recover-'));
+  try {
+    const sourceRoot = resolve(root, 'exact-source-capture-fixture/source');
+    const exactRoot = resolve(sourceRoot, 'exact');
+    const key = app.manifest.deploy.signing.keys.test;
+    const signer = { keyId: 'test', sign: head => ({ keyId: 'test', ed25519: sign(null, canonicalBytes(head), privateKey).toString('base64') }) };
+    const deployApp = {
+      id: app.id, name: 'multi', displayName: app.displayName, dir: exactRoot, workspace: exactRoot, target: root,
+      manifest: { host: { ios: {} }, deploy: { signing: { key: 'test', keys: { test: key } } } },
+    };
+    const makeBuild = (id, binarySha) => ({
+      version: 1, trust: 'production',
+      compat: { id, target: 'aarch64-apple-ios', inputs: { platform: 'ios', store: { L: 'A' }, executors: [], keys: { test: key } } },
+      graph: { version: 1, sources: {}, artifacts: [{ name: 'app.plan', requires: {}, sha256: bundle.plan.sha256, bytes: bundle.plan.bytes.length }] },
+      binary: { sha256: binarySha, sourceInputs: { version: 1, files: [] } },
+    });
+    const olderBuild = makeBuild('a'.repeat(32), '1'.repeat(64));
+    const currentBuild = makeBuild('b'.repeat(32), '2'.repeat(64));
+    const olderStream = { channel: 'prod', compatibilityId: olderBuild.compat.id };
+    const currentStream = { channel: 'prod', compatibilityId: currentBuild.compat.id };
+    const [olderReceipt] = cohortFiles(cohortReceipt(olderBuild));
+    const olderEvidence = binaryInputFile(olderBuild);
+    const [currentReceipt] = cohortFiles(cohortReceipt(currentBuild));
+    const currentEvidence = binaryInputFile(currentBuild);
+    const originDir = new DirectoryOrigin(resolve(root, 'origin'));
+
+    // Older iOS cohort is healthy on origin (head + cohort receipt + binary inputs).
+    const olderHead = { ...streamHead({ app: deployApp, bundle, stream: olderStream, seq: 3, release: 'older' }), cohortReceipt: olderReceipt.card };
+    olderHead.signature = signer.sign(olderHead);
+    await originDir.put(blobPath(olderReceipt.sha256), olderReceipt.bytes, { immutable: true });
+    await originDir.put(blobPath(olderEvidence.sha256), olderEvidence.bytes, { immutable: true });
+    await originDir.putHead(olderStream, envelopeBytes(olderHead), { previousDigest: null });
+
+    // Current iOS cohort has a signed head whose receipt and binary input blobs are missing.
+    const currentHead = { ...streamHead({ app: deployApp, bundle, stream: currentStream, seq: 7, release: 'broken' }), cohortReceipt: currentReceipt.card };
+    currentHead.signature = signer.sign(currentHead);
+    await originDir.putHead(currentStream, envelopeBytes(currentHead), { previousDigest: null });
+    if (mode === 'with release record') {
+      await originDir.put(`${streamPath(currentStream)}/releases/broken.json`,
+        Buffer.from(JSON.stringify({ platform: 'ios', envelope: currentHead })), { immutable: true });
+    }
+
+    const calls = [], output = [];
+    const bindings = {
+      ROOT: exactRoot, canonicalPath: x => x, basename: path => path.split('/').at(-1), dirname,
+      inside: (parent, child) => child.startsWith(parent + '/'),
+      process: { env: {}, stderr: { write() {} } }, console: { log: text => output.push(text) },
+      resolveApp: () => deployApp, requireReleasePins() {}, channelOf: () => 'prod', validateChannel: x => x,
+      channelOrigin: () => root, openOrigin: () => originDir, nativePlatforms: () => ['ios'],
+      loadSigner: () => signer, namesNative: () => true,
+      bake: () => root, bakeJs: () => root, readBundle: () => bundle,
+      readBuilds: () => [{ ...currentBuild, compat: { ...currentBuild.compat, inputs: { ...currentBuild.compat.inputs, platform: 'web' } } }],
+      buildFor: () => { calls.push('native bake'); return currentBuild; },
+      holdBundles() {}, rustPackage: () => false, resolve, sealedSourceEnv: (_, env) => env,
+      streams,
+      streamCandidates: async (_, __, found) => found.map(entry => ({
+        row: { kind: 'stream', platform: entry.platform, ...entry.stream, action: 'bundle', receipt: entry.cohort },
+        build: entry.stream.compatibilityId === olderBuild.compat.id ? olderBuild : currentBuild,
+        bundle,
+      })),
+      classify, streamBundle, publishStream,
+      refuse: message => { throw Error(message); },
+    };
+    const deploySource = readFileSync(fileURLToPath(new URL('./deploy.mjs', import.meta.url)), 'utf8');
+    const fn = deploySource.slice(deploySource.indexOf('async function deployCaptured('), deploySource.indexOf('/** An explicitly supplied'));
+    const deployCaptured = new Function(...Object.keys(bindings), fn + ';return deployCaptured;')(...Object.values(bindings));
+    const opts = { _: ['multi'], platform: ['ios'], keys: root, json: true };
+    const capsule = {
+      version: 1, run: resolve(root, 'run'), sourceRoot, exactRoot, release: 'recover', app: deployApp,
+      snapshot: { id: 'snapshot', sources: [{ repo: resolve(root, 'live'), roles: ['exact'], commit: 'a'.repeat(40) }] }, receipts: [],
+    };
+
+    // Dry run must trigger the iOS bake and plan repair of the current cohort without writing blobs.
+    expect(await deployCaptured({ ...opts, yes: false }, capsule)).toBe(0);
+    expect(calls).toEqual(['native bake']);
+    const dry = JSON.parse(output.at(-1));
+    expect(dry.rows.find(r => r.compatibilityId === olderBuild.compat.id)).toMatchObject({ action: 'current', seq: 3 });
+    expect(dry.rows.find(r => r.compatibilityId === currentBuild.compat.id)).toMatchObject({ action: 'bundle', seq: 8 });
+    expect(await originDir.get(blobPath(currentReceipt.sha256))).toBeNull();
+
+    // Publish recovers both missing blobs and publishes seq 8 for the current cohort.
+    calls.length = 0;
+    expect(await deployCaptured({ ...opts, yes: true }, capsule)).toBe(0);
+    expect(calls).toEqual(['native bake']);
+    const outcome = JSON.parse(output.at(-1));
+    expect(outcome.failed).toEqual([]);
+    expect(outcome.published.find(r => r.compatibilityId === currentBuild.compat.id)).toMatchObject({ action: 'published', seq: 8 });
+    expect(await originDir.get(blobPath(currentReceipt.sha256))).toEqual(currentReceipt.bytes);
+    expect(await originDir.get(blobPath(currentEvidence.sha256))).toEqual(currentEvidence.bytes);
+    expect(await admitHead(originDir, await originDir.head(currentStream), deployApp, currentStream))
+      .toMatchObject({ usable: true, cohort: cohortReceipt(currentBuild) });
+
+    // Once both cohorts are healthy, an unrelated forged stream must not force a native bake.
+    const forgedStream = { channel: 'prod', compatibilityId: 'f'.repeat(32) };
+    const forged = { ...olderHead, stream: { ...olderHead.stream, compatibilityId: forgedStream.compatibilityId } };
+    await originDir.putHead(forgedStream, envelopeBytes(forged), { previousDigest: null });
+    calls.length = 0;
+    expect(await deployCaptured({ ...opts, yes: false }, capsule)).toBe(0);
+    expect(calls).toEqual([]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test.each(['blob card', 'inline cohort'])('a cohort receipt surviving only in a later signed release record repairs the head (%s)', async kind => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-later-record-receipt-'));
+  try {
+    const key = app.manifest.deploy.signing.keys.test;
+    const signer = { keyId: 'test', sign: head => ({ keyId: 'test', ed25519: sign(null, canonicalBytes(head), privateKey).toString('base64') }) };
+    const targetStream = { channel: 'prod', compatibilityId: 'd'.repeat(32) };
+    const build = {
+      version: 1, trust: 'production',
+      compat: { id: targetStream.compatibilityId, target: 'aarch64-apple-ios', inputs: { platform: 'ios', store: { L: 'A' }, executors: [], keys: { test: key } } },
+      graph: { version: 1, sources: {}, artifacts: [{ name: 'app.plan', requires: {}, sha256: bundle.plan.sha256, bytes: bundle.plan.bytes.length }] },
+      binary: { sha256: '3'.repeat(64) },
+    };
+    const cohort = cohortReceipt(build);
+    const [receiptBlob] = cohortFiles(cohort);
+    const originDir = new DirectoryOrigin(dir);
+
+    // Current head at seq 7 is signed and matches the bundle, but carries no cohort receipt.
+    const headWithoutReceipt = streamHead({ app, bundle, stream: targetStream, seq: 7, release: 'r7' });
+    headWithoutReceipt.signature = signer.sign(headWithoutReceipt);
+    await originDir.putHead(targetStream, envelopeBytes(headWithoutReceipt), { previousDigest: null });
+
+    // A later signed release record at seq 8 holds the only surviving cohort receipt.
+    const laterEnvelope = streamHead({ app, bundle, stream: targetStream, seq: 8, release: 'r8' });
+    if (kind === 'blob card') {
+      await originDir.put(blobPath(receiptBlob.sha256), receiptBlob.bytes, { immutable: true });
+      laterEnvelope.cohortReceipt = receiptBlob.card;
+    } else {
+      laterEnvelope.cohort = cohort;
+    }
+    laterEnvelope.signature = signer.sign(laterEnvelope);
+    await originDir.put(`${streamPath(targetStream)}/releases/r8.json`,
+      Buffer.from(JSON.stringify({ platform: 'ios', envelope: laterEnvelope })), { immutable: true });
+
+    // Push still refuses because the live head lacks a cohort receipt; deploy discovers it from r8.
+    await expect(streams(originDir, app, targetStream.channel, { deploying: false }))
+      .rejects.toThrow('the head carries no cohort receipt');
+    const discovered = await streams(originDir, app, targetStream.channel, { deploying: true, platforms: ['ios'] });
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]).toMatchObject({ platform: 'ios', cohort, recovered: true });
+
+    // Classify must request a head repair at seq 9 (above r8), not class it current.
+    const table = await classify({
+      app, origin: originDir, opts: {}, channel: targetStream.channel, snapshot: {}, release: 'repair',
+      bundle, compat: { ios: build.compat }, builds: { ios: build }, platforms: ['ios'], wantOrigin: false,
+      knownStreams: discovered,
+    });
+    expect(table.rows[0]).toMatchObject({
+      action: 'bundle', seq: 9,
+      changes: [{ name: 'exact.json', change: 'repair', note: 'the head carries no cohort receipt' }],
+    });
+
+    // Locked publish must also repair the head instead of returning current.
+    const published = await publishStream({
+      origin: originDir, app, signer, row: table.rows[0], release: 'repair',
+      bundle, build, compat: build.compat, snapshot: {}, opts: {}, log() {},
+    });
+    expect(published).toMatchObject({
+      action: 'published', seq: 9,
+      changes: [{ name: 'exact.json', change: 'repair', note: 'the head carries no cohort receipt' }],
+    });
+    const repaired = await originDir.head(targetStream);
+    expect(repaired.json.stream.seq).toBe(9);
+    expect(repaired.json.cohortReceipt).toEqual(receiptBlob.card);
+    expect(await admitHead(originDir, repaired, app, targetStream)).toMatchObject({ usable: true, cohort });
+
+    // Once repaired, push accepts the stream and both classify and publish report current.
+    expect(await streams(originDir, app, targetStream.channel, { deploying: false })).toHaveLength(1);
+    const afterTable = await classify({
+      app, origin: originDir, opts: {}, channel: targetStream.channel, snapshot: {}, release: 'again',
+      bundle, compat: { ios: build.compat }, builds: { ios: build }, platforms: ['ios'], wantOrigin: false,
+    });
+    expect(afterTable.rows[0]).toMatchObject({ action: 'current', seq: 9 });
+    const again = await publishStream({
+      origin: originDir, app, signer, row: afterTable.rows[0], release: 'again',
+      bundle, build, compat: build.compat, snapshot: {}, opts: {}, log() {},
+    });
+    expect(again).toMatchObject({ action: 'current', seq: 9 });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a signed cohort card compares IDN origins in ASCII form and rejects malformed URLs', async () => {
+  const cohort = { version: 1, compat: { id: stream.compatibilityId, inputs: {} }, sources: {}, binary: '0'.repeat(64) };
+  const receipt = canonicalBytes(cohort);
+  const check = async (originUrl, cardUrl) => {
+    const requested = [];
+    const remote = {
+      ...origin('https', {}), url: originUrl,
+      getURL: async url => { requested.push(url); return url.startsWith('https://xn--caf-dma.example/') ? receipt : null; },
+    };
+    const { envelope } = JSON.parse(record(7, {
+      cohortReceipt: { url: cardUrl, bytes: receipt.length, sha256: sha256(receipt) },
+    }));
+    const bytes = Buffer.from(JSON.stringify(envelope));
+    return { admission: await admitHead(remote, { bytes, json: envelope }, app, stream), requested };
+  };
+
+  for (const [originUrl, cardUrl, expectedUrl] of [
+    ['https://café.example', 'https://xn--caf-dma.example/receipt', 'https://xn--caf-dma.example/receipt'],
+    ['https://xn--caf-dma.example', 'https://café.example/receipt', 'https://xn--caf-dma.example/receipt'],
+    ['https://café.example', 'https://CAFÉ.example:443/receipt', 'https://xn--caf-dma.example/receipt'],
+    ['https://café.example', 'https://caf%c3%a9.example/receipt', 'https://xn--caf-dma.example/receipt'],
+    ['https://café.example', './receipt?v=1:2', `https://xn--caf-dma.example/${streamPath(stream)}/receipt?v=1:2`],
+  ]) {
+    const { admission, requested } = await check(originUrl, cardUrl);
+    expect(admission, `${originUrl} -> ${cardUrl}`).toMatchObject({ usable: true, cohort });
+    expect(requested).toEqual([expectedUrl]);
+  }
+
+  for (const [originUrl, cardUrl] of [
+    ['https://café.example', 'https://cafe.example/receipt'],
+    ['https://café.example', 'https://xn--caf-dma.example:444/receipt'],
+    ['https://café.example', 'http://xn--caf-dma.example/receipt'],
+    ['https://café.example', 'https://xn--caf-dma.example./receipt'],
+    ['https://café.example', 'https://xn--bad-.example/receipt'],
+    ['https://café.example', 'https://xn--caf-dma.example:/receipt'],
+    ['https://café.example', 'https://xn--caf-dma.example/\treceipt'],
+    ['https://café.example', 'https://user@xn--caf-dma.example/receipt'],
+  ]) {
+    const { admission, requested } = await check(originUrl, cardUrl);
+    expect(admission.usable, `${originUrl} -> ${cardUrl}`).toBe(false);
+    expect(requested).toEqual([]);
+  }
 });

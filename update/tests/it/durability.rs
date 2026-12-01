@@ -820,3 +820,81 @@ fn a_bundle_activated_after_a_boot_refusal_is_blessed_by_its_first_pixel() {
     let store = open(&temp);
     assert_eq!(store.select().entry.as_deref(), Some(five.as_str()));
 }
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Windows durable store is not qualified (LLP 1026 D11a)"
+)]
+fn a_signed_cohort_receipt_across_unicode_and_ascii_idn_spellings_stages() {
+    use ed25519_dalek::{Signer, SigningKey};
+    use exact_update::{canonical_bytes, head_url, sha256_hex};
+    use serde_json::json;
+
+    let key = SigningKey::from_bytes(&[29; 32]);
+    let unicode_origin = "https://caf\u{00e9}.example";
+    let ascii_origin = "https://xn--caf-dma.example";
+    let receipt = serde_json::to_vec(&json!({
+        "version": 1, "compat": {"id": COHORT, "inputs": {}},
+        "binary": "0".repeat(64), "sources": {},
+    }))
+    .unwrap();
+    let receipt_digest = sha256_hex(&receipt);
+    let plan = b"plan four";
+    let plan_digest = sha256_hex(plan);
+
+    for (label, head_origin, receipt_url) in [
+        (
+            "unicode-head-ascii-card",
+            unicode_origin,
+            format!("{ascii_origin}/.exact/blobs/{receipt_digest}"),
+        ),
+        (
+            "ascii-head-unicode-card",
+            ascii_origin,
+            format!("{unicode_origin}/.exact/blobs/{receipt_digest}"),
+        ),
+    ] {
+        let temp = Temp::new(label);
+        let mut store = open_store(
+            temp.path(),
+            embedded(&[("test", key.verifying_key().to_bytes())]),
+        )
+        .unwrap();
+        let head = head_url(head_origin, "release", COHORT);
+        let mut envelope = json!({
+            "exact": 1,
+            "app": {"id": APP, "name": "Test"},
+            "plan": {"url": format!("../../blobs/{plan_digest}"), "sha256": plan_digest, "bytes": plan.len()},
+            "cohortReceipt": {"url": receipt_url, "sha256": receipt_digest, "bytes": receipt.len()},
+            "stream": {"app": APP, "channel": "release", "compatibilityId": COHORT, "seq": 4},
+        });
+        let signature = key.sign(&canonical_bytes(&envelope.to_string()).unwrap());
+        envelope["signature"] = json!({"keyId": "test", "ed25519": base64(&signature.to_bytes())});
+        let head_bytes = envelope.to_string().into_bytes();
+        let ascii_plan_url = format!("{ascii_origin}/.exact/blobs/{plan_digest}");
+        let ascii_receipt_url = format!("{ascii_origin}/.exact/blobs/{receipt_digest}");
+        let mut asked = Vec::new();
+        let result = store.check(
+            &head,
+            &mut |url| {
+                asked.push(url.to_string());
+                if url == head {
+                    Ok(head_bytes.clone())
+                } else if url == ascii_receipt_url {
+                    Ok(receipt.clone())
+                } else if url == ascii_plan_url {
+                    Ok(plan.to_vec())
+                } else {
+                    Err(format!("unexpected url {url}"))
+                }
+            },
+            &mut |_| None,
+        );
+        assert!(
+            matches!(result, Ok(Check::Staged { seq: 4, .. })),
+            "{label}: {result:?}"
+        );
+        assert_eq!(asked, vec![head, ascii_receipt_url, ascii_plan_url]);
+    }
+}
