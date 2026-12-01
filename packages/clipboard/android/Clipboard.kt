@@ -58,9 +58,12 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         call(name, args, cause.request, reply)
 
     private fun call(name: String, args: JSONObject, request: Int?, reply: (JSONObject) -> Unit) =
-        if (name == "write" || name == "writeText") writer.later(name, args, reply) else read(name, request, reply)
+        if (name == "write" || name == "writeText") writer.later(name, args, request, reply) else read(name, request, reply)
 
-    override fun cancel(request: Int) { pending.remove(request)?.invoke() }
+    override fun cancel(request: Int) {
+        pending.remove(request)?.invoke()
+        writer.cancel(request)
+    }
 
     private fun read(name: String, request: Int?, reply: (JSONObject) -> Unit) {
         if (name != "read" && name != "readText") return reply(JSONObject().put("error", "NotSupportedError"))

@@ -29,10 +29,10 @@ test('supports answers the declared types where an implementation is, and none e
   expect((await load('ios')).ClipboardItem.supports('image/png')).toBe(true);
   expect((await load('web')).ClipboardItem.supports('text/plain')).toBe(true);
   for (const target of [null, 'macos', 'ios', 'web', 'windows', 'tvos', 'android']) {
-    expect((await load(target)).ClipboardItem.supports('text/html')).toBe(['macos', 'ios', 'web'].includes(target));
+    expect((await load(target)).ClipboardItem.supports('text/html')).toBe(['macos', 'ios', 'web', 'android'].includes(target));
   }
   expect((await load('tvos')).ClipboardItem.supports('text/plain')).toBe(false);
-  // Android writes text/plain; text/html and image/png follow (expo/exact#1588).
+  // Android writes text/plain and text/html; image/png follows (expo/exact#1588).
   expect((await load('android')).ClipboardItem.supports('text/plain')).toBe(true);
   expect((await load('android')).ClipboardItem.supports('image/png')).toBe(false);
 });
