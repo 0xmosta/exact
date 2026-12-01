@@ -78,6 +78,7 @@ fn full() -> OwnerUpdate {
         paired: Some(PairedSearch {
             field: Some([16.0, 448.0, 358.0, 50.0]),
         }),
+        holds_editor: true,
     }
 }
 
@@ -104,13 +105,15 @@ fn an_owner_update_round_trips_and_a_malformed_one_is_refused() {
     assert!(OwnerUpdate::decode(&presence).is_err());
     // An operation past the six, at the contribution's byte 25, a relation past the seven, at the
     // first relation's byte 120, a vertical bar edge past the three, before the sidebar's two
-    // bytes, the auxiliary areas' 18, the window map's 25, the configuration's 9, the regions' 47
-    // and the paired search's 18, and a region's kind past the two, 52 bytes from the end
+    // bytes, the auxiliary areas' 18, the window map's 25, the configuration's 9, the regions' 47,
+    // the paired search's 18 and the editor's 1, a region's kind past the two, 53 bytes from the
+    // end, and an editor byte past 1
     for (at, unknown) in [
         (25, 6),
         (120, 7),
-        (bytes.len() - 120, 3),
-        (bytes.len() - 52, 2),
+        (bytes.len() - 121, 3),
+        (bytes.len() - 53, 2),
+        (bytes.len() - 1, 2),
     ] {
         let mut bad = bytes.clone();
         bad[at] = unknown;
@@ -221,6 +224,8 @@ fn an_owner_updates_wire_form_is_the_one_hosts_write() {
     // The paired search, its field after a presence byte of its own
     w.extend([1, 1]);
     f(&mut w, &[16.0, 448.0, 358.0, 50.0]);
+    // and whether the owner holds the keyboard's editor
+    w.push(1);
     assert_eq!(full().encode(), w);
 }
 

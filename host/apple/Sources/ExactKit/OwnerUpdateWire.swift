@@ -88,13 +88,15 @@ package struct OwnerUpdateWire: Equatable {
     /// Where a paired search receives in the owner (LLP 1127.000 D2): the eligible search field's frame in the owner's
     /// block space, or `.some(nil)` where none is eligible; `nil` where no paired search receives there.
     package var paired: CGRect??
+    /// Whether the owner holds the keyboard's editor, whose keyboard toolbars ride the keys (LLP 1123 D7).
+    package var holdsEditor = false
 
     package init() {}
 
     package static func == (a: Self, b: Self) -> Bool {
         a.band == b.band && a.contributions == b.contributions && a.margins == b.margins && a.keyboard == b.keyboard
             && a.segments == b.segments && a.barRegions == b.barRegions && a.chrome == b.chrome && a.windowMap == b.windowMap
-            && a.configuration == b.configuration && a.regions == b.regions && a.paired == b.paired
+            && a.configuration == b.configuration && a.regions == b.regions && a.paired == b.paired && a.holdsEditor == b.holdsEditor
             && a.chain.map(\.target) == b.chain.map(\.target) && a.chain.map(\.kinds) == b.chain.map(\.kinds)
             && a.relations.map(\.relation) == b.relations.map(\.relation) && a.relations.map(\.target) == b.relations.map(\.target)
     }
@@ -108,7 +110,7 @@ package struct OwnerUpdateWire: Equatable {
     /// optional, the
     /// window map, its six terms in `CGAffineTransform`'s order, the configuration's identity (`u64`) and the reserved
     /// regions after their count, each its identity, kind, frame, margins and an active byte; then the paired search
-    /// after a presence byte, its field after another.
+    /// after a presence byte, its field after another, and whether the owner holds the keyboard's editor, 0 or 1.
     package func encode() -> Data {
         var w = WireOut()
         w.optional(band) { $0.edges($1) }
@@ -144,6 +146,7 @@ package struct OwnerUpdateWire: Equatable {
         w.optional(configuration) { $0.u64($1) }
         w.regions(regions)
         w.optional(paired) { w, field in w.optional(field) { $0.rect($1) } }
+        w.u8(holdsEditor ? 1 : 0)
         return w.out
     }
 

@@ -101,6 +101,8 @@ pub struct NodeArena {
     pub(crate) reach_slots: (SlotSet, SlotSet),
     /// Slots whose node carries `navigationBack`, attached or not (bars.rs).
     pub(crate) navigation_slots: SlotSet,
+    /// Slots whose node carries `toolbarPlacement`, attached or not (LLP 1123 D7's keyboard toolbars).
+    pub(crate) toolbar_slots: SlotSet,
     /// Slots in HTML's top layer: popovers, unless their author made them
     /// sticky (`top_layer::lifted`). Each is laid out in the viewport, a
     /// block the kernel implies (`Kernel::imply_blocks`).
@@ -221,6 +223,7 @@ impl Clone for NodeArena {
             sticky_slots: self.sticky_slots.clone(),
             reach_slots: self.reach_slots.clone(),
             navigation_slots: self.navigation_slots.clone(),
+            toolbar_slots: self.toolbar_slots.clone(),
             top_layer_slots: self.top_layer_slots.clone(),
             timelines: self.timelines.clone(),
             root_font_size_next: self.root_font_size_next,
@@ -327,6 +330,7 @@ impl NodeArena {
         self.reach_slots = Default::default();
         self.top_layer_slots.clear();
         self.navigation_slots.clear();
+        self.toolbar_slots.clear();
         self.timelines = Default::default();
         for slot in 0..self.live.len() {
             self.live[slot] = false;
@@ -939,6 +943,9 @@ impl NodeArena {
         if old.is_none() {
             bump(&mut self.prop_counts, id as usize, true);
             self.note_navigation(slot, id, true);
+            if id == PropId::ToolbarPlacement {
+                self.toolbar_slots.insert(slot);
+            }
         }
         old
     }
@@ -949,6 +956,9 @@ impl NodeArena {
         if old.is_some() {
             bump(&mut self.prop_counts, id as usize, false);
             self.note_navigation(slot, id, false);
+            if id == PropId::ToolbarPlacement {
+                self.toolbar_slots.remove(slot);
+            }
         }
         old
     }
@@ -958,6 +968,7 @@ impl NodeArena {
             bump(&mut self.prop_counts, id as usize, false);
         }
         self.navigation_slots.remove(slot);
+        self.toolbar_slots.remove(slot);
     }
 
     /// Whether any live node (attached or not) has prop `id`.

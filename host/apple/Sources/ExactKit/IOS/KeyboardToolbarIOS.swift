@@ -54,7 +54,8 @@ final class KeyboardToolbars {
         var still = Set<UInt32>(), owned = Set<UInt32>()
         for bar in toolbars {
             guard let window = bar.window else { continue }
-            var box = bar.convert(bar.bounds, to: window)
+            // From its laid-out box, which its reach draws past into the band (LLP 1123 D7, D13)
+            var box = bar.convert(bar.laidOutBox, to: window)
             // Work from the authored position, not the lift already applied
             // on a previous keyboard frame. Convert the outer translation
             // through the same parent/context transforms as applyTransform.

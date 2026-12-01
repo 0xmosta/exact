@@ -122,6 +122,8 @@ pub(crate) struct Keyboards {
     session_reported: bool,
     /// The owner roots a paired search receives in ([`PairedSearch`]).
     paired: IdMap<u32, PairedSearch>,
+    /// The owner roots that hold the keyboard's editor, whose keyboard toolbars ride the keys.
+    editors: IdSet<u32>,
 }
 
 impl Keyboards {
@@ -142,6 +144,7 @@ impl Keyboards {
         self.owners.remove(&slot);
         self.reported.remove(&slot);
         self.paired.remove(&slot);
+        self.editors.remove(&slot);
     }
 }
 
@@ -331,6 +334,82 @@ pub(super) fn passing(arena: &NodeArena, s: u32, space: &Space) -> bool {
     depth > 0.0 && passes(arena, s, space, depth)
 }
 
+/// How far the keyboard toolbar `t` (`toolbarPlacement="keyboard"`) rides up to the keys under
+/// `overlays-content` (D7), in points: by how far the top of its owner's docked keyboard lies above
+/// its laid-out bottom, less its own bottom padding, which already clears the home indicator, and
+/// never by less than 0; only where its owner holds the keyboard's editor, and 0 for an undocked
+/// keyboard, for a toolbar with no laid-out box, outside every owner, and in an owner whose
+/// allocation the keys do not overlap (a sheet whose content root already ends at them). The lift
+/// is a translation at paint: layout keeps the laid-out box.
+pub(crate) fn toolbar_lift(kernel: &Kernel, t: u32) -> f32 {
+    let arena = &kernel.arena;
+    if arena
+        .props(t)
+        .str(crate::generated::PropId::ToolbarPlacement)
+        != Some("keyboard")
+        || kernel.laid_out_frame(arena.key(t)).is_none()
+    {
+        return 0.0;
+    }
+    let space = super::area::band_at(kernel, t);
+    let Some(owner) = space.owner else {
+        return 0.0;
+    };
+    let keyboards = &arena.observations.keyboards;
+    if policy_in(arena, Some(owner)) != Some(KeyboardPolicy::OverlaysContent)
+        || !keyboards.editors.contains(&owner)
+    {
+        return 0.0;
+    }
+    let bottom = space.edges(arena, t)[2];
+    let padding = arena.inset(t).unwrap_or_default().padding[3];
+    (occupancy(arena, owner) - bottom - padding).max(0.0)
+}
+
+/// D14's keyboard term on the bottom edge of the scroller `s`, whose reach moves its bottom edge
+/// `reach` points down, from the keyboard toolbars it meets (D7, `overlays-content`): where it is a
+/// vertical scroller that observes the keyboard region, outermost on its path, and its laid-out
+/// bottom edge lies on a lifted toolbar's laid-out top and overlaps it across, the depth from its
+/// final bottom edge up to that toolbar's raised top, the lift and whatever it reaches under the
+/// toolbar; the deepest where two toolbars meet it, and 0 elsewhere.
+pub(super) fn under_toolbars(kernel: &Kernel, s: u32, space: &Space, reach: f32) -> f32 {
+    let arena = &kernel.arena;
+    if arena.toolbar_slots.is_empty()
+        || policy_in(arena, space.owner) != Some(KeyboardPolicy::OverlaysContent)
+        || !observes_keys(arena, s)
+    {
+        return 0.0;
+    }
+    let mut above = (space.root != Some(s)).then(|| arena.parent(s)).flatten();
+    while let Some(a) = above {
+        if observes_keys(arena, a) {
+            return 0.0;
+        }
+        above = (space.root != Some(a)).then(|| arena.parent(a)).flatten();
+    }
+    let (tolerance, width) = (super::area::tolerance(arena), space.size.0);
+    let edges = space.edges(arena, s);
+    let mut deepest = 0.0f32;
+    for t in arena.toolbar_slots.iter() {
+        if super::area::band_at(kernel, t).owner != space.owner {
+            continue;
+        }
+        let lift = toolbar_lift(kernel, t);
+        let te = space.edges(arena, t);
+        let top = te[2] + arena.frame(t).height;
+        let across = edges[3] < width - te[1] && width - edges[1] > te[3];
+        if lift > 0.0 && across && (edges[2] - top).abs() <= tolerance {
+            deepest = deepest.max(top + lift - (edges[2] - reach));
+        }
+    }
+    deepest.max(0.0)
+}
+
+/// Whether `s` is a vertical scroller that observes the keyboard region on its bottom edge.
+fn observes_keys(arena: &NodeArena, s: u32) -> bool {
+    scroll_axes(arena, s).1 && !ignore::edges(arena, s, SafeAreaIgnore::Keyboard)[2]
+}
+
 /// What `slot` reads of the keyboard in `space` (D7), each on every edge:
 /// the docked keyboard's guide (`--exact-keyboard-inset-*`), then the guide
 /// that follows an undocked keyboard too (`--exact-keyboard-undocked-inset-*`);
@@ -513,6 +592,36 @@ impl Kernel {
             None => store.remove(&slot),
         };
         Ok(self.laid_again(slot, cleared, laid))
+    }
+
+    /// Set whether the owner whose root is `view` holds the keyboard's editor (D7). Returns whether a
+    /// layout is owed, which no layout is: a toolbar's lift and the term it gives the scroller above
+    /// it are read after each report.
+    pub(super) fn set_owner_holds_editor(
+        &mut self,
+        view: ViewId,
+        holds: bool,
+    ) -> Result<bool, KernelError> {
+        let slot = self
+            .arena
+            .slot_of(view)
+            .ok_or(LayoutError::UnknownView(view))?;
+        let editors = &mut self.arena.observations.keyboards.editors;
+        match holds {
+            true => editors.insert(slot),
+            false => editors.remove(&slot),
+        };
+        Ok(false)
+    }
+
+    /// Each keyboard toolbar with how far it rides up to the keys (D7, [`toolbar_lift`]), for a host
+    /// that draws the lift and a runner that reports it.
+    pub fn keyboard_toolbar_lifts(&self) -> Vec<(ViewId, f32)> {
+        let arena = &self.arena;
+        let toolbars = arena.toolbar_slots.iter().filter(|&t| arena.is_live(t));
+        toolbars
+            .map(|t| (arena.local_id(t), toolbar_lift(self, t)))
+            .collect()
     }
 
     /// Set the session's keyboard, in the document's space, or `None` while

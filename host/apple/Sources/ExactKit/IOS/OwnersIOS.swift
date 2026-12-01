@@ -500,7 +500,10 @@ package final class OwnerBlocks {
         #if os(iOS)
         var sampled: [UInt32: OwnerUpdateIOS] = [:]
         let sample = { (id: UInt32, controller: UIViewController, view: UIView) in
-            if self.samplesOwners { sampled[id] = OwnerUpdateIOS.sample(controller: controller, view: view, session: session.view) }
+            guard self.samplesOwners else { return }
+            var update = OwnerUpdateIOS.sample(controller: controller, view: view, session: session.view)
+            update.holdsEditor = self.presenter.ownsKeyboard(in: view)
+            sampled[id] = update
         }
         #endif
         for (route, view, block, shown, presented) in routes {

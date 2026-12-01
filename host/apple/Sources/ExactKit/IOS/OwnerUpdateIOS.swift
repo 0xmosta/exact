@@ -112,6 +112,8 @@ package struct OwnerUpdateIOS: Equatable {
     /// 1127.000 D2): the eligible search field's frame from the view's bounds' origin, `.some(nil)` where none is
     /// eligible; `nil` where no paired search receives there. Its band is then the ordinary band.
     package var paired: CGRect??
+    /// Whether the owner holds the keyboard's editor, as `Presenter.ownsKeyboard(in:)` finds it (D7).
+    package var holdsEditor = false
 
     /// What the owner's chrome is: its view's vertical bar edge, as the kernel's
     /// `VerticalBarEdge` takes it, `nil` before iOS 27.1; and whether the sidebar of the tab
@@ -313,6 +315,7 @@ package struct OwnerUpdateIOS: Equatable {
         w.configuration = configuration
         w.regions = regions?.map { .init(id: $0.id, kind: $0.kind, frame: $0.frame, margins: Self.edges($0.margins), active: $0.active) }
         w.paired = paired
+        w.holdsEditor = holdsEditor
         return w
     }
 

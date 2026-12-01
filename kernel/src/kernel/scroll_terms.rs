@@ -32,7 +32,9 @@ pub struct ScrollTerms {
     /// inset's reduction, which UIKit's band may not; `None` where nothing is reserved.
     pub reserved: [Option<f32>; 4],
     /// D14's `keyboard` term: under `resizes-visual`, the docked keyboard's overlap with the
-    /// reached box on the bottom edge, where the scroller takes it (D7); 0 elsewhere.
+    /// reached box on the bottom edge, where the scroller takes it (D7); under `overlays-content`,
+    /// the depth up to a lifted keyboard toolbar's raised top, where the scroller's bottom meets it
+    /// (`keyboard::under_toolbars`); 0 elsewhere.
     pub keyboard: [f32; 4],
     /// Whether the band of its space, its owner's or the session's, reaches it on each edge past
     /// every scroller between it and its layout's root, the root included (D9). A scroller above
@@ -63,7 +65,11 @@ impl Kernel {
         }
         self.laid_out_frame(key)?;
         let space = area::band_at(self, slot);
-        space.placed().then(|| terms(arena, slot, &space))
+        let mut terms = space.placed().then(|| terms(arena, slot, &space))?;
+        // A keyboard toolbar it meets raises its bottom term (D7, `overlays-content`)
+        let under = keyboard::under_toolbars(self, slot, &space, terms.reach[2]);
+        terms.keyboard[2] = terms.keyboard[2].max(under);
+        Some(terms)
     }
 
     /// Every live scroller, whose terms a host writes after each layout (D14).

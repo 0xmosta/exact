@@ -770,6 +770,82 @@ fn a_paired_searchs_scroller_takes_the_keys_and_the_field_and_its_root_keeps_its
     }
 }
 
+/// The owner 2 under a 34-point bottom band under `overlays-content`: a column whose scroller 3,
+/// over content 1,200 points tall, ends on its keyboard toolbar 4, 50 tall with the rows
+/// `toolbar`, its keyboard docked at `UP` and its editor held.
+fn toolbar(toolbar: &[(StyleId, &str)]) -> Kernel {
+    let mut ops = create(3..=5);
+    let column = [
+        (StyleId::SafeAreaIgnore, "none"),
+        (StyleId::Display, "flex"),
+        (StyleId::FlexDirection, "column"),
+        (StyleId::Height, "100%"),
+    ];
+    ops.push(style(2, vec![], &column));
+    let scroller = [
+        (StyleId::OverflowX, "visible"),
+        (StyleId::OverflowY, "scroll"),
+        (StyleId::FlexGrow, "1"),
+        ignore("none"),
+    ];
+    ops.push(style(3, vec![], &scroller));
+    let mut rows = vec![(StyleId::Height, "50"), (StyleId::FlexShrink, "0")];
+    rows.extend_from_slice(toolbar);
+    ops.push(style(4, vec![], &rows));
+    ops.push(Op::SetProp {
+        id: 4,
+        prop: crate::PropId::ToolbarPlacement,
+        value: "keyboard".into(),
+    });
+    ops.push(style(5, vec![], &[(StyleId::Height, "1200")]));
+    ops.extend([children(1, &[2]), children(2, &[3, 4]), children(3, &[5])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_band(2, Some([0.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    k.set_keyboard_policy(Some(KeyboardPolicy::OverlaysContent));
+    k.set_owner_keyboard(2, docked(UP)).unwrap();
+    k.set_owner_holds_editor(2, true).unwrap();
+    lay_out(&mut k);
+    k
+}
+
+#[test]
+fn a_keyboard_toolbar_rides_the_keys_and_the_scroller_on_it_takes_its_lift() {
+    // The toolbar's bottom lies 34 points up, on the band, and the keys' top 328: it rises 294,
+    // and the scroller ending on its top takes those 294 as its keyboard term; nothing moves in layout
+    let mut k = toolbar(&[]);
+    let lifts = |k: &Kernel| k.keyboard_toolbar_lifts();
+    assert_eq!(lifts(&k), vec![(4, 844.0 - UP - 34.0)]);
+    assert_eq!(taken(&k), 844.0 - UP - 34.0);
+    assert_eq!(bottom(&k, 4), 810.0);
+    // Its own bottom padding already clears what lies under it: a 20-point pad rises 20 less
+    k.apply(0, 9, &[style(4, vec![], &[(StyleId::PaddingBottom, "20")])])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(lifts(&k), vec![(4, 844.0 - UP - 54.0)]);
+    assert_eq!(taken(&k), 844.0 - UP - 54.0);
+    // Nothing rides where the owner does not hold the editor, under another policy, or with the keys
+    // undocked or down
+    k.set_owner_holds_editor(2, false).unwrap();
+    assert_eq!((lifts(&k), taken(&k)), (vec![(4, 0.0)], 0.0));
+    k.set_owner_holds_editor(2, true).unwrap();
+    k.set_keyboard_policy(Some(KeyboardPolicy::ResizesVisual));
+    lay_out(&mut k);
+    assert_eq!(lifts(&k), vec![(4, 0.0)]);
+    k.set_keyboard_policy(Some(KeyboardPolicy::OverlaysContent));
+    k.set_owner_keyboard(2, docked(UP).map(|k| Keyboard { docked: false, ..k }))
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!((lifts(&k), taken(&k)), (vec![(4, 0.0)], 0.0));
+    // A gap between the scroller and the toolbar leaves the scroller none
+    k.set_owner_keyboard(2, docked(UP)).unwrap();
+    k.apply(0, 10, &[style(4, vec![], &[(StyleId::MarginTop, "8")])])
+        .unwrap();
+    lay_out(&mut k);
+    assert!(lifts(&k)[0].1 > 0.0);
+    assert_eq!(taken(&k), 0.0);
+}
+
 #[test]
 fn a_box_outside_every_owner_reads_the_sessions_keyboard() {
     // 3 lies in the document, beside the owner; it reads the session's

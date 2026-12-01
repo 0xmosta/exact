@@ -52,6 +52,9 @@ pub struct OwnerUpdate {
     /// Where a paired search receives in the owner, what its host reports of it (LLP 1127.000 D2,
     /// [`PairedSearch`]); its band is then the ordinary band, sourced apart from UIKit's raw one.
     pub paired: Option<PairedSearch>,
+    /// Whether the owner holds the keyboard's editor, the first responder lying in its view (D7): a
+    /// toolbar placed on the keyboard rides the keys only in the owner that holds it.
+    pub holds_editor: bool,
 }
 
 /// What an owner's host reports of its chrome (D6's `chrome`, D4, D15), which no layout reads:
@@ -140,6 +143,7 @@ impl Kernel {
         owed |= self.set_owner_band(view, update.band, &update.contributions)?;
         owed |= self.set_owner_keyboard_report(view, update.keyboard)?;
         owed |= self.set_owner_paired(view, update.paired)?;
+        owed |= self.set_owner_holds_editor(view, update.holds_editor)?;
         owed |= self.set_owner_bar_regions(view, update.bar_regions)?;
         self.set_owner_chrome(view, update.chrome)?;
         let slot = self.arena.slot_of(view);
@@ -264,8 +268,8 @@ impl OwnerUpdate {
     /// vertical bar edge's raw value (`u8`), its sidebar's availability (a byte, 0 or 1) and its
     /// auxiliary areas, top left then top right (a rect each), each optional; then the window map after a presence byte, its six terms `f32` each, the
     /// configuration's identity after one, a `u64`, the reserved regions after one, as
-    /// `regions_out` writes them, and the paired search after one, its field after another (a
-    /// rect).
+    /// `regions_out` writes them, the paired search after one, its field after another (a rect),
+    /// and whether the owner holds the keyboard's editor, a byte, 0 or 1.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
         optional(&mut w, self.band.as_ref(), |w, b| floats(w, b));
@@ -309,6 +313,7 @@ impl OwnerUpdate {
         optional(&mut w, self.paired.as_ref(), |w, p| {
             optional(w, p.field.as_ref(), |w, f| floats(w, f));
         });
+        w.u8(u8::from(self.holds_editor));
         w.into_vec()
     }
 }
@@ -422,6 +427,7 @@ fn read(r: &mut Reader<'_>) -> Option<OwnerUpdate> {
         }),
         false => None,
     };
+    let holds_editor = present(r)?;
     Some(OwnerUpdate {
         band,
         contributions,
@@ -435,6 +441,7 @@ fn read(r: &mut Reader<'_>) -> Option<OwnerUpdate> {
         configuration,
         regions,
         paired,
+        holds_editor,
     })
 }
 
