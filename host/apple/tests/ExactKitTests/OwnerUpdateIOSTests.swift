@@ -190,6 +190,23 @@ final class OwnerUpdateIOSTests: XCTestCase {
         ScrollView.foreignWrites = []
     }
 
+    /// Under the owner layout the top indicator of the scroller a route collapses its large title with clears the title's
+    /// inline bar while the title is large (LLP 1123 D14, the title's part; `ScrollInsetsIOSTests` checks the inline
+    /// bar's height against UIKit's).
+    func testUnderTheOwnerLayoutALargeTitlesScrollerTakesItsInlineBarForItsTopIndicator() throws {
+        let session = try fixture(ownerLayout: true)
+        let (route, view) = try firstRoute(session)
+        let node = try XCTUnwrap(route.collapseScroll, "the route collapses its title with a scroller")
+        let sv = try XCTUnwrap(node.scrollView as? ScrollView)
+        let bar = try XCTUnwrap(route.navigationController?.navigationBar), window = try XCTUnwrap(view.window)
+        until("the scroller is written") { sv.writtenWhole }
+        XCTAssertEqual(route.navigationItem.largeTitleDisplayMode, .always, "the fixture's first route shows its title large")
+        let depth = try XCTUnwrap(node.inlineTitleDepth)
+        let barBottom = { bar.convert(bar.bounds, to: window).maxY - sv.convert(sv.bounds, to: window).minY }
+        XCTAssertGreaterThan(barBottom(), depth + 1, "the title shows large, its bar deeper than the inline one")
+        XCTAssertEqual(sv.verticalScrollIndicatorInsets.top, depth, accuracy: 0.5, "the top indicator clears the inline bar")
+    }
+
     /// The session's update is the session view's in the document's space (LLP 1123 D2): its band is the safe area
     /// where the document takes the whole view, as under the fixture's native container; its chain starts at the
     /// controller holding the session view, the window's root a relation; the keyboard and the regions are where a

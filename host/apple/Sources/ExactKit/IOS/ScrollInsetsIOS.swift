@@ -206,7 +206,51 @@ extension NodeView {
     package func writeTerms() {
         guard let sv = scrollView, let terms = extras?.scrollTerms, let owner = ViewPresentation.controller(for: self, layout: true)?.view
         else { return }
-        ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style))
+        ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style), title: inlineTitleDepth)
+    }
+
+    /// The depth of the inline bar of the large title its route's navigation bar collapses with it, projected into its
+    /// scroll view's frame: D14's title part, which the top indicator takes as UIKit's own track follows the collapsed
+    /// title. `nil` unless it is the scroller a shown navigation bar collapses an always-large title with.
+    var inlineTitleDepth: CGFloat? {
+        guard let sv = scrollView, let window = sv.window,
+              let route = presenter?.navigation.routeSurfaces.values.first(where: { $0.collapseScroll === self }),
+              route.navigationItem.largeTitleDisplayMode == .always, let navigation = route.navigationController,
+              !navigation.isNavigationBarHidden, navigation.navigationBar.prefersLargeTitles else { return nil }
+        let bar = navigation.navigationBar
+        let bottom = bar.convert(bar.bounds, to: window).minY + InlineBar.height(beside: bar)
+        return max(0, bottom - sv.convert(sv.bounds, to: window).minY)
+    }
+}
+
+/// The height of a navigation bar showing its title inline, in the configuration of a bar that may be showing a large
+/// one: what a bar of its own measures at that bar's width, laid hidden in its window with its size classes. UIKit
+/// gives no public height of the collapsed bar while the title is large, and D14 needs it before the first collapse.
+/// Out of a window a bar measures UIKit's former 44 points, not the inline bar's (58 on the iPhone Duo and 54 on the
+/// iPhone 18 Pro under iOS 27, measured), so the probe goes into the window for the measure, kept for the last
+/// window, width and size classes.
+enum InlineBar {
+    private static let probe: UINavigationBar = {
+        let bar = UINavigationBar()
+        bar.prefersLargeTitles = false
+        bar.items = [UINavigationItem(title: "")]
+        bar.isHidden = true
+        return bar
+    }()
+    private static var measured: (key: [AnyHashable], height: CGFloat)?
+
+    static func height(beside bar: UINavigationBar) -> CGFloat {
+        guard let window = bar.window else { return bar.bounds.height }
+        let traits = bar.traitCollection
+        let key: [AnyHashable] = [ObjectIdentifier(window), bar.bounds.width, traits.horizontalSizeClass.rawValue, traits.verticalSizeClass.rawValue]
+        if let measured, measured.key == key { return measured.height }
+        probe.traitOverrides.horizontalSizeClass = traits.horizontalSizeClass
+        probe.traitOverrides.verticalSizeClass = traits.verticalSizeClass
+        window.addSubview(probe)
+        defer { probe.removeFromSuperview() }
+        let height = probe.sizeThatFits(CGSize(width: bar.bounds.width, height: .greatestFiniteMagnitude)).height
+        measured = (key, height)
+        return height
     }
 }
 #endif

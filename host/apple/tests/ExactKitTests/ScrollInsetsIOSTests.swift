@@ -18,6 +18,36 @@ final class ScrollInsetsIOSTests: XCTestCase {
         super.tearDown()
     }
 
+    /// The inline bar's height, measured before a large title collapses, is the height UIKit's own bar collapses to once
+    /// its scroll view scrolls the title away (LLP 1123 D14, the title's part; `InlineBar`): 54 points on the iPhone 18
+    /// Pro, from 106; the closed iPhone Duo shows the title inline at 58 throughout.
+    func testTheInlineBarIsTheHeightALargeTitleCollapsesTo() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a navigation bar lays out in a scene window") }
+        let page = UIViewController(), scroll = UIScrollView()
+        page.view = scroll
+        page.title = "Title"
+        page.navigationItem.largeTitleDisplayMode = .always
+        scroll.contentSize = CGSize(width: 1, height: 4000)
+        let navigation = UINavigationController(rootViewController: page)
+        navigation.navigationBar.prefersLargeTitles = true
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        self.window = window
+        let bar = navigation.navigationBar
+        func until(_ what: String, _ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(5)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            XCTAssertTrue(done(), what)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        scroll.contentOffset.y = -scroll.adjustedContentInset.top
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let inline = InlineBar.height(beside: bar)
+        scroll.setContentOffset(CGPoint(x: 0, y: 600), animated: false)
+        until("the title collapses to the inline bar") { abs(bar.bounds.height - inline) < 0.5 }
+    }
+
     func testTheOccupiedDepthIsTheLargerTermAndThePlatformsAdjustmentIsLeftOut() {
         let band: [CGFloat] = [62, 0, 34, 0]
         let automatic = band, never: [CGFloat] = [0, 0, 0, 0]
