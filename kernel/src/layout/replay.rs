@@ -3,9 +3,9 @@ use super::*;
 
 /// Replay each boundary from its saved input. Where a replay's parent-facing
 /// output changed, its parent is marked and the root pass lays it out. A
-/// boundary no other change reached (`placing`) keeps its flow's layout: only
-/// what it holds absolutely changed (`place_with_measure`). Returns the
-/// replays that held.
+/// boundary no other change reached (`placing`, `resizing`) keeps its flow's
+/// layout: only what it holds absolutely, or its `resized` items' cross
+/// sizes, changed (`place_with_measure`). Returns the replays that held.
 pub(super) fn replay<F>(
     taffy: &mut TaffyTree<MeasureContext>,
     baselines_unread: &IdSet<NodeId>,
@@ -27,9 +27,13 @@ where
     #[cfg(debug_assertions)]
     let (mut check, small) = (true, taffy.total_node_count() <= 512);
     for (node, input, previous) in boundaries {
-        let alone = changes.placing.contains(&node);
+        let (placing, resizing, resized) = (&changes.placing, &changes.resizing, &changes.resized);
+        let alone = placing.contains(&node) || resizing.contains(&node);
         let placed = (alone && !taffy.dirty(node).unwrap_or(true))
-            .then(|| taffy.place_with_measure(node, input, previous, &mut *measure))
+            .then(|| {
+                let resized = |c| resizing.contains(&node) && resized.contains(&c);
+                taffy.place_with_measure(node, input, previous, resized, &mut *measure)
+            })
             .flatten();
         // In debug, the general way: the box laid out whole, as it now holds.
         #[cfg(debug_assertions)]
@@ -88,5 +92,7 @@ where
     }
     #[cfg(not(test))]
     let _ = kept;
+    changes.resized.clear();
+    changes.resizing.clear();
     Ok(held)
 }

@@ -2854,3 +2854,31 @@ a row, is asked a fit-content width, and its ops are unchanged.
 a text centred in a column 60 px wide is not asked its min-content width,
 and is laid out as without the flag; and the kernel's Chrome-parity suites
 (`kernel/tests/it/browser_*.rs`), unchanged.
+
+## Patch 94: an item resized across a single line keeps the line — Exact only
+
+In a single-line flex container of definite cross size the line is that size
+(CSS Flexbox §9.4 step 8), so an item's cross size moves no other item. Where
+an item's engine style changed in its cross size alone (the kernel's
+`resized_alone`, against its parent's direction), between lengths, and the
+item is a leaf that measures nothing (its main size does not read its cross
+size), is not replaced, has no ratio, cross-axis bound or `auto` cross margin,
+and no item of the line is aligned by its baseline, `place_with_measure`
+lays that item out at its main size and position as they stood and at the
+cross size and position steps 7, 11 and 14 give it (`resize`, in
+`calculate_flex_item`'s order of sums), takes a row's first baseline from its
+first item, and then places the absolutely positioned children and the
+overflow as patch 92 does. The container's size must be given and definite
+on both axes, and it may have no keyword bounds; anything else answers None.
+The kernel asks it of a boundary whose child alone was resized. In
+`bench/layout`'s grid, where each bar's width changes, the bars laid out
+alone take 0.44 of the time each cell's replay took, for cells that clip
+(`width-resized` against `width-cell`) and cells that do not
+(`width-resized-visible` against `width-cell-visible`), and 0.31 of a layout
+from the root (`width`).
+
+**Held by** `kernel/src/layout/absolute_tests.rs`
+`an_item_resized_across_its_line_is_placed_alone` (each alignment, a margin,
+a row's baseline, a relative item in a scroll container with end padding,
+and the cases laid out whole: a bound, a resize along the line, a wrapping
+container) and the debug comparison of patch 92.

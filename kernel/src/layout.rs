@@ -543,10 +543,11 @@ impl LayoutTree {
         self.write_style(node, style);
     }
 
-    fn write_style(&mut self, node: NodeId, style: taffy::style::Style) {
+    fn write_style(&mut self, node: NodeId, mut style: taffy::style::Style) {
         if self.taffy.style(node).is_ok_and(|old| *old == style) {
             return;
         }
+        let resized = self.resized_alone(node, &mut style);
         // A changed position changes which box contains which absolute one, and so does
         // a box becoming or stopping being a bar (LLP 1123 D12), which is laid out
         // `position: absolute` in its parent's slot and no containing block's
@@ -565,6 +566,9 @@ impl LayoutTree {
             self.repositioned(node);
         }
         self.clear_measurements(node);
+        if resized {
+            self.absolute.resized.insert(node);
+        }
         self.taffy.track_layout_input(node, replayable(&style));
         let style = self.share(style);
         self.taffy.set_style_unmarked(node, style);
@@ -798,7 +802,10 @@ impl LayoutTree {
             blocks.extend(block);
             match block.or(held) {
                 Some(boundary) => {
-                    contained.push((node, boundary, block.is_some()));
+                    let resized = block.is_none()
+                        && self.absolute.resized.contains(&node)
+                        && self.taffy.parent(node) == Some(boundary);
+                    contained.push((node, boundary, block.is_some(), resized));
                     boundaries.insert(boundary);
                 }
                 None => {
@@ -807,8 +814,8 @@ impl LayoutTree {
                 }
             }
         }
-        for (node, boundary, block) in contained {
-            self.mark_contained(node, boundary, block);
+        for (node, boundary, block, resized) in contained {
+            self.mark_contained(node, boundary, block, resized);
         }
         deferred.clear();
         walks.clear();
@@ -857,6 +864,7 @@ impl LayoutTree {
     }
 
     fn clear_measurements(&mut self, node: NodeId) {
+        self.absolute.resized.remove(&node);
         if let Some(context) = self.taffy.get_node_context_mut(node) {
             context.measurements.clear();
             context.fit_natural = None;

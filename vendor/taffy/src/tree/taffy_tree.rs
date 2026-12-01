@@ -2122,18 +2122,21 @@ impl<NodeContext> TaffyTree<NodeContext> {
         output
     }
 
-    /// EXACT PATCH 92: lay out the absolutely positioned children of `node`, a flex container
-    /// whose flow is as its last final layout (`inputs`, `previous`) left it, and give `node` the
-    /// scrollable overflow that layout would (`compute/flexbox/placed.rs`): its new output. None,
-    /// and the caller lays `node` out, for another box, a dirty one, a right-to-left one, a
-    /// replaced, outset or barred one, a marked root, and one holding nothing in flow or boxes it
-    /// is not the parent of.
+    /// EXACT PATCH 92 and 94: lay out the `resized` items of `node` (whose cross size alone
+    /// changed) and the absolutely positioned children of `node`, a flex container whose flow is
+    /// otherwise as its last final layout (`inputs`, `previous`) left it, and give `node` the
+    /// scrollable overflow and baseline that layout would (`compute/flexbox/placed.rs`): its new
+    /// output. None, and the caller lays `node` out, for another box, a dirty one, a
+    /// right-to-left one, a replaced, outset or barred one, a marked root, one holding nothing
+    /// in flow or boxes it is not the parent of, and a resized item that is not a leaf
+    /// measuring nothing or not in a single line of definite size.
     #[cfg(all(feature = "flexbox", feature = "content_size"))]
     pub fn place_with_measure<MeasureFunction>(
         &mut self,
         node: NodeId,
         inputs: LayoutInput,
         previous: LayoutOutput,
+        resized: impl Fn(NodeId) -> bool,
         measure_function: MeasureFunction,
     ) -> Option<LayoutOutput>
     where
@@ -2143,6 +2146,10 @@ impl<NodeContext> TaffyTree<NodeContext> {
         let data = &self.nodes[node.into()];
         let children = &self.children[node.into()];
         let in_flow = children.iter().any(|&c| !self.nodes[c.into()].style.position.is_out_of_flow());
+        let leaves = children
+            .iter()
+            .filter(|&&c| resized(c))
+            .all(|&c| self.children[c.into()].is_empty() && !self.nodes[c.into()].has_context);
         if data.style.display != Display::Flex
             || data.style.item_is_replaced
             || data.style.rare.outset != Rect::ZERO
@@ -2150,13 +2157,14 @@ impl<NodeContext> TaffyTree<NodeContext> {
             || data.memo_root
             || data.cache.is_empty()
             || !in_flow
+            || !leaves
             || self.holds_hoisted(node)
         {
             return None;
         }
         self.begin_layout_pass();
         let mut view = TaffyView::over(self, measure_function);
-        let output = crate::compute::flexbox::place_children(&mut view, node, inputs, previous)?;
+        let output = crate::compute::flexbox::place_children(&mut view, node, inputs, previous, &resized)?;
         CacheTree::cache_store(view.taffy, node, &inputs, output);
         let mut layout = view.taffy.nodes[node.into()].unrounded_layout;
         layout.scrollable_overflow_rect = output.scrollable_overflow_rect;

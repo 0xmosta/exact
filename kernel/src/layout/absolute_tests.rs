@@ -185,6 +185,135 @@ fn a_dot_made_moved_and_dropped_lays_out_only_its_cells() {
     assert_eq!((strip.held(), strip.placed()), (1, 1));
 }
 
+/// A wrapping row (2) of fixed 17 by 17 cells (10..14) that clip, each a
+/// column with `cell` rows holding a 5 by 3 bar (30..34).
+fn cells(cell: &[(StyleId, StyleValue<'static>)]) -> Strip {
+    let mut ops = vec![
+        Op::CreateView {
+            id: 1,
+            node_type: NodeType::View,
+        },
+        Op::CreateView {
+            id: 2,
+            node_type: NodeType::View,
+        },
+        style(
+            2,
+            &[
+                (StyleId::Display, text("flex")),
+                (StyleId::FlexDirection, text("row")),
+                (StyleId::FlexWrap, text("wrap")),
+            ],
+        ),
+    ];
+    for id in 10..14 {
+        let mut rows = vec![
+            (StyleId::Display, text("flex")),
+            (StyleId::FlexDirection, text("column")),
+            (StyleId::Width, StyleValue::Number(17.0)),
+            (StyleId::Height, StyleValue::Number(17.0)),
+            (StyleId::OverflowX, text("hidden")),
+            (StyleId::OverflowY, text("hidden")),
+        ];
+        rows.extend_from_slice(cell);
+        ops.extend([
+            Op::CreateView {
+                id,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: id + 20,
+                node_type: NodeType::View,
+            },
+            style(id, &rows),
+            style(
+                id + 20,
+                &[
+                    (StyleId::Width, StyleValue::Number(5.0)),
+                    (StyleId::Height, StyleValue::Number(3.0)),
+                ],
+            ),
+            Op::SetChildren {
+                id,
+                children: vec![id + 20],
+            },
+        ]);
+    }
+    ops.extend([
+        Op::SetChildren {
+            id: 2,
+            children: (10..14).collect(),
+        },
+        Op::SetChildren {
+            id: 1,
+            children: vec![2],
+        },
+        Op::AttachRoot { id: 1 },
+    ]);
+    let mut grid = Strip {
+        k: Kernel::with_monospace(),
+        batch: 1,
+        roots: vec![1],
+    };
+    grid.apply(&ops);
+    grid
+}
+
+/// A cell's bar (an item of its single-line column) resized across the
+/// column keeps the cell's flow: placed alone (Taffy's patch 94), under each
+/// alignment and with a margin. In a row, the first item resized moves the
+/// row's baseline. A bar that bounds its width, one resized along the
+/// column, or a cell that wraps, is laid out whole.
+#[test]
+fn an_item_resized_across_its_line_is_placed_alone() {
+    let wide = |w: f64| style(31, &[(StyleId::Width, StyleValue::Number(w))]);
+    for align in ["center", "flex-start", "flex-end", "stretch", "end"] {
+        let mut grid = cells(&[(StyleId::AlignItems, text(align))]);
+        grid.apply(&[style(31, &[(StyleId::MarginLeft, StyleValue::Number(1.5))])]);
+        grid.apply(&[wide(9.0)]);
+        assert_eq!((grid.held(), grid.placed()), (1, 1), "{align}");
+    }
+    // A relative bar in a positioned cell whose end padding its scroll
+    // extent reaches, then a dot made in it, placed by the same replay.
+    let mut grid = cells(
+        true,
+        &[
+            (StyleId::PositionType, text("relative")),
+            (StyleId::PaddingRight, StyleValue::Number(1.0)),
+            (StyleId::PaddingBottom, StyleValue::Number(2.0)),
+        ],
+    );
+    let relative = [
+        (StyleId::PositionType, text("relative")),
+        (StyleId::Top, StyleValue::Number(1.0)),
+    ];
+    grid.apply(&[style(31, &relative)]);
+    grid.apply(&[wide(19.0)]);
+    assert_eq!(grid.placed(), 1, "a scroll container");
+    let ops = grid.dot(100, 11, 3.0);
+    grid.apply(&ops);
+    assert_eq!(grid.placed(), 1, "a dot in it");
+    let mut grid = cells(
+        true,
+        &[
+            (StyleId::FlexDirection, text("row")),
+            (StyleId::AlignItems, text("flex-end")),
+        ],
+    );
+    grid.apply(&[style(31, &[(StyleId::Height, StyleValue::Number(9.0))])]);
+    assert_eq!(grid.placed(), 1, "the first item, the row's baseline");
+    let mut grid = cells(&[]);
+    grid.apply(&[style(31, &[(StyleId::MinWidth, StyleValue::Number(2.0))])]);
+    grid.apply(&[wide(9.0)]);
+    assert_eq!(grid.placed(), 0, "a bounded width");
+    let mut grid = cells(&[(StyleId::FlexWrap, text("wrap"))]);
+    grid.apply(&[wide(9.0)]);
+    assert_eq!(grid.placed(), 0, "a wrapping cell");
+    let mut grid = cells(&[]);
+    grid.apply(&[style(31, &[(StyleId::Height, StyleValue::Number(9.0))])]);
+    assert_eq!(grid.placed(), 0, "along its line");
+}
+
 /// A change under the second of two roots waits for that root's layout.
 #[test]
 fn a_dot_under_a_second_root_stays_local() {
