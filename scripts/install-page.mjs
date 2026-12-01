@@ -127,7 +127,11 @@ export const withVendorReach = (rows, manifest) => rows && [...rows, ...['ios', 
 }), ...(manifest.host?.ios?.adAttribution?.skAdNetworkIds?.length ? [{
   grant: 'Info.plist SKAdNetworkItems (iOS)', purpose: null, enforced: 'nothing; declared by app.json host.ios.adAttribution' }] : []),
 ...(manifest.host?.ios?.adAttribution?.reportEndpoint ? [{
-  grant: 'Info.plist NSAdvertisingAttributionReportEndpoint (iOS)', purpose: null, enforced: 'nothing; declared by app.json host.ios.adAttribution' }] : [])];
+  grant: 'Info.plist NSAdvertisingAttributionReportEndpoint (iOS)', purpose: null, enforced: 'nothing; declared by app.json host.ios.adAttribution' }] : []),
+...(manifest.host?.android?.backupExclude?.length ? [{
+  grant: 'Android backup exclusions', purpose: null, enforced: 'declared by app.json host.android.backupExclude (exact-presence/ stays excluded)' }] : []),
+...(manifest.host?.android?.removeProviders?.length ? [{
+  grant: `Android removed providers (${manifest.host.android.removeProviders.join(', ')})`, purpose: null, enforced: 'declared by app.json host.android.removeProviders' }] : [])];
 
 export function installData(manifest, build = {}) {
   const errors = installProblems(manifest);

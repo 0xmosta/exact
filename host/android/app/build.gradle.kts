@@ -422,6 +422,8 @@ android {
         } + "</symbols>\n")
         sourceSets["main"].res.directories.add(res.path)
     }
+    // Generated backup rules (LLP 1133.010 D6, #2401): overrides :canvas's exact_backup.xml / exact_data_extraction.xml when exclusions are declared.
+    providers.gradleProperty("backupResDir").orNull?.let { file(it) }?.takeIf { it.isDirectory }?.let { sourceSets["main"].res.directories.add(it.path) }
     // The token names `bun exact.mjs forma gen kotlin` wrote (LLP 1121 D12; never committed).
     appDir.resolve(".exact/forma/FormaTokens.kt").takeIf { it.isFile }?.let { sourceSets["main"].kotlin.directories.add(it.parent) }
     if (app == "shelf") sourceSets["test"].kotlin.directories.addAll(listOf(
@@ -726,11 +728,12 @@ abstract class CheckCarManifest : DefaultTask() {
                             if (theme.startsWith("@style/")) reservedThemes.add(theme.removePrefix("@style/"))
                         }
                     }
-                    "remove" -> if (expected.isNotEmpty() && entry.name().startsWith("androidx.car.app.")) {
+                    "remove" -> if (entry.tagName == "provider" || (expected.isNotEmpty() && entry.name().startsWith("androidx.car.app."))) {
                         val authority = entry.getAttributeNS(ns, "authorities")
+                        val removedName = canonicalName(entry.name())
                         require(doc.getElementsByTagName(entry.tagName).elements().none {
-                            it.name() == entry.name() || authority.isNotEmpty() && it.getAttributeNS(ns, "authorities") == authority
-                        }) { "Merged carAppService retained ${entry.name()}" }
+                            canonicalName(it.name()) == removedName || authority.isNotEmpty() && it.getAttributeNS(ns, "authorities") == authority
+                        }) { "Merged manifest retained removed ${entry.tagName} ${entry.name()}" }
                     }
                 }
             }
@@ -758,6 +761,10 @@ abstract class CheckCarManifest : DefaultTask() {
                     }
                 }
             }
+        }
+        require(app.getAttributeNS(ns, "fullBackupContent") == "@xml/exact_backup" &&
+            app.getAttributeNS(ns, "dataExtractionRules") == "@xml/exact_data_extraction") {
+            "Merged application must retain @xml/exact_backup and @xml/exact_data_extraction"
         }
         if (expected.isEmpty()) {
             val reserved = setOf("com.google.android.gms.car.application", "androidx.car.app.minCarApiLevel")

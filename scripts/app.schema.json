@@ -1048,6 +1048,24 @@
                 "pattern": "^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:(?!(?:[Ll][Aa][Tt][Ee][Ss][Tt]|[Rr][Ee][Ll][Ee][Aa][Ss][Ee])(?:\\.|$))(?!.*-[Ss][Nn][Aa][Pp][Ss][Hh][Oo][Tt]$)[A-Za-z0-9_.-]+$(?![\\s\\S])",
                 "x-hint": "use group:artifact:version with a pinned version, without ranges, dynamic selectors, SNAPSHOTs, classifiers or repositories" }
             },
+            "backupExclude": {
+              "description": "Additional relative paths excluded from Android Auto Backup and device transfer alongside Exact's mandatory `exact-presence/` exclusion (LLP 1133.010 D6, #2401). Exclusions only; never widens backup.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["domain", "path"],
+                "additionalProperties": false,
+                "properties": {
+                  "domain": { "enum": ["root", "file", "database", "sharedpref", "external"] },
+                  "path": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "removeProviders": {
+              "description": "Third-party Android ContentProvider classes removed from the merged manifest via `tools:node=\"remove\"` so they do not auto-initialize before first pixel (LLP 1133.030 D9, #2402). Strictly subtractive; refuses `dev.exact.*`, `android.*`, `androidx.startup.InitializationProvider`, and bound package providers.",
+              "type": "array",
+              "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$" }
+            },
             "certificates": {
               "description": "The SHA-256 fingerprints of every certificate that signs the app (the debug key, the upload key, Play App Signing's), as `AB:CD:…`: the origin's `/.well-known/assetlinks.json` lets each use the app's passkeys (LLP 1133.011 D6).",
               "type": "array",

@@ -37,7 +37,7 @@
 // and asks nothing for; a runtime permission comes only from a grant line, which derives its prompt (LLP 1133.002 D6).
 // There is no `<provider>` but a library's removed one, and no `android:process`.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { grantLines } from './grant-advice.mjs';
 import { implementationFor, moduleInterfaces } from '../js/bake/src/typescript.mjs';
@@ -220,9 +220,121 @@ function androidPermissionGrant(permission, appDir) {
   }
 }
 
+/** The Android backup rule domains (`<exclude domain="…" path="…" />`, LLP 1133.010 D6). */
+export const BACKUP_DOMAINS = new Set(['root', 'file', 'database', 'sharedpref', 'external']);
+const FQCN = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/;
+const BUILTIN_BACKUP_EXCLUDE = { domain: 'file', path: 'exact-presence/' };
+const PROTECTED_PROVIDERS = new Set(['androidx.startup.InitializationProvider']);
+
+/** Validate `backupExclude` entries (LLP 1133.010 D6): allowed Android backup domains and safe relative paths. */
+export function backupExcludeProblems(list, source = 'app.json host.android.backupExclude') {
+  if (!Array.isArray(list)) return [`${source}: expected an array of { domain, path } entries`];
+  const allowed = [...BACKUP_DOMAINS].join(', ');
+  const problems = [];
+  for (const entry of list) {
+    if (entry == null || typeof entry !== 'object' || Array.isArray(entry)) {
+      problems.push(`${source}: expected an object with domain and path`);
+      continue;
+    }
+    const keys = Object.keys(entry).sort().join();
+    if (keys !== 'domain,path' || !Object.hasOwn(entry, 'domain') || !Object.hasOwn(entry, 'path')) {
+      problems.push(`${source}: each entry must have only domain and path`);
+      continue;
+    }
+    if (typeof entry.domain !== 'string' || !BACKUP_DOMAINS.has(entry.domain)) {
+      problems.push(`${source}: domain ${JSON.stringify(entry.domain)} must be one of ${allowed}`);
+    }
+    if (typeof entry.path !== 'string' || !entry.path.length || entry.path.startsWith('/') || entry.path.includes('\\')
+      || entry.path.split('/').includes('..') || /[\x00-\x1f\x7f<>&"']/.test(entry.path)) {
+      problems.push(`${source}: path ${JSON.stringify(entry.path)} must be a non-empty relative path without leading "/", "..", "\\" or XML/control characters`);
+    }
+  }
+  return problems;
+}
+
+/** Deduplicated backup exclusions from the app and bound packages, sorted deterministically (exact-presence/ stays built in). */
+export function fragmentBackupExcludes(bound, appExcludes = []) {
+  const problems = backupExcludeProblems(appExcludes);
+  if (problems.length) throw new Error(problems.join('\n'));
+  const seen = new Map();
+  const add = (list) => {
+    for (const { domain, path } of list) {
+      if (domain === BUILTIN_BACKUP_EXCLUDE.domain && path === BUILTIN_BACKUP_EXCLUDE.path) continue;
+      seen.set(`${domain}\0${path}`, { domain, path });
+    }
+  };
+  add(appExcludes);
+  for (const { extension, manifest } of bound) {
+    if (manifest?.backupExclude == null) continue;
+    const ps = backupExcludeProblems(manifest.backupExclude, `${extension}'s Android implementation: its manifest fragment backupExclude`);
+    if (ps.length) throw new Error(ps.join('\n'));
+    add(manifest.backupExclude);
+  }
+  return [...seen.values()].sort((a, b) => a.domain.localeCompare(b.domain) || a.path.localeCompare(b.path));
+}
+
+/** Exact's backup XML files (`exact_backup.xml` and `exact_data_extraction.xml`), always keeping `file/exact-presence/` first. */
+export function backupRulesXml(excludes = []) {
+  const entries = [BUILTIN_BACKUP_EXCLUDE, ...excludes.filter(e => !(e.domain === BUILTIN_BACKUP_EXCLUDE.domain && e.path === BUILTIN_BACKUP_EXCLUDE.path))];
+  const lines = (indent) => entries.map(({ domain, path }) => `${indent}<exclude domain="${domain}" path="${path}" />`).join('\n');
+  return {
+    backup: `<?xml version="1.0" encoding="utf-8"?>\n<full-backup-content>\n${lines('    ')}\n</full-backup-content>\n`,
+    extraction: `<?xml version="1.0" encoding="utf-8"?>\n<data-extraction-rules>\n    <cloud-backup>\n${lines('        ')}\n    </cloud-backup>\n    <device-transfer>\n${lines('        ')}\n    </device-transfer>\n</data-extraction-rules>\n`,
+  };
+}
+
+/** Write generated backup XML overrides when exclusions are declared and return `-PbackupResDir=…` (or `[]` when using `:canvas` defaults). */
+export function backupExcludeArgs(bound, appExcludes, appBuildDir) {
+  const resDir = resolve(appBuildDir, 'backup/res');
+  rmSync(resDir, { recursive: true, force: true });
+  const excludes = fragmentBackupExcludes(bound, appExcludes ?? []);
+  if (!excludes.length) return [];
+  const { backup, extraction } = backupRulesXml(excludes);
+  mkdirSync(resolve(resDir, 'xml'), { recursive: true });
+  writeFileSync(resolve(resDir, 'xml/exact_backup.xml'), backup);
+  writeFileSync(resolve(resDir, 'xml/exact_data_extraction.xml'), extraction);
+  return [`-PbackupResDir=${resDir}`];
+}
+
+/** Validate strictly subtractive ContentProvider removals (LLP 1133.030 D9): third-party AAR providers only. */
+export function removeProviderProblems(list, bound = [], source = 'app.json host.android.removeProviders') {
+  if (!Array.isArray(list)) return [`${source}: expected an array of fully-qualified ContentProvider class names`];
+  const ownPackages = new Set(bound.map(b => typeof b?.className === 'string' ? b.className.slice(0, b.className.lastIndexOf('.')) : '').filter(Boolean));
+  const problems = [];
+  for (const name of new Set(list)) {
+    if (typeof name !== 'string' || !FQCN.test(name)) {
+      problems.push(`${source}: ${JSON.stringify(name)} must be a fully-qualified class name`);
+      continue;
+    }
+    const pkg = name.slice(0, name.lastIndexOf('.'));
+    if (name.startsWith('dev.exact.') || name.startsWith('android.') || PROTECTED_PROVIDERS.has(name) || ownPackages.has(pkg)) {
+      problems.push(`${source}: ${name} is a protected provider and cannot be removed`);
+    }
+  }
+  return problems;
+}
+
+/** Validate `host.android` declarations checked outside JSON schema (permissions, backup exclusions, removed providers). */
+export function androidHostProblems(android, appDir) {
+  if (!android || typeof android !== 'object') return [];
+  return [
+    ...(Array.isArray(android.permissions) ? permissionProblems(android.permissions, appDir) : []),
+    ...(Array.isArray(android.backupExclude) ? backupExcludeProblems(android.backupExclude) : []),
+    ...(Array.isArray(android.removeProviders) ? removeProviderProblems(android.removeProviders) : []),
+  ];
+}
+
 /** Native source comparisons use the app's declarations. The installed names come from Gradle's merge. */
-export function androidHostMetadata({ permissions = [], ...host } = {}) {
-  return permissions.length ? { ...host, permissions: [...new Set(permissions)].sort() } : host;
+export function androidHostMetadata({ permissions = [], backupExclude = [], removeProviders = [], ...host } = {}) {
+  const excludes = [...new Map(backupExclude.filter(e => !(e?.domain === BUILTIN_BACKUP_EXCLUDE.domain && e?.path === BUILTIN_BACKUP_EXCLUDE.path))
+    .map(e => [`${e.domain}\0${e.path}`, { domain: e.domain, path: e.path }])).values()]
+    .sort((a, b) => a.domain.localeCompare(b.domain) || a.path.localeCompare(b.path));
+  return {
+    ...host,
+    ...(permissions.length ? { permissions: [...new Set(permissions)].sort() } : {}),
+    ...(excludes.length ? { backupExclude: excludes } : {}),
+    ...(removeProviders.length ? { removeProviders: [...new Set(removeProviders)].sort() } : {}),
+  };
 }
 
 /** The app reports every invalid declaration. A package keeps its manifest-fragment diagnostic. */
@@ -323,11 +435,14 @@ function addQueries(queries, list, refuse) {
 
 /** Merge the app's and bound implementations' visibility queries with the packages' application entries.
  * A refused entry names its source. A rationale activity carries the app's privacy policy as meta-data. */
-export function manifestFragment(bound, { privacyPolicy = null, appQueries = [] } = {}) {
+export function manifestFragment(bound, { privacyPolicy = null, appQueries = [], appRemoveProviders = [] } = {}) {
   const lines = [], queries = new Set(), names = new Set(), removed = new Set();
   let hasWorkManagerService = false;
   if (defersMlKit(bound)) removed.add('com.google.mlkit.common.internal.MlKitInitProvider');
   addQueries(queries, appQueries, (what) => { throw new Error(`app.json host.android.queries: ${what} (LLP 1133.030 D9's allow-list)`); });
+  const appRemoved = removeProviderProblems(appRemoveProviders, bound);
+  if (appRemoved.length) throw new Error(appRemoved.join('\n'));
+  for (const p of appRemoveProviders) removed.add(p);
   const car = carAppService(bound);
   if (car) {
     names.add(car.name);
@@ -361,8 +476,14 @@ export function manifestFragment(bound, { privacyPolicy = null, appQueries = [] 
     for (const kind of kinds) {
       const list = fragment[kind];
       if (kind === 'queries') { addQueries(queries, list, refuse); continue; }
-      if (kind === 'carAppService' || kind === 'permissions') continue;
-      if (!Object.hasOwn(FIELDS, kind)) refuse(`names "${kind}"; only ${[...Object.keys(FIELDS), 'carAppService', 'permissions'].join(', ')} are allowed`);
+      if (kind === 'carAppService' || kind === 'permissions' || kind === 'backupExclude') continue;
+      if (kind === 'removeProviders') {
+        const ps = removeProviderProblems(list, bound, `${who}: its manifest fragment removeProviders`);
+        if (ps.length) throw new Error(ps.join('\n'));
+        for (const p of list) removed.add(p);
+        continue;
+      }
+      if (!Object.hasOwn(FIELDS, kind)) refuse(`names "${kind}"; only ${[...Object.keys(FIELDS), 'carAppService', 'permissions', 'backupExclude', 'removeProviders'].join(', ')} are allowed`);
       if (!Array.isArray(list)) refuse(`has ${kind} that is not a list`);
       for (const c of list) {
         for (const key of Object.keys(c ?? {})) if (!FIELDS[kind].has(key)) refuse(`gives a ${ONE[kind]} "${key}", which the list does not allow`);
@@ -455,7 +576,7 @@ export function manifestFragment(bound, { privacyPolicy = null, appQueries = [] 
       }
     }
   }
-  for (const provider of removed) lines.push(`        <provider android:name="${provider}" tools:node="remove" />`);
+  for (const provider of [...removed].sort()) lines.push(`        <provider android:name="${provider}" tools:node="remove" />`);
   if (rationaleActivities && privacyPolicy) lines.unshift(`        <meta-data android:name="exact.privacy_policy" android:value="${escape(privacyPolicy)}" />`);
   return [
     ...(queries.size ? ['    <queries>', ...queries, '    </queries>'] : []),

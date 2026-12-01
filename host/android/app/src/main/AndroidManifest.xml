@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <!-- An app, not the benchmark's harness (LLP 1115.001 §3): it does not show over the keyguard, turn the screen on
          or run before the phone's first unlock. Only a package's own receivers and services, which a manifest fragment
          declares under its allow-list, may run before first unlock, and they read only that package's device-protected
@@ -23,13 +23,16 @@
     <!-- Back reaches the reader's OnBackInvokedCallback from Android 13 (ExactActivity.Back, LLP 1115.001 D6). Before
          Android 16 the platform calls it only when the app opts in; without this, Back on Android 13 to 15 finished
          the activity from any screen. -->
-    <!-- Locked secrets' files stay out of backups and transfers (res/xml/exact_backup.xml, LLP 1133.010 D6). -->
+    <!-- Locked secrets' files stay out of backups and transfers (res/xml/exact_backup.xml, LLP 1133.010 D6).
+         Exact's rules replace any a linked AAR sets on <application>; third-party SDK paths to exclude are declared
+         in `host.android.backupExclude` and merged into generated copies of both XML resources. -->
     <!-- The launcher icon and the TV banner are the app manifest's `icons` (app/build.gradle.kts, LLP 1163 D6), and the
          launch theme its launch colours where it names them (LLP 1115.001 D3.6). -->
     <application android:label="${appName}" android:theme="${appTheme}" android:hardwareAccelerated="true"
         android:icon="${appIcon}" android:roundIcon="${appIcon}" android:banner="${appBanner}"
         android:enableOnBackInvokedCallback="true" android:supportsRtl="true"
-        android:fullBackupContent="@xml/exact_backup" android:dataExtractionRules="@xml/exact_data_extraction">
+        android:fullBackupContent="@xml/exact_backup" android:dataExtractionRules="@xml/exact_data_extraction"
+        tools:replace="android:fullBackupContent,android:dataExtractionRules">
         <meta-data android:name="dev.exact.defaultMediaArtwork" android:value="${defaultMediaArtwork}" />
         <meta-data android:name="dev.exact.audioSession" android:value="${audioSession}" />
         <profileable android:shell="true" />

@@ -642,3 +642,169 @@ test('HTTPS auth callbacks containing $\' compose literally beside a private act
   assert.ok(xml.includes(`android:path="/cb/$'/done"`));
   assert.ok(xml.includes('android:name="com.acme.checkout.SheetActivity"'));
 });
+
+test('Android backup rules use tools:replace and compose host.android.backupExclude without dropping exact-presence/ (LLP 1133.010 D6)', async () => {
+  const { androidHostMetadata, backupExcludeArgs, backupExcludeProblems, backupRulesXml, fragmentBackupExcludes } = await import('./android-manifest.mjs');
+  const { readManifest } = await import('./app.mjs');
+  const { withVendorReach } = await import('./install-page.mjs');
+
+  const baseManifest = readFileSync(resolve(import.meta.dir, '../host/android/app/src/main/AndroidManifest.xml'), 'utf8');
+  assert.match(baseManifest, /xmlns:tools="http:\/\/schemas\.android\.com\/tools"/);
+  assert.match(baseManifest, /tools:replace="android:fullBackupContent,android:dataExtractionRules"/);
+  assert.match(baseManifest, /android:fullBackupContent="@xml\/exact_backup"/);
+  assert.match(baseManifest, /android:dataExtractionRules="@xml\/exact_data_extraction"/);
+
+  const bound = [{
+    extension: 'attribution',
+    className: 'com.acme.attribution.AttributionModule',
+    manifest: { backupExclude: [{ domain: 'sharedpref', path: 'appsflyer-data.xml' }] },
+  }];
+  assert.equal(manifestFragment(bound), '');
+
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-backup-exclude-'));
+  try {
+    const out = resolve(dir, 'build');
+    assert.deepEqual(backupExcludeArgs([], [], out), []);
+    assert.deepEqual(backupExcludeArgs([], [{ domain: 'file', path: 'exact-presence/' }], out), []);
+
+    const args = backupExcludeArgs(bound, [
+      { domain: 'database', path: 'local.db' },
+      { domain: 'sharedpref', path: 'appsflyer-data.xml' },
+      { domain: 'file', path: 'exact-presence/' },
+      { domain: 'root', path: '.' },
+    ], out);
+    assert.deepEqual(args, [`-PbackupResDir=${resolve(out, 'backup/res')}`]);
+    const backup = readFileSync(resolve(out, 'backup/res/xml/exact_backup.xml'), 'utf8');
+    const extraction = readFileSync(resolve(out, 'backup/res/xml/exact_data_extraction.xml'), 'utf8');
+    assert.equal(backup, [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<full-backup-content>',
+      '    <exclude domain="file" path="exact-presence/" />',
+      '    <exclude domain="database" path="local.db" />',
+      '    <exclude domain="root" path="." />',
+      '    <exclude domain="sharedpref" path="appsflyer-data.xml" />',
+      '</full-backup-content>',
+      '',
+    ].join('\n'));
+    assert.equal(extraction, [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<data-extraction-rules>',
+      '    <cloud-backup>',
+      '        <exclude domain="file" path="exact-presence/" />',
+      '        <exclude domain="database" path="local.db" />',
+      '        <exclude domain="root" path="." />',
+      '        <exclude domain="sharedpref" path="appsflyer-data.xml" />',
+      '    </cloud-backup>',
+      '    <device-transfer>',
+      '        <exclude domain="file" path="exact-presence/" />',
+      '        <exclude domain="database" path="local.db" />',
+      '        <exclude domain="root" path="." />',
+      '        <exclude domain="sharedpref" path="appsflyer-data.xml" />',
+      '    </device-transfer>',
+      '</data-extraction-rules>',
+      '',
+    ].join('\n'));
+    // Removing exclusions clears stale generated resources.
+    assert.deepEqual(backupExcludeArgs([], [], out), []);
+    assert.equal(backupRulesXml([]).backup.includes('path="exact-presence/"'), true);
+
+    assert.deepEqual(
+      androidHostMetadata({ backupExclude: [{ domain: 'sharedpref', path: 'b.xml' }, { domain: 'file', path: 'exact-presence/' }, { domain: 'database', path: 'a.db' }] }),
+      androidHostMetadata({ backupExclude: [{ domain: 'database', path: 'a.db' }, { domain: 'sharedpref', path: 'b.xml' }] }),
+    );
+    assert.deepEqual(androidHostMetadata({ backupExclude: [{ domain: 'file', path: 'exact-presence/' }] }), {});
+
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'BackupApp',
+      app: { id: 'dev.exact.backup', name: 'BackupApp' },
+      host: { android: { backupExclude: [{ domain: 'sharedpref', path: 'appsflyer-data.xml' }, { domain: 'external', path: 'cache/' }] } },
+    }));
+    const manifest = readManifest(dir, 'backup');
+    assert.equal(manifest.host.android.backupExclude.length, 2);
+    assert.deepEqual(withVendorReach([], manifest).map(r => r.grant), ['Android backup exclusions']);
+    assert.equal(withVendorReach(null, manifest), null);
+
+    for (const bad of [
+      { domain: 'cache', path: 'x' },
+      { domain: 'file', path: '' },
+      { domain: 'file', path: '/etc/passwd' },
+      { domain: 'file', path: '../secret' },
+      { domain: 'file', path: 'a/../b' },
+      { domain: 'file', path: 'a\\b' },
+      { domain: 'file', path: 'a"b' },
+      { domain: 'file', path: 'a\nb' },
+      { domain: 'file', path: 'x', extra: true },
+      null,
+    ]) {
+      assert.ok(backupExcludeProblems([bad]).length > 0, `expected refusal for ${JSON.stringify(bad)}`);
+    }
+    const inherited = Object.assign(Object.create({ domain: 'file' }), { path: 'x' });
+    assert.ok(backupExcludeProblems([inherited]).length > 0);
+    assert.throws(() => fragmentBackupExcludes([{ extension: 'bad', className: 'com.acme.bad.Mod', manifest: { backupExclude: [{ domain: 'file', path: '../x' }] } }]), /bad's Android implementation/);
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'BackupApp',
+      app: { id: 'dev.exact.backup', name: 'BackupApp' },
+      host: { android: { backupExclude: [{ domain: 'file', path: '../x' }] } },
+    }));
+    assert.throws(() => readManifest(dir, 'backup'), /backupExclude/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('host.android.removeProviders removes third-party AAR providers and refuses protected ones (LLP 1133.030 D9)', async () => {
+  const { androidHostMetadata, removeProviderProblems } = await import('./android-manifest.mjs');
+  const { readManifest } = await import('./app.mjs');
+  const { withVendorReach } = await import('./install-page.mjs');
+
+  const sentry = ['io.sentry.android.core.SentryPerformanceProvider', 'io.sentry.android.core.SentryInitProvider'];
+  const xml = manifestFragment(
+    [{ extension: 'obs', className: 'exact.obs.ObsModule', manifest: { removeProviders: ['io.sentry.android.core.SentryInitProvider'] } }],
+    { appRemoveProviders: sentry },
+  );
+  assert.equal(xml, [
+    '    <application>',
+    '        <provider android:name="io.sentry.android.core.SentryInitProvider" tools:node="remove" />',
+    '        <provider android:name="io.sentry.android.core.SentryPerformanceProvider" tools:node="remove" />',
+    '    </application>',
+  ].join('\n'));
+
+  const bound = [{ extension: 'checkout', className: 'com.acme.checkout.CheckoutModule' }];
+  for (const bad of [
+    'dev.exact.canvas.Files',
+    'dev.exact.app.AnyProvider',
+    'android.content.SomeProvider',
+    'androidx.startup.InitializationProvider',
+    'com.acme.checkout.OwnProvider',
+    'SentryInitProvider',
+    '.SentryInitProvider',
+    'io.sentry..Bad',
+    'io.sentry.Bad" />',
+    '',
+  ]) {
+    assert.ok(removeProviderProblems([bad], bound).length > 0, `expected refusal for ${JSON.stringify(bad)}`);
+    assert.throws(() => manifestFragment(bound, { appRemoveProviders: [bad] }), /removeProviders/);
+  }
+  assert.deepEqual(
+    androidHostMetadata({ removeProviders: sentry }),
+    androidHostMetadata({ removeProviders: [...sentry].reverse() }),
+  );
+  assert.deepEqual(androidHostMetadata({ removeProviders: [] }), {});
+
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-remove-providers-'));
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'SentryApp',
+      app: { id: 'dev.exact.sentry', name: 'SentryApp' },
+      host: { android: { removeProviders: sentry } },
+    }));
+    const manifest = readManifest(dir, 'sentry');
+    assert.deepEqual(manifest.host.android.removeProviders, sentry);
+    assert.deepEqual(withVendorReach([], manifest).map(r => r.grant), [`Android removed providers (${sentry.join(', ')})`]);
+
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'SentryApp',
+      app: { id: 'dev.exact.sentry', name: 'SentryApp' },
+      host: { android: { removeProviders: ['dev.exact.canvas.Files'] } },
+    }));
+    assert.throws(() => readManifest(dir, 'sentry'), /protected provider/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
