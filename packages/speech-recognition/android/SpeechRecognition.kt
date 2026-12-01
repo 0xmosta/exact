@@ -35,12 +35,13 @@ import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import dev.exact.canvas.AppDirectory
 import dev.exact.canvas.Cause
 import dev.exact.canvas.ExactExtension
 import dev.exact.canvas.ExtensionContext
 import dev.exact.canvas.TrackConsumer
 import dev.exact.canvas.TrackError
-import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
@@ -242,11 +243,11 @@ class SpeechRecognitionModule(context: ExtensionContext) : ExactExtension(contex
                 return reply(error(e.code))
             }
         }
-        args.optString("transcript").takeIf { it.isNotEmpty() }?.let { path -> (context.directory(path) ?: context.file(path))?.let { r.transcript = path to it } }
+        args.optString("transcript").takeIf { it.isNotEmpty() }?.let { path -> if (context.directory(path) != null) r.transcript = path }
         r.prepareTranscript()
         recognitions[r.id] = r
         say("${r.id}: ${if (input == "track") "on ${args.getString("track")}" else if (input == "file") "of ${args.getString("path")}" else "on the microphone"}" +
-            "${r.transcript?.let { ", transcript ${it.first}" } ?: ""}, ${if (leaves) "may leave the device" else "on the device"}")
+            "${r.transcript?.let { ", transcript $it" } ?: ""}, ${if (leaves) "may leave the device" else "on the device"}")
         if (refused) { r.finish("service-not-allowed"); return reply(r.info()) }
         if (input == "track") {
             try {
@@ -402,7 +403,9 @@ internal class Recognition(private val module: SpeechRecognitionModule, val id: 
     var interim: JSONObject? = null
     private var error: String? = null
     private var message: String? = null
-    var transcript: Pair<String, File>? = null
+    var transcript: String? = null
+    /** Held transcript directory descriptor, opened on [writer] in [prepareTranscript] and closed in [finish]. */
+    private var transcriptDir: AppDirectory? = null
     private var files = 0
     private var fileSize = 0
     var subscription: (() -> Unit)? = null
@@ -419,7 +422,7 @@ internal class Recognition(private val module: SpeechRecognitionModule, val id: 
     private var recognizer: SpeechRecognizer? = null
 
     fun info(): JSONObject = JSONObject().put("id", id).put("leavesDevice", leavesDevice).put("finalCount", finalCount)
-        .put("transcript", transcript?.first ?: JSONObject.NULL).put("files", files)
+        .put("transcript", transcript ?: JSONObject.NULL).put("files", files)
         .put("error", if (state == "ended") error ?: JSONObject.NULL else JSONObject.NULL)
 
     fun shape(): JSONObject {
@@ -464,20 +467,29 @@ internal class Recognition(private val module: SpeechRecognitionModule, val id: 
 
     // ------------------------------------------------------------ the transcript (D7, D12 item 7)
 
-    /** The directory, emptied as the recognition starts, so a replacement leaves no stale file. */
+    /** The directory, emptied as the recognition starts and held open by descriptor for every write, so a
+     * replacement leaves no stale file and a link swapped at any ancestor redirects nothing. */
     fun prepareTranscript() {
-        val dir = transcript?.second ?: return
-        writer.execute { dev.exact.canvas.Files.removeTree(dir); dir.mkdirs() }
+        val path = transcript ?: return
+        writer.execute {
+            transcriptDir?.close()
+            transcriptDir = module.context.replaceDirectory(path)
+        }
     }
 
     private fun write(result: JSONObject) {
-        val dir = transcript?.second ?: return
+        if (transcript == null) return
         val line = (result.toString() + "\n").toByteArray()
         if (files == 0 || fileSize + line.size > SpeechRecognitionModule.FILE_BYTES) { files += 1; fileSize = 0 }
         fileSize += line.size
-        val file = File(dir, String.format("%05d.jsonl", files - 1))
+        val name = String.format("%05d.jsonl", files - 1)
         writer.execute {
-            try { dev.exact.canvas.Files.write(file, line, append = true) } catch (e: Exception) { main.post { module.say("$id: ${file.name} not written: ${e.message}") } }
+            try {
+                val dir = transcriptDir ?: throw IOException("transcript directory unavailable")
+                dir.write(name, line, append = true)
+            } catch (e: Exception) {
+                main.post { module.say("$id: $name not written: ${e.message}") }
+            }
         }
     }
 
@@ -494,7 +506,11 @@ internal class Recognition(private val module: SpeechRecognitionModule, val id: 
         recognizer?.destroy(); recognizer = null
         module.say("$id: ended${error?.let { " ($it)" } ?: ""}${message?.let { ": $it" } ?: ""}, $finalCount final results")
         module.announce()
-        writer.execute { main.post { val i = info(); waiting.toList().forEach { it(i) }; waiting.clear() } }
+        writer.execute {
+            runCatching { transcriptDir?.close() }
+            transcriptDir = null
+            main.post { val i = info(); waiting.toList().forEach { it(i) }; waiting.clear() }
+        }
         writer.shutdown()
     }
 

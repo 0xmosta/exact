@@ -424,6 +424,33 @@ object Native {
      * directory reached through no symbolic link and a link found at [path] refused: whether [source] is now the file
      * at [path]. [source] is on the same file system. */
     @JvmStatic external fun publishApp(path: String, source: String): Boolean
+    /** Open an `app:/` directory descriptor relative to its app root (`picker::open_dir`), or null on refusal. */
+    @JvmStatic fun openAppDir(path: String, create: Boolean = false, replace: Boolean = false): AppDirectory? =
+        appDirDescriptor(path, create, replace).takeIf { it > 0 }?.let {
+            DescriptorDirectory(android.os.ParcelFileDescriptor.adoptFd(it - 1))
+        }
+    /** [openAppDir]'s descriptor as `fd + 1`, or `0` on refusal. */
+    @JvmStatic external fun appDirDescriptor(path: String, create: Boolean, replace: Boolean): Int
+    /** Open an `app:/` regular file for writing relative to its app root (`picker::open_write`), or null on refusal. */
+    @JvmStatic fun openAppWrite(path: String, mode: Int): android.os.ParcelFileDescriptor? =
+        appWriteDescriptor(path, mode).takeIf { it > 0 }?.let {
+            android.os.ParcelFileDescriptor.adoptFd(it - 1)
+        }
+    /** [openAppWrite]'s descriptor as `fd + 1`, or `0` on refusal. */
+    @JvmStatic external fun appWriteDescriptor(path: String, mode: Int): Int
+    /** Open a regular file named [name] directly inside open directory [dirFd] (`picker::open_at`), or null. */
+    @JvmStatic fun openAtFd(dirFd: Int, name: String, mode: Int): android.os.ParcelFileDescriptor? =
+        openAt(dirFd, name, mode).takeIf { it > 0 }?.let {
+            android.os.ParcelFileDescriptor.adoptFd(it - 1)
+        }
+    /** [openAtFd]'s descriptor as `fd + 1`, or `0` on refusal. */
+    @JvmStatic external fun openAt(dirFd: Int, name: String, mode: Int): Int
+    /** Rename [from] to [to] inside open directory [dirFd], refusing a symbolic link or directory at [to]. */
+    @JvmStatic external fun renameAt(dirFd: Int, from: String, to: String): Boolean
+    /** Remove a non-directory entry [name] inside open directory [dirFd], never following symbolic links. */
+    @JvmStatic external fun unlinkAt(dirFd: Int, name: String): Boolean
+    /** Remove a file, symbolic link, or directory tree beneath an `app:/` root without following links. */
+    @JvmStatic external fun removeAppTree(path: String): Boolean
     /** The running generation's asset directory when a signed update's is running, else null ([AssetRoot]). */
     @JvmStatic external fun assetRoot(): String?
     /** The app's directory [index] names: 0 `data`, 1 `cache`, 2 `tmp` ([ExtensionContext.data]). */

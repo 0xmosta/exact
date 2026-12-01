@@ -2,11 +2,14 @@ package exact.mediacapture
 
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import dev.exact.canvas.AppDirectory
 import dev.exact.canvas.AudioSource
 import dev.exact.canvas.Cause
 import dev.exact.canvas.ExactExtension
 import dev.exact.canvas.ExtensionContext
 import dev.exact.canvas.Native
+import dev.exact.canvas.TestAppFiles
 import dev.exact.canvas.TrackConsumer
 import exact.recording.RecordingModule
 import java.io.File
@@ -38,12 +41,18 @@ class AudioTest {
         companion object {
             var clock = 0.0
             var agentCapture = true
+            lateinit var root: File
             lateinit var directory: File
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun underAgent(name: String) = name == "media-capture" && agentCapture
             @JvmStatic @Implementation fun changed(topic: String) {}
             @JvmStatic @Implementation fun now() = clock
-            @JvmStatic @Implementation fun appFile(path: String) = File(directory, path.substringAfterLast('/')).path
+            @JvmStatic @Implementation fun appFile(path: String): String? =
+                TestAppFiles.resolveChecked(root, path, createDirs = false)?.path
+            @JvmStatic @Implementation fun openAppDir(path: String, create: Boolean, replace: Boolean): AppDirectory? =
+                TestAppFiles.openAppDir(root, path, create, replace)
+            @JvmStatic @Implementation fun openAppWrite(path: String, mode: Int): ParcelFileDescriptor? =
+                TestAppFiles.openAppWrite(root, path, mode)
         }
     }
 
@@ -86,7 +95,8 @@ class AudioTest {
 
     @Before fun setUp() {
         Host.clock = 0.0
-        Host.directory = File(RuntimeEnvironment.getApplication().cacheDir, "audio-tracks").apply { mkdirs() }
+        Host.root = File(RuntimeEnvironment.getApplication().cacheDir, "audio-tracks").apply { deleteRecursively(); mkdirs() }
+        Host.directory = File(Host.root, "data").apply { mkdirs() }
         context = ExtensionContext(RuntimeEnvironment.getApplication(), "media-capture")
         capture = MediaCaptureModule(context, pcm)
         recording = RecordingModule(ExtensionContext(RuntimeEnvironment.getApplication(), "recording"))
@@ -102,7 +112,7 @@ class AudioTest {
         capture.destroy {}
         pcm.thread.shutdown()
         assertTrue(pcm.thread.awaitTermination(5, TimeUnit.SECONDS))
-        Host.directory.deleteRecursively()
+        Host.root.deleteRecursively()
     }
 
     private fun call(module: ExactExtension, name: String, args: JSONObject = JSONObject()): JSONObject {

@@ -255,6 +255,99 @@ macro_rules! canvas_jni_extensions {
             ))
         }
 
+        /// Open an `app:/` directory descriptor relative to its app root
+        /// (`picker::open_dir`), returning `fd + 1` on success or `0` on
+        /// refusal so an unshadowed Robolectric default (`0`) never adopts fd 0.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_appDirDescriptor(
+            env: *mut JNIEnv,
+            _class: jclass,
+            path: jstring,
+            create: jboolean,
+            replace: jboolean,
+        ) -> jint {
+            use std::os::fd::IntoRawFd;
+            let path = $crate::canvas::field::text(env, path);
+            match $crate::picker::open_dir(&path, create == JNI_TRUE, replace == JNI_TRUE) {
+                Some(file) => file.into_raw_fd() + 1,
+                None => 0,
+            }
+        }
+
+        /// Open an `app:/` regular file for writing relative to its app root
+        /// (`picker::open_write`), returning `fd + 1` on success or `0`.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_appWriteDescriptor(
+            env: *mut JNIEnv,
+            _class: jclass,
+            path: jstring,
+            mode: jint,
+        ) -> jint {
+            use std::os::fd::IntoRawFd;
+            let path = $crate::canvas::field::text(env, path);
+            match $crate::picker::open_write(&path, mode) {
+                Some(file) => file.into_raw_fd() + 1,
+                None => 0,
+            }
+        }
+
+        /// Open a regular file named `name` inside the open directory
+        /// descriptor `dir_fd` (`picker::open_at`), returning `fd + 1` or `0`.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_openAt(
+            env: *mut JNIEnv,
+            _class: jclass,
+            dir_fd: jint,
+            name: jstring,
+            mode: jint,
+        ) -> jint {
+            use std::os::fd::IntoRawFd;
+            let name = $crate::canvas::field::text(env, name);
+            match $crate::picker::open_at(dir_fd, &name, mode) {
+                Some(file) => file.into_raw_fd() + 1,
+                None => 0,
+            }
+        }
+
+        /// Rename `from` to `to` within the open directory descriptor `dir_fd`
+        /// (`picker::rename_at`), refusing a symlink or directory at `to`.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_renameAt(
+            env: *mut JNIEnv,
+            _class: jclass,
+            dir_fd: jint,
+            from: jstring,
+            to: jstring,
+        ) -> jboolean {
+            let from = $crate::canvas::field::text(env, from);
+            let to = $crate::canvas::field::text(env, to);
+            flag($crate::picker::rename_at(dir_fd, &from, &to))
+        }
+
+        /// Remove a non-directory entry `name` inside `dir_fd` (`picker::unlink_at`).
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_unlinkAt(
+            env: *mut JNIEnv,
+            _class: jclass,
+            dir_fd: jint,
+            name: jstring,
+        ) -> jboolean {
+            let name = $crate::canvas::field::text(env, name);
+            flag($crate::picker::unlink_at(dir_fd, &name))
+        }
+
+        /// Remove a file, symbolic link, or directory tree beneath an `app:/`
+        /// root without following symbolic links (`picker::remove_tree`).
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_removeAppTree(
+            env: *mut JNIEnv,
+            _class: jclass,
+            path: jstring,
+        ) -> jboolean {
+            let path = $crate::canvas::field::text(env, path);
+            flag($crate::picker::remove_tree(&path))
+        }
+
         /// The app's directory `index` names (0 `data`, 1 `cache`, 2
         /// `tmp`), for `ExtensionContext.data`, `cache` and `temporary`.
         #[no_mangle]

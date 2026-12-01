@@ -8,14 +8,16 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import android.os.ParcelFileDescriptor
+import dev.exact.canvas.AppDirectory
+import dev.exact.canvas.AppFiles
 import dev.exact.canvas.CameraClip
 import dev.exact.canvas.CameraFrame
 import dev.exact.canvas.TrackEntry
 import dev.exact.canvas.Tracks
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import kotlin.math.roundToLong
 
 /** The input and its track time over each uninterrupted part of the take. A clock jump costs no extra callbacks. */
@@ -64,14 +66,20 @@ private fun fallback(directory: File, bytes: ByteArray): CameraClip {
     } finally { reader.release(); source.delete() }
 }
 
-/** Write each source frame at its presentation time, including a partial first or last frame after a pause. */
-internal fun writeAgentVideo(file: File, parts: List<AgentVideo.Part>, defaultBytes: () -> ByteArray) {
+/** Write each source frame at its presentation time inside held [dir], returning an open read descriptor of [leaf]. */
+internal fun writeAgentVideo(
+    cacheDir: File,
+    dir: AppDirectory,
+    leaf: String,
+    parts: List<AgentVideo.Part>,
+    defaultBytes: () -> ByteArray,
+): ParcelFileDescriptor {
     val first = parts.firstNotNullOfOrNull { part -> part.clip?.sample(part.from / 1000.0)?.bitmap }
         ?: error("the recorder stopped before the camera supplied a frame")
-    val directory = requireNotNull(file.parentFile)
-    directory.mkdirs()
-    val pending = File.createTempFile(".recording-", ".mp4", directory)
-    val default by lazy { fallback(directory, defaultBytes()) }
+    val pending = ".recording-${java.util.UUID.randomUUID()}.mp4"
+    val pendingPfd = dir.open(pending, AppFiles.READ_WRITE_CREATE_NEW) ?: throw IOException("cannot create $pending")
+    val default by lazy { fallback(cacheDir, defaultBytes()) }
+    var published = false
     try {
         val width = (first.width + 1) and -2
         val height = (first.height + 1) and -2
@@ -89,7 +97,7 @@ internal fun writeAgentVideo(file: File, parts: List<AgentVideo.Part>, defaultBy
         try {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
-            val muxer = MediaMuxer(pending.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val muxer = MediaMuxer(pendingPfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             try {
                 val writer = FrameWriter(codec, muxer, width, height)
                 var time = 0L
@@ -107,9 +115,19 @@ internal fun writeAgentVideo(file: File, parts: List<AgentVideo.Part>, defaultBy
                 writer.finish(time)
                 muxer.stop()
             } finally { muxer.release() }
-        } finally { codec.release() }
-        Files.move(pending.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    } finally { pending.delete() }
+        } finally {
+            codec.release()
+            runCatching { pendingPfd.close() }
+        }
+        if (!dir.rename(pending, leaf)) throw IOException("cannot publish $leaf")
+        published = true
+        return dir.open(leaf, AppFiles.READ) ?: throw IOException("cannot reopen $leaf")
+    } finally {
+        if (!published) {
+            runCatching { pendingPfd.close() }
+            dir.unlink(pending)
+        }
+    }
 }
 
 private class FrameWriter(private val codec: MediaCodec, private val muxer: MediaMuxer, val width: Int, val height: Int) {

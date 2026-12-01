@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.util.Range
 import android.util.Size
 import androidx.camera.core.ImageAnalysis
@@ -12,6 +13,7 @@ import androidx.camera.core.UseCase
 import androidx.camera.core.impl.StreamSpec
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.AudioStats
+import androidx.camera.video.FileDescriptorOutputOptions
 import androidx.camera.video.OutputOptions
 import androidx.camera.video.OutputResults
 import androidx.camera.video.PendingRecording
@@ -20,11 +22,13 @@ import androidx.camera.video.Recording
 import androidx.camera.video.RecordingStats
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.util.Consumer
+import dev.exact.canvas.AppDirectory
 import dev.exact.canvas.Cause
 import dev.exact.canvas.ExactActivity
 import dev.exact.canvas.ExtensionContext
 import dev.exact.canvas.Extensions
 import dev.exact.canvas.Native
+import dev.exact.canvas.TestAppFiles
 import dev.exact.canvas.TrackConsumer
 import dev.exact.canvas.TrackEntry
 import dev.exact.canvas.TrackError
@@ -34,8 +38,11 @@ import exact.mediacapture.CameraCapture
 import exact.mediacapture.FrameRateTest
 import exact.mediacapture.MediaCaptureModule
 import java.io.File
+import java.nio.file.Files as JFiles
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -47,6 +54,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowMediaMetadataRetriever
+import org.robolectric.shadows.util.DataSource
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter.from
 
@@ -92,6 +100,7 @@ class VideoTest {
         companion object {
             @JvmStatic @Implementation fun __staticInitializer__() {}
             var agent = true
+            lateinit var root: File
             @JvmStatic @Implementation fun underAgent(name: String) = agent
             var time = 0.0
             var next = 0L
@@ -106,8 +115,21 @@ class VideoTest {
                 }
             }
             @JvmStatic @Implementation fun changed(topic: String) {}
-            @JvmStatic @Implementation fun appFile(path: String) = File(RuntimeEnvironment.getApplication().cacheDir, path.substringAfterLast('/')).path
+            @JvmStatic @Implementation fun appFile(path: String): String? =
+                TestAppFiles.resolveChecked(root, path, createDirs = false)?.path
+            @JvmStatic @Implementation fun openAppDir(path: String, create: Boolean, replace: Boolean): AppDirectory? =
+                TestAppFiles.openAppDir(root, path, create, replace)
+            @JvmStatic @Implementation fun openAppWrite(path: String, mode: Int): ParcelFileDescriptor? =
+                TestAppFiles.openAppWrite(root, path, mode)
         }
+    }
+
+    @Before fun setUp() {
+        Host.root = File(RuntimeEnvironment.getApplication().cacheDir, "video-app").apply { deleteRecursively(); mkdirs() }
+    }
+
+    @After fun tearDown() {
+        Host.root.deleteRecursively()
     }
 
     @Test fun aCameraOnlyStreamRecordsWithoutOpeningAnotherCamera() {
@@ -147,7 +169,7 @@ class VideoTest {
         Host.agent = false
         try {
             val context = ExtensionContext(RuntimeEnvironment.getApplication(), "recording")
-            val file = File(context.application.cacheDir, "unsupported.mp4")
+            val file = File(Host.root, "data/unsupported.mp4")
             var attempts = 0
             val source = object : VideoSource {
                 override val camera: Any? = null
@@ -157,7 +179,7 @@ class VideoTest {
                 override fun <T : Any> shared(key: String, make: () -> T): T = make()
                 override fun apply(constraints: JSONObject) {}
             }
-            val take = VideoTake("unsupported", "app:/data/unsupported.mp4", file, context, 0.0, {})
+            val take = VideoTake("unsupported", "app:/data/unsupported.mp4", context, 0.0, {})
             try { take.liveVideo(source); fail("the unsupported combination must refuse") }
             catch (e: TrackError) { assertEquals("NotSupportedError", e.code) }
             assertEquals(1, attempts)
@@ -171,8 +193,8 @@ class VideoTest {
         Host.agent = false
         Encoder.prepared = null; Encoder.active = null; Encoder.stops = 0
         val context = ExtensionContext(RuntimeEnvironment.getApplication(), "recording")
-        val file = File(context.application.cacheDir, "persistent.mp4")
-        val take = VideoTake("persistent", "app:/data/persistent.mp4", file, context, 5000.0, {})
+        val file = File(Host.root, "data/persistent.mp4")
+        val take = VideoTake("persistent", "app:/data/persistent.mp4", context, 5000.0, {})
         try {
             val source = object : VideoSource {
                 override val camera: Any? = null
@@ -187,6 +209,7 @@ class VideoTest {
             // CameraX keeps a persistent recording across the shared session's unbind/rebind.
             assertTrue("analysis changes must not finalize the take", requireNotNull(Encoder.active).isPersistent)
             val options = ReflectionHelpers.callInstanceMethod<OutputOptions>(pending, "getOutputOptions")
+            assertTrue("CameraX must receive FileDescriptorOutputOptions, not a path", options is FileDescriptorOutputOptions)
             assertEquals(5000L, options.durationLimitMillis)
             assertEquals(0, Encoder.stops)
             take.ended()
@@ -206,9 +229,9 @@ class VideoTest {
         val front = Extensions.front
         Extensions.front = { activity }
         val context = ExtensionContext(RuntimeEnvironment.getApplication(), "recording")
-        val file = File(context.application.cacheDir, "video-limit.mp4")
+        val file = File(Host.root, "data/video-limit.mp4")
         try {
-            val take = VideoTake("video-limit", "app:/data/video-limit.mp4", file, context, 5000.0, {})
+            val take = VideoTake("video-limit", "app:/data/video-limit.mp4", context, 5000.0, {})
             take.arm()
             assertEquals(listOf(5000.0), Host.timers.values.toList())
             Host.time = 2000.0; take.pause("requested")
@@ -251,7 +274,7 @@ class VideoTest {
             media.later(name, args, null, Cause("app")) { answer = it }
             return requireNotNull(answer)
         }
-        val take = VideoTake("reenabled", "app:/data/reenabled.mp4", File(app.cacheDir, "reenabled.mp4"), context, 5000.0, {})
+        val take = VideoTake("reenabled", "app:/data/reenabled.mp4", context, 5000.0, {})
         try {
             val opened = call("getUserMedia", JSONObject().put("video", true).put("videoConstraints", JSONObject().put("frameRate", 30)))
             val id = opened.getJSONArray("tracks").getJSONObject(0).getString("id")
@@ -276,7 +299,7 @@ class VideoTest {
                 assertEquals("recording", take.state)
                 assertEquals(0, Encoder.stops)
             }
-            val rival = VideoTake("rival", "app:/data/rival.mp4", File(app.cacheDir, "rival.mp4"), context, 0.0, {})
+            val rival = VideoTake("rival", "app:/data/rival.mp4", context, 0.0, {})
             try { rival.liveVideo(CameraCapture); fail("the reacquired capture must keep its recorder slot") }
             catch (e: TrackError) { assertEquals("NotReadableError", e.code) }
             call("stopTrack", JSONObject().put("track", id))
@@ -304,7 +327,7 @@ class VideoTest {
             override fun apply(constraints: JSONObject) {}
         }
         val context = ExtensionContext(RuntimeEnvironment.getApplication(), "recording")
-        val take = VideoTake("rejected", "app:/data/rejected.mp4", File(context.application.cacheDir, "rejected.mp4"), context, 5000.0, {})
+        val take = VideoTake("rejected", "app:/data/rejected.mp4", context, 5000.0, {})
         try {
             take.liveVideo(source)
             supported = false
@@ -323,9 +346,9 @@ class VideoTest {
     @Test fun stoppingBeforeTheCameraSuppliesVideoAnswersNotReadable() {
         Host.agent = false
         val context = ExtensionContext(RuntimeEnvironment.getApplication(), "recording")
-        val file = File(context.application.cacheDir, "empty.mp4")
+        val file = File(Host.root, "data/empty.mp4")
         try {
-            val take = VideoTake("empty", "app:/data/empty.mp4", file, context, 5000.0, {})
+            val take = VideoTake("empty", "app:/data/empty.mp4", context, 5000.0, {})
             var released = false
             take.leave = { released = true }
             var result: JSONObject? = null
@@ -347,8 +370,6 @@ class VideoTest {
         try {
             val results = ArrayList<JSONObject>()
             for (initial in listOf(Range(0, 0), Range(15, 15))) {
-                val file = File(context.application.cacheDir, "rate-${initial.upper}.mp4")
-                ShadowMediaMetadataRetriever.addMetadata(file.path, MediaMetadataRetriever.METADATA_KEY_DURATION, "5000")
                 var range = initial
                 val objects = HashMap<String, Any>()
                 val source = object : VideoSource {
@@ -364,7 +385,7 @@ class VideoTest {
                     override fun <T : Any> shared(key: String, make: () -> T): T = objects.getOrPut(key, make) as T
                     override fun apply(constraints: JSONObject) {}
                 }
-                val take = VideoTake("rate", "app:/data/rate.mp4", file, context, 5000.0, {})
+                val take = VideoTake("rate", "app:/data/rate-${initial.upper}.mp4", context, 5000.0, {})
                 take.liveVideo(source)
                 // A session rebind may expose an unspecified stream spec after a real rate was negotiated.
                 for (unspecified in listOf(Range(0, 60), Range(0, 0))) {
@@ -373,6 +394,8 @@ class VideoTest {
                 }
                 val pending = requireNotNull(Encoder.prepared)
                 val options = ReflectionHelpers.callInstanceMethod<OutputOptions>(pending, "getOutputOptions")
+                val fd = (options as FileDescriptorOutputOptions).parcelFileDescriptor.fileDescriptor
+                ShadowMediaMetadataRetriever.addMetadata(DataSource.toDataSource(fd), MediaMetadataRetriever.METADATA_KEY_DURATION, "5000")
                 val listener = ReflectionHelpers.callInstanceMethod<Consumer<VideoRecordEvent>>(pending, "getEventListener")
                 val audio = ReflectionHelpers.callStaticMethod<AudioStats>(AudioStats::class.java, "of",
                     from(Int::class.javaPrimitiveType, AudioStats.AUDIO_STATE_DISABLED), from(Throwable::class.java, null),
@@ -393,24 +416,63 @@ class VideoTest {
     }
 
     @Test fun videoMetadataUsesTheRotatedPixelSize() {
-        val file = File(RuntimeEnvironment.getApplication().cacheDir, "portrait.mp4")
-        fun fact(key: Int, value: String) = ShadowMediaMetadataRetriever.addMetadata(file.path, key, value)
-        fact(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH, "1280")
-        fact(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT, "720")
-        fact(MediaMetadataRetriever.METADATA_KEY_DURATION, "5000")
-        fact(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE, "30")
-        for (rotation in listOf(0, 90, 180, 270)) {
-            fact(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION, "$rotation")
-            val metadata = VideoTake.metadata(file)
-            assertEquals(if (rotation % 180 == 90) 720 else 1280, metadata.getInt("width"))
-            assertEquals(if (rotation % 180 == 90) 1280 else 720, metadata.getInt("height"))
-            assertEquals(5000, metadata.getInt("duration"))
-            assertEquals(30, metadata.getInt("frameRate"))
+        val file = File(Host.root, "portrait.mp4").apply { createNewFile() }
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            val ds = DataSource.toDataSource(pfd.fileDescriptor)
+            fun fact(key: Int, value: String) = ShadowMediaMetadataRetriever.addMetadata(ds, key, value)
+            fact(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH, "1280")
+            fact(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT, "720")
+            fact(MediaMetadataRetriever.METADATA_KEY_DURATION, "5000")
+            fact(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE, "30")
+            for (rotation in listOf(0, 90, 180, 270)) {
+                fact(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION, "$rotation")
+                val metadata = VideoTake.metadata(pfd.fileDescriptor)
+                assertEquals(if (rotation % 180 == 90) 720 else 1280, metadata.getInt("width"))
+                assertEquals(if (rotation % 180 == 90) 1280 else 720, metadata.getInt("height"))
+                assertEquals(5000, metadata.getInt("duration"))
+                assertEquals(30, metadata.getInt("frameRate"))
+            }
+            fact(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE, "0")
+            assertFalse(VideoTake.metadata(pfd.fileDescriptor).has("frameRate"))
+            fact(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT, "120")
+            fact(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE, "60")
+            assertEquals(24, VideoTake.metadata(pfd.fileDescriptor).getInt("frameRate"))
         }
-        fact(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE, "0")
-        assertFalse(VideoTake.metadata(file).has("frameRate"))
-        fact(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT, "120")
-        fact(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE, "60")
-        assertEquals(24, VideoTake.metadata(file).getInt("frameRate"))
+    }
+
+    /** liveVideo refuses a symlink at the output leaf or at an ancestor directory before preparing CameraX. */
+    @Test
+    @Config(shadows = [Host::class, Encoder::class])
+    fun liveVideoRefusesSymlinkTargetOrParentAndNeverStartsCameraX() {
+        Host.agent = false
+        Encoder.prepared = null; Encoder.active = null; Encoder.stops = 0
+        val context = ExtensionContext(RuntimeEnvironment.getApplication(), "recording")
+        val outsideDir = File(context.application.cacheDir, "video-outside").apply { deleteRecursively(); mkdirs() }
+        val victim = File(outsideDir, "victim.mp4").apply { writeText("victim") }
+        try {
+            val data = File(Host.root, "data").apply { mkdirs() }
+            JFiles.createSymbolicLink(File(data, "linked.mp4").toPath(), victim.toPath())
+            JFiles.createSymbolicLink(File(data, "escape").toPath(), outsideDir.toPath())
+            val source = object : VideoSource {
+                override val camera: Any? = null
+                override fun add(useCase: Any) { fail("use attach") }
+                override fun attach(useCase: Any) = true
+                override fun remove(useCase: Any) {}
+                override fun <T : Any> shared(key: String, make: () -> T): T = make()
+                override fun apply(constraints: JSONObject) {}
+            }
+            for (badPath in listOf("app:/data/linked.mp4", "app:/data/escape/clip.mp4")) {
+                val take = VideoTake("bad", badPath, context, 0.0, {})
+                val err = assertThrows(TrackError::class.java) { take.liveVideo(source) }
+                assertEquals("NotReadableError", err.code)
+            }
+            assertNull("CameraX must never start for a symlinked destination", Encoder.prepared)
+            assertEquals("victim", victim.readText())
+            assertFalse(File(outsideDir, "clip.mp4").exists())
+        } finally {
+            outsideDir.deleteRecursively()
+            Host.agent = true
+            Encoder.prepared = null; Encoder.active = null
+        }
     }
 }

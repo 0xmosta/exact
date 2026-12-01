@@ -3,7 +3,10 @@ package exact.recording
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import dev.exact.canvas.TestAppFiles
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files as JFiles
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,25 +21,26 @@ import org.robolectric.util.ReflectionHelpers
 @Config(sdk = [31], manifest = Config.NONE)
 class EncoderEndTest {
     @Test fun aPressExpiringWhileTheOutputOpensLeavesThePriorFile() {
-        val directory = File(RuntimeEnvironment.getApplication().filesDir, "takes").apply { mkdirs() }
+        val directory = File(RuntimeEnvironment.getApplication().filesDir, "takes").apply { deleteRecursively(); mkdirs() }
         val file = File(directory, "previous.wav").apply { writeText("previous") }
         assertThrows(dev.exact.canvas.TrackError::class.java) {
-            RecordingModule.Encoder(file, Form.WAV, 48000, 0.0, null) {
+            RecordingModule.Encoder(TestAppFiles.directory(directory), "previous.wav", "app:/data/takes/previous.wav", Form.WAV, 48000, 0.0, null) {
                 throw dev.exact.canvas.TrackError("NotAllowedError")
             }
         }
         assertEquals("previous", file.readText())
         assertEquals(listOf(file), directory.listFiles()!!.toList())
-        val encoder = RecordingModule.Encoder(file, Form.WAV, 48000, 0.0, null) {}
+        val encoder = RecordingModule.Encoder(TestAppFiles.directory(directory), "previous.wav", "app:/data/takes/previous.wav", Form.WAV, 48000, 0.0, null) {}
         encoder.write(shortArrayOf(12))
-        encoder.finish()
+        val size = encoder.finish()
+        assertEquals(46L, size)
         assertEquals(46L, file.length())
     }
 
     @Test fun aStopWithEveryInputBufferFullStillEndsTheStream() {
-        val file = File(RuntimeEnvironment.getApplication().filesDir, "takes/full.m4a")
+        val directory = File(RuntimeEnvironment.getApplication().filesDir, "takes").apply { deleteRecursively(); mkdirs() }
         val form = Form(MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4, MediaFormat.MIMETYPE_AUDIO_AAC, null)
-        val encoder = RecordingModule.Encoder(file, form, 48000, 0.0, null)
+        val encoder = RecordingModule.Encoder(TestAppFiles.directory(directory), "full.m4a", "app:/data/takes/full.m4a", form, 48000, 0.0, null)
         val codec = ReflectionHelpers.getField<MediaCodec>(encoder, "codec")
         var queued = 0
         while (true) {
@@ -52,5 +56,51 @@ class EncoderEndTest {
         stop.join(10_000)
         assertFalse("the stop returned", stop.isAlive)
         assertNull(failure)
+    }
+
+    /** Neither WAV nor MediaMuxer encoders follow a symlink planted at the output leaf. */
+    @Test fun wavAndMuxerRefuseSymlinkTarget() {
+        val directory = File(RuntimeEnvironment.getApplication().filesDir, "takes-link").apply { deleteRecursively(); mkdirs() }
+        val victim = File(RuntimeEnvironment.getApplication().filesDir, "takes-victim.bin").apply { writeText("victim") }
+        try {
+            JFiles.createSymbolicLink(File(directory, "linked.wav").toPath(), victim.toPath())
+            JFiles.createSymbolicLink(File(directory, "linked.m4a").toPath(), victim.toPath())
+
+            assertThrows(IOException::class.java) {
+                RecordingModule.Encoder(TestAppFiles.directory(directory), "linked.wav", "app:/data/takes/linked.wav", Form.WAV, 48000, 0.0, null)
+            }
+            val aac = Form(MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4, MediaFormat.MIMETYPE_AUDIO_AAC, null)
+            assertThrows(IOException::class.java) {
+                RecordingModule.Encoder(TestAppFiles.directory(directory), "linked.m4a", "app:/data/takes/linked.m4a", aac, 48000, 0.0, null)
+            }
+            assertEquals("victim", victim.readText())
+        } finally {
+            directory.deleteRecursively()
+            victim.delete()
+        }
+    }
+
+    /** WAV writes and final header rewrite operate over the held file descriptor, unaffected if the parent path is
+     * replaced by a symlink mid-take. */
+    @Test fun wavEncoderStaysPinnedAfterParentSwappedForSymlink() {
+        val directory = File(RuntimeEnvironment.getApplication().filesDir, "takes-wav").apply { deleteRecursively(); mkdirs() }
+        val moved = File(RuntimeEnvironment.getApplication().filesDir, "takes-wav-moved").apply { deleteRecursively() }
+        val victimDir = File(RuntimeEnvironment.getApplication().filesDir, "takes-wav-victim").apply { deleteRecursively(); mkdirs() }
+        try {
+            val held = TestAppFiles.LocalDirectory(directory)
+            val encoder = RecordingModule.Encoder(held, "pinned.wav", "app:/data/takes/pinned.wav", Form.WAV, 48000, 0.0, null)
+            encoder.write(shortArrayOf(1, 2, 3))
+            assertTrue(directory.renameTo(moved))
+            held.trackMoved(moved)
+            JFiles.createSymbolicLink(directory.toPath(), victimDir.toPath())
+            val size = encoder.finish()
+            assertEquals(50L, size)
+            assertEquals(50L, File(moved, "pinned.wav").length())
+            assertTrue(victimDir.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+            moved.deleteRecursively()
+            victimDir.deleteRecursively()
+        }
     }
 }

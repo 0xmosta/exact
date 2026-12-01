@@ -1,18 +1,20 @@
 package exact.recording
 
 import android.media.MediaMetadataRetriever
-import androidx.camera.video.FileOutputOptions
+import android.os.ParcelFileDescriptor
+import androidx.camera.video.FileDescriptorOutputOptions
 import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
+import dev.exact.canvas.AppFiles
 import dev.exact.canvas.ExtensionContext
 import dev.exact.canvas.TrackConsumer
 import dev.exact.canvas.TrackError
 import dev.exact.canvas.VideoSource
 import org.json.JSONObject
-import java.io.File
+import java.io.FileDescriptor
 
 internal interface MediaTake {
     val id: String
@@ -27,7 +29,7 @@ private class VideoSlot { var busy = false }
 
 /** One output on the track's camera session. CameraX decides whether it fits beside preview and analysis. */
 internal class VideoTake(
-    override val id: String, private val path: String, private val file: File,
+    override val id: String, private val path: String,
     private val context: ExtensionContext, private val maxDuration: Double, private val changed: () -> Unit,
     private val track: dev.exact.canvas.TrackEntry? = null
 ) : MediaTake, TrackConsumer {
@@ -46,6 +48,8 @@ internal class VideoTake(
     private var slot: VideoSlot? = null
     private var output: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
+    private var outputFd: ParcelFileDescriptor? = null
+    private var agentSize = 0L
     private val waiting = ArrayList<(JSONObject) -> Unit>()
     private var finishing = false
     private var agentVideo: AgentVideo? = null
@@ -83,21 +87,30 @@ internal class VideoTake(
             this.source = source
             output = capture
             if (recording != null) return
-            file.parentFile?.mkdirs()
-            file.delete()
-            val options = FileOutputOptions.Builder(file)
-            if (maxDuration > 0) options.setDurationLimitMillis(maxDuration.toLong().coerceAtLeast(1))
-            recording = capture.output.prepareRecording(context.application, options.build())
-                // Analysis joining or leaving rebinds every use case on this session.
-                .asPersistentRecording()
-                .start(ContextCompat.getMainExecutor(context.application)) { event ->
-                    if (event is VideoRecordEvent.Finalize) {
-                        recorded = event.recordingStats.recordedDurationNanos / 1_000_000.0
-                        if (event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED) reason = "max-duration"
-                        else if (event.hasError() && failure == null) failure = "CameraX finalize ${event.error}: ${event.cause?.message ?: "recording failed"}"
-                        complete()
+            // Open the destination relative to its app root through no symbolic link and pass the descriptor to
+            // CameraX (which dups it internally), keeping our handle to inspect the finalized file without reopening
+            // by path.
+            val pfd = context.openWriteDescriptor(path, readWrite = true) ?: throw TrackError("NotReadableError")
+            try {
+                val options = FileDescriptorOutputOptions.Builder(pfd)
+                if (maxDuration > 0) options.setDurationLimitMillis(maxDuration.toLong().coerceAtLeast(1))
+                outputFd = pfd
+                recording = capture.output.prepareRecording(context.application, options.build())
+                    // Analysis joining or leaving rebinds every use case on this session.
+                    .asPersistentRecording()
+                    .start(ContextCompat.getMainExecutor(context.application)) { event ->
+                        if (event is VideoRecordEvent.Finalize) {
+                            recorded = event.recordingStats.recordedDurationNanos / 1_000_000.0
+                            if (event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED) reason = "max-duration"
+                            else if (event.hasError() && failure == null) failure = "CameraX finalize ${event.error}: ${event.cause?.message ?: "recording failed"}"
+                            complete()
+                        }
                     }
-                }
+            } catch (e: Exception) {
+                outputFd?.let { runCatching { it.close() } }
+                outputFd = null
+                throw e
+            }
             if (state == "paused") recording?.pause()
         } catch (e: Exception) {
             if (recording != null) {
@@ -157,16 +170,27 @@ internal class VideoTake(
             if (parts != null && failure == null) {
                 encodedClip = true
                 Thread({
-                    val error = try { writeAgentVideo(file, parts, bytes); null } catch (e: Exception) { e.message ?: e.toString() }
+                    var written: ParcelFileDescriptor? = null
+                    val error = try {
+                        val (dir, leaf) = context.openParent(path, create = true) ?: error("cannot open parent of $path")
+                        written = dir.use { writeAgentVideo(context.application.cacheDir, it, leaf, parts, bytes) }
+                        null
+                    } catch (e: Exception) {
+                        written?.let { runCatching { it.close() } }
+                        written = null
+                        e.message ?: e.toString()
+                    }
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        outputFd = written
                         this.failure = error
                         complete()
                     }
                 }, "exact-agent-video").start()
             } else {
                 if (failure == null) try {
-                    file.parentFile?.mkdirs()
-                    dev.exact.canvas.Files.write(file, bytes())
+                    val data = bytes()
+                    context.write(path, data)
+                    agentSize = data.size.toLong()
                 } catch (e: Exception) { this.failure = "the file was not written: ${e.message}" }
                 complete()
             }
@@ -183,14 +207,25 @@ internal class VideoTake(
         state = "inactive"
         reason = reason ?: "track-ended"
         limit?.invoke(); limit = null
-        val take = if (failure == null) try {
-            val metadata = if (context.agent && !encodedClip) JSONObject().put("duration", 300).put("width", 16).put("height", 16).put("frameRate", 10)
-            else metadata(file)
-            metadata.put("path", path).put("mimeType", "video/mp4").put("size", file.length()).also { result = it }
-        } catch (e: Exception) {
-            failure = "the recorded file could not be read: ${e.message}"
-            JSONObject().put("error", "UnknownError")
-        } else JSONObject().put("error", failureCode)
+        val pfd = outputFd
+        outputFd = null
+        val take = try {
+            if (failure == null) try {
+                val (metadata, size) = if (context.agent && !encodedClip) {
+                    JSONObject().put("duration", 300).put("width", 16).put("height", 16).put("frameRate", 10) to agentSize
+                } else {
+                    val opened = requireNotNull(pfd) { "no output descriptor" }
+                    AppFiles.rewind(opened.fileDescriptor)
+                    metadata(opened.fileDescriptor) to AppFiles.size(opened)
+                }
+                metadata.put("path", path).put("mimeType", "video/mp4").put("size", size).also { result = it }
+            } catch (e: Exception) {
+                failure = "the recorded file could not be read: ${e.message}"
+                JSONObject().put("error", "UnknownError")
+            } else JSONObject().put("error", failureCode)
+        } finally {
+            pfd?.let { runCatching { it.close() } }
+        }
         if (failure != null) { reason = "error"; take.put("message", failure) }
         output?.let { source?.remove(it) }
         output = null; source = null; recording?.close(); recording = null
@@ -202,10 +237,10 @@ internal class VideoTake(
     }
 
     companion object {
-        fun metadata(file: File): JSONObject {
+        fun metadata(fd: FileDescriptor): JSONObject {
             val reader = MediaMetadataRetriever()
             try {
-                reader.setDataSource(file.path)
+                reader.setDataSource(fd)
                 fun number(key: Int) = reader.extractMetadata(key)?.toDoubleOrNull()
                 val width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH) ?: 0.0
                 val height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT) ?: 0.0

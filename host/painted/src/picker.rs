@@ -11,6 +11,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[cfg(unix)]
+#[path = "picker_unix.rs"]
+mod unix;
 #[cfg(windows)]
 #[path = "picker_windows.rs"]
 mod windows;
@@ -500,12 +503,69 @@ pub(crate) fn publish_from(path: &str, source: &std::path::Path, roots: [PathBuf
         .is_some_and(|meta| (meta.dev(), meta.ino()) == staged)
 }
 
+/// Open an `app:/` directory descriptor relative to its app root, refusing
+/// symbolic links at the root or any descendant. With `create`, missing
+/// directories are created via `mkdirat`. With `replace`, the final directory
+/// (never an app root itself) is emptied without following links, removed,
+/// recreated, and returned open.
+#[cfg(unix)]
+pub fn open_dir(path: &str, create: bool, replace: bool) -> Option<std::fs::File> {
+    let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    unix::open_dir_from(path, create, replace, roots)
+}
+
+/// Open an `app:/` regular file for writing (`mode`: 1 truncate, 2 append,
+/// 3 read-write truncate, 4 read-write create-new, 5 write create-new),
+/// creating missing parent directories via `mkdirat` and refusing symbolic
+/// links at any component.
+#[cfg(unix)]
+pub fn open_write(path: &str, mode: i32) -> Option<std::fs::File> {
+    let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    unix::open_write_from(path, mode, roots)
+}
+
+/// Open a regular file named `name` directly beneath the open directory
+/// descriptor `dir_fd`, never following symbolic links or blocking on a FIFO.
+#[cfg(unix)]
+pub fn open_at(dir_fd: libc::c_int, name: &str, mode: i32) -> Option<std::fs::File> {
+    unix::open_at_fd(dir_fd, name, mode)
+}
+
+/// Atomically rename `from` to `to` within the open directory descriptor
+/// `dir_fd`, refusing to replace an existing symbolic link or directory.
+#[cfg(unix)]
+pub fn rename_at(dir_fd: libc::c_int, from: &str, to: &str) -> bool {
+    unix::rename_at_fd(dir_fd, from, to)
+}
+
+/// Remove a non-directory entry (file or symbolic link) named `name` inside
+/// `dir_fd`, never following symbolic links.
+#[cfg(unix)]
+pub fn unlink_at(dir_fd: libc::c_int, name: &str) -> bool {
+    unix::unlink_at_fd(dir_fd, name)
+}
+
+/// Remove a file, symbolic link, or directory tree beneath an `app:/` root
+/// without following any symbolic link along the way or inside the tree.
+#[cfg(unix)]
+pub fn remove_tree(path: &str) -> bool {
+    let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    roots.is_some_and(|roots| unix::remove_tree_from(path, roots))
+}
+
 /// The place of the file [`open`] finds, for a reader that needs a path (a
 /// player's animation): `None` where `open` refuses.
 pub fn file(path: &str) -> Option<PathBuf> {
     let roots = roots();
-    open_from(path, || roots.clone())?;
-    resolve_from(path, || roots)
+    #[cfg(unix)]
+    {
+        unix::file_from(path, roots)
+    }
+    #[cfg(not(unix))]
+    {
+        open_from(path, || roots.clone())?;
+        resolve_from(path, || roots)
+    }
 }
 
 /// The place an `app:/` path names for an extension, which may write it
@@ -514,19 +574,26 @@ pub fn file(path: &str) -> Option<PathBuf> {
 /// that exists is a directory reached through no symbolic link. A writer
 /// makes what is missing; nothing below a missing part can be a link.
 /// That holds when this answers; it checks only the path's own parts, so a
-/// caller that walks a directory it answers must not follow links in it.
+/// caller that writes or walks must use the descriptor-relative helpers.
 pub fn place(path: &str) -> Option<PathBuf> {
     place_from(path, roots())
 }
 
 pub(crate) fn place_from(path: &str, roots: [PathBuf; 3]) -> Option<PathBuf> {
-    if open_from(path, || roots.clone()).is_some() {
-        return resolve_from(path, || roots);
+    #[cfg(unix)]
+    {
+        unix::place_from(path, roots)
     }
-    let [data, cache, tmp] = roots;
-    exact_runner::storage::StorageRoots::new(data, cache, tmp)
-        .resolve(path)
-        .ok()
+    #[cfg(not(unix))]
+    {
+        if open_from(path, || roots.clone()).is_some() {
+            return resolve_from(path, || roots);
+        }
+        let [data, cache, tmp] = roots;
+        exact_runner::storage::StorageRoots::new(data, cache, tmp)
+            .resolve(path)
+            .ok()
+    }
 }
 
 /// The app roots' read grants, which [`open`] reads under.
@@ -998,6 +1065,18 @@ mod tests {
         );
         assert_eq!(place("app:/data/photos/a.png/x"), None, "below a file");
         assert_eq!(place("app:/data/../private/new.png"), None);
+        // A root directory that is itself a symbolic link must be refused.
+        let linked_root = [
+            base.join("linked-root"),
+            base.join("cache"),
+            base.join("temporary"),
+        ];
+        std::os::unix::fs::symlink(base.join("private"), &linked_root[0]).unwrap();
+        assert_eq!(
+            place_from("app:/data/new.png", linked_root),
+            None,
+            "a root that is itself a link"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

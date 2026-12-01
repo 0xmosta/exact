@@ -33,8 +33,11 @@ import android.media.MediaMuxer
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.view.Choreographer
 import android.view.View
+import dev.exact.canvas.AppDirectory
+import dev.exact.canvas.AppFiles
 import dev.exact.canvas.Cause
 import dev.exact.canvas.AudioSource
 import dev.exact.canvas.ExactExtension
@@ -43,8 +46,10 @@ import dev.exact.canvas.TrackConsumer
 import dev.exact.canvas.TrackError
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.io.RandomAccessFile
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.floor
 import kotlin.math.sin
@@ -118,8 +123,8 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
             val type = args.optString("mimeType").ifEmpty { "video/mp4" }
             if (!context.agent && type != "video/mp4") return error("NotSupportedError")
             val path = pathFor(args.optString("path"), "video/mp4") ?: return error("NotSupportedError")
-            val file = context.file(path) ?: return error("NotSupportedError")
-            val r = VideoTake("recorder-${context.session}-${++next}", path, file, context, args.optDouble("maxDuration", 0.0), ::announce, context.tracks.lookup(videos.single()))
+            if (context.file(path) == null) return error("NotSupportedError")
+            val r = VideoTake("recorder-${context.session}-${++next}", path, context, args.optDouble("maxDuration", 0.0), ::announce, context.tracks.lookup(videos.single()))
             try {
                 r.leave = context.tracks.subscribe(videos.single(), r, true, cause)
                 r.arm()
@@ -136,12 +141,12 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
         if (type !in TYPES) return error("NotSupportedError")
         val form = if (context.agent) Form.WAV else Form.of(type, args.optJSONObject("android")) ?: return error("NotSupportedError")
         val path = pathFor(args.optString("path"), type) ?: return error("NotSupportedError")
-        val file = context.file(path) ?: return error("NotSupportedError")
+        if (context.file(path) == null) return error("NotSupportedError")
         next += 1
         val admit: (() -> Unit)? = if (cause.origin == "press") ({
             if (!context.visible || !cause.pressLive()) throw TrackError("NotAllowedError")
         }) else null
-        val r = Recorder("recorder-${context.session}-$next", type, form, path, file, args.optDouble("audioBitsPerSecond", 0.0),
+        val r = Recorder("recorder-${context.session}-$next", type, form, path, args.optDouble("audioBitsPerSecond", 0.0),
             args.optDouble("maxDuration", 0.0), admit)
         try {
             r.leave = context.tracks.subscribe(track, r, true, cause)
@@ -300,7 +305,7 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
     }
 
     /** One recorder: a consumer of its track, encoding on a thread of its own. */
-    private inner class Recorder(override val id: String, val type: String, val form: Form, val path: String, val file: File,
+    private inner class Recorder(override val id: String, val type: String, val form: Form, val path: String,
                                  val bitRate: Double, val maxDuration: Double, private var admitPress: (() -> Unit)?) : TrackConsumer, MediaTake {
         override var state = "recording"
         var reason: String? = null
@@ -386,9 +391,9 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
         }
 
         fun refused() {
-            untap?.invoke()
-            leave?.invoke()
-            thread.quitSafely()
+            untap?.invoke(); untap = null
+            leave?.invoke(); leave = null
+            writer.post { encoder?.abort(); encoder = null; thread.quitSafely() }
         }
 
         private fun listen(source: AudioSource, admit: (() -> Unit)?) {
@@ -402,7 +407,8 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
                 writer.post { encoder?.write(copy); pending.addAndGet(-n) }
             }
             try {
-                encoder = Encoder(file, form, source.sampleRate, bitRate, if (outlives) context.application else null, admit)
+                val (dir, leaf) = context.openParent(path, create = true) ?: throw IOException("cannot open parent of $path")
+                encoder = Encoder(dir, leaf, path, form, source.sampleRate, bitRate, if (outlives) context.application else null, admit)
                 untap = remove
                 ready.set(true)
             } catch (e: Exception) {
@@ -435,11 +441,18 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
             announce()
             val duration = recorded
             writer.post {
+                var writtenSize = 0L
                 val toned = if (!context.agent) null else try {
-                    file.parentFile?.mkdirs(); dev.exact.canvas.Files.write(file, tone(spans)); null
-                } catch (e: java.io.IOException) { "the file was not written: $e" }
+                    val data = tone(spans)
+                    context.write(path, data)
+                    writtenSize = data.size.toLong()
+                    null
+                } catch (e: IOException) { "the file was not written: $e" }
                 // A failure here still answers the stop and lets the track and the thread go.
-                val encoded = try { encoder?.finish(); null } catch (e: Exception) { "the file was not written: $e" }
+                val encoded = try {
+                    encoder?.let { writtenSize = it.finish() }
+                    null
+                } catch (e: Exception) { "the file was not written: $e" }
                 val unwritten = failure ?: toned ?: encoded
                 main.post {
                     leave?.invoke(); leave = null
@@ -448,8 +461,8 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
                         context.log("recording: $id stopped ($why), $path not written: $unwritten")
                         JSONObject().put("error", "UnknownError").put("message", unwritten)
                     } else {
-                        context.log("recording: $id stopped ($why), $path, ${file.length()} bytes")
-                        JSONObject().put("path", path).put("mimeType", type).put("duration", duration).put("size", file.length()).also { result = it }
+                        context.log("recording: $id stopped ($why), $path, $writtenSize bytes")
+                        JSONObject().put("path", path).put("mimeType", type).put("duration", duration).put("size", writtenSize).also { result = it }
                     }
                     answer = out
                     announce()
@@ -461,55 +474,112 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
         }
     }
 
-    /** A file being written: AAC in MP4, Opus in Ogg or WebM, or 16-bit PCM WAV. On the recorder's thread. With
-     * [parts], AAC in MP4 goes to an ADTS part first (Parts.kt). */
-    internal class Encoder(val file: File, form: Form, capture: Int, bitRate: Double, parts: Context?, admit: (() -> Unit)? = null) {
+    /** 16-bit mono PCM WAV writer over an open descriptor, rewriting the 44-byte header at offset 0 on [finish]. */
+    private class WavWriter(private val pfd: ParcelFileDescriptor, private val rate: Int) {
+        private val channel = FileOutputStream(pfd.fileDescriptor).channel
+        private var dataBytes = 0L
+
+        init {
+            val initial = ByteBuffer.wrap(header(0, rate))
+            while (initial.hasRemaining()) channel.write(initial)
+        }
+
+        fun write(samples: ShortArray) {
+            val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+            samples.forEach { bytes.putShort(it) }
+            bytes.flip()
+            while (bytes.hasRemaining()) dataBytes += channel.write(bytes)
+        }
+
+        fun finish(): Long {
+            try {
+                val hdr = ByteBuffer.wrap(header(dataBytes.toInt(), rate))
+                var pos = 0L
+                while (hdr.hasRemaining()) pos += channel.write(hdr, pos)
+                return channel.size()
+            } finally {
+                close()
+            }
+        }
+
+        fun close() {
+            runCatching { channel.close() }
+            runCatching { pfd.close() }
+        }
+    }
+
+    /** A `MediaMuxer` paired with the descriptor it writes so releasing the muxer closes the descriptor once. */
+    private class MuxerHandle(val muxer: MediaMuxer, val pfd: ParcelFileDescriptor) {
+        fun release() {
+            try { muxer.release() } catch (_: IllegalStateException) {}
+            runCatching { pfd.close() }
+        }
+    }
+
+    /** A file being written: AAC in MP4, Opus in Ogg or WebM, or 16-bit PCM WAV, anchored to its held parent [dir].
+     * On the recorder's thread. With [parts], AAC in MP4 goes to an ADTS part first (Parts.kt). Takes ownership of
+     * [dir] and closes it on init failure, [abort], or [finish]. */
+    internal class Encoder(
+        private val dir: AppDirectory,
+        private val leaf: String,
+        ledgerKey: String,
+        form: Form,
+        capture: Int,
+        bitRate: Double,
+        parts: Context?,
+        admit: (() -> Unit)? = null,
+    ) {
         /** Opus takes 8, 12, 16, 24 or 48 kHz; the capture's other rates are resampled to 48 kHz. */
         private val resample = form.codec == MediaFormat.MIMETYPE_AUDIO_OPUS && capture !in OPUS_RATES
         val rate = if (resample) 48000 else capture
         private val step = capture.toDouble() / rate
         private var phase = 0.0
         private var previous: Short = 0
-        private val wav: RandomAccessFile?
+        private val wav: WavWriter?
         private val codec: MediaCodec?
-        private val muxer: MediaMuxer?
+        private val muxer: MuxerHandle?
         private val part: PartWriter?
         private var trackIndex = -1
         private var frames = 0L
         private val info = MediaCodec.BufferInfo()
 
         init {
-            file.parentFile?.mkdirs()
-            if (form == Form.WAV) {
-                wav = openRecordingFile(file, admit, { target ->
-                    RandomAccessFile(target, "rw").also { it.write(header(0, rate)) }
-                }, RandomAccessFile::close)
-                codec = null; muxer = null; part = null
-            } else {
-                wav = null
-                val format = MediaFormat.createAudioFormat(form.codec, rate, 1)
-                form.profile?.let { format.setInteger(MediaFormat.KEY_AAC_PROFILE, it) }
-                format.setInteger(MediaFormat.KEY_BIT_RATE, if (bitRate > 0) bitRate.toInt() else if (form.profile != null) 96000 else 64000)
-                codec = MediaCodec.createEncoderByType(form.codec)
-                try {
-                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                    codec.start()
-                    part = if (form.container == MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) parts?.let { PartWriter(it, file, admit) } else null
-                    muxer = if (part == null) openRecordingFile(file, admit, { MediaMuxer(it.path, form.container) }, MediaMuxer::release)
-                        else { file.delete(); null }
-                } catch (e: Exception) {
-                    codec.release()
-                    throw e
+            try {
+                if (form == Form.WAV) {
+                    wav = openRecordingFile(dir, leaf, AppFiles.READ_WRITE_TRUNCATE, admit,
+                        { pfd -> WavWriter(pfd, rate) }, WavWriter::close)
+                    codec = null; muxer = null; part = null
+                } else {
+                    wav = null
+                    val format = MediaFormat.createAudioFormat(form.codec, rate, 1)
+                    form.profile?.let { format.setInteger(MediaFormat.KEY_AAC_PROFILE, it) }
+                    format.setInteger(MediaFormat.KEY_BIT_RATE, if (bitRate > 0) bitRate.toInt() else if (form.profile != null) 96000 else 64000)
+                    codec = MediaCodec.createEncoderByType(form.codec)
+                    try {
+                        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        codec.start()
+                        part = if (form.container == MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) parts?.let { PartWriter(it, dir, leaf, ledgerKey, admit) } else null
+                        muxer = if (part == null) openRecordingFile(dir, leaf, AppFiles.READ_WRITE_TRUNCATE, admit,
+                            { pfd -> MuxerHandle(MediaMuxer(pfd.fileDescriptor, form.container), pfd) }, MuxerHandle::release)
+                        else {
+                            if (dir.open(leaf, AppFiles.READ)?.use { true } == true) dir.unlink(leaf)
+                            null
+                        }
+                    } catch (e: Exception) {
+                        codec.release()
+                        throw e
+                    }
                 }
+            } catch (e: Exception) {
+                runCatching { dir.close() }
+                throw e
             }
         }
 
         fun write(captured: ShortArray) {
             val samples = if (resample) resampled(captured) else captured
             wav?.let { f ->
-                val bytes = java.nio.ByteBuffer.allocate(samples.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                samples.forEach { bytes.putShort(it) }
-                f.write(bytes.array())
+                f.write(samples)
                 return
             }
             val codec = codec ?: return
@@ -519,7 +589,7 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
                 if (index < 0) { drain(false); continue }
                 val buffer = codec.getInputBuffer(index)!!
                 val n = minOf(samples.size - at, buffer.remaining() / 2)
-                buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples, at, n)
+                buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples, at, n)
                 codec.queueInputBuffer(index, 0, n * 2, frames * 1_000_000 / rate, 0)
                 frames += n; at += n
                 drain(false)
@@ -551,7 +621,7 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
                 when {
                     index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         part?.configure(codec.outputFormat)
-                        muxer?.let { trackIndex = it.addTrack(codec.outputFormat); it.start() }
+                        muxer?.muxer?.let { trackIndex = it.addTrack(codec.outputFormat); it.start() }
                     }
                     index >= 0 -> {
                         val buffer = codec.getOutputBuffer(index)!!
@@ -559,7 +629,7 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
                         if (frame && part != null) {
                             buffer.position(info.offset); buffer.limit(info.offset + info.size)
                             part.write(buffer, info.size)
-                        } else if (frame && trackIndex >= 0) muxer?.writeSampleData(trackIndex, buffer, info)
+                        } else if (frame && trackIndex >= 0) muxer?.muxer?.writeSampleData(trackIndex, buffer, info)
                         codec.releaseOutputBuffer(index, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
                     }
@@ -568,35 +638,45 @@ class RecordingModule(context: ExtensionContext) : ExactExtension(context) {
             }
         }
 
-        fun finish() {
+        fun abort() {
+            wav?.close()
+            runCatching { codec?.release() }
+            muxer?.release()
+            runCatching { part?.close() }
+            runCatching { dir.close() }
+        }
+
+        fun finish(): Long {
             wav?.let { f ->
-                val length = f.length() - 44
-                f.seek(0); f.write(header(length.toInt(), rate)); f.close()
-                return
+                return try { f.finish() } finally { runCatching { dir.close() } }
             }
-            val codec = codec ?: return
+            val codec = codec ?: run { runCatching { dir.close() }; return 0L }
             // A stop answers within a bound: a codec that takes no end of stream, or never ends its output, fails it.
             val deadline = System.nanoTime() + ENDING
             try {
-                // Every input buffer can be full: one frees only as the codec's output is drained.
-                while (true) {
-                    val index = codec.dequeueInputBuffer(10_000)
-                    if (index >= 0) { codec.queueInputBuffer(index, 0, 0, frames * 1_000_000 / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM); break }
-                    if (System.nanoTime() > deadline) throw IllegalStateException("the encoder took no end of stream")
-                    drain(false)
+                try {
+                    // Every input buffer can be full: one frees only as the codec's output is drained.
+                    while (true) {
+                        val index = codec.dequeueInputBuffer(10_000)
+                        if (index >= 0) { codec.queueInputBuffer(index, 0, 0, frames * 1_000_000 / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM); break }
+                        if (System.nanoTime() > deadline) throw IllegalStateException("the encoder took no end of stream")
+                        drain(false)
+                    }
+                    drain(true, deadline)
+                    codec.stop()
+                    if (trackIndex >= 0) muxer?.muxer?.stop()
+                } catch (e: Exception) {
+                    part?.close()
+                    throw e
+                } finally {
+                    codec.release()
+                    // A muxer that was not stopped stops as it is released, which can fail too: the first failure is the answer.
+                    muxer?.release()
                 }
-                drain(true, deadline)
-                codec.stop()
-                if (trackIndex >= 0) muxer?.stop()
-            } catch (e: Exception) {
-                part?.close()
-                throw e
+                return part?.finish() ?: (dir.open(leaf, AppFiles.READ)?.use { AppFiles.size(it) } ?: 0L)
             } finally {
-                codec.release()
-                // A muxer that was not stopped stops as it is released, which can fail too: the first failure is the answer.
-                try { muxer?.release() } catch (e: IllegalStateException) {}
+                runCatching { dir.close() }
             }
-            part?.finish()
         }
     }
 

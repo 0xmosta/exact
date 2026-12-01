@@ -32,12 +32,12 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Size
+import dev.exact.canvas.AppFiles
 import dev.exact.canvas.Cause
 import dev.exact.canvas.ExactExtension
 import dev.exact.canvas.ExtensionContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.ceil
 import kotlin.math.max
@@ -67,7 +67,7 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
     init {
         if (!emptied) {
             emptied = true
-            context.directory("app:/tmp/photos")?.let { dev.exact.canvas.Files.removeTree(it) }
+            context.removeTree("app:/tmp/photos")
         }
         if (context.agent) library.missing?.let { say(it) }
     }
@@ -398,15 +398,14 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
         val ext = name.substringAfterLast('.', "").lowercase()
             .ifEmpty { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(row.optString("type")) ?: "img" }
         val path = destination(args, ext)
-        val file = context.file(path) ?: return error("NotAllowedError")
+        if (context.file(path) == null) return error("NotAllowedError")
         // The original bytes, location kept, where the app holds ACCESS_MEDIA_LOCATION (D4); the owner's are never
         // redacted, so the flag describes another app's photo opened without it.
         val original = has(Manifest.permission.ACCESS_MEDIA_LOCATION)
         val own = row.getJSONObject("android").opt("ownerPackageName") == app.packageName
         val size = try {
-            file.parentFile?.mkdirs()
             app.contentResolver.openInputStream(if (original) MediaStore.setRequireOriginal(uri) else uri)?.use { input ->
-                dev.exact.canvas.Files.output(file).use { input.copyTo(it) }
+                context.openWrite(path).use { input.copyTo(it) }
             } ?: return error("NotFoundError")
         } catch (e: SecurityException) { return error("NotAllowedError") } catch (e: java.io.IOException) { return error("UnknownError") }
         return JSONObject()
@@ -423,32 +422,36 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
 
     private fun add(args: JSONObject): JSONObject {
         val path = args.optString("path")
-        val file = context.fileToRead(path) ?: return error("NotFoundError")
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        val type = bounds.outMimeType ?: return error("DataError")
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
-            put(MediaStore.Images.Media.MIME_TYPE, type)
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-            args.optJSONObject("android")?.optString("relativePath")?.ifEmpty { null }?.let { put(MediaStore.Images.Media.RELATIVE_PATH, it) }
+        val pfd = context.openRead(path) ?: return error("NotFoundError")
+        return pfd.use { opened ->
+            val fd = opened.fileDescriptor
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFileDescriptor(fd, null, bounds)
+            val type = bounds.outMimeType ?: return@use error("DataError")
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, path.substringAfterLast('/'))
+                put(MediaStore.Images.Media.MIME_TYPE, type)
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+                args.optJSONObject("android")?.optString("relativePath")?.ifEmpty { null }?.let { put(MediaStore.Images.Media.RELATIVE_PATH, it) }
+            }
+            insertValuesHatch?.invoke(values)
+            val resolver = app.contentResolver
+            val uri = try { resolver.insert(IMAGES, values) } catch (e: IllegalArgumentException) { return@use error("DataError", e.message) } ?: return@use error("UnknownError")
+            try {
+                AppFiles.rewind(fd)
+                resolver.openOutputStream(uri)?.use { out -> java.io.FileInputStream(fd).copyTo(out) } ?: throw java.io.IOException("no stream")
+                resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            } catch (e: java.io.IOException) {
+                resolver.delete(uri, null, null)
+                return@use error("UnknownError")
+            }
+            main.post {
+                context.changed("photos.photoAssets")
+                context.changed("photos.photoChanges")
+            }
+            // The app reads its own photo whatever its read permission (D6).
+            JSONObject().put("asset", uri.toString())
         }
-        insertValuesHatch?.invoke(values)
-        val resolver = app.contentResolver
-        val uri = try { resolver.insert(IMAGES, values) } catch (e: IllegalArgumentException) { return error("DataError", e.message) } ?: return error("UnknownError")
-        try {
-            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: throw java.io.IOException("no stream")
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        } catch (e: java.io.IOException) {
-            resolver.delete(uri, null, null)
-            return error("UnknownError")
-        }
-        main.post {
-            context.changed("photos.photoAssets")
-            context.changed("photos.photoChanges")
-        }
-        // The app reads its own photo whatever its read permission (D6).
-        return JSONObject().put("asset", uri.toString())
     }
 
     // The agent's answers (§10)
@@ -552,10 +555,8 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
         val id = args.optString("asset")
         val asset = library.asset(id) ?: return error("NotFoundError")
         val path = destination(args, asset.name.substringAfterLast('.'))
-        val file = context.file(path) ?: return error("UnknownError")
         try {
-            file.parentFile?.mkdirs()
-            dev.exact.canvas.Files.write(file, asset.bytes)
+            context.write(path, asset.bytes)
         } catch (e: java.io.IOException) { return error("UnknownError") }
         say("copied $id to $path sha256 ${AgentLibrary.sha256(asset.bytes)}")
         return JSONObject().put("path", path).put("name", asset.name).put("type", asset.type).put("size", asset.bytes.size)
@@ -565,8 +566,11 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
 
     private fun agentAdd(args: JSONObject): JSONObject {
         val path = args.optString("path")
-        val bytes = context.fileToRead(path)?.readBytes() ?: return error("NotFoundError")
-        val asset = library.add(bytes, context.now()) { context.file("app:/tmp/photos-library/$it") } ?: return error("DataError")
+        val bytes = context.openRead(path)?.use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes() } }
+            ?: return error("NotFoundError")
+        val asset = library.add(bytes, context.now()) { name, data ->
+            try { context.write("app:/tmp/photos-library/$name", data); true } catch (_: java.io.IOException) { false }
+        } ?: return error("DataError")
         say("added ${asset.id} from $path sha256 ${AgentLibrary.sha256(bytes)} ${asset.width}x${asset.height} ${asset.type}")
         context.changed("photos.photoAssets")
         context.changed("photos.photoChanges")

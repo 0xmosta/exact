@@ -287,7 +287,7 @@ internal class ContactStore(private val context: ExtensionContext, private val s
         directories.clear()
     }
 
-    private fun remove(dir: String) { context.directory(dir)?.let { dev.exact.canvas.Files.removeTree(it) } }
+    private fun remove(dir: String) { context.removeTree(dir) }
 
     // A contact, as read
 
@@ -336,9 +336,7 @@ internal class ContactStore(private val context: ExtensionContext, private val s
             return try {
                 val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
                 val path = "$icons/$n-0.${if (bytes.size > 1 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()) "png" else "jpg"}"
-                val file = context.file(path) ?: return null
-                file.parentFile?.mkdirs()
-                dev.exact.canvas.Files.write(file, bytes)
+                context.write(path, bytes)
                 path
             } catch (e: java.io.IOException) { null } catch (e: SecurityException) { null }
         }

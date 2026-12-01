@@ -231,10 +231,8 @@ class ContactsModule(context: ExtensionContext) : ExactExtension(context) {
             AgentContacts.strings(contact.optJSONArray("icon")).forEachIndexed { i, name ->
                 val path = "$icons/$cid-$i.png"
                 val bytes = book.icon(name) ?: return@forEachIndexed
-                val file = context.file(path) ?: return@forEachIndexed
                 try {
-                    file.parentFile?.mkdirs()
-                    dev.exact.canvas.Files.write(file, bytes)
+                    context.write(path, bytes)
                     paths.put(path)
                 } catch (e: java.io.IOException) { say("icon $path: $e") }
             }
@@ -243,7 +241,7 @@ class ContactsModule(context: ExtensionContext) : ExactExtension(context) {
         return out
     }
 
-    private fun remove(dir: String) { context.directory(dir)?.let { dev.exact.canvas.Files.removeTree(it) } }
+    private fun remove(dir: String) { context.removeTree(dir) }
 
     private fun emptyStoreIcons() {
         remove("app:/tmp/contacts")

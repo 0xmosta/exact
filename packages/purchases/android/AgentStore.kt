@@ -8,9 +8,12 @@ package exact.purchases
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
-internal class AgentStore(private val file: File, private val log: (String) -> Unit) {
+internal class AgentStore(
+    read: () -> String?,
+    private val write: (ByteArray) -> Unit,
+    private val log: (String) -> Unit,
+) {
     companion object {
         private const val DAY = 86_400_000.0
         private const val REFUND = 3 * DAY
@@ -45,7 +48,7 @@ internal class AgentStore(private val file: File, private val log: (String) -> U
 
     var catalog = JSONArray()
     var fault: String? = null
-    private val state: JSONObject = try { JSONObject(file.readText()) } catch (e: Exception) { JSONObject() }
+    private val state: JSONObject = try { read()?.let(::JSONObject) ?: JSONObject() } catch (e: Exception) { JSONObject() }
     private val purchases: JSONArray get() = state.optJSONArray("purchases") ?: JSONArray().also { state.put("purchases", it) }
     private val applied: JSONArray get() = state.optJSONArray("applied") ?: JSONArray().also { state.put("applied", it) }
 
@@ -55,8 +58,7 @@ internal class AgentStore(private val file: File, private val log: (String) -> U
         val before = state.toString()
         val out = change()
         try {
-            file.parentFile?.mkdirs()
-            dev.exact.canvas.Files.write(file, state.toString().toByteArray())
+            write(state.toString().toByteArray())
         } catch (e: java.io.IOException) {
             val was = JSONObject(before)
             state.keys().asSequence().toList().forEach { state.remove(it) }

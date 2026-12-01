@@ -18,6 +18,7 @@ import dev.exact.canvas.ExtensionContext
 import dev.exact.canvas.Extensions
 import dev.exact.canvas.Files
 import dev.exact.canvas.Native
+import dev.exact.canvas.TestAppFiles
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -53,6 +54,8 @@ class CameraAppTest {
             @JvmStatic @Implementation fun appFile(path: String): String = File(root, path.removePrefix("app:/")).path
             @JvmStatic @Implementation fun openApp(path: String): ParcelFileDescriptor? =
                 File(appFile(path)).takeIf(Files::regular)?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
+            @JvmStatic @Implementation fun openAppWrite(path: String, mode: Int): ParcelFileDescriptor? =
+                TestAppFiles.openAppWrite(root, path, mode)
             /** What happens on the camera worker as its file is published. */
             var publishing: () -> Unit = {}
             @JvmStatic @Implementation fun publishApp(path: String, source: String): Boolean {

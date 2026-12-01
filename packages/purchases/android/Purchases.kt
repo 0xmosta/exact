@@ -143,8 +143,13 @@ class PurchasesModule(context: ExtensionContext) : ExactExtension(context) {
 
     private fun agentStore(): AgentStore? {
         store?.let { return it }
-        val file = context.file("app:/data/exact-agent-purchases.json") ?: return null
-        return AgentStore(file) { say(it) }.also { store = it }
+        val path = "app:/data/exact-agent-purchases.json"
+        if (context.file(path) == null) return null
+        return AgentStore(
+            read = { context.openRead(path)?.use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes().toString(Charsets.UTF_8) } } },
+            write = { bytes -> context.write(path, bytes) },
+            log = { say(it) },
+        ).also { store = it }
     }
 
     private fun agentLater(name: String, args: JSONObject, sheet: JSONObject?, reply: (JSONObject) -> Unit) {

@@ -417,10 +417,10 @@ export const classifications = [
       "Java_dev_exact_canvas_Native_hintSession Java_dev_exact_canvas_Native_inputHint Java_dev_exact_canvas_Native_nextDue Java_dev_exact_canvas_Native_scrollers " +
       "Java_dev_exact_canvas_Native_surface Java_dev_exact_canvas_Native_forma Java_dev_exact_canvas_Native_under"],
     ["painted:host/painted/src/canvas/jni_extensions.rs",
-      "Java_dev_exact_canvas_Native_appDescriptor Java_dev_exact_canvas_Native_appFile Java_dev_exact_canvas_Native_appRoot Java_dev_exact_canvas_Native_hidden " +
-      "Java_dev_exact_canvas_Native_now Java_dev_exact_canvas_Native_publishApp " +
+      "Java_dev_exact_canvas_Native_appDescriptor Java_dev_exact_canvas_Native_appDirDescriptor Java_dev_exact_canvas_Native_appFile Java_dev_exact_canvas_Native_appRoot Java_dev_exact_canvas_Native_appWriteDescriptor Java_dev_exact_canvas_Native_hidden " +
+      "Java_dev_exact_canvas_Native_now Java_dev_exact_canvas_Native_openAt Java_dev_exact_canvas_Native_publishApp Java_dev_exact_canvas_Native_removeAppTree Java_dev_exact_canvas_Native_renameAt " +
       "Java_dev_exact_canvas_Native_scratchStorage Java_dev_exact_canvas_Native_sensorInput Java_dev_exact_canvas_Native_surfaceHas " +
-      "Java_dev_exact_canvas_Native_underAgent"],
+      "Java_dev_exact_canvas_Native_underAgent Java_dev_exact_canvas_Native_unlinkAt"],
     ["painted:host/painted/src/canvas/jni_frames.rs", "Java_dev_exact_canvas_Native_frameRates Java_dev_exact_canvas_Native_frameWindow"],
     ["painted:host/painted/src/canvas/keys.rs", "CanvasHost::hosted_back"],
     ["painted:host/painted/src/canvas/jni_keys.rs", "Java_dev_exact_canvas_Native_backProgress Java_dev_exact_canvas_Native_hostedBack"],
@@ -1096,7 +1096,7 @@ export const classifications = [
   ]),
   group("picker results", ["one-shot"], "current picker/share request and its app file roots", "UI-owned",
     "host/painted/src/picker.rs configures app file roots and copies/selects paths for the current picker/share. Persistent copies are separate from the UI continuation receiving them.", [
-    ["painted:host/painted/src/picker.rs", "AppFiles::of AppFiles::open_file AppFiles::open_path agent cold_share copy_in dimensions file know_roots open open_known place publish resolve roots scripted set_roots xdg_base"],
+    ["painted:host/painted/src/picker.rs", "AppFiles::of AppFiles::open_file AppFiles::open_path agent cold_share copy_in dimensions file know_roots open open_at open_dir open_known open_write place publish remove_tree rename_at resolve roots scripted set_roots unlink_at xdg_base"],
   ]),
   group("presence storage", ["durable operation"], "app-scoped secret vault/backend and secret generation", "durable",
     "host/painted/src/presence_secrets.rs backend/on_keystore select the app vault; system_support.rs SecretSession seeds and remembers secret records. Stored secret state is separate from a session-owned presence check.", [

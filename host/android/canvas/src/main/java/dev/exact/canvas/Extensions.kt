@@ -295,9 +295,10 @@ class ExtensionContext internal constructor(
     val audioFocus: AudioFocus get() = AudioFocus
 
     /** Where an admitted `app:/` path names (LLP 1133.009 D10 item 4): the app's own directories, a drive's scratch tree
-     * under the agent. Admission checked the path against the calling source's grants. Each of the three answers null
-     * where a part of the path is a symbolic link, and is reached through none when it answers; nothing inside a
-     * directory is checked, so a module empties one with [Files.removeTree], never [java.io.File.deleteRecursively]. */
+     * under the agent. Admission checked the path against the calling source's grants. Answers null where any part of
+     * the path is a symbolic link. Writers and directory removals must use the descriptor-relative helpers
+     * ([openWriteDescriptor], [openWrite], [write], [openParent], [replaceDirectory], [removeTree]) rather than opening
+     * the returned path. */
     private fun place(path: String): java.io.File? = try { Native.appFile(path)?.let { java.io.File(it) } } catch (e: UnsatisfiedLinkError) { null }
 
     /** A file for the module to write ([place]): a regular file, or nothing there yet; null for a directory. */
@@ -308,6 +309,48 @@ class ExtensionContext internal constructor(
 
     /** A directory for the module to fill or empty ([place]): a directory, or nothing there yet; null for a file. */
     fun directory(path: String): java.io.File? = place(path)?.takeUnless { it.isFile }
+
+    /** Open an admitted `app:/` regular file for reading relative to its app root, through no symbolic link. */
+    fun openRead(path: String): android.os.ParcelFileDescriptor? =
+        try { Native.openApp(path) } catch (_: UnsatisfiedLinkError) { null }
+
+    /** Open an admitted `app:/` regular file for writing (creating missing directories via `mkdirat` + `openat`),
+     * refusing symbolic links at any component. */
+    fun openWriteDescriptor(path: String, append: Boolean = false, readWrite: Boolean = false): android.os.ParcelFileDescriptor? {
+        val mode = when {
+            readWrite -> AppFiles.READ_WRITE_TRUNCATE
+            append -> AppFiles.WRITE_APPEND
+            else -> AppFiles.WRITE_TRUNCATE
+        }
+        return try { Native.openAppWrite(path, mode) } catch (_: UnsatisfiedLinkError) { null }
+    }
+
+    /** Open an admitted `app:/` regular file as an [java.io.OutputStream], refusing symbolic links at any component. */
+    fun openWrite(path: String, append: Boolean = false): java.io.OutputStream =
+        openWriteDescriptor(path, append = append)?.let(android.os.ParcelFileDescriptor::AutoCloseOutputStream)
+            ?: throw java.io.IOException("cannot open $path for writing")
+
+    /** Write or append [bytes] to an admitted `app:/` regular file through [openWrite]. */
+    fun write(path: String, bytes: ByteArray, append: Boolean = false) =
+        openWrite(path, append).use { it.write(bytes) }
+
+    /** Open an admitted `app:/` directory descriptor (creating missing directories when [create] is true), refusing
+     * symbolic links at the root or any descendant. */
+    fun openDirectory(path: String, create: Boolean = true): AppDirectory? =
+        try { Native.openAppDir(path, create = create, replace = false) } catch (_: UnsatisfiedLinkError) { null }
+
+    /** Open the parent [AppDirectory] and leaf name of an admitted `app:/` file path. */
+    fun openParent(path: String, create: Boolean = true): Pair<AppDirectory, String>? =
+        AppFiles.openParent(path, create)
+
+    /** Empty and recreate an admitted `app:/` directory (never a root itself) without following symbolic links, and
+     * return its held descriptor for subsequent relative opens. */
+    fun replaceDirectory(path: String): AppDirectory? =
+        try { Native.openAppDir(path, create = true, replace = true) } catch (_: UnsatisfiedLinkError) { null }
+
+    /** Remove a file, symlink, or directory tree beneath an `app:/` root without following links. */
+    fun removeTree(path: String): Boolean =
+        try { Native.removeAppTree(path) } catch (_: UnsatisfiedLinkError) { false }
 
     /** A content URI for the file an admitted `app:/` path names, which an intent may carry with a read grant
      * (`FLAG_GRANT_READ_URI_PERMISSION`), or null when it names none ([Files], LLP 1133.024 D22 item 2). */

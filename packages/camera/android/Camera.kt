@@ -49,6 +49,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.media.MediaActionSound
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.view.View
 import android.widget.ImageView
@@ -58,6 +59,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import dev.exact.canvas.AppFiles
 import dev.exact.canvas.Cause
 import dev.exact.canvas.ExactExtension
 import dev.exact.canvas.ExtensionContext
@@ -335,35 +337,47 @@ class CameraModule(context: ExtensionContext) : ExactExtension(context) {
         if (s.optString("readyState") != "live" || !s.optBoolean("enabled") || s.optBoolean("muted", true)) return reply(error("InvalidStateError"))
         val ext = "jpg"
         val path = args.optString("path").ifEmpty { null }?.let { if (it.endsWith(".$ext")) it else "$it.$ext" } ?: "app:/tmp/camera/${++taken}.$ext"
-        val file = context.file(path) ?: return reply(error("UnknownError"))
-        file.parentFile?.mkdirs()
         if (context.agent) {
             val bytes = agentBytes(entry.id) ?: return reply(error("UnknownError"))
-            try { dev.exact.canvas.Files.write(file, bytes) } catch (e: java.io.IOException) { return reply(error("UnknownError")) }
+            try { context.write(path, bytes) } catch (e: IOException) { return reply(error("UnknownError")) }
             say("took $path (${bytes.size} bytes, the agent's picture)")
             disclose(path, entry.id, bytes, cause)
-            return reply(photo(path, file))
+            return reply(photo(path, bytes))
         }
         val source = entry.video?.invoke() ?: return reply(error("InvalidStateError"))
         val android = args.optJSONObject("android") ?: JSONObject()
         val capture = try { imageCapture(source, args, android) } catch (e: TrackError) { return reply(error(e.code)) }
+        // Open the destination through no symbolic link before firing the shutter, and hand CameraX a stream over
+        // that descriptor so it never reopens the answered path itself.
+        val output = context.openWriteDescriptor(path, readWrite = true) ?: return reply(error("UnknownError"))
         if (android.optBoolean("shutterSound", true) || Build.VERSION.SDK_INT < 33 || MediaActionSound.mustPlayShutterSound()) sound.play(MediaActionSound.SHUTTER_CLICK)
         // A photo in flight is a consumer: its lease holds until the file is written (D3).
         val holder = Sub(entry.id, cause)
-        holder.leave = context.tracks.subscribe(entry.id, holder, false, cause)
-        capture.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), ContextCompat.getMainExecutor(context.application),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    holder.leave()
-                    say("took $path (${file.length()} bytes)")
-                    reply(photo(path, file))
-                }
-                override fun onError(e: ImageCaptureException) {
-                    holder.leave()
-                    say("takePhoto: ${e.message}")
-                    reply(error("UnknownError"))
-                }
-            })
+        try {
+            holder.leave = context.tracks.subscribe(entry.id, holder, false, cause)
+            capture.takePicture(ImageCapture.OutputFileOptions.Builder(AppFiles.borrowedOutput(output)).build(), ContextCompat.getMainExecutor(context.application),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(results: ImageCapture.OutputFileResults) {
+                        holder.leave()
+                        val answer = output.use { pfd ->
+                            say("took $path (${AppFiles.size(pfd)} bytes)")
+                            photo(path, pfd)
+                        }
+                        reply(answer)
+                    }
+                    override fun onError(e: ImageCaptureException) {
+                        output.close()
+                        holder.leave()
+                        say("takePhoto: ${e.message}")
+                        reply(error("UnknownError"))
+                    }
+                })
+        } catch (e: Exception) {
+            output.close()
+            holder.leave()
+            say("takePhoto: ${e.message}")
+            reply(error("UnknownError"))
+        }
     }
 
     // The camera app (`takePhotoWithCameraApp`, `recordVideoWithCameraApp`)
@@ -390,18 +404,29 @@ class CameraModule(context: ExtensionContext) : ExactExtension(context) {
         if (cameraAppUp) return reply(error("InvalidStateError"))
         val ext = shot.ext
         val path = args.optString("path").ifEmpty { null }?.let { if (it.endsWith(".$ext")) it else "$it.$ext" } ?: "app:/tmp/camera/${++taken}.$ext"
-        val file = context.file(path) ?: return reply(error("UnknownError"))
+        if (context.file(path) == null) return reply(error("UnknownError"))
         if (context.agent) {
             if (tap != "take") {
                 say("camera app: cancelled (the agent's sheet)")
                 return reply(error("AbortError"))
             }
             val bytes = (if (shot === VIDEO) agentVideo() else agentBytes()) ?: return reply(error("UnknownError"))
-            file.parentFile?.mkdirs()
-            try { Files.write(file, bytes) } catch (e: IOException) { return reply(error("UnknownError")) }
+            if (shot === VIDEO) {
+                val pfd = context.openWriteDescriptor(path, readWrite = true) ?: return reply(error("UnknownError"))
+                val answer = try {
+                    pfd.use {
+                        AppFiles.borrowedOutput(it).use { out -> out.write(bytes) }
+                        say("camera app took $path (${bytes.size} bytes, the agent's ${shot.noun})")
+                        disclose(path, null, bytes, cause, videos)
+                        video(path, it)
+                    }
+                } catch (e: IOException) { return reply(error("UnknownError")) }
+                return reply(answer)
+            }
+            try { context.write(path, bytes) } catch (e: IOException) { return reply(error("UnknownError")) }
             say("camera app took $path (${bytes.size} bytes, the agent's ${shot.noun})")
-            disclose(path, null, bytes, cause, if (shot === VIDEO) videos else photos)
-            return reply(if (shot === VIDEO) video(path, file) else photo(path, file))
+            disclose(path, null, bytes, cause, photos)
+            return reply(photo(path, bytes))
         }
         // The camera app opens for the app's own call alone, as admission says: any other cause, or none, fails closed.
         if (!cause.app) return reply(error("NotAllowedError"))
@@ -567,12 +592,18 @@ class CameraModule(context: ExtensionContext) : ExactExtension(context) {
     }
 
     /** `Video`: its type, length in seconds, and size as it plays, its rotation applied; 0 where the file says nothing. */
-    private fun video(path: String, file: File): JSONObject {
-        val o = JSONObject().put("path", path).put("type", "video/mp4").put("size", file.length())
+    private fun video(path: String, file: File): JSONObject =
+        video(path, file.length()) { it.setDataSource(file.path) }
+
+    private fun video(path: String, pfd: ParcelFileDescriptor): JSONObject =
+        video(path, AppFiles.size(pfd)) { AppFiles.rewind(pfd.fileDescriptor); it.setDataSource(pfd.fileDescriptor) }
+
+    private fun video(path: String, size: Long, source: (android.media.MediaMetadataRetriever) -> Unit): JSONObject {
+        val o = JSONObject().put("path", path).put("type", "video/mp4").put("size", size)
             .put("duration", 0).put("width", 0).put("height", 0)
         val r = android.media.MediaMetadataRetriever()
         try {
-            r.setDataSource(file.path)
+            source(r)
             val n = { key: Int -> r.extractMetadata(key)?.toLongOrNull() ?: 0L }
             r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE)?.takeIf { it.startsWith("video/") }?.let { o.put("type", it) }
             val w = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
@@ -594,6 +625,30 @@ class CameraModule(context: ExtensionContext) : ExactExtension(context) {
         BitmapFactory.decodeFile(file.path, o)
         val turned = runCatching { android.media.ExifInterface(file.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) >= 5 }.getOrDefault(false)
         return JSONObject().put("path", path).put("type", "image/jpeg").put("size", file.length())
+            .put("width", if (turned) o.outHeight else o.outWidth).put("height", if (turned) o.outWidth else o.outHeight)
+    }
+
+    private fun photo(path: String, pfd: ParcelFileDescriptor): JSONObject {
+        val size = AppFiles.size(pfd)
+        val fd = pfd.fileDescriptor
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { AppFiles.rewind(fd); BitmapFactory.decodeFileDescriptor(fd, null, o) }
+        val turned = runCatching {
+            AppFiles.rewind(fd)
+            android.media.ExifInterface(fd).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) >= 5
+        }.getOrDefault(false)
+        return JSONObject().put("path", path).put("type", "image/jpeg").put("size", size)
+            .put("width", if (turned) o.outHeight else o.outWidth).put("height", if (turned) o.outWidth else o.outHeight)
+    }
+
+    private fun photo(path: String, bytes: ByteArray): JSONObject {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        val turned = runCatching {
+            android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+                .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) >= 5
+        }.getOrDefault(false)
+        return JSONObject().put("path", path).put("type", "image/jpeg").put("size", bytes.size.toLong())
             .put("width", if (turned) o.outHeight else o.outWidth).put("height", if (turned) o.outWidth else o.outHeight)
     }
 
