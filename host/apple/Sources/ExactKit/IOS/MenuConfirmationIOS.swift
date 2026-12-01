@@ -45,7 +45,9 @@ extension MenuHost {
     }
     /// LLP 1115 D6, by the HIG: a confirmation — explanatory text, a
     /// cancel, at most three buttons — is an alert, centred, its Cancel
-    /// kept (React Native's `Alert.alert`, SwiftUI's `.alert`). Anything
+    /// kept (React Native's `Alert.alert`, SwiftUI's `.alert`); so is text
+    /// with two actions and no cancel, React Native's two-button alert,
+    /// its actions in the order written. Anything
     /// else is an action sheet: UIKit's unanchored one on a compact screen
     /// when it has a cancel to show (UIKit draws no cancel in a popover), else a
     /// popover, which a tap outside dismisses. An alert has no outside (LLP

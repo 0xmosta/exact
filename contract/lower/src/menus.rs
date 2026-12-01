@@ -576,9 +576,9 @@ impl Lowerer<'_> {
         if let Some(Expr::Str(value, _)) = closedby.filter(|_| dialog).map(|c| &c.value) {
             let refused = match (alert, value.as_str()) {
                 (_, "any") | (true, "closerequest") => None,
-                (true, "none") => Some("an alert always has its cancel, which Escape and Back press, so it is `closedby=\"closerequest\"` (leave it unwritten: a tap outside does nothing), or `closedby=\"any\"` for the platform's dismissible form, an action sheet or a light-dismiss dialog"),
-                (true, _) => Some("an alert's is `closerequest` (leave it unwritten: Escape and Back cancel it, a tap outside does nothing) or `any`, the platform's dismissible form"),
-                (false, _) => Some("with no explanatory text, no cancel, more than three buttons or a button under `for` it is the platform's chooser (an action sheet, a menu), which a tap outside dismisses, so it is `closedby=\"any\"` (leave it unwritten)"),
+                (true, "none") => Some("an alert is `closedby=\"closerequest\"` (leave it unwritten: Escape and Back close it when it has a cancel, a tap outside does nothing), or `closedby=\"any\"` for the platform's dismissible form, an action sheet or a light-dismiss dialog"),
+                (true, _) => Some("an alert's is `closerequest` (leave it unwritten: Escape and Back close it when it has a cancel, a tap outside does nothing) or `any`, the platform's dismissible form"),
+                (false, _) => Some("with no explanatory text, an un-alert button shape, more than three buttons or a button under `for` it is the platform's chooser (an action sheet, a menu), which a tap outside dismisses, so it is `closedby=\"any\"` (leave it unwritten)"),
             };
             if let Some(why) = refused {
                 return err(

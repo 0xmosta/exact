@@ -13,9 +13,9 @@ import CExact
 import Foundation
 
 enum ConfirmationShape {
-    /// The alert shape: explanatory text, one cancel, and at most three
-    /// buttons with it. Anything else is a chooser (a menu or action sheet)
-    /// or stays as authored.
+    /// The alert shape: explanatory text, and one cancel with at most three
+    /// buttons in all, or two actions and no cancel. Anything else is a
+    /// chooser (a menu or action sheet) or stays as authored.
     static func isAlert(texts: Int, actions: Int, cancels: Int) -> Bool {
         exact_confirmation_is_alert(UInt32(max(0, texts)), UInt32(max(0, actions)), UInt32(max(0, cancels))) != 0
     }

@@ -414,11 +414,11 @@ fn says(p: &Presenter<()>, what: &str) -> usize {
 
 #[test]
 fn the_shape_rule_is_the_one_the_apple_hosts_follow() {
-    // Text, one cancel, at most three buttons.
     assert!(shape::is_alert(1, 1, 1));
     assert!(shape::is_alert(2, 2, 1));
     assert!(!shape::is_alert(0, 1, 1), "no text: a chooser");
     assert!(!shape::is_alert(1, 1, 0), "no cancel");
+    assert!(shape::is_alert(1, 2, 0), "two actions and no cancel");
     assert!(!shape::is_alert(1, 3, 1), "four buttons");
     // The label is the title; with none, the first line is.
     let lines = ["One".to_string(), "Two".to_string(), "Three".to_string()];

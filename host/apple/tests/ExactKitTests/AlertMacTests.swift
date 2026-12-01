@@ -918,5 +918,20 @@ final class AlertMacTests: XCTestCase {
         turn()
         XCTAssertEqual(pressed, [10])
     }
+
+    func testTextWithTwoActionsAndNoCancelIsAnAlertAndRefusesAllDisabledPrompt() throws {
+        let p = fixture(label: "Save Changes?", lines: ["Would you like to save your changes?"],
+                        actions: ["Discard", "Save"], props: [10: ["destructive": "true"]], cancel: false)
+        let plan = try XCTUnwrap(p.alerts.plan(of: try XCTUnwrap(p.views[3]), popover: false))
+        XCTAssertEqual(plan.title, "Save Changes?")
+        XCTAssertEqual(plan.message, "Would you like to save your changes?")
+        XCTAssertEqual(plan.rows.map(\.title), ["Discard", "Save"])
+        XCTAssertEqual(plan.rows.map(\.cancel), [false, false])
+        XCTAssertEqual(plan.destructive, [true, false])
+        // A prompt with no cancel and all actions disabled must not open an undismissible alert.
+        let trapped = fixture(label: "Rename?", lines: ["Choose a name."], actions: ["Keep", "Rename"],
+                              props: [10: ["disabled": "true"], 11: ["disabled": "true"]], cancel: false, field: true)
+        XCTAssertNil(trapped.alerts.plan(of: try XCTUnwrap(trapped.views[3]), popover: false))
+    }
 }
 #endif

@@ -361,7 +361,16 @@ fn an_alert_shaped_dialog_implies_closerequest_and_a_chooser_any() {
             "text and its one button",
         ),
         (vec![&delete, cancel], "any", "no text: a chooser"),
-        (vec![text, &delete], "any", "no cancel"),
+        (
+            vec![text, &delete],
+            "any",
+            "one action and no cancel: a chooser",
+        ),
+        (
+            vec![text, &delete, &keep],
+            "closerequest",
+            "two actions and no cancel: an alert",
+        ),
         (
             vec![text, &delete, &keep, &later, cancel],
             "any",
@@ -411,7 +420,7 @@ fn an_alert_shaped_dialog_implies_closerequest_and_a_chooser_any() {
         (
             "none",
             vec![text, &delete, cancel],
-            "an alert always has its cancel, which Escape and Back press",
+            "an alert is `closedby=\"closerequest\"`",
         ),
         (
             "sometimes",

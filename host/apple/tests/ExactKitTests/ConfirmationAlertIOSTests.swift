@@ -715,6 +715,37 @@ final class ConfirmationAlertIOSTests: XCTestCase {
         XCTAssertEqual(p.menus.observation()?["presentation"] as? String, "popover")
     }
 
+    /// Text with two actions and no cancel is React Native's two-button
+    /// alert ("Save Changes?" Discard / Save): UIKit's centred alert, titled
+    /// by its label, its actions as written, Discard red, and no Cancel.
+    func testTextWithTwoActionsAndNoCancelIsAnAlert() throws {
+        let (p, controller, _) = confirmation(label: "Save Changes?", texts: ["Would you like to save the changes you've made?"], actions: ["Discard", "Save"], cancel: false)
+        defer { dismiss(p, controller) }
+        XCTAssertEqual(p.menus.activate(try XCTUnwrap(p.views[1])), true)
+        let alert = try XCTUnwrap(controller.presentedViewController as? UIAlertController)
+        XCTAssertEqual(alert.preferredStyle, .alert)
+        XCTAssertEqual(alert.title, "Save Changes?")
+        XCTAssertEqual(alert.message, "Would you like to save the changes you've made?")
+        XCTAssertEqual(alert.actions.map(\.title), ["Discard", "Save"])
+        XCTAssertEqual(alert.actions.map(\.style), [.destructive, .default], "Discard is red, and there is no cancel")
+        XCTAssertEqual(p.menus.observation()?["presentation"] as? String, "alert")
+    }
+
+    /// A prompt with two disabled actions and no cancel cannot trap the user:
+    /// it is refused until at least one action is enabled or a cancel exists.
+    func testPromptWithTwoDisabledActionsAndNoCancelIsRefused() throws {
+        let (p, controller, _) = confirmation(label: "Rename?", texts: ["Choose a name."], actions: ["Keep", "Rename"], cancel: false)
+        defer { dismiss(p, controller) }
+        p.apply(wireBatch([
+            ["op": "create", "id": 50, "kind": "input", "props": ["type": "text", "value": ""]],
+            ["op": "props", "id": 20, "set": ["disabled": "true"]],
+            ["op": "props", "id": 21, "set": ["disabled": "true"]],
+            ["op": "children", "id": 2, "ids": [10, 50, 20, 21]],
+        ]))
+        XCTAssertEqual(p.menus.activate(try XCTUnwrap(p.views[1])), false)
+        XCTAssertNil(controller.presentedViewController)
+    }
+
     /// A chooser — several actions, no message — with a cancel is an
     /// unanchored action sheet on a compact screen, its Cancel drawn,
     /// not an arrowed popover that drops it.

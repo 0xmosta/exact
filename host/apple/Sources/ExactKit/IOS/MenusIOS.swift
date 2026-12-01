@@ -1270,11 +1270,11 @@ package final class MenuHost {
         if actions.isEmpty, !alert || !asks || fields > 0 { return "no action (a button with press)" }
         // Only an alert takes text fields; an action sheet or popover has none.
         if fields > 0, !alert || isDialog(pop) && pop.props["closedby"] == "any" {
-            return "a text field is only an alert's (a prompt: one cancel, at most three buttons, no closedby=any)"
+            return "a text field is only an alert's (a prompt: one cancel with at most three buttons, or two actions, and no closedby=any)"
         }
         guard isDialog(pop), pop.props["closedby"] != "any" else { return nil }
         let closedby = pop.props["closedby"] ?? "closerequest"
-        if closedby == "none" { return "closedby is none: an alert always has its Cancel" }
+        if closedby == "none" { return "closedby is none: an alert is closedby=closerequest or any" }
         return alert ? nil : "closedby is \(closedby), and only an alert has no outside"
     }
     /// The input `node`'s props were written: the prompt field standing in
@@ -1332,7 +1332,7 @@ package final class MenuHost {
         }
         if confirmation != nil {
             guard !isOpen(pop), showable(pop), source.map({ eligible($0) }) ?? true,
-                  unconfirmable(pop, modal: modal) == nil, prompts(pop) || Self.choosable(rows(of: pop, modal: modal).actions, { choosable($0, in: pop) }) else { return false }
+                  unconfirmable(pop, modal: modal) == nil, { let r = rows(of: pop, modal: modal); return (prompts(pop) && !r.cancels.isEmpty) || Self.choosable(r.actions, { choosable($0, in: pop) }) }() else { return false }
             pendingConfirmations.append(PendingConfirmation(pop, source, modal: modal))
             presenter?.popoverEvents.changed(pop, open: true)
             return true
@@ -1360,8 +1360,8 @@ package final class MenuHost {
         }
         let (children, actions, cancels) = rows(of: pop, modal: modal)
         let boundary = isDialog(pop) ? pop.superview : nil
-        // A disabled choice shows dimmed; the others stay choosable.
-        guard prompts(pop) || Self.choosable(actions, { eligible($0, inertBoundary: boundary) }) else { return refuse("every action is disabled") }
+        // A disabled choice shows dimmed; a prompt without a cancel still needs one enabled action.
+        guard (prompts(pop) && !cancels.isEmpty) || Self.choosable(actions, { eligible($0, inertBoundary: boundary) }) else { return refuse("every action is disabled") }
         guard let controller = controller(for: source ?? pop), !busy(controller) else { return false }
         let presented = actions.map { Confirmation.Presented($0, title: title(of: $0), enabled: eligible($0, inertBoundary: boundary)) }
         let texts = children.filter { $0.kind == "text" }.map(title(of:)).filter { !$0.isEmpty }

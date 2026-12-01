@@ -204,5 +204,42 @@ extension NavigationBasicsIOSTests {
         }
         until("the title pressed its group without ElementHatches") { self.text(session, "title-presses") == "title presses 1" }
     }
+
+    /// #2508: a title group whose heading text is empty hides the text stack so
+    /// the avatar centers with no gap, and reads `aria-label` for VoiceOver.
+    func testAnAvatarWithAnEmptyHeadingCentersWithoutAGapAndReadsAriaLabel() throws {
+        let p = Presenter()
+        let host = p.navigationHost
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["semanticTag": "header"]],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 3, "kind": "view", "style": ["background_color": [56, 56, 245, 255], "border_radius": 20, "width": 40, "height": 40]],
+            ["op": "create", "id": 4, "kind": "text", "props": ["text": "P"]],
+            ["op": "create", "id": 5, "kind": "text", "props": ["accessibilityRole": "heading", "accessibilityLevel": "2", "accessibilityLabel": "Plugin Name", "text": ""]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 2, "ids": [3, 5]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 390.0, "h": 44.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 80.0, "h": 44.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 2.0, "w": 40.0, "h": 40.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 40.0, "h": 40.0],
+            ["op": "frame", "id": 5, "x": 40.0, "y": 10.0, "w": 0.0, "h": 20.0],
+        ]))
+        let header = try XCTUnwrap(p.views[1]), heading = try XCTUnwrap(p.views[5])
+        let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+        XCTAssertNotNil(group.avatar)
+        XCTAssertTrue(group.drawn)
+        let titleView = HeaderTitleView(host: host)
+        titleView.update(group, title: "")
+        titleView.layoutIfNeeded()
+        XCTAssertEqual(titleView.accessibilityLabel, "Plugin Name", "empty heading falls back to aria-label for VoiceOver")
+        let avatarSize = try XCTUnwrap(group.avatar?.size)
+        XCTAssertEqual(titleView.intrinsicContentSize.width, avatarSize, accuracy: 0.5, "no 8 pt gap when the text stack is hidden")
+        // Adding visible title text shows the text stack and widens the title view past the avatar alone.
+        titleView.update(group, title: "Plugin Name")
+        titleView.layoutIfNeeded()
+        XCTAssertGreaterThan(titleView.intrinsicContentSize.width, avatarSize + 8)
+    }
 }
 #endif

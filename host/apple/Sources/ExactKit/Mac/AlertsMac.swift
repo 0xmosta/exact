@@ -128,16 +128,16 @@ package final class AlertHost {
         let texts = children.filter { $0.kind == "text" }
         let fields = children.filter(\.isPromptField)
         // A prompt asks one thing, as lowering holds it to (rules/DEFERRED.md).
-        guard fields.count <= 1, children.count == actions.count + cancels.count + texts.count + fields.count, let cancel = cancels.first,
+        guard fields.count <= 1, children.count == actions.count + cancels.count + texts.count + fields.count,
               actions.allSatisfy({ closes($0, pop, popover: popover) }),
               // A prompt's actions may all be disabled (Save, until a name is
-              // typed): its field and its cancel are still there. With no
+              // typed) only when a cancel lets the user dismiss it. With no
               // action and no field it is the one-button alert, which tells.
-              actions.isEmpty ? fields.isEmpty : !fields.isEmpty || actions.contains(where: { choosable($0, in: pop) }) else { return nil }
+              actions.isEmpty ? fields.isEmpty : (!fields.isEmpty && !cancels.isEmpty) || actions.contains(where: { choosable($0, in: pop) }) else { return nil }
         let lines = texts.map(menus.title(of:)).filter { !$0.isEmpty }
         // A prompt's fields count with its text: what it asks explains it.
         guard ConfirmationShape.isAlert(texts: lines.count + fields.count, actions: actions.count, cancels: cancels.count) else { return nil }
-        let nodes = actions + [cancel]
+        let cancel = cancels.first, nodes = actions + cancels
         let rows = nodes.map { Row($0, title: menus.title(of: $0), enabled: $0 === cancel ? !$0.disabled : choosable($0, in: pop), cancel: $0 === cancel) }
         let destructive = nodes.map { $0.props["destructive"] == "true" }
         // Where the one filled button is the cancel the alert has no Return

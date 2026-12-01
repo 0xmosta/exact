@@ -21,6 +21,7 @@ import ExactKit
 struct HeaderTitle: Equatable {
     let id: UInt32, testId: String?
     let heading: NodeView
+    let authoredLabel: String?
     /// The projected font for equality; the view resolves unsaid metrics
     /// again in its own traits when Dynamic Type changes.
     let font: UIFont?
@@ -170,6 +171,7 @@ struct HeaderTitle: Equatable {
         testId = group.props["testId"]
         self.family = family
         self.heading = heading
+        authoredLabel = heading.authoredLabel
         font = heading.authoredTitleFont(over: .preferredFont(forTextStyle: .headline, compatibleWith: heading.traitCollection))
         self.avatar = avatar
         self.subtitle = subtitle
@@ -194,7 +196,7 @@ struct HeaderTitle: Equatable {
     /// Everything the title is drawn from.
     var source: String {
         let typography = font.map { "\($0.fontName)/\($0.pointSize)/\(TextEngine.controlWeight($0))" } ?? ""
-        return "\(id):\(avatar?.source ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography)"
+        return "\(id):\(avatar?.source ?? ""):\(authoredLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography)"
     }
     static func == (a: HeaderTitle, b: HeaderTitle) -> Bool { a.source == b.source && a.font == b.font && a.family == b.family }
 
@@ -421,9 +423,10 @@ final class HeaderTitleView: UIControl {
         if group.titleGlyphs.isEmpty { title.text = text }
         subtitle.attributedText = Self.line(group, font: subtitle.font, colour: subtitle.textColor)
         subtitle.isHidden = group.subtitle.isEmpty
+        texts.isHidden = text.isEmpty && group.titleGlyphs.isEmpty && group.subtitle.isEmpty
         texts.alignment = group.avatar == nil ? .center : .leading
         isEnabled = group.tap != nil
-        accessibilityLabel = text
+        accessibilityLabel = group.authoredLabel ?? text
         accessibilityValue = group.subtitle.isEmpty ? nil : group.spoken
         accessibilityTraits = group.tap == nil ? .header : group.accessibilityDisabled ? [.button, .notEnabled] : .button
         accessibilityIdentifier = group.testId

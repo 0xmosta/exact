@@ -436,7 +436,11 @@ pub fn alert(
     } else {
         message_directions.remove(0)
     };
-    let mut rows = vec![row(kernel, cancels[0], true)];
+    let mut rows: Vec<Row> = cancels
+        .first()
+        .map(|n| row(kernel, n, true))
+        .into_iter()
+        .collect();
     rows.extend(actions.iter().map(|n| row(kernel, n, false)));
     Some(Plan::Alert {
         font_family: pop
