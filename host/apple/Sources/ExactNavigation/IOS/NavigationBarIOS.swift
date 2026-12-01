@@ -981,15 +981,17 @@ extension NavigationHost {
         let target = !fullyLifted ? nil : (!riders.isEmpty ? (covered ? nil : scroller) : (ordinary ?? arranged))
         if let target, !riders.isEmpty {
             let frame = target.convert(target.bounds, to: c.node)
-            let band = UIEdgeInsets(top: max(0, frame.minY), left: 0, bottom: target.pageBand.bottom, right: 0)
+            var band = UIEdgeInsets(top: max(0, frame.minY), left: 0, bottom: target.pageBand.bottom, right: 0)
             var own = band
             own.top += min(band.top, c.view.safeAreaInsets.top)
+            // The kernel's reach takes the band's place (LLP 1123 D13)
+            if target.reachGiven { (band, own) = (.zero, .zero) }
             if target.pageBand != band || target.bandInset != own { target.setPageBand(band, inset: own) }
         }
         let physical = target?.scrollView
         // A route that turns transparent, or back, keeps its scroller: only
         // whether UIKit insets it follows.
-        if let sv = physical, c.collapseScroll === target, c.collapseScrollView === sv {
+        if let sv = physical, c.collapseScroll === target, c.collapseScrollView === sv, !sv.writerHolds {
             let adjustment: UIScrollView.ContentInsetAdjustmentBehavior = RouteGeometry.insetsNoTop(c.node) ? .never : .automatic
             if sv.contentInsetAdjustmentBehavior != adjustment { sv.contentInsetAdjustmentBehavior = adjustment }
         }
@@ -1011,7 +1013,7 @@ extension NavigationHost {
         // A scroller at its start (CSS scrollTop 0) stays there as UIKit
         // begins to inset it: UIKit keeps the offset it had, a new
         // scroller's 0, which left its content's top under the bar.
-        let shown = shownScroll(target)
+        let shown = shownScroll(target).flatMap { $0.writerHolds ? nil : $0 }
         let atStart = shown.map { $0.contentOffset.y <= 0.5 - $0.adjustedContentInset.top } ?? false
         // Under a transparent bar the content starts at the top edge, under
         // the bar, as on the web under a fixed transparent header: a hero
@@ -1024,7 +1026,7 @@ extension NavigationHost {
         // The scroller left behind gets the page's offsets back only once the
         // bar follows the new one: UIKit reads its inset taken away while the
         // bar still follows it as a scroll, and closes an open large title.
-        if let old, let sv = oldView, sv !== shown, !arrangementInsets(sv, in: c) {
+        if let old, let sv = oldView, sv !== shownScroll(target), !sv.writerHolds, !arrangementInsets(sv, in: c) {
             let top = sv.contentOffset.y + old.scrollTopInset(sv)
             // The bottom edge's scroller stays UIKit's to inset (`reachBottom`).
             if old !== c.edgeScroll || sv !== old.scrollView { sv.contentInsetAdjustmentBehavior = .never }

@@ -517,7 +517,7 @@ package final class ArrangementHost {
         }
         let previous = insetScrollers
         insetScrollers = now
-        for (id, scroll) in previous where now[id] !== scroll {
+        for (id, scroll) in previous where now[id] !== scroll && !scroll.writerHolds {
             let node = presenter.views[id]
             if hiddenPanes.contains(id), let node {
                 // A position carried from another scroll view gives way to a scroll under way, as `applyPendingScroll` has it
@@ -534,7 +534,7 @@ package final class ArrangementHost {
                 scroll.contentOffset.y = top
             }
         }
-        for (id, scroll) in now {
+        for (id, scroll) in now where !scroll.writerHolds {
             guard let node = presenter.views[id] else { continue }
             // UIKit keeps CSS `scrollTop` across the inset changes measured under its adjustment, but keeps the offset across
             // a change of the behavior itself: Exact keeps what D14 keeps across that one, as on leaving

@@ -50,6 +50,8 @@ package struct ScrollInsetsIOS: Equatable {
             guard let scroll, let owner else { return }
             write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title)
         }
+        writing += 1
+        defer { writing -= 1 }
         SafeAreaSteps.stepping {
             let before = scroll.adjustedContentInset, free = scroll.scrollsItself
             let top = scroll.contentOffset.y + before.top, left = scroll.contentOffset.x + before.left
@@ -141,6 +143,9 @@ package struct ScrollInsetsIOS: Equatable {
     /// The kernel's terms for one scroller, shared with AppKit's writer.
     package typealias Terms = ScrollTerms
 
+    /// How many writes are under way, which the claim's report leaves out (`ScrollView`).
+    nonisolated(unsafe) static var writing = 0
+
     /// What an author wrote on the scroller (D14's rows), each length top right bottom left.
     package struct Rows: Equatable {
         package var authored: [CGFloat] = [0, 0, 0, 0]
@@ -184,6 +189,13 @@ package struct ScrollInsetsIOS: Equatable {
     static func edgeInsets(_ edges: [CGFloat]) -> UIEdgeInsets {
         UIEdgeInsets(top: edges[0], left: edges[3], bottom: edges[2], right: edges[1])
     }
+}
+
+extension UIScrollView {
+    /// Whether D14's writer holds the scroll view: from its first write (`SafeIndicators.writtenWhole`) the writer alone
+    /// writes its content and indicator insets and both adjustment policies, and the host's other writers leave it
+    /// (LLP 1123, the insets model's writer). A development build reports any other write to them (`ScrollView`).
+    package var writerHolds: Bool { (self as? any SafeIndicators)?.writtenWhole == true }
 }
 
 #if os(iOS)

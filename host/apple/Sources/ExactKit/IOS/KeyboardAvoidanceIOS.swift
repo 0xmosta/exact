@@ -23,7 +23,7 @@ package final class KeyboardInset {
         let change = desired - amount
         // Record the contribution before UIKit setters can reenter layout
         amount = desired
-        guard change != 0 else { return }
+        guard change != 0, !scroll.writerHolds else { return }
         var inset = scroll.contentInset
         inset.bottom += change
         scroll.contentInset = inset
@@ -262,6 +262,7 @@ final class PinnedRoom {
     /// Only its own share of the inset is added and taken back: a page band
     /// may change the rest meanwhile (LLP 1130 D3).
     func grow(_ sv: UIScrollView, by extra: CGFloat) {
+        guard !sv.writerHolds else { return }
         let id = ObjectIdentifier(sv)
         var room = grown[id] ?? Grown(scroll: sv, added: 0)
         room.added += extra

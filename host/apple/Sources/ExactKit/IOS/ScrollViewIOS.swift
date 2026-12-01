@@ -247,7 +247,39 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package var writtenWhole = false { didSet { safeIndicators.sync(self) } }
     /// D14's writer with the inputs it last wrote this scroll view with (`ScrollInsetsIOS.write`).
     package var rewrite: (() -> Void)?
-    package override var automaticallyAdjustsScrollIndicatorInsets: Bool { didSet { safeIndicators.sync(self) } }
+    package override var automaticallyAdjustsScrollIndicatorInsets: Bool {
+        didSet {
+            safeIndicators.sync(self)
+            claimed("automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets)
+        }
+    }
+    #if EXACT_INSPECT
+    package override var contentInset: UIEdgeInsets { didSet { claimed("contentInset", oldValue != contentInset) } }
+    package override var contentInsetAdjustmentBehavior: UIScrollView.ContentInsetAdjustmentBehavior {
+        didSet { claimed("contentInsetAdjustmentBehavior", oldValue != contentInsetAdjustmentBehavior) }
+    }
+    package override var verticalScrollIndicatorInsets: UIEdgeInsets {
+        didSet { claimed("verticalScrollIndicatorInsets", oldValue != verticalScrollIndicatorInsets) }
+    }
+    package override var horizontalScrollIndicatorInsets: UIEdgeInsets {
+        didSet { claimed("horizontalScrollIndicatorInsets", oldValue != horizontalScrollIndicatorInsets) }
+    }
+    /// The writes to a property D14's writer holds that another setter made (`UIScrollView.writerHolds`), each its
+    /// property's name; a development build keeps them for tests and logs them to the session's log. A refresh control's
+    /// room is UIKit's.
+    nonisolated(unsafe) package static var foreignWrites: [String] = []
+    #endif
+    /// Reports a change to the claimed `property` made outside D14's writer, in a development build.
+    private func claimed(_ property: String, _ changed: Bool) {
+        #if EXACT_INSPECT
+        guard changed, writtenWhole, ScrollInsetsIOS.writing == 0 else { return }
+        #if os(iOS)
+        if refreshControl?.isRefreshing == true { return }
+        #endif
+        Self.foreignWrites.append(property)
+        scrollingNode?.presenter?.session?.log("\(property) of a scroll view D14's writer holds was written by another setter")
+        #endif
+    }
     package override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)

@@ -87,6 +87,7 @@ extension NavigationHost {
     }
 
     private func move(_ sv: UIScrollView, top: CGFloat, bottom: CGFloat, unadjusted: CGFloat) {
+        guard !sv.writerHolds else { return }
         let atStart = top != 0 && abs(sv.contentOffset.y + sv.adjustedContentInset.top) <= 0.5
         let pulled = top == 0 && sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5 ? sv.contentOffset.y : nil
         var content = sv.contentInset

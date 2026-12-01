@@ -308,7 +308,7 @@ extension NodeView {
         let mark = presenter?.collections.portMark(id)
         defer { if let mark { presenter?.collections.portMoved(id, since: mark) } }
         more.reach = reach
-        if sideInset != held {
+        if sideInset != held, !sv.writerHolds {
             let moved = sideInset.less(held)
             sv.contentInset = sv.contentInset.adding(moved)
             // The horizontal indicator's track keeps inside them, and the vertical indicator takes no side (D14)
@@ -342,15 +342,17 @@ extension NodeView {
         if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
         sv.frame = scrollFrame
         syncScrollCorner()
-        var inset = sv.contentInset, bars = sv.verticalScrollIndicatorInsets
-        inset.top += own.top - oldOwn.top; inset.bottom += own.bottom - oldOwn.bottom
-        bars.top += own.top - oldOwn.top; bars.bottom += own.bottom - oldOwn.bottom
-        sv.contentInset = inset
-        sv.verticalScrollIndicatorInsets = bars
-        // UIKit's indicator adjustment would add its own top and bottom to the band; the scroll view adds its safe area
-        // instead while it is off (`SafeIndicatorTerm`)
-        if let scroll = sv as? any SafeIndicators, scroll.automaticallyAdjustsScrollIndicatorInsets != (own == .zero) {
-            scroll.automaticallyAdjustsScrollIndicatorInsets = own == .zero
+        if !sv.writerHolds {
+            var inset = sv.contentInset, bars = sv.verticalScrollIndicatorInsets
+            inset.top += own.top - oldOwn.top; inset.bottom += own.bottom - oldOwn.bottom
+            bars.top += own.top - oldOwn.top; bars.bottom += own.bottom - oldOwn.bottom
+            sv.contentInset = inset
+            sv.verticalScrollIndicatorInsets = bars
+            // UIKit's indicator adjustment would add its own top and bottom to the band; the scroll view adds its safe
+            // area instead while it is off (`SafeIndicatorTerm`)
+            if let scroll = sv as? any SafeIndicators, scroll.automaticallyAdjustsScrollIndicatorInsets != (own == .zero) {
+                scroll.automaticallyAdjustsScrollIndicatorInsets = own == .zero
+            }
         }
         fitScroll()
         if atEnd { sv.layoutIfNeeded() }

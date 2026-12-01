@@ -106,6 +106,7 @@ final class KeyboardToolbars {
 
     /// `keyboard`: the scroller's whole keyboard inset once `delta` is applied.
     private func adjust(_ delta: CGFloat, on sv: UIScrollView, keyboard: CGFloat) {
+        guard !sv.writerHolds else { return }
         let maximum = { max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height) }
         let atEnd = sv.contentOffset.y >= maximum() - 1
         // The content's least height leaves the keyboard's inset out (`scrollFloor`), set before

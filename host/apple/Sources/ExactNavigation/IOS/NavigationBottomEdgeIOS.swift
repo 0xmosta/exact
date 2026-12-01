@@ -16,11 +16,13 @@ extension NavigationHost {
         let shown = shownScroll(target)
         let arranged = shown.map { arrangementInsets($0, in: c) } ?? false
         let wanted: UIScrollView.ContentInsetAdjustmentBehavior = RouteGeometry.insetsNoTop(c.node) && !arranged ? .never : .automatic
-        let needsAdjustment = shown != nil && target !== c.collapseScroll && shown?.contentInsetAdjustmentBehavior != wanted
+        let needsAdjustment = shown.map { !$0.writerHolds && $0.contentInsetAdjustmentBehavior != wanted } == true && target !== c.collapseScroll
         guard needsAdjustment || c.edgeScroll !== target || (projects && c.contentScrollView(for: .bottom) !== c.automaticBottomScroll) else { return }
-        if let old = c.edgeScroll, old !== target, let sv = old.scrollView, old !== c.collapseScroll, !arrangementInsets(sv, in: c) { sv.contentInsetAdjustmentBehavior = .never }
+        if let old = c.edgeScroll, old !== target, let sv = old.scrollView, old !== c.collapseScroll, !sv.writerHolds, !arrangementInsets(sv, in: c) {
+            sv.contentInsetAdjustmentBehavior = .never
+        }
         if projects, let previous = c.contentScrollView(for: .bottom), previous !== target?.scrollView,
-           previous !== c.collapseScrollView, !arrangementInsets(previous, in: c) { previous.contentInsetAdjustmentBehavior = .never }
+           previous !== c.collapseScrollView, !previous.writerHolds, !arrangementInsets(previous, in: c) { previous.contentInsetAdjustmentBehavior = .never }
         c.edgeScroll = target
         // A scroller at its start stays there as its adjustment changes, either
         // way; one scrolled keeps its offset, its content where it was. One

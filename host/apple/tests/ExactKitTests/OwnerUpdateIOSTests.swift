@@ -168,6 +168,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
     /// it from the kernel's terms: its scroll view runs to the route view's top, and its adjusted top inset is the band
     /// it lies under (LLP 1123 D13, D14).
     func testUnderTheOwnerLayoutARoutesTopScrollerReachesUnderItsBarAndIsWritten() throws {
+        ScrollView.foreignWrites = []
         let session = try fixture(ownerLayout: true)
         let (_, view) = try firstRoute(session)
         let written = { () -> UIScrollView? in
@@ -181,6 +182,12 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertGreaterThan(view.safeAreaInsets.top, 0, "the route lies under a bar")
         XCTAssertEqual(sv.convert(sv.bounds, to: view).minY, 0, accuracy: 0.5, "it reaches the route view's top")
         XCTAssertEqual(sv.adjustedContentInset.top, view.safeAreaInsets.top, accuracy: 0.5, "its content starts below the bar")
+        // The writer holds it: no other setter wrote what it holds as the route settled, and one that does is reported
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(ScrollView.foreignWrites, [], "only the writer writes a scroller it holds")
+        sv.contentInset.bottom += 1
+        XCTAssertEqual(ScrollView.foreignWrites, ["contentInset"])
+        ScrollView.foreignWrites = []
     }
 
     /// The session's update is the session view's in the document's space (LLP 1123 D2): its band is the safe area
