@@ -8,7 +8,6 @@
 //! before this rule; one told out of place late keeps its route waiting until the next telling or its block. A wait
 //! always ends: with the route's block, its removal, the next commit that changes its stack, or its stack told out of
 //! place.
-
 //!
 //! A route its host presents with a block of its own (a sheet, a popover, a full-screen presentation) waits for that
 //! block too, from the commit that makes it (LLP 1123, "a presented owner waits for its block"): it is laid out once, in
@@ -68,19 +67,15 @@ impl Kernel {
         let mut held = Vec::new();
         let stacks: Vec<u32> = self.arena.blocks.in_place.iter().collect();
         for root in stacks {
-            let column = self.column(root);
-            let made: Vec<u32> = (column.iter().copied())
-                .filter(|slot| created.contains(&self.arena.key(*slot)))
-                .collect();
-            if column.first() != made.first() {
+            let Some(&base) = self.column(root).first() else {
+                continue;
+            };
+            if !created.contains(&self.arena.key(base)) {
                 continue;
             }
-            for route in made {
-                let view = self.arena.local_id(route);
-                if self.set_pending(view, true).unwrap_or(false) {
-                    self.arena.blocks.arriving.insert(route);
-                    held.push(view);
-                }
+            for route in self.hold_column(base, created) {
+                self.arena.blocks.arriving.insert(route);
+                held.push(self.arena.local_id(route));
             }
         }
         held
@@ -109,17 +104,25 @@ impl Kernel {
             {
                 continue;
             }
-            let column: Vec<u32> = std::iter::once(slot).chain(self.column(slot)).collect();
-            for route in column {
-                let view = self.arena.local_id(route);
-                if created.contains(&self.arena.key(route))
-                    && self.set_pending(view, true).unwrap_or(false)
-                {
-                    held.push(view);
-                }
-            }
+            let routes = self.hold_column(slot, created);
+            held.extend(routes.into_iter().map(|route| self.arena.local_id(route)));
         }
         held
+    }
+
+    /// Makes each route of the column from `base` up that the commit made (`created`) wait for its block
+    /// (`set_pending`) unless it has one: the platform places the column's top, and a route under it only as a pop
+    /// shows it. The routes that now wait.
+    fn hold_column(&mut self, base: u32, created: &[NodeKey]) -> Vec<u32> {
+        let column: Vec<u32> = std::iter::once(base).chain(self.column(base)).collect();
+        (column.into_iter())
+            .filter(|&route| {
+                created.contains(&self.arena.key(route))
+                    && self
+                        .set_pending(self.arena.local_id(route), true)
+                        .unwrap_or(false)
+            })
+            .collect()
     }
 
     /// The routes in the column above the stack's root `root`, base first: its following siblings that are routes, as

@@ -709,7 +709,7 @@ package final class OwnerBlocks {
     private func stacksInPlace() -> (changes: [(UInt32, Bool)], now: Set<UInt32>) {
         #if os(iOS)
         guard samplesOwners, presenter.session?.ownerLayout == true else { return ([], []) }
-        let now = presenter.navigation.stacksInPlace.filter { presenter.views[$0] != nil }
+        let now = presenter.navigation.stacksInPlace
         let changes = toldInPlace.symmetricDifference(now).filter { presenter.views[$0] != nil }.map { ($0, now.contains($0)) }
         return (changes, now)
         #else

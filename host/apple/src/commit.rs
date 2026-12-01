@@ -217,13 +217,12 @@ impl<D: DataSource> Host<D> {
         // platform has placed its controller, so it is laid out once, in that block (LLP 1123, "A route in place of
         // another", "a presented owner waits for its block")
         if !receipts.is_empty() {
-            let keys = |pick: fn(&CommitReceipt) -> &Vec<NodeKey>| {
-                receipts
-                    .iter()
-                    .flat_map(|t| pick(&t.receipt).iter().copied())
-                    .collect::<Vec<_>>()
-            };
-            let (created, touched) = (keys(|r| &r.created), keys(|r| &r.touched));
+            let created: Vec<NodeKey> = (receipts.iter())
+                .flat_map(|t| t.receipt.created.iter().copied())
+                .collect();
+            let touched: Vec<NodeKey> = (receipts.iter())
+                .flat_map(|t| t.receipt.touched.iter().copied())
+                .collect();
             self.runner.kernel_mut().hold_in_place(&created, &touched);
             self.runner.kernel_mut().hold_presented(&created);
         }
