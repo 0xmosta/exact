@@ -751,11 +751,15 @@ impl Faults {
     }
 
     /// Consume a live source-boundary fault or scripted answer for `source`.
-    pub(crate) fn take_source(&self, source: &str) -> Option<SourceFault> {
+    /// When `answers_only` is true, `fail source` entries are ignored (reserved sources).
+    pub(crate) fn take_source(&self, source: &str, answers_only: bool) -> Option<SourceFault> {
         let mut table = self.table();
-        let entry = table
-            .iter_mut()
-            .find(|f| f.family == FaultFamily::Source && f.live() && f.prefix == source)?;
+        let entry = table.iter_mut().find(|f| {
+            f.family == FaultFamily::Source
+                && f.live()
+                && f.prefix == source
+                && (!answers_only || f.source_value.is_some())
+        })?;
         entry.hits += 1;
         entry.left = entry.left.map(|n| n - 1);
         if let Some(value) = entry.source_value.clone() {

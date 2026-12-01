@@ -1036,6 +1036,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       const last = Math.max(...t.steps.flatMap((x) => [x.line, ...(x.steps ?? []).map((y) => y.line)]));
       const runStep = async (st, n, at) => {
         atLine?.({ name: t.name, index, line: st.line, last, op: st.op });
+        if (n < leading) return;
         if (INPUTS.has(st.op)) await settleFired();
         if (st.op === 'type') { typed.add(st.target); touched.add(st.target); } else if (INPUTS.has(st.op) || st.op === 'reload') typed.clear();
         switch (st.op) {

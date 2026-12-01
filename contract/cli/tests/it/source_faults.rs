@@ -445,6 +445,57 @@ component App
 }
 
 #[test]
+fn answer_source_intercepts_reserved_exact_time_at_boot_and_mid_test() {
+    let app = "\
+shape Now
+  epochAtZero: number
+  utcOffset: number
+  seed: number
+
+component App
+  resource now = exactTime() as shape Now
+  view
+    text `${now.epochAtZero}:${now.utcOffset}:${now.seed}` testId=\"at\"
+";
+    let plan = contract::compile(app).unwrap();
+    let launch_spec =
+        "exactTime\t-\t-\t0\t1\t{\"source\":true,\"answer\":{\"epochAtZero\":1000,\"utcOffset\":0,\"seed\":0}}";
+    let mut r = launching_with(
+        Launch {
+            faults: Some(launch_spec.to_string()),
+            ..Launch::NONE
+        },
+        || {
+            Runner::boot(
+                plan,
+                boxed(CountingSource {
+                    calls: Arc::new(AtomicUsize::new(0)),
+                }),
+                Kernel::with_monospace(),
+                Default::default(),
+                "/",
+            )
+        },
+    )
+    .unwrap();
+    assert_eq!(text(&r, "at"), "1000:0:0");
+
+    let ok = agent::handle(
+        &r,
+        r#"{"op":"prefer","faults":{"answerSource":"exactTime","value":{"epochAtZero":2500,"utcOffset":-480,"seed":7}}}"#,
+    );
+    assert!(!ok.contains("\"error\""), "{ok}");
+    let advanced = r.land_then();
+    assert!(advanced.error.is_none(), "{:?}", advanced.error);
+    assert_eq!(text(&r, "at"), "2500:-480:7");
+
+    let state: serde_json::Value =
+        serde_json::from_str(&agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
+    assert_eq!(state["faults"][0]["failureHits"], 0);
+    assert_eq!(state["faults"][0]["hasAnswer"], true);
+}
+
+#[test]
 fn expect_sent_parses_validates_and_records_last_args_and_times_across_faults() {
     // Parse + JSON serialization for scalar, path, nested field, times, quoted, qualified, and state RHS.
     let tests_src = "\

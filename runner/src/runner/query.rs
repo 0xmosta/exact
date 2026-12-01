@@ -78,6 +78,22 @@ impl<D: DataSource> Runner<D> {
                 .map(Answer::Now)
                 .map_err(|error| RunnerError::Data { resource, error });
         }
+        // Scripted `answer source` (#2322, #2571) intercepts reserved sources too,
+        // matching `contract verify` (`Oracle::platform_answer`) and web-js.
+        if let Some(super::faults::SourceFault::Answer(json)) =
+            self.faults.take_source(&source, true)
+        {
+            self.log(lines::query(&resource, &source));
+            self.count_ask(i);
+            self.take_fault_logs();
+            let ty = self.resource_row(i).ty;
+            return crate::entry::decode_source_answer(&self.plan, ty, &json)
+                .map(Answer::Now)
+                .map_err(|e| RunnerError::Data {
+                    resource,
+                    error: DataError::Interface(format!("answer source {source}: {e}")),
+                });
+        }
         // Delivery is the runner's own (LLP 1030 D7): the data seam never
         // sees it, and a data crate could not answer it if it did.
         if source == "exactActivities" {
@@ -160,7 +176,7 @@ impl<D: DataSource> Runner<D> {
         }
         // Driver source fault or scripted answer (`fail source`, `answer source`, #2294, #2322):
         // intercepts non-reserved resources before module, declared-fetch, or app data dispatch.
-        if let Some(outcome) = self.faults.take_source(&source) {
+        if let Some(outcome) = self.faults.take_source(&source, false) {
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
             self.take_fault_logs();

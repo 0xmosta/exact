@@ -129,3 +129,87 @@ test('web-js resources and mutations settle from answer source without calling d
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('web-js answer source intercepts reserved sources like exactTime before data.reserved (#2571)', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-answer-reserved-rt-'));
+  const REAL = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'held.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'budget.js', 'shape.js', 'persist.js', 'store.js'];
+  stageRuntime(dir, REAL);
+  writeFileSync(resolve(dir, 'faults.js'), readFileSync(resolve(ROOT, 'host/web/faults.js'), 'utf8'));
+  const prevFaults = globalThis.__exactFaults;
+  const prevTypes = globalThis.__exactSourceTypes;
+  try {
+    const { commit, res, data, sourceChanged } = await import(pathToFileURL(resolve(dir, 'rt.js')).href);
+    globalThis.__exactFaults = { entries: [], log: null, pending: [] };
+    globalThis.__exactSourceTypes = {
+      exactTime: [[], { epochAtZero: 'n', utcOffset: 'n', seed: 'n' }],
+    };
+    let reservedCalls = 0;
+    data.reserved = { exactTime: () => { reservedCalls++; return [999999, -480, 42]; } };
+
+    expect(faultOp({ answerSource: 'exactTime', value: { epochAtZero: 1000, utcOffset: 0, seed: 0 } }).error).toBeUndefined();
+    const now = res('now', 'exactTime', () => [], undefined, undefined, '{nnn}', undefined);
+    expect(now()).toEqual([1000, 0, 0]);
+    expect(now.f()).toBe(false);
+    expect(reservedCalls).toBe(0);
+
+    // Mid-test answer source updates reserved resources too.
+    expect(faultOp({ answerSource: 'exactTime', value: { epochAtZero: 2500, utcOffset: 60, seed: 7 } }).error).toBeUndefined();
+    commit(() => { sourceChanged(now.r, 'answer source'); }, 'answer source');
+    expect(now()).toEqual([2500, 60, 7]);
+    expect(reservedCalls).toBe(0);
+  } finally {
+    globalThis.__exactFaults = prevFaults;
+    globalThis.__exactSourceTypes = prevTypes;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('leading launch lines do not advance testMutationClock before the first delivered step (#2571)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-leading-mut-clock-'));
+  const script = resolve(dir, 'check.mjs');
+  writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    button "Press" testId="p"\n');
+  writeFileSync(
+    resolve(dir, 'app.test.contract'),
+    'test "leading answer does not tick boot mutation"\n  answer source exactTime with {"epochAtZero": 1000}\n  tap "p"\n  clock settle\n  tap "p"\n',
+  );
+  writeFileSync(
+    script,
+    `
+    import assert from 'node:assert/strict';
+    import { mock } from 'bun:test';
+    let now = 0, requests = 1;
+    const tapTimes = [];
+    mock.module(${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))}, () => ({
+      open: async () => ({
+        host: 'web',
+        session: 'main',
+        get now() { return now; },
+        set now(v) { now = v; },
+        op: async () => ({ clock: now, lines: [] }),
+        tap: async () => { tapTimes.push(now); if (tapTimes.length === 1) requests++; return { tapped: 1 }; },
+        clock: async (spec) => {
+          if (typeof spec === 'string' && spec.startsWith('+')) now += Number(spec.slice(1));
+          return { clock: now, settled: true };
+        },
+        state: async () => ({ mutationRequests: requests, slots: {}, pending: [], failed: {} }),
+        logs: async () => ({ lines: [] }),
+        close: async () => {},
+      }),
+    }));
+    const { runTests } = await import(${JSON.stringify(fileURLToPath(new URL('./agent-test.mjs', import.meta.url)))});
+    const r = await runTests({ host: 'web', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(resolve(dir, 'app.test.contract'))} });
+    assert.equal(r.failed, 0, JSON.stringify(r));
+    assert.deepEqual(tapTimes, [0, 2]);
+    console.log('ok');
+  `,
+  );
+  try {
+    const r = spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 30000 });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toContain('ok');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

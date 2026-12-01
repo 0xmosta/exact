@@ -554,7 +554,7 @@ impl<D: DataSource> Runner<D> {
         }
         if Self::activity_send(source) {
             self.activity_request(source, args)
-        } else if let Some(outcome) = self.faults.take_source(source) {
+        } else if let Some(outcome) = self.faults.take_source(source, false) {
             self.take_fault_logs();
             match outcome {
                 super::faults::SourceFault::Fail(message) => Err(DataError::Failed(
