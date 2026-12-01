@@ -284,8 +284,8 @@ package final class OwnerBlocks {
     /// The session's update as last sent (`reports`).
     private var toldSession: SessionUpdateWire?
     /// The scrollers to write from their terms once the batch's frames stand (`writeScrollers`): those whose terms the
-    /// batch brought, and those a new scroll view took kept terms for, in the order asked, with the set of them, and the
-    /// buffer a drain walks.
+    /// batch brought or withdrew, whose box it moved, whose rows it changed, and those a new scroll view or a window
+    /// took kept terms for, in the order asked, with the set of them, and the buffer a drain walks.
     private var termsCame: [UInt32] = [], termsQueued: Set<UInt32> = [], draining: [UInt32] = []
 
     /// Under the owner layout, the owners' updates sampled with these blocks and the session's update where it changed,
@@ -319,23 +319,34 @@ package final class OwnerBlocks {
     }
 
     /// Writes each queued scroller from its terms, the batch's frames standing (LLP 1123 D14), and those its writes ask
-    /// for in turn, for at most eight passes; called again as the batch ends, for what its later passes asked for. A
-    /// scroller still asked for after the eighth pass waits for the next batch, and the session's log names it.
+    /// for in turn, for at most eight passes; called again as the batch ends, for what its later passes asked for. Each
+    /// pass writes a scroller after those it lies in, so one measures its band once the scrollers above it have reached
+    /// and kept their offsets. A scroller still asked for after the eighth pass is placed at its box and written with
+    /// the next batch, and the session's log names it.
     func writeScrollers() {
         #if os(iOS)
         var passes = 0
         while !termsCame.isEmpty {
             guard passes < 8 else {
                 presenter.session?.log("scroll terms: \(termsCame) still asked for after 8 passes; they are written with the next batch")
+                for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { sv.frame = v.scrollFrame } }
                 return
             }
             passes += 1
             swap(&termsCame, &draining)
             termsQueued.removeAll(keepingCapacity: true)
-            for id in draining { presenter.views[id]?.writeTerms() }
+            let nodes = draining.enumerated().compactMap { i, id in presenter.views[id].map { (i, Self.depth(of: $0), $0) } }
+            for (_, _, v) in nodes.sorted(by: { ($0.1, $0.0) < ($1.1, $1.0) }) { v.writeTerms() }
             draining.removeAll(keepingCapacity: true)
         }
         #endif
+    }
+
+    /// The number of views above `view`: a scroller lies deeper than every scroller it lies in.
+    private static func depth(of view: UIView) -> Int {
+        var n = 0, at = view.superview
+        while let above = at { n += 1; at = above.superview }
+        return n
     }
 
     #if os(iOS)
@@ -343,7 +354,7 @@ package final class OwnerBlocks {
     /// scroller (`terms`, a `scrollTerms` op), as the runtime sends them when they change (the Apple host's
     /// `emit_reach`). A box's reach is applied at once. A scroller's terms are kept on its node and written, reach and
     /// then insets, once the batch's frames stand and its scroll view is mounted (`writeScrollers`); withdrawn, the
-    /// scroller reaches nothing and is not written again.
+    /// scroller reaches nothing and the writer lets it go (`NodeView.writeTerms`).
     private func applyReach(_ op: BatchOp, terms: Bool) {
         guard terms else {
             let r = (op.payload["reach"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -351,11 +362,8 @@ package final class OwnerBlocks {
             return
         }
         guard let v = presenter.views[op.id] else { return }
-        let given = ScrollTerms(reply: op.payload)
-        v.more.scrollTerms = given
-        if given != nil { write(op.id); return }
-        if v.scrollView != nil { v.setReach(.zero) }
-        (v.scrollView as? any SafeIndicators)?.rewrite = nil
+        v.more.scrollTerms = ScrollTerms(reply: op.payload)
+        if v.scrollView != nil { write(op.id) }
     }
 
     /// Writes scroller `id` from its terms with the batch's other scrollers (`writeScrollers`), or now outside a batch.

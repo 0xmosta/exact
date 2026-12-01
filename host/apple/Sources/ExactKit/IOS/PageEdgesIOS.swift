@@ -98,7 +98,8 @@ extension Presenter {
                     if !found.top.isEmpty || found.band.top > 0.5, navigation.automaticContentScroller(of: route) === v { r.top = sv }
                     if !found.bottom.isEmpty || found.band.bottom > 0.5 { r.bottom = sv }
                     routes[ObjectIdentifier(route)] = r
-                    sides = settled ? sideReach(of: v, in: route.node) : v.sideInset
+                    // Under the owner layout the kernel's reach is the scroller's sides (LLP 1123 D13)
+                    if !ownerLayout { sides = settled ? sideReach(of: v, in: route.node) : v.sideInset }
                 } else if let results = navigation.searchResultsMount, results.root.scrollerAtTop() === v,
                           let area = results.mount.superview {
                     // The scroller at a search's results' top runs under the bars above them to the top of their view and
@@ -106,7 +107,7 @@ extension Presenter {
                     found.band.top = max(0, results.mount.frame.minY - area.bounds.minY)
                     own = found.band
                 } else { found = pageBands(of: v, sv, margins: m, area: area, judge); own = found.band }
-            } else if v.scrollView != nil, v.window != nil,
+            } else if !ownerLayout, v.scrollView != nil, v.window != nil,
                       let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) }) {
                 // A row that scrolls sideways inside the route's scroller runs under the sides that scroller reaches
                 sides = sidesSettled(in: route) ? nestedSideReach(of: v, in: route.node) : v.sideInset

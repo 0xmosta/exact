@@ -190,6 +190,44 @@ final class OwnerUpdateIOSTests: XCTestCase {
         ScrollInsetsIOS.foreignWrites = []
     }
 
+    /// Under the owner layout a scroller's rows are among its writer's inputs, so a new row writes it again with the terms
+    /// it holds; and the writer lets the scroll view go as the kernel withdraws its terms, giving back what its first
+    /// write found with CSS `scrollTop` kept, until the next terms claim it again (LLP 1123 D14).
+    func testUnderTheOwnerLayoutAScrollersRowsWriteItAgainAndAWithdrawalGivesItBack() throws {
+        let session = try fixture(ownerLayout: true)
+        let (_, view) = try firstRoute(session)
+        let p = session.presenter
+        let written = {
+            p.views.values.first { $0.extras?.scrollTerms != nil && ($0.scrollView as? ScrollView)?.writtenWhole == true && $0.isDescendant(of: view) }
+        }
+        until("a scroller of the route is written") { written() != nil }
+        let node = try XCTUnwrap(written()), sv = try XCTUnwrap(node.scrollView as? ScrollView)
+        let terms = try XCTUnwrap(node.extras?.scrollTerms), base = try XCTUnwrap(sv.baseline)
+        // A new authored top row, its terms unchanged
+        let top = sv.contentInset.top
+        var style = node.style
+        style["scroll_content_inset_top"] = .number(20)
+        node.applyStyle(style)
+        XCTAssertEqual(sv.contentInset.top, top + 20, accuracy: 0.5, "the new row writes it again")
+        // The kernel withdraws its terms
+        let scrollTop = sv.contentOffset.y + sv.adjustedContentInset.top
+        var withdrawn = BatchOp(op: .unknown, nodeID: node.id)
+        withdrawn.payload = ["op": "scrollTerms", "id": node.id]
+        p.owners.applied(withdrawn)
+        XCTAssertFalse(sv.writtenWhole, "the writer lets it go")
+        XCTAssertNil(sv.rewrite)
+        XCTAssertEqual(node.reach, .zero, "it reaches nothing")
+        XCTAssertEqual(sv.frame, node.bounds, "its scroll view lies at its box")
+        XCTAssertEqual(ScrollInsetsIOS.Baseline(of: sv), base, "it holds what the writer found")
+        XCTAssertEqual(sv.contentOffset.y + sv.adjustedContentInset.top, scrollTop, accuracy: 0.5, "CSS scrollTop is kept")
+        // Its terms come back
+        node.more.scrollTerms = terms
+        node.writeKeptTerms()
+        XCTAssertTrue(sv.writtenWhole, "the next terms claim it again")
+        XCTAssertEqual(sv.contentInset.top, top + 20, accuracy: 0.5)
+        XCTAssertEqual(sv.contentOffset.y + sv.adjustedContentInset.top, scrollTop, accuracy: 0.5)
+    }
+
     /// Under the owner layout the top indicator of the scroller a route collapses its large title with clears the title's
     /// inline bar while the title is large (LLP 1123 D14, the title's part; `ScrollInsetsIOSTests` checks the inline
     /// bar's height against UIKit's).

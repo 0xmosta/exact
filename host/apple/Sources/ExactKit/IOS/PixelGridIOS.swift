@@ -180,7 +180,13 @@ extension Presenter {
         }
         if let origin = reached?.origin ?? (v.reach != .zero && v.scrollView == nil ? .zero : nil), v.bounds.origin != origin { v.bounds.origin = origin }
         v.textRasterGeometryChanged()
+        // A scroller the kernel gives terms is placed with its reach as the batch writes it (`OwnerBlocks.write`), so a
+        // box and a reach that move in one batch place its scroll view once
+        #if os(iOS)
+        if applying, v.extras?.scrollTerms != nil, v.scroll != nil { owners.write(v.id) } else { v.scroll?.frame = v.scrollFrame }
+        #else
         v.scroll?.frame = v.scrollFrame
+        #endif
         if v.fieldWaits, rect.width > 0 || rect.height > 0 { v.makeWaitingField() } // its box laid out (MenuHost.waitingFields)
         v.layoutField()
         v.layoutTextArea()

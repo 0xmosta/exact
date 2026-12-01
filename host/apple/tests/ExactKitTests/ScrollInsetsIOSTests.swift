@@ -260,6 +260,36 @@ final class ScrollInsetsIOSTests: XCTestCase {
         XCTAssertEqual(scroll.adjustedContentInset.bottom, max(328, band.bottom))
     }
 
+    /// The writer gives a scroll view back as its first write found it: insets, policies and the indicators' own safe area
+    /// term, CSS `scrollTop` kept; and it claims the scroll view again with its next write.
+    func testAReleaseGivesBackWhatTheFirstWriteFoundAndKeepsTheScrollTop() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the band is a scene window's safe area") }
+        let (scroll, owner) = try scrollView(in: scene, content: 5000, ScrollView())
+        let exact = try XCTUnwrap(scroll as? ScrollView)
+        exact.contentInsetAdjustmentBehavior = .never
+        exact.contentInset.top = 12
+        exact.verticalScrollIndicatorInsets.right = 3
+        exact.automaticallyAdjustsScrollIndicatorInsets = false
+        exact.layoutIfNeeded()
+        let found = ScrollInsetsIOS.Baseline(of: exact)
+        exact.contentOffset.y = 500 - exact.adjustedContentInset.top
+        let bar = ScrollInsetsIOS.Terms(reserved: [owner.safeAreaInsets.top + 50, nil, nil, nil])
+        ScrollInsetsIOS.write(exact, in: owner, terms: bar, rows: .init())
+        XCTAssertTrue(exact.writtenWhole)
+        XCTAssertEqual(exact.adjustedContentInset.top, owner.safeAreaInsets.top + 50)
+        ScrollInsetsIOS.release(exact)
+        exact.layoutIfNeeded()
+        XCTAssertFalse(exact.writtenWhole)
+        XCTAssertNil(exact.rewrite)
+        XCTAssertEqual(ScrollInsetsIOS.Baseline(of: exact), found, "what the first write found, the safe area's indicator term too")
+        XCTAssertEqual(exact.contentOffset.y + exact.adjustedContentInset.top, 500, accuracy: 0.5, "CSS scrollTop is kept")
+        ScrollInsetsIOS.release(exact)
+        XCTAssertEqual(ScrollInsetsIOS.Baseline(of: exact), found, "a scroll view the writer does not hold is left alone")
+        ScrollInsetsIOS.write(exact, in: owner, terms: bar, rows: .init())
+        XCTAssertTrue(exact.writtenWhole, "the next write claims it again")
+        XCTAssertEqual(exact.contentOffset.y + exact.adjustedContentInset.top, 500, accuracy: 0.5)
+    }
+
     func testAScrollViewExactMadeNeverKeepsItsScrollTopAsUIKitBeginsToAdjust() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the band is a scene window's safe area") }
         // As Exact makes its scroll views, `never` with no inset, at rest and scrolled 500: the first

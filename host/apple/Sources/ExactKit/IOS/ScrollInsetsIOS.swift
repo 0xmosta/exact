@@ -57,9 +57,14 @@ package struct ScrollInsetsIOS: Equatable {
             let top = scroll.contentOffset.y + before.top, left = scroll.contentOffset.x + before.left
             // A list that keeps its end and is there keeps it; the rest keep CSS `scrollTop` and `scrollLeft`
             let atEnd = (scroll as? ScrollView).flatMap { !free && $0.restsAtEnd ? $0 : nil }
+            // The first write claims the scroll view and keeps what it held, which `release` gives back: its insets with
+            // its own safe area's indicator term taken out by the claim (`SafeIndicatorTerm`), and both policies
+            if let own = scroll as? any SafeIndicators, !own.writtenWhole {
+                own.writtenWhole = true
+                own.baseline = Baseline(of: scroll)
+            }
             if scroll.contentInsetAdjustmentBehavior != rows.adjustment { scroll.contentInsetAdjustmentBehavior = rows.adjustment }
             if scroll.automaticallyAdjustsScrollIndicatorInsets { scroll.automaticallyAdjustsScrollIndicatorInsets = false }
-            if let own = scroll as? any SafeIndicators, !own.writtenWhole { own.writtenWhole = true }
             let adjusted = scroll.adjustedContentInset, inset = scroll.contentInset
             let platform = edges(UIEdgeInsets(top: adjusted.top - inset.top, left: adjusted.left - inset.left,
                                               bottom: adjusted.bottom - inset.bottom, right: adjusted.right - inset.right))
@@ -87,6 +92,53 @@ package struct ScrollInsetsIOS: Equatable {
             let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: !free)
             if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { scroll.contentOffset = target }
             (scroll as? ScrollView)?.kept(under: now)
+        }
+    }
+
+    /// Gives a scroll view the writer holds back as its first write found it, once the kernel withdraws its terms (LLP
+    /// 1123 D14): its content and indicator insets and both adjustment policies (`Baseline`), CSS `scrollTop` and
+    /// `scrollLeft` kept, on the pixel grid and clamped unless it is moving itself. The host's other writers may write
+    /// it again, and the writer claims it anew with the next terms. A scroll view the writer does not hold is left alone.
+    package static func release(_ scroll: UIScrollView) {
+        guard let own = scroll as? any SafeIndicators, own.writtenWhole else { return }
+        let base = own.baseline ?? Baseline()
+        own.rewrite = nil
+        own.baseline = nil
+        writing += 1
+        defer { writing -= 1 }
+        SafeAreaSteps.stepping {
+            let before = scroll.adjustedContentInset
+            let top = scroll.contentOffset.y + before.top, left = scroll.contentOffset.x + before.left
+            scroll.contentInset = base.content
+            scroll.verticalScrollIndicatorInsets = base.verticalIndicator
+            scroll.horizontalScrollIndicatorInsets = base.horizontalIndicator
+            scroll.contentInsetAdjustmentBehavior = base.adjustment
+            scroll.automaticallyAdjustsScrollIndicatorInsets = base.indicatorsAdjust
+            // Unclaimed, the scroll view's own safe area term goes back on its indicators (`SafeIndicatorTerm`)
+            own.writtenWhole = false
+            let now = scroll.adjustedContentInset
+            let target = PixelGrid.offset(CGPoint(x: left - now.left, y: top - now.top), in: scroll, clamped: !scroll.scrollsItself)
+            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { scroll.contentOffset = target }
+            (scroll as? ScrollView)?.kept(under: now)
+        }
+    }
+
+    /// What a scroll view held as the writer claimed it, which `release` gives back.
+    package struct Baseline: Equatable {
+        package var content = UIEdgeInsets.zero
+        package var verticalIndicator = UIEdgeInsets.zero
+        package var horizontalIndicator = UIEdgeInsets.zero
+        package var adjustment: UIScrollView.ContentInsetAdjustmentBehavior = .never
+        package var indicatorsAdjust = true
+
+        package init() {}
+
+        init(of scroll: UIScrollView) {
+            content = scroll.contentInset
+            verticalIndicator = scroll.verticalScrollIndicatorInsets
+            horizontalIndicator = scroll.horizontalScrollIndicatorInsets
+            adjustment = scroll.contentInsetAdjustmentBehavior
+            indicatorsAdjust = scroll.automaticallyAdjustsScrollIndicatorInsets
         }
     }
 
@@ -227,14 +279,21 @@ extension UIScrollView {
 #if os(iOS)
 extension NodeView {
     /// Applies the kernel's terms (`OwnerBlocks.applyReach`) to its scroll view: their reach first, frame and offset
-    /// together (`setReach`), and then, once the scroll view is in its owner's window, D14's writer for its insets, from
-    /// the terms and its rows, in the view of the controller that presents it (`ViewPresentation.controller`), the room a
-    /// native list keeps around its sections, its padding and footer space (`mountNativeScrollView`), held (LLP 1123
-    /// D13, D14). A scroll view that enters a window later writes its insets then (`didMoveToWindow`).
+    /// together (`setReach`), or the frame alone where the box moved and the reach did not, and then, once the scroll
+    /// view is in its owner's window, D14's writer for its insets, from the terms and its rows, in the view of the
+    /// controller that presents it (`ViewPresentation.controller`), the room a native list keeps around its sections, its
+    /// padding and footer space (`mountNativeScrollView`), held (LLP 1123 D13, D14). A scroll view that enters a window
+    /// later writes its insets then (`didMoveToWindow`). With its terms withdrawn, it reaches nothing and the writer
+    /// gives it back as it found it (`ScrollInsetsIOS.release`).
     package func writeTerms() {
-        guard let sv = scrollView, let terms = extras?.scrollTerms else { return }
+        guard let sv = scrollView else { return }
+        guard let terms = extras?.scrollTerms else {
+            if reach != .zero { setReach(.zero) } else { placeScroll(sv) }
+            ScrollInsetsIOS.release(sv)
+            return
+        }
         let reach = ScrollInsetsIOS.edgeInsets(terms.reach)
-        if !reachGiven || self.reach != reach { setReach(reach) }
+        if !reachGiven || self.reach != reach { setReach(reach) } else { placeScroll(sv) }
         guard let owner = ViewPresentation.controller(for: self, layout: true)?.view else { return }
         let room = extras?.nativeScrollContentInsets ?? .zero
         // A keyboard toolbar's term stays out of the content's least height (`scrollFloor`), so short content rises only
@@ -252,6 +311,18 @@ extension NodeView {
     /// reaches as the old one did, without new terms, and one that enters a window writes the insets the writer skipped.
     package func writeKeptTerms() {
         if scrollView != nil, extras?.scrollTerms != nil { presenter?.owners.write(id) }
+    }
+
+    /// Places its scroll view at its box and reach where a batch's frame op moved the box and left the placement to this
+    /// write (`Presenter.frame`), its content fitted to the port; inside an animation UIKit has open, only if the last
+    /// frame showed it (`moveOrPlace`).
+    private func placeScroll(_ sv: UIScrollView) {
+        guard sv.frame != scrollFrame else { return }
+        moveOrPlace {
+            sv.frame = scrollFrame
+            syncScrollCorner()
+            fitScroll()
+        }
     }
 
     /// The depth of the inline bar of the large title its route's navigation bar collapses with it, projected into its
