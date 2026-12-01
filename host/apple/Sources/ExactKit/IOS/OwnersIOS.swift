@@ -377,10 +377,11 @@ package final class OwnerBlocks {
             block.size.height = max(0, min(block.height, end - block.minY))
             return block
         }
-        if let search = presenter.navigation.searchContentBlock(in: view) { return search }
         // Under the owner layout the block is the controller's bounds, which the kernel clears the keyboard's occupancy
-        // from (LLP 1123 D3, D7); a block that also ended at the keys would have its bottom band cleared above them
+        // from (LLP 1123 D3, D7), or a paired search's route takes the keys in its scrollers ("Paired search"); a
+        // block that also ended at the keys would have its bottom band cleared above them
         if presenter.session?.ownerLayout == true { return block }
+        if let search = presenter.navigation.searchContentBlock(in: view) { return search }
         // Outside paired search, an editor in the content shortens its own block.
         guard editor?.isDescendant(of: view) == true else { return block }
         #if !os(tvOS)
@@ -503,6 +504,14 @@ package final class OwnerBlocks {
             guard self.samplesOwners else { return }
             var update = OwnerUpdateIOS.sample(controller: controller, view: view, session: session.view)
             update.holdsEditor = self.presenter.ownsKeyboard(in: view)
+            // The visible fallback list's route, while a paired search's results hide, takes the paired search rule
+            // with its ordinary band, as the results do (LLP 1123, "Paired search"); the writer reads that band too
+            let paired = self.presenter.navigation.pairedFallback(in: view)
+            if let paired {
+                update.band?.bottom = paired.bottom
+                update.paired = .some(paired.field)
+            }
+            view.ordinaryBand = paired.flatMap { _ in update.band }
             sampled[id] = update
         }
         #endif

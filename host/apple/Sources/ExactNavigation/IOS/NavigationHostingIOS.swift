@@ -160,6 +160,20 @@ extension NavigationHost: NavigationHosting {
         return nil
         #endif
     }
+    func pairedFallback(in view: UIView) -> (bottom: CGFloat, field: CGRect?)? {
+        #if os(iOS)
+        guard let split, let search = split.pairedSearch, search.results?.visible != true,
+              let route = ViewPresentation.controller(for: view) as? RouteController, route.surface === view,
+              let nav = route.navigationController, split.holds(nav), let occupancy = searchOccupancy(in: view),
+              let stack = nav.viewIfLoaded, stack.window === view.window else { return nil }
+        let foot = stack.convert(CGPoint(x: stack.bounds.minX, y: stack.bounds.maxY - stack.safeAreaInsets.bottom), to: view)
+        let field = occupancy.bar.isNull || route.node.props["keyboardAvoidance"] == "none" ? nil : occupancy.bar
+        return (max(0, view.bounds.maxY - foot.y), field)
+        #else
+        return nil
+        #endif
+    }
+
     func searchContentBlock(in view: UIView) -> CGRect? {
         #if os(iOS)
         guard let split, presenter.keyboardPolicy == "resizes-content",

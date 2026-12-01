@@ -128,6 +128,29 @@ extension SearchLevelsIOSTests {
         check("with the results and the keys down")
     }
 
+    /// Under the owner layout the visible fallback list, the route's own list while a paired search's results hide,
+    /// takes the paired search rule (LLP 1123, "Paired search"): the route keeps its size, so its list still runs to
+    /// the route's foot, and the list's inset, not its frame, clears the keys and the field.
+    func testUnderTheOwnerLayoutTheFallbackListRunsToItsFootAndItsInsetClearsTheKeys() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true, ownerLayout: true)
+        try fixture.navigate("/visual")
+        let window = try XCTUnwrap(window)
+        let route = fixture.list, list = try XCTUnwrap(try fixture.node("books").scrollView)
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys are up over the list")
+        XCTAssertNotEqual(fixture.search.results?.visible, true, "no query shows no results. \(fixture.searchFacts)")
+        let top = try XCTUnwrap(fixture.session.presenter.keyboardTop)
+        waitFor("the list runs to the route's foot and its inset clears the keys", facts: {
+            "list \(screen(list)), route \(screen(route.view)), inset \(list.adjustedContentInset), keys at \(top). \(fixture.searchFacts)"
+        }) {
+            abs(screen(list).maxY - screen(route.view).maxY) < 0.5 && screen(list).maxY - list.adjustedContentInset.bottom <= top + 0.5
+        }
+    }
+
     /// Focusing a search field that kept its query brings its results back as they were, without animating their rows,
     /// as UIKit fades a search's results in (LLP 1127.000 D2): at each sample, 120 a second, each row and each view UIKit
     /// lays out in it (its background, its content) is drawn where it is laid out, never on its way from where an
