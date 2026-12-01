@@ -1,7 +1,7 @@
 // KeyboardToolbarIOSTests' owner-layout case (LLP 1123 D7; LLP 1008 §9.1): under the root's
-// `overlays-content`, a route whose transcript scrolls above a keyboard toolbar holding its field.
-// The keyboard covers the route rather than resizing it; the toolbar rides the keys and the
-// transcript takes the lift as its bottom inset.
+// `overlays-content`, a route whose transcript, which follows its end, scrolls above a keyboard
+// toolbar holding its field. The keyboard covers the route rather than resizing it; the toolbar
+// rides the keys and the transcript takes the lift as its bottom inset.
 routes nav
   home "/"
 
@@ -13,7 +13,7 @@ component App
     main navigationKey=`${top(nav).id}` interactive-widget="overlays-content" width="100%" height="100%"
       for e in stack(nav) key=e.id
         column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 display="flex" flex-direction="column"
-          scroll testId="transcript" flex=1 min-height=0
+          scroll testId="transcript" scrollFollowEnd=true flex=1 min-height=0
             column padding=12 gap=8
               for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] key=i
                 text `Row ${i}` height=60
