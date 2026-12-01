@@ -338,6 +338,14 @@ impl Client {
         Outcome::Refused(why)
     }
 
+    /// Record a non-leaking live-activation refusal (`deliveryActivate()` /
+    /// `immediate`) without disturbing the running generation or the staged
+    /// entry on disk (#2470).
+    pub fn refuse_activation(&mut self, seq: u64, why: &str) -> Status {
+        self.last_refusal = Some(refusal::classify_activation(why, seq));
+        self.status()
+    }
+
     /// One check against the head, over the host's `fetch` — every URL the
     /// store needs goes through it, the head first. Never an error: a
     /// refusal is an [`Outcome`] the host logs.
@@ -621,6 +629,14 @@ mod tests {
         assert!(matches!(c.check(&mut fetch_v1), Outcome::Refused(_)));
         assert_eq!(c.status().refused_reason, "rollback");
         assert_eq!(c.status().refused_seq, 1);
+        // Live activation refusal populates refusedReason and refusedSeq without dropping staged (#2470).
+        let refused = c.refuse_activation(2, "boot: Runner(Data { resource: \"hello\" })");
+        assert_eq!(refused.refused_reason, "boot");
+        assert_eq!(refused.refused_seq, 2);
+        assert!(refused.staged);
+        let incompatible = c.refuse_activation(2, "Rust replacement is disabled in this binary");
+        assert_eq!(incompatible.refused_reason, "incompatible");
+        assert_eq!(incompatible.refused_seq, 2);
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&assets);
     }

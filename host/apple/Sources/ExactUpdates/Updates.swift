@@ -252,7 +252,14 @@ public final class ExactUpdates: ExactAppLifecycle {
         if storeOpen { Updates.started(token) }
     }
     public func replacementEnded(_ app: ExactApp, token: UInt64, outcome: ExactReplacementOutcome, reason: String) {
-        if let selection = heldSelections.removeValue(forKey: token) { Updates.discard(selection) }
+        if let selection = heldSelections.removeValue(forKey: token) {
+            if outcome == .refused {
+                Updates.refuse(selection.token, reason: reason)
+                app.refreshDelivery()
+            } else {
+                Updates.discard(selection)
+            }
+        }
         status = "replacement \(outcome): \(reason)"
     }
     public func initialGenerationRefused(_ app: ExactApp, token: UInt64, reason: String) {
@@ -282,7 +289,10 @@ public final class ExactUpdates: ExactAppLifecycle {
         do { result = app.applyGeneration(try generation(selected, app: app), label: "update", commit: { Updates.commit(selected) }) }
         catch {
             Updates.log.error("activate seq=\(selected.seq) failed: \(error.localizedDescription, privacy: .public)")
-            status = error.localizedDescription; Updates.discard(selected); return false
+            status = error.localizedDescription
+            Updates.refuse(selected.token, reason: error.localizedDescription)
+            app.refreshDelivery()
+            return false
         }
         switch result {
         case .applied:
@@ -294,7 +304,9 @@ public final class ExactUpdates: ExactAppLifecycle {
             return false
         case .refused(let reason):
             Updates.log.error("activate seq=\(selected.seq) refused: \(reason, privacy: .public)")
-            status = reason; Updates.discard(selected)
+            status = reason
+            Updates.refuse(selected.token, reason: reason)
+            app.refreshDelivery()
             return false
         }
     }

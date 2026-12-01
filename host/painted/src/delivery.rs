@@ -69,6 +69,9 @@ pub trait Store {
     fn prepare_activation(&self) -> Result<Option<Selection>, String>;
     /// Commit the exact entry and sequence accepted by the host.
     fn commit_activation(&mut self, entry: Option<String>, seq: u64) -> Result<(), String>;
+    /// Record a live activation refusal (`deliveryActivate()` / `immediate`)
+    /// without changing the running generation or staged entry (#2470).
+    fn activation_refused(&mut self, _seq: u64, _why: &str) {}
     /// Candidate stream facts, before the live store changes.
     fn staged_stream_into(&self, delivery: &mut Delivery);
     /// Copy the latest delivery facts into the runner.

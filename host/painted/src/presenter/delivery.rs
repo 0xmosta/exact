@@ -499,136 +499,158 @@ impl<D: DataSource> Presenter<D> {
         let Some(updates) = self.updates.as_ref() else {
             return Ok(false);
         };
-        let Some(candidate) = updates.prepare_activation().map_err(HostError::Asset)? else {
-            return Ok(false);
+        let candidate = match updates.prepare_activation() {
+            Ok(Some(candidate)) => candidate,
+            Ok(None) => return Ok(false),
+            Err(why) => {
+                if let Some(u) = self.updates.as_mut() {
+                    u.activation_refused(0, &why);
+                }
+                self.sync_delivery();
+                return Err(HostError::Asset(why));
+            }
         };
-        let pair =
-            crate::delivery::Module::prepare(&candidate.assets, &candidate.names, &self.compat)
+        let seq = candidate.seq;
+        let result = (|| -> Result<bool, HostError> {
+            let updates = self.updates.as_ref().expect("checked in activate_update");
+            let pair =
+                crate::delivery::Module::prepare(&candidate.assets, &candidate.names, &self.compat)
+                    .map_err(HostError::Asset)?;
+            let decoded = Plan::decode(&candidate.plan).map_err(HostError::Plan)?;
+            crate::delivery::within_linked(
+                &candidate.plan,
+                pair.as_ref().map(|pair| pair.receipt.as_str()),
+                &self.compat,
+            )
+            .map_err(HostError::Unlinked)?;
+            if pair.is_some() && self.host.runner().has_pending() {
+                return Err(HostError::RequestsPending);
+            }
+            (candidate.verify_assets)().map_err(HostError::Asset)?;
+            let module = pair
+                .map(|pair| pair.read(&candidate.assets))
+                .transpose()
                 .map_err(HostError::Asset)?;
-        let decoded = Plan::decode(&candidate.plan).map_err(HostError::Plan)?;
-        crate::delivery::within_linked(
-            &candidate.plan,
-            pair.as_ref().map(|pair| pair.receipt.as_str()),
-            &self.compat,
-        )
-        .map_err(HostError::Unlinked)?;
-        if pair.is_some() && self.host.runner().has_pending() {
-            return Err(HostError::RequestsPending);
-        }
-        (candidate.verify_assets)().map_err(HostError::Asset)?;
-        let module = pair
-            .map(|pair| pair.read(&candidate.assets))
-            .transpose()
-            .map_err(HostError::Asset)?;
-        let assets = Assets::selected(self.assets.root().to_path_buf(), candidate.assets.clone());
-        let candidate_dir = candidate.dir.clone();
-        let text = TextEngine::shared_for_assets(&decoded, &assets);
-        let mut delivery = self.host.runner().delivery().with_compat(&self.compat);
-        updates.status_into(&mut delivery);
-        updates.staged_stream_into(&mut delivery);
-        delivery.seq = candidate.seq;
-        delivery.staged = false;
-        let kept = self.focus_place();
-        let mut carried = self.host.carry();
-        let data = self.prepare_logic(
-            &candidate.plan,
-            data,
-            module.as_ref(),
-            &text,
-            &mut carried,
-            &delivery,
-            false,
-        )?;
-        let (mut host, error) = exact_runner::time::launching_with(
-            exact_runner::time::Launch {
-                preferences: Some(self.host.runner().viewport().preferences),
-                time: Some(self.host.runner().wall_time()),
-                place: Some(self.host.runner().place().clone()),
-                page: Some(self.candidate_page()),
-                ..exact_runner::time::Launch::NONE
-            },
-            || {
-                Host::boot_candidate(
-                    &candidate.plan,
-                    data,
-                    Box::new(Measurer(text.clone())),
-                    self.viewport.0,
-                    self.viewport.1,
-                    Some(&carried),
-                    Some(delivery),
-                )
-            },
-        )?;
-        if let Some(error) = error {
-            return Err(HostError::Layout(error));
-        }
-        // The replacement keeps the session's budget from its own boot (LLP 1123 D6)
-        if self.host.marks_acts() {
-            host.mark_inputs();
-        }
-        self.restore_time(&mut host)?;
-        let mut images = self.images.candidate(assets.clone());
-        if !images.prepare_metadata(host.kernel(), &host.preorder(), Duration::from_secs(1)) {
-            return Err(HostError::Layout(
-                "selected image metadata did not finish preparing".into(),
+            let assets =
+                Assets::selected(self.assets.root().to_path_buf(), candidate.assets.clone());
+            let candidate_dir = candidate.dir.clone();
+            let text = TextEngine::shared_for_assets(&decoded, &assets);
+            let mut delivery = self.host.runner().delivery().with_compat(&self.compat);
+            updates.status_into(&mut delivery);
+            updates.staged_stream_into(&mut delivery);
+            delivery.seq = candidate.seq;
+            delivery.staged = false;
+            let kept = self.focus_place();
+            let mut carried = self.host.carry();
+            let data = self.prepare_logic(
+                &candidate.plan,
+                data,
+                module.as_ref(),
+                &text,
+                &mut carried,
+                &delivery,
+                false,
+            )?;
+            let (mut host, error) = exact_runner::time::launching_with(
+                exact_runner::time::Launch {
+                    preferences: Some(self.host.runner().viewport().preferences),
+                    time: Some(self.host.runner().wall_time()),
+                    place: Some(self.host.runner().place().clone()),
+                    page: Some(self.candidate_page()),
+                    ..exact_runner::time::Launch::NONE
+                },
+                || {
+                    Host::boot_candidate(
+                        &candidate.plan,
+                        data,
+                        Box::new(Measurer(text.clone())),
+                        self.viewport.0,
+                        self.viewport.1,
+                        Some(&carried),
+                        Some(delivery),
+                    )
+                },
+            )?;
+            if let Some(error) = error {
+                return Err(HostError::Layout(error));
+            }
+            // The replacement keeps the session's budget from its own boot (LLP 1123 D6)
+            if self.host.marks_acts() {
+                host.mark_inputs();
+            }
+            self.restore_time(&mut host)?;
+            let mut images = self.images.candidate(assets.clone());
+            if !images.prepare_metadata(host.kernel(), &host.preorder(), Duration::from_secs(1)) {
+                return Err(HostError::Layout(
+                    "selected image metadata did not finish preparing".into(),
+                ));
+            }
+            if let Some(reason) = assets.take_refusal() {
+                return Err(HostError::Asset(reason));
+            }
+            let shaders = self
+                .surfaces
+                .prepare_shaders(&self.compat, &assets)
+                .map_err(HostError::Asset)?;
+            let updates = self.updates.as_mut().unwrap();
+            self.surfaces
+                .activate_shaders(shaders, || {
+                    updates.commit_activation(candidate.entry, candidate.seq)
+                })
+                .map_err(HostError::Asset)?;
+            self.updates.as_mut().unwrap().boot_started();
+            // The reader's next drawing blesses the generation now counted.
+            self.blessed = false;
+            self.reader_drew_after_paint = false;
+            let faults = self.host.runner().faults().clone();
+            host.install_presence();
+            self.host = host;
+            self.host.runner_mut().share_faults(&faults);
+            // The old executor lets go of everything, then says which uploads had
+            // begun to go out; the rest never left (LLP 1016.000 D10).
+            self.executor.forget(|_| false);
+            let started = self.executor.let_go_started(|_| false);
+            self.executor = self.host.executor_with(self.start_executor);
+            self.host.runner_mut().uploads_started(&started);
+            self.replaced();
+            if self.display.new_session() {
+                self.painted = false;
+            }
+            self.activation_failed = None;
+            self.module = module;
+            self.text = text.clone();
+            self.brush.text = text;
+            self.assets = assets;
+            images.enable_decode();
+            images.fit(self.viewport, self.brush.scale);
+            self.images = images;
+            self.packages_publish_to_images();
+            self.restore_focus(kept);
+            self.pointer = None;
+            // The reader opens sounds, videos and pages by path: it resolves
+            // them again under the generation now running (LLP 1030.006 D1).
+            crate::delivery::set_reader_root(candidate_dir.clone());
+            self.request(super::Request::Assets(
+                candidate_dir
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_default(),
             ));
+            self.host.log("exact update: activated the staged bundle");
+            // The update is the newest candidate: one that waited does not apply.
+            self.supersede();
+            self.sync_delivery();
+            self.after_commit();
+            Ok(true)
+        })();
+        if let Err(err) = &result {
+            if !matches!(err, HostError::PreparingModule | HostError::RequestsPending) {
+                if let Some(u) = self.updates.as_mut() {
+                    u.activation_refused(seq, &err.to_string());
+                }
+                self.sync_delivery();
+            }
         }
-        if let Some(reason) = assets.take_refusal() {
-            return Err(HostError::Asset(reason));
-        }
-        let shaders = self
-            .surfaces
-            .prepare_shaders(&self.compat, &assets)
-            .map_err(HostError::Asset)?;
-        let updates = self.updates.as_mut().unwrap();
-        self.surfaces
-            .activate_shaders(shaders, || {
-                updates.commit_activation(candidate.entry, candidate.seq)
-            })
-            .map_err(HostError::Asset)?;
-        self.updates.as_mut().unwrap().boot_started();
-        // The reader's next drawing blesses the generation now counted.
-        self.blessed = false;
-        self.reader_drew_after_paint = false;
-        let faults = self.host.runner().faults().clone();
-        host.install_presence();
-        self.host = host;
-        self.host.runner_mut().share_faults(&faults);
-        // The old executor lets go of everything, then says which uploads had
-        // begun to go out; the rest never left (LLP 1016.000 D10).
-        self.executor.forget(|_| false);
-        let started = self.executor.let_go_started(|_| false);
-        self.executor = self.host.executor_with(self.start_executor);
-        self.host.runner_mut().uploads_started(&started);
-        self.replaced();
-        if self.display.new_session() {
-            self.painted = false;
-        }
-        self.activation_failed = None;
-        self.module = module;
-        self.text = text.clone();
-        self.brush.text = text;
-        self.assets = assets;
-        images.enable_decode();
-        images.fit(self.viewport, self.brush.scale);
-        self.images = images;
-        self.packages_publish_to_images();
-        self.restore_focus(kept);
-        self.pointer = None;
-        // The reader opens sounds, videos and pages by path: it resolves
-        // them again under the generation now running (LLP 1030.006 D1).
-        crate::delivery::set_reader_root(candidate_dir.clone());
-        self.request(super::Request::Assets(
-            candidate_dir
-                .map(|d| d.display().to_string())
-                .unwrap_or_default(),
-        ));
-        self.host.log("exact update: activated the staged bundle");
-        // The update is the newest candidate: one that waited does not apply.
-        self.supersede();
-        self.sync_delivery();
-        self.after_commit();
-        Ok(true)
+        result
     }
 
     /// Commit changed store facts to the delivery resource (LLP 1030 D7).

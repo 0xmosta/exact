@@ -66,6 +66,9 @@ impl Store for Updates {
     fn commit_activation(&mut self, entry: Option<String>, seq: u64) -> Result<(), String> {
         Updates::commit_activation(self, &exact_update::Generation { entry, seq })
     }
+    fn activation_refused(&mut self, seq: u64, why: &str) {
+        Updates::activation_refused(self, seq, why);
+    }
     fn staged_stream_into(&self, delivery: &mut Delivery) {
         Updates::staged_stream_into(self, delivery);
     }

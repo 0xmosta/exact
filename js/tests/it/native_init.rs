@@ -47,3 +47,19 @@ fn a_native_call_at_the_top_level_is_refused_and_reaches_no_module() {
     assert_eq!(text(m.answer(&mut s, "inside", &[])), "{\"ok\":true}");
     assert_eq!(calls.load(Ordering::SeqCst), 1, "made inside an answer");
 }
+
+#[test]
+fn a_native_call_during_candidate_validation_defers_instead_of_refusing() {
+    let mut m = Module::new(HBC.to_vec(), "test.native-init", "");
+    m.set_budget_ms(f64::INFINITY);
+    m.bind(&contract::compile(SRC).unwrap());
+    // Validation runs before the host adopts its live app native module (#2470):
+    // `native.call` must defer like bake instead of failing with NotSupportedError.
+    m.activate_for_validation().unwrap();
+    let mut s = Store::new("", Vec::<(String, Vec<u8>)>::new());
+    let answer = m.answer(&mut s, "inside", &[]);
+    assert!(
+        matches!(answer, Err(DataError::DeferredAtBake { .. })),
+        "expected DeferredAtBake during candidate validation, got {answer:?}"
+    );
+}

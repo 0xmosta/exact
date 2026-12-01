@@ -344,7 +344,11 @@ pub fn refuse(token: u64, len: usize) -> u32 {
     let mut client = lock(&CLIENT);
     let mut g = lock(&GENERATIONS);
     if g.candidate.as_ref().is_some_and(|p| p.token == token) {
-        g.candidate = None;
+        let p = g.candidate.take().unwrap();
+        if let Some(client) = client.as_mut() {
+            let status = client.refuse_activation(p.selection.generation.seq, &why);
+            lock(&SNAPSHOT).status = Some(status);
+        }
         return 0;
     }
     if g.live.as_ref().is_some_and(|p| p.token == token) {
@@ -989,6 +993,34 @@ mod tests {
         assert_eq!(delivery.stream, "embedded");
         assert_eq!(delivery.seq, 0);
         assert!(take_note().unwrap().contains("booted entry zero"));
+
+        // Refusing a prepared activation candidate records refusedReason/refusedSeq in SNAPSHOT (#2470).
+        let plan_v2 = b"plan-v2";
+        let outcome = lock(&CLIENT).as_mut().unwrap().check(&mut |url| {
+            Ok(if url.ends_with("exact.json") {
+                head(2, plan_v2)
+            } else {
+                plan_v2.to_vec()
+            })
+        });
+        assert!(matches!(
+            outcome,
+            exact_update::Outcome::Staged { seq: 2, .. }
+        ));
+        let _ = prepare();
+        let token = lock(&GENERATIONS).candidate.as_ref().unwrap().token;
+        let reason = b"boot: Runner(Data { resource: \"hello\" })";
+        unsafe {
+            std::ptr::copy_nonoverlapping(reason.as_ptr(), input(reason.len()), reason.len());
+        }
+        assert_eq!(refuse(token, reason.len()), 0);
+        assert!(lock(&GENERATIONS).candidate.is_none());
+        let mut after_refusal = Delivery::default();
+        status_into(&mut after_refusal);
+        assert_eq!(after_refusal.refused_reason, "boot");
+        assert_eq!(after_refusal.refused_seq, 2);
+        assert!(after_refusal.staged);
+
         *lock(&CLIENT) = None;
         let _ = std::fs::remove_dir_all(base);
     }

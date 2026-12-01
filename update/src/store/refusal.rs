@@ -90,3 +90,35 @@ pub(crate) fn classify(why: &str, seq: u64) -> Refusal {
     };
     Refusal { reason, seq }
 }
+
+/// Map a live activation (`deliveryActivate()` / `immediate`) refusal string
+/// into a stable non-leaking code (#2470).
+pub(crate) fn classify_activation(why: &str, seq: u64) -> Refusal {
+    let classified = classify(why, seq);
+    if classified.reason != "refused" {
+        return classified;
+    }
+    let lower = why.to_ascii_lowercase();
+    let reason = if lower.contains("unlinked")
+        || lower.contains("disabled in this binary")
+        || lower.contains("not linked")
+        || lower.contains("module pair")
+        || lower.contains("incompatible")
+    {
+        "incompatible"
+    } else if lower.contains("incomplete") || lower.contains("asset") {
+        "corrupt"
+    } else if lower.contains("boot")
+        || lower.contains("runner")
+        || lower.contains("layout")
+        || lower.contains("plan")
+        || lower.contains("candidate")
+        || lower.contains("module")
+        || lower.contains("data")
+    {
+        "boot"
+    } else {
+        "refused"
+    };
+    Refusal { reason, seq }
+}

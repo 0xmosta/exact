@@ -234,6 +234,13 @@ impl Updates {
         Ok(())
     }
 
+    /// Record a live activation refusal (`deliveryActivate()` / `immediate`)
+    /// and refresh cached delivery facts without touching the staged entry.
+    pub fn activation_refused(&mut self, seq: u64, why: &str) {
+        let status = lock(&self.client).refuse_activation(seq, why);
+        *lock(&self.status) = status;
+    }
+
     /// What the store has to say, into a runner's delivery facts (LLP 1030
     /// D7): the stream, the running and embedded `seq`, whether an entry is
     /// staged, the sunset; the binary's own facts are left as they were.
