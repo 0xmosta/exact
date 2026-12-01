@@ -1,7 +1,7 @@
 import { leaving, live, liveChildren, viewChildren, viewParent } from "./lists.js";
 import { placeTabBar, inFlow } from "./tab-bar.js";
 import { fold, foldColumns, launched, onFold, launchLocation, launchVisits } from "./environment.js";
-import { contentScroller, offerPage, projected } from "./page-scroll.js";
+import { contentScroller, offerPage, ownPosition, projected } from "./page-scroll.js";
 import { agentParameters } from "./agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
@@ -349,7 +349,7 @@ export function splitOf([route]) {
   const said = route?.getAttribute("navigationSplit"), explicit = splitWidth(said), named = explicit > 0;
   const asked = named || said === "split" || !!ownPlaceholder(route);
   const found = route && said !== "none" && !sheet(route) ? pushingList(route) : null;
-  const placed = asked && route && said !== "none" && !sheet(route) && /^(absolute|fixed)$/.test(getComputedStyle(route).position);
+  const placed = asked && route && said !== "none" && !sheet(route) && /^(absolute|fixed)$/.test(ownPosition(route));
   const atFold = placed ? foldColumns(route) : null;
   const width = atFold ? atFold.list : placed && wide() ? named ? explicit : 320 : 0;
   if (route && found && (width || splitLists.has(route))) {

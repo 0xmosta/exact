@@ -6,6 +6,8 @@ task: On the web, the scroll bar sat inside the buttons Safari puts beside a clo
 
 Every route scrolled inside its own box, so Safari drew that box's scroll bar inside its side buttons, where the page's own scroll bar runs at the window's edge. The same box kept the HDR pictures standard: on the Duo a picture glowed in a plain page and in an isolated or clipped box, but not inside an `overflow-y: scroll` box, which is how the gallery nested them. Neither showed in Chromium, and the gallery had no way to ask for the page's scroller short of rebuilding its routes around `scroll document`.
 
+Later the same day: with nothing open on a narrow window, the list scrolled the page, and widened past 840 points it never split again. The page's route is in flow while it scrolls the page, which the shell forces with `position: relative !important`, and the split asks for a route positioned `absolute` or `fixed`, read from the route as laid out. Exact now reads the route's own position, the one it had when it began to scroll the page.
+
 ### Lean in
 
 The web host now scrolls the page with a route's own scroller where the window shows that route alone and the route is its bar, boxes above the scroller and the scroller (LLP 1048.003 D4). The bar and the Images section's range bar stay under the window's top as the pictures scroll beneath them, and a push, Back, a resize into a split and back keep each route's place. Nothing in the gallery changed.

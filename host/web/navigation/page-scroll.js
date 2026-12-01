@@ -9,8 +9,8 @@
 export const PAGE = "data-exact-page-scroller";
 /** Marks a box between a page route's bar and its scroller, which stays under the bar as the page scrolls. */
 const HELD = "data-exact-page-held";
-/** Each top-level navigation root's offer from its last projection: `{ route, scroller, held }`, `held` null where the
- * route does not lay out as the page's. */
+/** Each top-level navigation root's offer from its last projection: `{ route, scroller, held, position }`, `held` null
+ * where the route does not lay out as the page's, `position` the route's own (`ownPosition`). */
 const offers = new Map();
 /** The runtime's marker, which a projection that changed an offer runs again (`projected`), since a projection follows
  * a resize, a fold or a transition's end as well as a commit; and whether one changed since. */
@@ -88,10 +88,17 @@ export function offerPage(nav, route) {
   }
   // Measures a scroller that is not the page's yet: as the page's, it is as tall as its content, and stays so
   if (!scroller.hasAttribute(PAGE) || was?.scroller !== scroller) {
-    const offer = { route, scroller, held: measure(route, scroller) };
+    const offer = { route, scroller, held: measure(route, scroller), position: was?.route === route ? was.position : getComputedStyle(route).position };
     changed ||= was?.route !== route || was.scroller !== scroller || !was.held !== !offer.held;
     offers.set(nav, offer);
   }
+}
+
+/** The position `route`'s own styles give it. The route that scrolls the page is in flow while it does (the shell's
+ * `data-exact-frame` rule), so it is the one it had when it was offered, which decides, as it would without the page,
+ * whether the route's stack splits as the window widens (routes.js `splitOf`). */
+export function ownPosition(route) {
+  return holding?.route === route ? holding.position : getComputedStyle(route).position;
 }
 
 /** The offer to make the page's, `{ route, scroller }`, unless the app owns its scroller's offsets (`owns`); its held
