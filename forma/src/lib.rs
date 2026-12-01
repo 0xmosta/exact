@@ -438,14 +438,15 @@ fn contrast(design: &Design, tokens: &[Checked], tuples: usize, vocab: &Vocab) -
 /// Tuple `tuple`'s modes off their defaults, `axis=value`, the first axis
 /// most significant.
 fn modes_of(design: &Design, tuple: usize) -> String {
+    let axes = design.tuple_axes();
     let mut rest = tuple;
-    let mut out = vec![String::new(); design.axes.len()];
-    for (i, a) in design.axes.iter().enumerate().rev() {
-        let n = a.values.len().max(1);
+    let mut out = vec![String::new(); axes.len()];
+    for (i, (name, values)) in axes.iter().enumerate().rev() {
+        let n = values.len().max(1);
         let v = rest % n;
         rest /= n;
         if v != 0 {
-            out[i] = format!("{}={}", a.name.value, a.values[v]);
+            out[i] = format!("{name}={}", values[v]);
         }
     }
     out.retain(|m| !m.is_empty());

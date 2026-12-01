@@ -15,6 +15,6 @@ theme
     when density=default: #111
     when density=compact: #222
   unknown = #000
-    when contrast=more: #111
+    when elevation=high: #111
     when density=tight: #111
     when density=compact density=compact: #111

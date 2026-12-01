@@ -42,15 +42,13 @@ pub(super) fn refused(file: &str, all: Vec<exact_forma::Diagnostic>) -> Value {
 }
 
 /// Tuple `tuple`'s modes, `{axis: value}`, the first axis most significant.
-pub(super) fn modes_of(axes: &[exact_forma::Axis], tuple: usize) -> Value {
+pub(super) fn modes_of(design: &exact_forma::Design, tuple: usize) -> Value {
+    let axes = design.tuple_axes();
     let mut rest = tuple;
     let mut out = vec![(String::new(), String::new()); axes.len()];
-    for (i, a) in axes.iter().enumerate().rev() {
-        out[i] = (
-            a.name.value.clone(),
-            a.values[rest % a.values.len()].clone(),
-        );
-        rest /= a.values.len();
+    for (i, (name, values)) in axes.iter().enumerate().rev() {
+        out[i] = ((*name).to_owned(), values[rest % values.len()].to_owned());
+        rest /= values.len();
     }
     Value::Object(out.into_iter().map(|(a, v)| (a, json!(v))).collect())
 }

@@ -400,9 +400,8 @@ impl Sink for Lowering<'_, '_> {
             .any(|e| e.span == span && e.message.contains(text))
     }
     fn plan(&mut self, entries: &[ThemeEntry], folding: &forma::Folding) {
-        for axis in &folding.design.axes {
-            let values: Vec<&str> = axis.values.iter().map(String::as_str).collect();
-            self.l.b.axis(&axis.name.value, &values);
+        for (name, values) in folding.design.tuple_axes() {
+            self.l.b.axis(name, &values);
         }
         // D7's retention: what the view may name, every role override, and
         // in an app that can name a token outside its views (generated

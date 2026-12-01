@@ -87,11 +87,11 @@ pub(crate) fn contexts(f: &Folding) -> Vec<Context> {
 
 /// Tuple `tuple`'s value of every axis, the first axis slowest.
 fn modes(f: &Folding, mut tuple: usize) -> Vec<(String, String)> {
-    let axes = &f.design.axes;
+    let axes = f.design.tuple_axes();
     let mut out = vec![(String::new(), String::new()); axes.len()];
-    for (i, a) in axes.iter().enumerate().rev() {
-        let n = a.values.len().max(1);
-        out[i] = (a.name.value.clone(), a.values[tuple % n].clone());
+    for (i, (name, values)) in axes.iter().enumerate().rev() {
+        let n = values.len().max(1);
+        out[i] = ((*name).to_owned(), values[tuple % n].to_owned());
         tuple /= n;
     }
     out

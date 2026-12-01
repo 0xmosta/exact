@@ -201,9 +201,14 @@ impl Parser {
                             span: name_span,
                         });
                     }
-                    "prefers-reduced-motion"
-                    | "prefers-contrast"
-                    | "prefers-reduced-transparency" => {
+                    "prefers-contrast" => {
+                        return Err(SyntaxError {
+                            id: "syntax-media",
+                            message: "`@media (prefers-contrast: ...)` is not supported: write `when contrast=more:` on tokens in `app.forma`, or read `exactViewport().preferences.contrast` for behavior".into(),
+                            span: name_span,
+                        });
+                    }
+                    "prefers-reduced-motion" | "prefers-reduced-transparency" => {
                         return Err(SyntaxError {
                             id: "syntax-media",
                             message: format!(

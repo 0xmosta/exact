@@ -661,3 +661,78 @@ fn a_mode_boundarys_implied_colour_is_not_authored() {
         assert_eq!(said(&host, "bound-under"), written(v), "after {v}");
     }
 }
+
+#[test]
+fn when_contrast_more_emits_pure_css_media_query_and_composes_with_axes() {
+    let contrast_only = r#"forma hi
+
+theme
+  surface.card = light-dark(#f0f0f0, #1c1c1e)
+    when contrast=more: light-dark(#ffffff, #000000)
+  brand = #c8102e
+"#;
+    let out = emitted(
+        "contrast-only",
+        contrast_only,
+        "component App\n  view\n    column background-color=\"surface.card\"\n      text \"hi\" color=\"brand\"\n",
+    );
+    assert!(
+        !out.js.contains("modes.js") && !out.js.contains("$modes("),
+        "contrast-only release build needs zero modes.js runtime: {}",
+        out.js
+    );
+    assert!(
+        out.css.contains("background-color:var(--x-surface-card)"),
+        "{}",
+        out.css
+    );
+    assert!(
+        out.css
+            .contains(":root{--x-surface-card:light-dark(#f0f0f0ff, #1c1c1eff);}"),
+        "{}",
+        out.css
+    );
+    assert!(
+        out.css.contains(
+            "@media (prefers-contrast: more){:root{--x-surface-card:light-dark(#ffffffff, #000000ff);}}"
+        ),
+        "{}",
+        out.css
+    );
+
+    let combined = r#"forma hi
+
+axes
+  dark-style = black | dim  under scheme=dark
+
+theme
+  surface.card = light-dark(#f0f0f0, #000000)
+    when dark-style=dim: light-dark(#f0f0f0, #15202b)
+    when contrast=more: light-dark(#ffffff, #000000)
+    when dark-style=dim contrast=more: light-dark(#ffffff, #0a1018)
+"#;
+    let out = emitted(
+        "contrast-with-axes",
+        combined,
+        "component App\n  view\n    column background-color=\"surface.card\"\n      text \"hi\"\n",
+    );
+    assert!(
+        out.js
+            .contains("$modes([[\"dark-style\",[\"black\",\"dim\"]]]"),
+        "modes.js receives app axes only, never host trait contrast: {}",
+        out.js
+    );
+    assert!(!out.js.contains("\"contrast\""), "{}", out.js);
+    assert!(
+        out.css
+            .contains("@media (prefers-contrast: more){:root,[data-x-modes=\"dark-style=black\"]{"),
+        "{}",
+        out.css
+    );
+    assert!(
+        out.css
+            .contains("[data-x-modes=\"dark-style=dim\"]{--x-surface-card:"),
+        "{}",
+        out.css
+    );
+}

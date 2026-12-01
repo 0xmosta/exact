@@ -120,3 +120,71 @@ fn corpus() {
     assert!(count > 10, "the corpus is {count} files");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn when_contrast_more_folds_and_checks_without_declaring_contrast_axis() {
+    let vocab = vocab();
+    // Contrast-only design: two tuples (no-preference, more); transitive refs follow.
+    let src = r#"forma hi
+
+theme
+  surface.card = light-dark(#f0f0f0, #1c1c1e)
+    when contrast=more: light-dark(#ffffff, #000000)
+  ink.muted = light-dark(#767676, #8e8e93)  pair=surface.card
+    when contrast=more: light-dark(#111111, #ffffff)
+  surface.tint = color-mix(in srgb, surface.card 80%, #0000ff)
+"#;
+    let folding = check(src, &vocab).expect("contrast=more should check");
+    assert_eq!(folding.tuples, 2);
+    assert!(folding.design.has_contrast());
+    assert!(folding.design.axes.is_empty());
+    let card = folding
+        .tokens
+        .iter()
+        .find(|t| t.name == "surface.card")
+        .unwrap();
+    assert_ne!(card.values[0], card.values[1]);
+    let tint = folding
+        .tokens
+        .iter()
+        .find(|t| t.name == "surface.tint")
+        .unwrap();
+    assert_ne!(
+        tint.values[0], tint.values[1],
+        "transitive reference inherits contrast slice"
+    );
+
+    // Composes with an `under scheme=dark` app axis (2 × 2 = 4 tuples).
+    let combined = r#"forma hi
+
+axes
+  dark-style = black | dim  under scheme=dark
+
+theme
+  surface.card = light-dark(#f0f0f0, #000000)
+    when dark-style=dim: light-dark(#f0f0f0, #161e27)
+    when contrast=more: light-dark(#ffffff, #000000)
+    when dark-style=dim contrast=more: light-dark(#ffffff, #0a1018)
+"#;
+    let folding = check(combined, &vocab).expect("combined axis + contrast=more should check");
+    assert_eq!(folding.tuples, 4);
+    let card = &folding.tokens[0];
+    assert_eq!(card.values[2].css(), "light-dark(#f0f0f0ff, #161e27ff)");
+    assert_eq!(card.values[3].css(), "light-dark(#ffffffff, #0a1018ff)");
+
+    // Unsupported contrast values and declaring `contrast` in `axes` are refused.
+    let bad_val = "forma hi\n\ntheme\n  ink = #111111\n    when contrast=less: #222222\n";
+    let errs = check(bad_val, &vocab).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.id == "forma-unknown-axis" && e.message.contains("when contrast=more:")),
+        "{errs:?}"
+    );
+    let bad_axis = "forma hi\n\naxes\n  contrast = normal | high\n\ntheme\n  ink = #111111\n";
+    let errs = check(bad_axis, &vocab).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.id == "forma-axis-host" && e.message.contains("when contrast=more:")),
+        "{errs:?}"
+    );
+}

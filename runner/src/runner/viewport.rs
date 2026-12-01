@@ -94,15 +94,23 @@ impl<D: DataSource> Runner<D> {
             viewport,
             SOURCE,
             |r, _, readers| {
+                let prev_window = r.ids.theme.window;
+                let contrast_moved = r.sync_contrast_window();
                 let result = r.recommit(readers, "preferences").and_then(|receipt| {
-                    if (bold || appearance) && receipt.is_none() {
+                    if (bold || appearance || contrast_moved) && receipt.is_none() {
                         r.commit_again(Vec::new(), "appearance").map(Some)
                     } else {
                         Ok(receipt)
                     }
                 });
-                if bold && result.is_err() {
-                    let _ = r.kernel.set_bold_text(!preferences.bold_text);
+                if result.is_err() {
+                    if bold {
+                        let _ = r.kernel.set_bold_text(!preferences.bold_text);
+                    }
+                    if contrast_moved {
+                        r.ids.theme.window = prev_window;
+                        r.ids.theme.moved = true;
+                    }
                 }
                 result
             },

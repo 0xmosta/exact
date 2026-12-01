@@ -508,9 +508,9 @@ fn names(text: &str, name: &str) -> bool {
 /// Tuple `k`'s modes, as the design orders its axes.
 fn modes_of(f: &Folding, mut k: usize) -> Vec<(String, String)> {
     let mut modes = Vec::new();
-    for axis in f.design.axes.iter().rev() {
-        let n = axis.values.len().max(1);
-        modes.push((axis.name.value.clone(), axis.values[k % n].to_string()));
+    for (name, values) in f.design.tuple_axes().into_iter().rev() {
+        let n = values.len().max(1);
+        modes.push((name.to_owned(), values[k % n].to_owned()));
         k /= n;
     }
     modes.reverse();

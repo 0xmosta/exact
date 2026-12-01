@@ -463,7 +463,7 @@ pub fn map(
     }
     // A text shadow is a colour channel a mode boundary writes again: a row
     // that read a token says so, as the colour map's does (`$th`, modes.js).
-    let read = if id == StyleId::TextShadow && crate::modes::active(plan) {
+    let read = if id == StyleId::TextShadow && crate::modes::runtime(plan) {
         "((globalThis.exact??={}).$th=1,M[v.trim()])"
     } else {
         "M[v.trim()]"

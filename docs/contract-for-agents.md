@@ -8662,7 +8662,12 @@ or summary between its `header` and the list sits on the list's grey (LLP 1116.0
 `background-color` on the route, or on that content, wins. One on the list itself is its
 ground around the cards, which keep theirs: `transparent` shows what lies behind it, such
 as an `aria-hidden` `svg` at `z-index=-1` (LLP 1084 §6.5). A brand colour
-the platform has no role for is the one place for a literal.
+the platform has no role for is the one place for a literal. For custom Increased
+Contrast variants on app tokens in `app.forma`, write `when contrast=more: <value>`
+on the token (combinable with declared app axes such as `when dark-style=dim contrast=more:`;
+`contrast` is a read-only host trait, so never declare it in `axes`, `setMode`, or `-exact-mode`).
+On the web it lowers to `@media (prefers-contrast: more)` CSS custom properties; on native
+hosts it follows the OS Increased Contrast preference automatically (LLP 1121 D5).
 
 **Type: say a heading, not a size.** Body text is the platform's body size
 already (the root font size: Dynamic Type's body on iOS, 13 on the Mac, the

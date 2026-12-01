@@ -196,18 +196,14 @@ fn standalone(value: &exact_forma::Folded, vocab: &exact_forma::Vocab) -> String
 
 /// Each full tuple's key, `axis=value` by commas, in tuple order.
 fn tuple_keys(folding: &exact_forma::Folding) -> Vec<String> {
-    let axes = &folding.design.axes;
+    let axes = folding.design.tuple_axes();
     (0..folding.tuples)
         .map(|tuple| {
             let mut rest = tuple;
             let mut pins: Vec<String> = Vec::new();
-            for axis in axes.iter().rev() {
-                pins.push(format!(
-                    "{}={}",
-                    axis.name.value,
-                    axis.values[rest % axis.values.len()]
-                ));
-                rest /= axis.values.len();
+            for (name, values) in axes.iter().rev() {
+                pins.push(format!("{name}={}", values[rest % values.len()]));
+                rest /= values.len();
             }
             pins.reverse();
             pins.join(",")

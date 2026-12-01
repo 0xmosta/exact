@@ -573,3 +573,101 @@ fn an_unresolved_surface_retries_at_the_same_place() {
     runner.refresh_surface_colors();
     assert!(runner.take_surface_updates().is_empty());
 }
+
+#[test]
+fn when_contrast_more_follows_preferences_and_composes_with_app_axes() {
+    let forma = r#"forma hi
+
+axes
+  dark-style = black | dim  under scheme=dark
+
+theme
+  ink = light-dark(#444444, #bbbbbb)
+    when dark-style=dim: light-dark(#444444, #cccccc)
+    when contrast=more: light-dark(#000000, #ffffff)
+    when dark-style=dim contrast=more: light-dark(#000000, #eeeeee)
+"#;
+    let contract = r#"component App
+  state badAxis = "contrast"
+  action dim
+    setMode("dark-style", "dim")
+  action bad
+    setMode(badAxis, "more")
+  view
+    column
+      button press=dim testId="dim"
+        text "dim"
+      button press=bad testId="bad"
+        text "bad"
+      text "hello" color="ink" testId="label"
+"#;
+    // Literal `setMode("contrast", ...)` and `-exact-mode="contrast=..."` are refused at compile time.
+    let dir = crate::TempDir(
+        std::env::temp_dir().join(format!("exact2-contrast-refuse-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.forma"), forma).unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  action bad\n    setMode(\"contrast\", \"more\")\n  view\n    text \"x\"\n",
+    )
+    .unwrap();
+    assert!(contract::compile_path(&dir.join("app.contract")).is_err());
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  view\n    column -exact-mode=\"contrast=more\"\n      text \"x\"\n",
+    )
+    .unwrap();
+    assert!(contract::compile_path(&dir.join("app.contract")).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut r = boot(plan_with_design("contrast-more", contract, forma));
+    let label = view(&r, "label").unwrap();
+    let color_of = |r: &Runner<NoData>| r.kernel().node(label).unwrap().style.text_color;
+
+    // Default: dark-style=black, contrast=no-preference; `modes()` hides host trait `contrast`.
+    assert_eq!(r.modes(), vec![("dark-style".into(), "black".into())]);
+    assert_eq!(
+        color_of(&r),
+        exact_kernel::ColorValue::parse_light_dark("light-dark(#444444, #bbbbbb)").unwrap()
+    );
+
+    // Toggling Preferences.contrast to More re-evaluates themed rows in one commit.
+    let mut prefs = r.viewport().preferences;
+    prefs.contrast = crate::Contrast::More;
+    assert!(r.set_preferences(prefs).unwrap().is_some());
+    assert_eq!(
+        color_of(&r),
+        exact_kernel::ColorValue::parse_light_dark("light-dark(#000000, #ffffff)").unwrap()
+    );
+    assert_eq!(
+        r.forma().color("ink", crate::forma::Place::Node(label)),
+        exact_kernel::ColorValue::parse_light_dark("light-dark(#000000, #ffffff)")
+    );
+
+    // App mode `setMode("dark-style", "dim")` composes with live `Contrast::More`.
+    let dim_btn = view(&r, "dim").unwrap();
+    r.dispatch(dim_btn, Event::Press).unwrap();
+    assert_eq!(r.modes(), vec![("dark-style".into(), "dim".into())]);
+    assert_eq!(
+        color_of(&r),
+        exact_kernel::ColorValue::parse_light_dark("light-dark(#000000, #eeeeee)").unwrap()
+    );
+
+    // `setMode("contrast", ...)` and `set_mode("contrast", ...)` are refused.
+    assert!(r.set_mode("contrast", "more").is_err());
+    let bad_btn = view(&r, "bad").unwrap();
+    r.dispatch(bad_btn, Event::Press).unwrap();
+    assert!(r
+        .journal()
+        .any(|l| l.contains("setMode(\"contrast\", \"more\") refused")));
+
+    // Returning contrast to NoPreference restores dark-style=dim normal slice.
+    prefs.contrast = crate::Contrast::NoPreference;
+    assert!(r.set_preferences(prefs).unwrap().is_some());
+    assert_eq!(
+        color_of(&r),
+        exact_kernel::ColorValue::parse_light_dark("light-dark(#444444, #cccccc)").unwrap()
+    );
+}

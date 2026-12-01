@@ -621,7 +621,7 @@ fn theme_map(plan: &Plan) -> Option<String> {
         names.join(","),
         roles.join(","),
         // Whether a row read a token, which a mode boundary asks (modes.js).
-        match crate::modes::active(plan) {
+        match crate::modes::runtime(plan) {
             true => "v=>((globalThis.exact??={}).$th=1,v)",
             false => "v=>v",
         }

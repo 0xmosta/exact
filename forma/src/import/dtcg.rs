@@ -1047,9 +1047,14 @@ fn planned_unbounded(
     // no proposal can make it.
     for (a, vs) in &axes {
         if matches!(a.as_str(), "scheme" | "contrast" | "color-scheme") {
+            let hint = if a == "contrast" {
+                "write `when contrast=more:` on tokens instead"
+            } else {
+                "name it otherwise in the source"
+            };
             return Err(refuse(
                 "forma-import-axis",
-                format!("a mode `{a}` is the host's trait, not an app axis: name it otherwise in the source"),
+                format!("a mode `{a}` is the host's trait, not an app axis: {hint}"),
             ));
         }
         if let Some(have) = design.axes.iter().find(|x| x.name.value == *a) {

@@ -58,9 +58,12 @@ impl<D: DataSource> Runner<D> {
         theme::recorded(|| row.resolve_in(&self.plan, tuple)).0
     }
 
-    /// The window's app modes: each axis of the plan with its value.
+    /// The window's app modes: each declared app axis of the plan with its value.
     pub fn modes(&self) -> Vec<(String, String)> {
         self.modes_of(self.ids.theme.window)
+            .into_iter()
+            .filter(|(a, _)| a != "contrast")
+            .collect()
     }
 
     /// Tuple `tuple`'s modes: each axis of the plan with its value.
@@ -99,6 +102,10 @@ impl<D: DataSource> Runner<D> {
         }
         let mut seen = vec![false; axes.len()];
         for (axis, value) in pins {
+            // `contrast` is the host's trait, never set by `setMode` or `prefer mode` (LLP 1121 D5).
+            if *axis == "contrast" {
+                return None;
+            }
             let i = axes.iter().position(|(name, _)| name == axis)?;
             if std::mem::replace(&mut seen[i], true) {
                 return None;
@@ -123,6 +130,17 @@ impl<D: DataSource> Runner<D> {
         if let Some(tuple) = self.window_with(&pins) {
             self.set_window(tuple);
         }
+        self.sync_contrast_window();
+    }
+
+    /// Synchronize the window tuple's trailing `contrast` bit with `viewport.preferences.contrast` (LLP 1121 D5).
+    pub(super) fn sync_contrast_window(&mut self) -> bool {
+        if !crate::bridge::has_contrast(&self.plan) {
+            return false;
+        }
+        let bit = u32::from(self.viewport.preferences.contrast == crate::Contrast::More);
+        let next = (self.ids.theme.window & !1) | bit;
+        self.set_window(next)
     }
 
     /// Set the window's tuple, to be set again in the next visit.
@@ -284,6 +302,7 @@ impl<D: DataSource> Runner<D> {
             }
         };
         let modes = (self.modes_of(looks.tuple).into_iter())
+            .filter(|(a, v)| !(a == "contrast" && v == "no-preference"))
             .map(|(a, v)| format!("{a}={v}"))
             .collect::<Vec<_>>()
             .join(",");
@@ -334,6 +353,7 @@ impl<D: DataSource> Runner<D> {
         let modes = self
             .modes_of(row.tuple)
             .into_iter()
+            .filter(|(a, v)| !(a == "contrast" && v == "no-preference"))
             .map(|(a, v)| format!("{a}={v}"))
             .collect::<Vec<_>>()
             .join(",");
@@ -343,10 +363,12 @@ impl<D: DataSource> Runner<D> {
     /// The app modes `view`'s node is in, `[(axis, value)]` (LLP 1121 D5):
     /// the window's, overridden by the pins above it.
     pub fn modes_of_view(&self, view: exact_kernel::ViewId) -> Option<Vec<(String, String)>> {
-        self.tree
-            .as_ref()
-            .and_then(|t| t.tuple_of(view))
-            .map(|tuple| self.modes_of(tuple))
+        self.tree.as_ref().and_then(|t| t.tuple_of(view)).map(|t| {
+            self.modes_of(t)
+                .into_iter()
+                .filter(|(a, _)| a != "contrast")
+                .collect()
+        })
     }
 
     /// Every remembered instance view with its plan site and the plan's

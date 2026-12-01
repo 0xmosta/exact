@@ -244,14 +244,20 @@ const Retired = [];
 function tupleRules() {
   if (Rules) return Rules;
   Rules = new Map(); AccentRules = new Map();
+  const add = (r, suffix) => {
+    const m = /\[data-x-modes="([^"]*)"\]/.exec(r.selectorText ?? "");
+    if (!m) return;
+    const k = suffix ? (m[1] ? `${m[1]},${suffix}` : suffix) : m[1];
+    const a = /\[data-x-accent="([^"]*)"\]/.exec(r.selectorText);
+    if (a) AccentRules.set(`${k}|${a[1]}`, r); else Rules.set(k, r);
+  };
   for (const sheet of document.styleSheets ?? []) {
     let rules;
     try { rules = sheet.cssRules; } catch { continue; }
     for (const r of rules) {
-      const m = /\[data-x-modes="([^"]*)"\]/.exec(r.selectorText ?? "");
-      if (!m) continue;
-      const a = /\[data-x-accent="([^"]*)"\]/.exec(r.selectorText);
-      if (a) AccentRules.set(`${m[1]}|${a[1]}`, r); else Rules.set(m[1], r);
+      if (r.cssRules && /prefers-contrast:\s*more/.test(r.conditionText ?? "")) {
+        for (const inner of r.cssRules) add(inner, "contrast=more");
+      } else add(r, "");
     }
   }
   return Rules;
@@ -323,11 +329,15 @@ function setTokens(frame) {
     // The tint's override: the theme's `:root` rule, under an authored
     // `accent-color`'s redeclaration (LLP 1121 stage 5).
     if (t.root) { themeRule(t.prop)?.style.setProperty(t.prop, t.css[0]); continue; }
+    const appTuples = Axes.reduce((p, [, v]) => p * v.length, 1);
+    const hasContrast = t.css.length === appTuples * 2;
     t.css.forEach((css, i) => {
-      rules.get(tupleKey(i))?.style.setProperty(t.prop, css);
+      const base = tupleKey(hasContrast ? (i >> 1) : i);
+      const k = hasContrast && (i & 1) ? (base ? `${base},contrast=more` : "contrast=more") : base;
+      rules.get(k)?.style.setProperty(t.prop, css);
       // Its accent companion: the token's colour where it is one, else the
       // accent around (no companion, as the build writes none).
-      const companion = AccentRules.get(`${tupleKey(i)}|${t.prop}`)?.style;
+      const companion = AccentRules.get(`${k}|${t.prop}`)?.style;
       if (companion) { if (css.includes("--exact-accent")) companion.removeProperty("--exact-accent"); else companion.setProperty("--exact-accent", css); }
     });
   }

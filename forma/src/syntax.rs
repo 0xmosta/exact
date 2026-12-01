@@ -4,6 +4,11 @@
 use crate::lex::{self, Line};
 use crate::Diagnostic;
 
+/// The built-in read-only host trait `contrast` (LLP 1121 D5).
+pub const CONTRAST_AXIS: &str = "contrast";
+/// The two slices of [`CONTRAST_AXIS`]: default first, Increased Contrast second.
+pub const CONTRAST_VALUES: [&str; 2] = ["no-preference", "more"];
+
 /// A parsed design, before checking.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Design {
@@ -26,6 +31,35 @@ pub struct Design {
     /// (`post.contract#PostButton.radius`) or its short one
     /// (`PostButton.radius`), with a token's value and `when` lines.
     pub params: Vec<Token>,
+}
+
+impl Design {
+    /// Whether any token or param in this design varies by `when contrast=more:` (LLP 1121 D5).
+    pub fn has_contrast(&self) -> bool {
+        self.tokens.iter().chain(&self.params).any(|t| {
+            t.whens
+                .iter()
+                .any(|w| w.conds.iter().any(|(a, _)| a == CONTRAST_AXIS))
+        })
+    }
+
+    /// Declared app axes plus the built-in `contrast` host trait when any token uses it.
+    pub fn tuple_axes(&self) -> Vec<(&str, Vec<&str>)> {
+        let mut out: Vec<(&str, Vec<&str>)> = self
+            .axes
+            .iter()
+            .map(|a| {
+                (
+                    a.name.value.as_str(),
+                    a.values.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        if self.has_contrast() {
+            out.push((CONTRAST_AXIS, CONTRAST_VALUES.to_vec()));
+        }
+        out
+    }
 }
 
 /// Something with the place it was written.

@@ -149,6 +149,10 @@ impl<'a> Designs<'a> {
         }
     }
 
+    fn tuple_axes(&self) -> Vec<(&str, Vec<&str>)> {
+        self.app.as_ref().map_or_else(Vec::new, |d| d.tuple_axes())
+    }
+
     fn axes(&self) -> &[exact_forma::Axis] {
         self.app.as_ref().map_or(&[], |d| d.axes.as_slice())
     }
@@ -276,20 +280,22 @@ impl<'a> Designs<'a> {
     /// dark side's alone (the checker's `under_value`): the light side
     /// takes the most specific holding `when` naming none.
     fn value_in<'t>(&self, t: &'t exact_forma::Token, tuple: usize, dark: bool) -> &'t str {
-        let axes = self.axes();
+        let axes = self.tuple_axes();
         let mut rest = tuple;
         let mut chosen = vec![""; axes.len()];
-        for (i, a) in axes.iter().enumerate().rev() {
-            chosen[i] = &a.values[rest % a.values.len()];
-            rest /= a.values.len();
+        for (i, (_, values)) in axes.iter().enumerate().rev() {
+            chosen[i] = values[rest % values.len()];
+            rest /= values.len();
         }
         let holds = |(axis, v): &(String, String)| {
             axes.iter()
-                .position(|a| &a.name.value == axis)
+                .position(|(name, _)| name == axis)
                 .is_some_and(|i| chosen[i] == v)
         };
         let under = |(axis, _): &(String, String)| {
-            axes.iter().any(|a| &a.name.value == axis && a.under_dark)
+            self.axes()
+                .iter()
+                .any(|a| &a.name.value == axis && a.under_dark)
         };
         let holding: Vec<usize> = (0..t.whens.len())
             .filter(|&i| t.whens[i].conds.iter().all(holds))
@@ -421,7 +427,10 @@ impl<'a> Designs<'a> {
 
     /// The tuples the app's axes make, one when it has none.
     fn tuples(&self) -> usize {
-        self.axes().iter().map(|a| a.values.len().max(1)).product()
+        self.tuple_axes()
+            .iter()
+            .map(|(_, v)| v.len().max(1))
+            .product()
     }
 
     /// The base name every tuple's walk of `p`, on either side, reaches,

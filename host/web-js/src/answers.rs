@@ -64,7 +64,7 @@ impl<'a> Answers<'a> {
                 r.slices.len > 0
                     && matches!(crate::measures::kind(r), Some(Kind::Type | Kind::Family))
             }),
-            modes: crate::modes::active(plan),
+            modes: crate::modes::runtime(plan),
             slots,
             status,
             status_owners,

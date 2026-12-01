@@ -2,9 +2,12 @@
 //! mode key, the `under scheme=dark` rules and completeness, folding every
 //! token for every full app tuple as it goes.
 
+mod helpers;
 #[cfg(test)]
 mod influence_tests;
 mod pairs;
+
+use helpers::{number, same, Literal};
 
 use crate::bound::Walk;
 use crate::fold::{self, FoldError, Folded, Half, Named, Names};
@@ -413,7 +416,7 @@ impl<'a> Checker<'a> {
         for (i, axis) in design.axes.iter().enumerate() {
             match axis.name.value.as_str() {
                 "scheme" | "color-scheme" => self.at(&axis.name, "forma-axis-host", format!("`{}` is the host's trait, not an app axis: a token varies by it through `light-dark()` or a role (D5)", axis.name.value)),
-                "contrast" => self.at(&axis.name, "forma-axis-host", "`contrast` is the host's trait, not an app axis: system roles adapt to Increased Contrast on Apple platforms, and custom contrast variants are not supported in Forma (D5)"),
+                "contrast" => self.at(&axis.name, "forma-axis-host", "`contrast` is the host's trait, not an app axis: write `when contrast=more:` on a token (D5)"),
                 _ => {}
             }
             let mut values = HashMap::new();
@@ -440,15 +443,37 @@ impl<'a> Checker<'a> {
             tuples = tuples.saturating_mul(axis.values.len());
             self.radix.push(axis.values.len());
         }
+        if design.has_contrast() && !self.axes.contains_key(crate::syntax::CONTRAST_AXIS) {
+            let values = HashMap::from([("no-preference", 0), ("more", 1)]);
+            self.axes
+                .insert(crate::syntax::CONTRAST_AXIS, (design.axes.len(), values));
+            tuples = tuples.saturating_mul(2);
+            self.radix.push(2);
+        }
         if tuples > MAX_TUPLES {
-            let named: Vec<String> = design
+            let mut named: Vec<String> = design
                 .axes
                 .iter()
                 .map(|a| format!("{} ({})", a.name.value, a.values.len()))
                 .collect();
-            let first = &design.axes[0].name;
+            if design.has_contrast() {
+                named.push("contrast (2)".into());
+            }
+            let first = design
+                .axes
+                .first()
+                .map(|a| At {
+                    value: (),
+                    line: a.name.line,
+                    col: a.name.col,
+                })
+                .unwrap_or(At {
+                    value: (),
+                    line: 1,
+                    col: 1,
+                });
             self.at(
-                first,
+                &first,
                 "forma-tuples",
                 format!(
                     "{tuples} tuples exceed the limit of {MAX_TUPLES} across the axes {}",
@@ -876,10 +901,10 @@ impl<'a> Checker<'a> {
                         "forma-unknown-axis",
                         format!("`{axis}` is no declared axis"),
                     ),
-                    Some((_, values)) if !values.contains_key(value.as_str()) => self.at(
+                    Some((_, values)) if !values.contains_key(value.as_str()) || (axis == crate::syntax::CONTRAST_AXIS && value != "more") => self.at(
                         &at,
                         "forma-unknown-axis",
-                        format!("`{value}` is not a value of `{axis}`"),
+                        if axis == crate::syntax::CONTRAST_AXIS { format!("`{value}` is not supported for `contrast`: write `when contrast=more:` (the base value applies otherwise)") } else { format!("`{value}` is not a value of `{axis}`") },
                     ),
                     Some(_) if !seen.insert(axis) => {
                         self.at(&at, "forma-syntax", format!("`{axis}` twice in one `when`"))
@@ -914,7 +939,7 @@ impl<'a> Checker<'a> {
     fn under(&self, axis: &str) -> bool {
         self.axes
             .get(axis)
-            .is_some_and(|(i, _)| self.design.axes[*i].under_dark)
+            .is_some_and(|(i, _)| self.design.axes.get(*i).is_some_and(|a| a.under_dark))
     }
 
     /// The `when` a tuple selects (the one naming the most axes among
@@ -1352,43 +1377,6 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-    }
-}
-
-/// The same colour, whatever its form: `#ffffff` is `color(srgb 1 1 1)`.
-fn same(a: Half, b: Half) -> bool {
-    let (a, b) = (a.wide(), b.wide());
-    let (x, y) = (a.linear_srgb(), b.linear_srgb());
-    (a.alpha - b.alpha).abs() < 1e-9 && x.iter().zip(&y).all(|(p, q)| (p - q).abs() < 1e-9)
-}
-
-/// `1.5` for a number dial, `12px` for a length one (`0` too), in px.
-fn number(text: &str, kind: DialKind) -> Option<f64> {
-    match (css::parse(text).ok()?.as_slice(), kind) {
-        ([css::Item::Number(n)], DialKind::Number) => Some(*n),
-        ([css::Item::Dim(n, unit)], DialKind::Length) if unit == "px" => Some(*n),
-        ([css::Item::Number(n)], DialKind::Length) if *n == 0.0 => Some(0.0),
-        _ => None,
-    }
-}
-
-/// A dial's default: literals only.
-struct Literal<'r> {
-    roles: &'r HashMap<String, (String, String)>,
-}
-
-impl Names for Literal<'_> {
-    fn named(&mut self, name: &str) -> Result<Named, FoldError> {
-        if exact_color::parse(name).is_some() {
-            return Ok(Named::Unknown);
-        }
-        if let Some((_, row)) = self.roles.get(&name.to_ascii_lowercase()) {
-            return Ok(Named::Role(row.clone()));
-        }
-        Err(FoldError {
-            id: "forma-dial",
-            message: format!("`{name}`: a dial's value is a literal"),
-        })
     }
 }
 

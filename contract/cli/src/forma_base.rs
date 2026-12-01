@@ -153,16 +153,17 @@ fn one_shadow_columns(text: bool, one: &exact_forma::Shadow) -> Option<Value> {
 /// The `when` line of `t` a tuple selects, the one naming the most axes
 /// among those that hold (the checker's rule for a length, whose light
 /// and dark sides are one); None for its default.
-fn branch_of(t: &exact_forma::Token, axes: &[exact_forma::Axis], tuple: usize) -> Option<usize> {
+fn branch_of(t: &exact_forma::Token, design: &exact_forma::Design, tuple: usize) -> Option<usize> {
+    let axes = design.tuple_axes();
     let mut rest = tuple;
     let mut chosen = vec![""; axes.len()];
-    for (i, a) in axes.iter().enumerate().rev() {
-        chosen[i] = &a.values[rest % a.values.len()];
-        rest /= a.values.len();
+    for (i, (_, values)) in axes.iter().enumerate().rev() {
+        chosen[i] = values[rest % values.len()];
+        rest /= values.len();
     }
     let holds = |(axis, v): &(String, String)| {
         axes.iter()
-            .position(|a| &a.name.value == axis)
+            .position(|(name, _)| name == axis)
             .is_some_and(|i| chosen[i] == v)
     };
     let holding = (0..t.whens.len()).filter(|&i| t.whens[i].conds.iter().all(holds));
@@ -291,7 +292,7 @@ fn bases_by_tuple(folding: &exact_forma::Folding, name: &str) -> Vec<Value> {
     (0..folding.tuples)
         .map(|tuple| {
             let bases = reach(tuple);
-            json!({"modes": modes_of(&folding.design.axes, tuple), "light": bases, "dark": bases})
+            json!({"modes": modes_of(&folding.design, tuple), "light": bases, "dark": bases})
         })
         .collect()
 }
@@ -480,7 +481,7 @@ impl Server {
         // An icon (D10): its sources, the same in every tuple.
         if let Some(icon) = folding.icons.iter().find(|i| i.name == name) {
             let tuples: Vec<Value> = (0..folding.tuples)
-                .map(|t| json!({"modes": modes_of(&folding.design.axes, t), "kind": "icon", "sf": icon.sf, "material": icon.material, "svg": icon.svg}))
+                .map(|t| json!({"modes": modes_of(&folding.design, t), "kind": "icon", "sf": icon.sf, "material": icon.material, "svg": icon.svg}))
                 .collect();
             let mut out = json!({"token": name, "tuples": tuples, "files": files_json(snap)});
             let designs = designs();
@@ -494,13 +495,12 @@ impl Server {
             .iter()
             .find(|t| t.name == name)
             .ok_or_else(|| json!({"message": format!("no token `{name}`")}))?;
-        let axes = &folding.design.axes;
         let tuples: Vec<Value> = token
             .values
             .iter()
             .enumerate()
             .map(|(tuple, v)| {
-                let modes = modes_of(axes, tuple);
+                let modes = modes_of(&folding.design, tuple);
                 let v = match v {
                     // A length's stored form: px, or the unit or named
                     // length it keeps, whose px is the build's (its text
@@ -657,10 +657,9 @@ impl Server {
         // Each line's value over base names in each column (*1.15*; a shadow's *1.16*), as the
         // first tuple that line chooses folds it (a line no tuple chooses,
         // none): a length's, and a shadow's but for the terminal.
-        let axes = &folding.design.axes;
         let columns = |line: Option<usize>| {
             (0..folding.tuples)
-                .find(|&t| branch_of(declared, axes, t) == line)
+                .find(|&t| branch_of(declared, &folding.design, t) == line)
                 .and_then(|t| token.values.get(t))
                 .and_then(|v| match v {
                     exact_forma::Value::Length(_) => columns_of(&v.css()),

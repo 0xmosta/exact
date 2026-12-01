@@ -73,9 +73,16 @@ pub(crate) fn every_token() -> bool {
     EVERY.with(std::cell::Cell::get)
 }
 
-/// Whether `plan` has modes on the web: app axes, or a theme and a
-/// `color-scheme` boundary, whose inherited token colours are written again;
-/// in a development build, any theme.
+/// Whether `plan` carries the built-in read-only `contrast` host trait (LLP 1121 D5).
+pub fn has_contrast(plan: &Plan) -> bool {
+    plan.axes
+        .last()
+        .is_some_and(|a| plan.str(a.name) == "contrast")
+}
+
+/// Whether `plan` has modes on the web: app axes, `when contrast=more:`, or a
+/// theme and a `color-scheme` boundary, whose inherited token colours are
+/// written again; in a development build, any theme.
 pub fn active(plan: &Plan) -> bool {
     every_token() && !plan.theme.is_empty()
         || !plan.axes.is_empty()
@@ -84,6 +91,21 @@ pub fn active(plan: &Plan) -> bool {
                 .bindings
                 .iter()
                 .any(|b| b.kind == BindingKind::Style && b.id == StyleId::ColorScheme as u16)
+}
+
+/// Whether `plan` needs the JS modes runtime (`modes.js`): app axes, a
+/// `color-scheme` boundary (or `accent-color` with `contrast=more`), or a
+/// development build. A release plan with only `when contrast=more:` runs as
+/// pure CSS `@media (prefers-contrast: more)` with zero JS.
+pub fn runtime(plan: &Plan) -> bool {
+    every_token() && !plan.theme.is_empty()
+        || plan.axes.iter().any(|a| plan.str(a.name) != "contrast")
+        || !plan.theme.is_empty()
+            && plan.bindings.iter().any(|b| {
+                b.kind == BindingKind::Style
+                    && (b.id == StyleId::ColorScheme as u16
+                        || has_contrast(plan) && b.id == StyleId::AccentColor as u16)
+            })
 }
 
 /// Each token that varies by an app axis, by its theme row's name, and its
@@ -258,7 +280,9 @@ impl Modes {
                     self.type_rows_in(plan, m.bindings.iter(), decls);
                     self.math_rows_in(plan, m.bindings.iter(), decls)?;
                 }
-                self.boundary(plan, &node, p);
+                if runtime(plan) {
+                    self.boundary(plan, &node, p);
+                }
             }
         }
         Ok(parts)
@@ -500,6 +524,7 @@ impl Modes {
         let axes: Vec<String> = plan
             .axes
             .iter()
+            .filter(|a| plan.str(a.name) != "contrast")
             .map(|a| {
                 let values: Vec<&str> = plan.str(a.values).split('|').collect();
                 format!(
@@ -580,9 +605,11 @@ impl Modes {
 /// A boundary whose own accent is one (`data-x-accent`) declares
 /// `--exact-accent` in each tuple where that token is a colour of its own.
 fn rules(plan: &Plan, props: &[(String, String)]) -> (String, Vec<String>) {
+    let contrast = has_contrast(plan);
     let axes: Vec<(&str, Vec<&str>)> = plan
         .axes
         .iter()
+        .filter(|a| plan.str(a.name) != "contrast")
         .map(|a| (plan.str(a.name), plan.str(a.values).split('|').collect()))
         .collect();
     let _profiles = exact_kernel::style::profiled::declarations(
@@ -591,20 +618,29 @@ fn rules(plan: &Plan, props: &[(String, String)]) -> (String, Vec<String>) {
             .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
     );
     let (mut css, mut accent) = (String::new(), Vec::new());
-    if axes.is_empty() && !every_token() {
+    if axes.is_empty() && !contrast && !every_token() {
         return (css, accent);
     }
+    let type_props = crate::measures::type_properties(plan, every_token());
+    let app_tuples: u32 = axes.iter().map(|(_, v)| v.len() as u32).product();
     let mut texts = Vec::new();
-    for tuple in 0..bridge::tuples(plan) {
-        let table = bridge::theme_table_at(plan, tuple);
-        let selector = format!("[data-x-modes=\"{}\"]", key(&axes, tuple));
-        css.push_str(&if tuple == 0 {
-            format!(":root,{selector}{{")
+    let mut contrast_css = String::new();
+    let mut contrast_texts = Vec::new();
+    for app_tuple in 0..app_tuples {
+        let t0 = if contrast { app_tuple * 2 } else { app_tuple };
+        let table0 = bridge::theme_table_at(plan, t0);
+        let sel_attr = format!("[data-x-modes=\"{}\"]", key(&axes, app_tuple));
+        let selector = if axes.is_empty() && !every_token() {
+            ":root".to_string()
+        } else if app_tuple == 0 {
+            format!(":root,{sel_attr}")
         } else {
-            format!("{selector}{{")
-        });
+            sel_attr.clone()
+        };
+        let _ = write!(css, "{selector}{{");
+        let mut normal_props = Vec::new();
         for (name, prop) in props {
-            let Some(entry) = table.iter().find(|e| *e.name == **name && !e.role) else {
+            let Some(entry) = table0.iter().find(|e| *e.name == **name && !e.role) else {
                 continue;
             };
             let text = css_of(entry);
@@ -612,35 +648,82 @@ fn rules(plan: &Plan, props: &[(String, String)]) -> (String, Vec<String>) {
                 accent.push(prop.clone());
             }
             let _ = write!(css, "{prop}:{text};");
-            texts.push((selector.clone(), prop.clone(), text));
+            if contrast {
+                normal_props.push((name.as_str(), prop.as_str(), text.clone()));
+            }
+            texts.push((sel_attr.clone(), prop.clone(), text));
         }
-        for (name, id, prop) in crate::measures::type_properties(plan, every_token()) {
-            if let Some(text) = type_part_at(plan, &name, id, tuple) {
+        let mut normal_types = Vec::new();
+        for (name, id, prop) in &type_props {
+            if let Some(text) = type_part_at(plan, name, *id, t0) {
                 let _ = write!(css, "{prop}:{text};");
+                if contrast {
+                    normal_types.push((name.as_str(), *id, prop.as_str(), text));
+                }
             }
         }
         css.push('}');
-    }
-    for (selector, prop, text) in texts {
-        if accent.contains(&prop) && !text.contains("--exact-accent") {
-            let _ = write!(
-                css,
-                "{selector}[data-x-accent=\"{prop}\"]{{--exact-accent:{text}}}"
-            );
-            // A mode's own accent is authored (LLP 1121 D9), read through
-            // --exact-accent so a live edit reaches it; the platform's is not.
-            if text.trim() != "AccentColor" {
-                let _ = write!(
-                    css,
-                    "{selector}[data-x-accent=\"{prop}\"]{{--exact-accent-said:var(--exact-accent)}}"
-                );
-            } else {
-                let _ = write!(
-                    css,
-                    "{selector}[data-x-accent=\"{prop}\"]{{--exact-accent-said:var(--exact-accent-design)}}"
-                );
+        if contrast {
+            let t1 = t0 + 1;
+            let table1 = bridge::theme_table_at(plan, t1);
+            let mut more = String::new();
+            for (name, prop, text0) in &normal_props {
+                let Some(entry) = table1.iter().find(|e| *e.name == **name && !e.role) else {
+                    continue;
+                };
+                let text1 = css_of(entry);
+                if text1.contains("--exact-accent") && !accent.iter().any(|p| p == prop) {
+                    accent.push((*prop).to_string());
+                }
+                if text1 != *text0 || every_token() {
+                    let _ = write!(more, "{prop}:{text1};");
+                }
+                contrast_texts.push((sel_attr.clone(), (*prop).to_string(), text0.clone(), text1));
+            }
+            for (name, id, prop, text0) in &normal_types {
+                if let Some(text1) = type_part_at(plan, name, *id, t1) {
+                    if text1 != *text0 || every_token() {
+                        let _ = write!(more, "{prop}:{text1};");
+                    }
+                }
+            }
+            if !more.is_empty() {
+                let _ = write!(contrast_css, "{selector}{{{more}}}");
             }
         }
+    }
+    let write_accent = |out: &mut String, selector: &str, prop: &str, text: &str| {
+        let _ = write!(
+            out,
+            "{selector}[data-x-accent=\"{prop}\"]{{--exact-accent:{text}}}"
+        );
+        if text.trim() != "AccentColor" {
+            let _ = write!(
+                out,
+                "{selector}[data-x-accent=\"{prop}\"]{{--exact-accent-said:var(--exact-accent)}}"
+            );
+        } else {
+            let _ = write!(
+                out,
+                "{selector}[data-x-accent=\"{prop}\"]{{--exact-accent-said:var(--exact-accent-design)}}"
+            );
+        }
+    };
+    for (selector, prop, text) in texts {
+        if accent.contains(&prop) && !text.contains("--exact-accent") {
+            write_accent(&mut css, &selector, &prop, &text);
+        }
+    }
+    for (selector, prop, text0, text1) in contrast_texts {
+        if accent.contains(&prop)
+            && !text1.contains("--exact-accent")
+            && (text1 != text0 || every_token())
+        {
+            write_accent(&mut contrast_css, &selector, &prop, &text1);
+        }
+    }
+    if !contrast_css.is_empty() {
+        let _ = write!(css, "@media (prefers-contrast: more){{{contrast_css}}}");
     }
     (css, accent)
 }

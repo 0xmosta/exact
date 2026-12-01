@@ -410,6 +410,10 @@ pub fn pinned(plan: &exact_plan::Plan, text: &str, base: u32) -> Option<u32> {
     let mut pinned = 0u64;
     for pin in text.split([' ', ',']).filter(|p| !p.is_empty()) {
         let (axis, value) = pin.split_once('=')?;
+        // `contrast` is the host's trait, never pinned by `-exact-mode` (LLP 1121 D5).
+        if axis == "contrast" {
+            return None;
+        }
         let i = axes.iter().position(|(name, _)| *name == axis)?;
         if i >= 64 || pinned & (1 << i) != 0 {
             return None;
@@ -514,6 +518,13 @@ pub fn tuples(plan: &exact_plan::Plan) -> u32 {
         .iter()
         .map(|a| plan.str(a.values).split('|').count() as u32)
         .product()
+}
+
+/// Whether `plan` carries the built-in read-only `contrast` host axis (LLP 1121 D5).
+pub(crate) fn has_contrast(plan: &exact_plan::Plan) -> bool {
+    plan.axes
+        .last()
+        .is_some_and(|a| plan.str(a.name) == "contrast")
 }
 
 /// `plan`'s theme as a parse binds it, in the current app tuple
