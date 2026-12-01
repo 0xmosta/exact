@@ -6,6 +6,7 @@ import { agentParameters } from "./agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
 import { sheetsLeft, slideAway, slidesEnd, stackSheets } from "./sheet-stack.js";
+import { placeEdge } from "./split-motion.js";
 import { routePopover } from "./route-popovers.js";
 import { misplaced, placeOf, replaces } from "./history-replace.js";
 // @ref LLP 1038 D6/D7/D11 — host projection and the last committed URL.
@@ -1354,6 +1355,7 @@ export const navigation = {
           }
           route.style.setProperty("--exact-split", column ? `${split}px` : "");
           route.style.setProperty("--exact-split-detail", column ? `${found.detail}px` : "");
+          SPLITS && placeEdge(route, column === "list" ? split : column ? found.detail : null);
           sheetFrame(routes, index, shownIn, inUse, selected);
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
           clearBar(route);
@@ -1386,12 +1388,12 @@ export const navigation = {
         const empty = split > 0 && detail < 0, own = ownPlaceholder(routes[0]), box = viewParent(routes[0]);
         const was = routes[0] && shownPlaceholders.get(routes[0]);
         if (routes[0]) { if (was && was !== own && ownPlaceholder(marked.get(was)) !== was) { was.removeAttribute("data-exact-split-placeholder"); } shownPlaceholders.set(routes[0], own); }
-        if (own) { own.toggleAttribute("data-exact-split-placeholder", empty); marked.set(own, routes[0]); }
+        if (own) { own.toggleAttribute("data-exact-split-placeholder", empty); marked.set(own, routes[0]); placeEdge(own, empty ? found.detail : null); }
         box?.toggleAttribute("data-exact-split-empty", empty && !own);
+        box && placeEdge(box, empty && !own ? found.detail : null);
         if (empty) {
           box.style.setProperty("--exact-split", `${split}px`);
           box.style.setProperty("--exact-split-detail", `${found.detail}px`);
-          own && routes[0].style.setProperty("--exact-split-gap", `${found.detail - split}px`);
           own && routes[0].style.setProperty("--exact-split-pane", `${(routes[0].offsetParent ?? box).clientWidth - found.detail}px`);
         }
       }

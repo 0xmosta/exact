@@ -60,6 +60,9 @@ const page = (body, routePaths = [], waitForActivation = false) => style + `<div
   window.ready = true;
 </script>`;
 
+// The split's moves at a fold (split-motion.js), and an expression that finishes them and says whether there were any
+const MOVES = `document.getAnimations().filter(a => a.id === 'exact-split-move')`, FINISH = `${MOVES}.map(a => a.finish()).length > 0`;
+
 /** The page (`html`) in headless Chrome at `w`×800: `test(evaluate, size, click, call, reopen)`, `size(w)` resizing the
  * viewport and `reopen()` loading the page again. */
 async function inChrome(html, test, w = 1280) {
@@ -323,19 +326,18 @@ check('the author\'s placeholder in the root route takes the detail pane while n
   return inChrome(page(`<main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1, true, '', own)}${detail('r2', 2)}</main>`), async (evaluate, size) => {
     const hit = `(e => document.elementFromPoint(box(e)[0] + box(e)[2] / 2, box(e)[1] + box(e)[3] / 2)?.id)`;
     // Wide, nothing chosen: the author's box is the pane beside the list, its content centred and pressable; no host line.
-    // OWED (QUEUE.md, the neutral look): the pane starts at 319, not 320, and so ends a pixel short of the window. The
-    // shell places it at the list column's `100%`, and the neutral look draws that column's divider as a 1 px border
-    // where LLP 1116 D1's drew a shadow, so the column's own box is a pixel narrower. A detail is placed by the stack.
+    // The pane starts where a detail would, past the list's divider, which the neutral look draws as a 1 px border
+    // inside the list's box, and ends at the window's edge.
     expect(await evaluate(`[box('r1'), box('own'), shown('own'), Math.round(box('own-text')[0] + box('own-text')[2] / 2), ${hit}('own-add'), placeholder('nav'), document.getElementById('nav').hasAttribute('data-exact-split-empty')]`))
-      .toEqual([[0, 0, 320, 800], [319, 0, 960, 800], true, 799, 'own-add', null, false]);
+      .toEqual([[0, 0, 320, 800], [320, 0, 960, 800], true, 800, 'own-add', null, false]);
     // A narrower wide window: the pane follows.
     await size(1000);
-    expect(await evaluate(`box('own')`)).toEqual([319, 0, 680, 800]);
+    expect(await evaluate(`box('own')`)).toEqual([320, 0, 680, 800]);
     // A detail shown: the author's box is gone; back at the list, it returns.
     await evaluate(`{ const row = document.getElementById('r1-bo'); row.addEventListener('click', () => push('2', '/people/bo'), {once:true}); row.click(); }`);
     expect(await evaluate(`[box('own'), getComputedStyle(document.getElementById('own')).display, box('r2')]`)).toEqual([[0, 0, 0, 0], 'none', [320, 0, 680, 800]]);
     await evaluate(`push('1', '/')`);
-    expect(await evaluate(`box('own')`)).toEqual([319, 0, 680, 800]);
+    expect(await evaluate(`box('own')`)).toEqual([320, 0, 680, 800]);
     // A phone: the list alone, the author's box nowhere.
     await size(390);
     expect(await evaluate(`[box('r1'), getComputedStyle(document.getElementById('own')).display, placeholder('nav')]`)).toEqual([[0, 0, 390, 800], 'none', null]);
@@ -439,23 +441,75 @@ check('a list and its detail split at the fold, whatever the window\'s width or 
     expect(await evaluate(`[box('r1'), box('r2')]`)).toEqual([[496, 0, 455, 800], [0, 0, 456, 800]]);
   });
   // The agent's substitute, set from another copy of the module as the JS target's agent is, moves the split when the
-  // agent announces it, and only then
+  // agent announces it, and only then: from where it showed, on the fold's spring (the next test)
   await inChrome(page(stack()), async (evaluate) => {
     const prefer = (fold) => evaluate(`import('./agent-navigation.js').then(({ preferFold, FOLD_EVENT }) => { preferFold(${JSON.stringify(fold)}); return FOLD_EVENT; })`);
     const event = await prefer({ cols: 2, rows: 1, gap: 40 });
     expect(await evaluate(`box('r1')`)).toEqual([0, 0, 320, 800]);
-    await evaluate(`dispatchEvent(new Event(${JSON.stringify(event)}))`);
-    expect(await evaluate(`box('r1')`)).toEqual([0, 0, 456, 800]);
+    const announce = `(dispatchEvent(new Event(${JSON.stringify(event)})), box('r1'))`, frame = 'new Promise(r => requestAnimationFrame(r))';
+    expect(await evaluate(announce)).toEqual([0, 0, 320, 800]);
+    expect(await evaluate(`${frame}.then(() => [${FINISH}, box('r1')])`)).toEqual([true, [0, 0, 456, 800]]);
     await prefer(null);
-    await evaluate(`dispatchEvent(new Event(${JSON.stringify(event)}))`);
-    expect(await evaluate(`box('r1')`)).toEqual([0, 0, 320, 800]);
+    expect(await evaluate(announce)).toEqual([0, 0, 456, 800]);
+    expect(await evaluate(`${frame}.then(() => [${FINISH}, box('r1')])`)).toEqual([true, [0, 0, 320, 800]]);
   }, 951);
-  // The author's placeholder is the trailing segment, a pixel early, inside the band, as the previous test's OWED note says
+  // Where the browser reports segments to script, that report decides: one segment there is one, though the segment
+  // media queries and env() still place two, as Safari reports the opening Duo to script before them
+  await inChrome(page(stack()), async (evaluate, size, click, call) => {
+    await folded(call, 951, 456, 40);
+    expect(await evaluate(`Object.defineProperty(window, 'viewport', { configurable: true, value: { segments: [new DOMRect(0, 0, 951, 800)] } }); select('1'); [matchMedia('(horizontal-viewport-segments: 2)').matches, document.getElementById('r1').style.getPropertyValue('--exact-split')]`)).toEqual([true, '320px']);
+  });
+  // The author's placeholder is the trailing segment
   const own = '<div navigationSplit="placeholder" id="own" style="display:none"><span>Pick a person</span></div>';
   await inChrome(page(stack({ inner: own })), async (evaluate, size, click, call) => {
     await folded(call, 951, 456, 40);
-    expect(await evaluate(`box('own')`)).toEqual([495, 0, 455, 800]);
+    expect(await evaluate(`box('own')`)).toEqual([496, 0, 455, 800]);
   });
+}, 120000);
+
+check('a fold moves a split\'s columns on UIKit\'s spring, and a resize or Reduce Motion places them at once', async () => {
+  const stack = (inner = '') => `<main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1, true, '', inner)}${detail('r2', 2)}</main>`;
+  const settle = 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))';
+  const pose = (call, width, offset) => call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false, ...(offset ? { displayFeature: { orientation: 'vertical', offset, maskLength: 40 } } : {}) })
+    .then(() => call('Runtime.evaluate', { expression: settle, awaitPromise: true }));
+  // Each move held at `ms` into it: where the list ends and the detail starts then
+  const at = (ms) => `(${MOVES}.forEach(a => { a.pause(); a.currentTime = ${ms}; }), [box('r1')[2], box('r2')[0]])`;
+  // UIKit's columns, filmed as the iPhone Duo opens: critically damped at √439 a second
+  const spring = (from, to, ms) => { const t = ms / 1000, w = Math.sqrt(439); return Math.round(to - (to - from) * (1 + w * t) * Math.exp(-w * t)); };
+  const pick = `{ const row = document.getElementById('r1-bo'); row.addEventListener('click', () => push('2', '/people/bo'), {once:true}); row.click(); }`;
+  await inChrome(page(stack()), async (evaluate, size, click, call) => {
+    await pose(call, 951);
+    await evaluate(pick);
+    // Folded at 456 in the same window, the list's end and the detail's start each start where they were and spring to
+    // the segments' edges, as UIKit's columns do
+    await pose(call, 951, 456);
+    expect(await evaluate(`[${at(0)}, ${at(100)}, ${at(300)}]`)).toEqual([[320, 320], [spring(320, 456, 100), spring(320, 496, 100)], [spring(320, 456, 300), spring(320, 496, 300)]]);
+    // Opened again mid-move, a move adds to the one under way: the columns go on from where they show
+    const shown = await evaluate(at(100));
+    await pose(call, 951);
+    expect(await evaluate(`[${MOVES}.filter(a => a.playState === 'running').map(a => (a.pause(), a.currentTime = 0)).length, [box('r1')[2], box('r2')[0]]]`)).toEqual([2, shown]);
+    expect(await evaluate(`[${FINISH}, box('r1'), box('r2')]`)).toEqual([true, [0, 0, 320, 800], [320, 0, 631, 800]]);
+    // A resize places the columns at once, as it places every layout
+    await pose(call, 1280, 620);
+    expect(await evaluate(`[${MOVES}.length, box('r1'), box('r2')]`)).toEqual([0, [0, 0, 620, 800], [660, 0, 620, 800]]);
+    // So does a fold under Reduce Motion
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await pose(call, 1280);
+    expect(await evaluate(`[${MOVES}.length, box('r1'), box('r2')]`)).toEqual([0, [0, 0, 320, 800], [320, 0, 960, 800]]);
+  }, 1280);
+  // Nothing selected, the platform's placeholder and the author's move with the detail's start, the author's keeping its
+  // far edge at the window's
+  await inChrome(page(stack()), async (evaluate, size, click, call) => {
+    await pose(call, 951);
+    await pose(call, 951, 456);
+    expect(await evaluate(`[${at(100)}[0], placeholder('nav')[1]]`)).toEqual([spring(320, 456, 100), spring(320, 496, 100)]);
+  }, 951);
+  const own = '<div navigationSplit="placeholder" id="own" style="display:none"><span>Pick a person</span></div>';
+  await inChrome(page(stack(own)), async (evaluate, size, click, call) => {
+    await pose(call, 951);
+    await pose(call, 951, 456);
+    expect(await evaluate(`(r => [Math.round(r.left), Math.round(r.right)])((${at(100)}, document.getElementById('own').getBoundingClientRect()))`)).toEqual([spring(320, 496, 100), 951]);
+  }, 951);
 }, 120000);
 
 // Stage 6d's projection inputs. These DOM fixtures test navigation.js, not

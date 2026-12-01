@@ -258,7 +258,9 @@
      as a column beside the detail, as a split view does: `navigationSplit` wide (320 by default), its rows without
      the disclosure (they select, not push), the row whose press pushed the detail shown marked. Across a fold, two
      viewport segments side by side, the list fills the segment at its inline start and the detail starts after the
-     fold's gap (`--exact-split-detail`; LLP 1078 D6). */
+     fold's gap (`--exact-split-detail`; LLP 1078 D6). As a fold moves them, each column's edge (and the platform's
+     placeholder's) shows `--exact-split-move` from its place while UIKit's spring brings it there (split-motion.js,
+     which registers it as a length the first time, so that a page with no split carries none of it). */
   #exact-root [data-exact-sidebar] { flex-direction: row !important; }
   /* The sidebar's sizing passes over a leaving list, which keeps the box presence measured for it (presence-glue.js `exit`). */
   #exact-root [role="tablist"][data-exact-sidebar-tabs]:not([data-exiting]) { flex: none !important; box-sizing: border-box !important; width: 240px !important; height: auto !important; }
@@ -273,16 +275,19 @@
   @media not (forced-colors: active) {
     #exact-root :is([role="tablist"][data-exact-sidebar-tabs], [role="tablist"][data-exact-sidebar-tabs] > :where([data-exact-list-item])) > button[role="tab"][aria-controls] > img { color: var(--exact-accent, AccentColor) !important; }
   }
-  #exact-root [data-exact-split="list"] { inset-inline-end: auto !important; box-sizing: border-box !important; width: var(--exact-split, 320px) !important; }
-  #exact-root [data-exact-split="detail"] { inset-inline-start: var(--exact-split-detail, var(--exact-split, 320px)) !important; }
+  #exact-root :is([data-exact-split], [data-exact-split-empty], [data-exact-split-placeholder]) { --exact-split-move: 0px; }
+  #exact-root [data-exact-split="list"] { inset-inline-end: auto !important; box-sizing: border-box !important; width: calc(var(--exact-split, 320px) + var(--exact-split-move)) !important; }
+  #exact-root [data-exact-split="detail"] { inset-inline-start: calc(var(--exact-split-detail, var(--exact-split, 320px)) + var(--exact-split-move)) !important; }
   /* LLP 1116.006 D2: a split showing no detail fills the detail pane with one quiet line, centred, in the secondary
      label's colour, which asks for a choice as a web app's empty pane does, where an iPad's says "No Selection" (in
      English: the web host has no strings table of its own; LLP 1115.000 D4.16). The root
      route's own child box marked `navigationSplit="placeholder"`, the author's own, takes the pane instead: a centred
-     column at the pane's width (the navigation glue sets it), its alignment the author's. The lowerer hides that box
+     column at the pane's width (the navigation glue sets it), its alignment the author's. It is placed from the
+     detail's start, which the list route carries, not from the list's box, which its divider's border narrows; as it
+     moves, its far edge stays at the pane's end. The lowerer hides that box
      wherever no split shows it (a phone, a detail shown, a host that does not split). */
-  #exact-root [data-exact-split-empty]::before { content: "Select an item"; position: absolute; inset: 0; inset-inline-start: var(--exact-split-detail, var(--exact-split, 320px)); display: flex; align-items: center; justify-content: center; padding: 16px; color: var(--exact-secondary-label); font-size: 1.25rem; text-align: center; pointer-events: none; }
-  #exact-root [data-exact-split-placeholder] { display: flex !important; position: absolute !important; inset-block: 0 !important; inset-inline: calc(100% + var(--exact-split-gap, 0px)) auto !important; box-sizing: border-box !important; width: var(--exact-split-pane) !important; height: auto !important; margin: 0 !important; }
+  #exact-root [data-exact-split-empty]::before { content: "Select an item"; position: absolute; inset: 0; inset-inline-start: calc(var(--exact-split-detail, var(--exact-split, 320px)) + var(--exact-split-move)); display: flex; align-items: center; justify-content: center; padding: 16px; color: var(--exact-secondary-label); font-size: 1.25rem; text-align: center; pointer-events: none; }
+  #exact-root [data-exact-split-placeholder] { display: flex !important; position: absolute !important; inset-block: 0 !important; inset-inline: calc(var(--exact-split-detail) + var(--exact-split-move)) auto !important; box-sizing: border-box !important; width: calc(var(--exact-split-pane) - var(--exact-split-move)) !important; height: auto !important; margin: 0 !important; }
   :where(#exact-root [data-exact-split-placeholder]) { flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
   /* Explicit glass styles retain their material when disabled. */
   #exact-root button[data-button-style="prominent-glass"]:disabled { background-color: light-dark(#ffffffb3, #262629b3); }

@@ -92,11 +92,18 @@ export function onVisualViewport(fit) {
   addEventListener("resize", fit);
 }
 // Read CSS when the JS fold interfaces are absent (LLP 1078 D6). Share agent substitutes with agent-navigation.js; they change facts, not CSS env() resolution (D7).
+// Where the browser reports segments to script, that report alone is read: as the device opens, Safari on the iPhone Duo
+// (iOS 27.1 simulator) reports one segment to script while a segment media query read earlier still counts two and
+// `env(viewport-segment-*)` places none, until the frame's media queries are evaluated. Both read together would be two
+// segments with no rectangles, which ends a split for that moment.
 const r2 = (x) => Math.round(x * 100) / 100;
 function readFold() {
   const posture = globalThis.navigator?.devicePosture?.type ?? (foldMedia("(device-posture: folded)") ? "folded" : "continuous");
   const segments = globalThis.viewport?.segments;
-  if (Array.isArray(segments) && segments.length >= 2) {
+  if (Array.isArray(segments) && segments.length < 2) {
+    return { posture, cols: 1, rows: 1, rects: [] };
+  }
+  if (Array.isArray(segments)) {
     const rects = segments.map((s) => [
       s.x,
       s.y,
