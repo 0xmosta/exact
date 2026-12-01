@@ -3396,7 +3396,16 @@ screenshot of a development build (a simulator screenshot service such as Exact 
 whose emulated clock can overrun budgets a device keeps). The budgets, the refusal and the
 console line are unchanged.
 The runner never retries a stream message
-that overruns.
+that overruns. When the turn's microtask drain contributed measurable CPU time
+or ran steps owned outside the current answer, the overrun message appends the
+call-versus-drain split and foreign step count. On every native turn overrun —
+including a resource's first retried overrun in a release build — the data
+module's global also receives an `error` event (LLP 1175 D2) after the refused
+turn ends: `event.error` is an `Error` with `name === "OverrunError"` and
+`source`, `ownMs`, `wallMs`, and `budgetMs` (never arguments or values), so an
+`addEventListener("error", …)` listener can report single overruns with the same
+plain-HTTP reporting `fetch` (and cancel platform logging with
+`event.preventDefault()`); an overrun inside a reporting listener never recurses.
 The host asks a yielded answer again at once, in its place among the source's
 requests, with no work and no clock, so an agent's `clock settle` runs it to its
 end without moving the clock. The browser keeps no such budget and

@@ -135,7 +135,7 @@ impl Module {
         let started = Instant::now();
         let budget_ms = self.turn_budget_ms(source, started);
         // (its own time on this thread's CPU clock, a wall backstop beside it: turn.rs)
-        let clock = TurnClock::start(&self.turn_time);
+        let mut clock = TurnClock::start(&self.turn_time);
         let result: Result<Step, DataError> = (|| {
             let engine = self.engine.as_mut().expect("checked above");
             module_work::begin_turn(engine, call, source)?;
@@ -174,6 +174,7 @@ impl Module {
                     .call("__exact_fulfill", [&ticket.to_string(), &outcome_text, ""])
                     .map_err(|e| DataError::Unavailable(format!("`{source}` threw: {e}")))?;
             }
+            clock.mark_drain();
             engine
                 .drain()
                 .map_err(|e| DataError::Unavailable(format!("`{source}` threw: {e}")))?;
@@ -224,10 +225,15 @@ impl Module {
                 "`{source}` was interrupted"
             )));
         }
-        if let Some(why) = over {
+        if let Some(overrun) = over {
+            let overrun = overrun.with_drain(self.foreign_steps());
             self.overruns += 1;
             self.finish_let_go();
-            return Err(over_budget(source, &why));
+            let err = over_budget(source, &overrun.why);
+            if let DataError::Overrun(ref message) = err {
+                self.report_overrun(key.0, source, &overrun, message);
+            }
+            return Err(err);
         }
         let answer = match result {
             Err(e) => Err(e),
@@ -354,7 +360,7 @@ impl Module {
         let started = Instant::now();
         let budget_ms = self.turn_budget_ms(source, started);
         // (its own time on this thread's CPU clock, a wall backstop beside it: turn.rs)
-        let clock = TurnClock::start(&self.turn_time);
+        let mut clock = TurnClock::start(&self.turn_time);
         let mut mapper = None;
         let result: Result<Step, DataError> = (|| {
             let engine = self.engine.as_mut().expect("checked by resume");
@@ -370,6 +376,7 @@ impl Module {
             if reply.fields.get("tag").and_then(Json::as_u64) == Some(3) {
                 mapper = reply.fields.get("call").and_then(Json::as_u64);
                 let id = mapper.unwrap_or_default().to_string();
+                clock.mark_drain();
                 engine.drain().map_err(threw)?;
                 let text = Module::settle_reply(engine, &id, "").map_err(threw)?;
                 reply = Module::decode_reply(sig, engine, source, &text)?;
@@ -424,9 +431,12 @@ impl Module {
                 .clear_reply();
             self.forget_calls(mapper.into_iter().collect());
         }
-        if let Some(why) = over {
+        if let Some(overrun) = over {
+            let overrun = overrun.with_drain(self.foreign_steps());
             self.overruns += 1;
-            return Err(DataError::Overrun(format!("`{source}` {why}")));
+            let message = format!("`{source}` {}", overrun.why);
+            self.report_overrun(key.0, source, &overrun, &message);
+            return Err(DataError::Overrun(message));
         }
         match result? {
             Step::Done(r) => r.map(Answer::Now),

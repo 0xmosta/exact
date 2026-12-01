@@ -28,6 +28,9 @@ pub(crate) struct TurnClock {
     cpu: Option<Duration>,
     loading: Duration,
     ticking: Option<(Arc<AtomicU64>, u64)>,
+    drained: bool,
+    drain_wall: Option<Instant>,
+    drain_cpu: Option<Duration>,
 }
 
 /// What a turn took.
@@ -38,6 +41,44 @@ pub(crate) struct Took {
     /// Whether `own_ms` is CPU time.
     pub(crate) cpu: bool,
     loading_ms: f64,
+    /// Own time spent in `engine.drain()`, when the turn entered a drain on real clocks.
+    pub(crate) drain_own_ms: Option<f64>,
+}
+
+/// A turn that exceeded its budget or wall backstop, with numeric timings for
+/// diagnostic formatting and LLP 1175 `OverrunError` reporting (#2390).
+pub(crate) struct Overrun {
+    pub(crate) why: String,
+    pub(crate) own_ms: f64,
+    pub(crate) wall_ms: f64,
+    pub(crate) budget_ms: f64,
+    pub(crate) drain_own_ms: Option<f64>,
+}
+
+impl Overrun {
+    /// Enrich `why` with call-vs-drain CPU split and any foreign microtask steps
+    /// observed during this turn's drain.
+    pub(crate) fn with_drain(mut self, foreign_steps: u64) -> Self {
+        if let Some(drain_ms) = self.drain_own_ms.filter(|&d| d >= 0.5 || foreign_steps > 0) {
+            let call_ms = (self.own_ms - drain_ms).max(0.0);
+            if foreign_steps > 0 {
+                let s = if foreign_steps == 1 { "" } else { "s" };
+                self.why.push_str(&format!(
+                    " ({call_ms:.1} ms in call, {drain_ms:.1} ms in microtask drain, including {foreign_steps} step{s} outside this answer)"
+                ));
+            } else {
+                self.why.push_str(&format!(
+                    " ({call_ms:.1} ms in call, {drain_ms:.1} ms in microtask drain)"
+                ));
+            }
+        } else if foreign_steps > 0 {
+            let s = if foreign_steps == 1 { "" } else { "s" };
+            self.why.push_str(&format!(
+                " (including {foreign_steps} step{s} outside this answer in the microtask drain)"
+            ));
+        }
+        self
+    }
 }
 
 pub(crate) fn source_budgets(text: &str) -> Result<BTreeMap<String, f64>, String> {
@@ -114,6 +155,19 @@ impl TurnClock {
                 .0
                 .as_ref()
                 .map(|(now, step)| (now.clone(), now.fetch_add(*step, Ordering::SeqCst))),
+            drained: false,
+            drain_wall: None,
+            drain_cpu: None,
+        }
+    }
+
+    /// Record the boundary before `engine.drain()` so an over-budget turn can
+    /// report how much of its own time went to the call versus microtask drain.
+    pub(crate) fn mark_drain(&mut self) {
+        self.drained = true;
+        if self.ticking.is_none() {
+            self.drain_wall = Some(Instant::now());
+            self.drain_cpu = thread_cpu();
         }
     }
 
@@ -125,6 +179,7 @@ impl TurnClock {
                 wall_ms: ms,
                 cpu: false,
                 loading_ms: 0.0,
+                drain_own_ms: None,
             };
         }
         let wall_ms = self.wall.elapsed().as_secs_f64() * 1e3;
@@ -133,18 +188,36 @@ impl TurnClock {
             .as_secs_f64()
             * 1e3;
         match (self.cpu, thread_cpu()) {
-            (Some(a), Some(b)) => Took {
-                own_ms: b.saturating_sub(a).as_secs_f64() * 1e3,
-                wall_ms,
-                cpu: true,
-                loading_ms,
-            },
-            _ => Took {
-                own_ms: wall_ms,
-                wall_ms,
-                cpu: false,
-                loading_ms,
-            },
+            (Some(a), Some(b)) => {
+                let own_ms = b.saturating_sub(a).as_secs_f64() * 1e3;
+                let drain_own_ms = self.drain_cpu.map(|dc| {
+                    let wall_drain = self
+                        .drain_wall
+                        .map_or(wall_ms, |dw| dw.elapsed().as_secs_f64() * 1e3);
+                    (b.saturating_sub(dc).as_secs_f64() * 1e3)
+                        .min(wall_drain)
+                        .min(own_ms.min(wall_ms))
+                });
+                Took {
+                    own_ms,
+                    wall_ms,
+                    cpu: true,
+                    loading_ms,
+                    drain_own_ms,
+                }
+            }
+            _ => {
+                let drain_own_ms = self
+                    .drain_wall
+                    .map(|dw| (dw.elapsed().as_secs_f64() * 1e3).min(wall_ms));
+                Took {
+                    own_ms: wall_ms,
+                    wall_ms,
+                    cpu: false,
+                    loading_ms,
+                    drain_own_ms,
+                }
+            }
         }
     }
 }
@@ -161,14 +234,22 @@ impl TurnClock {
         main_thread: bool,
         source: &str,
         journal: &mut crate::Logs,
-    ) -> Option<String> {
+    ) -> Option<Overrun> {
         let took = self.took();
         let over = took.over(budget_ms, deadline);
-        if over.is_none() {
-            let held = took.held(main_thread, deadline, source, budget_ms);
-            journal.extend(held.map(|line| (crate::Writer::Runtime, line)));
+        if let Some(why) = over {
+            let own_ms = took.own_ms.min(took.wall_ms);
+            return Some(Overrun {
+                why,
+                own_ms,
+                wall_ms: took.wall_ms,
+                budget_ms,
+                drain_own_ms: took.drain_own_ms,
+            });
         }
-        over
+        let held = took.held(main_thread, deadline, source, budget_ms);
+        journal.extend(held.map(|line| (crate::Writer::Runtime, line)));
+        None
     }
 }
 
@@ -281,7 +362,44 @@ mod tests {
             wall_ms,
             cpu: true,
             loading_ms: 0.0,
+            drain_own_ms: None,
         }
+    }
+
+    #[test]
+    fn overrun_formats_call_drain_split_and_foreign_steps() {
+        let base = Overrun {
+            why: "took 150.0 ms of its own (CPU) time (151.0 ms of wall), over the 100 ms budget for one turn".into(),
+            own_ms: 150.0,
+            wall_ms: 151.0,
+            budget_ms: 100.0,
+            drain_own_ms: Some(148.5),
+        };
+        let with_foreign = Overrun {
+            why: base.why.clone(),
+            ..base
+        }
+        .with_drain(87);
+        assert!(with_foreign.why.ends_with(
+            "(1.5 ms in call, 148.5 ms in microtask drain, including 87 steps outside this answer)"
+        ));
+        let drain_only = Overrun {
+            why: base.why.clone(),
+            ..base
+        }
+        .with_drain(0);
+        assert!(drain_only
+            .why
+            .ends_with("(1.5 ms in call, 148.5 ms in microtask drain)"));
+        let foreign_ticking = Overrun {
+            why: base.why.clone(),
+            drain_own_ms: None,
+            ..base
+        }
+        .with_drain(1);
+        assert!(foreign_ticking
+            .why
+            .ends_with("(including 1 step outside this answer in the microtask drain)"));
     }
 
     #[test]

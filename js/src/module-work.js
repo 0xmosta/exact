@@ -209,6 +209,7 @@
             var before = ambient;
             env.setCurrent(target);
             if (target && target !== background) target.ran = true;
+            if (env.noteStep) env.noteStep(target);
             try {
               return fn(value);
             } finally {

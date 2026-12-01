@@ -405,3 +405,77 @@ fn a_report_s_refusal_is_journaled_and_its_options_read_once() {
     assert_eq!(out[0].request.body_from, None);
     r.fulfill(out[0].ticket, response(204)).unwrap();
 }
+
+/// #2390 (LLP 1175 D2): a resource's first single-turn overrun stays pending
+/// in Contract (re-asked, never failed), yet immediately dispatches an `error`
+/// event with `OverrunError` (source + numeric timings only, never arguments)
+/// so release builds can report single overruns via the existing `fetch` door.
+#[test]
+fn single_resource_overrun_dispatches_overrun_error_and_sends_report() {
+    let src = r#"
+component App
+  state key = "probe"
+  resource feed = run(key, "secret-arg-value") as shape string
+  mutation ctrl as shape string
+  action go(kind: string)
+    send ctrl = run(kind, "")
+  action ask(next: string)
+    key = next
+  view
+    text feed
+"#;
+    let plan = contract::compile(src).expect("plan compiles");
+    let mut module = Module::loaded(HBC.to_vec(), "test.error-events", "").expect("loads");
+    module.set_turn_step(std::time::Duration::from_millis(10));
+    module.bind(&plan);
+    let mut r = Runner::boot(
+        plan,
+        module,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    // Arm the listener to report OverrunError and cancel platform console logging.
+    r.act("go", vec![Value::str(&format!("arm-overrun-cancel {URL}"))])
+        .unwrap();
+    pump(&mut r);
+    let console = system_log(&mut r);
+    let from = r.journal().count();
+    // Exceed the 100 ms turn budget on the next resource ask.
+    r.data()
+        .set_turn_step(std::time::Duration::from_millis(120));
+    r.act("ask", vec![Value::str("overrun-work")]).unwrap();
+    // Resource stays pending (re-asked, not failed after one overrun).
+    assert!(
+        r.failed_resources().is_empty(),
+        "{:?}",
+        r.failed_resources()
+    );
+    // Listener's reporting fetch goes out immediately as module work.
+    let reports = pump(&mut r);
+    let debug_journal = journal_since(&r, from);
+    assert_eq!(
+        reports.len(),
+        1,
+        "expected 1 overrun report: {reports:?}\njournal: {debug_journal:#?}"
+    );
+    let body: serde_json::Value = serde_json::from_str(&reports[0]).unwrap();
+    assert_eq!(body["name"], "OverrunError");
+    assert_eq!(body["source"], "run");
+    assert_eq!(body["ownMs"], 120.0);
+    assert_eq!(body["wallMs"], 120.0);
+    assert_eq!(body["budgetMs"], 100.0);
+    assert!(
+        !reports[0].contains("secret-arg-value"),
+        "arguments must never appear in overrun reports: {}",
+        reports[0]
+    );
+    // Cancelled event does not print to platform console, and never duplicates journal lines.
+    assert!(console.borrow().is_empty(), "{:?}", console.borrow());
+    let journal = journal_since(&r, from);
+    assert!(
+        !journal.iter().any(|l| l.contains("Uncaught OverrunError")),
+        "must not duplicate overrun journal line: {journal:#?}"
+    );
+}

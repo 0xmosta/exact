@@ -44,7 +44,7 @@
           if (!cancelled) uncaught(type === "error" ? "Uncaught " : "Uncaught (in promise) ", value);
           if (type !== "error") return my.journal("data: unhandled rejection: " + my.errorText(value));
           if (written && written.value === value) {
-            my.journal(written.line);
+            if (written.line) my.journal(written.line);
             written = null;
           } else my.runtimeLine("Uncaught " + text);
         },
@@ -176,6 +176,25 @@
         try {
           raise(error);
         } catch (_) {}
+      },
+      // A native turn refused for exceeding its budget (LLP 1175 D2, #2390): dispatched after the refused turn ends,
+      // carrying only source name and timings (no arguments or values) without duplicating the runner's journal line.
+      overrun: function (source, payloadJson) {
+        if (!hooks) return;
+        var p = JSON.parse(payloadJson),
+          err = new Error(p.message);
+        err.name = "OverrunError";
+        err.source = source;
+        err.ownMs = p.ownMs;
+        err.wallMs = p.wallMs;
+        err.budgetMs = p.budgetMs;
+        written = { value: err, line: "" };
+        try {
+          hooks.reportException(err);
+        } catch (_) {
+        } finally {
+          written = null;
+        }
       },
     };
   };

@@ -431,6 +431,7 @@ pub struct Module {
     document_owner: u64,
     logs: Logs,
     overruns: u32,
+    reporting_overrun: bool,
     /// The Canvas 2D roster the bake read (LLP 1056 D1), known before the
     /// engine loads.
     canvas_surfaces: Vec<(String, usize)>,
@@ -523,6 +524,7 @@ impl Module {
             document_owner: 0,
             logs: Vec::new(),
             overruns: 0,
+            reporting_overrun: false,
             canvas_surfaces: Vec::new(),
             agent_seed: None,
             main_thread: true,
@@ -1096,7 +1098,7 @@ impl Module {
         let started = Instant::now();
         let budget_ms = self.turn_budget_ms(source, started);
         // (its own time on this thread's CPU clock, a wall backstop beside it: turn.rs)
-        let clock = TurnClock::start(&self.turn_time);
+        let mut clock = TurnClock::start(&self.turn_time);
         let mut begun = None;
         let result: Result<Step, DataError> = (|| {
             let engine = self.engine.as_mut().expect("checked above");
@@ -1113,6 +1115,7 @@ impl Module {
                         DataError::Unavailable(format!("`{source}`: a call with no id"))
                     })?;
                 begun = Some(call);
+                clock.mark_drain();
                 engine
                     .drain()
                     .map_err(|e| DataError::Unavailable(format!("`{source}` threw: {e}")))?;
@@ -1186,10 +1189,17 @@ impl Module {
                 "`{source}` was interrupted"
             )));
         }
-        if let Some(why) = over {
+        if let Some(overrun) = over {
+            let overrun = overrun.with_drain(self.foreign_steps());
             self.overruns += 1;
             self.finish_let_go();
-            return Err(over_budget(source, &why));
+            let err = over_budget(source, &overrun.why);
+            if session {
+                if let DataError::Overrun(ref message) = err {
+                    self.report_overrun(target, source, &overrun, message);
+                }
+            }
+            return Err(err);
         }
         let answer = match result {
             Err(e) => Err(e),
@@ -1310,14 +1320,17 @@ impl Module {
             )
             .map_err(|e| DataError::Unavailable(format!("`{source}`'s overlay threw: {e}")))?;
         let deadline = self.snapshot_deadline.is_some();
-        if let Some(why) = clock.judge(
+        if let Some(overrun) = clock.judge(
             budget_ms,
             deadline,
             self.main_thread,
             source,
             &mut self.logs,
         ) {
-            return Err(DataError::Overrun(format!("`{source}`'s overlay {why}")));
+            return Err(DataError::Overrun(format!(
+                "`{source}`'s overlay {}",
+                overrun.why
+            )));
         }
         let reply = exact_js_value::json::parse(text.as_bytes())
             .map(Json::from)
@@ -1343,6 +1356,45 @@ impl Module {
                 reply.get("message").and_then(Json::as_str).unwrap_or("")
             ))),
         }
+    }
+
+    pub(crate) fn foreign_steps(&mut self) -> u64 {
+        self.engine
+            .as_mut()
+            .and_then(|e| e.call("__exact_foreign_steps", ["", "", ""]).ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0)
+    }
+
+    /// Dispatch a native turn overrun as an `error` event on the data module's
+    /// global after the refused turn ends (LLP 1175 D2, #2390). Non-recursive,
+    /// carrying source name and timings only (never arguments or values).
+    pub(crate) fn report_overrun(
+        &mut self,
+        target: Option<Target>,
+        source: &str,
+        overrun: &turn::Overrun,
+        message: &str,
+    ) {
+        if self.host.baking || self.reporting_overrun {
+            return;
+        }
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        let payload = serde_json::json!({
+            "ownMs": overrun.own_ms,
+            "wallMs": overrun.wall_ms,
+            "budgetMs": overrun.budget_ms,
+            "message": message,
+        })
+        .to_string();
+        self.reporting_overrun = true;
+        self.host.turn = Some(Module::reporter(target, source));
+        let _ = engine.call("__exact_overrun", [source, &payload, ""]);
+        let _ = engine.drain();
+        self.host.turn = None;
+        self.reporting_overrun = false;
     }
 }
 

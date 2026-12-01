@@ -38,6 +38,13 @@ addEventListener("error", (e: Event) => {
   heard.push(["error", text(event.error), event.cancelable, event instanceof ErrorEvent]);
   if (mode === "async") return Promise.reject(new Error("from the listener"));
   if (mode === "send" || mode === "again") send(text(event.error));
+  if (mode === "overrun" || mode === "overrun-cancel") {
+    const err = event.error as Error & { source?: string; ownMs?: number; wallMs?: number; budgetMs?: number };
+    if (err?.name === "OverrunError") {
+      if (mode === "overrun-cancel") event.preventDefault();
+      send(JSON.stringify({ name: err.name, source: err.source, ownMs: err.ownMs, wallMs: err.wallMs, budgetMs: err.budgetMs, message: err.message }));
+    }
+  }
   if (mode === "cap") for (let i = 0; i < 17; i++) fetch(url, { method: "POST", body: String(i) }).catch(refused);
   if (mode === "continuation")
     (async () => {
@@ -178,6 +185,14 @@ function answer(_source: string, args: unknown[]): unknown {
       throw new Error("the answer failed");
     case "answer-rejects":
       return Promise.reject(new Error("the answer rejected"));
+    case "arm-overrun":
+      mode = "overrun";
+      return "armed";
+    case "arm-overrun-cancel":
+      mode = "overrun-cancel";
+      return "armed";
+    case "overrun-work":
+      return "done";
   }
   throw new Error("no such kind " + kind);
 }

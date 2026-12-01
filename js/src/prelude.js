@@ -242,8 +242,7 @@
     currentCall = null,
     // the id of the answer whose turn the engine runs (an id, so that no ended call's value is kept alive by it), and
     // whether the turn is a module turn delivering a report's reply (LLP 1175 D3)
-    turnId = 0,
-    reportTurn = false,
+    turnId = 0, foreignSteps = 0, reportTurn = false,
     // a socket's mapper answering a frame (D7)
     mapping = null,
     // any mapper call
@@ -267,6 +266,7 @@
       var before = currentCall;
       currentCall = call;
       if (call) call.ran = true;
+      if (turnId && call && (call === background || call.id !== turnId || call.replied)) foreignSteps++;
       return before;
     },
     route: work.route,
@@ -491,6 +491,7 @@
     calls: calls, background: background, work: work,
     current: function () { return currentCall; },
     setCurrent: function (call) { currentCall = call; },
+    noteStep: function (t) { if (turnId && (!t || t === background || t.id !== turnId || t.replied)) foreignSteps++; },
   });
   delete global.__exact_promise_context;
   // --- the store (store.js) and storage (storage.js) ------------------------
@@ -856,6 +857,7 @@
     var result;
     currentCall = call;
     turnId = call.id;
+    foreignSteps = 0;
     work.setTurn(call);
     calls.set(call.id, call);
     try {
@@ -1197,6 +1199,8 @@
       prevInMapper = inMapper,
       prevMapping = mapping;
     currentCall = mine;
+    turnId = mine.id;
+    foreignSteps = 0;
     inMapper = true;
     if (mine !== call) work.setTurn(mine);
     // Its mapper may reply on it answering `open` or a `message` (never on wasm, where it never opens): handed over
@@ -1429,9 +1433,12 @@
     var t = id === "module" ? work.MODULE : id ? calls.get(Number(id)) || null : null;
     currentCall = t === work.MODULE ? null : t;
     turnId = currentCall ? currentCall.id : 0;
+    foreignSteps = 0;
     reportTurn = false;
     work.setTurn(t);
   };
+  global.__exact_foreign_steps = function () { return String(foreignSteps); };
+  global.__exact_overrun = function (source, payloadJson) { errors.overrun(source, payloadJson); };
   global.__exact_module_discarded = function () {
     work.runDiscarded();
   };
