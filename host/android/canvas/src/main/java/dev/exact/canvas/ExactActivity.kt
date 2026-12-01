@@ -703,6 +703,7 @@ open class ExactActivity : Activity() {
         val now = Triple(size, density, edges.toList())
         if (now == toldWindow) return
         toldWindow = now
+        view.deviceScale = density
         val owner = view.owner
         if (owner != null) owner.window(size.first, size.second, density, edges)
         else { Native.window(size.first, size.second, density, edges); view.invalidate() }

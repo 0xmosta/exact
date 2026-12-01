@@ -92,6 +92,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
     var holder: ((Int) -> android.graphics.RenderNode?)? = null
     var width = 0
     var height = 0
+    /** How many device pixels a CSS pixel is ([Device.scale]): the scale the stream's matrices include. */
+    var density: () -> Float = { 1f }
     /** The window in the stream's pixels: an edge box's background reaches past the view into its bars' bands. */
     val window = RectF()
     /** The scale an animated layer's node is drawn at beyond the stream's matrices ([Layers]): part of a pixelated
@@ -960,7 +962,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         // Each edge carries the enclosing canvas clip in its recording's coordinates.
         // Inside a scroll group, derive rectangular clips from the stream stack rather than
         // RecordingCanvas.clipBounds, which clamps to the group's nominal viewport size.
-        fun placed(child: android.graphics.RenderNode, x: Float, y: Float, saves: Int = 0, kept: Matrix? = null, port: android.graphics.Rect? = null, hasPort: Boolean = false) {
+        fun placed(child: android.graphics.RenderNode, x: Float, y: Float, saves: Int = 0, kept: Matrix? = null, port: android.graphics.Rect? = null, hasPort: Boolean = false, matrix: Matrix? = null) {
             val list = children ?: return
             val clip = if (origins?.frameClips != true) null
             else if (hasPort) port?.let { android.graphics.Rect(it) }
@@ -970,7 +972,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 c.setMatrix(null)
                 c.clipBounds.also { c.restoreToCount(save) }
             } else null
-            list.add(PaintedOrigins.Placement(child, x, y, clip, kept))
+            list.add(PaintedOrigins.Placement(child, x, y, clip, kept, matrix))
         }
         fun closeFilter() {
             val filter = filters.last()
@@ -1019,21 +1021,24 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         val square = readRRect(b, i + 3)
                         c.save()
                         if (square) c.clipRect(rect) else { path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipPath(path) }
-                        current.mapRect(backdropBounds, rect)
+                        // A hosted view is laid out in device pixels and the stream's matrices include the device
+                        // scale. Under that scale and a translation it is put on whole pixels; under a CSS transform it
+                        // is drawn with the device scale taken back out. Either way it keeps its own size, clipped.
                         current.getValues(values)
+                        val d = density()
+                        val plain = values[1] == 0f && values[3] == 0f && values[6] == 0f && values[7] == 0f && values[8] == 1f &&
+                            Math.abs(values[0] - d) < 1e-4f && Math.abs(values[4] - d) < 1e-4f
                         val m = Matrix()
-                        val plain = values[1] == 0f && values[3] == 0f && values[0] > 0f && values[4] > 0f &&
-                            Math.abs(backdropBounds.width() - node.width) < 1f &&
-                            Math.abs(backdropBounds.height() - node.height) < 1f
-                        val x = Math.round(backdropBounds.left).toFloat()
-                        val y = Math.round(backdropBounds.top).toFloat()
-                        if (plain) m.setTranslate(x, y) else {
-                            m.set(current); m.preTranslate(rect.left, rect.top)
-                            if (node.width > 0 && node.height > 0 && rect.width() > 0f && rect.height() > 0f) {
-                                m.preScale(rect.width() / node.width, rect.height() / node.height)
-                            }
+                        if (plain) {
+                            current.mapRect(backdropBounds, rect)
+                            val x = Math.round(backdropBounds.left).toFloat()
+                            val y = Math.round(backdropBounds.top).toFloat()
+                            m.setTranslate(x, y)
+                            placed(node, x, y)
+                        } else {
+                            m.set(current); m.preTranslate(rect.left, rect.top); m.preScale(1f / d, 1f / d)
+                            placed(node, 0f, 0f, matrix = m)
                         }
-                        placed(node, x, y)
                         c.setMatrix(m)
                         c.drawRenderNode(node)
                         c.restore()
