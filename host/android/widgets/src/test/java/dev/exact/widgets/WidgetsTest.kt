@@ -156,6 +156,49 @@ class WidgetsTest {
     }
 
     @Test
+    fun refresh_discards_stale_result_when_app_revision_changes_mid_flight_and_persists_unavailable_across_retries() {
+        val now = 1_000_000.0
+        val store = Store(context, "account")
+        File(storeDir, "app-revision").apply { parentFile!!.mkdirs(); writeText("rev-1") }
+        val revAtStart = store.currentRevision()
+        assertEquals("rev-1", revAtStart)
+
+        // Foreground sign-out writes rev-2 while Native.timeline for rev-1 is in flight.
+        File(storeDir, "app-revision").writeText("rev-2")
+        val staleOutcome = Widgets.applyRefreshResult(
+            "account", store, """[{"date":1000,"props":{"user":"Alice"}}]""",
+            revisionAtStart = revAtStart, now = now, invalidated = false,
+            priorTimeline = null, priorUnavailable = false,
+        )
+        assertNull("stale pre-sign-out timeline must not be returned", staleOutcome.timeline)
+        assertTrue("mid-flight revision change publishes unavailable", staleOutcome.showUnavailable)
+        assertNull("stale pre-sign-out timeline must not be persisted", store.timeline())
+        assertTrue("unavailable persists under rev-2", store.isUnavailable())
+        assertEquals(0.0, store.due(), 0.0)
+
+        // Subsequent offline retry under rev-2 keeps unavailable=true instead of flipping back to preview.
+        val retryOutcome = Widgets.applyRefreshResult(
+            "account", store, """{"error":"offline"}""",
+            revisionAtStart = "rev-2", now = now, invalidated = false,
+            priorTimeline = null, priorUnavailable = store.isUnavailable(),
+        )
+        assertNull(retryOutcome.timeline)
+        assertTrue(retryOutcome.showUnavailable)
+        assertTrue(store.isUnavailable())
+
+        // Once rev-2 produces a valid timeline, unavailable clears and the new timeline is kept.
+        val recovered = Widgets.applyRefreshResult(
+            "account", store, """[{"date":1000,"props":{"user":"Bob"}}]""",
+            revisionAtStart = "rev-2", now = now, invalidated = false,
+            priorTimeline = null, priorUnavailable = store.isUnavailable(),
+        )
+        assertNotNull(recovered.timeline)
+        assertTrue(!recovered.showUnavailable)
+        assertTrue(!store.isUnavailable())
+        assertNotNull(store.timeline())
+    }
+
+    @Test
     fun sibling_placement_countdown_instant_survives_partial_update_and_restore() {
         val now = 1_000_000.0
         Store.saveInstant(context, 10, now + 30_000.0)

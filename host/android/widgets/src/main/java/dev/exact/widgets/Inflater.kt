@@ -68,10 +68,11 @@ internal class Inflater(
         val rootPublic = root.privacy == "public"
         val rootRedact = keyguard && !rootPublic
         val rootComposites = shouldCompositeSubtree(root, depth = 1, isRoot = true)
-        val rootFullBleedComposite = rootComposites && root.clipPath == null && root.opacity < 1f && overlaps(root)
+        val rootFullBleedComposite = rootComposites && root.clipPath == null &&
+            !(root.clip && !root.hasUniformRoundCorners()) && root.opacity < 1f && overlaps(root)
 
-        if (rootComposites && (root.clipPath != null || rootFullBleedComposite)) {
-            // Root background paints inside the single composited bitmap so clip-path or group opacity is atomic.
+        if (rootComposites) {
+            // Root background paints inside the single composited bitmap so clip-path, elliptical clip, or group opacity is atomic.
             views.setViewVisibility(R.id.exact_widget_fill, View.VISIBLE)
             views.setViewVisibility(R.id.exact_widget_fill_picture, View.GONE)
             color(views, R.id.exact_widget_fill, "setImageTintList", Color(3, 100, 0, 0), 0f, forceAlpha = true)
@@ -216,8 +217,8 @@ internal class Inflater(
             skipOverlayNodes = skipNodes, fullBleedInset = fullBleedInset,
         ) ?: return
         if (rendered.redactedAny) redactedAny = true
-        // Exclude descendant link text and redacted content from the parent image so TalkBack announces links once.
-        val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = isPublic)
+        // Exclude descendant link text, lifted native overlays, and redacted content so TalkBack announces each once.
+        val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = isPublic, skipNodes = skipNodes)
         val activeHref = if (!keyguard || isPublic) node.href else null
         val layout = if (desc != null || activeHref != null) R.layout.exact_widget_image else R.layout.exact_widget_image_silent
         val view = RemoteViews(pkg, layout)
@@ -268,26 +269,31 @@ internal class Inflater(
         }
         val redact = keyguard && !publicNode
         val nextPaths = appendClipPath(clipPaths, node.clipPath, x, y)
+        val bw = if (node.clip && !redact && node.border?.visible() == true) node.border.width else 0f
+        val contentClip = intersectRect(
+            clipRect,
+            if (node.clip) floatArrayOf(x + bw, y + bw, x + node.width - bw, y + node.height - bw) else null,
+        )
+        val contentPaths = appendRoundedClip(nextPaths, node, redact, x, y)
 
         if (!redact) {
             val countdown = node.time?.takeIf(::isLiveTime)
-            if (countdown != null && node.lines.isNotEmpty() && alpha >= 0.999f &&
-                boxInsideClips(x, y, x + node.width, y + node.height, clipRect, nextPaths)
+            if (countdown != null && node.lines.firstOrNull()?.runs?.isNotEmpty() == true &&
+                boxInsideClips(x, y, x + node.width, y + node.height, contentClip, contentPaths)
             ) {
                 skipNodes.add(node)
                 out.add(NativeOverlay(node, x, y, alpha, isHidden, "chronometer"))
             }
             if (node.progress?.indeterminate == true &&
-                boxInsideClips(x, y, x + node.width, y + node.height, clipRect, nextPaths)
+                boxInsideClips(x, y, x + node.width, y + node.height, contentClip, contentPaths)
             ) {
                 skipNodes.add(node)
                 out.add(NativeOverlay(node, x, y, alpha, isHidden, "indeterminate"))
             }
         }
 
-        val childClip = intersectRect(clipRect, if (node.clip) floatArrayOf(x, y, x + node.width, y + node.height) else null)
         for (child in node.children) {
-            collectNativeOverlays(child, x, y, alpha, isHidden, publicNode, childClip, nextPaths, isRoot = false, out = out, skipNodes = skipNodes)
+            collectNativeOverlays(child, x, y, alpha, isHidden, publicNode, contentClip, contentPaths, isRoot = false, out = out, skipNodes = skipNodes)
         }
     }
 
@@ -312,6 +318,7 @@ internal class Inflater(
             "private", "sensitive" -> false
             else -> isPublic
         }
+        val redact = keyguard && !publicNode
         val nextPaths = appendClipPath(clipPaths, node.clipPath, x, y)
         val allowHref = !keyguard || publicNode
 
@@ -325,10 +332,24 @@ internal class Inflater(
                 parent.addView(parentId, hit)
             }
         }
-        val childClip = intersectRect(clipRect, if (node.clip) floatArrayOf(x, y, x + node.width, y + node.height) else null)
+        val bw = if (node.clip && !redact && node.border?.visible() == true) node.border.width else 0f
+        val childClip = intersectRect(
+            clipRect,
+            if (node.clip) floatArrayOf(x + bw, y + bw, x + node.width - bw, y + node.height - bw) else null,
+        )
+        val childPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         for (child in node.children) {
-            addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, isPublic = publicNode, clipRect = childClip, clipPaths = nextPaths)
+            addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, isPublic = publicNode, clipRect = childClip, clipPaths = childPaths)
         }
+    }
+
+    private fun appendRoundedClip(existing: List<Path>, node: Node, redact: Boolean, x: Float, y: Float): List<Path> {
+        if (!node.clip || !node.isRounded()) return existing
+        val p = painter.innerClipPath(node, redact)
+        val m = Matrix()
+        m.setTranslate(x, y)
+        p.transform(m)
+        return existing + p
     }
 
     private fun appendClipPath(existing: List<Path>, clip: ClipPath?, x: Float, y: Float): List<Path> {
@@ -409,8 +430,9 @@ internal class Inflater(
         skipChildLinks: Boolean = false,
         isRoot: Boolean = true,
         inheritedPublic: Boolean = true,
+        skipNodes: Set<Node> = emptySet(),
     ): String? {
-        if (node.hidden || node.clipPath?.empty == true) return null
+        if (node.hidden || node.clipPath?.empty == true || node in skipNodes) return null
         val publicNode = when (node.privacy) {
             "public" -> true
             "private", "sensitive" -> false
@@ -427,7 +449,7 @@ internal class Inflater(
             if (joined.isNotEmpty()) parts.add(joined)
         }
         for (child in node.children) {
-            subtreeDescription(child, skipChildLinks, isRoot = false, inheritedPublic = publicNode)?.let { parts.add(it) }
+            subtreeDescription(child, skipChildLinks, isRoot = false, inheritedPublic = publicNode, skipNodes = skipNodes)?.let { parts.add(it) }
         }
         return parts.joinToString(" ").ifEmpty { null }
     }

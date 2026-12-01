@@ -83,38 +83,31 @@ internal object Widgets {
             val invalidated = store.isRevisionStale()
             if (invalidated) store.clear()
             timeline = store.timeline()
-            var showUnavailable = false
+            var showUnavailable = store.isUnavailable()
             var refreshed = false
-            if (refresh || invalidated || timeline == null || store.due() <= now) {
+            if (refresh || invalidated || (timeline == null && !showUnavailable) || store.due() <= now) {
                 refreshed = true
+                val revisionAtStart = store.currentRevision()
                 val budget = if (warm) WARM else COLD
                 warm = true
-                val answer = Native.timeline(dir(context), kind.toByteArray(), now, budget).decodeToString()
-                if (Timeline.isEmptyArray(answer)) {
-                    Log.w(TAG, "widget $kind: refresh returned empty timeline")
-                    store.clear()
-                    store.retry(now + Timeline.RETRY)
-                    timeline = null
-                    showUnavailable = true
-                } else {
-                    timeline = try {
-                        Timeline.admit(answer).also { store.keep(it, it.refreshDue(now)) }
-                    } catch (e: IllegalArgumentException) {
-                        Log.w(TAG, "widget $kind: refresh: ${e.message}")
-                        store.retry(now + Timeline.RETRY)
-                        if (invalidated) {
-                            showUnavailable = true
-                            null
-                        } else {
-                            timeline
-                        }
-                    }
+                val answer = runCatching {
+                    Native.timeline(dir(context), kind.toByteArray(), now, budget).decodeToString()
+                }.getOrElse { e ->
+                    Log.w(TAG, "widget $kind: native timeline failed: $e")
+                    """{"error":"native timeline failed"}"""
                 }
+                val outcome = applyRefreshResult(
+                    kind, store, answer, revisionAtStart, now,
+                    invalidated = invalidated, priorTimeline = timeline, priorUnavailable = showUnavailable,
+                )
+                timeline = outcome.timeline
+                showUnavailable = outcome.showUnavailable
             }
             due = store.due().takeIf { it > now } ?: (now + Timeline.RETRY)
             timeline?.next(now)?.let { due = minOf(due, it) }
             val mustReplace = invalidated || refreshed || showUnavailable
-            for (id in placed) {
+            val targets = if (invalidated || showUnavailable) allPlaced else placed
+            for (id in targets) {
                 try {
                     val next = if (showUnavailable) {
                         publishUnavailable(context, manager, kind, id)
@@ -124,19 +117,61 @@ internal object Widgets {
                     }
                     Store.saveInstant(context, id, next)
                     next?.let { instant = minOf(instant, it) }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     Log.w(TAG, "widget $kind #$id: $e")
+                    Store.saveInstant(context, id, null)
                     if (mustReplace) publishUnavailable(context, manager, kind, id)
                 }
             }
             // Preserve sibling placements' earlier countdown/interval deadlines during partial updates (e.g. resize).
             for (sibling in allPlaced) {
-                if (sibling in placed) continue
+                if (sibling in targets) continue
                 Store.instant(context, sibling)?.takeIf { it > now }?.let { instant = minOf(instant, it) }
             }
         } finally {
             val target = minOf(due, approach(instant, now))
             if (target.isFinite()) alarm(context, kind, target)
+        }
+    }
+
+    internal data class RefreshOutcome(val timeline: Timeline?, val showUnavailable: Boolean)
+
+    internal fun applyRefreshResult(
+        kind: String,
+        store: Store,
+        answer: String,
+        revisionAtStart: String,
+        now: Double,
+        invalidated: Boolean,
+        priorTimeline: Timeline?,
+        priorUnavailable: Boolean,
+    ): RefreshOutcome {
+        val currentRevision = store.currentRevision()
+        if (currentRevision != revisionAtStart) {
+            Log.w(TAG, "widget $kind: app-revision changed during refresh; discarding stale result")
+            store.clear()
+            store.retry(0.0, revision = currentRevision, unavailable = true)
+            return RefreshOutcome(null, showUnavailable = true)
+        }
+        if (Timeline.isEmptyArray(answer)) {
+            Log.w(TAG, "widget $kind: refresh returned empty timeline")
+            store.clear()
+            store.retry(now + Timeline.RETRY, revision = revisionAtStart, unavailable = true)
+            return RefreshOutcome(null, showUnavailable = true)
+        }
+        return try {
+            val admitted = Timeline.admit(answer)
+            store.keep(admitted, admitted.refreshDue(now), revision = revisionAtStart)
+            RefreshOutcome(admitted, showUnavailable = false)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "widget $kind: refresh: ${e.message}")
+            if (invalidated || priorUnavailable) {
+                store.retry(now + Timeline.RETRY, revision = revisionAtStart, unavailable = true)
+                RefreshOutcome(null, showUnavailable = true)
+            } else {
+                store.retry(now + Timeline.RETRY, revision = revisionAtStart)
+                RefreshOutcome(priorTimeline, showUnavailable = false)
+            }
         }
     }
 
@@ -373,33 +408,54 @@ internal class Store(private val context: Context, private val kind: String) {
         it.optString("cohort") == cohort(context) && it.optString("revision") == appRevision(context)
     }
 
+    fun currentRevision(): String = appRevision(context)
+
     fun isRevisionStale(): Boolean {
         val raw = readRaw() ?: return false
         return raw.optString("cohort") != cohort(context) || raw.optString("revision") != appRevision(context)
     }
 
+    fun isUnavailable(): Boolean = read()?.optBoolean("unavailable", false) == true
+
     fun timeline(): Timeline? = read()?.optJSONArray("timeline")?.let { runCatching { Timeline.admit(it.toString()) }.getOrNull() }
 
     fun due(): Double = read()?.optDouble("due", 0.0) ?: 0.0
 
-    fun keep(timeline: Timeline, due: Double) = write(
+    fun keep(timeline: Timeline, due: Double, revision: String = currentRevision()) = write(
         JSONObject()
             .put("cohort", cohort(context))
-            .put("revision", appRevision(context))
+            .put("revision", revision)
             .put("timeline", org.json.JSONArray(timeline.json()))
             .put("due", due),
     )
 
-    fun retry(due: Double) = write(
-        (read() ?: JSONObject().put("cohort", cohort(context)).put("revision", appRevision(context))).put("due", due),
-    )
+    fun retry(due: Double, revision: String = currentRevision(), unavailable: Boolean = false) {
+        val current = readRaw()?.takeIf {
+            it.optString("cohort") == cohort(context) && it.optString("revision") == revision
+        }
+        val next = if (unavailable) {
+            JSONObject()
+                .put("cohort", cohort(context))
+                .put("revision", revision)
+                .put("unavailable", true)
+                .put("due", due)
+        } else {
+            (current ?: JSONObject().put("cohort", cohort(context)).put("revision", revision)).put("due", due)
+        }
+        write(next)
+    }
 
     fun clear() { file.delete() }
 
     private fun write(o: JSONObject) {
-        val temporary = File(file.parentFile, ".${file.name}.tmp")
-        temporary.writeText(o.toString())
-        temporary.renameTo(file)
+        runCatching {
+            val temporary = File(file.parentFile, ".${file.name}.tmp")
+            temporary.writeText(o.toString())
+            if (!temporary.renameTo(file)) {
+                file.writeText(o.toString())
+                temporary.delete()
+            }
+        }
     }
 
     companion object {
@@ -424,15 +480,17 @@ internal class Store(private val context: Context, private val kind: String) {
         fun configure(context: Context, id: Int, choices: JSONObject) = configurationFile(context, id).writeText(choices.toString())
 
         fun saveInstant(context: Context, id: Int, next: Double?) {
-            val f = instantFile(root(context), id)
-            if (next == null || !next.isFinite()) {
-                f.delete()
-            } else {
-                val tmp = File(f.parentFile, ".${f.name}.tmp")
-                tmp.writeText(next.toString())
-                if (!tmp.renameTo(f)) {
-                    f.writeText(next.toString())
-                    tmp.delete()
+            runCatching {
+                val f = instantFile(root(context), id)
+                if (next == null || !next.isFinite()) {
+                    f.delete()
+                } else {
+                    val tmp = File(f.parentFile, ".${f.name}.tmp")
+                    tmp.writeText(next.toString())
+                    if (!tmp.renameTo(f)) {
+                        f.writeText(next.toString())
+                        tmp.delete()
+                    }
                 }
             }
         }

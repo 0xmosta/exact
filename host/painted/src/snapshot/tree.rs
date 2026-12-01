@@ -122,7 +122,7 @@ fn node(
 }
 
 /// The box's own paint: its background, gradients, corner radii/outline,
-/// uniform or per-side borders, `clip-path`, opacity, overflow clip, and
+/// uniform borders, `clip-path`, opacity, overflow clip, and
 /// padding. Returns the CSS-reduced corner radii and visible border widths.
 fn paint(
     kernel: &Kernel,

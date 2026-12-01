@@ -504,4 +504,45 @@ class InflaterTest {
         val r1 = painter.renderTextLine(rtlMixed, 1f)!!
         assertTrue("mixed RTL letter spacing widens rendered bitmap (${r1.width} > ${r0.width})", r1.width > r0.width)
     }
+
+    @Test
+    fun elliptical_root_hides_fill_lifted_overlays_skip_talkback_duplication_and_rounded_clip_drops_corner_links() {
+        // Elliptical-clipped root hides exact_widget_fill (alpha == 0f) so root background is not double-painted.
+        val ellipticalRoot = Node.parse(JSONObject("""{"x":0,"y":0,"w":100,"h":60,"clip":true,
+            "background":{"l":-65536,"d":-65536},"radii":[[24,12],[24,12],[24,12],[24,12]],
+            "children":[{"x":10,"y":10,"w":80,"h":20,"lines":[${line("Hello")}]}]}"""))
+        val ellipticalView = apply(ellipticalRoot)
+        val fill = ellipticalView.findViewById<ImageView>(R.id.exact_widget_fill)
+        assertEquals("elliptical composited root hides exact_widget_fill", 0f, fill.alpha, 1e-3f)
+        assertEquals(1, all(ellipticalView.findViewById(R.id.exact_widget_content)).filterIsInstance<ImageView>().size)
+
+        // Translucent overlapping group lifts live Chronometer (and indeterminate ProgressBar) and omits them from backdrop TalkBack.
+        val liveGroup = """{"x":0,"y":0,"w":120,"h":50,"opacity":0.8,"background":{"m":7,"a":100},
+            "children":[
+                {"x":4,"y":4,"w":50,"h":16,"label":"ETA","time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
+                {"x":60,"y":4,"w":50,"h":16,"label":"Syncing","progress":{"value":0,"max":1,"indeterminate":true,"color":{"m":0,"a":100}}},
+                {"x":4,"y":26,"w":110,"h":16,"lines":[${line("Station")}]}]}"""
+        val liveView = apply(root(liveGroup))
+        val liveContent = liveView.findViewById<ViewGroup>(R.id.exact_widget_content)
+        val chrono = all(liveContent).filterIsInstance<android.widget.Chronometer>().single()
+        assertTrue("translucent group preserves live countdown Chronometer", chrono.isCountDown)
+        assertEquals(0.8f, chrono.alpha, 1e-2f)
+        val prog = all(liveContent).filterIsInstance<ProgressBar>().single()
+        assertEquals("Syncing", prog.contentDescription)
+        val backdrop = all(liveContent).filterIsInstance<ImageView>().single()
+        assertEquals("backdrop announces only non-overlay text", "Station", backdrop.contentDescription)
+
+        // Rounded clip container drops corner links outside the elliptical corner arc and keeps interior links.
+        asked.clear()
+        val roundedClip = """{"x":0,"y":0,"w":60,"h":60,"clip":true,"background":{"m":0,"a":100},
+            "radii":[[30,30],[30,30],[30,30],[30,30]],
+            "children":[
+                {"x":0,"y":0,"w":6,"h":6,"href":"/corner-clipped","label":"Corner"},
+                {"x":24,"y":24,"w":12,"h":12,"href":"/center-visible","label":"Center"}]}"""
+        val roundedView = apply(root(roundedClip))
+        assertEquals(listOf("/center-visible"), asked)
+        val roundedClickables = all(roundedView.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
+        assertEquals(1, roundedClickables.size)
+        assertEquals("Center", roundedClickables[0].contentDescription)
+    }
 }

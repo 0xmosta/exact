@@ -201,6 +201,18 @@ internal class Painter(
         return p
     }
 
+    fun innerClipPath(node: Node, redact: Boolean): Path {
+        val bw = if (!redact && node.border?.visible() == true) node.border.width else 0f
+        val iw = max(0f, node.width - 2f * bw)
+        val ih = max(0f, node.height - 2f * bw)
+        val outerR = reduced(node.cornerRadii(), node.width, node.height)
+        val innerR = reduced(
+            outerR.map { Radius(max(0f, it.rx - bw), max(0f, it.ry - bw)) },
+            iw, ih,
+        )
+        return roundedRectPath(bw, bw, iw, ih, innerR)
+    }
+
     private fun reduced(radii: List<Radius>, w: Float, h: Float): List<Radius> {
         if (radii.size != 4) return List(4) { Radius(0f, 0f) }
         val sums = floatArrayOf(
@@ -991,11 +1003,12 @@ internal class Painter(
         val schemeAware = isSubtreeSchemeAware(node, keyguard, inheritedPublic)
         var redactedAny = false
         val bitmaps = dual(bounds.width(), bounds.height(), schemeAware) { canvas, dark ->
-            canvas.save()
+            val outer = canvas.save()
             canvas.translate(-bounds.left, -bounds.top)
             if (fullBleedInset > 0f) {
                 val rootPublic = node.privacy == "public"
                 val rootRedact = keyguard && !rootPublic
+                if (rootRedact && (node.background != null || node.gradients.isNotEmpty())) redactedAny = true
                 val ownAlpha = alpha * node.opacity
                 if (ownAlpha < 1f) {
                     canvas.saveLayerAlpha(null, (ownAlpha * 255f).roundToInt().coerceIn(0, 255))
@@ -1024,7 +1037,7 @@ internal class Painter(
                     )
                 ) redactedAny = true
             }
-            canvas.restore()
+            canvas.restoreToCount(outer)
         } ?: return null
         return RenderedSubtree(bitmaps, bounds.left, bounds.top, bounds.width(), bounds.height(), redactedAny)
     }
@@ -1131,15 +1144,7 @@ internal class Painter(
             }
         }
         if (node.clip) {
-            val bw = if (!redact && node.border?.visible() == true) node.border.width else 0f
-            val iw = max(0f, node.width - 2f * bw)
-            val ih = max(0f, node.height - 2f * bw)
-            val outerR = reduced(node.cornerRadii(), node.width, node.height)
-            val innerR = reduced(
-                outerR.map { Radius(max(0f, it.rx - bw), max(0f, it.ry - bw)) },
-                iw, ih,
-            )
-            canvas.clipPath(roundedRectPath(bw, bw, iw, ih, innerR))
+            canvas.clipPath(innerClipPath(node, redact))
         }
         node.image?.let { img ->
             if (redact) {
