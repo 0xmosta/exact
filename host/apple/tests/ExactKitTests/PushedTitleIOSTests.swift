@@ -288,6 +288,31 @@ final class PushedTitleIOSTests: XCTestCase {
         XCTAssertFalse(plain.large)
     }
 
+    /// A list built in slices, pushed after other pushes and pops, enters the window under its open title: the push
+    /// waits until the runtime's answer to the lifted header is applied (`liftHeld`), and the list is at the route's
+    /// top under the bar from UIKit's first layout of it.
+    func testAListBuiltInSlicesEntersUnderItsOpenTitle() throws {
+        let (_, _, nav) = try fixture()
+        let (expanded, _) = try heights(nav)
+        for route in ["short", "rows"] {
+            try tap("home-open-\(route)", in: nav, depth: 2)
+            try back(nav, depth: 1)
+        }
+        try press("home-open-plain")
+        let sv = try XCTUnwrap(session?.presenter.views.values.first { $0.props["testId"] == "plain-scroll" }?.scrollView)
+        var bars: [CGFloat] = []
+        let sample = { if sv.window != nil { bars.append(nav.navigationBar.frame.height) } }
+        // The bar as the list is now, then at each layout of the list in the window, then at rest
+        sample()
+        let observation = sv.observe(\.contentOffset, options: [.new]) { _, _ in sample() }
+        defer { observation.invalidate() }
+        until("Plain shown") { rests(nav, 2) }
+        settle()
+        sample()
+        XCTAssertEqual(bars.filter { abs($0 - expanded) > 0.5 }, [], "every layout of the list has the open title")
+        XCTAssertTrue(largeTitleShows("plain"))
+    }
+
     func testTheScreenUnderneathIsAsItWasLeft() throws {
         let (_, _, nav) = try fixture()
         let (expanded, inline) = try heights(nav)

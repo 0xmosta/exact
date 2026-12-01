@@ -147,15 +147,22 @@ public final class ExactView: UIView {
             }
         }
         #endif
-        // While the scene is in the background UIKit can size the primary
-        // container for the other display (the iPhone Duo's inner one while
-        // its cover shows), and nothing lays it out again on return:
-        // `fitOwner` puts it back. An activation alone already does
+        // The reports of geometry wait while the scene is in the background (`OwnerBlocks.sceneInBackground`). There
+        // UIKit can size the primary container for the other display (the iPhone Duo's inner one while its cover
+        // shows), and nothing lays it out again on return: `fitOwner` puts it back. An activation alone already does
         // (`PageFacts`). An appearance held in the background is told on return.
-        sceneObservers = [UIScene.willEnterForegroundNotification, UIScene.didActivateNotification].map { name in
+        sceneObservers = [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification, UIScene.didActivateNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated {
-                    guard let self, let scene = note.object as? UIScene, scene === self.window?.windowScene else { return }
+                    guard let self, let scene = note.object as? UIScene else { return }
+                    let owners = self.session.presenter.owners, entered = name == UIScene.didEnterBackgroundNotification
+                    // The scene the hold names came back: the hold ends, and the view tells what differs if still there
+                    if !entered, scene === owners.backgroundScene {
+                        if scene === self.window?.windowScene { self.leaveBackground(scene) } else { owners.backgroundScene = nil }
+                    }
+                    guard scene === self.window?.windowScene else { return }
+                    // A session not booted yet has told nothing to keep: its boot fits as it would
+                    if entered { if self.session.booted { owners.backgroundScene = scene }; return }
                     if name == UIScene.willEnterForegroundNotification { self.session.presenter.navigation.fitOwner() }
                     self.appearanceTraitsChanged()
                 }
@@ -191,6 +198,32 @@ public final class ExactView: UIView {
             }
             setNeedsLayout()
         }
+    }
+
+    /// The scene the reports of geometry waited for came back with this view in it, the first of its foreground and
+    /// activation notices to say so: they tell what differs (`OwnerBlocks.sceneInBackground`), the viewport and blocks
+    /// first, then a native arrangement's hidden panes and insets and the covers, read again after the fit. A fit that
+    /// defers lets the covers go first, as in a resize in the foreground.
+    private func leaveBackground(_ scene: UIScene) {
+        let owners = session.presenter.owners
+        guard owners.backgroundScene === scene else { return }
+        // Return once a callback the runtime waits on has: it refuses a runtime call, and
+        // `ArrangementHost.reportInsets` and `NoNavigation.reportCovers` mark their ledgers before theirs. The reports
+        // stay held meanwhile.
+        if Owner.shared.isServingMain {
+            DispatchQueue.main.async { [weak self, weak scene] in if let self, let scene { leaveBackground(scene) } }
+            return
+        }
+        owners.backgroundScene = nil
+        owners.returning = true
+        fit()
+        owners.returning = false
+        let presenter = session.presenter
+        #if os(iOS)
+        if #available(iOS 27.1, *) { presenter.arrangements.sceneReturned() }
+        #endif
+        presenter.navigation.reportCovers()
+        presenter.navigation.deliverCovers()
     }
 
     /// UIKit can deliver any batch between resizing this view and laying it
@@ -557,6 +590,7 @@ public final class ExactView: UIView {
     private func fitSession(boot: Bool = true) {
         guard session.state != .destroyed else { return }
         let presenter = session.presenter
+        if session.booted, presenter.owners.sceneInBackground { return }
         // A native callback served for the owner cannot resize the runtime
         // yet. Keep the latest geometry pending until that callback returns;
         // nor can a restart's reset (a keyboard it ends). While a restart holds

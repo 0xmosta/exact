@@ -490,6 +490,8 @@ package protocol NavigationHosting: AnyObject {
     var wantsWholeView: Bool { get }
     func coversChanged()
     func reportCovers()
+    /// Tell the runtime the covers and local insets it has not been told
+    func deliverCovers()
     func fitOwner()
     /// Whether UIKit is moving a split's columns, handing navigation items from one column's bar to the other's: it
     /// lays those bars out itself, in its animation, and a layout forced meanwhile can find a bar showing an item
@@ -823,9 +825,10 @@ package final class NoNavigation: NavigationHosting {
     /// The panes the kernel was last told a native arrangement hides, covered whole: the only covers without navigation
     private var told: Set<UInt32> = []
     package func coversChanged() { reportCovers() }
+    package func deliverCovers() { reportCovers() }
     package func reportCovers() {
         #if os(iOS)
-        guard #available(iOS 27.1, *) else { return }
+        guard #available(iOS 27.1, *), !presenter.owners.coversWait else { return }
         let hidden = presenter.arrangements.covered
         let changes = hidden.subtracting(told).map { ($0, HostCover.whole as HostCover?) }
             + told.subtracting(hidden).filter(presenter.uncovers).map { ($0, nil as HostCover?) }

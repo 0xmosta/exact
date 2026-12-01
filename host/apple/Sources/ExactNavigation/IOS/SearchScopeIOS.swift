@@ -319,6 +319,14 @@ final class SubtitleSegments: NSObject {
     }
 }
 
+/// Where UIKit has put a route's search field and title (`RouteController.searchLayout`).
+struct SearchLayout: Equatable {
+    var placement: UINavigationItem.SearchBarPlacement
+    var width: UIUserInterfaceSizeClass
+    /// Whether a vertical bar holds the bar's items (`RouteController.inVerticalBar`).
+    var verticalBar: Bool
+}
+
 private var subtitleSegmentsKey: UInt8 = 0
 extension RouteController {
     /// LLP 1135's controls, while the route's filter is them.
@@ -344,18 +352,30 @@ extension RouteController {
         if filters { host?.reprojectBarsNextTurn() }
     }
 
-    /// Where UIKit has put the search field and the title: what `scope` read for the filter.
-    var searchLayout: [Int] { [navigationItem.searchBarPlacement.rawValue, traitCollection.horizontalSizeClass.rawValue, inVerticalBar ? 1 : 0] }
+    /// Where UIKit has put the search field and the title, which a filter's place follows. While the scene is in the
+    /// background (`OwnerBlocks.sceneInBackground`) it is the last one read before: UIKit lays the screen out again
+    /// there for the system's snapshots, without the vertical bar on a folded iPhone Duo (iOS 27.1, measured), and a
+    /// filter moved into the search's scope bar and back for those layouts would move the list under it.
+    var searchLayout: SearchLayout {
+        if host?.presenter.owners.sceneInBackground == true, let held = foregroundSearchLayout { return held }
+        let now = SearchLayout(placement: navigationItem.searchBarPlacement, width: traitCollection.horizontalSizeClass, verticalBar: inVerticalBar)
+        foregroundSearchLayout = now
+        return now
+    }
     /// Whether a search's filter can be its scope bar (LLP 1134, amended 2026-11-25). Not at regular width where UIKit
     /// sets the field in the bar's row, as on an open iPhone Duo: it draws no scope bar there. Nor under a vertical
     /// bar (an iPhone Duo, open or closed): a scope bar shown at rest counts in no bar height there, so the list lay
     /// under it after a fold, and as the field collapsed on a scroll it hung over the rows with nothing behind it.
     var scopeBarFits: Bool {
-        !(navigationItem.searchBarPlacement != .stacked && traitCollection.horizontalSizeClass == .regular) && !inVerticalBar
+        let layout = searchLayout
+        return !(layout.placement != .stacked && layout.width == .regular) && !layout.verticalBar
     }
     /// Whether UIKit sets a large title in one row with the bar's items: at regular width, and under a vertical bar.
     /// A filter under the title is a bar item there (LLP 1135, amended 2026-11-25).
-    var titleShareRow: Bool { traitCollection.horizontalSizeClass == .regular || inVerticalBar }
+    var titleShareRow: Bool {
+        let layout = searchLayout
+        return layout.width == .regular || layout.verticalBar
+    }
 
     /// A layout UIKit changed under the bar moved where a projected filter belongs: the bars are projected again.
     func filterPlacementMoved() {

@@ -96,7 +96,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     var search: HeaderSearch?
     #if os(iOS)
     /// Where UIKit had put the search field when the route's filter was last projected (`searchLayout`, `scope`).
-    var searchLayoutRead: [Int]?
+    var searchLayoutRead: SearchLayout?
+    /// The last `searchLayout` read while the scene was not in the background.
+    var foregroundSearchLayout: SearchLayout?
     #endif
     /// The title Exact drew from the heading's group, and the subtitle it
     /// wrote; whether the root's tablist was hidden when it last looked (§9.10).
@@ -111,6 +113,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         #if os(iOS)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (c: RouteController, _: UITraitCollection) in c.reopenTitle() }
         registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (c: RouteController, _: UITraitCollection) in c.widthClassChanged() }
+        let moves = [UIScene.didEnterBackgroundNotification, UIScene.didActivateNotification, UIScene.didDisconnectNotification]
+        sceneObservers = moves.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let scene = note.object as? UIScene, entered = note.name == UIScene.didEnterBackgroundNotification
+                MainActor.assumeIsolated { self?.sceneMoved(scene, toBackground: entered) }
+            }
+        }
         #endif
     }
     /// Whether UIKit is making it appear as the destination of its stack's pop: from `viewIsAppearing` until
@@ -132,11 +141,40 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         super.viewDidAppear(animated)
         appearing = false
         #if os(iOS)
-        if navigationItem.largeTitleDisplayMode == .always { reopenTitle() }
+        search?.appearingAtTop = false
         #endif
         appeared?()
     }
     required init?(coder: NSCoder) { nil }
+    #if os(iOS)
+    private nonisolated(unsafe) var sceneObservers: [NSObjectProtocol] = []
+    /// The scene whose move to the background set the search field's hold, which its activation releases
+    private weak var backgroundedScene: UIScene?
+    deinit { for observer in sceneObservers { NotificationCenter.default.removeObserver(observer) } }
+
+    /// Whether the content rests at its top under the whole search field, where the field's holds apply
+    /// (`HeaderSearch.appearingAtTop`). An active search's bar is left to UIKit (`searchField`).
+    var restsWithWholeField: Bool {
+        guard let search, search.showsWholeField, let host, !host.searching(self) else { return false }
+        return host.contentScrollView(of: self).map(NavigationHost.restsAtTop) ?? false
+    }
+
+    /// A scene entered the background, or is active again or gone: the search field holds open while its scene is away
+    /// with the content at rest at its top (`HeaderSearch.backgroundedAtTop`)
+    func sceneMoved(_ scene: UIScene?, toBackground: Bool) {
+        guard let scene else { return }
+        if !toBackground {
+            if scene === backgroundedScene { backgroundedScene = nil; search?.backgroundedAtTop = false }
+            // A fold or a turn made in the background moves a projected filter, though no layout may follow
+            // (`searchLayout`)
+            if scene === viewIfLoaded?.window?.windowScene { filterPlacementMoved() }
+            return
+        }
+        guard let search, scene === viewIfLoaded?.window?.windowScene, restsWithWholeField else { return }
+        backgroundedScene = scene
+        search.backgroundedAtTop = true
+    }
+    #endif
 
     /// D4's controller allocation and vertical bar, from the route's node (LLP 1123): the edges and bars its view lies
     /// under, and on iOS 27.1 whether its bars may move into the vertical bar, which UIKit's containers take from the
@@ -230,13 +268,18 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             safeAreaNeedsLayout = true
             rideBars()
             view.setNeedsLayout()
-            if !inPresentation { view.layoutIfNeeded() }
+            // Not in the background, where the covers wait (`OwnerBlocks.sceneInBackground`) and UIKit lays the route
+            // out in its own pass
+            if !inPresentation, host?.presenter.owners.sceneInBackground != true { view.layoutIfNeeded() }
         }
     }
     // Back on a screen whose list pushed the one leaving: the row that was
     // tapped fades with the transition (LLP 1115.000 D11.3).
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        #if os(iOS)
+        search?.appearingAtTop = restsWithWholeField
+        #endif
         host?.presenter.groupedLists?.appearing(node, alongside: animated ? transitionCoordinator : nil)
         host?.presenter.rowCells.appearing(node, alongside: animated ? transitionCoordinator : nil)
     }
@@ -580,6 +623,12 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         super.viewDidDisappear(animated)
         // A transition that made it appear was cancelled
         appearing = false
+        #if os(iOS)
+        search?.appearingAtTop = false
+        // Off the screen, the route leaves its scene's background hold too
+        backgroundedScene = nil
+        search?.backgroundedAtTop = false
+        #endif
         finishRetirement()
     }
 

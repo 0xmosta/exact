@@ -249,6 +249,26 @@ package final class OwnerBlocks {
     /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
     private var awaiting: [PersonAct] = []
     private var viewChanges = 0
+    /// The scene the session's view was in as it entered the background, until it comes back (`ExactView`)
+    package weak var backgroundScene: UIScene?
+    /// Whether the reports of native geometry wait: while a booted session's view is in a scene that entered the
+    /// background and has not come back. The system lays the scene out again there for its snapshots, one layout after
+    /// another (each appearance; on the iPhone Duo, each display), and the runtime's answer to a report made in one of
+    /// them lands in a later one. So the viewport (`ExactView.fit`), the routes' blocks (`publish`), covers and local
+    /// insets (`NavigationHosting.deliverCovers`) and a native arrangement's insets (`ArrangementHost.reportInsets`)
+    /// taken meanwhile are not told; a report taken before keeps its place, and its answer, for the screen the reader
+    /// left, lands when it comes. The scene's return tells what differs from what was last told, nothing when the
+    /// screen comes back as it went (`ExactView.leaveBackground`). A view in another scene, or a scene that is gone,
+    /// does not wait; a session mounted in a scene already in the background does not either.
+    package var sceneInBackground: Bool {
+        guard let scene = backgroundScene else { return false }
+        return scene === presenter.session?.view?.window?.windowScene
+    }
+    /// Whether the scene's return is fitting the view (`ExactView.leaveBackground`): covers and local insets a layout
+    /// in that fit reports wait, and the return reads and tells them once the viewport and blocks are told
+    package var returning = false
+    /// Whether covers and local insets wait: while the scene is away (`sceneInBackground`) and while its return fits
+    package var coversWait: Bool { returning || sceneInBackground }
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
     private(set) var blockRects: [UInt32: CGRect] = [:]
@@ -432,7 +452,7 @@ package final class OwnerBlocks {
     /// samples what to tell when it tells it, so a report that waited tells
     /// what is current, and the ones behind it what changed since: none.
     package func publish() {
-        guard viewChanges == 0, !resetting, !presenter.resetting else { return } // (a sheet a reset dismisses is the old tree's: never told the runtime replacing it)
+        guard viewChanges == 0, !sceneInBackground, !resetting, !presenter.resetting else { return } // (a sheet a reset dismisses is the old tree's: never told the runtime replacing it)
         presenter.nativeGeometry.changed()
         if presenter.applying {
             presenter.afterBatch { [weak self] in self?.publish() }
@@ -446,7 +466,7 @@ package final class OwnerBlocks {
 
     /// What changed since the runtime was last told, told now.
     private func tell() {
-        guard viewChanges == 0, !resetting, !presenter.resetting, let session = presenter.session, session.state != .destroyed else { return }
+        guard viewChanges == 0, !sceneInBackground, !resetting, !presenter.resetting, let session = presenter.session, session.state != .destroyed else { return }
         // A callback the runtime waits on can make no runtime call: tell
         // once it returns, as `ExactView.fit` resizes then
         if Owner.shared.isServingMain {

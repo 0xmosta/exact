@@ -519,6 +519,9 @@ extension NavigationHost {
     /// persona switcher lay under the large title, drawn over by it and
     /// untappable (LLP 1116.006 D1).
     func deliverCovers() {
+        // Hold what is untold while the scene is in the background and through its return (`OwnerBlocks.coversWait`),
+        // which delivers it. A stack change waiting for a lift's answer (`liftHeld`) waits for the return too.
+        guard !presenter.owners.coversWait else { return }
         // A delivery asked for while one runs (an answer applied in it reports again, or the write or the sync that
         // closes a pass does) runs in that one, after the pass
         guard !deliveringCovers else { deliverAgain = true; return }
@@ -570,22 +573,6 @@ extension NavigationHost {
         let told = coversReported
         let inChain = { (work: () -> Void) in if let session = self.presenter.session { session.inCoversChain(chain, work) } else { work() } }
         inChain {
-            // A stack change held for a lifted header (`liftHeld`) is given to
-            // UIKit by the sync of the runtime's answer to its cover. The session
-            // applies answers in the order asked, a slice in flight first: the
-            // hold ends just before this answer, and what it did not sync (an
-            // answer that moved nothing) syncs after it. An answer applied here
-            // can lift another header, whose own delivery runs once this one ends.
-            let release = { [weak self] in
-                guard let self else { return }
-                liftReleased = max(liftReleased, told)
-            }
-            let idle = { [weak self] (work: @escaping () -> Void) in
-                guard let session = self?.presenter.session else { return work() }
-                session.whenIdle(bound: true, work, cancelled: release)
-            }
-            let held = liftHeld
-            if held { idle(release) }
             if untold, !spent {
                 presenter.session?.localInsets(localInsets.take { views[$0] != nil })
                 // Read the covers once the local insets are told, so covers their answer changes at once, as it does
@@ -595,8 +582,16 @@ extension NavigationHost {
                 delivered = covers
                 if !changes.isEmpty { presenter.onCovers?(changes) }
             }
+            // A stack change held for a lifted header (`liftHeld`) goes to UIKit once the runtime's answer to its cover
+            // is applied, which the write counts answered, at once or as the work ahead of it ends, so the arriving
+            // route is laid out without the header. The hold is read before the write can answer it. An answer applied
+            // here can lift another header, whose own delivery runs once this one ends.
+            let liftWaited = liftHeld
             writeCarriedScrollsWhenAnswered(through: told)
-            if held || liftHeld { idle { [weak self] in release(); self?.liftAnswered() } }
+            if liftWaited {
+                let answered: () -> Void = { [weak self] in self?.liftAnswered() }
+                if let session = presenter.session { session.whenIdle(bound: true, answered, cancelled: answered) } else { answered() }
+            }
         }
     }
 
@@ -837,11 +832,9 @@ extension NavigationHost {
 }
 
 extension RouteController {
-    /// A large title at rest opens after its route appears, once UIKit has
-    /// given its scroller the bar's insets. The same repair keeps it open
-    /// when the text size changes. UIKit draws the title at the new size in
-    /// the bar's old height, which grows only when the list is pulled:
-    /// at the largest size the title ran under
+    /// A large title at rest stays open when the text size changes. UIKit
+    /// draws the title at the new size in the bar's old height, which grows
+    /// only when the list is pulled: at the largest size the title ran under
     /// the bar's buttons (meal-planner, bake-off round 34), and a hand-built
     /// bar clips it the same way. A scroller at its start is pulled open on
     /// the next turn, after UIKit's layout, as a title that turns large

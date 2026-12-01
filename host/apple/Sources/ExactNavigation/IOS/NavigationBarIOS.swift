@@ -642,10 +642,11 @@ extension NavigationHost {
     /// moving it up on the next turn does not open it). The cover reached
     /// layout with `reportCovers`, after the push had begun, so a pushed
     /// route's scroller was still below its header's height then, and every
-    /// pushed level-1 title arrived inline and expanded only on a pull.
-    /// Lifted while a batch is applied, the cover reaches the runtime after
-    /// it, and every sync until then holds a stack change (`liftHeld`): the
-    /// sync of the runtime's answer gives it to UIKit (`deliverCovers`).
+    /// pushed level-1 title arrived inline and expanded only on a pull. So
+    /// every sync holds a stack change until the runtime's answer to the
+    /// lift is applied (`liftHeld`), then gives it to UIKit
+    /// (`deliverCovers`): an answer that comes after a slice in flight lands
+    /// in a later batch than the one that lifted.
     private func coverLifted(_ routes: [RouteController]) {
         var lifted = false
         for c in routes {
@@ -657,7 +658,7 @@ extension NavigationHost {
         guard lifted else { return }
         // A lift changes the covers as a report does, and is answered as one (`writeCarriedScrollsWhenAnswered`)
         countReport()
-        if presenter.applying { liftReport = coversReported }
+        liftReport = coversReported
         presenter.afterBatch { [weak self] in self?.deliverCovers() }
     }
 

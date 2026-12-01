@@ -206,11 +206,10 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// made moot: while one is owed, a position Exact carries waits for its layout (`writeCarriedScrollsWhenAnswered`)
     var coversReported = 0, coversAnswered = 0
     var coversAnswerOwed: Bool { coversAnswered < coversReported || (tabController as? TabController)?.left.covers == true }
-    /// The report of the last header lifted in a batch (`coverLifted`), and the last report whose lift a delivery has
-    /// released, just before the runtime's answer to it (`deliverCovers`): while a lift is unreleased a stack change
-    /// waits, and a delivery releases only the lifts it told, so a later one holds until its own delivery's answer
-    var liftReport = 0, liftReleased = 0
-    var liftHeld: Bool { liftReleased < liftReport }
+    /// The report of the last header lifted (`coverLifted`): until the runtime's answer to it is applied, or a reset
+    /// makes it moot (`coversAnswered`), a stack change waits, and `liftAnswered` gives it to UIKit then
+    var liftReport = 0
+    var liftHeld: Bool { coversAnswered < liftReport }
     /// Whether this boot's first batch looked for the tablist the boot
     /// covered (`adoptBootCover`); every boot covers its own.
     private(set) var bootCoverSeen = false
