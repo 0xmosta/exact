@@ -35,6 +35,20 @@ extension Presenter {
         #endif
     }
 
+    /// Settles the keyboard's window from its pans under way, at the end of the outermost batch (`KeyboardSampleIOS.settle`).
+    func settleKeyboardWindow() {
+        #if os(iOS)
+        keyboardSampler?.settle()
+        #endif
+    }
+
+    /// The session moved to another window while it owed a reveal: that window's pans hold it now.
+    func revealWindowChanged() {
+        #if os(iOS)
+        if revealOwed { keyboardSampler?.whenFree { [weak self] in self?.payOwedReveal() } }
+        #endif
+    }
+
     /// Runs a reveal a drag held (`revealOwed`) once no interactive drag holds it. A pan the keys follow again by now, as
     /// when a mode is cleared and restored before this turn, holds it until the window is free again.
     func payOwedReveal() {
@@ -92,6 +106,7 @@ package final class KeyboardDrag: NSObject {
     /// its last node's.
     @discardableResult
     package static func bind(_ scroll: UIScrollView, to node: NodeView?) -> KeyboardDrag {
+        let inBatch = (bound(to: scroll)?.node ?? node)?.presenter?.applying == true
         let drag: KeyboardDrag
         if let bound = bound(to: scroll) {
             drag = bound
@@ -104,8 +119,12 @@ package final class KeyboardDrag: NSObject {
         }
         if let last = drag.node, last !== node, last.pageScroller === scroll { last.pageScroller = nil }
         drag.node = node
-        if let node, node.scrollView !== scroll { node.pageScroller = scroll }
-        drag.write()
+        if let node, node.scrollView !== scroll {
+            // One outer scroller scrolls for a node at a time: a new one retires the one before
+            if let before = node.pageScroller, before !== scroll { bind(before, to: nil) }
+            node.pageScroller = scroll
+        }
+        drag.write(inBatch: inBatch)
         return drag
     }
 
@@ -118,10 +137,15 @@ package final class KeyboardDrag: NSObject {
 
     /// Writes the node's mode to the scroll view. A change under a finger settles its window at the batch's end with
     /// every other change the batch made (`KeyboardSampleIOS.settle`).
-    package func write() {
+    package func write(inBatch: Bool? = nil) {
         guard let scroll else { return }
         let mode = node?.keyboardDismissal ?? .none
-        if scroll.keyboardDismissMode != mode { scroll.keyboardDismissMode = mode }
+        guard scroll.keyboardDismissMode != mode else { return }
+        scroll.keyboardDismissMode = mode
+        #if os(iOS)
+        // A change outside a batch, as a reset unbinding the page, settles the window now
+        if let holding, !(inBatch ?? (node?.presenter?.applying == true)) { holding.settle() }
+        #endif
     }
 
     #if os(iOS)
@@ -134,7 +158,8 @@ package final class KeyboardDrag: NSObject {
     package func track(_ state: UIGestureRecognizer.State) {
         switch state {
         case .began, .changed: if holding == nil { join() }
-        default: release()
+        // Ended in a batch, as UIKit cancels a pan whose scroller the batch removes: the batch's end settles the window
+        default: release(settle: node?.presenter?.applying != true)
         }
     }
 
@@ -142,12 +167,6 @@ package final class KeyboardDrag: NSObject {
     private func join() {
         // A window gets its sampler with its first keyboard editor (`ExactView`): a pan in one with none has no keys to follow
         guard let scroll, let window = scroll.window, let sampler = KeyboardSampleIOS.existing(in: window) else { return }
-        // Whether the keys carry the field is decided once for the window's overlapping drags, by the first,
-        // from the keys at rest; a later one takes that, as the keys may be following a finger then, and the
-        // field moves with them a little behind. A first drag that begins while a scroller Exact does not watch
-        // moves the keys decides from the frames then: its run keeps that distance if they qualify, and gives
-        // its own padding alone if not (LLP 1123 D7)
-        if holding == nil, !sampler.holdsNow() { sampler.carried = Self.carried(in: window, keys: sampler.sample?.frame) }
         holding = sampler
         sampler.hold(for: scroll) { [weak self] in self?.padding() ?? 0 }
     }
@@ -205,8 +224,8 @@ package final class KeyboardDrag: NSObject {
         sequence(first: view, next: { $0.superview }).contains { $0 is UINavigationBar }
     }
 
-    private func release() {
-        holding?.release(scroll)
+    private func release(settle: Bool = true) {
+        holding?.release(scroll, settle: settle)
         holding = nil
     }
     #endif

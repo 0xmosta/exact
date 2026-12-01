@@ -34,6 +34,54 @@ final class KeyboardDismissIOSTests: XCTestCase {
         XCTAssertEqual(sampler.dismissPadding, 0, "none holds it")
     }
 
+    /// One outer scroller scrolls for a node at a time (`NodeView.pageScroller`): a new one retires the one before, which
+    /// takes UIKit's `.none` and no longer follows the node's commits.
+    func testANodesNewOuterScrollerRetiresTheOneBefore() throws {
+        let session = ExactApp.shared.makeSession(label: "keyboard-outer-scrollers")
+        defer { session.destroy() }
+        let p = session.presenter
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": ["keyboardDismissMode": "interactive"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+        ]))
+        let node = try XCTUnwrap(p.views[2]), first = UIScrollView(), second = UIScrollView()
+        KeyboardDrag.bind(first, to: node)
+        XCTAssertEqual(first.keyboardDismissMode, .interactive, "the node's mode")
+        KeyboardDrag.bind(second, to: node)
+        XCTAssertTrue(node.pageScroller === second, "the new scroller scrolls for the node")
+        XCTAssertEqual(first.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "the one before is retired: UIKit's")
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["keyboardDismissMode": "on-drag"], "clear": []]]))
+        XCTAssertEqual(second.keyboardDismissMode, .onDrag, "a commit reaches the new one")
+        XCTAssertEqual(first.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "and not the retired one")
+    }
+
+    /// A reset unbinds the page's scroller from its document under a resting finger, outside any batch: the window lets
+    /// go of the document's padding at once.
+    func testAResetUnderAFingerLetsGoOfThePagesPadding() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the keyboard's guide lives in a scene's window") }
+        let session = ExactApp.shared.makeSession(label: "keyboard-reset-under-a-finger")
+        let window = UIWindow(windowScene: scene), host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; session.destroy() }
+        let p = session.presenter
+        p.viewport.frame = host.view.bounds
+        host.view.addSubview(p.viewport)
+        let sampler = KeyboardSampleIOS.install(in: window)
+        p.apply(wireBatch([["op": "create", "id": 1, "kind": "view", "props": ["keyboardDismissMode": "interactive"], "style": ["keyboard_dismiss_padding": 120.0]],
+                           ["op": "roots", "ids": [1]]]))
+        let drag = try XCTUnwrap(KeyboardDrag.bound(to: p.viewport))
+        drag.track(.began)
+        XCTAssertEqual(sampler.dismissPadding, 120, "the page's drag holds its document's padding")
+        p.reset()
+        XCTAssertEqual(p.viewport.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "no document: UIKit's")
+        XCTAssertEqual(sampler.dismissPadding, 0, "the window lets go of the padding at once")
+        drag.track(.ended)
+        XCTAssertFalse(sampler.holdsNow())
+    }
+
     /// A mode committed while a finger rests on the scroller is settled with that commit, with no pan callback: the
     /// drag gives the window's padding up as its node's mode stops being interactive, and takes it back in its place
     /// as the mode returns (LLP 1115.000 D9.1, LLP 1123 D7).
