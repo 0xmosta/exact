@@ -63,6 +63,8 @@ mod crypto;
 mod crypto_subtle;
 mod door;
 mod engine;
+#[cfg(all(test, exact_js_engine))]
+mod feed_seam_tests;
 mod launch;
 mod module_work;
 mod native;
@@ -107,7 +109,6 @@ use std::sync::Arc;
 use std::time::Instant;
 use turn::{TurnClock, TurnTime};
 use watch::{Watch, Watched};
-use wire::outcome_to_json;
 
 type NativeFactory = fn(&str) -> Box<dyn NativeModule>;
 

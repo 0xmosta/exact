@@ -60,9 +60,12 @@ mod real {
         fn exact_js_call(
             h: *mut c_void,
             name: *const c_char,
-            a: *const c_char,
-            b: *const c_char,
-            c: *const c_char,
+            a: *const u8,
+            a_len: usize,
+            b: *const u8,
+            b_len: usize,
+            c: *const u8,
+            c_len: usize,
             out: *mut *mut c_char,
         ) -> i32;
         fn exact_js_capture_count(h: *mut c_void) -> usize;
@@ -324,18 +327,20 @@ mod real {
         pub fn call(&mut self, name: &str, args: [&str; 3]) -> Result<String, String> {
             self.clear_reply();
             let name = c(name)?;
-            let a = c(args[0])?;
-            let b = c(args[1])?;
-            let cc = c(args[2])?;
+            let [a, b, c] = args;
             let mut out: *mut c_char = std::ptr::null_mut();
-            // SAFETY: every CString outlives the call; `out` receives an owned string.
+            // SAFETY: the name and all three UTF-8 ranges outlive the call.
+            // `out` receives an owned string.
             let status = unsafe {
                 exact_js_call(
                     self.0,
                     name.as_ptr(),
                     a.as_ptr(),
+                    a.len(),
                     b.as_ptr(),
-                    cc.as_ptr(),
+                    b.len(),
+                    c.as_ptr(),
+                    c.len(),
                     &mut out,
                 )
             };

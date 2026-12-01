@@ -211,6 +211,7 @@ function answer(source: string, args: unknown[], store: Store): unknown {
     case "remember": return remember(store);
     case "login": return login(text(args, 0), text(args, 1), store);
     case "profile": return profile(store);
+    case "readResponse": return readResponse(text(args, 0));
     case "logout": return logout(store);
     case "stuck": return stuck();
     case "refused": return refused();
@@ -426,6 +427,25 @@ function answer(source: string, args: unknown[], store: Store): unknown {
     }
     default: throw new DataError("UnknownSource", source);
   }
+}
+
+async function readResponse(method: string): Promise<string> {
+  const reply = await fetch(API, { method });
+  const json = reply.clone().json().then((value) => ({ value }), (error: Error) => ({ error: error.name }));
+  const buffer = await reply.clone().arrayBuffer();
+  const bytes = await (reply.clone() as Response & { bytes(): Promise<Uint8Array> }).bytes();
+  const blob = await reply.clone().blob();
+  return JSON.stringify({
+    status: reply.status,
+    text: await reply.text(),
+    json: await json,
+    buffer: [...new Uint8Array(buffer)],
+    bytes: [...bytes],
+    blob: [...new Uint8Array(await blob.arrayBuffer())],
+    type: blob.type,
+    used: reply.bodyUsed,
+    again: await reply.text().then((value) => ({ value }), (error: Error) => ({ error: error.name })),
+  });
 }
 
 (globalThis as any).exact = {

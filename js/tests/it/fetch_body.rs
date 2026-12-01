@@ -1,6 +1,83 @@
 use super::*;
 
 #[test]
+fn a_response_reads_its_text_and_bytes_with_fetch_body_semantics() {
+    use serde_json::{json, Value as Json};
+
+    let mut m = module();
+    m.bind(&contract::compile("component App\n  resource result = readResponse(\"GET\") as shape string\n  view\n    text result\n").unwrap());
+    let mut s = store();
+    let cases: [(&str, u16, &[u8], &str, Json); 11] = [
+        ("GET", 200, b"", "", json!({"error": "SyntaxError"})),
+        (
+            "GET",
+            200,
+            b"\"plain\"",
+            "\"plain\"",
+            json!({"value": "plain"}),
+        ),
+        (
+            "GET",
+            200,
+            "\"雨é😀\"".as_bytes(),
+            "\"雨é😀\"",
+            json!({"value": "雨é😀"}),
+        ),
+        ("GET", 200, b"\xef\xbb\xbf[1]", "[1]", json!({"value": [1]})),
+        (
+            "GET",
+            200,
+            b"\"\xe2\x82!\xff\"",
+            "\"�!�\"",
+            json!({"value": "�!�"}),
+        ),
+        (
+            "GET",
+            200,
+            b"\xef\xbb\xbf\xef\xbb\xbf\xff",
+            "\u{feff}�",
+            json!({"error": "SyntaxError"}),
+        ),
+        (
+            "GET",
+            200,
+            b"null\0tail",
+            "null\0tail",
+            json!({"error": "SyntaxError"}),
+        ),
+        ("HEAD", 200, b"ignored", "", json!({"error": "SyntaxError"})),
+        ("GET", 204, b"ignored", "", json!({"error": "SyntaxError"})),
+        ("GET", 205, b"ignored", "", json!({"error": "SyntaxError"})),
+        ("GET", 304, b"ignored", "", json!({"error": "SyntaxError"})),
+    ];
+    for (method, status, body, expected_text, expected_json) in cases {
+        let args = [Value::str(method)];
+        assert_eq!(
+            later(m.answer(&mut s, "readResponse", &args).unwrap()).method,
+            method
+        );
+        let outcome = Outcome::Response(Response {
+            status,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: body.to_vec(),
+        });
+        let value = now(m.parse(&mut s, "readResponse", &args, outcome).unwrap());
+        let actual: Json = serde_json::from_str(value.as_str().unwrap()).unwrap();
+        let has_body = method != "HEAD" && status == 200;
+        let expected = if has_body { body } else { &[] };
+        assert_eq!(
+            actual,
+            json!({
+                "status": status, "text": expected_text, "json": expected_json,
+                "buffer": expected, "bytes": expected, "blob": expected, "type": "application/json",
+                "used": has_body, "again": if has_body { json!({"error": "TypeError"}) } else { json!({"value": ""}) },
+            }),
+            "{method} {status} {body:?}",
+        );
+    }
+}
+
+#[test]
 #[ignore = "async lane: measures a two-megabyte fetch against the source's CPU budget"]
 fn a_two_megabyte_body_stays_within_a_source_turn() {
     let mut m = module();

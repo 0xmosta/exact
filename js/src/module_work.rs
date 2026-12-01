@@ -178,12 +178,12 @@ impl Module {
                 "exact-js: the engine is not loaded".into(),
             ));
         };
-        let text = wire::outcome_to_json(&outcome).to_string();
+        let wire = wire::FetchWire::new(outcome);
         self.host.store = Some(store as *mut Store);
         self.host.between_answers = false;
         let ran = engine
             .call("__exact_turn", ["module", "", ""])
-            .and_then(|_| engine.call("__exact_fulfill", [&token.to_string(), &text, ""]))
+            .and_then(|_| wire.fulfill(engine, &mut self.host, token))
             .and_then(|_| engine.drain());
         // What let-go answers had waiting for their own turns runs now, with
         // no store, as a let-go chain does; the next turn is no module turn.

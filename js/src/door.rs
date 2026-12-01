@@ -39,6 +39,11 @@ pub(crate) unsafe extern "C" fn host_door(
     let a = String::from_utf8_lossy(std::slice::from_raw_parts(a as *const u8, a_len));
     let b = String::from_utf8_lossy(std::slice::from_raw_parts(b as *const u8, b_len));
     let reply: Result<Option<String>, String> = match op {
+        #[cfg(all(test, exact_js_engine))]
+        254 => {
+            super::feed_seam_tests::mark(&a);
+            Ok(None)
+        }
         op if state.refused_ops.contains(&op) => Err(format!("__exact_host: no op {op}")),
         1 => fetch(state, &a, &b, None),
         // A locked presence name throws `InvalidAccessError` (LLP 1133.010 D5).

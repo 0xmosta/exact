@@ -7,7 +7,8 @@
   "use strict";
   global.__exact_reply = function (env) {
     var captureString = env.captureString,
-      keptReply = env.keptReply;
+      keptReply = env.keptReply,
+      replyStringLimit = env.replyStringLimit;
     function ok(value, held) {
       var reply = { tag: 0, value: value === undefined ? null : value };
       if (typeof captureString !== "function") return keptReply(reply, null);
@@ -16,7 +17,7 @@
       return keptReply(reply, function (key, item) {
         var first = root;
         root = false;
-        var large = typeof item === "string" && item.length >= 65536;
+        var large = typeof item === "string" && item.length >= replyStringLimit;
         var object = item !== null && typeof item === "object";
         var parent = null;
         if (!first && (large || object)) {

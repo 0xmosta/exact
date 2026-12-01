@@ -1,6 +1,7 @@
 //! The JSON both sides of the host door speak: a fetch as the prelude
 //! records it, a reply as `__exact_fulfill` and `__exact_message` take it,
 //! and the Canvas 2D recorder's text and image questions (ops 9 and 10).
+use super::{Engine, HostState};
 use exact_runner::{CacheMode, Outcome, Redirect, Request};
 use serde_json::{json, Value as Json};
 
@@ -195,6 +196,63 @@ pub(crate) fn message_to_json(outcome: Outcome) -> (String, Vec<u8>) {
     }
 }
 
+/// A fetched body crosses beside the metadata (LLP 1204 §7).
+pub(super) struct FetchWire {
+    pub(super) metadata: String,
+    body: FetchBody,
+}
+
+enum FetchBody {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+impl FetchWire {
+    pub(super) fn new(outcome: Outcome) -> Self {
+        let Outcome::Response(response) = outcome else {
+            return Self {
+                metadata: outcome_to_json(&outcome).to_string(),
+                body: FetchBody::Text(String::new()),
+            };
+        };
+        let mut metadata = json!({
+            "response": { "status": response.status, "headers": response.headers }
+        });
+        let body = match String::from_utf8(response.body) {
+            Ok(text) => FetchBody::Text(text),
+            Err(invalid) => {
+                let bytes = invalid.into_bytes();
+                metadata["response"]["bodySize"] = json!(bytes.len());
+                FetchBody::Bytes(bytes)
+            }
+        };
+        Self {
+            metadata: metadata.to_string(),
+            body,
+        }
+    }
+
+    pub(super) fn fulfill(
+        self,
+        engine: &mut Engine,
+        host: &mut HostState,
+        ticket: u64,
+    ) -> Result<String, String> {
+        let ticket = ticket.to_string();
+        match self.body {
+            FetchBody::Text(text) => {
+                engine.call("__exact_fulfill", [&ticket, &self.metadata, &text])
+            }
+            FetchBody::Bytes(bytes) => {
+                let previous = std::mem::replace(&mut host.binary, bytes);
+                let result = engine.call("__exact_fulfill", [&ticket, &self.metadata, ""]);
+                host.binary = previous;
+                result
+            }
+        }
+    }
+}
+
 pub(crate) fn outcome_to_json(outcome: &Outcome) -> Json {
     match outcome {
         Outcome::Storage(_) => {
@@ -208,7 +266,6 @@ pub(crate) fn outcome_to_json(outcome: &Outcome) -> Json {
                 "status": r.status,
                 "headers": r.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
                 "body": String::from_utf8_lossy(&r.body),
-                "bodyBase64": base64(&r.body),
             }
         }),
         Outcome::Failed { kind, message } => json!({
@@ -331,6 +388,41 @@ pub(crate) fn canvas_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fetched_body_stays_beside_the_json_metadata() {
+        for (body, valid) in [
+            (&b""[..], true),
+            (&b"plain"[..], true),
+            ("雨é😀".as_bytes(), true),
+            (&b"\xef\xbb\xbf\0"[..], true),
+            (&b"\0\xff"[..], false),
+        ] {
+            let wire = FetchWire::new(Outcome::Response(exact_runner::Response {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: body.to_vec(),
+            }));
+            let response =
+                json!({"status": 200, "headers": [["content-type", "application/json"]]});
+            let mut expected = json!({"response": response});
+            match wire.body {
+                FetchBody::Text(text) => {
+                    assert!(valid);
+                    assert_eq!(text.as_bytes(), body);
+                }
+                FetchBody::Bytes(bytes) => {
+                    assert!(!valid);
+                    assert_eq!(bytes, body);
+                    expected["response"]["bodySize"] = json!(bytes.len());
+                }
+            }
+            assert_eq!(
+                serde_json::from_str::<Json>(&wire.metadata).unwrap(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn preload_and_prefetch_types_are_checked_at_the_wire() {

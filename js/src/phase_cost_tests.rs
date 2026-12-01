@@ -58,7 +58,7 @@ fn distribution(label: &str, values: impl Iterator<Item = Duration>) {
     );
 }
 
-fn load() -> String {
+pub(super) fn load() -> String {
     std::process::Command::new("uptime")
         .output()
         .ok()

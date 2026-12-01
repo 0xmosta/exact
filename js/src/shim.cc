@@ -518,9 +518,9 @@ int exact_js_string(void *h, const char *name, char **out) {
   }
 }
 
-// `globalThis[name](a, b, c)` — one of the prelude's three seam functions —
-// with three strings; the result must be a string.
-int exact_js_call(void *h, const char *name, const char *a, const char *b, const char *c,
+// `globalThis[name](a, b, c)` with three UTF-8 strings, including any embedded NULs.
+int exact_js_call(void *h, const char *name, const uint8_t *a, size_t a_len,
+                  const uint8_t *b, size_t b_len, const uint8_t *c, size_t c_len,
                   char **out) {
   auto *state = static_cast<State *>(h);
   if (state->oom) return out_of_memory(state, out);
@@ -528,9 +528,9 @@ int exact_js_call(void *h, const char *name, const char *a, const char *b, const
   jsi::Runtime &rt = *state->rt;
   try {
     jsi::Function fn = rt.global().getPropertyAsFunction(rt, name);
-    jsi::Value result = fn.call(rt, jsi::String::createFromUtf8(rt, a),
-                                jsi::String::createFromUtf8(rt, b),
-                                jsi::String::createFromUtf8(rt, c));
+    jsi::Value result = fn.call(rt, jsi::String::createFromUtf8(rt, a, a_len),
+                                jsi::String::createFromUtf8(rt, b, b_len),
+                                jsi::String::createFromUtf8(rt, c, c_len));
     if (result.isUndefined()) { clear_captures(state); return fail(out, "", 0); }
     if (!result.isString()) {
       clear_captures(state);

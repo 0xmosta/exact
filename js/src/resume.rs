@@ -122,7 +122,8 @@ impl Module {
                 return Err(DataError::Unavailable(message));
             }
         }
-        let outcome_text = outcome_to_json(&outcome).to_string();
+        let failed = matches!(outcome, Outcome::Failed { .. });
+        let wire = wire::FetchWire::new(outcome);
         let now = store
             .as_deref()
             .map_or(String::new(), |s| s.clock_ms().to_string());
@@ -156,11 +157,11 @@ impl Module {
                     .call("__exact_secret_ready", [&call.to_string(), &error, ""])
                     .map_err(DataError::Unavailable)?;
             } else if ticket == 0 {
-                if matches!(outcome, Outcome::Failed { .. }) {
+                if failed {
                     engine
                         .call(
                             "__exact_storage_failed",
-                            [&call.to_string(), &outcome_text, ""],
+                            [&call.to_string(), &wire.metadata, ""],
                         )
                         .map_err(DataError::Unavailable)?;
                 } else {
@@ -170,8 +171,7 @@ impl Module {
                 }
             } else {
                 self.host.secrets.landed(ticket);
-                engine
-                    .call("__exact_fulfill", [&ticket.to_string(), &outcome_text, ""])
+                wire.fulfill(engine, &mut self.host, ticket)
                     .map_err(|e| DataError::Unavailable(format!("`{source}` threw: {e}")))?;
             }
             clock.mark_drain();
