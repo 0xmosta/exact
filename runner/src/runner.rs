@@ -526,7 +526,7 @@ pub struct Runner<D: DataSource> {
     socket_reader: sockets::Readers,
     /// The host's live view of its long polls' backoff waits (D8), if it has one.
     retry_reader: Option<crate::RetryReader>,
-    mutation_requests: u64,
+    sent_log: queue::SentLog,
     /// Resources an action asked to re-request; consumed by the next settle
     /// that can ask them (LLP 1054.000.000 D2).
     refresh_next: Vec<usize>,
@@ -978,7 +978,7 @@ impl<D: DataSource> Runner<D> {
             sockets: Vec::new(),
             socket_reader: Default::default(),
             retry_reader: None,
-            mutation_requests: 0,
+            sent_log: Default::default(),
             refresh_next: Vec::new(),
             late_ready: false,
             owned_launch: false,

@@ -1,0 +1,129 @@
+// Authored `expect sent` assertions (#2458): unit checks on `sentExpectation`
+// plus an end-to-end web-js Chromium test covering arguments, records, `times`,
+// `fail source` retries, `prefer platform`, and `reload`.
+import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runTests, sentExpectation } from './agent-test.mjs';
+import { engineTests } from './coverage.mjs';
+
+const engineTest = await engineTests(['chromium']);
+
+test('sentExpectation handles times, paths, unsent sources, and scalar-vs-list hint', () => {
+  const empty = { slots: { expected: 'a.png', n: 2 }, derives: {}, resources: {} };
+  expect(sentExpectation(empty, { source: 'save', times: true, comparison: 'equal', value: 0 })).toBeUndefined();
+  expect(sentExpectation(empty, { source: 'save', path: '0', comparison: 'equal', value: 'a.png' })).toEqual({
+    message: 'source "save" has not been sent',
+  });
+
+  const state = {
+    ...empty,
+    sent: {
+      save: { times: 2, last: ['a.png', { quality: 90 }] },
+      clear: { times: 1, last: [] },
+    },
+  };
+  expect(sentExpectation(state, { source: 'save', times: true, comparison: 'equal', value: 2 })).toBeUndefined();
+  expect(sentExpectation(state, { source: 'save', times: true, comparison: 'equal', state: 'n' })).toBeUndefined();
+  expect(sentExpectation(state, { source: 'save', path: '0', comparison: 'equal', value: 'a.png' })).toBeUndefined();
+  expect(sentExpectation(state, { source: 'save', path: '0', comparison: 'equal', state: 'expected' })).toBeUndefined();
+  expect(sentExpectation(state, { source: 'save', path: '1.quality', comparison: 'at-least', value: 80 })).toBeUndefined();
+  expect(sentExpectation(state, { source: 'clear', comparison: 'equal', value: [] })).toBeUndefined();
+
+  const hint = sentExpectation(state, { source: 'save', comparison: 'equal', value: 'a.png' });
+  expect(hint?.message).toContain('sent arguments are a list');
+  expect(hint?.message).toContain('expect sent save.0');
+
+  const missingField = sentExpectation(state, { source: 'save', path: '1.nope', comparison: 'equal', value: 1 });
+  expect(missingField?.message).toContain('has no field "nope"');
+});
+
+engineTest.chromium('expect sent works end-to-end on web-js with fail source retries, records, prefer platform, and reload', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const dir = mkdtempSync(join(root, 'target/expect-sent-'));
+  const app = join(dir, 'app.contract');
+  const data = join(dir, 'app.ts');
+  const file = join(dir, 'app.test.contract');
+  try {
+    writeFileSync(app, `shape Page
+  platform: string
+
+shape Draft
+  path: string
+  quality: number
+
+shape Saved
+  ok: bool
+
+component App
+  resource page = exactPage() as shape Page
+  state tag = "2026-12-01"
+  mutation save as shape Saved
+  mutation store as shape Saved
+  mutation clear as shape Saved
+  derive filename = page.platform == "windows" ? "screenshots:/Win " + tag + ".png" : "screenshots:/Mac " + tag + ".png"
+  action saveShot
+    send save = saveFile(filename)
+  action saveDraft
+    send store = storeDraft(Draft(path=filename, quality=95))
+  action clearAll
+    send clear = clearShots()
+  view
+    column
+      button "Save" testId="save" press=saveShot
+      button "Draft" testId="draft" press=saveDraft
+      button "Clear" testId="clear" press=clearAll
+`);
+    writeFileSync(data, `export const grants = '';
+export function answer() {
+  return { ok: true };
+}
+`);
+    writeFileSync(file, `test "windows filename, retry after fail source, record fields, and reload reset"
+  prefer platform windows
+  expect sent saveFile times == 0
+  fail source saveFile "disk full" times 1
+  tap "save"
+  clock settle
+  expect sent saveFile times == 1
+  expect sent saveFile.0 == "screenshots:/Win 2026-12-01.png"
+  expect sent saveFile.0 == state filename
+  tap "save"
+  clock settle
+  expect sent saveFile times == 2
+  expect sent saveFile == ["screenshots:/Win 2026-12-01.png"]
+  tap "draft"
+  tap "clear"
+  clock settle
+  expect sent storeDraft.0.path == "screenshots:/Win 2026-12-01.png"
+  expect sent storeDraft.0.quality == 95
+  expect sent clearShots == []
+  expect sent clearShots times == 1
+  reload
+  expect sent saveFile times == 0
+
+test "macos filename differs under prefer platform"
+  prefer platform macos
+  tap "save"
+  clock settle
+  expect sent saveFile.0 == "screenshots:/Mac 2026-12-01.png"
+`);
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({
+      name: 'SentTest',
+      app: { name: 'SentTest', id: 'dev.exact.senttest' },
+    }));
+    const built = spawnSync(process.execPath, ['host/web/build.mjs', '--render', 'none'], {
+      cwd: root,
+      env: { ...process.env, EXACT_APP_DIR: dir },
+      encoding: 'utf8',
+    });
+    expect(built.status, built.stderr + built.stdout).toBe(0);
+    const result = await runTests({ host: 'web', file, app: dir });
+    expect(result.passed, result.results.flatMap(r => r.failures).join('\n')).toBe(2);
+    expect(result.failed).toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 90_000);

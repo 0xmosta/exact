@@ -642,6 +642,7 @@ fn tests(args: &[String]) -> ExitCode {
                             Step::PreferExtension { .. }
                             | Step::FailSource { .. }
                             | Step::PassSource { .. }
+                            | Step::ExpectSent { .. }
                             | Step::ExpectState {
                                 value: StateOperand::State(_),
                                 ..

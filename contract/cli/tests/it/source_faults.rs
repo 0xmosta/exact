@@ -443,3 +443,169 @@ component App
     assert_eq!(state["faults"][0]["failureHits"], 0);
     assert_eq!(state["faults"][0]["hasAnswer"], true);
 }
+
+#[test]
+fn expect_sent_parses_validates_and_records_last_args_and_times_across_faults() {
+    // Parse + JSON serialization for scalar, path, nested field, times, quoted, qualified, and state RHS.
+    let tests_src = "\
+test \"sent\"
+  expect sent saveItem times == 0
+  expect sent saveItem == [\"screenshots:/a.png\"]
+  expect sent saveItem.0 == \"screenshots:/a.png\"
+  expect sent saveDraft.0.path == \"screenshots:/b.png\"
+  expect sent \"photos.addToPhotoLibrary\".0 == \"app:/pic.png\"
+  expect sent photos.addToPhotoLibrary times >= 1
+  expect sent saveItem.0 == state expected
+  expect sent saveItem times == state count
+";
+    let parsed = contract::tests(tests_src).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&parsed)).unwrap();
+    let steps = json[0]["steps"].as_array().unwrap();
+    assert_eq!(
+        steps[0],
+        serde_json::json!({"op":"expect-sent","source":"saveItem","times":true,"comparison":"equal","value":0,"line":2})
+    );
+    assert_eq!(
+        steps[1],
+        serde_json::json!({"op":"expect-sent","source":"saveItem","comparison":"equal","value":["screenshots:/a.png"],"line":3})
+    );
+    assert_eq!(
+        steps[2],
+        serde_json::json!({"op":"expect-sent","source":"saveItem","path":"0","comparison":"equal","value":"screenshots:/a.png","line":4})
+    );
+    assert_eq!(
+        steps[3],
+        serde_json::json!({"op":"expect-sent","source":"saveDraft","path":"0.path","comparison":"equal","value":"screenshots:/b.png","line":5})
+    );
+    assert_eq!(
+        steps[4],
+        serde_json::json!({"op":"expect-sent","source":"photos.addToPhotoLibrary","path":"0","comparison":"equal","value":"app:/pic.png","line":6})
+    );
+    assert_eq!(
+        steps[5],
+        serde_json::json!({"op":"expect-sent","source":"photos.addToPhotoLibrary","times":true,"comparison":"at-least","value":1,"line":7})
+    );
+    assert_eq!(
+        steps[6],
+        serde_json::json!({"op":"expect-sent","source":"saveItem","path":"0","comparison":"equal","state":"expected","line":8})
+    );
+    assert_eq!(
+        steps[7],
+        serde_json::json!({"op":"expect-sent","source":"saveItem","times":true,"comparison":"equal","state":"count","line":9})
+    );
+
+    // Path + `times` together is refused at parse time.
+    assert!(contract::tests("test \"bad\"\n  expect sent save.0 times == 1\n").is_err());
+
+    // Compile-time validation against an app plan: accepts declared sources,
+    // refuses unknown sources, hints on mutation local name and missing `.0` index.
+    let app = "\
+shape Draft
+  path: string
+  quality: number
+
+shape Saved
+  ok: bool
+
+component App
+  state expected = \"screenshots:/shot.png\"
+  mutation save as shape Saved
+  mutation store as shape Saved
+  action sendOne
+    send save = saveItem(expected)
+  action sendDraft
+    send store = saveDraft(Draft(path=expected, quality=90))
+  view
+    column
+      button \"Save\" testId=\"save\" press=sendOne
+      button \"Draft\" testId=\"draft\" press=sendDraft
+";
+    let dir = std::env::temp_dir().join(format!("exact-sent-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let app_path = dir.join("app.contract");
+    std::fs::write(&app_path, app).unwrap();
+    let plan = contract::compile(app).unwrap();
+
+    let ok_file = contract_syntax::parse(
+        "test \"ok\"\n  expect sent saveItem.0 == state expected\n  expect sent saveDraft.0.path == \"x\"\n  expect sent saveItem times == 1\n",
+    )
+    .unwrap();
+    assert!(
+        contract::check_test_substitutes(&app_path, &ok_file, Some(&plan)).is_ok(),
+        "declared sources must validate"
+    );
+
+    let bad_file = contract_syntax::parse(
+        "test \"bad\"\n  expect sent save == [\"x\"]\n  expect sent saveDraft.path == \"x\"\n  expect sent bogus times == 1\n",
+    )
+    .unwrap();
+    let errs = contract::check_test_substitutes(&app_path, &bad_file, Some(&plan)).unwrap_err();
+    assert_eq!(errs.len(), 3, "{errs:?}");
+    assert!(
+        errs[0].message.contains("mutation name"),
+        "{}",
+        errs[0].message
+    );
+    assert!(
+        errs[1].message.contains("expect sent saveDraft.0.path"),
+        "{}",
+        errs[1].message
+    );
+    assert!(
+        errs[2].message.contains("unknown source `bogus`"),
+        "{}",
+        errs[2].message
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Runtime Runner recording: before send (no sent key), after failed send (`fail source`),
+    // after retry (`times == 2` with same `last`), and typed Record fields in `last`.
+    struct SaveSource;
+    impl DataSource for SaveSource {
+        fn query(&mut self, source: &str, _args: &[Value]) -> Result<Value, DataError> {
+            match source {
+                "saveItem" | "saveDraft" => Ok(Value::record(vec![Value::Bool(true)])),
+                other => Err(DataError::Unavailable(format!("unknown source {other}"))),
+            }
+        }
+    }
+    let mut r = Runner::boot(
+        plan,
+        boxed(SaveSource),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let initial: serde_json::Value =
+        serde_json::from_str(&agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
+    assert!(initial.get("sent").is_none(), "{initial}");
+
+    // Arm `fail source saveItem times 1`, press once (fails, still recorded as times: 1),
+    // then press again (succeeds, recorded as times: 2 with same last args).
+    let armed = agent::handle(
+        &r,
+        r#"{"op":"prefer","faults":{"failSource":"saveItem","message":"disk full","times":1}}"#,
+    );
+    assert!(!armed.contains("\"error\""), "{armed}");
+    press(&mut r, "save");
+    let after_fail: serde_json::Value =
+        serde_json::from_str(&agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
+    assert_eq!(
+        after_fail["sent"]["saveItem"],
+        serde_json::json!({"times": 1, "last": ["screenshots:/shot.png"]})
+    );
+
+    press(&mut r, "save");
+    press(&mut r, "draft");
+    let after_retry: serde_json::Value =
+        serde_json::from_str(&agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
+    assert_eq!(
+        after_retry["sent"]["saveItem"],
+        serde_json::json!({"times": 2, "last": ["screenshots:/shot.png"]})
+    );
+    assert_eq!(
+        after_retry["sent"]["saveDraft"],
+        serde_json::json!({"times": 1, "last": [{"path": "screenshots:/shot.png", "quality": 90}]})
+    );
+}

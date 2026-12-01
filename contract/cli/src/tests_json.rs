@@ -668,6 +668,38 @@ fn step_json(step: &Step, s: &mut String) {
                 }
             }
         }
+        Step::ExpectSent {
+            source,
+            path,
+            times,
+            comparison,
+            value,
+            ..
+        } => {
+            s.push_str("{\"op\":\"expect-sent\",\"source\":");
+            q(source, s);
+            if !path.is_empty() {
+                s.push_str(",\"path\":");
+                q(path, s);
+            }
+            if *times {
+                s.push_str(",\"times\":true");
+            }
+            s.push_str(&format!(
+                ",\"comparison\":\"{}\"",
+                comparison_name(*comparison)
+            ));
+            match value {
+                contract_syntax::StateOperand::Literal(value) => {
+                    s.push_str(",\"value\":");
+                    state_literal(value, s);
+                }
+                contract_syntax::StateOperand::State(path) => {
+                    s.push_str(",\"state\":");
+                    q(path, s);
+                }
+            }
+        }
         Step::Perf { steps, .. } => {
             s.push_str("{\"op\":\"perf\",\"steps\":");
             steps_json(steps, s);

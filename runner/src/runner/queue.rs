@@ -611,7 +611,7 @@ impl<D: DataSource> Runner<D> {
         self.check_send_arguments(m, args)?;
         self.snapshot_sockets();
         self.sync_store_clock();
-        self.mutation_requests += 1;
+        self.sent_log.record(source, args);
         let answer = self.route_send(target, source, args);
         // What its source staged on sockets goes out only with an answer
         // now that conforms (LLP 1016.000 D7); what the turns after its
@@ -670,10 +670,33 @@ impl<D: DataSource> Runner<D> {
     }
 }
 
+#[derive(Default)]
+pub(super) struct SentLog {
+    requests: u64,
+    sources: std::collections::BTreeMap<String, (u64, Vec<Value>)>,
+}
+
+impl SentLog {
+    fn record(&mut self, source: &str, args: &[Value]) {
+        self.requests += 1;
+        let entry = self
+            .sources
+            .entry(source.to_string())
+            .or_insert_with(|| (0, Vec::new()));
+        entry.0 += 1;
+        entry.1 = args.to_vec();
+    }
+}
+
 impl<D: DataSource> Runner<D> {
     /// Mutation source requests issued this incarnation, excluding continuations and reads.
     /// Monotonic across a refused commit: the source was actually asked.
     pub fn mutation_requests(&self) -> u64 {
-        self.mutation_requests
+        self.sent_log.requests
+    }
+
+    /// Count and last arguments sent to each mutation source this incarnation (#2458).
+    pub(crate) fn sent_sources(&self) -> &std::collections::BTreeMap<String, (u64, Vec<Value>)> {
+        &self.sent_log.sources
     }
 }

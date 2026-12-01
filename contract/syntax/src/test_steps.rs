@@ -630,6 +630,23 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `expect sent <source>[.<path>] <comparison> <operand>` or
+    /// `expect sent <source> times <comparison> <operand>`: the last arguments
+    /// sent to a mutation source, or how many times it was sent (#2458).
+    ExpectSent {
+        /// The source name (e.g. `save` or `photos.addToPhotoLibrary`).
+        source: String,
+        /// Dot-separated path into the last argument list (e.g. `""`, `"0"`, `"0.path"`).
+        path: String,
+        /// Whether this step compares the send count (`times`) instead of the last arguments.
+        times: bool,
+        /// The comparison.
+        comparison: StateComparison,
+        /// A literal or a state path.
+        value: StateOperand,
+        /// Where.
+        span: Span,
+    },
     /// `expect mediasession FIELD == "value"` (LLP 1098 D10): a field of
     /// `state.mediaSession`, the owner by its testId; `none` for no owner.
     ExpectMediaSession {

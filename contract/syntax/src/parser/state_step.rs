@@ -30,8 +30,7 @@ impl Parser {
         Ok(name)
     }
 
-    pub(super) fn expect_state(&mut self, span: Span) -> R<Step> {
-        let name = self.state_path()?;
+    fn state_comparison(&mut self, verb: &str, span: Span) -> R<(StateComparison, StateOperand)> {
         let comparison = if self.eat_punct("==") {
             StateComparison::Equal
         } else if self.eat_punct("!=") {
@@ -46,7 +45,7 @@ impl Parser {
         } else {
             return self.err(
                 "syntax-expected-step",
-                "`expect state` takes `==`, `!=`, `>=`, `<=`, or `in`",
+                format!("`{verb}` takes `==`, `!=`, `>=`, `<=`, or `in`"),
             );
         };
         let value = if self.at_ident("state") && matches!(self.peek2(), TokenKind::Ident(_)) {
@@ -76,11 +75,101 @@ impl Parser {
         ) {
             return self.err(
                 "syntax-expected-step",
-                "`expect state` compares literals or `state <path>`, not expressions",
+                format!("`{verb}` compares literals or `state <path>`, not expressions"),
             );
         }
+        Ok((comparison, value))
+    }
+
+    pub(super) fn expect_state(&mut self, span: Span) -> R<Step> {
+        let name = self.state_path()?;
+        let (comparison, value) = self.state_comparison("expect state", span)?;
         Ok(Step::ExpectState {
             name,
+            comparison,
+            value,
+            span,
+        })
+    }
+
+    pub(super) fn expect_sent(&mut self, span: Span) -> R<Step> {
+        let (mut source, quoted) = match self.peek_kind().clone() {
+            TokenKind::Str(s) => {
+                let tok = self.next();
+                if s.is_empty() || s.contains(['\t', '\r', '\n']) {
+                    return Err(SyntaxError {
+                        id: "syntax-expected-step",
+                        message:
+                            "`expect sent` takes a non-empty source name without tabs or newlines"
+                                .into(),
+                        span: tok.span,
+                    });
+                }
+                (s, true)
+            }
+            TokenKind::Ident(_) => (self.ident()?.0, false),
+            other => {
+                return self.err(
+                    "syntax-expected-step",
+                    format!(
+                        "`expect sent` takes a source name, found {}",
+                        describe(&other)
+                    ),
+                );
+            }
+        };
+        let mut path = String::new();
+        while self.eat_punct(".") {
+            match self.peek_kind().clone() {
+                TokenKind::Number(n)
+                    if n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&n) =>
+                {
+                    self.next();
+                    if !path.is_empty() {
+                        path.push('.');
+                    }
+                    path.push_str(&format!("{}", n as u64));
+                }
+                TokenKind::Ident(_) => {
+                    let seg = self.ident()?.0;
+                    if !quoted && path.is_empty() && !source.contains('.') {
+                        source.push('.');
+                        source.push_str(&seg);
+                    } else {
+                        if !path.is_empty() {
+                            path.push('.');
+                        }
+                        path.push_str(&seg);
+                    }
+                }
+                other => {
+                    return self.err(
+                        "syntax-expected-name",
+                        format!(
+                            "expected a field or a list index after `.`, found {}",
+                            describe(&other)
+                        ),
+                    );
+                }
+            }
+        }
+        let times = if self.at_ident("times") {
+            if !path.is_empty() {
+                return self.err(
+                    "syntax-expected-step",
+                    "`expect sent` takes either an argument path (`.0`) or `times`, not both",
+                );
+            }
+            self.next();
+            true
+        } else {
+            false
+        };
+        let (comparison, value) = self.state_comparison("expect sent", span)?;
+        Ok(Step::ExpectSent {
+            source,
+            path,
+            times,
             comparison,
             value,
             span,

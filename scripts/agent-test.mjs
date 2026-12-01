@@ -544,14 +544,53 @@ export function stateHolds(got, step) {
   }
 }
 
+function readStatePath(state, name) {
+  const bag = { ...state.resources, ...state.derives, ...state.slots };
+  const [root, ...fields] = name.split('.');
+  if (!Object.hasOwn(bag, root)) return { message: `no state named "${root}"` };
+  let value = bag[root], path = root;
+  for (const field of fields) {
+    if (value === null || typeof value !== 'object' || !Object.hasOwn(value, field)) {
+      const description = value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? `its fields: ${Object.keys(value).join(', ')}` : `it is ${JSON.stringify(value).slice(0, 200)}`;
+      return { message: `${path} has no field "${field}" (${description})` };
+    }
+    value = value[field]; path += `.${field}`;
+  }
+  return { value };
+}
+
 /** Both paths read one state reply. A missing path fails before inequality can negate equality. */
 export function stateExpectation(state, step) {
-  const bag = { ...state.resources, ...state.derives, ...state.slots };
-  const read = name => {
-    const [root, ...fields] = name.split('.');
-    if (!Object.hasOwn(bag, root)) return { message: `no state named "${root}"` };
-    let value = bag[root], path = root;
-    for (const field of fields) {
+  const got = readStatePath(state, step.name);
+  if (got.message) return got;
+  const expected = step.state === undefined ? { value: step.value } : readStatePath(state, step.state);
+  if (expected.message) return expected;
+  if (!stateHolds(got.value, { ...step, value: expected.value })) {
+    const operator = { equal: step.state === undefined ? '' : '== ', 'not-equal': '!= ', 'at-least': '>= ', 'at-most': '<= ', in: 'in ' }[step.comparison];
+    const operand = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${JSON.stringify(expected.value)})`;
+    return { message: `${step.name} is ${JSON.stringify(got.value)}, expected ${operator}${operand}` };
+  }
+}
+
+/** Compare the last arguments or call count recorded for a mutation source (#2458). */
+export function sentExpectation(state, step) {
+  const entry = state.sent?.[step.source];
+  const expected = step.state === undefined ? { value: step.value } : readStatePath(state, step.state);
+  if (expected.message) return expected;
+  const operator = { equal: step.state === undefined ? '' : '== ', 'not-equal': '!= ', 'at-least': '>= ', 'at-most': '<= ', in: 'in ' }[step.comparison];
+  const operand = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${JSON.stringify(expected.value)})`;
+  if (step.times) {
+    const got = entry?.times ?? 0;
+    if (!stateHolds(got, { ...step, value: expected.value })) {
+      return { message: `sent ${step.source} times is ${got}, expected ${operator}${operand}` };
+    }
+    return;
+  }
+  if (!entry || entry.times === 0) return { message: `source "${step.source}" has not been sent` };
+  let value = entry.last, path = `sent ${step.source}`;
+  if (step.path) {
+    for (const field of step.path.split('.')) {
       if (value === null || typeof value !== 'object' || !Object.hasOwn(value, field)) {
         const description = value !== null && typeof value === 'object' && !Array.isArray(value)
           ? `its fields: ${Object.keys(value).join(', ')}` : `it is ${JSON.stringify(value).slice(0, 200)}`;
@@ -559,16 +598,12 @@ export function stateExpectation(state, step) {
       }
       value = value[field]; path += `.${field}`;
     }
-    return { value };
-  };
-  const got = read(step.name);
-  if (got.message) return got;
-  const expected = step.state === undefined ? { value: step.value } : read(step.state);
-  if (expected.message) return expected;
-  if (!stateHolds(got.value, { ...step, value: expected.value })) {
-    const operator = { equal: step.state === undefined ? '' : '== ', 'not-equal': '!= ', 'at-least': '>= ', 'at-most': '<= ', in: 'in ' }[step.comparison];
-    const operand = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${JSON.stringify(expected.value)})`;
-    return { message: `${step.name} is ${JSON.stringify(got.value)}, expected ${operator}${operand}` };
+  }
+  if (!stateHolds(value, { ...step, value: expected.value })) {
+    const listHint = !step.path && Array.isArray(value) && !Array.isArray(expected.value) && (step.comparison === 'equal' || step.comparison === 'not-equal')
+      ? ` (sent arguments are a list; use \`expect sent ${step.source}.0 ...\` or \`expect sent ${step.source} == [...]\`)`
+      : '';
+    return { message: `${path} is ${JSON.stringify(value)}, expected ${operator}${operand}${listHint}` };
   }
 }
 
@@ -1202,6 +1237,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'expect-state': {
             const state = await s.state(undefined, undefined, false, false, { reveal: true });
             const f = stateExpectation(state, st);
+            if (f) await fail(`${at}: ${f.message}`);
+            break;
+          }
+          case 'expect-sent': {
+            const state = await s.state(undefined, undefined, false, false, { reveal: true });
+            const f = sentExpectation(state, st);
             if (f) await fail(`${at}: ${f.message}`);
             break;
           }

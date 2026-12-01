@@ -140,7 +140,13 @@ const send = (t, land) => {
 
 function ask(source, args, name, mutation, forced, owner = mutation) {
   checkArguments(name, args);
-  if (mutation) mutation.requests++;
+  if (mutation) {
+    mutation.requests++;
+    if (!globalThis.__exactProduction) {
+      const sent = (Mutations.sent ??= Object.create(null));
+      sent[source] = { times: (sent[source]?.times ?? 0) + 1, last: args.slice() };
+    }
+  }
   if (['startActivity', 'updateActivity', 'endActivity'].includes(source))
     throw new Refusal(`${source} is not linked into this artifact`);
   if (!data.reserved?.[source]) {
@@ -981,6 +987,7 @@ export function mut(name, slot, refreshes, type, mode) {
       const writeId = retrying ? retrying.write : Ov.asked(m);
       undo.push([fail.n, fail.n.v]);
       write(fail.n, null);
+      const prevSent = !globalThis.__exactProduction ? Mutations.sent?.[source] : undefined;
       let a;
       try {
         a = ask(source, args, name, m);
@@ -1008,6 +1015,10 @@ export function mut(name, slot, refreshes, type, mode) {
       // does (commit.rs), instead of refusing the whole action.
       if (!a) {
         m.requests--;
+        if (!globalThis.__exactProduction && Mutations.sent) {
+          if (prevSent) Mutations.sent[source] = prevSent;
+          else delete Mutations.sent[source];
+        }
         if (retrying) {
           retrying.stillWaiting = true;
           m.unsent = [retrying, ...m.unsent];

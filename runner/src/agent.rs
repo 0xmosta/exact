@@ -1010,6 +1010,35 @@ pub fn state_at<D: DataSource>(runner: &Runner<D>, request: &str, observed_ms: f
     // Why each failed resource failed (app farm round 1: a shape refusal
     // showed only in the journal while the view kept its placeholder).
     let _ = write!(s, ",\"mutationRequests\":{}", runner.mutation_requests());
+    let sent = runner.sent_sources();
+    if !sent.is_empty() {
+        s.push_str(",\"sent\":{");
+        for (i, (source, (times, args))) in sent.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            quote(source, &mut s);
+            let _ = write!(s, ":{{\"times\":{times},\"last\":[");
+            let params = plan
+                .sources
+                .iter()
+                .find(|r| plan.str(r.name) == source)
+                .map(|r| r.params);
+            for (j, arg) in args.iter().enumerate() {
+                if j > 0 {
+                    s.push(',');
+                }
+                match params.and_then(|p| p.iter().nth(j)) {
+                    Some(pid) => {
+                        typed_json(plan, plan.source_params[pid.0 as usize].ty, arg, &mut s)
+                    }
+                    None => crate::instance::value_json(arg, &mut s),
+                }
+            }
+            s.push_str("]}");
+        }
+        s.push('}');
+    }
     let failed = runner.failed_resources();
     if !failed.is_empty() {
         s.push_str(",\"failed\":{");

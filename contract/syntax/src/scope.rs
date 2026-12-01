@@ -351,16 +351,25 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
             }
         }
     }
-    for test in tests {
-        for step in &mut test.steps {
-            if let Step::ExpectState {
-                value: crate::StateOperand::Literal(value),
-                ..
-            } = step
-            {
-                r.expr(value)?;
+    fn rewrite_test_steps(r: &mut Rewriter<'_>, steps: &mut [Step]) -> Result<(), SyntaxError> {
+        for step in steps {
+            match step {
+                Step::ExpectState {
+                    value: crate::StateOperand::Literal(value),
+                    ..
+                }
+                | Step::ExpectSent {
+                    value: crate::StateOperand::Literal(value),
+                    ..
+                } => r.expr(value)?,
+                Step::Perf { steps, .. } => rewrite_test_steps(r, steps)?,
+                _ => {}
             }
         }
+        Ok(())
+    }
+    for test in tests {
+        rewrite_test_steps(&mut r, &mut test.steps)?;
     }
     for c in components {
         r.component(c, true)?;

@@ -1562,6 +1562,13 @@ type matches the left. Incompatible path types fail compilation with both types
 named. Both paths read one state reply; a missing path fails even with `!=`, while
 a present `none` compares as a value. A mismatch prints both values and, for a state
 operand, its path. Computed expressions (`-1 + 2`, `[count]`) are refused.
+`expect sent <source>[.<path>] <op> <operand>` reads the last arguments sent to
+that mutation source (`state.sent.<source>.last`, a list indexed from `.0`, with
+record arguments keyed by field name), and `expect sent <source> times <op>
+<operand>` reads how many times it was sent in the current session (`0` before
+any send, incremented even when `fail source` fails the call, reset on `reload`).
+It takes the same comparisons (`==`, `!=`, `>=`, `<=`, `in`) and literal or
+`state <path>` operands as `expect state`.
 `expect wakelock held` and `expect wakelock released` compare `state.wakelock.held`.
 This is the runner's holder record: displayed elements requesting the lock, not
 whether the OS or browser granted it. A failure names the holding view ids and

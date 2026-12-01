@@ -105,14 +105,29 @@ pub fn check_test_substitutes(
             }
         }
     }
+    fn collect_sent<'a>(steps: &'a [Step], out: &mut Vec<(&'a str, contract_syntax::Span)>) {
+        for step in steps {
+            match step {
+                Step::ExpectSent { source, span, .. } => out.push((source.as_str(), *span)),
+                Step::Perf { steps, .. } => collect_sent(steps, out),
+                _ => {}
+            }
+        }
+    }
     let mut ticket_steps = Vec::new();
     let mut source_faults = Vec::new();
+    let mut sent_steps = Vec::new();
     collect_source_faults(&file.launch, &mut source_faults);
     for test in &file.tests {
         collect_tickets(&test.steps, &mut ticket_steps);
         collect_source_faults(&test.steps, &mut source_faults);
+        collect_sent(&test.steps, &mut sent_steps);
     }
-    if steps.is_empty() && ticket_steps.is_empty() && source_faults.is_empty() {
+    if steps.is_empty()
+        && ticket_steps.is_empty()
+        && source_faults.is_empty()
+        && sent_steps.is_empty()
+    {
         return Ok(());
     }
     let built;
@@ -140,6 +155,7 @@ pub fn check_test_substitutes(
     check_launch_arrivals(plan, file, &mut errors);
     check_test_tickets(plan, &ticket_steps, &mut errors);
     check_test_source_faults(plan, &source_faults, &mut errors);
+    check_test_sent(plan, &sent_steps, &mut errors);
     if errors.is_empty() {
         Ok(())
     } else {
@@ -193,6 +209,53 @@ fn check_test_source_faults(
                 span,
             ));
         }
+    }
+}
+
+/// Refuse `expect sent` targeting an unknown source, hinting when the test named a
+/// mutation or forgot the `.0` argument index.
+fn check_test_sent(
+    plan: &exact_plan::Plan,
+    steps: &[(&str, contract_syntax::Span)],
+    errors: &mut Vec<CompileError>,
+) {
+    if steps.is_empty() {
+        return;
+    }
+    let known: std::collections::BTreeSet<&str> = plan
+        .sources
+        .iter()
+        .map(|s| plan.str(s.name))
+        .chain(plan.resources.iter().map(|r| plan.str(r.source)))
+        .collect();
+    let mutations: std::collections::BTreeSet<&str> =
+        plan.mutations.iter().map(|m| plan.str(m.name)).collect();
+    let available = if known.is_empty() {
+        String::from(" (this app declares no sources)")
+    } else {
+        format!(
+            "; declared sources: {}",
+            known.iter().copied().collect::<Vec<_>>().join(", ")
+        )
+    };
+    for &(source, span) in steps {
+        if known.contains(source) {
+            continue;
+        }
+        let message = if let Some((head, rest)) =
+            source.split_once('.').filter(|(h, _)| known.contains(h))
+        {
+            format!(
+                "`expect sent {source}`: unknown source `{source}`; did you mean `expect sent {head}.0.{rest}`? Sent arguments are a list indexed from `.0`"
+            )
+        } else if mutations.contains(source) {
+            format!(
+                "`expect sent {source}`: `{source}` is a mutation name, not a source name; `expect sent` names the source sent to{available}"
+            )
+        } else {
+            format!("`expect sent {source}`: unknown source `{source}`{available}")
+        };
+        errors.push(crate::modules::error("test-sent-source", message, span));
     }
 }
 
@@ -441,6 +504,10 @@ pub fn resolve_test_states_path(
                 Step::ExpectState {
                     value: StateOperand::State(_),
                     ..
+                }
+                | Step::ExpectSent {
+                    value: StateOperand::State(_),
+                    ..
                 } => out.push(step),
                 Step::Perf { steps, .. } => relations(steps, out),
                 _ => {}
@@ -529,40 +596,73 @@ pub fn resolve_test_states_path(
     };
     let mut errors = Vec::new();
     for step in steps {
-        let Step::ExpectState {
-            name,
-            comparison,
-            value: StateOperand::State(other),
-            span,
-        } = step
-        else {
-            unreachable!()
-        };
-        let check = || {
-            let left = path_type(name, *span)?;
-            let right = path_type(other, *span)?;
-            let valid = match comparison {
-                C::Equal | C::NotEqual => left.unify(&right).is_some(),
-                C::AtLeast | C::AtMost => left == Ty::Number && right == Ty::Number,
-                C::In => matches!(&right, Ty::List(inner) if left.unify(inner).is_some()),
-            };
-            if valid {
-                return Ok(());
+        let check = || match step {
+            Step::ExpectState {
+                name,
+                comparison,
+                value: StateOperand::State(other),
+                span,
+            } => {
+                let left = path_type(name, *span)?;
+                let right = path_type(other, *span)?;
+                let valid = match comparison {
+                    C::Equal | C::NotEqual => left.unify(&right).is_some(),
+                    C::AtLeast | C::AtMost => left == Ty::Number && right == Ty::Number,
+                    C::In => matches!(&right, Ty::List(inner) if left.unify(inner).is_some()),
+                };
+                if valid {
+                    return Ok(());
+                }
+                let operator = match comparison {
+                    C::Equal => "==",
+                    C::NotEqual => "!=",
+                    C::AtLeast => ">=",
+                    C::AtMost => "<=",
+                    C::In => "in",
+                };
+                Err(TypeError {
+                    id: "type-test-state",
+                    message: format!(
+                        "cannot compare `state {name}` ({left}) {operator} `state {other}` ({right})"
+                    ),
+                    span: *span,
+                })
             }
-            let operator = match comparison {
-                C::Equal => "==",
-                C::NotEqual => "!=",
-                C::AtLeast => ">=",
-                C::AtMost => "<=",
-                C::In => "in",
-            };
-            Err(TypeError {
-                id: "type-test-state",
-                message: format!(
-                    "cannot compare `state {name}` ({left}) {operator} `state {other}` ({right})"
-                ),
-                span: *span,
-            })
+            Step::ExpectSent {
+                source,
+                times,
+                comparison,
+                value: StateOperand::State(other),
+                span,
+                ..
+            } => {
+                let right = path_type(other, *span)?;
+                if !*times {
+                    return Ok(());
+                }
+                let valid = match comparison {
+                    C::Equal | C::NotEqual | C::AtLeast | C::AtMost => right == Ty::Number,
+                    C::In => matches!(&right, Ty::List(inner) if **inner == Ty::Number),
+                };
+                if valid {
+                    return Ok(());
+                }
+                let operator = match comparison {
+                    C::Equal => "==",
+                    C::NotEqual => "!=",
+                    C::AtLeast => ">=",
+                    C::AtMost => "<=",
+                    C::In => "in",
+                };
+                Err(TypeError {
+                    id: "type-test-state",
+                    message: format!(
+                        "cannot compare `sent {source} times` (number) {operator} `state {other}` ({right})"
+                    ),
+                    span: *span,
+                })
+            }
+            _ => unreachable!(),
         };
         if let Err(error) = check() {
             errors.push(error.into());
