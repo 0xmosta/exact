@@ -427,18 +427,8 @@ package final class ArrangementHost {
         }
     }
 
-    /// The scene came back from the background (`ExactView.leaveBackground`): which panes UIKit hides is read again,
-    /// after the return's layout, rather than kept from the system's snapshot layouts, and the panes' insets are told,
-    /// both before the covers
-    package func sceneReturned() {
-        hidden = Set(hiddenPanes)
-        reportInsets()
-    }
-
     /// Tell each pane's own safe area where it changed. One out of a window keeps its last.
     func reportInsets() {
-        // Not while the scene is in the background or returning, whose return reports again (`OwnerBlocks.coversWait`)
-        guard !presenter.owners.coversWait else { return }
         var wanted: [UInt32?: [CGFloat]] = [:]
         for holder in entries.values.flatMap(\.holders) {
             let id = holder.node.id, safe = holder.view.safeAreaInsets

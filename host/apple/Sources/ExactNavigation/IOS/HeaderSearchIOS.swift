@@ -344,30 +344,20 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
 
     /// The navigation item the controller is on.
     weak var item: UINavigationItem?
-    /// The field does not hide while its route is out of the reader's sight with its content at rest at its top, where
-    /// UIKit lays the bar out with nothing scrolled and still collapses a field that hides as the content scrolls. iOS 27
-    /// collapses it as its route comes back into the window, a tab selected again, and leaves it collapsed until the
-    /// reader pulls the content down (UIKit alone on iOS 27.0 and 27.1; iOS 26.4 keeps it open). On a folded iPhone Duo
-    /// the layouts the system makes for its snapshots while the scene is in the background leave it short on return, 50
-    /// of its 58 points, as UIKit reads the bar's changing height as a scroll (a hand-built UIKit screen too, measured
-    /// on the device, iOS 27.1).
-    /// Scrolled content is left to UIKit: a field held open over it would close again as the hold ends. So is a field a
-    /// scroll left partly hidden (`showsWholeField`), which a hold would open whole, moving the content down with it.
-    ///
-    /// `appearingAtTop` holds from `RouteController.viewWillAppear` until `viewDidAppear` or `viewDidDisappear`; a view
-    /// UIKit takes out of the window with neither call (a tab switched during a pop) keeps it until it appears again, off
-    /// screen meanwhile. `backgroundedAtTop` holds from the scene entering the background until it is active again.
-    var appearingAtTop = false {
-        didSet { if appearingAtTop != oldValue { applyHiding() } }
-    }
+    /// The whole field does not hide while its scene is in the background with the content at rest at its top. Added
+    /// when testing on iOS 27.3 on a folded iPhone Duo: the layouts the system makes there for its snapshots left a
+    /// field that hides as the content scrolls at 50 of its 58 points on return, as UIKit read the bar's changing
+    /// height as a scroll (a hand-built UIKit screen too). A field a scroll left partly or wholly hidden is left to
+    /// UIKit, which brings it back mostly open: held, it would open whole and move the content down. Held from the
+    /// scene entering the background until it is active again (`RouteController.sceneMoved`).
     var backgroundedAtTop = false {
         didSet { if backgroundedAtTop != oldValue { applyHiding() } }
     }
     #if os(iOS)
     /// Whether UIKit shows the whole field: the bar laid out as tall as it lays it out (`intrinsicContentSize`, which
     /// counts a scope bar shown). A scroll can leave the field partly hidden with the content still at rest at its top,
-    /// UIKit shrinking the content's inset with it. A bar not laid out yet, at a first appearance, is left to UIKit,
-    /// and one that reports no height of its own is taken as whole.
+    /// UIKit shrinking the content's inset with it. A bar not laid out yet is left to UIKit, and one that reports no
+    /// height of its own is taken as whole.
     var showsWholeField: Bool {
         guard let bar = item?.searchController?.searchBar, bar.bounds.width > 0 else { return false }
         let whole = bar.intrinsicContentSize.height
@@ -386,7 +376,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         let sticks = field.map { f in
             f.layoutPosition == "sticky" && ["top", "bottom"].contains { f.style[$0]?.length(basis: 0) != nil }
         } ?? false
-        let hides = (field?.props["value"] ?? "").isEmpty && !sticks && !appearingAtTop && !backgroundedAtTop
+        let hides = (field?.props["value"] ?? "").isEmpty && !sticks && !backgroundedAtTop
         if item.hidesSearchBarWhenScrolling != hides { item.hidesSearchBarWhenScrolling = hides }
         #endif
     }

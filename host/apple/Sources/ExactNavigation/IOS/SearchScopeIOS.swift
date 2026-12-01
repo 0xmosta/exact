@@ -352,12 +352,14 @@ extension RouteController {
         if filters { host?.reprojectBarsNextTurn() }
     }
 
-    /// Where UIKit has put the search field and the title, which a filter's place follows. While the scene is in the
-    /// background (`OwnerBlocks.sceneInBackground`) it is the last one read before: UIKit lays the screen out again
-    /// there for the system's snapshots, without the vertical bar on a folded iPhone Duo (iOS 27.1, measured), and a
-    /// filter moved into the search's scope bar and back for those layouts would move the list under it.
+    /// Where UIKit has put the search field and the title, which a filter's place follows. While the session's scene
+    /// is in the background it is the last one read before: UIKit lays the screen out again there for the system's
+    /// snapshots, without the vertical bar on a folded iPhone Duo, and a filter moved into the search's scope bar and
+    /// back for those layouts would move the list under it.
     var searchLayout: SearchLayout {
-        if host?.presenter.owners.sceneInBackground == true, let held = foregroundSearchLayout { return held }
+        if host?.presenter.session?.view?.window?.windowScene?.activationState == .background, let held = foregroundSearchLayout {
+            return held
+        }
         let now = SearchLayout(placement: navigationItem.searchBarPlacement, width: traitCollection.horizontalSizeClass, verticalBar: inVerticalBar)
         foregroundSearchLayout = now
         return now

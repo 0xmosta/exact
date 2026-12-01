@@ -522,9 +522,6 @@ extension NavigationHost {
     /// persona switcher lay under the large title, drawn over by it and
     /// untappable (LLP 1116.006 D1).
     func deliverCovers() {
-        // Hold what is untold while the scene is in the background and through its return (`OwnerBlocks.coversWait`),
-        // which delivers it. A stack change waiting for a lift's answer (`liftHeld`) waits for the return too.
-        guard !presenter.owners.coversWait else { return }
         // A delivery asked for while one runs (an answer applied in it reports again, or the write or the sync that
         // closes a pass does) runs in that one, after the pass
         guard !deliveringCovers else { deliverAgain = true; return }

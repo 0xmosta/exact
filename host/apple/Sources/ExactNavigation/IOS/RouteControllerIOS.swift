@@ -139,9 +139,6 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appearing = false
-        #if os(iOS)
-        search?.appearingAtTop = false
-        #endif
         appeared?()
     }
     required init?(coder: NSCoder) { nil }
@@ -151,15 +148,15 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     private weak var backgroundedScene: UIScene?
     deinit { for observer in sceneObservers { NotificationCenter.default.removeObserver(observer) } }
 
-    /// Whether the content rests at its top under the whole search field, where the field's holds apply
-    /// (`HeaderSearch.appearingAtTop`). An active search's bar is left to UIKit (`searchField`).
+    /// Whether the content rests at its top under the whole search field, where the field's hold applies
+    /// (`HeaderSearch.backgroundedAtTop`). An active search's bar is left to UIKit (`searchField`).
     var restsWithWholeField: Bool {
         guard let search, search.showsWholeField, let host, !host.searching(self) else { return false }
         return host.contentScrollView(of: self).map(NavigationHost.restsAtTop) ?? false
     }
 
-    /// A scene entered the background, or is active again or gone: the search field holds open while its scene is away
-    /// with the content at rest at its top (`HeaderSearch.backgroundedAtTop`)
+    /// A scene entered the background, or is active again or gone: the whole search field holds open while its scene is
+    /// away with the content at rest at its top (`HeaderSearch.backgroundedAtTop`)
     func sceneMoved(_ scene: UIScene?, toBackground: Bool) {
         guard let scene else { return }
         if !toBackground {
@@ -267,18 +264,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             safeAreaNeedsLayout = true
             rideBars()
             view.setNeedsLayout()
-            // Not in the background, where the covers wait (`OwnerBlocks.sceneInBackground`) and UIKit lays the route
-            // out in its own pass
-            if !inPresentation, host?.presenter.owners.sceneInBackground != true { view.layoutIfNeeded() }
+            if !inPresentation { view.layoutIfNeeded() }
         }
     }
     // Back on a screen whose list pushed the one leaving: the row that was
     // tapped fades with the transition (LLP 1115.000 D11.3).
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        #if os(iOS)
-        search?.appearingAtTop = restsWithWholeField
-        #endif
         host?.presenter.groupedLists?.appearing(node, alongside: animated ? transitionCoordinator : nil)
         host?.presenter.rowCells.appearing(node, alongside: animated ? transitionCoordinator : nil)
     }
@@ -621,7 +613,6 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         // A transition that made it appear was cancelled
         appearing = false
         #if os(iOS)
-        search?.appearingAtTop = false
         // Off the screen, the route leaves its scene's background hold too
         backgroundedScene = nil
         search?.backgroundedAtTop = false
