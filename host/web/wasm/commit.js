@@ -729,9 +729,24 @@ function apply(batch) {
             }
           } else if (op.name === "openURL") {
             let opened = false;
-            const answer = op.args?.[1], asked = host.incarnation;
-            if (!op.args?.length || op.args.length > 2 || typeof op.args[0] !== "string") {
-              console.error("exact: openURL requires a string, then optionally an element id");
+            const answer = op.args?.[1], targetMode = op.args?.[2], asked = host.incarnation;
+            if (!op.args?.length || op.args.length > 3 || typeof op.args[0] !== "string") {
+              console.error("exact: openURL requires a string, optionally an element id, and optionally target");
+            } else if (targetMode === "_self") {
+              try {
+                const parsed = new URL(op.args[0]);
+                if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                  throw Error("target=\"_self\" requires an absolute http or https URL");
+                }
+                if (agentMode) {
+                  log(`openURL _self ${parsed.origin} (journaled, not navigated under the agent)`);
+                } else {
+                  location.assign(parsed.href);
+                }
+                opened = true;
+              } catch (error) {
+                console.error("exact: openURL refused", String(error));
+              }
             } else {
               try {
                 // `change` at the element named second hears `opened` (handed to the browser) or `failed`, after the batch

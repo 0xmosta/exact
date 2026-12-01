@@ -165,6 +165,73 @@ test('openURL opens a declared scheme, refuses the rest, and journals under the 
   }
 }, 30000);
 
+test('openURL target="_self" navigates via assign, refuses non-http(s), journals origin only under the agent, and preserves Back', async () => {
+  const server = Bun.serve({ port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/rt.js') return new Response('export const Hosts = {}, KeyEvent = null, Propagating = null, clock = {}; export const DEVELOPMENT_STORE = globalThis.testDevelopment ? "fixture" : null; export const Kept = () => globalThis.testKey ?? "exact.state.";', { headers: { 'content-type': 'text/javascript' } });
+    for (const [name, file] of [['commands.js', './commands.js'], ['frame-messages.js', '../web/frame-messages.js'], ['navigation.js', '../web/navigation.js'], ['prompt-glue.js', '../web/prompt-glue.js'], ['alert-message.js', '../web/alert-message.js'], ['menu-rows.js', '../web/menu-rows.js']]) {
+      if (path === `/${name}`) return new Response(hostFixtureFile(new URL(file, import.meta.url)), { headers: { 'content-type': 'text/javascript' } });
+    }
+    if (path === '/checkout') return new Response('<main id="landed">checkout ok</main>', { headers: { 'content-type': 'text/html' } });
+    if (path === '/real') return new Response(`<main id="start">start</main><script type="module">
+        import { openURL } from '/commands.js';
+        globalThis.go = openURL(() => {}, () => false);
+      </script>`, { headers: { 'content-type': 'text/html' } });
+    return new Response(`<script type="module">
+        import { openURL } from '/commands.js';
+        globalThis.exact = { openSchemes: ['vscode'] };
+        const opened = [], assigned = [], said = [], heard = [];
+        window.open = (url) => { opened.push(url); };
+        const page = openURL(line => said.push(line), () => false, url => assigned.push(url));
+        const agent = openURL(line => said.push(line), () => true, url => assigned.push(url));
+        const asked = document.body.appendChild(document.createElement('div'));
+        asked.id = 'asked';
+        asked.addEventListener('change', e => heard.push(e.detail));
+        page('https://checkout.example.com/pay?secret=tok1', 'asked', '_self');
+        page('http://checkout.example.com/step', null, '_self');
+        page('https://blank.example.com/ok', null, '_blank');
+        for (const bad of ['mailto:a@b.com?secret=tok2', 'tel:+15551234', 'vscode://file/a?secret=tok3', 'javascript:alert(1)', 'app-settings:', '/relative?secret=tok4']) {
+          page(bad, 'asked', '_self');
+        }
+        agent('https://checkout.example.com/pay?secret=tok5', 'asked', '_self');
+        await new Promise(r => setTimeout(r));
+        globalThis.result = { opened, assigned, said, heard };
+      </script>`, { headers: { 'content-type': 'text/html' } });
+  } });
+  let browser;
+  try {
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => globalThis.result);
+    const { opened, assigned, said, heard } = await page.evaluate(() => globalThis.result);
+    expect(assigned).toEqual(['https://checkout.example.com/pay?secret=tok1', 'http://checkout.example.com/step']);
+    expect(opened).toEqual(['https://blank.example.com/ok']);
+    expect(heard).toEqual(['opened', 'failed', 'failed', 'failed', 'failed', 'failed', 'failed', 'opened']);
+    expect(said[0]).toContain('mailto: is not an absolute http or https URL (target="_self")');
+    expect(said[1]).toContain('tel: is not an absolute http or https URL (target="_self")');
+    expect(said[2]).toContain('vscode: is not an absolute http or https URL (target="_self")');
+    expect(said[3]).toContain('javascript: is not an absolute http or https URL (target="_self")');
+    expect(said[4]).toContain('app-settings:');
+    expect(said[5]).toContain('a URL with no scheme is not an absolute http or https URL (target="_self")');
+    expect(said[6]).toBe('openURL _self https://checkout.example.com (journaled, not navigated under the agent)');
+    expect(said.filter(line => line.includes('tok'))).toEqual([]);
+    // Real browser location.assign + Back returns to the app.
+    await page.goto(`${server.url.href}real`);
+    await page.waitForFunction(() => typeof globalThis.go === 'function');
+    await Promise.all([
+      page.waitForURL(`${server.url.href}checkout`),
+      page.evaluate((dest) => globalThis.go(dest, null, '_self'), `${server.url.href}checkout`),
+    ]);
+    expect(await page.textContent('#landed')).toBe('checkout ok');
+    await Promise.all([page.waitForURL(`${server.url.href}real`), page.goBack()]);
+    expect(await page.textContent('#start')).toBe('start');
+  } finally {
+    await browser?.close();
+    server.stop(true);
+  }
+}, 30000);
+
 // A page cannot open the browser's developer tools (LLP 1020.002 D11): `openDevTools(id)` is refused in the journal.
 test('openDevTools is refused on the web', async () => {
   const server = Bun.serve({ port: 0, fetch(request) {

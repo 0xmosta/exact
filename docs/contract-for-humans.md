@@ -1255,7 +1255,9 @@ and linked checks describe the more specialized picker, sharing, formatting,
 scrolling, and delivery commands. Commands are distinct from pure functions:
 `openURL` does not return a Contract value, and a `fn` cannot issue it; to hear
 whether the URL opened, name an element, `openURL(url, "opened")`, whose `change`
-hears `opened` or `failed`. The compiler does not check most commands'
+hears `opened` or `failed`. On the web, pass `target="_self"` (`openURL(url,
+target="_self")`) to redirect the current tab to an `http` or `https` URL with
+`location.assign` (preserving Back); native hosts ignore `target`. The compiler does not check most commands'
 arguments, and hosts differ: headless Linux does not carry
 `openURL`. Check the host you target.
 
