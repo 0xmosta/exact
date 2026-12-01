@@ -1023,6 +1023,17 @@ against the package's declared choices (plus `cancel`) and refuses typed text wh
 ticket takes choices only. For file pickers, use `pick` so paths resolve from the test file.
 Run `clock data` after the answer before checking the resulting state.
 
+`tap listed <state> "<key>" [kind <kind>] [<choice>]` resolves a live entry listed
+by a package's `substitute.list` (for example `globalShortcuts`, `notifications`,
+`alarms`, `geofences`, `backgroundSync`, or `calls`) from `state.<state>` by its
+declared key (and optional `kind` when a list holds multiple kinds), then taps its
+runtime `@ref` with the optional choice or edge (for example `tap listed
+globalShortcuts "capture"`, `tap listed globalShortcuts "capture" down`,
+`tap listed alarms "wake" stop`, or `tap listed backgroundSync "upload" kind sync`).
+The compiler validates `<state>`, `<kind>`, and `<choice>` against the app's linked
+packages; at runtime the step fails if no matching entry is listed or if multiple
+entries match without `kind`.
+
 `presence <answer>` waits as `clock data` does, with the virtual clock frozen, then
 answers the pending user-presence prompt through the driver's `tap @presence`.
 It fails if no prompt is pending, several match, or the data wait expires.

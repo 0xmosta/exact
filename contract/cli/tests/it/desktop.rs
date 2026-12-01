@@ -647,3 +647,74 @@ fn a_request_for_attention_is_kept_for_the_agent() {
         logs(&r)
     );
 }
+
+#[test]
+fn tap_listed_parses_validates_resolves_key_field_and_presses_global_shortcut() {
+    let src = "\
+test \"shortcut\"
+  tap listed globalShortcuts \"snap\"
+  tap listed globalShortcuts \"snap\" down
+  tap listed globalShortcuts \"snap\" up
+";
+    let parsed_file = contract_syntax::parse(src).unwrap();
+    let mut tests = contract::tests_with_defaults(parsed_file.tests.clone(), &parsed_file.launch);
+
+    // Compile against the real `@exact/global-shortcuts` fixture app and resolve `key_field`.
+    let app = App::new("shortcut");
+    let app_path = app.0.join("app.contract");
+    let plan = contract::compile_path(&app_path).unwrap();
+    contract::check_and_resolve_test_substitutes(&app_path, &parsed_file, &mut tests, Some(&plan))
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    assert_eq!(
+        json[0]["steps"],
+        json!([
+            {"op":"tap-listed","state":"globalShortcuts","key":"snap","keyField":"id","line":2},
+            {"op":"tap-listed","state":"globalShortcuts","key":"snap","choice":"down","keyField":"id","line":3},
+            {"op":"tap-listed","state":"globalShortcuts","key":"snap","choice":"up","keyField":"id","line":4},
+        ])
+    );
+
+    // Compile-time validation refuses unknown state, unexpected kind, and unknown choice.
+    let bad = contract_syntax::parse(
+        "test \"bad\"\n  tap listed bogus \"snap\"\n  tap listed globalShortcuts \"snap\" kind sync\n  tap listed globalShortcuts \"snap\" hold\n",
+    )
+    .unwrap();
+    let errs = contract::check_test_substitutes(&app_path, &bad, Some(&plan)).unwrap_err();
+    assert_eq!(errs.len(), 3, "{errs:?}");
+    assert!(
+        errs[0].message.contains("unknown listed state `bogus`"),
+        "{}",
+        errs[0].message
+    );
+    assert!(
+        errs[1].message.contains("declares no `kind`"),
+        "{}",
+        errs[1].message
+    );
+    assert!(
+        errs[2].message.contains("unknown choice `hold`"),
+        "{}",
+        errs[2].message
+    );
+
+    // Parse-time refusal for empty key.
+    assert!(contract::tests("test \"e\"\n  tap listed globalShortcuts \"\"\n").is_err());
+
+    // Live runtime check: resolve ref from `state.globalShortcuts` by `keyField` (`id`) and press.
+    let mut r = boot(&app, "macos");
+    let step = &json[0]["steps"][0];
+    let key_field = step["keyField"].as_str().unwrap();
+    let list = state(&r)[step["state"].as_str().unwrap()]
+        .as_array()
+        .unwrap()
+        .clone();
+    let entry = list
+        .iter()
+        .find(|e| e[key_field].as_str() == step["key"].as_str())
+        .expect("snap registered");
+    let reference = entry["ref"].as_u64().unwrap();
+    op(&mut r, json!({ "op": "tap", "ticket": reference })).unwrap();
+    assert_eq!(text(&r, "pressed"), "1");
+    assert_eq!(text(&r, "lifts"), "1");
+}

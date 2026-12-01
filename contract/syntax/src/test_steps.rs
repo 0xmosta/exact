@@ -445,6 +445,24 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `tap listed <state> "<key>" [kind <kind>] [<choice>]`: tap a live entry
+    /// listed by a package's `substitute.list` (for example `globalShortcuts`,
+    /// `notifications`, `alarms`, `geofences`, `backgroundSync`, or `calls`) by
+    /// resolving its runtime `ref` from `state.<state>` (#2454).
+    TapListed {
+        /// The `state` list name declared by the package (e.g. `globalShortcuts`).
+        state: String,
+        /// The entry's key value (matching the package's `list.key` field).
+        key: String,
+        /// Optional `kind` discriminator when a state list holds multiple kinds (e.g. `sync`, `periodicsync`).
+        kind: Option<String>,
+        /// Optional tap choice or edge (e.g. `down`, `up`, `stop`, `snooze`, `answer`, or a notification action).
+        choice: Option<String>,
+        /// The package's declared `list.key` field name, resolved when compiled with the app.
+        key_field: Option<String>,
+        /// Where.
+        span: Span,
+    },
     /// `type "testId" copy`, `… cut`, `… paste "text"`: the clipboard's
     /// event at the node, a paste carrying `text` as the clipboard's.
     Clipboard {

@@ -469,6 +469,31 @@ fn step_json(step: &Step, s: &mut String) {
                 }
             }
         }
+        Step::TapListed {
+            state,
+            key,
+            kind,
+            choice,
+            key_field,
+            ..
+        } => {
+            s.push_str("{\"op\":\"tap-listed\",\"state\":");
+            q(state, s);
+            s.push_str(",\"key\":");
+            q(key, s);
+            if let Some(kind) = kind {
+                s.push_str(",\"kind\":");
+                q(kind, s);
+            }
+            if let Some(choice) = choice {
+                s.push_str(",\"choice\":");
+                q(choice, s);
+            }
+            if let Some(key_field) = key_field {
+                s.push_str(",\"keyField\":");
+                q(key_field, s);
+            }
+        }
         Step::Clipboard {
             target, edit, text, ..
         } => {

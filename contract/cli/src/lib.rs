@@ -66,10 +66,10 @@ use surface::fact_shape;
 mod symbols;
 pub use contract_analyze::SuggestionCheck;
 pub use properties::{
-    check_properties, check_properties_path, check_suggestions_path, properties, property_program,
-    resolve_properties_path, tests, tests_with_defaults,
+    check_and_resolve_test_substitutes, check_properties, check_properties_path,
+    check_suggestions_path, check_test_substitutes, properties, property_program,
+    resolve_properties_path, resolve_test_states_path, tests, tests_with_defaults,
 };
-pub use properties::{check_test_substitutes, resolve_test_states_path};
 mod tests_json;
 pub use tests_json::{authored_json, tests_json};
 pub mod forma_gen;

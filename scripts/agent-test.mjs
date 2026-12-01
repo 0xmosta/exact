@@ -607,6 +607,24 @@ export function sentExpectation(state, step) {
   }
 }
 
+/** Resolve a package `substitute.list` entry's runtime `ref` from `state.<state>` (#2454). */
+export function listedEntry(state, st) {
+  const list = state?.[st.state];
+  if (!Array.isArray(list)) return { message: `tap listed ${st.state}: state reports no "${st.state}" list` };
+  const keyOf = e => (st.keyField ? e?.[st.keyField] : (e?.id ?? e?.tag ?? e?.name));
+  const matched = list.filter(e => keyOf(e) === st.key && (st.kind == null || e?.kind === st.kind));
+  if (matched.length === 0) {
+    const live = list.map(e => `${JSON.stringify(keyOf(e))}${e?.kind ? ` (kind ${e.kind})` : ''}`);
+    return { message: `tap listed ${st.state} ${JSON.stringify(st.key)}${st.kind ? ` kind ${st.kind}` : ''}: no matching entry is listed (listed: ${live.length ? live.join(', ') : 'none'})` };
+  }
+  if (matched.length > 1) {
+    const kinds = matched.map(e => e?.kind).filter(Boolean);
+    return { message: `tap listed ${st.state} ${JSON.stringify(st.key)}: ${matched.length} entries match${kinds.length ? `; disambiguate with \`kind ${kinds[0]}\`` : ''}` };
+  }
+  const ref = matched[0]?.ref;
+  return Number.isInteger(ref) && ref > 0 ? { ref } : { message: `tap listed ${st.state} ${JSON.stringify(st.key)}: matched entry carries no numeric ref` };
+}
+
 /** Literal `always` predicates over the driver's JSON values (LLP 1151 D8). */
 export function propertyHolds(line, state, previous) {
   const bag = { ...state.derives, ...state.slots };
@@ -988,7 +1006,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       };
       // Before an input while counted faults are outstanding: those that fired leave the check, so a press the app
       // answers with `close()` cannot take an unfired one's evidence with it (LLP 1103 D3).
-      const INPUTS = new Set(['tap', 'drag', 'type', 'key', 'pick', 'authorize', 'presence', 'ticket', 'clipboard', 'resize', 'fold', 'rotate', 'back']);
+      const INPUTS = new Set(['tap', 'tap-listed', 'drag', 'type', 'key', 'pick', 'authorize', 'presence', 'ticket', 'clipboard', 'resize', 'fold', 'rotate', 'back']);
       const settleFired = async () => {
         if (!armed.size && !armedSources.size) return;
         const faults = (await s.state()).faults ?? [];
@@ -1144,6 +1162,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
               if (['pick', 'open-file', 'open-directory', 'save-file', 'export'].includes(held?.device?.capability ?? st.target)) throw new Error(`type "@${st.target}": file pickers use \`pick "${st.target}" "<path>"\` (or \`pick "${st.target}" cancel\`) so paths resolve from the test file`);
             }
             delivered(st.text !== undefined ? await s.type(`@${st.target}`, st.text) : await s.tap(`@${st.target}`, { choice: st.choice }));
+            input = st.line; break;
+          }
+          case 'tap-listed': {
+            const found = listedEntry(await s.state(), st);
+            if (found.message) throw new Error(found.message);
+            delivered(await s.tap(`@${found.ref}`, st.choice != null ? { choice: st.choice } : undefined));
             input = st.line; break;
           }
           // The held sign-in, completed against the app's own server (LLP 1146 D4): its authorization URL is

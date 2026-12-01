@@ -50,6 +50,18 @@ pub fn check_test_substitutes(
     file: &contract_syntax::File,
     compiled: Option<&exact_plan::Plan>,
 ) -> Result<(), Vec<CompileError>> {
+    check_and_resolve_test_substitutes(path, file, &mut [], compiled)
+}
+
+/// Check package substitutes, held tickets, source faults, sent assertions, and
+/// listed-entry taps against the app plan, resolving each `tap listed` step's
+/// `key_field` from the matched package's `substitute.list.key`.
+pub fn check_and_resolve_test_substitutes(
+    path: &Path,
+    file: &contract_syntax::File,
+    tests: &mut [TestDecl],
+    compiled: Option<&exact_plan::Plan>,
+) -> Result<(), Vec<CompileError>> {
     let mut hosts = Vec::new();
     if file.tests.iter().all(|t| !t.hosts.is_empty()) {
         for host in file.tests.iter().flat_map(|t| &t.hosts) {
@@ -114,19 +126,43 @@ pub fn check_test_substitutes(
             }
         }
     }
+    type ListedStep<'a> = (
+        &'a str,
+        Option<&'a str>,
+        Option<&'a str>,
+        contract_syntax::Span,
+    );
+    fn collect_listed<'a>(steps: &'a [Step], out: &mut Vec<ListedStep<'a>>) {
+        for step in steps {
+            match step {
+                Step::TapListed {
+                    state,
+                    kind,
+                    choice,
+                    span,
+                    ..
+                } => out.push((state.as_str(), kind.as_deref(), choice.as_deref(), *span)),
+                Step::Perf { steps, .. } => collect_listed(steps, out),
+                _ => {}
+            }
+        }
+    }
     let mut ticket_steps = Vec::new();
     let mut source_faults = Vec::new();
     let mut sent_steps = Vec::new();
+    let mut listed_steps = Vec::new();
     collect_source_faults(&file.launch, &mut source_faults);
     for test in &file.tests {
         collect_tickets(&test.steps, &mut ticket_steps);
         collect_source_faults(&test.steps, &mut source_faults);
         collect_sent(&test.steps, &mut sent_steps);
+        collect_listed(&test.steps, &mut listed_steps);
     }
     if steps.is_empty()
         && ticket_steps.is_empty()
         && source_faults.is_empty()
         && sent_steps.is_empty()
+        && listed_steps.is_empty()
     {
         return Ok(());
     }
@@ -156,6 +192,7 @@ pub fn check_test_substitutes(
     check_test_tickets(plan, &ticket_steps, &mut errors);
     check_test_source_faults(plan, &source_faults, &mut errors);
     check_test_sent(plan, &sent_steps, &mut errors);
+    check_and_resolve_listed(plan, &listed_steps, tests, &mut errors);
     if errors.is_empty() {
         Ok(())
     } else {
@@ -256,6 +293,181 @@ fn check_test_sent(
             format!("`expect sent {source}`: unknown source `{source}`{available}")
         };
         errors.push(crate::modules::error("test-sent-source", message, span));
+    }
+}
+
+/// Validate `tap listed <state> "<key>" [kind <kind>] [<choice>]` against the
+/// package `substitute.list` declarations linked into `plan`, and fill in each
+/// step's resolved `key_field` from `list.key` (#2454).
+fn check_and_resolve_listed(
+    plan: &exact_plan::Plan,
+    steps: &[(&str, Option<&str>, Option<&str>, contract_syntax::Span)],
+    tests: &mut [TestDecl],
+    errors: &mut Vec<CompileError>,
+) {
+    use serde_json::Value;
+    use std::collections::{BTreeMap, BTreeSet};
+    if steps.is_empty() {
+        return;
+    }
+    struct ListDecl {
+        key: Option<String>,
+        kind: Option<String>,
+        has_plain: bool,
+        actions_open: bool,
+        choices: BTreeSet<String>,
+    }
+    let mut by_state: BTreeMap<String, Vec<ListDecl>> = BTreeMap::new();
+    for row in &plan.modules {
+        let sub: Value = serde_json::from_str(plan.str(row.substitute)).unwrap_or_default();
+        let Some(list) = sub.get("list").and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(state) = list.get("state").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(tap) = list.get("tap").and_then(Value::as_object) else {
+            continue;
+        };
+        let mut choices = BTreeSet::new();
+        if let Some(map) = tap.get("choices").and_then(Value::as_object) {
+            for name in map.keys() {
+                choices.insert(name.clone());
+            }
+        }
+        if tap.get("releaseEvent").and_then(Value::as_str).is_some() {
+            choices.insert("down".into());
+            choices.insert("up".into());
+        }
+        by_state
+            .entry(state.to_owned())
+            .or_default()
+            .push(ListDecl {
+                key: list.get("key").and_then(Value::as_str).map(str::to_owned),
+                kind: list.get("kind").and_then(Value::as_str).map(str::to_owned),
+                has_plain: tap.contains_key("event"),
+                actions_open: tap.get("actions").and_then(Value::as_str).is_some(),
+                choices,
+            });
+    }
+    let available = if by_state.is_empty() {
+        String::from(" (this app links no tappable listed package state)")
+    } else {
+        format!(
+            "; declared lists: {}",
+            by_state.keys().cloned().collect::<Vec<_>>().join(", ")
+        )
+    };
+    for &(state, kind, choice, span) in steps {
+        let Some(decls) = by_state.get(state) else {
+            errors.push(crate::modules::error(
+                "test-listed-target",
+                format!("`tap listed {state}`: unknown listed state `{state}`{available}"),
+                span,
+            ));
+            continue;
+        };
+        let matched: Vec<&ListDecl> = match kind {
+            Some(k) => decls
+                .iter()
+                .filter(|d| d.kind.as_deref() == Some(k))
+                .collect(),
+            None => decls.iter().collect(),
+        };
+        if matched.is_empty() {
+            let kinds: Vec<&str> = decls
+                .iter()
+                .filter_map(|d| d.kind.as_deref())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let msg = if kinds.is_empty() {
+                format!(
+                    "`tap listed {state}`: `{state}` declares no `kind`; omit `kind {}`",
+                    kind.unwrap_or("")
+                )
+            } else {
+                format!(
+                    "`tap listed {state}`: unknown kind `{}`; declared kinds: {}",
+                    kind.unwrap_or(""),
+                    kinds.join(", ")
+                )
+            };
+            errors.push(crate::modules::error("test-listed-target", msg, span));
+            continue;
+        }
+        match choice {
+            None => {
+                if !matched.iter().any(|d| d.has_plain) {
+                    let allowed: Vec<&str> = matched
+                        .iter()
+                        .flat_map(|d| d.choices.iter().map(String::as_str))
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    errors.push(crate::modules::error(
+                        "test-listed-target",
+                        format!(
+                            "`tap listed {state}` requires a choice: {}",
+                            allowed.join(", ")
+                        ),
+                        span,
+                    ));
+                }
+            }
+            Some(c) => {
+                let ok = matched
+                    .iter()
+                    .any(|d| d.actions_open || d.choices.contains(c));
+                if !ok {
+                    let allowed: Vec<&str> = matched
+                        .iter()
+                        .flat_map(|d| d.choices.iter().map(String::as_str))
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let msg = if allowed.is_empty() {
+                        format!(
+                            "`tap listed {state}` takes no choice (`{c}` is not accepted); omit the choice"
+                        )
+                    } else {
+                        format!(
+                            "`tap listed {state}`: unknown choice `{c}`; allowed choices: {}",
+                            allowed.join(", ")
+                        )
+                    };
+                    errors.push(crate::modules::error("test-listed-target", msg, span));
+                }
+            }
+        }
+    }
+    fn fill(steps: &mut [Step], by_state: &BTreeMap<String, Vec<ListDecl>>) {
+        for step in steps {
+            match step {
+                Step::TapListed {
+                    state,
+                    kind,
+                    key_field,
+                    ..
+                } => {
+                    if let Some(decls) = by_state.get(state) {
+                        let keys: BTreeSet<&str> = decls
+                            .iter()
+                            .filter(|d| kind.is_none() || d.kind.as_deref() == kind.as_deref())
+                            .filter_map(|d| d.key.as_deref())
+                            .collect();
+                        if keys.len() == 1 {
+                            *key_field = Some((*keys.iter().next().unwrap()).to_owned());
+                        }
+                    }
+                }
+                Step::Perf { steps, .. } => fill(steps, by_state),
+                _ => {}
+            }
+        }
+    }
+    for test in tests {
+        fill(&mut test.steps, &by_state);
     }
 }
 

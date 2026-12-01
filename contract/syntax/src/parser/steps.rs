@@ -512,6 +512,7 @@ impl Parser {
         self.next();
         let step = match word.as_str() {
             "tap" if self.at_ident("midi") => return self.tap_midi(span),
+            "tap" if self.at_ident("listed") => return self.tap_listed(span),
             "prefer" if self.at_ident("midi") => return self.prefer_midi(span),
             "prefer" => {
                 // A module's permission is dotted (`permission.notifications`).
@@ -1368,6 +1369,67 @@ impl Parser {
         };
         self.newline()?;
         Ok(step)
+    }
+
+    fn tap_listed(&mut self, span: Span) -> R<Step> {
+        self.next(); // `listed`
+        let (state, _) = self.ident()?;
+        let key = self.str_lit("the listed entry's key")?;
+        if key.is_empty() {
+            return self.err(
+                "syntax-expected-step",
+                "`tap listed` takes a non-empty key string",
+            );
+        }
+        let kind = if self.at_ident("kind") {
+            self.next();
+            let tok = self.next();
+            match tok.kind {
+                TokenKind::Ident(s) | TokenKind::Str(s) if !s.is_empty() => Some(s),
+                other => {
+                    return Err(SyntaxError {
+                        id: "syntax-expected-step",
+                        message: format!(
+                            "`tap listed` `kind` takes a non-empty kind name, found {}",
+                            describe(&other)
+                        ),
+                        span: tok.span,
+                    });
+                }
+            }
+        } else {
+            None
+        };
+        let choice = if matches!(
+            self.peek_kind(),
+            TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
+        ) {
+            None
+        } else {
+            let tok = self.next();
+            match tok.kind {
+                TokenKind::Ident(s) | TokenKind::Str(s) if !s.is_empty() => Some(s),
+                other => {
+                    return Err(SyntaxError {
+                        id: "syntax-expected-step",
+                        message: format!(
+                            "`tap listed` takes an optional choice word or string, found {}",
+                            describe(&other)
+                        ),
+                        span: tok.span,
+                    });
+                }
+            }
+        };
+        self.newline()?;
+        Ok(Step::TapListed {
+            state,
+            key,
+            kind,
+            choice,
+            key_field: None,
+            span,
+        })
     }
 
     fn source_fault_name(&mut self, verb: &str) -> R<String> {
