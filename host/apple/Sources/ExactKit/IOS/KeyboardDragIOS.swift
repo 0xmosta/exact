@@ -42,10 +42,14 @@ extension Presenter {
         #endif
     }
 
-    /// The session moved to another window while it owed a reveal: that window's pans hold it now.
+    /// The session's view entered a window while it owed a reveal: that window's pans hold it now, and in a window with
+    /// no sampler, where no pan can hold it, it runs on the next turn. A wait left on the window before finds the reveal
+    /// paid, or asks the current window again (`payOwedReveal`).
     func revealWindowChanged() {
         #if os(iOS)
-        if revealOwed { keyboardSampler?.whenFree { [weak self] in self?.payOwedReveal() } }
+        guard revealOwed else { return }
+        if let sampler = keyboardSampler { sampler.whenFree { [weak self] in self?.payOwedReveal() } }
+        else { DispatchQueue.main.async { [weak self] in self?.payOwedReveal() } }
         #endif
     }
 
@@ -53,6 +57,8 @@ extension Presenter {
     /// when a mode is cleared and restored before this turn, holds it until the window is free again.
     func payOwedReveal() {
         guard revealOwed else { return }
+        // Waits while its session's view is out of any window: the window it enters runs it (`revealWindowChanged`)
+        if let view = session?.view, view.window == nil { return }
         guard !interactiveKeyboardDrag else {
             #if os(iOS)
             keyboardSampler?.whenFree { [weak self] in self?.payOwedReveal() }
@@ -160,6 +166,16 @@ package final class KeyboardDrag: NSObject {
         case .began, .changed: if holding == nil { join() }
         // Ended in a batch, as UIKit cancels a pan whose scroller the batch removes: the batch's end settles the window
         default: release(settle: node?.presenter?.applying != true)
+        }
+    }
+
+    /// Joins `window`'s new sampler to the pans its bound scroll views have under way: a pan that began before the
+    /// window had a sampler counts from the sampler's start, not from the finger's next move (`KeyboardSampleIOS.install`).
+    static func joinPansUnderWay(in window: UIWindow) {
+        var views: [UIView] = [window]
+        while let view = views.popLast() {
+            if let scroll = view as? UIScrollView, scroll.isDragging, let drag = bound(to: scroll) { drag.track(.changed) }
+            views.append(contentsOf: view.subviews)
         }
     }
 

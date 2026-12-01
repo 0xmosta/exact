@@ -34,6 +34,46 @@ final class KeyboardDismissIOSTests: XCTestCase {
         XCTAssertEqual(sampler.dismissPadding, 0, "none holds it")
     }
 
+    /// A pan under way on a bound scroller before its window has a sampler joins the window's pans as the sampler is
+    /// made, so the keys' following counts it at once rather than at the finger's next move.
+    func testAPanUnderWayJoinsItsWindowsNewSampler() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the keyboard's guide lives in a scene's window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let scroll = Dragging(frame: window.bounds)
+        window.rootViewController?.view.addSubview(scroll)
+        let drag = KeyboardDrag.bind(scroll, to: nil)
+        scroll.keyboardDismissMode = .interactive
+        drag.track(.began)
+        XCTAssertNil(KeyboardSampleIOS.existing(in: window), "no sampler yet: nothing to join")
+        let sampler = KeyboardSampleIOS.install(in: window)
+        XCTAssertTrue(sampler.holdsNow() && sampler.followsFinger, "the pan under way joined the new sampler")
+        drag.track(.ended)
+        XCTAssertFalse(sampler.holdsNow())
+    }
+
+    /// A reveal owed while its session's view is out of any window waits for the window it enters, and runs on the next
+    /// turn there when that window has no sampler, as no pan can hold it.
+    func testARevealOwedOutOfAWindowRunsInTheWindowItEnters() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the reveal waits on a scene's window") }
+        let session = ExactApp.shared.makeSession(label: "keyboard-reveal-moved")
+        let view = ExactView(session: session), window = UIWindow(windowScene: scene), host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { view.removeFromSuperview(); window.isHidden = true; session.destroy() }
+        let p = session.presenter
+        p.revealOwed = true
+        p.payOwedReveal()
+        XCTAssertTrue(p.revealOwed, "out of any window: the reveal waits")
+        XCTAssertNil(KeyboardSampleIOS.existing(in: window), "no sampler, so no pan to hold the reveal")
+        host.view.addSubview(view)
+        XCTAssertTrue(p.revealOwed, "the window it enters runs it on the next turn")
+        waitFor("the reveal runs", cap: 3) { !p.revealOwed }
+    }
+
     /// One outer scroller scrolls for a node at a time (`NodeView.pageScroller`): a new one retires the one before, which
     /// takes UIKit's `.none` and no longer follows the node's commits.
     func testANodesNewOuterScrollerRetiresTheOneBefore() throws {
@@ -392,5 +432,8 @@ final class KeyboardDismissIOSTests: XCTestCase {
         let until = Date().addingTimeInterval(seconds)
         while Date() < until { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
     }
+}
+private final class Dragging: UIScrollView {
+    override var isDragging: Bool { true }
 }
 #endif

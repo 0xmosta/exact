@@ -35,6 +35,7 @@ package final class KeyboardSampleIOS {
             window.insertSubview(probe, at: 0)
         }
         objc_setAssociatedObject(window, &key, sampler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        KeyboardDrag.joinPansUnderWay(in: window)
         return sampler
     }
 
