@@ -331,6 +331,13 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   absolutely in the route (place a floating control `position="fixed"` instead), a tab bar along the bottom, a
   written `scrollTop`, `scrollFollowEnd`, or a virtualized list. A `scroll` handler is fine: it hears the page's
   scrolls. (UI Gallery, 2026-11-30.)
+- **On the web, Safari colors its toolbar from the route's bar, not from `theme-color`.** Safari 26 and later ignore
+  `theme-color`, and fill the strip under the toolbar with the background color of the one bar fixed across the
+  window's top. A route that scrolls the page alone holds its `header` there, so an opaque header gives a toolbar of
+  its color, in light and dark mode; write the header's `background-color` to choose it. A header with
+  `backgroundMaterial` lets the page show through it and the toolbar alike. In a split the list and the detail each
+  have a bar, so Safari shows the page under its toolbar above both; nothing the page draws above the window's top
+  shows there. (UI Gallery on the iPhone Duo simulator, iOS 27.1, 2026-12-01.)
 
 - Bind both `pinchrelease` and `wheel` on a grid that changes columns, and keep
   column buttons for hosts where `pinchrelease` is silent (Android, Web, desktop).

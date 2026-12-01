@@ -50,7 +50,7 @@ component Pages
             text "A sheet" height=200
         else
           column navigationKey=\`\${e.id}\` position="absolute" inset=0 display="flex" flex-direction="column" testId=\`route-\${e.name}\`
-            header
+            header backgroundMaterial=(e.name == "detail" ? "thin" : "none")
               text e.name role="heading" aria-level=1
               if e.name == "log"
                 text \`heard \${heard}\` testId="heard"
@@ -106,7 +106,8 @@ chromeTest('a route the window shows alone scrolls the page, and each route keep
       await page.evaluate(() => scrollTo(0, 500));
       expect([await state(), await top('route-home')]).toMatchObject([{ y: 500 }, -500]);
       expect(await page.evaluate(() => Math.round(document.querySelector('[data-testid="route-home"] > header').getBoundingClientRect().top))).toBe(0);
-      // A push: the detail's scroller is the page's from its top; home, pinned to the window, keeps its place itself
+      // A push: the detail's scroller is the page's from its top, under its frosted bar; home, pinned to the window,
+      // keeps its place itself
       await page.click(id('open-detail'));
       await settle('/detail');
       expect(await state()).toMatchObject({ page: 'scroll-detail', y: 0, own: { 'scroll-home': 500 }, position: { 'route-home': 'fixed', 'route-detail': 'relative' } });

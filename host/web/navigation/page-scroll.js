@@ -130,15 +130,16 @@ export function holdPage(offer) {
 }
 
 /** The boxes the route holds, where it lays out as the page's (else null): `{ boxes, top, above }`, each box `{ el, top,
- * above, left, right }`. It does where it fills the window from `start` in, and its scroller spans the route and ends at
- * its bottom, scrolling up and down only (its computed `overflow-x` is `auto` whenever it scrolls up and down, so its
- * content says), so the document scrolling it lays out what the inner scroller did. Beside the scroller the route holds
- * its bar, which stays at the window's top (the shell's sticky header), and boxes in flow above the scroller, which stay
- * under the bar where they were; it leaves boxes fixed to the window or showing nothing. Anything else would scroll away
- * with the page, or end at its end. Each box's `top` is its place from the route's top and `above` the boxes whose
- * heights move it, as the scroller's `top` and `above` are; `left` and `right` are the edges of the box it lies in,
- * from the route's. The window is the root, or the viewport while the page scrolls, since the root then grows with the
- * page. */
+ * above, left, right }`. It does where it fills the window from `start` in, and its scroller spans the route and ends
+ * at its bottom, scrolling up and down only (its computed `overflow-x` is `auto` whenever it scrolls up and down, so
+ * its content says), so the document scrolling it lays out what the inner scroller did. Beside the scroller the route
+ * holds its bar, which stays at the window's top, and boxes in flow above the scroller, which stay under the bar where
+ * they were; it leaves boxes fixed to the window or showing nothing. The bar is the shell's sticky header, which a
+ * clear bar lays over the scroller's top, or a header in flow above the scroller, as one with a material is (the
+ * compiler makes it `position: relative`, LLP 1074 T1). Anything else would scroll away with the page, or end at its
+ * end. Each box's `top` is its place from the route's top and `above` the boxes whose heights move it, as the
+ * scroller's `top` and `above` are; `left` and `right` are the edges of the box it lies in, from the route's. The
+ * window is the root, or the viewport while the page scrolls, since the root then grows with the page. */
 function measure(route, scroller, start) {
   const root = document.getElementById("exact-root"), html = document.documentElement;
   if (!root) {
@@ -154,9 +155,6 @@ function measure(route, scroller, start) {
     return null;
   }
   const bar = header && getComputedStyle(header).position;
-  if (bar && bar !== "sticky" && bar !== "fixed") {
-    return null;
-  }
   const boxes = [];
   const add = (el) => {
     const within = el.parentElement, edges = within.getBoundingClientRect(), own = getComputedStyle(within);
@@ -173,7 +171,7 @@ function measure(route, scroller, start) {
   for (let a = scroller; a !== route; a = a.parentElement) {
     for (const beside of a.parentElement.children) {
       const box = beside.getBoundingClientRect(), position = getComputedStyle(beside).position;
-      if (beside === a || beside === header || !box.width || !box.height || position === "fixed") {
+      if (beside === a || (beside === header && bar === "sticky") || !box.width || !box.height || position === "fixed") {
         continue;
       }
       if (box.bottom > s.top + 1 || position === "absolute") {

@@ -12,6 +12,8 @@ On the open Duo the gallery splits, and the detail column scrolled inside its ow
 
 Pulled past the page's end in Safari, the detail's bar and the Images section's range bar vanished for several frames, then came back (the open Duo, and the iOS 27.1 simulator: 25 of 243 frames of a pull and a fling). They were sticky, and while Safari pulls the page past its end WebKit drops the backing store of a layer that is not fixed once it falls outside the rect WebKit then draws (WebKit bug 298709, whose fix was reverted). The web host now fixes the bar and the boxes under it to the window and keeps their room above the content; filmed the same way, they show in every frame.
 
+Giving the detail's bar a material (`backgroundMaterial`, to try a frosted bar) quietly brought back the inner scroller: the compiler makes a box with a material `position: relative`, which outranks the shell's sticky bar, and the web host took only a sticky or fixed bar for a route that scrolls the page. It now takes any header in flow above the scroller. The gallery keeps its opaque bars.
+
 ### Lean in
 
 The web host now scrolls the page with a route's own scroller where the window shows that route alone and the route is its bar, boxes above the scroller and the scroller (LLP 1048.003 D4). The bar and the Images section's range bar stay under the window's top as the pictures scroll beneath them, and a push, Back, a resize into a split and back keep each route's place. Nothing in the gallery changed.
