@@ -263,6 +263,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/list-first-edit.contract'), '-o', env[`${prefix}_LIST_FIRST_EDIT_PLAN`] = resolve(dir, 'list-first-edit.plan')]);
   // ListOpensAtEndIOSTests': 31 tall mixed rows opening at end with reachstart (#2286).
   contract([resolve(root, 'host/apple/tests/fixtures/list-opens-at-end.contract'), '-o', env[`${prefix}_LIST_OPENS_AT_END_PLAN`] = resolve(dir, 'list-opens-at-end.plan')]);
+  // PushedBarlessRouteIOSTests': pushed barless route with navigationScroll (#2300).
+  contract([resolve(root, 'host/apple/tests/fixtures/pushed-barless-route.contract'), '-o', env[`${prefix}_PUSHED_BARLESS_ROUTE_PLAN`] = resolve(dir, 'pushed-barless-route.plan')]);
   // HeldStateTests' own (a card that presses over a flat leaf), beside them.
   contract([resolve(root, 'host/apple/tests/fixtures/held-state.contract'), '-o', env[`${prefix}_HELD_STATE_PLAN`] = resolve(dir, 'held-state.plan')]);
   // ScrollTimelineTests': a scroll timeline's and a view timeline's consumers (LLP 1057.003 D5).

@@ -23,9 +23,9 @@ Contract, assets and `app.ts`. A new grant or native code needs a new binary
    - `channels`: the URL a binary reads at build time and checks. Serve the
      directory step 4 writes there, over HTTPS. `"appdrop"` is AppDrop's
      origin for the key, with no server.
-   - `activate`: `next-launch` (the default) boots an update at the next
-     cold launch, `app-decides` holds it until `deliveryActivate()`, and
-     `immediate` applies it in the foreground.
+   - `activate`: `next-launch` (default; boots on cold launch and accepts
+     `deliveryActivate()` sooner), `app-decides` (`deliveryActivate()` only), or
+     `immediate` (foreground).
    - `check.interval`: seconds between foreground checks (default 900).
      Coming to the foreground checks, at most once a minute.
 3. **Build the binary people install.** A release build with a store needs
@@ -71,6 +71,6 @@ component App
             text "Update"
 ```
 
-`deliveryActivate()` and `immediate` wait for composition, pointers and
-gestures to end; module updates also wait for loading and requests. They apply
-without retry. `state.replacement.pending` names the hold.
+`deliveryActivate()` and `immediate` wait for composition, pointers, scroll
+deceleration and gestures to end; module updates also wait for requests. They
+apply without retry (`state.replacement.pending` names the hold).

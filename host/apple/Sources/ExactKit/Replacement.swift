@@ -374,8 +374,9 @@ package final class ReplacementQueue {
 
     /// What a view under `root` says the person holds: a gesture recognizer
     /// that has begun and not ended and, on UIKit, a first responder with
-    /// marked text or a scroll view following a finger. UIKit cancels a
-    /// view's touch when a scroll view's pan takes it, with the finger still down
+    /// marked text or a scroll view tracking, dragging or decelerating. UIKit
+    /// cancels a view's touch when a scroll view's pan takes it, with the
+    /// finger still down
     /// ([`cancelsTouchesInView`](https://developer.apple.com/documentation/uikit/uigesturerecognizer/cancelstouchesinview)).
     private func held(under root: PlatformView) -> String? {
         var views = [root]
@@ -384,7 +385,7 @@ package final class ReplacementQueue {
             let recognizers = view.gestureRecognizers
             #else
             if view.isFirstResponder, (view as? UITextInput)?.markedTextRange != nil { return "composition" }
-            if let scroll = view as? UIScrollView, scroll.isTracking || scroll.isDragging { return "gesture" }
+            if let scroll = view as? UIScrollView, scroll.isTracking || scroll.isDragging || scroll.isDecelerating { return "gesture" }
             let recognizers = view.gestureRecognizers ?? []
             #endif
             for recognizer in recognizers where recognizer.state == .began || recognizer.state == .changed {

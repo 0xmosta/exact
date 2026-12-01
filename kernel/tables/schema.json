@@ -651,6 +651,11 @@
       "kind": "str"
     },
     {
+      "id": 361,
+      "name": "writingSuggestions",
+      "kind": "str"
+    },
+    {
       "id": 63,
       "name": "emojiPicker",
       "kind": "bool"

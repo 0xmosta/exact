@@ -134,14 +134,32 @@ impl Store {
     }
 
     /// Whether a value is kept under `name`, locked or not: a device read.
-    pub fn has(&self, name: &str) -> bool {
+    /// Fails closed with [`StoreError::Unavailable`] when the platform secret
+    /// store refused to read `name` (for example Keychain before first unlock).
+    pub fn try_has(&self, name: &str) -> Result<bool, StoreError> {
         self.reads.set(self.reads.get() + 1);
         if !self.is_granted(name) {
-            return false;
+            return Ok(false);
         }
-        match self.occupancy(name) {
-            Some(o) => o != Occupancy::Absent,
-            None => self.values.contains_key(name),
+        if let Some(o) = self.occupancy(name) {
+            return Ok(o != Occupancy::Absent);
+        }
+        if self.is_unavailable(name) {
+            return Err(StoreError::Unavailable(name.to_owned()));
+        }
+        Ok(self.values.contains_key(name))
+    }
+
+    /// Whether a value is kept under `name`, locked or not: a device read.
+    /// An unreadable secret records the refusal so a Rust answer fails closed
+    /// just as data code's `store.has` throws `NotReadableError`.
+    pub fn has(&self, name: &str) -> bool {
+        match self.try_has(name) {
+            Ok(yes) => yes,
+            Err(err) => {
+                *self.failed_read.borrow_mut() = Some(err);
+                false
+            }
         }
     }
 
@@ -259,9 +277,14 @@ impl Store {
     pub fn call_snapshot(&self, granted: &[String]) -> Vec<(String, Vec<u8>)> {
         let named = |n: &str| granted.iter().any(|g| g == n);
         (self.snapshot().into_iter())
-            .filter(|(name, _)| match name.strip_prefix(Store::PRESENCE) {
-                Some(n) => n.is_empty() || named(n),
-                None => !Store::runner_owned(name) && named(name),
+            .filter(|(name, _)| {
+                if let Some(n) = name.strip_prefix(Store::PRESENCE) {
+                    n.is_empty() || named(n)
+                } else if let Some(n) = name.strip_prefix(Store::UNAVAILABLE) {
+                    named(n)
+                } else {
+                    !Store::runner_owned(name) && named(name)
+                }
             })
             .collect()
     }
@@ -272,10 +295,23 @@ impl Store {
         self.opened_locked
     }
 
+    /// The refused read (`StoreError::Locked` or `StoreError::Unavailable`) an
+    /// answer made through `get` or `has` since the last take.
+    pub(crate) fn take_failed_read(&self) -> Option<StoreError> {
+        self.failed_read.borrow_mut().take()
+    }
+
     /// The locked name an answer read with `get` since the last take: its
     /// answer fails, as data code's `store.get` throws.
     pub fn take_locked_read(&self) -> Option<String> {
-        self.locked_read.borrow_mut().take()
+        match self.take_failed_read() {
+            Some(StoreError::Locked(name)) => Some(name),
+            Some(other) => {
+                *self.failed_read.borrow_mut() = Some(other);
+                None
+            }
+            None => None,
+        }
     }
 }
 

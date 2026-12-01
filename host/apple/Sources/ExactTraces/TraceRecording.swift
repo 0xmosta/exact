@@ -89,9 +89,12 @@ extension ExactSession {
         #else
         // Under the agent, the drive's private pasteboard as copyText writes it, not the
         // person's: on a Simulator that is the Mac's clipboard (expo/exact#2352).
-        AgentPasteboard.copy(text, to: agentPasteboard, log: log)
-        let board = agentPasteboard == nil ? "" : " to the drive's pasteboard"
-        log("trace copied\(board): \(copied.count) bytes of \(data.count), \(recording.records.count) frames\(saved)")
+        if AgentPasteboard.copy(text, to: agentPasteboard, caller: "stopTrace_EXPERIMENTAL", log: log) {
+            let board = agentPasteboard == nil ? "" : " to the drive's pasteboard"
+            log("trace copied\(board): \(copied.count) bytes of \(data.count), \(recording.records.count) frames\(saved)")
+        } else {
+            log("trace recorded: \(data.count) bytes, \(recording.records.count) frames\(saved)")
+        }
         #endif
         return text
     }

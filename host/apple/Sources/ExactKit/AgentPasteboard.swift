@@ -28,17 +28,27 @@ package enum AgentPasteboard {
     }
 
     /// `copyText(text)`: the person's pasteboard, or `name`'s. tvOS has none.
-    package static func copy(_ text: String, to name: String?, log: (String) -> Void) {
+    @discardableResult
+    package static func copy(_ text: String, to name: String?, caller: String = "copyText", log: (String) -> Void) -> Bool {
         #if os(tvOS)
-        fputs("exact: copyText: no pasteboard\n", stderr)
+        fputs("exact: \(caller): no pasteboard\n", stderr)
+        return false
         #elseif canImport(UIKit)
         let board = name.map { UIPasteboard(name: UIPasteboard.Name($0), create: true) }
-        if case .some(nil) = board { return log("copyText: refused, the drive's private pasteboard could not be made") }
+        if case .some(nil) = board {
+            log("\(caller): refused, the drive's private pasteboard could not be made")
+            return false
+        }
         (board.flatMap { $0 } ?? .general).string = text
+        return true
         #else
         let board = name.map { NSPasteboard(name: NSPasteboard.Name($0)) } ?? .general
         board.clearContents()
-        if !board.setString(text, forType: .string) { fputs("exact: copyText failed\n", stderr) }
+        if !board.setString(text, forType: .string) {
+            fputs("exact: \(caller) failed\n", stderr)
+            return false
+        }
+        return true
         #endif
     }
 
