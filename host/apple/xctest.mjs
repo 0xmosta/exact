@@ -199,6 +199,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['cover-scroll', 'COVER_SCROLL'],
     ['page-edges', 'PAGE_EDGES'],
     ['page-edges-tall', 'PAGE_EDGES_TALL'],
+    ['owner-edge-scrollers', 'OWNER_EDGE_SCROLLERS'],
     ['barless-route', 'BARLESS_ROUTE'],
     ['page-edges-grouped', 'PAGE_EDGES_GROUPED'],
     ['control-bars', 'CONTROL_BARS'],

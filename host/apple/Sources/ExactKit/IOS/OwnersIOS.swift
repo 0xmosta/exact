@@ -253,6 +253,9 @@ package final class OwnerBlocks {
     /// How far in from each edge of its block each owner's root lies by its own placement with nothing cleared, top right
     /// bottom left (LLP 1123 D3, "A root its own placement sets in"), as the last batch under the owner layout sent it.
     package private(set) var rootOffsets: [UInt32: UIEdgeInsets] = [:]
+    /// The scroller each owner registers on its top and bottom, by the owner's root, as the kernel's solve gives them
+    /// (`edgeScrollers` ops; LLP 1123, the insets model's rule 4).
+    package private(set) var edgeScrollers: [UInt32: (top: UInt32?, bottom: UInt32?)] = [:]
     /// Where the owner whose root `id` is laid out at `laid` lies by its own placement, in the same coordinates: its block
     /// set in by its own insets, margins and size with nothing cleared, which a change of its clearance cannot move;
     /// `laid` without the owner layout
@@ -306,14 +309,18 @@ package final class OwnerBlocks {
     #endif
     init(_ presenter: Presenter) { self.presenter = presenter }
 
-    /// The batch's `block` op, one with no size taking the block away, and under the owner layout its `reach` and
-    /// `scrollTerms` ops (`applyReach`).
+    /// The batch's `block` op, one with no size taking the block away, and under the owner layout its `rootOffset`,
+    /// `edgeScrollers`, `reach` and `scrollTerms` ops (`applyReach`).
     func applied(_ op: BatchOp) {
         let name = op.payload["op"] as? String
         if name == "block" { blockRects[op.id] = op.blockRect }
         if name == "rootOffset" {
             let o = (op.payload["offset"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
             rootOffsets[op.id] = o?.count == 4 ? ScrollInsetsIOS.edgeInsets(o ?? []) : nil
+        }
+        if name == "edgeScrollers" {
+            let edges = (op.payload["edges"] as? [Any])?.map { ($0 as? NSNumber)?.uint32Value }
+            edgeScrollers[op.id] = edges.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
         }
         #if os(iOS)
         if name == "reach" || name == "scrollTerms" { applyReach(op, terms: name == "scrollTerms") }
@@ -721,6 +728,7 @@ package final class OwnerBlocks {
         toldInPlace = []
         blockRects = [:]
         rootOffsets = [:]
+        edgeScrollers = [:]
         #if os(iOS)
         toldUpdates = [:]
         pending = [:]

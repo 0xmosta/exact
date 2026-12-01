@@ -1,7 +1,8 @@
 //! LLP 1123 D3, D13, D14: under the owner layout, each scroller's terms for the presenter's writer
-//! (`ScrollInsetsIOS`), which also carry its reach, each other box's reach (`Presenter.setReach`)
-//! and where each owner's root lies by its own placement (`OwnerBlocks.rootOffsets`), sent as they
-//! change.
+//! (`ScrollInsetsIOS`), which also carry its reach, each other box's reach (`Presenter.setReach`),
+//! where each owner's root lies by its own placement (`OwnerBlocks.rootOffsets`) and the scroller
+//! each owner registers on its top and bottom (`OwnerBlocks.edgeScrollers`, the insets model's rule
+//! 4), sent as they change.
 
 use super::Host;
 use crate::batch::Batch;
@@ -9,13 +10,14 @@ use exact_kernel::id::IdMap;
 use exact_kernel::{ScrollTerms, ViewId};
 use exact_runner::DataSource;
 
-/// What the presenter last heard of each scroller's terms, each other box's reach and each owner's
-/// root's own placement.
+/// What the presenter last heard of each scroller's terms, each other box's reach, each owner's
+/// root's own placement and each owner's registered scrollers.
 #[derive(Default)]
 pub(super) struct ReachSent {
     terms: IdMap<ViewId, ScrollTerms>,
     reach: IdMap<ViewId, [f32; 4]>,
     offsets: IdMap<ViewId, [f32; 4]>,
+    edges: IdMap<ViewId, [Option<ViewId>; 2]>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -83,6 +85,20 @@ impl<D: DataSource> Host<D> {
             }
         }
         sent.offsets = offsets;
+        // The scroller each owner registers on its top and bottom, taken back from an owner that is no longer one
+        let edges: IdMap<ViewId, [Option<ViewId>; 2]> =
+            kernel.edge_scrollers().into_iter().collect();
+        for (&id, &e) in &edges {
+            if sent.edges.get(&id) != Some(&e) {
+                batch.edge_scrollers(id, Some(e));
+            }
+        }
+        for id in sent.edges.keys() {
+            if !edges.contains_key(id) && kernel.node(*id).is_some() {
+                batch.edge_scrollers(*id, None);
+            }
+        }
+        sent.edges = edges;
     }
 }
 
@@ -95,6 +111,19 @@ impl Batch {
         if let Some(t) = terms {
             s.push_str(",\"scrollTerms\":");
             exact_runner::json::scroll_terms(t, &mut s);
+        }
+        s.push('}');
+        self.ops.push(s);
+    }
+
+    /// `{"op":"edgeScrollers","id":…,"edges":[top,bottom]}`, the scroller an owner registers on its
+    /// top and on its bottom, `null` for none (`Kernel::edge_scrollers`), or
+    /// `{"op":"edgeScrollers","id":…}` once it is no owner's root.
+    pub(crate) fn edge_scrollers(&mut self, id: ViewId, edges: Option<[Option<ViewId>; 2]>) {
+        let mut s = format!("{{\"op\":\"edgeScrollers\",\"id\":{id}");
+        if let Some([top, bottom]) = edges {
+            let one = |v: Option<ViewId>| v.map_or_else(|| "null".to_owned(), |v| v.to_string());
+            s.push_str(&format!(",\"edges\":[{},{}]", one(top), one(bottom)));
         }
         s.push('}');
         self.ops.push(s);

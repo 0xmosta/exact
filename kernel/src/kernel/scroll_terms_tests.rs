@@ -893,6 +893,10 @@ fn a_scrollers_scrolling_bar_takes_what_is_reserved_outside_that_scroller() {
 #[path = "edge_bar_tests.rs"]
 mod edge_bar;
 
+// The scroller each owner registers on its top and bottom (the insets model's rule 4)
+#[path = "edge_scrollers_tests.rs"]
+mod edge_scrollers;
+
 fn box_reach(k: &Kernel, id: ViewId) -> Option<[f32; 4]> {
     k.box_reach(k.arena.key(slot(k, id)))
 }

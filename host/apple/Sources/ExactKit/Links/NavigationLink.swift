@@ -56,7 +56,8 @@ package protocol RouteSurface: UIViewController {
     /// where the caller found it already, `nil` to find it.
     func fitContentViewport(in block: CGRect?, editor: UIView??)
     #if os(iOS)
-    /// Point the bar's and the bottom bar's edge effects at the scrollers banded under them.
+    /// Point the bar's and the bottom bar's edge effects at the scrollers banded under them, or under the owner layout
+    /// at the scrollers the route registers on its top and bottom (LLP 1123, the insets model's rule 4).
     func bandEdges(top: UIScrollView?, bottom: UIScrollView?)
     #endif
 }

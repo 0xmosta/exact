@@ -75,6 +75,13 @@ extension Presenter {
         var routes: [ObjectIdentifier: (top: UIScrollView?, bottom: UIScrollView?)] = [:]
         for id in scrollers {
             guard let v = views[id] else { continue }
+            // Under the owner layout the kernel's terms carry each scroller's reach and band, and its solve registers
+            // each owner's edge scrollers (LLP 1123 D13, D14, the insets model's rule 4): nothing here finds a band,
+            // and no control bar is lifted over a scroller
+            if ownerLayout {
+                if v.pageBand != .zero || v.bandInset != .zero { v.setPageBand(.zero, inset: .zero) }
+                continue
+            }
             var found = Bands(), own = UIEdgeInsets.zero, sides = UIEdgeInsets.zero
             if let sv = v.scrollView, (sv as? ScrollView)?.scrollsY ?? true, v.window != nil {
                 if let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) }) {
@@ -98,8 +105,7 @@ extension Presenter {
                     if !found.top.isEmpty || found.band.top > 0.5, navigation.automaticContentScroller(of: route) === v { r.top = sv }
                     if !found.bottom.isEmpty || found.band.bottom > 0.5 { r.bottom = sv }
                     routes[ObjectIdentifier(route)] = r
-                    // Under the owner layout the kernel's reach is the scroller's sides (LLP 1123 D13)
-                    if !ownerLayout { sides = settled ? sideReach(of: v, in: route.node) : v.sideInset }
+                    sides = settled ? sideReach(of: v, in: route.node) : v.sideInset
                 } else if let results = navigation.searchResultsMount, results.root.scrollerAtTop() === v,
                           let area = results.mount.superview {
                     // The scroller at a search's results' top runs under the bars above them to the top of their view and
@@ -107,16 +113,15 @@ extension Presenter {
                     found.band.top = max(0, results.mount.frame.minY - area.bounds.minY)
                     own = found.band
                 } else { found = pageBands(of: v, sv, margins: m, area: area, judge); own = found.band }
-            } else if !ownerLayout, v.scrollView != nil, v.window != nil,
+            } else if v.scrollView != nil, v.window != nil,
                       let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) }) {
                 // A row that scrolls sideways inside the route's scroller runs under the sides that scroller reaches
                 sides = sidesSettled(in: route) ? nestedSideReach(of: v, in: route.node) : v.sideInset
             }
-            // The kernel's reach takes the band's place (LLP 1123 D13); under the owner layout its terms come with the
-            // first layout's batch, so a scroller takes no band or side reach of the host's meanwhile
-            if v.reachGiven || ownerLayout { (found.band, own) = (.zero, .zero) }
+            // The kernel's reach takes the band's place (LLP 1123 D13)
+            if v.reachGiven { (found.band, own) = (.zero, .zero) }
             if v.pageBand != found.band || v.bandInset != own { v.setPageBand(found.band, inset: own) }
-            if !ownerLayout { v.setSideReach(sides) }
+            v.setSideReach(sides)
             bars += found.topLifts.map { ($0.bar, v, $0.over, .top) } + found.bottomLifts.map { ($0.bar, v, $0.over, .bottom) }
         }
         #if os(iOS)
@@ -128,10 +133,16 @@ extension Presenter {
             let out = route.map { sideExtension(of: v, in: $0.node) } ?? .zero
             if out != v.extras?.extensionAsked ?? .zero { v.setExtension(out) }
         }
-        // The bar's and the bottom bar's own edge effects follow a banded scroller (D2).
+        // The bar's and the bottom bar's own edge effects follow a banded scroller (D2), and under the owner layout the
+        // scroller the route registers on that edge
         for c in navigation.routeSurfaces.values {
-            let r = routes[ObjectIdentifier(c)]
-            c.bandEdges(top: r?.top, bottom: r?.bottom)
+            if ownerLayout {
+                let registered = owners.edgeScrollers[c.node.id]
+                c.bandEdges(top: registered?.top.flatMap { views[$0]?.scrollView }, bottom: registered?.bottom.flatMap { views[$0]?.scrollView })
+            } else {
+                let r = routes[ObjectIdentifier(c)]
+                c.bandEdges(top: r?.top, bottom: r?.bottom)
+            }
         }
         #endif
         ControlBars.sync(bars, in: self)

@@ -28,6 +28,7 @@ pub(crate) mod block;
 mod cover;
 mod document;
 mod edge_bar;
+mod edge_scrollers;
 mod environment;
 mod geometry;
 mod height_targets;

@@ -648,6 +648,54 @@ fn under_the_owner_layout_a_batch_carries_the_terms_the_reach_and_the_placement_
 }
 
 #[test]
+fn under_the_owner_layout_a_batch_carries_the_scrollers_each_owner_registers() {
+    // The route's scroller meets its top band and nothing scrolls at its bottom: the batch carries
+    // the scroller on the top and none on the bottom, the same update again carries nothing, and
+    // with the band gone neither edge has one
+    let plan = contract::compile(
+        "component Page\n  view\n    column\n      box testId=\"route\" width=390 height=844\n        box testId=\"scroller\" height=400 overflow-y=\"scroll\"\n          box height=900\n        box height=363\n",
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.set_launch_modes(2);
+    bridge.boot(&plan, StorageModule::default(), Hooks::none(), 390.0, 844.0);
+    let k = bridge.host.as_ref().unwrap().runner().kernel();
+    let id = |test: &str| k.node_by_key(k.find_by_test_id(test)[0]).unwrap().id;
+    let (route, scroller) = (id("route"), id("scroller"));
+    let band = |band| OwnerUpdate {
+        band,
+        ..OwnerUpdate::default()
+    };
+    let sent = |batch: &str| -> Vec<serde_json::Value> {
+        let batch: serde_json::Value = serde_json::from_str(batch).unwrap();
+        assert!(batch["error"].is_null(), "{batch}");
+        let ops = batch["ops"].as_array().cloned().unwrap_or_default();
+        ops.into_iter()
+            .filter(|op| op["op"] == "edgeScrollers")
+            .collect()
+    };
+    let banded = record(route, &band(Some([47.0, 0.0, 34.0, 0.0])).encode());
+    let first = sent(&covers(
+        &mut bridge,
+        &[block(route, 390.0), banded.clone()].concat(),
+    ));
+    assert_eq!(
+        first,
+        vec![serde_json::json!({"op": "edgeScrollers", "id": route, "edges": [scroller, null]})]
+    );
+    assert_eq!(
+        sent(&covers(&mut bridge, &banded)),
+        Vec::<serde_json::Value>::new()
+    );
+    let gone = sent(&covers(&mut bridge, &record(route, &band(None).encode())));
+    assert_eq!(
+        gone,
+        vec![serde_json::json!({"op": "edgeScrollers", "id": route, "edges": [null, null]})]
+    );
+}
+
+#[test]
 fn under_the_owner_layout_a_routes_own_placement_goes_out_and_comes_back_with_its_block() {
     // A route set 80 points in from its block's left by its own inset, 310 wide: its offsets go out
     // with its block, the right edge 0 as its width fills the rest, and are taken back with the block

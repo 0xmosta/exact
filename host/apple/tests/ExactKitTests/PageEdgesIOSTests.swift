@@ -265,6 +265,25 @@ final class PageEdgesIOSTests: XCTestCase {
         XCTAssertEqual((p.root.subviews.first as? NodeView)?.groundIsSessionCanvas, true)
     }
 
+    /// Under the owner layout a route's bars follow the scrollers the kernel registers on its top and bottom: the short
+    /// list meeting the bar's band on the top and the long list meeting the bottom's on the bottom, and the long list on
+    /// both once the route names it as its content scroller (LLP 1123, the insets model's rule 4).
+    func testUnderTheOwnerLayoutARoutesEdgesFollowTheScrollersItRegisters() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "a route's bars are a scene window's") }
+        let (session, _) = try fixture("OWNER_EDGE_SCROLLERS", ownerLayout: true)
+        let p = session.presenter, routeNode = try node(session, "route")
+        let route = try XCTUnwrap(p.navigationHost.controllers[routeNode.id])
+        let short = try XCTUnwrap(try node(session, "short").scrollView), long = try XCTUnwrap(try node(session, "list").scrollView)
+        until("the route's edges follow the short list on the top and the long one on the bottom") {
+            route.contentScrollView(for: .top) === short && route.contentScrollView(for: .bottom) === long
+        }
+        XCTAssertNotNil(p.owners.edgeScrollers[routeNode.id], "the kernel registers the route's edges")
+        p.press(try node(session, "name").id)
+        until("both edges follow the long list the route names") {
+            route.contentScrollView(for: .top) === long && route.contentScrollView(for: .bottom) === long
+        }
+    }
+
     /// What is fixed to the viewport is laid out in the page's area and drawn there, not from the bands' corner
     /// (LLP 1130 D1).
     func testAFixedBoxIsDrawnInThePagesArea() throws {
