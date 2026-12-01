@@ -203,4 +203,121 @@ class LayersTest {
         assertNull(layers.drawn(4))
         assertEquals(0, recorded)
     }
+
+    @Test fun loweredColorTracksApplyWholeTrackEasing() {
+        val seenBg = ArrayList<Int>()
+        val layers = Layers({ _, words, _, _, _, _ -> seenBg.add(words[1]) })
+        // Dash word -2 marks a colour-transition layer; background op 2's colour is word 1 of its drawing.
+        val colorLayer = layerWords.copyOf().also { it[16] = -2 }
+        layers.set(7, IntBuffer.wrap(colorLayer), 0, colorLayer.size)
+        layers.clock(0, 0)
+
+        // Encode colour channel tracks matching host/painted/src/lower.rs:color_tracks:
+        // 9 evenly spaced samples (0..8) with linear per-segment easing (kind=1, 0,0,1,1) and the
+        // transition's curve on the track itself.
+        fun colorTrack(prop: Int, from: Float, to: Float, trackEasing: IntArray, startSec: Float = 0f): IntArray {
+            val out = ArrayList<Int>()
+            out.addAll(listOf(prop, startSec.toRawBits(), 0, 0, 0, 1f.toRawBits(), 1f.toRawBits(), 0, 2))
+            for (w in trackEasing) out.add(w)
+            out.add(9)
+            for (i in 0..8) {
+                val u = i / 8f
+                out.add(u.toRawBits())
+                out.add(Math.round(from + (to - from) * u).toFloat().toRawBits())
+                out.addAll(listOf(1, 0f.toRawBits(), 0f.toRawBits(), 1f.toRawBits(), 1f.toRawBits()))
+            }
+            return out.toIntArray()
+        }
+
+        val steps2End = intArrayOf(2, 2, 1)
+        val stepsWords =
+            colorTrack(13, 220f, 5f, steps2End) +
+            colorTrack(14, 38f, 150f, steps2End) +
+            colorTrack(15, 38f, 105f, steps2End) +
+            colorTrack(16, 255f, 255f, steps2End)
+        layers.tracks(7, IntBuffer.wrap(stepsWords), 0, stepsWords.size)
+
+        // At t = 250ms, steps(2, end) holds the initial colour (r=220, g=38, b=38).
+        layers.sample(250_000_000L)
+        assertEquals(0xffdc2626.toInt(), seenBg.last())
+
+        // At t = 500ms, steps(2, end) jumps to 0.5 (midpoint r=113), and holds it at t = 750ms.
+        layers.sample(500_000_000L)
+        assertEquals(113, (seenBg.last() ushr 16) and 0xff)
+        layers.sample(750_000_000L)
+        assertEquals(113, (seenBg.last() ushr 16) and 0xff)
+
+        // Steep ease-in cubic-bezier(0.95, 0.05, 0.795, 0.035): at t = 400ms progress is ~0.025, not 0.40.
+        val steepEaseIn = intArrayOf(1, 0.95f.toRawBits(), 0.05f.toRawBits(), 0.795f.toRawBits(), 0.035f.toRawBits())
+        val bezierWords =
+            colorTrack(13, 0f, 255f, steepEaseIn) +
+            colorTrack(14, 0f, 0f, steepEaseIn) +
+            colorTrack(15, 0f, 0f, steepEaseIn) +
+            colorTrack(16, 255f, 255f, steepEaseIn)
+        layers.tracks(7, IntBuffer.wrap(bezierWords), 0, bezierWords.size)
+        layers.sample(400_000_000L)
+        val bezierRed = (seenBg.last() ushr 16) and 0xff
+        assertTrue("expected steep ease-in red < 20 at t=0.4s, got $bezierRed", bezierRed < 20)
+
+        // Overshooting easing (cubic-bezier or underdamped spring) extrapolates beyond 1.0 instead of clamping.
+        val overshoot = intArrayOf(1, 0.34f.toRawBits(), 1.56f.toRawBits(), 0.64f.toRawBits(), 1f.toRawBits())
+        val overshootWords =
+            colorTrack(13, 50f, 150f, overshoot) +
+            colorTrack(14, 50f, 50f, overshoot) +
+            colorTrack(15, 50f, 50f, overshoot) +
+            colorTrack(16, 255f, 255f, overshoot)
+        layers.tracks(7, IntBuffer.wrap(overshootWords), 0, overshootWords.size)
+        layers.sample(500_000_000L)
+        val overshootRed = (seenBg.last() ushr 16) and 0xff
+        assertTrue("expected overshoot red > 150 at t=0.5s, got $overshootRed", overshootRed > 150)
+
+        // Delayed steps(2, jump-start) respects the CSS Easing before flag during delay (holds from at t = 250ms).
+        val steps2Start = intArrayOf(2, 2, 0)
+        val delayedWords =
+            colorTrack(13, 0f, 255f, steps2Start, startSec = 0.5f) +
+            colorTrack(14, 0f, 0f, steps2Start, startSec = 0.5f) +
+            colorTrack(15, 0f, 0f, steps2Start, startSec = 0.5f) +
+            colorTrack(16, 255f, 255f, steps2Start, startSec = 0.5f)
+        layers.tracks(7, IntBuffer.wrap(delayedWords), 0, delayedWords.size)
+        layers.sample(250_000_000L)
+        assertEquals(0, (seenBg.last() ushr 16) and 0xff)
+        layers.sample(500_000_000L)
+        assertEquals(128, (seenBg.last() ushr 16) and 0xff)
+
+        // Text colour tracks (props 9..12) also apply whole-track easing.
+        val seenText = ArrayList<Int>()
+        val textLayers = Layers({ _, words, _, _, _, _ -> seenText.add(words[3]) })
+        val textLayerHeader = layerWords.copyOfRange(0, Layers.HEADER_WORDS).also { it[16] = -2 }
+        val textDrawing = intArrayOf(9, 0, 14f.toRawBits(), 0xff000000.toInt(), 0, 0)
+        val textLayer = textLayerHeader + textDrawing
+        textLayers.set(8, IntBuffer.wrap(textLayer), 0, textLayer.size)
+        textLayers.clock(0, 0)
+        val textSteps =
+            colorTrack(9, 200f, 20f, steps2End) +
+            colorTrack(10, 0f, 0f, steps2End) +
+            colorTrack(11, 0f, 0f, steps2End) +
+            colorTrack(12, 255f, 255f, steps2End)
+        textLayers.tracks(8, IntBuffer.wrap(textSteps), 0, textSteps.size)
+        textLayers.sample(250_000_000L)
+        assertEquals(200, (seenText.last() ushr 16) and 0xff)
+        textLayers.sample(750_000_000L)
+        assertEquals(110, (seenText.last() ushr 16) and 0xff)
+
+        // Non-colour multi-keyframe tracks keep per-interval easing (3 stops with steps(2, end) on the track).
+        val opacityLayers = Layers({ _, _, _, _, _, _ -> })
+        opacityLayers.set(9, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        opacityLayers.clock(0, 0)
+        val opacityTrack = intArrayOf(
+            0, 0, 0, 0, 0, 1f.toRawBits(), 1f.toRawBits(), 0, 1,
+            2, 2, 1, // steps(2, end) applied per keyframe interval
+            3,
+            0f.toRawBits(), 0f.toRawBits(), 0,
+            0.5f.toRawBits(), 0.5f.toRawBits(), 0,
+            1f.toRawBits(), 1f.toRawBits(), 0,
+        )
+        opacityLayers.tracks(9, IntBuffer.wrap(opacityTrack), 0, opacityTrack.size)
+        // At t = 250ms, local progress in [0, 0.5] is 0.5 -> steps(2, end) = 0.5 -> opacity 0.25 (whole-track would give 0).
+        opacityLayers.sample(250_000_000L)
+        assertEquals(0.25f, opacityLayers.node(9).alpha, 1e-3f)
+    }
 }

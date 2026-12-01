@@ -70,10 +70,13 @@ internal class Layers(
                 else if (simple == 1.0) Math.floor(overall) - 1.0 else Math.floor(overall)
             val odd = !iteration.isInfinite() && Math.floorMod(iteration.toLong(), 2L) == 1L
             val forwards = when (direction) { 0 -> true; 1 -> false; 2 -> !odd; else -> odd }
-            return valueAt(if (forwards) simple else 1.0 - simple)
+            val beforeFlag = when (phase) { 0 -> forwards; 2 -> !forwards; else -> false }
+            val u = if (forwards) simple else 1.0 - simple
+            // Colour transitions (props 9..16) carry pre-sampled straight-sRGB stops joined linearly under the track's curve.
+            return if (prop in 9..16) valueAt(progress(easing, u, beforeFlag), true, beforeFlag) else valueAt(u, false, beforeFlag)
         }
 
-        private fun valueAt(p: Double): Float {
+        private fun valueAt(p: Double, wholeTrack: Boolean, before: Boolean): Float {
             val n = offsets.size
             var start = 0
             for (i in 0 until n) if (offsets[i] <= p && i + 1 < n) start = i
@@ -85,7 +88,7 @@ internal class Layers(
             val span = offsets[end] - offsets[start]
             if (span <= 0.0) return if (p >= offsets[end]) values[end] else values[start]
             val local = (p - offsets[start]) / span
-            val eased = progress(easings[start] ?: easing, local)
+            val eased = if (wholeTrack) local else progress(easings[start] ?: easing, local, before)
             return (values[start] + (values[end] - values[start]) * eased).toFloat()
         }
     }
@@ -471,12 +474,12 @@ internal class Layers(
     companion object {
         const val HEADER_WORDS = 17
 
-        private fun progress(e: Easing?, input: Double): Double {
+        private fun progress(e: Easing?, input: Double, before: Boolean = false): Double {
             val x = input.coerceIn(0.0, 1.0)
             e ?: return x
             return when (e.kind) {
                 1 -> bezier(e.p[0].toDouble(), e.p[1].toDouble(), e.p[2].toDouble(), e.p[3].toDouble(), x)
-                2 -> steps(e.p[0].toInt(), e.p[1].toInt(), x)
+                2 -> steps(e.p[0].toInt(), e.p[1].toInt(), x, before)
                 3 -> piecewise(e.p, x)
                 else -> x
             }
@@ -509,9 +512,10 @@ internal class Layers(
         }
 
         /** Steps: position 0 jump-start, 1 jump-end, 2 jump-none, 3 jump-both. */
-        private fun steps(count: Int, position: Int, x: Double): Double {
+        private fun steps(count: Int, position: Int, x: Double, before: Boolean): Double {
             var current = Math.floor(x * count)
             if (position == 0 || position == 3) current += 1.0
+            if (before && (x * count) % 1.0 == 0.0) current -= 1.0
             if (current < 0) current = 0.0
             val jumps = when (position) { 2 -> count - 1.0; 3 -> count + 1.0; else -> count.toDouble() }
             if (current > jumps) current = jumps
