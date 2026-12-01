@@ -1,6 +1,6 @@
 // @ref LLP 1056 D9 — Canvas 2D images and pixels on Apple, and the
 // presenter's canvases. An image handle is the string an `image` node's
-// `src` takes: an app asset, or an http(s) URL. The runner names the handles
+// `src` takes: an app asset, an `app:/` file, or an http(s) URL. The runner names the handles
 // its draws asked for (the batch's `canvasImages`); the host decodes each
 // off the main thread and answers `exact_canvas_image`, which redraws the
 // canvases that asked. `putImageData` writes raw backing pixels: no
@@ -173,6 +173,16 @@ final class Canvas2DHost: Canvas2DEnv {
     /// waits for them.
     var loadingCount: Int { loading.count + pending }
 
+    /// An `app:/` file's bytes, opened as `image` opens one (`AppFiles.open`,
+    /// through no symbolic link) and bounded by `RasterMetadata.encodedLimit`.
+    private static func appFileBytes(_ src: String) -> Data? {
+        guard let file = AppFiles.open(src) else { return nil }
+        defer { try? file.close() }
+        guard let size = try? file.seekToEnd(), size > 0, size <= UInt64(RasterMetadata.encodedLimit) else { return nil }
+        try? file.seek(toOffset: 0)
+        return try? file.readToEnd()
+    }
+
     /// Decode the handles the runner asked for, off the main thread, within
     /// an `img`'s bounds: a remote body is fetched as one is, spooled to a
     /// file and stopped past its byte limit, and an image over its pixel
@@ -182,10 +192,11 @@ final class Canvas2DHost: Canvas2DEnv {
             let ticket = UUID()
             loading[src] = ticket
             let remote = URL(string: src).flatMap { $0.scheme == "http" || $0.scheme == "https" ? $0 : nil }
-            let reader = remote == nil ? assetBytes : nil
-            let localName = remote == nil ? (src.hasPrefix("/") ? String(src.dropFirst()) : src) : ""
+            let appFile = src.hasPrefix("app:/")
+            let reader = remote == nil && !appFile ? assetBytes : nil
+            let localName = remote == nil && !appFile ? (src.hasPrefix("/") ? String(src.dropFirst()) : src) : ""
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                var bytes = reader?(localName)
+                var bytes = appFile ? Self.appFileBytes(src) : reader?(localName)
                 if let remote {
                     let done = DispatchSemaphore(value: 0)
                     RasterInput.fetch(remote, cancellation: RasterCancellation()) { result in

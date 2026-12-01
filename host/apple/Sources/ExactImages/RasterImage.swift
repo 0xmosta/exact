@@ -66,7 +66,7 @@ package struct RasterMetadata: Equatable, Sendable {
         testReadLock.lock(); defer { testReadLock.unlock() }; return testReads
     }
     #endif
-    static let encodedLimit = 64 * 1024 * 1024
+    package static let encodedLimit = 64 * 1024 * 1024
     static let headerLimit = 256 * 1024
     package static let pixelLimit = 64 * 1024 * 1024
     let sourceWidth: Int
