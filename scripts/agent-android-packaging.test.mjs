@@ -12,7 +12,7 @@ test('Gradle receives one permission across the app, a grant and a bound package
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-apk-permission-'));
   try {
     const foreground = 'android.permission.FOREGROUND_SERVICE', capture = 'android.permission.DETECT_SCREEN_CAPTURE';
-    const app = { dir, name: 'capture', target: dir, manifest: { host: { android: { permissions: [foreground, capture] } } } };
+    const app = { dir, name: 'capture', target: dir, manifest: { app: { id: 'dev.exact.capture' }, host: { android: { permissions: [foreground, capture] } } } };
     const bound = [{ extension: 'fixture', className: 'fixture.Module', dirs: [dir], manifest: { permissions: [foreground] } }];
     writeFileSync(resolve(dir, 'compat.json'), JSON.stringify({ reach: { android: [foreground] } }));
     const args = extensionArgs(app, dir, [], bound, null, true);
