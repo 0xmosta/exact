@@ -326,15 +326,21 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   glyph positions on both (a screenshot's rows of ink) and add the difference under the
   title, as the React Native entry below does with `-exact-hairline`.
 - **A line drawn as a filled box `-exact-hairline` thick can vanish.** In Duo Lab a box
-  `-exact-hairline` wide with a `background-color`, placed at 475.5 points on the iPhone
-  Duo (3x), drew nothing. Cause: a box is drawn between its two edges, each taken to 1/64
-  of a point and rounded to a device pixel on its own (`PixelGridIOS.swift`, as WebKit
-  does), and 475.5 and 475.83 both round to pixel 1427. Safari draws the same box at the
-  same place as nothing; Chromium draws any box that is not empty at least a pixel wide.
-  Elsewhere such a box can be two pixels thick. A border is drawn in whole device pixels,
-  at least one, wherever its box starts. Fix: draw a line as a border
-  (`border-left="-exact-hairline solid -exact-separator"`; a line standing alone is a box
-  `1px` wide with `box-sizing="border-box"` and that border) or an `hr`.
+  `-exact-hairline` wide with a `background-color`, placed at 475.5 points on the iPhone Duo
+  (3x), drew nothing. Cause: a box is drawn between its two edges, each taken to 1/64 of a
+  point and rounded to a device pixel on its own (`PixelGridIOS.swift`, as WebKit does), and
+  475.5 and 475.83 both round to pixel 1427. Safari draws the same box at the same place as
+  nothing; Chromium draws any box that is not empty at least a pixel wide. Elsewhere such a
+  box can be two pixels thick. A border is drawn in whole device pixels, at least one, but
+  Safari draws no pixel for a left or top border thinner than about two thirds of a point on
+  a box that starts half a point in (iOS 27.1 at 3x: Duo Lab's Fold detail at 475.5), and
+  drew a right or bottom one at each offset tested (whole, quarter, half and three-quarter
+  points). Fix: draw a line as a right or bottom border (`border-right="-exact-hairline solid
+  -exact-separator"` or `border-bottom`; a line standing alone is a box `width="1px"` with
+  `border-right` or `height="1px"` with `border-bottom`, the other dimension spanning the
+  seam, with `box-sizing="border-box"`, placed just before the edge it marks). An `hr` is a
+  top border on the web, so it may vanish there the same way where it starts half a point
+  down.
 
 ## Lists and scrolling
 

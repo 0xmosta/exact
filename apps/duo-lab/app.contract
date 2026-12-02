@@ -449,18 +449,25 @@ component DuoLab
                     // line pad the content (LLP 1078 D1, D3). A pane reaching the bottom
                     // ends where the route does: under UIKit's tab bar along the
                     // bottom; at the bottom beside UIKit's rail; above the web's
-                    // tablist. The line is the detail's edge. The two panes stay the
+                    // tablist. The line rides on the detail's left edge side by side
+                    // and its top edge stacked, as the right or bottom border of a
+                    // point just outside it: Safari draws no pixel for a hairline left
+                    // or top border on a box that starts half a point in, as the detail
+                    // does at 50% of the Duo's 951 points, and draws a right or bottom
+                    // one there. The two panes stay the
                     // same views in every posture, so the list keeps its place. Where
                     // a fold moves the line (on the web, whose page need not be centred
-                    // on the display), the detail slides there on the fold's spring;
-                    // each pane's text takes its new width at once.
+                    // on the display), the detail and its line slide there on the
+                    // fold's spring; each pane's text takes its new size at once.
                     column testId="pane-list" width=listWidth height=listHeight
                       // The title and the readout scroll with the claims, so a short pane shows more of them
                       scroll flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top=safeTop padding-right=(across ? clearHalf : safeRight) padding-bottom=(across ? safeBottom : clearHalf) padding-left=safeLeft testId="item-list"
                         Facts(viewport=viewport)
                         ItemList(items=items, selected=selected, choose=choose)
-                    column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" border-left-width=(across ? "-exact-hairline" : "0px") border-left-style="solid" border-top-width=(across ? "0px" : "-exact-hairline") border-top-style="solid" border-color="-exact-separator" -exact-layout-transition=detailSpring background-color="-exact-secondary-background"
+                    column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" -exact-layout-transition=detailSpring background-color="-exact-secondary-background"
                       Detail(items=items, selected=selected, show=navigate, showSheet=showSheet, padTop=(across ? safeTop : clearHalf), padRight=safeRight, padBottom=safeBottom, padLeft=(across ? clearHalf : safeLeft))
+                      // The line: a point just outside the detail's left or top edge, its right or bottom border a hairline
+                      column position="absolute" pointer-events="none" aria-hidden=true box-sizing="border-box" top=(across ? "0px" : "-1px") left=(across ? "-1px" : "0px") right=(across ? "auto" : "0px") bottom=(across ? "0px" : "auto") width=(across ? "1px" : "auto") height=(across ? "auto" : "1px") border-right=(across ? "-exact-hairline solid -exact-separator" : none) border-bottom=(across ? none : "-exact-hairline solid -exact-separator") testId="pane-line"
                     // The sheet a claim opens, which UIKit places
                     dialog id="fold-sheet" testId="fold-sheet" width="100%" box-sizing="border-box"
                       header

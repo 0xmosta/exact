@@ -239,9 +239,10 @@ component Pane
             text `${name} ${row}` role="heading" aria-level=3 testId=`${prefix}-row-${row}`
             text "Each pane scrolls independently. Try rotating, folding, opening the keyboard, and returning from another screen."
 
-// A line between panes: a hairline border, which a host draws at least a device pixel thick wherever its box starts. A
-// filled box that thin can draw as no pixel or as two, as each of its edges rounds to a device pixel on its own. The
-// rest of the box's point shows the screen's ground, which is `Canvas`, the panes' colour
+// A line between panes: a hairline border, which a host draws at least a device pixel thick, though Safari can draw
+// none on a left or top edge (`docs/agent-pitfalls.md`). A filled box that thin can draw as no pixel or as two, as each
+// of its edges rounds to a device pixel on its own. The rest of the box's point shows the screen's ground, which is
+// `Canvas`, the panes' colour
 component Seam
   props
     vertical: bool

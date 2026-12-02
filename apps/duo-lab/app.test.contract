@@ -15,6 +15,7 @@ test "flat and wide, the list and its detail take a book fold's halves" on web
   expect layout "pane-detail" left == 475.5 within 0.5
   expect layout "pane-detail" right == 951
   expect layout "pane-detail" top == layout "pane-list" top
+  expect layout "pane-list" right == layout "pane-detail" left
   // The scrollers reach the line and the display's edges; inside them the content rests off the band a fold would
   // make, 455.5 to 495.5
   expect layout "item-list" left == 0
@@ -22,6 +23,13 @@ test "flat and wide, the list and its detail take a book fold's halves" on web
   expect layout "detail-scroll" right == 951
   expect layout "fold-readout" right == 443.5 within 0.5
   expect layout "detail-title" left == 512 within 1
+  // The line is a point just left of the detail, drawn by its right border, and each scroller meets its pane's edge at
+  // the line
+  expect layout "pane-line" right == layout "pane-detail" left
+  expect layout "pane-line" top == layout "pane-detail" top
+  expect layout "pane-line" bottom == layout "pane-detail" bottom
+  expect layout "item-list" right == layout "pane-list" right
+  expect layout "detail-scroll" left == layout "pane-detail" left
 
 // Laid out by the app's CSS, Panes' panes meet at a line between them, side by side and stacked
 test "the panes meet at a line" on web
@@ -44,6 +52,12 @@ test "flat and upright or narrow, the list sits above its detail" on web
   clock settle
   expect layout "pane-list" width == 669
   expect layout "pane-list" bottom == layout "pane-detail" top
+  // Stacked, the line is a point just above the detail's top, drawn by its bottom border, and the scrollers meet there
+  expect layout "pane-line" bottom == layout "pane-detail" top
+  expect layout "pane-line" left == layout "pane-detail" left
+  expect layout "pane-line" right == layout "pane-detail" right
+  expect layout "item-list" bottom == layout "pane-list" bottom
+  expect layout "detail-scroll" top == layout "pane-detail" top
 
 test "each claim's link opens the screen that shows it"
   tap "item-2"
