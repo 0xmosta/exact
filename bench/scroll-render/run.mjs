@@ -15,6 +15,7 @@ import { openTouches } from '../../host/apple/touches.mjs';
 import { hingeHelper } from '../../scripts/duo/hinge.mjs';
 import { admitted, CHURN, checkLines, churnRow, compare, fields, LAUNCHES, merged, mismatch, outcome, qualified, ratios, reflung, remeasured, serialize } from './baseline.mjs';
 import { cases, HOURLY, inks, MIN_FLING_TRAVEL, REPLACE_AT, spec, WALK_CASE } from './cases.mjs';
+import { millions, serverCount, STILL_MS, threadCounts } from './server.mjs';
 
 const HERE = import.meta.dirname, ROOT = resolve(HERE, '../..');
 const USAGE = 'usage: bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]\n'
@@ -311,10 +312,15 @@ async function overGesture(bench, app, c) {
   const tries = [];
   for (let attempt = 1; attempt <= 2; attempt++) {
     const recorder = await launch(bench, app, c, 'churn', `${c.name}-churn-${attempt}`);
+    const server = serverReader(bench);
     const idle = await recorder.ask({ op: 'idle' }, 'idle');
     const screen = await bench.touches.ask({ op: 'screen' });
     const [w, h] = screen.displays?.[0] ?? bench.screen;
     const from = [Math.round(w / 2), Math.round(h * 0.8)], to = [Math.round(w / 2), Math.round(h * 0.3)];
+    // The render server's threads are read a still second before the fling, as it is marked and as its mark ends
+    const readings = [server()];
+    await new Promise((resolve) => setTimeout(resolve, STILL_MS));
+    readings.push(server());
     await recorder.mark(true);
     const drag = await bench.touches.ask({ op: 'drag', point: from, to, press: 0.05, hold: 0, velocity: FLING_SPEED, screen: from, screenTo: to, display: [w, h] }, 30_000);
     if (drag.error) throw new Error(`the fling: ${drag.error}`);
@@ -323,6 +329,7 @@ async function overGesture(bench, app, c) {
     // The mark ends once the app has done what the fling started: a raster or picture set late is the fling's churn
     const after = await recorder.ask({ op: 'idle' }, 'idle');
     const churn = await recorder.mark(false);
+    readings.push(server());
     const motion = recorder.lines('m');
     const travel = motion.length ? Math.abs(motion.at(-1).y - motion[0].y) : 0;
     // A fling that does not qualify could not be measured; a changing screen that shows the wrong rows is wrong
@@ -351,12 +358,32 @@ async function overGesture(bench, app, c) {
         problems.push(...qualify(changedRows(bench.rows(c), REPLACE_AT.length), inv, tree, bench.pictures));
       }
     }
-    tries.push({ attempt, travel: Math.round(travel), updates: churn.updates, replaced, problems, unmeasured, churn: structuralChurn(churn) });
+    tries.push({ attempt, travel: Math.round(travel), updates: churn.updates, replaced, problems, unmeasured, churn: structuralChurn(churn), server: serverCount(readings, churn.updates) });
     if (!problems.length && !unmeasured.length) break;
   }
   const last = tries.at(-1);
   return { qualified: !last.problems.length && !last.unmeasured.length, ...last, attempts: tries.length, earlier: tries.slice(0, -1) };
 }
+/** A reader of the threads of the render server in `bench`'s simulator (LLP 1144 D8): each call returns
+ * `{ threads }`, or `{ error }` saying why they could not be read. Its process is found once, so that a reading takes
+ * no longer than the read. */
+function serverReader(bench) {
+  let pid, why = 'the simulator lists no running backboardd, the render server\'s process';
+  try {
+    pid = Number(simctl(['spawn', bench.udid, 'launchctl', 'list']).split('\n').find((l) => l.endsWith('\tcom.apple.backboardd'))?.split('\t')[0]);
+  } catch (e) {
+    why = `the simulator's processes could not be listed: ${e.message}`;
+  }
+  if (!pid) return () => ({ error: why });
+  return () => {
+    try {
+      return { threads: threadCounts(pid) };
+    } catch (e) {
+      return { error: `the render server's threads could not be read: ${e.message}` };
+    }
+  };
+}
+
 /** Whether the walk at rest moves a reported count (LLP 1144 D6, "Cost"), on `WALK_CASE` in the Exact app with the
  * churn hook on and the screen settled. A marked interval in which the recorder reads five inventories, each settled,
  * must count the sets, sources, bytes and sources that cannot be sized that a marked interval of the same length
@@ -698,9 +725,11 @@ function line(name, app, { rest, gesture, error }) {
   const top = rest?.measured?.[0]?.inventory;
   const at = top ? `${top.mounted} mounted, ${top.layers} shown, ${top.boundsPerViewport}× the viewport` : '';
   const churn = gesture ? `fling: ${gesture.churn.sets} sets of ${gesture.churn.sources} sources, ${gesture.travel} pt` : '';
+  const server = !gesture?.server ? '' : gesture.server.unmeasured ? `render server not measured: ${gesture.server.unmeasured}`
+    : `render server: ${millions(gesture.server.display)} instructions an update on its display threads, ${millions(gesture.server.commit)} on its commit thread`;
   const problems = [...(rest?.measured ?? []).flatMap((m) => [...m.problems, ...m.unmeasured]), ...(rest?.problems ?? []), ...(rest?.unmeasured ?? []),
     ...(gesture?.problems ?? []), ...(gesture?.unmeasured ?? []), ...(error ? [error] : [])];
-  return `${name} · ${APPS[app].label}: ${[at, churn].filter(Boolean).join('; ')}${problems.length ? ` · unqualified: ${[...new Set(problems)].join('; ')}` : ''}`;
+  return `${name} · ${APPS[app].label}: ${[at, churn, server].filter(Boolean).join('; ')}${problems.length ? ` · unqualified: ${[...new Set(problems)].join('; ')}` : ''}`;
 }
 
 // ---- the Images comparison (D7, "Checking the instrument") -----------------------------------------------------

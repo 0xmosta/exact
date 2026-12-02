@@ -240,7 +240,7 @@ export function churnRow({ travel, churn }) {
 }
 
 /** For each case both apps measured, Exact's headline values over UIKit's: summed over the five offsets at rest, and
- * its fling's churn; the difference where UIKit's is 0 */
+ * its fling's churn and render server counts; the difference where UIKit's is 0 */
 export function ratios(report) {
   const out = {};
   for (const [c, { exact, uikit }] of Object.entries(report.cases)) {
@@ -248,7 +248,8 @@ export function ratios(report) {
     const sum = (r, key) => r.rest?.measured.reduce((n, m) => n + m.inventory[key], 0);
     const pairs = [['mounted', sum(exact, 'mounted'), sum(uikit, 'mounted')], ['layers', sum(exact, 'layers'), sum(uikit, 'layers')],
       ['bounds', sum(exact, 'bounds'), sum(uikit, 'bounds')], ['sets', exact.gesture?.churn.sets, uikit.gesture?.churn.sets],
-      ['sources', exact.gesture?.churn.sources, uikit.gesture?.churn.sources]];
+      ['sources', exact.gesture?.churn.sources, uikit.gesture?.churn.sources],
+      ['display threads', exact.gesture?.server?.display, uikit.gesture?.server?.display], ['commit thread', exact.gesture?.server?.commit, uikit.gesture?.server?.commit]];
     out[c] = Object.fromEntries(pairs.filter(([, a, b]) => a != null && b != null).map(([key, a, b]) => [key, b ? Number((a / b).toFixed(3)) : { difference: a - b }]));
   }
   return out;

@@ -3,7 +3,8 @@
 Counts what an app hands the render server as it scrolls text, pictures, colours and effects, on an iOS simulator,
 against a UIKit twin of each screen (LLP 1144 D6, D7). The counts come from the scroll-feel recorder's render
 inventories (`host/apple/feel/render.m`; `host/apple/feel/README.md`, "Render inventories"). They are structure, not
-time: how long the render server takes is a phone's to measure (LLP 1144 D8).
+time, and the simulator's render server's own instructions over each fling weigh them ("The render server's
+instructions"); how long the render server takes is a phone's to measure (LLP 1144 D8).
 
 ```sh
 bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--check] [--walk]
@@ -73,6 +74,21 @@ For each case and app, two launches outside the agent, so no frame sampler runs 
   version. One that does not is launched and flung once more, and the report keeps both attempts.
 
 A case whose launch, request or touch fails is reported unmeasured with the error, and the run goes on.
+
+## The render server's instructions
+
+On the simulator the render server runs in the simulator's `backboardd`, a process of the bench's own user, and
+`server.mjs` reads its threads' instruction counts through `proc_pidinfo`, without root (LLP 1144 D8, "The simulator's
+render server, counted"). Over each fling the bench counts its display threads (`com.apple.coreanimation.display.*`),
+which prepare each frame by walking every layer of each app's tree and encode it in Metal, and its commit thread
+(`com.apple.coreanimation.render-server`), which applies the apps' commits, each divided by the recorder's updates.
+The threads are read a second before the fling, with the app settled, as the fling is marked and as its mark ends. A
+launch whose display threads count more than a frame's worth (`STILL_LIMIT`) in that second, or whose threads cannot
+be read, says why and has no counts; its fling still qualifies on its structure. A case's line prints each app's
+counts, and the ratio line Exact's over UIKit's. They are not held in the baseline: about one launch in twenty reads
+7% to 30% off its case's others, so comparing two builds takes about three runs of each. A count is the render
+server's CPU work, not its time, and leaves out the Mac's GPU, which fills, blends and tone-maps the simulator's
+frames.
 
 ## Qualifying a case
 

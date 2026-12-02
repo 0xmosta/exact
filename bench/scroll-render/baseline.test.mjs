@@ -182,6 +182,13 @@ test('the check prints one line a finding, failing on regressions and unfinished
 test('ratios are Exact over UIKit where both measured the case, the difference where UIKit has none', () => {
   expect(ratios(report())).toEqual({ text: { mounted: 4, layers: 3.05, bounds: 10, sets: { difference: 82 }, sources: { difference: 44 } } });
   expect(ratios(report({ uikit: false }))).toEqual({});
+  // The render server's counts an update join them where both apps measured them
+  const counted = report();
+  counted.cases.text.exact.gesture.server = { display: 3_000_000, commit: 150_000 };
+  counted.cases.text.uikit.gesture.server = { unmeasured: 'the simulator lists no running backboardd, the render server\'s process' };
+  expect(ratios(counted).text['display threads']).toBeUndefined();
+  counted.cases.text.uikit.gesture.server = { display: 2_000_000, commit: 120_000 };
+  expect(ratios(counted).text).toMatchObject({ 'display threads': 1.5, 'commit thread': 1.25 });
 });
 
 test('an admission keeps the cases it did not admit on the same runtime build, and refuses a new build unless it admits them all', () => {
