@@ -130,6 +130,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("wait-for-a-frame-click"),
     recipe!("waveform-and-tail"),
     recipe!("web-look"),
+    recipe!("web-rust-data"),
     recipe!("web-sessions"),
     recipe!("website"),
     recipe!("website-hosting"),
