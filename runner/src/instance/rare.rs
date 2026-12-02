@@ -45,6 +45,8 @@ pub(in crate::instance) trait ListState: std::fmt::Debug {
     fn visit_rows(&self, visit: &mut dyn FnMut(exact_plan::RegionsId, &super::Row));
     /// How many of its children are the fixed ones before its rows.
     fn fixed_split(&self) -> Option<usize>;
+    /// The first view of its window, a spacer or a mounted row's wrapper: what follows the fixed views before its rows.
+    fn window_first(&self) -> Option<ViewId>;
     /// Its view's children as a document written without a kernel holds them.
     fn document_children<'a>(&'a self, plan: &Plan) -> Result<Vec<ListChild<'a>>, InstanceError>;
     /// Retire its mounted rows with the rest of the subtree.

@@ -35,6 +35,14 @@ impl ListState for Collection {
     fn fixed_split(&self) -> Option<usize> {
         self.fixed.as_ref().map(|f| f.split)
     }
+    fn window_first(&self) -> Option<ViewId> {
+        let [lead, trail] = self
+            .fixed
+            .as_ref()
+            .map_or([0, 0], |f| [f.roots[0].len(), f.roots[1].len()]);
+        let window = self.children.len().saturating_sub(trail);
+        self.children[..window].get(lead).copied()
+    }
     fn document_children<'a>(&'a self, plan: &Plan) -> Result<Vec<ListChild<'a>>, InstanceError> {
         Collection::document_children(self, plan)
     }

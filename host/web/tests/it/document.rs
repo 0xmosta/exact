@@ -459,12 +459,59 @@ component App
           for r in rows key=r
             text r
 "#;
+    let root = javascript_root(src);
+    assert_eq!(
+        shape(&root),
+        // The outer `if`; the empty one; the `match`; the two-element rows in their list; the one-element rows.
+        "e(ce(cc e() ce()c c ce()e()c ce()e()c c c e()e() c)c)".replace(' ', ""),
+        "{root}"
+    );
+    assert!(!document(src).contains("<!--"), "{}", document(src));
+}
+
+/// A virtualized list's mounted rows and the fixed children before and after them carry their regions' anchors
+/// too. The two anchors the runtime keeps around the list's window (list.js) are not written: the reader's page
+/// makes them.
+#[test]
+fn a_javascript_document_carries_the_anchors_inside_a_virtualized_list() {
+    let root = javascript_root(
+        r#"
+component App
+  state shown = true
+  state items = ["a"]
+  view
+    list virtualized=true height=300 appearance="none"
+      if shown
+        text "before"
+      for item in items key=item
+        column
+          if shown
+            text item
+      if shown
+        text "after"
+"#,
+    );
+    assert_eq!(
+        shape(&root),
+        // The `if` before the rows; the row's wrapper, its one element, and the `if` in that; the `if` after.
+        "e( ce()c e(e(ce()c)) ce()c )".replace(' ', ""),
+        "{root}"
+    );
+}
+
+/// The root of `src`'s document as the JavaScript runtime's renderer writes it.
+fn javascript_root(src: &str) -> String {
     let host = host(src, Says(""), "/");
     let tables = exact_web::document::NodeTables::default();
-    let js = exact_web::document::project_for_js_with(host.runner(), Some(&tables)).unwrap();
-    // Each element as `e`, each anchor as `c`.
+    exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+        .unwrap()
+        .root
+}
+
+/// `root`'s nodes: each element as `e(`…`)`, each anchor as `c`.
+fn shape(root: &str) -> String {
     let mut shape = String::new();
-    let mut rest = js.root.as_str();
+    let mut rest = root;
     while let Some(at) = rest.find('<') {
         rest = &rest[at..];
         match rest.as_bytes()[1] {
@@ -474,14 +521,7 @@ component App
         }
         rest = &rest[1..];
     }
-    assert_eq!(
-        shape,
-        // The outer `if`; the empty one; the `match`; the two-element rows in their list; the one-element rows.
-        "e(ce(cc e() ce()c c ce()e()c ce()e()c c c e()e() c)c)".replace(' ', ""),
-        "{}",
-        js.root
-    );
-    assert!(!document(src).contains("<!--"), "{}", document(src));
+    shape
 }
 
 #[test]

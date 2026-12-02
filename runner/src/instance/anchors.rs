@@ -57,11 +57,24 @@ impl Anchors {
     }
 
     fn node(&mut self, n: &NodeInst) {
-        // A virtualized list keeps its own anchors around its window (list.js), which the page's reader makes.
-        if n.list().is_some() {
-            return self.below(&n.children);
+        let Some(list) = n.list() else {
+            let pending = self.list(&n.children, 0);
+            if pending > 0 {
+                self.after.insert(n.view, pending);
+            }
+            return;
+        };
+        // A virtualized list's children are its fixed ones, before and after a window of spacers and row
+        // wrappers. A mounted row is one element in its wrapper. The two anchors list.js keeps around the
+        // window are not counted: the page's reader makes them.
+        list.visit_rows(&mut |_, row| self.below(&row.roots));
+        let (lead, trail) = n.children.split_at(list.fixed_split().unwrap_or(0));
+        let mut pending = self.list(lead, 0);
+        if let Some(first) = list.window_first().filter(|_| pending > 0) {
+            self.before.insert(first, pending);
+            pending = 0;
         }
-        let pending = self.list(&n.children, 0);
+        pending = self.list(trail, pending);
         if pending > 0 {
             self.after.insert(n.view, pending);
         }

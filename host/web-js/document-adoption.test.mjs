@@ -141,3 +141,43 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
     } finally { await browser.close(); server.stop(true); }
   }, {}, {}, how);
 }, 240000);
+
+// A virtualized list's fixed children and its rows carry their regions' anchors as any element's do. The two
+// anchors the runtime keeps around the list's window are in Bun's page; the render host leaves them to the reader's,
+// which makes the window's rows its own and writes their attributes whichever renderer served them.
+const LIST = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state shown = true
+  state items = ["a", "b"]
+  view
+    list virtualized=true height=300 appearance="none"
+      if shown
+        text "before"
+      for item in items key=item
+        column
+          if shown
+            text item
+      if shown
+        text "after"
+`;
+
+for (const how of ['js', 'rust']) chromeTest(`adopting a virtualized list ${how === 'js' ? "Bun's renderer" : 'the render host'} served makes no region's anchors`, async () => {
+  await renderedPages(LIST, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(watch);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const writes = await page.evaluate(() => __writes);
+      expect([how, writes['+<!---->'] ?? 0]).toEqual([how, how === 'rust' ? 2 : 0]);
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, how);
+}, 240000);
