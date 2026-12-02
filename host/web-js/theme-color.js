@@ -68,8 +68,9 @@ export function lightDarkHalves(raw) {
  *  `light-dark()`) equals only its own text. */
 function sameColor(a, b) {
   if (a === b) return true;
-  if (typeof OffscreenCanvas !== 'function') return false;
-  const ink = Ink ??= new OffscreenCanvas(1, 1).getContext('2d');
+  // `getContext` gives null where no context can be made: colours written differently are then taken as different.
+  const ink = typeof OffscreenCanvas === 'function' ? (Ink ??= new OffscreenCanvas(1, 1).getContext('2d')) : null;
+  if (!ink) return false;
   // A fill style keeps its value when given what it cannot read, so each colour is read over two others.
   const read = (color, over) => { ink.fillStyle = over; ink.fillStyle = color; return ink.fillStyle; };
   const fill = read(a, '#000');

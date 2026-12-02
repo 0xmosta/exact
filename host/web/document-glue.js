@@ -291,8 +291,9 @@ function syncThemeColor(headColor) {
   // value when given what it cannot read, so each is read over two others.
   const sameColor = (a, b) => {
     if (a === b) return true;
-    if (typeof OffscreenCanvas !== "function") return false;
-    const ink = themeInk ??= new OffscreenCanvas(1, 1).getContext("2d");
+    // `getContext` gives null where no context can be made: colours written differently are then taken as different.
+    const ink = typeof OffscreenCanvas === "function" ? (themeInk ??= new OffscreenCanvas(1, 1).getContext("2d")) : null;
+    if (!ink) return false;
     const read = (color, over) => { ink.fillStyle = over; ink.fillStyle = color; return ink.fillStyle; };
     const fill = read(a, "#000");
     return fill === read(a, "#fff") && fill === read(b, "#000") && fill === read(b, "#fff");

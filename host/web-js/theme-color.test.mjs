@@ -312,6 +312,12 @@ test.each(hosts)('%s: a served light and dark canvas pair stands until it gives 
   syncThemeColor(null);
   dom.setDark(true);
   expect([tags(dom), dom.writes()]).toEqual([pair, 0]);
+
+  // Where no 2D context can be made, colours written differently are taken as different: one resolved tag.
+  dom = served('light-dark(white, #14110d)');
+  globalThis.OffscreenCanvas = class { getContext() { return null; } };
+  syncThemeColor(null);
+  expect(tags(dom)).toEqual([['resolved(white)', null, 'canvas']]);
 });
 
 test('hydrating from a prerendered head override restores manifest baseline on route leave', () => {
