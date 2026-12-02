@@ -36,6 +36,7 @@ function withHeadingSite(run: (dir: string, write: (path: string, content: strin
 test('the table of contents skips a split page title', () => withHeadingSite((dir, write) => {
   write('constants/navigation.ts', `
 export const agentRows = [];
+export const searchSuggestions = [];
 export const tabs = [{ id: 'learn' }];
 export const sections = [{ title: 'Learn', tab: 'learn', pages: [
   { route: 'guide', path: '/guide', source: 'guide.md', split: true },

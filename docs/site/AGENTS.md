@@ -80,6 +80,15 @@ the index is the Algolia Crawler's: it crawls the deployed site from `sitemap.xm
 and writes DocSearch records (`hierarchy.lvl0` to `lvl6`, `content`, `url`), so nothing here
 holds a write key. Its configuration lives in the Algolia dashboard (Data sources, Crawler).
 
+The dialog groups hits by `hierarchy.lvl0`, as docs.expo.dev groups its own by section: the
+reader's section first, then the others by name. A heading names the section's tab before the
+section when the two differ, as in "Home › Recipes". Each page shows its `description`, or its
+matching text when the description does not hold the query, and up to five matching sections. The
+query asks Algolia to rank the reader's `section` and `mainSection` (its tab) higher. The crawler's
+record extractor writes `description` from the page's `<meta name="description">`, `section` and
+`mainSection`, and a lower `weight.pageRank` for the Pitfalls pages. With nothing typed, the dialog
+lists the pages that `searchSuggestions` in `constants/navigation.ts` names.
+
 ## WebMCP tools
 
 `app.contract` declares six tools for a browser's agent, and `intents.tools` in `app.json` holds

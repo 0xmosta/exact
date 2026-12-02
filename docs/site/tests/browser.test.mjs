@@ -294,6 +294,33 @@ const searchHit = { objectID: '1', url: 'https://exact.expo.dev/recipes/website#
 const searchHeaders = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 const searchAnswer = JSON.stringify([{ title: 'Recipes > Recipe: a website > A deep link', path: '/recipes/website#a-deep-link' }]);
 
+test('search puts the reader\'s section first, then the others by name, each page with its description or matching text', () => withPage({}, async page => {
+  const hit = (objectID, path, hierarchy, more) => ({ objectID, url: `https://exact.expo.dev${path}`, hierarchy, ...more });
+  const game = { lvl0: 'Recipes', lvl1: 'Recipe: a game' };
+  const requests = [];
+  await page.route('https://*.algolia.net/**', route => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ headers: searchHeaders, json: { hits: [
+      hit('1', '/recipes/game#the-loop', { ...game, lvl2: 'The loop' }, { description: 'A starter game that plays.' }),
+      hit('2', '/learn/contract-for-humans', { lvl0: 'Learn', lvl1: 'Contract: a guide for humans' }, {
+        description: 'The language of an Exact app.', _snippetResult: { content: { value: 'a \u0001game\u0002 loop' } } }),
+      hit('3', '/reference/game-pitfalls', { lvl0: 'Reference', lvl1: 'Pitfalls when writing Exact games' }, { _snippetResult: { content: { value: 'run new &lt;path&gt; --game' } } }),
+      hit('4', '/recipes/game', game, { description: 'A starter game that plays.' }),
+    ] } });
+  });
+  await visit(page, '/reference/game-pitfalls');
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByTestId('search-input').fill('game');
+  await page.getByTestId('search-hit-3-page').waitFor();
+  expect(requests.at(-1)).toMatchObject({ optionalFilters: ['section:"Reference"', 'mainSection:"Reference"'], sumOrFiltersScores: true });
+  expect(await page.locator('[role="group"][data-testid^="search-section-"]').evaluateAll(groups => groups.map(group => group.getAttribute('aria-label')))).toEqual(['Reference', 'Home › Recipes', 'Learn']);
+  expect(await page.getByTestId('search-hit-1-page').getAttribute('href')).toBe('/recipes/game');
+  expect(await page.getByTestId('search-hit-1-page').innerText()).toContain('A starter game that plays.');
+  expect(await page.getByTestId('search-hit-1').getAttribute('href')).toBe('/recipes/game#the-loop');
+  expect(await page.getByTestId('search-hit-2-page').innerText()).toContain('a game loop');
+  expect(await page.getByTestId('search-hit-3-page').innerText()).toContain('run new <path> --game');
+}));
+
 test('a page offers its tools to a browser\'s agent, and each tool answers a call', () => withPage({}, async page => {
   await page.route('https://*.algolia.net/**', route => route.fulfill({ json: { hits: [searchHit] }, headers: searchHeaders }));
   const call = await visitWithTools(page);

@@ -124,9 +124,14 @@ shape AgentLink
   detail: string
   href: string
 
+shape NavSuggestion
+  title: string
+  items: NavItem[]
+
 shape Nav
   tabs: NavTab[]
   groups: NavGroup[]
+  suggestions: NavSuggestion[]
   year: string
   shareImage: string
   siteName: string
@@ -166,9 +171,14 @@ shape SearchHit
   id: string
   href: string
   title: SearchPart[]
-  path: string
-  snippet: SearchPart[]
+  description: SearchPart[]
   nested: bool
+  index: number
+
+shape SearchSection
+  id: string
+  title: string
+  hits: SearchHit[]
 
 // A small link or button the platform washes on hover: the wash gets room around its contents and the
 // sidebar's radius, and the negative margin keeps the contents where they were.

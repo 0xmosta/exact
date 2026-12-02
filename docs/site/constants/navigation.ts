@@ -265,6 +265,13 @@ export const sections: NavSection[] = [
   },
 ];
 
+export const searchSuggestions: { title: string; routes: string[] }[] = [
+  { title: 'Get started', routes: ['startHere', 'startHereSite'] },
+  { title: 'Modules', routes: ['modules'] },
+  { title: 'Recipes', routes: ['recipeWebsite', 'recipeNavigationStack', 'recipeFetchLoadingError', 'recipeTests'] },
+  { title: 'Learn', routes: ['contractForHumans', 'contractForAgents'] },
+];
+
 export const tabs: { id: NavTab; title: string; icon: string }[] = [
   { id: 'home', title: 'Home', icon: 'symbol:home' },
   { id: 'learn', title: 'Learn', icon: 'symbol:book' },

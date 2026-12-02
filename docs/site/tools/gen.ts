@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
-import { agentRows, sections, tabs, type NavPage } from '../constants/navigation.ts';
+import { agentRows, searchSuggestions, sections, tabs, type NavPage } from '../constants/navigation.ts';
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { decode, descriptionOf, plain, sectionDescriptionProblems } from './descriptions.ts';
@@ -505,6 +505,14 @@ const nav = {
     return { ...tab, href: sections.find(s => s.tab === tab.id)!.pages[0].path, routes: pages.filter(x => sources.has(x.source)).map(x => x.route) };
   }),
   groups,
+  suggestions: searchSuggestions.map(({ title, routes }) => ({
+    title,
+    items: routes.map(route => {
+      const item = groups.flatMap(group => group.items).find(each => each.route === route);
+      if (!item) throw new Error(`searchSuggestions in constants/navigation.ts names ${route}, which no sidebar item has`);
+      return item;
+    }),
+  })),
 };
 writeFileSync(join(OUT, 'nav.ts'), `export default ${JSON.stringify(nav)};\n`);
 writeFileSync(join(OUT, 'index.ts'), `export const pages: Record<string, () => Promise<{ default: unknown }>> = {\n${pages.map(p => `  ${p.route}: () => import('./${p.route}.ts'),`).join('\n')}\n};\n`);

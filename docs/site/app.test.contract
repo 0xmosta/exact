@@ -250,13 +250,17 @@ test "Start here's prompt copies, and shows its text on request"
   expect text "copy-link" == "Copy link"
   expect text "agent-prompt-copy" == "Copied"
 
-test "Search opens from the sidebar and hints until two letters"
+test "Search opens from the sidebar with suggested pages, and hints after one letter"
   size 1440x900
   tap "search-open"
   clock settle
   expect tree has "search-input"
-  expect tree has "search-hint"
+  expect tree has "search-section-Get started"
+  expect tree has "search-hit-suggested-startHere"
   expect tree has "search-attribution"
+  type "search-input" "a"
+  expect tree has "search-hint"
+  expect tree missing "search-hit-suggested-startHere"
 
 test "on a phone Search opens from the top bar"
   size 390x844

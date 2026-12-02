@@ -2,7 +2,7 @@
 // tools/gen.ts turns ../*.md into content/<route>.ts and content/nav.ts from constants/navigation.ts;
 // app.ts imports one page's module per route, so a reader downloads only the page it reads.
 // Each route waits for the reader before its runtime loads.
-use Page, Nav, Moved, Markdown, Address, Viewport, ToolAnswer, ToolDestination, SearchHit, SearchPart, Hit, Key from "./components/shapes.contract"
+use Page, Nav, Moved, Markdown, Address, Viewport, ToolAnswer, ToolDestination, SearchSection, SearchHit, SearchPart, Hit, Key from "./components/shapes.contract"
 use Sidebar, Tabs from "./components/sidebar.contract"
 use Article from "./components/article.contract"
 
@@ -251,8 +251,10 @@ component App
   state query = ""
   state term = ""
   state chosen = 0
-  resource hits = searchDocs(term) as shape SearchHit[] else empty()
-  derive searching = query.trim().length >= 2 and (query.trim() != term or pending(hits))
+  derive tabTitle = site.tabs.filter(t => t.id == tab).map(t => t.title).join("")
+  resource results = searchDocs(term, page.section, tabTitle) as shape SearchSection[] else empty()
+  derive hits = results.map(s => s.hits).flat()
+  derive searching = query.trim().length >= 2 and (query.trim() != term or pending(results))
   state menu = false
   state theme = "system" persist
   state sidebar = true persist
@@ -429,6 +431,8 @@ component App
   action ask(v: string)
     query = v
     chosen = 0
+    if v.trim() == ""
+      term = ""
   task settling when query.trim() != term key=query
     after(500, settle)
   action settle
@@ -532,30 +536,31 @@ component App
               if searching
                 progress aria-label="Searching" flex=1 height=2 testId="search-loading"
             scroll flex=1 min-height=0 padding="0 16px 12px" overscroll-behavior="contain"
-              if query.trim().length < 2
+              if query.trim().length == 1
                 text "Type at least two letters to search every page." padding="16px 8px" font-size="var(--text-sm)" color="var(--color-text-secondary)" testId="search-hint"
               else if hits.length == 0 and not searching
                 text "No results found." padding="16px 8px" font-size="var(--text-sm)" color="var(--color-text-secondary)" testId="search-empty"
               else
-                column id="search-hits" role="listbox" aria-label="Search results" gap=2
-                  for h, i in hits key=h.id
-                    link id=`search-hit-${h.id}` href=h.href role="option" aria-selected=(i == chosen) tabindex=-1 retainFocus=true display="block" padding=(h.nested ? "6px 10px 6px 42px" : "8px 10px") border-radius="var(--radius-lg)" background-color=(i == chosen ? "var(--color-background-element)" : "transparent") testId=`search-hit-${h.id}`
-                      if h.nested
-                        row align-items="center" gap=8
-                          text "#" aria-hidden=true font-size="var(--text-xs)" color="var(--color-text-quaternary)"
-                          text font-size="var(--text-xs)" color="var(--color-text-default)" min-width=0
-                            Marked(parts=h.title)
-                      else
-                        row align-items="flex-start" gap=12
-                          image "symbol:document" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)" margin-top=2
-                          column gap=2 flex=1 min-width=0
-                            text font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
-                              Marked(parts=h.title)
-                            if h.path != ""
-                              text h.path font-size="var(--text-xs)" color="var(--color-text-quaternary)"
-                            if h.snippet.length > 0
-                              text font-size="var(--text-xs)" color="var(--color-text-secondary)" line-clamp=1
-                                Marked(parts=h.snippet)
+                column id="search-hits" role="listbox" aria-label=(query.trim() == "" ? "Suggested pages" : "Search results") gap=8 padding-top=4
+                  for s in results key=s.id
+                    column role="group" aria-label=s.title gap=2 testId=`search-section-${s.id}`
+                      text s.title aria-hidden=true padding="8px 10px 4px" font-size="var(--text-xs)" font-weight=500 color="var(--color-text-tertiary)"
+                      for h in s.hits key=h.id
+                        link id=`search-hit-${h.id}` href=h.href role="option" aria-selected=(h.index == chosen) tabindex=-1 retainFocus=true display="block" padding=(h.nested ? "6px 10px 6px 42px" : "8px 10px") border-radius="var(--radius-lg)" background-color=(h.index == chosen ? "var(--color-background-element)" : "transparent") testId=`search-hit-${h.id}`
+                          if h.nested
+                            row align-items="center" gap=8
+                              text "#" aria-hidden=true font-size="var(--text-xs)" color="var(--color-text-quaternary)"
+                              text font-size="var(--text-xs)" color="var(--color-text-default)" min-width=0
+                                Marked(parts=h.title)
+                          else
+                            row align-items="flex-start" gap=12
+                              image "symbol:document" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)" margin-top=2
+                              column gap=2 flex=1 min-width=0
+                                text font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
+                                  Marked(parts=h.title)
+                                if h.description.length > 0
+                                  text font-size="var(--text-xs)" color="var(--color-text-secondary)" line-clamp=2
+                                    Marked(parts=h.description)
             row align-items="center" gap=16 height=44 flex-shrink=0 padding="0 24px" border-top="1px solid var(--color-border-secondary)"
               row align-items="center" gap=16 max-width="clamp(0px, (100vw - 768px) * 1000, 600px)" overflow-x="clip" min-width=0 margin-left=-1 white-space="nowrap" testId="search-keys"
                 row align-items="center" gap=6 padding-left=1

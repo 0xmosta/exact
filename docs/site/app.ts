@@ -15,51 +15,110 @@ type DocSearchHit = {
   objectID: string;
   url: string;
   hierarchy: Record<string, string | null>;
-  _highlightResult?: { hierarchy?: Record<string, Marked> };
+  description?: string;
+  _highlightResult?: { hierarchy?: Record<string, Marked>; description?: Marked };
   _snippetResult?: { content?: Marked };
 };
-type SearchHit = Result<'searchDocs'>[number];
+type SearchSection = Result<'searchDocs'>[number];
+type SearchHit = SearchSection['hits'][number];
 
 const MARK_START = '\u0001';
 const MARK_END = '\u0002';
-const LEVELS = ['lvl1', 'lvl2', 'lvl3', 'lvl4', 'lvl5', 'lvl6'];
-const HITS_PER_PAGE = 6;
+const LEVELS = ['lvl0', 'lvl1', 'lvl2', 'lvl3', 'lvl4', 'lvl5', 'lvl6'];
+const SECTION_LEVELS = LEVELS.slice(2);
+const SECTIONS_PER_PAGE = 5;
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+const decoded = (text: string) =>
+  text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, name: string) =>
+    name.startsWith('#x') || name.startsWith('#X')
+      ? String.fromCodePoint(parseInt(name.slice(2), 16))
+      : name.startsWith('#')
+        ? String.fromCodePoint(Number(name.slice(1)))
+        : (ENTITIES[name.toLowerCase()] ?? entity),
+  );
 
 const markedParts = (id: string, marked: string) =>
   marked
     .split(MARK_START)
     .flatMap((chunk, i) => {
       const [inside, after] = i === 0 ? ['', chunk] : chunk.split(MARK_END);
-      return [{ text: inside ?? '', mark: true }, { text: after ?? '', mark: false }];
+      return [{ text: decoded(inside ?? ''), mark: true }, { text: decoded(after ?? ''), mark: false }];
     })
     .filter(part => part.text !== '')
     .map((part, i) => ({ id: `${id}-${i}`, ...part }));
 
-const searchHit = (hit: DocSearchHit): SearchHit => {
-  const levels = LEVELS.filter(level => hit.hierarchy[level]);
-  const deepest = levels.at(-1) ?? 'lvl0';
-  const title = hit._highlightResult?.hierarchy?.[deepest]?.value ?? hit.hierarchy[deepest] ?? '';
-  const url = new URL(hit.url);
+const highlighted = (hit: DocSearchHit, level: string) => hit._highlightResult?.hierarchy?.[level]?.value ?? hit.hierarchy[level] ?? '';
+
+const pageRow = (path: string, hits: DocSearchHit[]): SearchHit => {
+  const [first] = hits;
+  const descriptions = hits.map(hit => hit._highlightResult?.description?.value ?? hit.description ?? '');
+  const snippets = hits.map(hit => hit._snippetResult?.content?.value ?? '');
+  const texts = [...descriptions, ...snippets].filter(text => text !== '');
   return {
-    id: hit.objectID,
-    href: `${url.pathname}${url.hash}`,
-    title: markedParts(`${hit.objectID}-t`, title),
-    path: levels.length ? [hit.hierarchy.lvl0, ...levels.slice(0, -1).map(level => hit.hierarchy[level])].join(' › ') : '',
-    snippet: markedParts(`${hit.objectID}-s`, hit._snippetResult?.content?.value ?? ''),
+    id: `${first.objectID}-page`,
+    href: path,
+    title: markedParts(`${first.objectID}-t`, highlighted(first, 'lvl1') || highlighted(first, 'lvl0')),
+    description: markedParts(`${first.objectID}-d`, texts.find(text => text.includes(MARK_START)) ?? texts[0] ?? ''),
     nested: false,
+    index: 0,
   };
 };
 
-const pageOf = (hit: SearchHit) => hit.href.split('#')[0];
+const sectionRows = (path: string, hits: DocSearchHit[]): SearchHit[] =>
+  [...new Map(hits.map(hit => [new URL(hit.url).hash, hit] as const).filter(([hash]) => hash !== '')).entries()]
+    .slice(0, SECTIONS_PER_PAGE)
+    .map(([hash, hit]) => ({
+      id: hit.objectID,
+      href: `${path}${hash}`,
+      title: markedParts(`${hit.objectID}-t`, highlighted(hit, SECTION_LEVELS.findLast(level => hit.hierarchy[level]) ?? 'lvl1')),
+      description: [],
+      nested: true,
+      index: 0,
+    }));
 
-const groupedByPage = (hits: SearchHit[]): SearchHit[] =>
-  [...new Set(hits.map(pageOf))].flatMap(page =>
-    hits
-      .filter(hit => pageOf(hit) === page)
-      .sort((a, b) => Number(a.href.includes('#')) - Number(b.href.includes('#')))
-      .slice(0, HITS_PER_PAGE)
-      .map((hit, i) => ({ ...hit, nested: i > 0 })),
+const numbered = (sections: SearchSection[]): SearchSection[] => {
+  let next = 0;
+  return sections.map(section => ({ ...section, hits: section.hits.map(hit => ({ ...hit, index: next++ })) }));
+};
+
+const groupedBy = <T>(items: T[], key: (item: T) => string) =>
+  items.reduce((groups, item) => groups.set(key(item), [...(groups.get(key(item)) ?? []), item]), new Map<string, T[]>());
+
+const tabOf = (section: string) => nav.tabs.find(tab => tab.id === nav.groups.find(group => group.title === section)?.tab)?.title ?? '';
+
+const heading = (section: string) => {
+  const tab = tabOf(section);
+  return tab !== '' && tab !== section ? `${tab} › ${section}` : section;
+};
+
+const sectioned = (hits: DocSearchHit[], current: string): SearchSection[] => {
+  const pages = groupedBy(hits, hit => new URL(hit.url).pathname);
+  const sections = groupedBy([...pages.keys()], path => pages.get(path)![0].hierarchy.lvl0 || 'Documentation');
+  const order = (section: string) => (section === current ? '' : heading(section));
+  return numbered(
+    [...sections.entries()].sort(([a], [b]) => order(a).localeCompare(order(b))).map(([section, paths]) => ({
+      id: section,
+      title: heading(section),
+      hits: paths.flatMap(path => [pageRow(path, pages.get(path)!), ...sectionRows(path, pages.get(path)!)]),
+    })),
   );
+};
+
+const suggested: SearchSection[] = numbered(
+  nav.suggestions.map(group => ({
+    id: group.title,
+    title: heading(group.title),
+    hits: group.items.map(item => ({
+      id: `suggested-${item.route}`,
+      href: item.href,
+      title: [{ id: `suggested-${item.route}-t`, text: item.title, mark: false }],
+      description: [{ id: `suggested-${item.route}-d`, text: item.description, mark: false }],
+      nested: false,
+      index: 0,
+    })),
+  })),
+);
 
 const none = { title: '', href: '' };
 const missing: Page = {
@@ -197,7 +256,7 @@ async function searchResults(query: string, limit: number) {
   const hits = await searchHits({ query: query.trim(), hitsPerPage: limit });
   return hits.map(hit => {
     const url = new URL(hit.url);
-    return { title: ['lvl0', ...LEVELS].map(level => hit.hierarchy[level]).filter(Boolean).join(' > '), path: `${url.pathname}${url.hash}` };
+    return { title: LEVELS.map(level => hit.hierarchy[level]).filter(Boolean).join(' > '), path: `${url.pathname}${url.hash}` };
   });
 }
 
@@ -240,10 +299,23 @@ const sources: Sources = {
       return { url: '', error: error instanceof Error ? error.message : String(error) };
     }
   },
-  searchDocs: async ([query]): Promise<Result<'searchDocs'>> => {
+  searchDocs: async ([query, section, mainSection]): Promise<Result<'searchDocs'>> => {
+    if (query.trim() === '') return suggested;
     if (query.trim().length < 2) return [];
-    const hits = await searchHits({ query, hitsPerPage: 20, attributesToSnippet: ['content:24'], highlightPreTag: MARK_START, highlightPostTag: MARK_END });
-    return groupedByPage(hits.map(searchHit));
+    const context = Object.entries({ section, mainSection })
+      .filter(([, value]) => value !== '')
+      .map(([attribute, value]) => `${attribute}:"${value.replaceAll('"', '\\"')}"`);
+    const hits = await searchHits({
+      query,
+      hitsPerPage: 20,
+      ...(context.length > 0 && { optionalFilters: context, sumOrFiltersScores: true }),
+      attributesToRetrieve: ['hierarchy', 'url', 'description'],
+      attributesToHighlight: ['hierarchy', 'description'],
+      attributesToSnippet: ['content:24'],
+      highlightPreTag: MARK_START,
+      highlightPostTag: MARK_END,
+    });
+    return sectioned(hits, section);
   },
   answerTool: async ([tool, path, text, count]): Promise<Result<'answerTool'>> => {
     const read = tools[tool];
