@@ -242,6 +242,9 @@ export const sections: NavSection[] = [
         source: 'agent-pitfalls.md',
         split: true,
         description: 'Verified footguns in writing Exact apps, each as symptom, cause and what to do.',
+        sectionDescriptions: {
+          'access-hatches': 'Access hatch pitfalls: diagnostics that stop gaining keys, frame tickets and layers that cost CPU and memory, clicks on macOS and native accessibility.',
+        },
       },
       {
         route: 'gamePitfalls',
@@ -281,6 +284,7 @@ export const headTitles: Record<string, string> = {
   '/recipes/suspending-feed': 'Recipe: release a desktop feed before suspension',
   '/reference/developer/controls-control-center-the-lock-screen-the-action-button-quick-settings': 'Controls outside the app',
   '/reference/developer/install-a-development-build-beside-the-release-one-variants': 'Install a development build beside the release one',
+  '/reference/pitfalls/access-hatches': 'Access hatch pitfalls',
 };
 
 export const tabs: { id: NavTab; title: string; icon: string }[] = [

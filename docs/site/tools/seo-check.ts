@@ -100,6 +100,7 @@ const REFERENCES: Record<string, Record<string, string>> = {
   TechArticle: { author: 'Organization', publisher: 'Organization', isPartOf: 'WebSite' },
 };
 
+const pathsByTitle = new Map<string, string[]>();
 for (const p of pages) {
   const file = join(DIST, p.path === '/' ? 'index.html' : `${p.path.slice(1)}/index.html`);
   if (!existsSync(file)) { fail(p.path, 'no prerendered page'); continue; }
@@ -132,6 +133,7 @@ for (const p of pages) {
   if (!html.includes(`<meta property="og:locale" content="${site.locale}">`)) fail(p.path, 'no og:locale');
   if (ORIGIN && !html.includes(`<meta property="og:url" content="${ORIGIN + p.path}">`)) fail(p.path, 'no og:url for its canonical URL');
   const title = unescapeHtml(html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1] ?? '');
+  pathsByTitle.set(title, [...(pathsByTitle.get(title) ?? []), p.path]);
   const titleWidth = searchTitleWidth(title);
   if (titleWidth > SEARCH_TITLE_MAX_PX) fail(p.path, `title ${JSON.stringify(title)} is ${titleWidth} px wide at 20 px Arial, over ${SEARCH_TITLE_MAX_PX}; write a shorter one in headTitles in constants/navigation.ts`);
   if (!html.includes(`<meta name="twitter:site" content="${site.twitterSite}">`)) fail(p.path, 'no twitter:site');
@@ -141,6 +143,7 @@ for (const p of pages) {
   if (ORIGIN && canonical !== ORIGIN + p.path) fail(p.path, `canonical is ${JSON.stringify(canonical)}, not ${ORIGIN + p.path}`);
   if (!ORIGIN && canonical) fail(p.path, 'a canonical link without an origin');
 }
+for (const [title, paths] of pathsByTitle) if (paths.length > 1) fail(paths.join(', '), `${paths.length} pages share the title ${JSON.stringify(title)}; write one for each in headTitles in constants/navigation.ts`);
 
 const DESCRIPTION_MIN = 40;
 const WRITE_ONE = 'write one in constants/navigation.ts';

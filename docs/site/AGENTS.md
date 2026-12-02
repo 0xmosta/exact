@@ -129,4 +129,5 @@ its heading. SEO audits measure a `<title>` at 20 px Arial and rate one wider th
 long, so `bun run build` stops when a `<title>` is wider. Write a shorter title for that page in `headTitles` in
 `constants/navigation.ts`, keyed by the page's path: the head and the share tags use it, and the
 heading, the path and the JSON-LD headline keep the heading. The build also stops when a key names
-no page.
+no page, and when two pages share a `<title>`, as two guides' sections with one heading do: give one
+of them its own title in `headTitles`, and its own description in its guide's `sectionDescriptions`.
