@@ -248,3 +248,67 @@ fn a_mouse_click_on_a_canvas_action_runs_its_redirecting_focus_handler_once() {
     assert_eq!(p.focus, Some(find(&p, "other")));
     done(p, path);
 }
+
+/// A world's canvas that is the first root hears a key with nothing focused
+/// only through a `key` or `keycapture` handler. With neither, the module's
+/// refusal is the answer to the agent's `type`.
+#[test]
+fn a_root_canvas_with_no_key_handler_reports_the_keys_refusal() {
+    for (handler, delivered) in [("", false), ("key=key", true), ("keycapture=key", true)] {
+        let source = format!(
+            r#"component Keys
+  state heard = ""
+  action key(k: string)
+    heard = heard + k
+  view
+    canvas testId="world" {handler} width=100 height=100
+"#
+        );
+        let (mut p, path) = boot(&source, &["world"]);
+        let world = find(&p, "world");
+        let reply = p.type_key(world, "RejectKey", "x", true, false);
+        assert_eq!(reply.is_ok(), delivered, "{handler}: {reply:?}");
+        if !delivered {
+            assert_eq!(reply, Err(format!("view {world} cannot take focus")));
+        }
+        assert_eq!(
+            p.host.runner().slot("heard"),
+            Some(&exact_runner::Value::str(if delivered { "x" } else { "" })),
+            "{handler}"
+        );
+        assert_eq!(p.focus, None, "{handler}");
+        done(p, path);
+    }
+}
+
+/// Tab with nothing focused, at a first root that is a world's canvas with a
+/// `key` handler: the handler hears it, and unless it prevents the key Tab
+/// takes the first stop.
+#[test]
+fn tab_at_an_unfocused_root_canvas_reaches_its_key_handler_and_the_first_stop() {
+    for (prevent, stop) in [("", Some("hud")), ("preventDefault()", None)] {
+        let source = format!(
+            r#"component Keys
+  state heard = ""
+  action key(k: string)
+    heard = heard + k
+    {prevent}
+  action press
+    heard = heard
+  view
+    canvas testId="world" key=key width=100 height=100
+      button testId="hud" press=press width=100 height=30
+"#
+        );
+        let (mut p, path) = boot(&source, &["world"]);
+        p.hardware_key("Tab", "Tab", true, false);
+        p.hardware_key("Tab", "Tab", false, false);
+        assert_eq!(
+            p.host.runner().slot("heard"),
+            Some(&exact_runner::Value::str("Tab")),
+            "{prevent}"
+        );
+        assert_eq!(p.focus, stop.map(|name| find(&p, name)), "{prevent}");
+        done(p, path);
+    }
+}

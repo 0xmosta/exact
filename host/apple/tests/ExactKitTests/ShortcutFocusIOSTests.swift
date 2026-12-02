@@ -107,5 +107,52 @@ final class ShortcutFocusIOSTests: XCTestCase {
         XCTAssertTrue(view.isFirstResponder)
         XCTAssertFalse(try XCTUnwrap(s.presenter.keyRoot).canBecomeFirstResponder, "the session's view holds the focus the root hears keys at; the root is no stop")
     }
+
+    private final class TabKey: UIKey {
+        var shift = false
+        override var characters: String { "\t" }
+        override var charactersIgnoringModifiers: String { "\t" }
+        override var keyCode: UIKeyboardHIDUsage { .keyboardTab }
+        override var modifierFlags: UIKeyModifierFlags { shift ? .shift : [] }
+    }
+    private final class TabPress: UIPress {
+        let value = TabKey()
+        override var key: UIKey? { value }
+    }
+
+    /// A hardware Tab while the session's view holds the focus: the root's
+    /// `key` handler hears it, and unless it prevents the key Tab takes the
+    /// first stop and Shift-Tab the last (LLP 1088 D7.3). `NodeView`'s Tab
+    /// commands are not on this view's responder chain.
+    private func tabFromTheSessionView(shift: Bool) throws -> ExactSession {
+        let (s, view) = try fixture()
+        clearResponder()
+        s.presenter.keyRoot?.handlers = ["key"]
+        s.presenter.apply(wireBatch([]))
+        XCTAssertTrue(view.isFirstResponder)
+        var heard: [String] = [], prevents = true
+        s.presenter.onKey = { _, key in
+            heard.append(key.chord)
+            if prevents { s.presenter.defaultPrevented = true }
+        }
+        let press = TabPress()
+        press.value.shift = shift
+        for _ in 0..<2 {
+            view.pressesBegan([press], with: nil)
+            view.pressesEnded([press], with: nil)
+            XCTAssertEqual(view.isFirstResponder, prevents, "only a prevented Tab moves no focus")
+            prevents = false
+        }
+        XCTAssertEqual(heard, Array(repeating: shift ? "Shift+Tab" : "Tab", count: 2))
+        return s
+    }
+    func testTabFromTheSessionViewsFocusReachesTheRootThenTheFirstStop() throws {
+        let s = try tabFromTheSessionView(shift: false)
+        XCTAssertEqual(s.presenter.views[70001]?.isFirstResponder, true)
+    }
+    func testShiftTabFromTheSessionViewsFocusReachesTheRootThenTheLastStop() throws {
+        let s = try tabFromTheSessionView(shift: true)
+        XCTAssertEqual(s.presenter.views[70002]?.field?.isFirstResponder, true)
+    }
 }
 #endif

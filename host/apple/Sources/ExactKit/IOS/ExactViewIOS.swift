@@ -363,8 +363,14 @@ public final class ExactView: UIView {
     // no shortcut took reaches the first root's `keycapture`, `key` and
     // `keyup` handlers, and ⌘X, ⌘C and ⌘V its `cut`, `copy` and `paste`,
     // as the DOM's `window` listeners hear them at `<body>` (`keyRoot`).
+    // A Tab or Shift-Tab no handler prevented then takes the first or last
+    // stop: `NodeView`'s Tab commands are on a focused node's chain alone.
     public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        if isFirstResponder, let key = presses.first?.key, let root = session.presenter.keyRoot, root.hardwareKey(key, down: true) { return }
+        if isFirstResponder, let key = presses.first?.key {
+            if let root = session.presenter.keyRoot, root.hardwareKey(key, down: true) { return }
+            let held = key.modifierFlags.intersection([.shift, .control, .alternate, .command])
+            if key.keyCode == .keyboardTab, held.isSubset(of: .shift), session.presenter.moveFocus(backward: held == .shift) { return }
+        }
         super.pressesBegan(presses, with: event)
     }
     public override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

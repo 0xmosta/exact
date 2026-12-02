@@ -33,20 +33,84 @@ impl<D: DataSource> Presenter<D> {
         self.clipboard = Some(clipboard);
     }
 
-    pub(super) fn clipboard_key(&mut self, id: ViewId, name: &str, now: f64) -> bool {
+    /// The editing chord a key is with the modifiers held: `a`, `c`, `x` or `v`.
+    fn clipboard_chord(&self, name: &str) -> Option<&'static str> {
         let modifiers = self.modifiers();
         if self.clipboard.is_none() || modifiers.alt || modifiers.meta {
-            return false;
+            return None;
         }
         let key = name.to_ascii_lowercase();
-        let action = match (key.as_str(), modifiers.ctrl, modifiers.shift) {
-            ("insert", true, false) => "c",
-            ("insert", false, true) => "v",
-            ("delete", false, true) => "x",
-            (key @ ("a" | "c" | "x" | "v"), true, _) => key,
+        Some(match (key.as_str(), modifiers.ctrl, modifiers.shift) {
+            ("insert", true, false) | ("c", true, _) => "c",
+            ("insert", false, true) | ("v", true, _) => "v",
+            ("delete", false, true) | ("x", true, _) => "x",
+            ("a", true, _) => "a",
+            _ => return None,
+        })
+    }
+
+    pub(super) fn clipboard_key(&mut self, id: ViewId, name: &str, now: f64) -> bool {
+        self.clipboard_chord(name)
+            .is_some_and(|action| self.clipboard_action(id, action, now))
+    }
+
+    /// A copy, cut or paste chord with nothing focused: the first root's
+    /// handler hears the event, a paste with what the clipboard holds, as
+    /// the DOM's goes to `<body>` (docs/contract-grammar.md#clipboard).
+    /// True when the handler prevented the key's default.
+    pub(super) fn root_clipboard_key(&mut self, name: &str, now: f64) -> bool {
+        let kind = match self.clipboard_chord(name) {
+            Some("c") => EventKind::Copy,
+            Some("x") => EventKind::Cut,
+            Some("v") => EventKind::Paste,
             _ => return false,
         };
-        self.clipboard_action(id, action, now)
+        let root = (self.host.roots().first().copied())
+            .filter(|root| self.host.runner().handlers_of(*root).contains(&kind));
+        root.is_some()
+            && self
+                .clipboard_event_at(kind, root, now)
+                .is_some_and(|(_, prevented)| prevented)
+    }
+
+    /// The clipboard event `kind` at `listener`, a paste with what the
+    /// clipboard holds: the paste's text and whether a handler prevented the
+    /// default, or `None` when nothing follows (a clipboard that is empty or
+    /// cannot be read, a dispatch that failed).
+    fn clipboard_event_at(
+        &mut self,
+        kind: EventKind,
+        listener: Option<ViewId>,
+        now: f64,
+    ) -> Option<(Option<String>, bool)> {
+        let Paste { text, files } = if kind == EventKind::Paste {
+            match self.clipboard.as_mut()?.read_paste(listener.is_some()) {
+                Ok(paste) => paste,
+                Err(error) => {
+                    self.host.log(error);
+                    return None;
+                }
+            }
+        } else {
+            Paste::default()
+        };
+        if kind == EventKind::Paste && text.is_none() && files.is_empty() {
+            return None;
+        }
+        let text = text.map(|text| text.replace("\r\n", "\n").replace('\r', "\n"));
+        let from = self.commands.len();
+        if let Some(view) = listener {
+            let error = self.host.dispatch_at(
+                view,
+                Event::Clipboard(kind, text.clone().unwrap_or_default(), files),
+                now,
+            );
+            if let Some(error) = error.or(self.after_commit()) {
+                self.host.log(error);
+                return None;
+            }
+        }
+        Some((text, self.prevented_since(from)))
     }
 
     pub(super) fn clipboard_listener(&self, id: ViewId, kind: EventKind) -> Option<ViewId> {
@@ -91,39 +155,10 @@ impl<D: DataSource> Presenter<D> {
             _ => EventKind::Paste,
         };
         let listener = self.clipboard_listener(id, kind);
-        let Paste { text, files } = if kind == EventKind::Paste {
-            match self
-                .clipboard
-                .as_mut()
-                .unwrap()
-                .read_paste(listener.is_some())
-            {
-                Ok(paste) => paste,
-                Err(error) => {
-                    self.host.log(error);
-                    return true;
-                }
-            }
-        } else {
-            Paste::default()
-        };
-        if kind == EventKind::Paste && text.is_none() && files.is_empty() {
+        let Some((text, prevented)) = self.clipboard_event_at(kind, listener, now) else {
             return true;
-        }
-        let text = text.map(|text| text.replace("\r\n", "\n").replace('\r', "\n"));
-        let from = self.commands.len();
-        if let Some(view) = listener {
-            let error = self.host.dispatch_at(
-                view,
-                Event::Clipboard(kind, text.clone().unwrap_or_default(), files),
-                now,
-            );
-            if let Some(error) = error.or(self.after_commit()) {
-                self.host.log(error);
-                return true;
-            }
-        }
-        if self.prevented_since(from)
+        };
+        if prevented
             || self.focus != Some(id)
             || self
                 .host
@@ -296,6 +331,44 @@ pub(super) mod tests {
             assert_eq!(&*text.borrow(), "café\r\n🦀", "{attrs}: {modifier}+{key}");
         }
     }
+    /// With nothing focused the first root's `copy`, `cut` and `paste`
+    /// handlers hear the chord, a paste with the clipboard's text, as the
+    /// DOM's go to `<body>` (docs/contract-grammar.md#clipboard).
+    #[test]
+    fn a_clipboard_chord_with_nothing_focused_reaches_the_first_root() {
+        let source = r#"component App
+  state heard = ""
+  action copied
+    heard = `${heard}copy;`
+  action cutting
+    heard = `${heard}cut;`
+  action pasted(e: ClipboardEvent)
+    heard = `${heard}paste ${e.text};`
+  view
+    column copy=copied cut=cutting paste=pasted width=300 height=200
+      text "Words"
+"#;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (400., 400.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.set_clipboard(Box::new(Memory(Rc::new(RefCell::new("café".into())))));
+        for key in ["c", "x", "v"] {
+            chord(&mut p, key);
+        }
+        assert_eq!(
+            p.host.runner().slot("heard"),
+            Some(&exact_runner::Value::str("copy;cut;paste café;"))
+        );
+        assert_eq!(p.focus(), None);
+    }
+
     #[test]
     fn desktop_clipboard_replaces_selection_and_round_trips_unicode() {
         let (mut p, id, text) = fixture("", "");

@@ -3022,7 +3022,7 @@ Windows and Linux keyboards, the Edit menu, an iPad's hardware keyboard) with
 the focus at a node or inside it are heard by the nearest node with the
 handler, itself or an ancestor — so a node with one takes the focus, as a
 `key` node does. With nothing focused they go to the first root, as the
-DOM's go to `<body>` (web, macOS and iOS; the Edit menu's item is enabled
+DOM's go to `<body>` (web, macOS and iOS, and the chord on Windows; the Edit menu's item is enabled
 while the root has the handler; a Mac sheet's own window holds none). On the web and macOS Paste and Match Style
 (⌥⇧⌘V on the Mac) is a `paste` too, as Chrome's is: an app that treats it
 apart tells by the key before it, as a page does. In a field whose node or
