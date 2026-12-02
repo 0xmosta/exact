@@ -1,0 +1,11 @@
+{
+  "$schema": "../../scripts/app.schema.json",
+  "name": "Cold Start",
+  "short_name": "Cold Start",
+  "id": "dev.exact.bench.coldstart",
+  "start_url": "/",
+  "display": "standalone",
+  "app": { "id": "dev.exact.bench.coldstart", "name": "Cold Start" },
+  "host": { "android": { "minimumOS": "10" } },
+  "orientation": "portrait"
+}
