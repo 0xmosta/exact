@@ -265,6 +265,9 @@ final class NodeExtras {
     var scrollTerms: ScrollTerms?
     /// The bottom inset a keyboard toolbar gives its scroll view (`KeyboardToolbarIOS.swift`).
     var keyboardInset: CGFloat = 0
+    /// Room below its content while a revealed field at its end rests above content pinned over it (`PinnedRoom`), which
+    /// D14's writer holds on the bottom edge (LLP 1116.008 D8).
+    var pinnedRoom: CGFloat = 0
     /// A control bar over a scroller's content (LLP 1131 D3, D4): its sibling that holds the scroller, which
     /// it is placed above, and UIKit's edge effect.
     weak var bandOver: NodeView?

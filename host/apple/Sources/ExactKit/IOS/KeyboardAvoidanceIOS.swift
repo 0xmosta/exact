@@ -120,7 +120,7 @@ extension Presenter {
     /// its Author field). A box the field sits in is not a cover for it.
     func pinnedCover(over sv: UIScrollView, field node: NodeView) -> CGFloat {
         guard let window = sv.window else { return 0 }
-        let owner = (sv.superview as? NodeView).flatMap { $0.scrollView === sv ? $0 : nil }
+        let owner = scrollingNode(of: sv)
         let port = sv.convert(sv.pageBounds.inset(by: owner?.scrollPortInsets(sv) ?? sv.adjustedContentInset), to: window)
         guard port.height > 1, port.width > 1 else { return 0 }
         var top = port.maxY
@@ -163,7 +163,7 @@ extension Presenter {
     /// fits; whether it moved.
     private func show(_ node: NodeView, rect: CGRect? = nil, in sv: UIScrollView, keep: Bool, covered: CGFloat = 0) -> Bool {
         let field = node.convert(rect ?? node.bounds, to: sv)
-        let owner = (sv.superview as? NodeView).flatMap { $0.scrollView === sv ? $0 : nil }
+        let owner = scrollingNode(of: sv)
         var visible = sv.pageBounds.inset(by: owner?.scrollPortInsets(sv) ?? sv.adjustedContentInset)
         visible.size.height = max(0, visible.height - covered)
         var r = field.insetBy(dx: 0, dy: -8)
@@ -260,14 +260,18 @@ final class PinnedRoom {
 
     /// `extra` more points below the content, on top of what it already took.
     /// Only its own share of the inset is added and taken back: a page band
-    /// may change the rest meanwhile (LLP 1130 D3).
+    /// may change the rest meanwhile (LLP 1130 D3). A scroll view D14's writer
+    /// holds takes it as a held term on its bottom edge, which the writer adds
+    /// to the rest of its inset.
     func grow(_ sv: UIScrollView, by extra: CGFloat) {
-        guard !sv.writerHolds else { return }
         let id = ObjectIdentifier(sv)
         var room = grown[id] ?? Grown(scroll: sv, added: 0)
         room.added += extra
-        sv.contentInset.bottom += extra
         grown[id] = room
+        guard sv.writerHolds else { sv.contentInset.bottom += extra; return }
+        guard let node = scrollingNode(of: sv) else { return }
+        node.more.pinnedRoom = room.added
+        node.writeTerms()
     }
 
     /// The keyboard went: each scroller keeps the inset it had, and an offset
@@ -275,12 +279,23 @@ final class PinnedRoom {
     func release() {
         for room in grown.values {
             guard let sv = room.scroll else { continue }
+            if sv.writerHolds {
+                // The writer keeps the offset in the range its insets give once the room goes
+                if let node = scrollingNode(of: sv), node.extras?.pinnedRoom != 0 { node.more.pinnedRoom = 0; node.writeTerms() }
+                continue
+            }
             sv.contentInset.bottom -= room.added
             let high = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
             if sv.contentOffset.y > high { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: high), in: sv) }
         }
         grown = [:]
     }
+
+}
+
+/// The node whose scroll view `sv` is.
+private func scrollingNode(of sv: UIScrollView) -> NodeView? {
+    (sv.superview as? NodeView).flatMap { $0.scrollView === sv ? $0 : nil }
 }
 
 // @ref LLP 1115.000 D9.1 — how a drag puts the keyboard away.

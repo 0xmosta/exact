@@ -318,7 +318,8 @@ extension NodeView {
             fitScroll()
         }
         ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
-                              held: ScrollInsetsIOS.edges(room), title: inlineTitleDepth)
+                              held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
+                              title: inlineTitleDepth)
     }
 
     /// Writes the terms its node kept to the scroll view it now has, with the batch's other scrollers: a new backend
