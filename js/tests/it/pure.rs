@@ -113,6 +113,32 @@ try {
 }
 "#;
 
+/// A data module formats in the locale it names, on every host: a currency, a date and a compact number in two
+/// languages other than English, with each kind of space read as a plain one. Linux has no operating-system Intl and
+/// links ICU 74's full locale data for this (`js/Cargo.toml`); the forms are ones ICU 74 and the browsers' ICU 78
+/// both write (Spanish compact currency and German two-digit month and year are not).
+#[test]
+fn a_module_formats_in_locales_other_than_english() {
+    let mut module = Module::loaded(
+        include_bytes!(concat!(env!("OUT_DIR"), "/pure.hbc")).to_vec(),
+        "test.pure",
+        "",
+    )
+    .unwrap();
+    module.bind(
+        &contract::compile(
+            "component App\n  resource value = locales() as shape string\n  view\n    text value\n",
+        )
+        .unwrap(),
+    );
+    // A host's first formatter loads its locale data, which is not this test's.
+    module.set_budget_ms(f64::INFINITY);
+    assert_eq!(
+        module.query("locales", &[]).unwrap().as_str().unwrap(),
+        r#"["1.234,50 $","1 234,50 €","6. Oktober 2026","6 octobre 2026","1,2 Mio.","1.2万"]"#
+    );
+}
+
 #[test]
 fn readable_stream_bodies_are_collected_by_responses() {
     let mut module = Module::loaded(

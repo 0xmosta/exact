@@ -102,6 +102,17 @@ export function exercise(source: string): string {
   if (source === 'lockedIntrinsics') return lockedIntrinsics();
   if (source === 'shadowIntrinsics') return shadowIntrinsics();
   if (source === 'streamBody') return streamBody() as unknown as string;
+  if (source === 'locales') {
+    const day = Date.UTC(2026, 9, 6), date: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' };
+    return JSON.stringify([
+      new Intl.NumberFormat('de', { style: 'currency', currency: 'USD' }).format(1234.5),
+      new Intl.NumberFormat('fr', { style: 'currency', currency: 'EUR' }).format(1234.5),
+      new Intl.DateTimeFormat('de', date).format(day),
+      new Intl.DateTimeFormat('fr', date).format(day),
+      new Intl.NumberFormat('de', { notation: 'compact' }).format(1234567),
+      new Intl.NumberFormat('ja', { notation: 'compact' }).format(12345),
+    ].map(text => text.replace(/\s/g, ' ')));
+  }
   if (source === 'streamBodyBrands') return streamBodyBrands() as unknown as string;
   if (source === 'streamUpload') return streamUpload() as unknown as string;
   if (source === 'codecLimits') return codecLimits() as unknown as string;

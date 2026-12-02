@@ -31,6 +31,12 @@ crc32fast = "1.5"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Linux has no operating-system Intl, so its programs (the render host, which draws a page in each language an app
+# has, and a desktop app) link ICU's full locale data: `intl` alone formats every other locale as en-US. Android
+# keeps `intl`'s English tier.
+[target.'cfg(target_os = "linux")'.dependencies]
+ibex2 = { path = "../vendor/ibex/crates/ibex2", default-features = false, features = ["intl-all-locales"] }
+
 # Default features for a crate of this graph, as the Apple host pins its own
 # (host/apple/Cargo.toml).
 [target.'cfg(target_vendor = "apple")'.dependencies]
