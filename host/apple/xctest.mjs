@@ -222,6 +222,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['search-tabs', 'SEARCH_TABS'],
     ['beside-routes', 'BESIDE_ROUTES'],
     ['bar-insets', 'BAR_INSETS'],
+    ['root-overlay', 'ROOT_OVERLAY'],
     ['bar-hero', 'BAR_HERO'],
     ['bar-control', 'BAR_CONTROL'],
     ['tips', 'TIPS'],

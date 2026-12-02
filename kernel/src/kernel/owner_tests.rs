@@ -1,7 +1,7 @@
 //! `var(--exact-safe-area-inset-*)`: a content owner's local insets, read
 //! per node (LLP 1123 D5, D9).
 use super::*;
-use crate::id::Offer;
+use crate::id::{Frame, Offer};
 use crate::wire::Op;
 use crate::{HostCover, NodeType, StyleId, StyleValue};
 
@@ -79,6 +79,112 @@ fn outside_every_owner_the_inset_is_the_session_roots() {
     assert!(k
         .set_root_local_insets(Some([-1.0, 0.0, 0.0, 0.0]))
         .is_err());
+}
+
+/// The session root's insets are read, never applied: an absolutely positioned
+/// box none of whose rows read them keeps the place CSS gives it (LLP 1123 D3,
+/// "Outside every owner").
+#[test]
+fn the_session_roots_insets_leave_absolute_boxes_where_css_places_them() {
+    let auto_inset_box = &[
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Width, "10"),
+        (StyleId::Height, "10"),
+    ];
+    let frame = |x, y, width, height| Frame {
+        x,
+        y,
+        width,
+        height,
+    };
+    for (case, last_id, rows, expected) in [
+        (
+            "an auto-inset box whose static position is below in-flow content",
+            3,
+            vec![
+                style(1, &[(StyleId::Height, "844")]),
+                style(3, &[(StyleId::Height, "100")]),
+                style(2, auto_inset_box),
+                children(1, &[3, 2]),
+            ],
+            frame(0.0, 100.0, 10.0, 10.0),
+        ),
+        (
+            "an auto-inset box at a padded flex container's start",
+            2,
+            vec![
+                style(
+                    1,
+                    &[
+                        (StyleId::Display, "flex"),
+                        (StyleId::PaddingTop, "20"),
+                        (StyleId::PaddingLeft, "20"),
+                    ],
+                ),
+                style(2, auto_inset_box),
+                children(1, &[2]),
+            ],
+            frame(20.0, 20.0, 10.0, 10.0),
+        ),
+        (
+            "an inset: 0 box in a grid area inside the safe area",
+            2,
+            vec![
+                style(
+                    1,
+                    &[
+                        (StyleId::Display, "grid"),
+                        (StyleId::Height, "844"),
+                        (StyleId::GridTemplateRows, "100px 200px 1fr"),
+                    ],
+                ),
+                style(
+                    2,
+                    &[
+                        (StyleId::PositionType, "absolute"),
+                        (StyleId::Top, "0"),
+                        (StyleId::Right, "0"),
+                        (StyleId::Bottom, "0"),
+                        (StyleId::Left, "0"),
+                        (StyleId::GridRow, "2 / 3"),
+                    ],
+                ),
+                children(1, &[2]),
+            ],
+            frame(0.0, 100.0, 390.0, 200.0),
+        ),
+        (
+            "an inset: 0 box that covers the root",
+            2,
+            vec![
+                style(1, &[(StyleId::Height, "844")]),
+                style(
+                    2,
+                    &[
+                        (StyleId::PositionType, "absolute"),
+                        (StyleId::Top, "0"),
+                        (StyleId::Right, "0"),
+                        (StyleId::Bottom, "0"),
+                        (StyleId::Left, "0"),
+                    ],
+                ),
+                children(1, &[2]),
+            ],
+            frame(0.0, 0.0, 390.0, 844.0),
+        ),
+    ] {
+        for insets in [None, Some([62.0, 0.0, 34.0, 0.0])] {
+            let mut k = Kernel::with_monospace();
+            let mut ops = create(1..=last_id);
+            ops.extend(rows.iter().cloned());
+            ops.push(Op::AttachRoot { id: 1 });
+            k.apply(0, 1, &ops).unwrap();
+            k.set_env(Env::new(0.0, 0.0, 0.0, 0.0)).unwrap();
+            k.set_root_local_insets(insets).unwrap();
+            layout(&mut k);
+            assert_eq!(k.node(2).unwrap().frame, expected, "{case}, {insets:?}");
+        }
+    }
 }
 
 #[test]

@@ -812,6 +812,9 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 - **A banner at the root of a tabbed app stays under the status bar on iOS.** A
   root-level `position="absolute" top=0` box padded with `env(safe-area-inset-top)`
   is drawn at y 0, and one at `top="calc(env(safe-area-inset-top) + 8px)"` at y 8.
+  A box over the routes that fills the root (`position="absolute" inset=0`) covers
+  the screen the same way: a row at its top is under the status bar, where a touch
+  does not reach the app.
   Cause: under the default `viewport-fit="auto"`, a root that holds a native
   container (a root `tablist`, a navigation stack) covers the whole screen so its
   bars reach under the status bar, but `env()` stays 0; the host clears each route's
@@ -820,8 +823,12 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   seems to work: it adds 0 to that clearance. Fix: pad or place the banner with
   `var(--exact-safe-area-inset-top)`, which outside every route is the screen's
   inset and inside a route that route's own, its bars included (LLP 1123 D9):
-  `top="calc(var(--exact-safe-area-inset-top) + 8px)"`. (euxy port's "COPY SAVED"
-  notice, 2026-10-21.)
+  `top="calc(var(--exact-safe-area-inset-top) + 8px)"`. A box that covers the screen
+  pads its top with it and its bottom with `var(--exact-safe-area-inset-bottom)`: its
+  background still reaches the screen's edges, and its rows start below the status
+  bar and end above the home indicator. A screen shown over the whole app is a route
+  with `navigationPresentation="fullscreen"`. (euxy port's "COPY SAVED" notice,
+  2026-10-21; bake-off r34 gradebook-ios, 2026-10-30.)
 
 - **After a relaunch on iOS, a form opens with old values and ignores the fresh answer.**
   While the data module is not ready, a native host (and the wasm web target) can make
