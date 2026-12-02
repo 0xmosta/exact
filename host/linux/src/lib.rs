@@ -48,6 +48,12 @@ pub mod vnc;
 mod vnc_auth;
 #[cfg(target_os = "linux")]
 mod window;
+#[cfg(all(test, unix, not(any(target_os = "linux", target_os = "android"))))]
+#[path = "window/spec.rs"]
+mod window_spec;
+#[cfg(all(test, unix, not(any(target_os = "linux", target_os = "android"))))]
+#[path = "window/tray_wire.rs"]
+mod window_tray_wire;
 
 use exact_painted::app::{print_baked_receipt, row_reuse_from_env, Config};
 use exact_painted::content_region::ContentRegionRegistration;

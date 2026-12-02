@@ -1131,10 +1131,22 @@
           "additionalProperties": false
         },
         "linux": {
-          "description": "Linux: the painter.",
+          "description": "Linux: the painter and the Wayland `window` it opens in.",
           "type": "object",
           "properties": {
-            "painter": {"enum": ["ink"], "description": "Opt into ink (LLP 1149 D12); absent: the GPU painter when available, otherwise the CPU, with `EXACT_PAINTER` overriding the choice."}
+            "painter": {"enum": ["ink"], "description": "Opt into ink (LLP 1149 D12); absent: the GPU painter when available, otherwise the CPU, with `EXACT_PAINTER` overriding the choice."},
+            "window": {
+              "description": "The Wayland desktop window, in logical pixels (LLP 1133.025, 2026-12-02). `EXACT_SIZE` overrides the initial size.",
+              "type": "object",
+              "properties": {
+                "width": { "type": "number", "minimum": 1, "maximum": 16384 },
+                "height": { "type": "number", "minimum": 1, "maximum": 16384 },
+                "minWidth": { "type": "number", "minimum": 1, "maximum": 16384 },
+                "minHeight": { "type": "number", "minimum": 1, "maximum": 16384 },
+                "keepRunning": { "type": "boolean", "description": "Closing the Wayland window withdraws its surface while the app keeps running (timers, data, and any `-exact-menu=\"status\"` tray item stay alive); activating the status item, launching the app again (`org.freedesktop.Application`), or calling bare `focus()` recreates the window. `hideWindow()` hides it too; `close()` and tray Quit end the app. Absent or false: closing the window ends the app." }
+              },
+              "additionalProperties": false
+            }
           },
           "additionalProperties": false
         },

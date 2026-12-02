@@ -33,7 +33,8 @@ export function desktopEntry(app, binary) {
   const items = app.manifest.shortcuts ?? [];
   const ids = actionIds(items);
   const name = app.displayName ?? app.manifest.app?.name ?? app.manifest.name ?? app.id;
-  const lines = ['[Desktop Entry]', 'Type=Application', `Name=${value(name)}`, `Exec=${value(execArgument(binary))}`, 'Terminal=false'];
+  const lines = ['[Desktop Entry]', 'Type=Application', `Name=${value(name)}`, `Exec=${value(execArgument(binary))}`, 'Terminal=false', 'StartupNotify=true'];
+  if (app.id) lines.push(`StartupWMClass=${value(app.id)}`);
   if (items.length) lines.push(`Actions=${ids.join(';')};`);
   items.forEach((item, i) => {
     lines.push('', `[Desktop Action ${ids[i]}]`, `Name=${value(item.name)}`, `Exec=${value(`${execArgument(binary)} ${execArgument(item.url)}`)}`);

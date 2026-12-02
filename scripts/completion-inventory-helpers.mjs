@@ -273,7 +273,7 @@ export function helperClassifications(group) {
     ["painted:host/painted/src/presenter/tabs.rs", "Presenter::type_ahead_key"],
     ["painted:host/painted/src/presenter/top.rs", "Presenter::surface_type_ahead"],
     ["painted:host/painted/src/presenter/top/invoke.rs", "Presenter::context_menu_at"],
-    ["painted:host/painted/src/presenter/top/status.rs", "Presenter::collapse_status_menu Presenter::dismiss_status_menu Presenter::open_status_menu Presenter::status_menu_key Presenter::status_menu_left Presenter::status_menu_pointer Presenter::status_menu_wheel Presenter::status_press Presenter::take_status_exit"],
+    ["painted:host/painted/src/presenter/top/status.rs", "Presenter::collapse_status_menu Presenter::dismiss_status_menu Presenter::open_status_menu Presenter::status_menu_invoke Presenter::status_menu_key Presenter::status_menu_left Presenter::status_menu_pointer Presenter::status_menu_wheel Presenter::status_press Presenter::take_status_exit"],
   ]),
   group("presentation helpers", ["one-shot"], "current painted frame, geometry, menu or paint resource", "UI-owned",
     "paint/shared.rs retains the host's current flight frames; top/status.rs projects and paints the live menu. These helpers create no runner request.", [
@@ -286,7 +286,7 @@ export function helperClassifications(group) {
     ["painted:host/painted/src/presenter/owners.rs", "Presenter::owner_updates Presenter::sync_owners"],
     ["painted:host/painted/src/presenter/reach.rs", "Presenter::displaced_scroll Presenter::renew_reach Presenter::rests_at_end Presenter::set_box_extension Presenter::set_box_reach Presenter::set_scroll_claim Presenter::sync_reach Presenter::tell_covered"],
     ["painted:host/painted/src/presenter/top.rs", "Presenter::surface_clock"],
-    ["painted:host/painted/src/presenter/top/status.rs", "Presenter::place_status_items Presenter::status_icon Presenter::status_items Presenter::status_menu Presenter::status_menu_ancestors Presenter::status_menu_pixels Presenter::status_popover Presenter::status_quit_removed Presenter::with_exit"],
+    ["painted:host/painted/src/presenter/top/status.rs", "Presenter::collect_status_menu Presenter::place_status_items Presenter::status_icon Presenter::status_items Presenter::status_menu Presenter::status_menu_ancestors Presenter::status_menu_pixels Presenter::status_menu_tree Presenter::status_popover Presenter::status_quit_removed Presenter::with_exit"],
   ]),
   group("surface wakes", ["subscription"], "process-local surface wake pipe for the live host event loop", "UI-owned",
     "host/painted/src/surfaces/wake.rs and canvas/surface.rs expose the non-blocking socketpair fd signaled by SurfaceWaker::wake (LLP 1009 D12) so Linux and Android event loops poll resting surfaces without creating any runner request.", [

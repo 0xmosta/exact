@@ -19,6 +19,40 @@ use super::*;
 /// The node an Exit row stands for: none of the tree's.
 pub const EXIT: ViewId = ViewId::MAX;
 
+/// Which action a host-rendered status menu row triggers (LLP 1133.025 D4,
+/// Linux dbusmenu): a generation-checked node key or the host's Quit row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StatusMenuAction {
+    /// A live button's `(NodeKey::index, NodeKey::generation)`.
+    Node(u32, u32),
+    /// The host-appended Quit/Exit row (absent when `-exact-menu-remove` names `status-quit`).
+    Quit,
+}
+
+/// One entry in a host-rendered status menu tree (LLP 1133.025 D4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusMenuEntry {
+    /// A selectable item or submenu opener.
+    Item {
+        /// Stable generation-checked action identity.
+        action: StatusMenuAction,
+        /// The item's label.
+        label: String,
+        /// Whether the item is enabled.
+        enabled: bool,
+        /// Whether the item carries a check state.
+        checkable: bool,
+        /// Whether a checkable item is checked.
+        checked: bool,
+        /// Submenu entries when this row opens another menu popover.
+        children: Vec<StatusMenuEntry>,
+    },
+    /// A menu separator.
+    Separator,
+    /// A section heading from a `role="group"` container.
+    Header(String),
+}
+
 /// The status menu open or opening: its popover, the room its host's window
 /// has (the work area, points), and whether it ends with Exit.
 #[derive(Clone)]
@@ -313,6 +347,113 @@ impl<D: DataSource> Presenter<D> {
         std::mem::take(&mut self.top.exited)
     }
 
+    /// Structured menu tree for status button `id`, for hosts whose panel renders
+    /// the menu natively (Linux `com.canonical.dbusmenu`, LLP 1133.025 D4).
+    /// Reads the same `Plan::Menu` shape as the painted flyout without opening a
+    /// detached modal surface, so the main window never goes inert. Appends a
+    /// separator and `quit_label` unless `-exact-menu-remove` names `status-quit`.
+    pub fn status_menu_tree(
+        &self,
+        id: ViewId,
+        quit_label: Option<&str>,
+    ) -> Option<Vec<StatusMenuEntry>> {
+        let root = self.status_popover(id)?;
+        let mut visited = Vec::new();
+        let mut entries = self.collect_status_menu(root, &mut visited, 0)?;
+        if let Some(label) = quit_label.filter(|_| !self.status_quit_removed()) {
+            if !entries.is_empty() {
+                entries.push(StatusMenuEntry::Separator);
+            }
+            entries.push(StatusMenuEntry::Item {
+                action: StatusMenuAction::Quit,
+                label: label.to_owned(),
+                enabled: true,
+                checkable: false,
+                checked: false,
+                children: Vec::new(),
+            });
+        }
+        Some(entries)
+    }
+
+    fn collect_status_menu(
+        &self,
+        pop_key: NodeKey,
+        visited: &mut Vec<NodeKey>,
+        depth: usize,
+    ) -> Option<Vec<StatusMenuEntry>> {
+        const MAX_DEPTH: usize = 8;
+        if depth >= MAX_DEPTH || visited.contains(&pop_key) {
+            return None;
+        }
+        let kernel = self.host.kernel();
+        let pop = kernel.node_by_key(pop_key)?.id;
+        let Some(Plan::Menu { entries, .. }) = self.surface_plan(pop, false) else {
+            return None;
+        };
+        visited.push(pop_key);
+        let mut out = Vec::with_capacity(entries.len());
+        for entry in entries {
+            match entry {
+                Entry::Separator => out.push(StatusMenuEntry::Separator),
+                Entry::Header(title, _, _) => out.push(StatusMenuEntry::Header(title)),
+                Entry::Item(row) => {
+                    let Some(node) = kernel.node(row.node) else {
+                        continue;
+                    };
+                    let children = row
+                        .opens
+                        .and_then(|sub| self.collect_status_menu(sub, visited, depth + 1))
+                        .unwrap_or_default();
+                    out.push(StatusMenuEntry::Item {
+                        action: StatusMenuAction::Node(node.key.index, node.key.generation),
+                        label: row.menu_name(),
+                        enabled: row.enabled,
+                        checkable: row.checkable,
+                        checked: row.checked,
+                        children,
+                    });
+                }
+            }
+        }
+        visited.pop();
+        Some(out)
+    }
+
+    /// Invoke one action from status button `item`'s structured menu tree,
+    /// revalidating that the action is live and enabled before dispatching.
+    pub fn status_menu_invoke(
+        &mut self,
+        item: ViewId,
+        action: StatusMenuAction,
+        now_ms: f64,
+    ) -> bool {
+        match action {
+            StatusMenuAction::Quit => {
+                if self.status_popover(item).is_none() || self.status_quit_removed() {
+                    return false;
+                }
+                self.top.exited = true;
+                true
+            }
+            StatusMenuAction::Node(index, generation) => {
+                let Some(tree) = self.status_menu_tree(item, None) else {
+                    return false;
+                };
+                if !tree_has_enabled_leaf(&tree, action) {
+                    return false;
+                }
+                let key = NodeKey { index, generation };
+                let Some(view_id) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
+                    return false;
+                };
+                self.press_point = None;
+                self.dispatch_press(view_id, now_ms, true);
+                true
+            }
+        }
+    }
+
     /// Keep the status images loading while their buttons are outside the page.
     /// Returns the accepted pictures' identities, so a load replaces the fallback.
     pub fn sync_status_images(&mut self, sizes: &[(ViewId, u32)]) -> Vec<(ViewId, usize)> {
@@ -427,3 +568,23 @@ impl<D: DataSource> Presenter<D> {
 #[cfg(test)]
 #[path = "status_tests.rs"]
 mod tests;
+
+fn tree_has_enabled_leaf(entries: &[StatusMenuEntry], target: StatusMenuAction) -> bool {
+    entries.iter().any(|entry| match entry {
+        StatusMenuEntry::Item {
+            action,
+            enabled,
+            children,
+            ..
+        } => {
+            if !*enabled {
+                return false;
+            }
+            if *action == target && children.is_empty() {
+                return true;
+            }
+            tree_has_enabled_leaf(children, target)
+        }
+        StatusMenuEntry::Separator | StatusMenuEntry::Header(_) => false,
+    })
+}

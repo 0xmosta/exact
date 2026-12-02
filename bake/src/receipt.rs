@@ -187,6 +187,9 @@ pub(crate) fn emit(
         "version":compat.embedded["version"],"buildNumber":compat.embedded["buildNumber"]});
     if platform == "linux" {
         compat.embedded["displayName"] = json!(manifest.name);
+        if let Some(window) = manifest.json.pointer("/host/linux/window") {
+            compat.embedded["window"] = window.clone();
+        }
     }
     if plans.as_object().is_some_and(|p| !p.is_empty()) {
         compat.embedded["plans"] = plans;

@@ -241,3 +241,45 @@ fn android_linux_and_android_platform_spellings_agree() {
     .unwrap();
     assert!(compat.embedded.get("displayName").is_none());
 }
+
+#[test]
+fn linux_receipt_embeds_host_linux_window() {
+    let dir = std::env::temp_dir().join(format!("exact-linux-win-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component A\n  view\n    text \"ok\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"name":"Regina","app":{"id":"dev.exact.regina","name":"Regina"},"host":{"linux":{"window":{"width":1100,"height":720,"minWidth":600,"minHeight":400,"keepRunning":true}}}}"#,
+    )
+    .unwrap();
+    let manifest = Manifest::read(&dir).unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    std::fs::write(out.join("app.plan"), plan.encode()).unwrap();
+    let target = "x86_64-unknown-linux-gnu";
+    let mut compat =
+        super::compatibility_id(&dir, "linux", target, &manifest, Some(""), false).unwrap();
+    crate::receipt::emit(
+        &mut compat,
+        "development",
+        &dir,
+        ("linux", target),
+        &manifest,
+        &out,
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(compat.embedded["displayName"], "Regina");
+    assert_eq!(compat.embedded["window"]["width"], 1100);
+    assert_eq!(compat.embedded["window"]["height"], 720);
+    assert_eq!(compat.embedded["window"]["minWidth"], 600);
+    assert_eq!(compat.embedded["window"]["minHeight"], 400);
+    assert_eq!(compat.embedded["window"]["keepRunning"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}

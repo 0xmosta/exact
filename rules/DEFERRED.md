@@ -619,6 +619,14 @@ clone's Carbon registration. Still refused: helper daemons, jump lists
 can fade its window on a chord and restore it on `globalshortcutup`.
 The ruling admits release from Carbon and the desktop Linux GlobalShortcuts portal.
 Windows registers presses only.
+**Expanded (Charlie, 2026-12-02, "recs all good"; 5-model panel 5–0; LLP 1133.025 D4, D6, D7, D14; #2660).**
+The *"Linux cells until a desktop host"* condition is met by the Wayland host (`host/linux/src/window.rs`).
+Admits Wayland status items (`-exact-menu="status"` via `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`
+over `zbus`), `host.linux.window` (`width`, `height`, `minWidth`, `minHeight`, `keepRunning`), `hideWindow()`
+and close-to-tray via destroy-and-recreate (keeping `Presenter` alive), bare `focus()` activation via
+`xdg_activation_v1` (consuming and unsetting startup `XDG_ACTIVATION_TOKEN`), and single-instance
+`org.freedesktop.Application` handoff. Still refused on Linux: `@exact/login-item`, `@exact/dock` attention,
+launch-hidden, X11/XEmbed, helper daemons, window position restoration, and kiosk/DRM status items.
 **Expanded (Daehyeon Mun, 2026-10-28, waived; LLP 1021 §5.3.3; built
 2026-10-28):** File ▸ Close Window's chord, `-exact-menu-keys="close-window=…"`
 on the root, for the T3 Code clone, whose original leaves Close Window without

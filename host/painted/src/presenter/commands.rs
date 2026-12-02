@@ -300,10 +300,10 @@ impl<D: DataSource> Presenter<D> {
             name @ ("exitFullscreen" | "setWindowOpacity") => self
                 .host
                 .log(format!("{name} refused: the window's full screen and opacity are on the Mac host only")),
-            // A window put away with the app still running is the Mac's and
-            // Windows' (`set_window_hider`, LLP 1133.025 D4).
+            // A window put away with the app still running is a desktop host's
+            // (`set_window_hider`, LLP 1133.025 D4).
             "hideWindow" => self.host.log(
-                "hideWindow refused: a window that hides while the app keeps running is on the Mac and Windows hosts only",
+                "hideWindow refused: a window that hides while the app keeps running is on desktop hosts (macOS, Windows, and Wayland Linux) only",
             ),
             // Begun as its commit reached the host (`view_transition`).
             "startViewTransition" => {}

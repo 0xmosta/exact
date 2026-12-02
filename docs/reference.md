@@ -700,6 +700,20 @@ against Close putting a program in the notification area
 ([notification area](https://learn.microsoft.com/windows/win32/uxguide/winenv-notification)).
 The icon's menu ends with Exit, which asks `beforeunload` and ends the app.
 
+A Linux Wayland app follows the same rule under `host.linux.window` (`width`, `height`,
+`minWidth`, `minHeight`, `keepRunning`; LLP 1133.025, 2026-12-02). With `"keepRunning": true`,
+closing the window or calling `hideWindow()` destroys the Wayland surface while the session,
+timers, and data code keep running (`visibilityState`, `persisted`, and `restores` read as on
+macOS and Windows); without `keepRunning`, closing asks `beforeunload` and ends the app, and
+`hideWindow()` is refused in the journal. Under `keepRunning`, the process claims its
+`org.freedesktop.Application` name on the session D-Bus so relaunching from the dock or app
+launcher activates the running instance (and delivers any `XDG_ACTIVATION_TOKEN` or URIs),
+including on stock GNOME where no StatusNotifierWatcher runs. Bare `focus()` recreates a hidden
+window or activates a mapped one via `xdg_activation_v1` when a token is available. Each
+`-exact-menu="status"` button is exported as an `org.kde.StatusNotifierItem` with its menu
+popover served natively via `com.canonical.dbusmenu` (ending with Quit unless
+`-exact-menu-remove` includes `status-quit`).
+
 A native module whose work must finish before the app exits (a child process
 to stop, a socket to flush) overrides `willQuit(done:)`. On every orderly
 quit (⌘Q, the app menu, an Apple Event, SIGTERM, the last window closing),

@@ -390,3 +390,133 @@ fn status_submenus_expose_expansion_and_return_to_their_parent() {
     assert!(p.status_menu().is_none());
     assert_eq!(slot(&p, "log"), exact_plan::Value::from("ping "));
 }
+
+#[test]
+fn status_menu_tree_and_invoke_serve_host_rendered_menus_without_inert_surface() {
+    let source = TRAY
+        .replace(
+            "        hr",
+            "        button testId=\"more\" popovertarget=\"more-menu\"\n          text \"More\"\n        hr",
+        )
+        .replace(
+            "      text testId=\"after\" \"after\"",
+            "      column id=\"more-menu\" popover=\"auto\" role=\"menu\" aria-label=\"More\"\n        button testId=\"sub\" press=ping\n          text \"Ping Sub\"",
+        );
+    let mut p = boot(&source);
+    let tray = named(&p, "tray");
+    let tree = p.status_menu_tree(tray, Some("Quit")).expect("menu tree");
+    assert!(
+        p.status_menu().is_none(),
+        "reading the tree opens no detached modal surface"
+    );
+
+    // Items, checkable state, submenu children, separator, disabled item, and host Quit row.
+    let StatusMenuEntry::Item {
+        action: open_action,
+        label,
+        enabled,
+        ..
+    } = &tree[0]
+    else {
+        panic!("expected Open Snap item: {tree:?}");
+    };
+    assert_eq!(label, "Open Snap");
+    assert!(*enabled);
+    let open_action = *open_action;
+
+    let StatusMenuEntry::Item {
+        action: toggle_action,
+        checkable,
+        checked,
+        ..
+    } = &tree[1]
+    else {
+        panic!("expected checkable toggle: {tree:?}");
+    };
+    assert!(*checkable && !*checked);
+    let toggle_action = *toggle_action;
+
+    let StatusMenuEntry::Item {
+        label: more_label,
+        children,
+        ..
+    } = &tree[2]
+    else {
+        panic!("expected More submenu: {tree:?}");
+    };
+    assert_eq!(more_label, "More");
+    let StatusMenuEntry::Item {
+        action: sub_action,
+        label: sub_label,
+        ..
+    } = &children[0]
+    else {
+        panic!("expected Ping Sub child: {children:?}");
+    };
+    assert_eq!(sub_label, "Ping Sub");
+    let sub_action = *sub_action;
+
+    assert_eq!(tree[3], StatusMenuEntry::Separator);
+    let StatusMenuEntry::Item {
+        action: off_action,
+        enabled: off_enabled,
+        ..
+    } = &tree[4]
+    else {
+        panic!("expected disabled item: {tree:?}");
+    };
+    assert!(!*off_enabled);
+    let off_action = *off_action;
+
+    assert_eq!(tree[5], StatusMenuEntry::Separator);
+    let StatusMenuEntry::Item {
+        action: quit_action,
+        label: quit_label,
+        ..
+    } = &tree[6]
+    else {
+        panic!("expected Quit item: {tree:?}");
+    };
+    assert_eq!(*quit_action, StatusMenuAction::Quit);
+    assert_eq!(quit_label, "Quit");
+
+    // Invoking live leaf items dispatches their actions; disabled and stale actions are dropped.
+    assert!(p.status_menu_invoke(tray, open_action, 1.));
+    assert!(p.status_menu_invoke(tray, toggle_action, 2.));
+    assert!(p.status_menu_invoke(tray, sub_action, 3.));
+    assert!(
+        !p.status_menu_invoke(tray, off_action, 4.),
+        "disabled item refused"
+    );
+    assert!(
+        !p.status_menu_invoke(tray, StatusMenuAction::Node(9999, 9999), 5.),
+        "stale key refused"
+    );
+    assert_eq!(slot(&p, "log"), exact_plan::Value::from("open ping "));
+    assert_eq!(slot(&p, "on"), exact_plan::Value::Bool(true));
+    let updated = p.status_menu_tree(tray, Some("Quit")).unwrap();
+    let StatusMenuEntry::Item { checked, .. } = &updated[1] else {
+        panic!()
+    };
+    assert!(*checked, "tree reflects updated checked state");
+
+    assert!(p.status_menu_invoke(tray, StatusMenuAction::Quit, 6.));
+    assert!(p.take_status_exit());
+
+    // status-quit omits the host Quit row and refuses Quit invocation.
+    let no_quit = TRAY.replace(
+        "    column\n",
+        "    column -exact-menu-remove=\"status-quit\"\n",
+    );
+    let mut p2 = boot(&no_quit);
+    let tray2 = named(&p2, "tray");
+    let tree2 = p2.status_menu_tree(tray2, Some("Quit")).unwrap();
+    assert!(!tree2.iter().any(|e| matches!(
+        e,
+        StatusMenuEntry::Item {
+            action: StatusMenuAction::Quit,
+            ..
+        }
+    )));
+    assert!(!p2.status_menu_invoke(tray2, StatusMenuAction::Quit, 1.));
+}
