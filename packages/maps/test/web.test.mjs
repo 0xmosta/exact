@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { engineTests } from '../../../scripts/coverage.mjs';
-import { roster } from '../web/index.js';
+import { accessibleMarkerName, parseCssColor, roster } from '../web/index.js';
 
 for (const [longitude, zoom, dx, dy, expected] of [
   [-122.404, 15, 0, 0, -122.404],
@@ -211,3 +211,77 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     }
   });
 }
+
+test('badge CSS color parser and WCAG 2.5.3 accessible marker names (#2576)', () => {
+  expect(parseCssColor('#fff')?.light).toEqual({ r: 255, g: 255, b: 255, a: 1, css: '#fff' });
+  expect(parseCssColor('#11223380')?.light.a).toBeCloseTo(128 / 255, 5);
+  expect(parseCssColor('rgba(10, 20, 30, 0.5)')?.light).toEqual({ r: 10, g: 20, b: 30, a: 0.5, css: 'rgba(10, 20, 30, 0.5)' });
+  const ld = parseCssColor('light-dark(#eef2ff, #1e1b4b)');
+  expect(ld?.css).toBe('light-dark(#eef2ff, #1e1b4b)');
+  expect(ld?.light.r).toBe(0xee);
+  expect(ld?.dark.r).toBe(0x1e);
+  expect(parseCssColor('not-a-color')).toBeNull();
+  expect(parseCssColor('light-dark(#fff)')).toBeNull();
+  expect(accessibleMarkerName({ id: 'a', title: 'Ocean View Loft', badge: { label: '$249' } })).toBe('Ocean View Loft, $249');
+  expect(accessibleMarkerName({ id: 'a', title: '$249', badge: { label: '$249' } })).toBe('$249');
+  expect(accessibleMarkerName({ id: 'a', title: null, badge: { label: '$249' } })).toBe('$249');
+  expect(accessibleMarkerName({ id: 'a', title: null, badge: null })).toBe('a');
+});
+
+test('badged markers adapt live to color-scheme, stack by zIndex, and preserve part identity on pin<->badge swap (#2576)', async () => {
+  const browser = await suiteBrowser();
+  try {
+    const page = await mapPage(browser, { colorScheme: 'light' });
+    await page.addStyleTag({ content: ':root { color-scheme: light dark; }' });
+    const markers = [
+      { id: 'low', latitude: 0, longitude: 0, title: 'Ocean View Loft', zIndex: 5, badge: { label: '$249' } },
+      { id: 'high', latitude: 0, longitude: 0, title: 'Sky Suite', zIndex: 20, badge: { label: '$399', backgroundColor: 'light-dark(#eef2ff, #1e1b4b)', color: 'light-dark(#312e81, #e0e7ff)' } },
+      { id: 'empty', latitude: 0, longitude: 0.002, title: 'Fallback Pin', badge: { label: '   ' } },
+    ];
+    await page.evaluate(list => {
+      map.setProps({ latitude: '0', longitude: '0', zoomLevel: '15', markers: JSON.stringify(list), selected: '' });
+    }, markers);
+
+    const lowEl = page.locator('[data-marker="low"]');
+    const highEl = page.locator('[data-marker="high"]');
+    const emptyEl = page.locator('[data-marker="empty"]');
+    expect(await lowEl.getAttribute('aria-label')).toBe('Ocean View Loft, $249');
+    expect(await lowEl.locator('.pill-body').textContent()).toBe('$249');
+    expect(await emptyEl.locator('svg').count()).toBe(1);
+
+    // Clicking the overlapping coordinate hits the higher zIndex marker first.
+    const box = await highEl.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    expect(await page.evaluate(() => changes)).toEqual(['high']);
+    expect(await highEl.getAttribute('aria-pressed')).toBe('true');
+
+    // Switching colorScheme updates default & light-dark() pills live without re-setting markers.
+    const lightColors = await page.evaluate(() => ({
+      low: getComputedStyle(document.querySelector('[data-marker="low"] .pill-body')).backgroundColor,
+      high: getComputedStyle(document.querySelector('[data-marker="high"] .pill-body')).backgroundColor,
+    }));
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const darkColors = await page.evaluate(() => ({
+      low: getComputedStyle(document.querySelector('[data-marker="low"] .pill-body')).backgroundColor,
+      high: getComputedStyle(document.querySelector('[data-marker="high"] .pill-body')).backgroundColor,
+    }));
+    expect(darkColors.low).not.toBe(lightColors.low);
+    expect(darkColors.high).not.toBe(lightColors.high);
+
+    // State reports badges, and swapping a marker between badge and pin preserves the DOM element.
+    const keptNode = await page.evaluate(() => {
+      const before = map.part('low');
+      const state = map.implementation.state().maps[0];
+      map.setProps({
+        latitude: '0', longitude: '0', zoomLevel: '15', selected: '',
+        markers: JSON.stringify([{ id: 'low', latitude: 0, longitude: 0, title: 'Ocean View Loft' }]),
+      });
+      return { same: map.part('low') === before, badges: state.badges };
+    });
+    expect(keptNode.same).toBe(true);
+    expect(keptNode.badges.low).toEqual({ label: '$249', zIndex: 5 });
+    expect(keptNode.badges.high).toEqual({ label: '$399', zIndex: 20 });
+  } finally {
+    await browser.close();
+  }
+});

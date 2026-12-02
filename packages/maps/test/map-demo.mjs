@@ -121,5 +121,31 @@ if (host === 'web') {
       JSON.stringify(camera ?? r));
   }
 }
+// 7: structured text-pill badges select on the map and render in both light and dark scheme (#2576).
+{
+  const shotLight = resolve(out, `map-demo-badges-light-${host}${browser ? `-${browser}` : ''}.png`);
+  const shotDark = resolve(out, `map-demo-badges-dark-${host}${browser ? `-${browser}` : ''}.png`);
+  const r = drive([
+    'clock settle',
+    'tap toggle-badges',
+    'clock settle',
+    'tap map/ferry',
+    'clock +300',
+    'clock settle',
+    `screenshot ${shotLight}`,
+    'prefer prefers-color-scheme dark',
+    'clock settle',
+    `screenshot ${shotDark}`,
+    'tree',
+    'state extensions',
+    'logs',
+  ], platform);
+  const tree = r.find(x => Array.isArray(x?.nodes));
+  check('7: tapping badged marker ferry selects it', text(tree, 'selected') === 'Selected: ferry', text(tree, 'selected'));
+  check('7: badged selection increments picks', text(tree, 'picks').endsWith(': 1'), text(tree, 'picks'));
+  const m = maps(r);
+  if (host === 'web') check('7: state.extensions lists badge labels and zIndex', m?.[0]?.badges?.ferry?.label === '$24' && m?.[0]?.badges?.coit?.zIndex === 20, JSON.stringify(m));
+  console.log(`     badge screenshots: ${shotLight}, ${shotDark}`);
+}
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);

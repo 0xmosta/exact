@@ -5,7 +5,7 @@
 // came to rest (`moveend`). The buttons select a marker through the
 // `selected` prop, the non-gesture way to the same state.
 
-use MapCamera, MapMarker from "@exact/maps"
+use MapBadge, MapBadgeColors, MapCamera, MapMarker from "@exact/maps"
 
 // No pointer is a TV's remote: it pans the map, but has no pinch, so the
 // zoom has buttons there (LLP 1039).
@@ -15,7 +15,16 @@ shape Viewport
 component MapDemo
   resource viewport = exactViewport() as shape Viewport
   derive tv = viewport.pointer == "none"
-  derive stores = [MapMarker(id="ferry", latitude=37.7955, longitude=-122.3937, title=some("Ferry Building")), MapMarker(id="coit", latitude=37.8024, longitude=-122.4058, title=some("Coit Tower")), MapMarker(id="union", latitude=37.788, longitude=-122.4075, title=some("Union Square")), MapMarker(id="chinatown", latitude=37.7941, longitude=-122.4078, title=some("Dragon Gate"))]
+  state showBadges = false
+  derive ferryBadge = showBadges ? some(MapBadge(label="$24", backgroundColor=none, color=none, borderColor=none, selected=none)) : none
+  derive coitBadge = showBadges ? some(MapBadge(label="$18", backgroundColor=some("light-dark(#eef2ff, #1e1b4b)"), color=some("light-dark(#312e81, #e0e7ff)"), borderColor=some("light-dark(#6366f1, #818cf8)"), selected=some(MapBadgeColors(backgroundColor=some("light-dark(#4338ca, #6366f1)"), color=some("#ffffff"), borderColor=none)))) : none
+  derive chinatownBadge = showBadges ? some(MapBadge(label="4.9 ★", backgroundColor=none, color=none, borderColor=none, selected=none)) : none
+  derive stores = [
+    MapMarker(id="ferry", latitude=37.7955, longitude=-122.3937, title=some("Ferry Building"), badge=ferryBadge, zIndex=some(10)),
+    MapMarker(id="coit", latitude=37.8024, longitude=-122.4058, title=some("Coit Tower"), badge=coitBadge, zIndex=some(20)),
+    MapMarker(id="union", latitude=37.788, longitude=-122.4075, title=some("Union Square"), badge=none, zIndex=some(5)),
+    MapMarker(id="chinatown", latitude=37.7941, longitude=-122.4078, title=some("Dragon Gate"), badge=chinatownBadge, zIndex=some(15))
+  ]
   // The camera's zoom as the map last reported it, so the buttons zoom from
   // where a person's pinch left it.
   state zoom = 15
@@ -26,6 +35,8 @@ component MapDemo
     picks = picks + 1
   action choose(id: string)
     selected = id
+  action toggleBadges
+    showBadges = !showBadges
   action moved(c: MapCamera)
     zoom = c.zoom
   action zoomIn
@@ -33,23 +44,25 @@ component MapDemo
   action zoomOut
     zoom = max(3, round(zoom) - 1)
   view
-    main testId="map-demo" width="100%" height="100%" display="flex" flex-direction="column" background-color="#ffffff" color="#15171c" font-family="system-ui"
+    main testId="map-demo" width="100%" height="100%" display="flex" flex-direction="column" background-color="light-dark(#ffffff, #111318)" color="light-dark(#15171c, #f5f7fa)" font-family="system-ui"
       row flex-shrink=0 align-items="center" padding-left=16 padding-right=16 padding-top=12 padding-bottom=12
         text "Stores" flex=1 font-size=19 font-weight=600
-        text (selected == "" ? "No store selected" : "Selected: " + selected) testId="selected" aria-live="polite" font-size=14 color="#4a505c"
+        text (selected == "" ? "No store selected" : "Selected: " + selected) testId="selected" aria-live="polite" font-size=14 color="light-dark(#4a505c, #a4acb9)"
       exact-map testId="map" flex=1 min-height=0 width="100%" latitude=37.7946 longitude=-122.404 zoomLevel=zoom selected=selected markers=stores aria-label="Map of stores; the buttons below select a store without the map" change=pick moveend=moved
       row flex-shrink=0 gap=8 padding=12 flex-wrap="wrap"
-        button press=choose("ferry") testId="pick-ferry" padding=10 border-radius=8 background-color="#eef1f6"
+        button press=choose("ferry") testId="pick-ferry" padding=10 border-radius=8 background-color="light-dark(#eef1f6, #242934)"
           text "Ferry Building"
-        button press=choose("coit") testId="pick-coit" padding=10 border-radius=8 background-color="#eef1f6"
+        button press=choose("coit") testId="pick-coit" padding=10 border-radius=8 background-color="light-dark(#eef1f6, #242934)"
           text "Coit Tower"
-        button press=choose("union") testId="pick-union" padding=10 border-radius=8 background-color="#eef1f6"
+        button press=choose("union") testId="pick-union" padding=10 border-radius=8 background-color="light-dark(#eef1f6, #242934)"
           text "Union Square"
+        button press=toggleBadges testId="toggle-badges" padding=10 border-radius=8 background-color="light-dark(#eef1f6, #242934)"
+          text (showBadges ? "Pins" : "Prices")
         if tv
           view flex=1
-          button press=zoomOut disabled=(zoom <= 3) testId="zoom-out" aria-label="Zoom out" padding=10 border-radius=8 background-color="#eef1f6"
+          button press=zoomOut disabled=(zoom <= 3) testId="zoom-out" aria-label="Zoom out" padding=10 border-radius=8 background-color="light-dark(#eef1f6, #242934)"
             text "Zoom out −"
-          button press=zoomIn disabled=(zoom >= 19) testId="zoom-in" aria-label="Zoom in" padding=10 border-radius=8 background-color="#eef1f6"
+          button press=zoomIn disabled=(zoom >= 19) testId="zoom-in" aria-label="Zoom in" padding=10 border-radius=8 background-color="light-dark(#eef1f6, #242934)"
             text "Zoom in +"
-      text ("Pins selected on the map: " + picks.toString()) testId="picks" font-size=13 color="#4a505c" padding-left=12 padding-bottom=12
-      text ("Zoom: " + zoom.toString()) testId="zoom" font-size=13 color="#4a505c" padding-left=12 padding-bottom=12
+      text ("Pins selected on the map: " + picks.toString()) testId="picks" font-size=13 color="light-dark(#4a505c, #a4acb9)" padding-left=12 padding-bottom=12
+      text ("Zoom: " + zoom.toString()) testId="zoom" font-size=13 color="light-dark(#4a505c, #a4acb9)" padding-left=12 padding-bottom=12

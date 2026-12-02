@@ -77,5 +77,8 @@ build checks.
    touches (LLP 1133.021 §9 item 4): record it.
 4. **Lifecycle.** Leave the app and come back; rotate the phone. The map
    keeps its camera and markers.
-5. **A phone without Play services** (if one is at hand): the SDK's own
+5. **Badges.** Tap "Prices" to show pill markers (`$24`, `$18`, `4.9 ★`) beside
+   the Union Square pin. Toggle system dark theme and font size: badges adapt
+   without losing selection; TalkBack announces `<title>, <label>`.
+6. **A phone without Play services** (if one is at hand): the SDK's own
    message in the map's box.

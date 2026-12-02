@@ -179,4 +179,49 @@ class MapsLifecycleTest {
         assertEquals(0, next.current!!.sdk.moves)
         next.finish(restored)
     }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun badgeColorsNamesCacheKeysAndBitmapsAdaptToSchemeAndSelection() {
+        val ld = exact.maps.BadgeStyle.parseCssColor("light-dark(#eef2ff, #1e1b4b)")
+        assertNotNull(ld)
+        assertEquals(0xFFEEF2FF.toInt(), ld!!.resolve(night = false))
+        assertEquals(0xFF1E1B4B.toInt(), ld.resolve(night = true))
+        assertEquals(0x80112233.toInt(), exact.maps.BadgeStyle.parseCssColor("#11223380")!!.resolve(false))
+        assertEquals(0xFF112233.toInt(), exact.maps.BadgeStyle.parseCssColor("rgb(17, 34, 51)")!!.resolve(false))
+        assertNull(exact.maps.BadgeStyle.parseCssColor("not-a-color"))
+        assertNull(exact.maps.BadgeStyle.parseCssColor("light-dark(#fff)"))
+
+        assertEquals("Ocean View Loft, $249", exact.maps.BadgeStyle.accessibleName("Ocean View Loft", "$249", "m1"))
+        assertEquals("$249", exact.maps.BadgeStyle.accessibleName("$249", "$249", "m1"))
+        assertEquals("$249", exact.maps.BadgeStyle.accessibleName(null, "  $249\n", "m1"))
+        assertEquals("m1", exact.maps.BadgeStyle.accessibleName(null, "   ", "m1"))
+
+        val defaultBadge = exact.maps.BadgeSpec("$249", exact.maps.BadgeColorsSpec(null, null, null), null)
+        val lightKey = exact.maps.BadgeStyle.resolveKey(defaultBadge, selected = false, night = false, density = 2f, fontScale = 1f)
+        val darkKey = exact.maps.BadgeStyle.resolveKey(defaultBadge, selected = false, night = true, density = 2f, fontScale = 1f)
+        val selKey = exact.maps.BadgeStyle.resolveKey(defaultBadge, selected = true, night = false, density = 2f, fontScale = 1f)
+        val bigFontKey = exact.maps.BadgeStyle.resolveKey(defaultBadge, selected = false, night = false, density = 2f, fontScale = 1.4f)
+        assertNotEquals(lightKey, darkKey)
+        assertNotEquals(lightKey, selKey)
+        assertNotEquals(lightKey, bigFontKey)
+        assertNotEquals(lightKey.bg, darkKey.bg)
+        assertNotEquals(lightKey.bg, selKey.bg)
+
+        // Authored resting colors stay intact when selected with no explicit selected override (ring border instead).
+        val authored = exact.maps.BadgeSpec("$18", exact.maps.BadgeColorsSpec(ld, null, null), null)
+        val authoredRest = exact.maps.BadgeStyle.resolveKey(authored, selected = false, night = false, density = 2f, fontScale = 1f)
+        val authoredSel = exact.maps.BadgeStyle.resolveKey(authored, selected = true, night = false, density = 2f, fontScale = 1f)
+        assertEquals(authoredRest.bg, authoredSel.bg)
+        assertEquals(2f, authoredSel.borderWidthDp)
+
+        val lightBmp = exact.maps.BadgeStyle.renderBitmap(lightKey)
+        val darkBmp = exact.maps.BadgeStyle.renderBitmap(darkKey)
+        val selBmp = exact.maps.BadgeStyle.renderBitmap(selKey)
+        assertTrue("touch width >= 48dp", lightBmp.bitmap.width >= 96)
+        assertTrue("touch height >= 48dp", lightBmp.bitmap.height >= 96)
+        val cx = lightBmp.bitmap.width / 2
+        val cy = lightBmp.bitmap.height / 2
+        assertNotEquals("light vs dark pill center differs", lightBmp.bitmap.getPixel(cx, cy), darkBmp.bitmap.getPixel(cx, cy))
+        assertNotEquals("unselected vs selected pill center differs", lightBmp.bitmap.getPixel(cx, cy), selBmp.bitmap.getPixel(cx, cy))
+    }
 }
