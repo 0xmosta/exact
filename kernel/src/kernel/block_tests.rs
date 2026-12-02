@@ -1114,3 +1114,71 @@ fn an_em_size_on_a_hosted_readout_reads_the_bars() {
     k.compute_layout(1, OFFER).unwrap();
     assert_eq!(computed(&k, 4).font_size, 15.0, "no item: the page's");
 }
+
+/// The root font size, display scale and Bold Text a host set wait for the
+/// next commit, whose receipt names what they changed (LLP 1069.000 D3).
+/// What the host changes first resolves only the lengths that read it, at
+/// the sizes the last commit applied: a readout made a bar's item, a new bar
+/// font, a block taken back.
+#[test]
+fn what_a_host_sets_for_the_next_commit_waits_through_a_bar_items_claim() {
+    use crate::Dimension::Points;
+    let mut k = readout_page();
+    // 6 in the readout and 7 outside it are `2rem` wide, 7 under a hairline
+    let hairline = [
+        (StyleId::Width, t("2rem")),
+        (StyleId::BorderWidthTop, t("-exact-hairline")),
+        (StyleId::BorderStyleTop, t("solid")),
+    ];
+    let mut ops = Vec::from(view(7, NodeType::View, &hairline));
+    ops.extend(view(8, NodeType::View, &[(StyleId::FontSize, t("10cqw"))]));
+    ops.push(style(6, &[(StyleId::Width, t("2rem"))]));
+    ops.extend([children(3, [4, 6, 8]), children(1, [2, 7])]);
+    k.apply(0, 2, &ops).unwrap();
+    bar_font(&mut k, 17.0, 500);
+    k.set_host_cover(2, Some(HostCover::Bar)).unwrap();
+    k.set_host_block(3, is(300.0, 44.0)).unwrap();
+    k.compute_layout(1, OFFER).unwrap();
+    assert_eq!(computed(&k, 8).font_size, 30.0, "a tenth of its block");
+    let slot = |k: &Kernel, id| k.arena.slot_of(id).unwrap();
+    let lengths = |k: &Kernel| {
+        let rem = [6, 7].map(|id| k.arena.style(slot(k, id)).width.clone());
+        (rem, k.arena.style(slot(k, 7)).border_widths()[0])
+    };
+    let waits = |k: &mut Kernel, px: f32, scale: f32, change: &dyn Fn(&mut Kernel)| {
+        let before = lengths(k);
+        assert!(k.set_root_font_size(px).unwrap());
+        assert!(k.set_display_scale(scale).unwrap());
+        change(k);
+        assert_eq!(lengths(k), before, "as the last commit left them");
+        let receipt = k.apply(0, k.epoch() + 1, &[]).unwrap();
+        let rem = Points(2.0 * px);
+        assert_eq!(lengths(k), ([rem.clone(), rem], 1.0 / scale));
+        for id in [6, 7] {
+            let key = k.arena.key(slot(k, id));
+            assert!(receipt.touched.contains(&key), "{id} published at {px}");
+        }
+        assert!(receipt.layout_invalidated);
+        receipt
+    };
+    waits(&mut k, 20.0, 2.0, &|k| {
+        crate::txn::relative::RESOLVED.set(0);
+        k.set_bar_item(3, true).unwrap();
+        let resolved = crate::txn::relative::RESOLVED.get();
+        assert_eq!(resolved, 1, "6 alone, whose `2em` reads the bar's size");
+        assert_eq!(computed(k, 6).font_size, 34.0, "2em of the bar's 17");
+    });
+    let bold = waits(&mut k, 24.0, 3.0, &|k| {
+        assert!(k.set_bold_text(true));
+        bar_font(k, 20.0, 500);
+        assert_eq!(computed(k, 6).font_size, 40.0, "2em of the bar's 20");
+        assert_eq!(computed(k, 4).font_weight, 500, "Bold Text waits too");
+    });
+    assert_eq!(computed(&k, 4).font_weight, 700);
+    assert!(bold.touched.contains(&k.arena.key(slot(&k, 4))));
+    k.set_bar_item(3, false).unwrap();
+    waits(&mut k, 16.0, 1.0, &|k| {
+        k.set_host_block(3, None).unwrap();
+        assert_eq!(computed(k, 8).font_size, 80.0, "of the viewport again");
+    });
+}

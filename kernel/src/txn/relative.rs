@@ -59,7 +59,7 @@ impl Slots {
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static RESOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static RESOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) fn before_prop(arena: &NodeArena, slot: u32) -> Option<f32> {
@@ -113,6 +113,28 @@ fn font_basis(arena: &NodeArena, slot: u32) -> f32 {
 }
 
 pub(crate) fn resolve(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    touched: &mut Vec<NodeKey>,
+    receipt: &mut CommitReceipt,
+) {
+    host_facts(arena, layout, touched, receipt);
+    queued(arena, layout, touched, receipt);
+}
+
+/// Resolves the queued rows between commits, after the host changes a block,
+/// a bar item or the environment they read, and returns whether layout is
+/// owed. The root font size, display scale and Bold Text the host set wait
+/// for the next commit, whose receipt names the nodes they change.
+pub(crate) fn resolve_queued(arena: &mut NodeArena, layout: &mut dyn LayoutMirror) -> bool {
+    let mut receipt = CommitReceipt::default();
+    queued(arena, layout, &mut Vec::new(), &mut receipt);
+    receipt.layout_invalidated
+}
+
+/// Applies the root font size, display scale and Bold Text the host set
+/// since the last commit.
+fn host_facts(
     arena: &mut NodeArena,
     layout: &mut dyn LayoutMirror,
     touched: &mut Vec<NodeKey>,
@@ -221,6 +243,14 @@ pub(crate) fn resolve(
             touched.push(arena.key(slot));
         }
     }
+}
+
+fn queued(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    touched: &mut Vec<NodeKey>,
+    receipt: &mut CommitReceipt,
+) {
     if arena.relative.queue.is_empty() {
         return;
     }

@@ -1039,8 +1039,7 @@ impl Kernel {
         if queued {
             let mut unmirrored = crate::layout::Unmirrored;
             let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
-            let mut receipt = crate::CommitReceipt::default();
-            crate::txn::relative::resolve(&mut self.arena, layout, &mut Vec::new(), &mut receipt);
+            crate::txn::relative::resolve_queued(&mut self.arena, layout);
         }
     }
 
@@ -1082,8 +1081,7 @@ impl Kernel {
         let mut unmirrored = crate::layout::Unmirrored;
         let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
         crate::arena::bar_text::bar_type_changed(&mut self.arena, layout, slot);
-        let mut receipt = crate::CommitReceipt::default();
-        crate::txn::relative::resolve(&mut self.arena, layout, &mut Vec::new(), &mut receipt);
+        crate::txn::relative::resolve_queued(&mut self.arena, layout);
     }
 
     /// `slot`'s block root styled again, as its block or what is above it

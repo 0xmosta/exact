@@ -328,18 +328,11 @@ impl Kernel {
                 controls_dirty = true;
             }
         }
-        let mut relative_receipt = CommitReceipt::default();
         for &slot in &viewport_users {
             self.arena.relative.invalidate(slot);
         }
-        if control_changed || !viewport_users.is_empty() {
-            txn::relative::resolve(
-                &mut self.arena,
-                layout,
-                &mut Vec::new(),
-                &mut relative_receipt,
-            );
-        }
-        Ok(!users.is_empty() || controls_dirty || relative_receipt.layout_invalidated)
+        let resolved = (control_changed || !viewport_users.is_empty())
+            && txn::relative::resolve_queued(&mut self.arena, layout);
+        Ok(!users.is_empty() || controls_dirty || resolved)
     }
 }
