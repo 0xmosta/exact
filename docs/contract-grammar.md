@@ -2158,10 +2158,13 @@ as typing is. The commands are `bold`, `italic`, `code`, `strike`, `link` (the
 argument is the URL), `heading` (`"1"` to `"6"`), `bullet`, `ordered`, `task`,
 `toggleTask`, `quote`, `codeblock`, `footnote`, `figure` (the argument is the
 media `src`), `indent`, `outdent` and `newline`; another name, or a missing
-argument, changes nothing. A toolbar button takes `retainFocus=true`, so a press
-leaves the editor focused and its selection where it was (on the Mac a click on any
-button does, and on iOS a tap on one does, as UIKit's buttons do; the attribute is
-what says it for the web).
+argument, changes nothing. `retainFocus=true` keeps a pointer press on the
+element or any descendant under it from moving focus (inputs, textareas and
+selects inside still take focus when clicked), so putting `retainFocus=true` on
+a toolbar container covers every button in it without repeating the attribute.
+On macOS and iOS a click or tap on a button already leaves focus where it was;
+on the web and painted hosts (Linux, Windows, Android) clicking a button without
+`retainFocus=true` focuses it.
 
 The editor's `select` hands its action a `MarkdownSelection` when the selection
 or the source changes: `formats`, space-separated (the inline command names,

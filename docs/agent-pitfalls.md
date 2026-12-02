@@ -1401,6 +1401,14 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   it in a `key=` handler. And Shift is part of the shortcut: `n` is the unshifted
   key, a capital `N` is `Shift+N`, so write `aria-keyshortcuts="Shift+N"` for it (in
   a terminal too, where a typed capital is reported as `Shift+N`).
+- **Plain `Enter` or `Space` activates the last clicked button instead of
+  another button's `aria-keyshortcuts`.** On the web and painted hosts (Linux,
+  Windows, Android), clicking a button focuses it; while focus stays on a button
+  or other control that `Enter` or `Space` activates, those keys activate that
+  control rather than firing another button's `aria-keyshortcuts="Enter"` or
+  `"Space"`. Put `retainFocus=true` on the button or on an ancestor container
+  (such as a toolbar row): it applies to the element and everything under it,
+  while text inputs inside still take focus. (expo/exact#2592.)
 - **A `Meta` shortcut does nothing on Windows.** Every host matches a chord as
   written, and on Windows `Meta` is the Windows key, whose chords the shell takes
   (Win+N is Notification Center), so `"Meta+N"` alone never fires there. List the

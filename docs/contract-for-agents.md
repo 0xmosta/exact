@@ -3932,8 +3932,9 @@ mediasession has "nexttrack"`; `state mediaSession` is the whole record.
 ### Markdown editing and colour
 
 A Markdown editor is a `textarea` with `markup="markdown"`; a `text` with it is
-the reader (one node; the value stays the source string). Its toolbar is
-`retainFocus` buttons calling `format(id, command[, argument])`, and its
+the reader (one node; the value stays the source string). Its toolbar uses
+`retainFocus=true` (on each button, or once on an ancestor container) calling
+`format(id, command[, argument])`, and its
 `select` event hands an action the formats at the selection, for active states
 ([Markdown](contract-grammar.md#markdown-markup-format-select): the commands and
 the `MarkdownSelection` fields):
