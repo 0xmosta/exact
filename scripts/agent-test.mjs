@@ -21,6 +21,7 @@ import { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch
 export { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch-facts.mjs';
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
+import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
 import { onThisMachine, serverUrl } from './app-server.mjs';
 import { backendOrigin } from '../js/bake/src/typescript.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
@@ -169,6 +170,17 @@ async function paintExpectation(s, st, file) {
   if (bytes.every((v, i) => Math.abs(v - expected[i]) <= st.tolerance)) return null;
   const actual = '#' + bytes.map(b => b.toString(16).padStart(2, '0')).join('');
   return `"${st.target}" at (${st.x}, ${st.y}) is ${actual}, expected ${st.color} within ${st.tolerance} per channel`;
+}
+
+/** Touch mode for an iOS authored test: drags, swipes, and apps with Apple native views open XCTest (`drag`) before launch so native-view taps route through real touches without switching presentation mode (#2722). */
+export function iosTestTouch(host, touch, steps, selected) {
+  if (touch !== 'agent') return touch;
+  if (!['ios', 'host-ios'].includes(host)) return 'agent';
+  const dragged = (list) => list.some((st) => st.op === 'drag' || (st.op === 'tap' && st.form === 'swipe') || (st.steps && dragged(st.steps)));
+  const nativeViews = Boolean(selected?.dir && existsSync(moduleDirectory(selected.dir, 'ios')))
+    || moduleRoster(selected?.manifest?.modules).tagsFor('ios').length > 0
+    || Boolean(selected?.manifest?.hatches?.ios?.length);
+  return dragged(steps) || nativeViews ? 'drag' : 'agent';
 }
 
 /** A press on a disabled control does nothing, and each host said so its own way (the web's silently, a native one in the words of the view
@@ -864,10 +876,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       Object.assign(fresh, fixture, { EXACT_AGENT_STORED: JSON.stringify(stored) });
     }
     const heads = await Promise.all(shared.map((o) => backendHead(o)));
-    // An authored drag uses XCTest on iOS, as does a swipe, a flick (LLP 1057.001 §8.3). Other taps opt in with `--touch platform` (LLP 1080.000 §11).
-    const dragged = (steps) => steps.some((st) => st.op === 'drag' || (st.op === 'tap' && st.form === 'swipe') || (st.steps && dragged(st.steps)));
-    const drags = ['ios', 'host-ios'].includes(host) && dragged(t.steps);
-    const fingers = touch !== 'agent' ? touch : drags ? 'drag' : 'agent';
+    // An authored drag, swipe, or tap on an app's own Apple native view uses XCTest on iOS (LLP 1057.001 §8.3, #2722). Other taps opt in with `--touch platform` (LLP 1080.000 §11).
+    const fingers = iosTestTouch(host, touch, t.steps, selected);
     // The date a relaunch starts at: this launch's date at the clock's zero plus the virtual time the test has reached
     // (every `clock +N`, settle and timer), as the runner reports it; whole milliseconds, which every host takes.
     const first = facts.epoch; // the test's launch date, which a `reload` moves `facts.epoch` on from

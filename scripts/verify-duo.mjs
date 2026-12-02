@@ -258,7 +258,7 @@ export async function duoLeg({
 /** Run the iPhone Duo leg in a separate child process in parallel with the Phone leg when no owned server is running
  *  and Phone and Duo are distinct simulators. Returns `null` when the caller should fall back to sequential `onDuo`,
  *  or `{ device, udid, promise, stop }`. */
-export function startParallelDuo({ app, pick, remember = false, chosen: preChosen = null, shots, selectedFiles = null, accept = [], phoneUdid = null }) {
+export function startParallelDuo({ app, pick, remember = false, chosen: preChosen = null, shots, selectedFiles = null, accept = [], phoneUdid = null, touch = null }) {
   const chosen = preChosen ?? resolveDuoChoice({ pick, app: app.id, dir: app.dir, phoneUdid, remember });
   if (!chosen.dev) return { device: null, promise: Promise.resolve(chosen), stop() {} };
   if (!phoneUdid || chosen.dev.udid === phoneUdid) return null;
@@ -277,7 +277,7 @@ export function startParallelDuo({ app, pick, remember = false, chosen: preChose
     mkdirSync(shots, { recursive: true });
     // Pass the resolved device directly so the worker never re-resolves the UDID as a name query.
     const pinned = { dev: { udid: chosen.dev.udid, name: chosen.dev.name, state: chosen.dev.state } };
-    writeFileSync(cfgPath, JSON.stringify({ appSelector: app.selector, appDir: app.dir, chosen: pinned, shots, selectedFiles, accept }));
+    writeFileSync(cfgPath, JSON.stringify({ appSelector: app.selector, appDir: app.dir, chosen: pinned, shots, selectedFiles, accept, ...(touch ? { touch } : {}) }));
     const workerScript = fileURLToPath(import.meta.url);
     const env = { ...process.env, EXACT_SIM: chosen.dev.udid, EXACT_SIM_NO_REMEMBER: '1', EXACT_APP_DIR: app.dir };
     child = spawn(process.execPath, [workerScript, '--worker', cfgPath, '--out', outPath], {
@@ -342,7 +342,7 @@ async function workerMain(argv) {
     for (const [i, file] of files.entries()) {
       const rel = relative(cfg.appDir, file);
       const label = rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : file;
-      await runTests({ host: 'ios', file, app: cfg.appSelector, storage: `verify-duo${i}`, replayShots: resolve(cfg.shots, 'duo', String(i)), chrome: 'platform',
+      await runTests({ host: 'ios', file, app: cfg.appSelector, storage: `verify-duo${i}`, replayShots: resolve(cfg.shots, 'duo', String(i)), chrome: 'platform', ...(cfg.touch ? { touch: cfg.touch } : {}),
         atEnd: (t, { name, failures }) => atScreen(t, name, failures.length ? null : undefined),
         atResult: (t) => atResult(t.failures.length ? { name: t.name, file: label, index: t.index, failures: t.failures } : null) });
     }

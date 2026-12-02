@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { openTouches, iosTouchInput, springboard, withAccessibilityLock, withAccessibilityRuntime } from '../host/apple/touches.mjs';
+import { openTouches, iosTouchInput, realTap, springboard, withAccessibilityLock, withAccessibilityRuntime } from '../host/apple/touches.mjs';
 import { coreDeviceAvailable, coreDeviceTurn, foldTaken, hasSimulatorHinge, hingeHelper, partialFoldDisplay, rotateSimulator, simulatorTurns } from './duo/hinge.mjs';
 import { nativeKey } from './agent-keys.mjs';
 import { activateIOS, backgroundIOS, jsonLines, hangup, waitAtMost, bootRefusal, simulatorConsole, REPLY_MS } from './agent-wire.mjs';
@@ -444,6 +444,9 @@ async function openIOSOwned({ a, bundle, id, dev, plan, size, extra, session, ho
                               ...(opts.image ? { image: opts.image } : {}),
                               ...guest,
                             });
+        if (kind === 'press' && r.nativeView && touches) {
+          return realTap({ ask, touches, id, rel: opts.at, abandon: why => lines.fail(why) });
+        }
         if (r.error) throw new Error(r.error);
         return r;
       },
