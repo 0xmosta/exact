@@ -1,5 +1,4 @@
 #if os(iOS)
-import Network
 import UIKit
 import XCTest
 @testable import ExactKit
@@ -37,7 +36,7 @@ final class TouchActionIOSTests: XCTestCase {
     }
 
     private func checkPolicy(in scene: UIWindowScene, authored: String? = nil) throws {
-        let touches = try Touches(self)
+        let touches = try TouchRunner(self)
         defer { touches.connection.cancel() }
         let controller = UIViewController(), window = UIWindow(windowScene: scene)
         window.frame = scene.screen.bounds
@@ -129,42 +128,6 @@ final class TouchActionIOSTests: XCTestCase {
         @objc func frame() { frames += 1 }
         @objc func pan(_ gesture: UIPanGestureRecognizer) {
             if gesture.state == .began { begins += 1 }
-        }
-    }
-
-    private final class Touches {
-        let connection: NWConnection
-        let test: XCTestCase
-        init(_ test: XCTestCase) throws {
-            self.test = test
-            let env = ProcessInfo.processInfo.environment
-            let port = try XCTUnwrap(env["EXACT_TOUCH_PORT"].flatMap(UInt16.init).flatMap(NWEndpoint.Port.init(rawValue:)))
-            connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
-            connection.start(queue: .main)
-            _ = try ask(["token": try XCTUnwrap(env["EXACT_TOUCH_TOKEN"]), "app": try XCTUnwrap(Bundle.main.bundleIdentifier)])
-        }
-        func ask(_ request: [String: Any]) throws -> [String: Any] {
-            var reply: [String: Any]?, failure: Error?, bytes = Data()
-            var data = try JSONSerialization.data(withJSONObject: request)
-            data.append(10)
-            connection.send(content: data, completion: .contentProcessed { if let error = $0 { failure = error } })
-            func receive() {
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, ended, error in
-                    if let data { bytes.append(data) }
-                    if let end = bytes.firstIndex(of: 10) {
-                        do { reply = try JSONSerialization.jsonObject(with: bytes.prefix(upTo: end)) as? [String: Any] }
-                        catch { failure = error }
-                    } else if let error { failure = error }
-                    else if ended { failure = NSError(domain: "TouchAction", code: 1, userInfo: [NSLocalizedDescriptionKey: "XCTest touch runner disconnected"]) }
-                    else { receive() }
-                }
-            }
-            receive()
-            test.waitFor("XCTest answers \(request["op"] ?? "hello")", cap: 150) { reply != nil || failure != nil }
-            if let failure { throw failure }
-            let result = try XCTUnwrap(reply)
-            XCTAssertNil(result["error"], "\(result)")
-            return result
         }
     }
 }

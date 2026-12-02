@@ -20,6 +20,10 @@ final class TouchRunner {
         _ = try ask(["token": try XCTUnwrap(env["EXACT_TOUCH_TOKEN"]), "app": try XCTUnwrap(Bundle.main.bundleIdentifier)])
     }
 
+    /// Hangs up as the test lets the runner go, a throw included: the runner serves one connection at a time and
+    /// takes the next test's only once this one closes, which releasing an `NWConnection` does not do.
+    deinit { connection.cancel() }
+
     /// `point` in `window`'s scene as a request names it: in the scene and
     /// in the screen's fixed space, on its display.
     static func aim(_ point: CGPoint, in window: UIWindow) throws -> [String: Any] {
@@ -34,6 +38,8 @@ final class TouchRunner {
     /// Sends `request` and returns what waits for its answer: a test acts while the gesture plays, the main run loop
     /// turning as it waits for what it acts on.
     func begin(_ request: [String: Any]) throws -> () throws -> [String: Any] {
+        // The reads hold the connection, not the runner, so a runner let go mid-read still hangs up
+        let connection = connection
         var reply: [String: Any]?, failure: Error?, bytes = Data()
         var data = try JSONSerialization.data(withJSONObject: request)
         data.append(10)
@@ -50,7 +56,8 @@ final class TouchRunner {
             }
         }
         receive()
-        return { [test] in
+        // The wait holds the runner, so the session lasts until its answer
+        return { [self] in
             test.waitFor("XCTest answers \(request["op"] ?? "hello")", cap: 150) { reply != nil || failure != nil }
             if let failure { throw failure }
             let result = try XCTUnwrap(reply)
