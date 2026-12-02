@@ -3,6 +3,7 @@
 // LLP 1042 §9). An app's composition links this module when its plan has a
 // `video` or `audio` element or asks for picture in picture, and installs it
 // before any session is made; the core reaches it only through `MediaLink`.
+import ExactAudioHost
 import ExactKit
 import ExactHeavyLeaves
 
@@ -11,7 +12,7 @@ public enum ExactVideo {
         ExactHeavyLeaves.install()
         MediaLink.makeVideo = { VideoView(owner: $0) }
         #if os(iOS) || os(tvOS)
-        MediaLink.claimsAudioSession()
+        AudioSession.claim()
         #endif
         MediaLink.pictureCommand = { presenter, name, args in
             if name == "requestPictureInPicture" { presenter.pictureInPicture(args) } else { PictureInPictureHost.exit(presenter.session) }

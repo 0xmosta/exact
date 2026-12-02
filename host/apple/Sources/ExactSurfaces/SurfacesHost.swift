@@ -7,6 +7,7 @@ import UIKit
 import AppKit
 #endif
 import CExact
+import ExactAudioHost
 import ExactKit
 
 public enum ExactSurfaces {
@@ -14,7 +15,7 @@ public enum ExactSurfaces {
         SurfacesLink.installed = SurfacesHost()
         // A canvas's audio claims the audio session.
         #if os(iOS) || os(tvOS)
-        MediaLink.claimsAudioSession()
+        AudioSession.claim()
         #endif
     }
 }

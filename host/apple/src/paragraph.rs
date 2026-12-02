@@ -36,25 +36,42 @@ impl<D: DataSource> Host<D> {
     /// title, likewise: its face, read through `exact_press_face`
     /// (LLP 1069.011 D5).
     pub(super) fn option_part(&self, id: ViewId) -> bool {
+        self.option_owner(id).is_some()
+    }
+
+    /// The owning `Control` of a viewless `option` or button-content node, if
+    /// `id` is one. Used so creating a new control's children in the same batch
+    /// does not mark `batch.controls` and force a full control/navigation sync.
+    pub(super) fn option_owner(&self, id: ViewId) -> Option<ViewId> {
         let kernel = self.runner.kernel();
         let mut at = kernel.node(id);
         while let Some(node) = at {
             if node.node_type == NodeType::Text && exact_kernel::control::is_option(&node) {
-                return true;
+                let mut up = node.parent;
+                while let Some(pid) = up {
+                    let Some(p) = kernel.node(pid) else { break };
+                    if p.node_type == NodeType::Control {
+                        return Some(pid);
+                    }
+                    up = p.parent;
+                }
+                return Some(id);
             }
-            let parent = node.parent.and_then(|p| kernel.node(p));
-            if parent.as_ref().is_some_and(|p| {
-                exact_kernel::ControlKind::of(p.node_type, p.props)
+            let parent_id = node.parent;
+            let parent = parent_id.and_then(|p| kernel.node(p));
+            if let (Some(pid), Some(p)) = (parent_id, parent.as_ref()) {
+                if exact_kernel::ControlKind::of(p.node_type, p.props)
                     == Some(exact_kernel::ControlKind::Button)
-            }) {
-                return true;
+                {
+                    return Some(pid);
+                }
             }
             if node.node_type != NodeType::Text {
-                return false;
+                return None;
             }
             at = parent;
         }
-        false
+        None
     }
 
     /// A drawn face's box (a title's avatar, LLP 1075.003 §9.10): a View
@@ -430,8 +447,10 @@ impl<D: DataSource> Host<D> {
             self.svg.handlers(id, events.contains(&EventKind::Press));
             return;
         }
-        if self.option_part(id) {
-            batch.controls = true;
+        if let Some(owner) = self.option_owner(id) {
+            if !batch.creates(owner) {
+                batch.controls = true;
+            }
             let key = self.runner.kernel().node(id).expect("live").key;
             self.keys.insert(key, id);
             self.viewless_hatch(id, "an option's content is its control's, not a view");
@@ -529,9 +548,11 @@ impl<D: DataSource> Host<D> {
         if self.svg.element(self.runner.kernel(), id).is_some() {
             return;
         }
-        if self.option_part(id) {
-            // Its control reads it from the kernel: say so, as no op will.
-            batch.controls = true;
+        if let Some(owner) = self.option_owner(id) {
+            if !batch.creates(owner) {
+                // Its control reads it from the kernel: say so, as no op will.
+                batch.controls = true;
+            }
             return;
         }
         self.queue_layout(id);

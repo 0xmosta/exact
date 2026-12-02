@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVFoundation
 import XCTest
+@testable import ExactAudioHost
 @testable import ExactKit
 
 final class AudioSessionStateIOSTests: XCTestCase {

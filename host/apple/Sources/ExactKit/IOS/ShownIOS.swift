@@ -110,7 +110,7 @@ extension Presenter {
     /// the view; otherwise, an animation open or not, with UIKit's animations
     /// off, so that it appears where it is laid out.
     package func moveOrPlace(_ view: @autoclosure () -> NodeView?, _ change: () -> Void) {
-        if Presenter.animationMayBeOpen, view().map(showed) == true { return change() }
+        if !Presenter.animationMayBeOpen || view().map(showed) == true { return change() }
         UIView.performWithoutAnimation(change)
     }
 
@@ -133,6 +133,7 @@ extension NodeView {
     /// `Presenter.moveOrPlace`: a view `new` under it, made or put there
     /// since the last frame, takes its place at once.
     package func moveOrPlace(new: Bool = false, _ change: () -> Void) {
+        guard Presenter.animationMayBeOpen else { return change() }
         guard let presenter else { return UIView.performWithoutAnimation(change) }
         presenter.moveOrPlace(new ? nil : self, change)
     }

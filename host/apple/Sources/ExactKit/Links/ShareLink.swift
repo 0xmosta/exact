@@ -16,8 +16,6 @@ import UIKit
 package protocol ShareHosting: AnyObject {
     /// `share(title, text, url, files)`, from the input on `source`.
     func share(_ session: ExactSession, _ args: [Any], source: UInt32?)
-    /// `showFile(path, title=)` (LLP 1069.012), from the input on `source`.
-    func showFile(_ session: ExactSession, _ args: [Any], source: UInt32?)
     /// Before the boot: a received share becomes the launch location.
     func claimCold(_ session: ExactSession)
     /// Once storage is configured: the cold share's files land, and the
@@ -59,9 +57,6 @@ package final class NoShare: ShareHosting {
     package init() {}
     package func share(_ session: ExactSession, _ args: [Any], source: UInt32?) {
         session.log("share: refused: this build links no share sheet")
-    }
-    package func showFile(_ session: ExactSession, _ args: [Any], source: UInt32?) {
-        session.log("showFile: refused: this build links no file preview")
     }
     package func claimCold(_ session: ExactSession) {}
     package func land(_ session: ExactSession) {}
@@ -113,4 +108,54 @@ package enum ShareLink {
 extension ExactSession {
     /// Sharing, or none.
     var shareHost: any ShareHosting { ShareLink.installed ?? NoShare() }
+    /// File preview (`showFile`), or none.
+    var showFileHost: any ShowFileHosting { ShowFileLink.installed ?? NoShowFile() }
+}
+
+/// What a session asks of `showFile(path, title=)` (LLP 1069.012), provided by
+/// `ExactShowFile` (roster `show_file`) so Quick Look's frameworks are linked
+/// only into builds whose plans preview files.
+package protocol ShowFileHosting: AnyObject {
+    func showFile(_ session: ExactSession, _ args: [Any], source: UInt32?)
+    func sessionDestroyed(_ session: ExactSession)
+    #if EXACT_AGENT
+    func answered(_ session: ExactSession, _ reply: [String: Any])
+    #if os(iOS)
+    func agentBack(_ session: ExactSession) -> Bool
+    func arriving(_ session: ExactSession) -> Bool
+    #endif
+    #endif
+}
+
+/// No Quick Look preview: under the agent's substituted holds, forwards the
+/// command ruling to the runner without presenting UI; otherwise refuses.
+package final class NoShowFile: ShowFileHosting {
+    package init() {}
+    package func showFile(_ session: ExactSession, _ args: [Any], source: UInt32?) {
+        if PageFacts.substituted && ExactEnv.agentPaints {
+            var request: [String: Any] = ["command": "showFile", "agent": true]
+            #if os(tvOS)
+            request["available"] = false
+            #endif
+            if let path = args.first as? String { request["path"] = path }
+            if args.count > 1, let title = args[1] as? String { request["title"] = title }
+            if let source { request["source"] = source }
+            _ = session.runtime.command(request)
+            return
+        }
+        session.log("showFile: refused: this build links no file preview")
+    }
+    package func sessionDestroyed(_ session: ExactSession) {}
+    #if EXACT_AGENT
+    package func answered(_ session: ExactSession, _ reply: [String: Any]) {}
+    #if os(iOS)
+    package func agentBack(_ session: ExactSession) -> Bool { false }
+    package func arriving(_ session: ExactSession) -> Bool { false }
+    #endif
+    #endif
+}
+
+/// The slot `ExactShowFile.install()` sets before any session is made.
+package enum ShowFileLink {
+    package static var installed: (any ShowFileHosting)?
 }

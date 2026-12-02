@@ -92,6 +92,21 @@ package final class Owner: @unchecked Sendable {
     /// owner again; otherwise its resize is refused while the view has moved.
     package var isServingMain: Bool { Thread.isMainThread && serving > 0 }
 
+    /// Serve any pending `callMain` requests from `exact.owner` without blocking.
+    /// Called at launch checkpoints so speculative background boot does not stall
+    /// on main-thread UIKit measurements while UIKit constructs the scene and window.
+    package func drainMainCalls() {
+        guard Thread.isMainThread else { return }
+        while true {
+            lock.lock()
+            let call = mailbox.first(where: { $0.state == 0 })
+            if let call { claim(call) }
+            lock.unlock()
+            guard let call else { return }
+            serve(call)
+        }
+    }
+
     private func run() {
         while true {
             work.wait()

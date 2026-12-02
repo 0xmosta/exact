@@ -74,17 +74,17 @@ macro_rules! host {
         /// First statement of main; a prewarmed process reads and sends nothing.
         #[no_mangle]
         pub extern "C" fn exact_preloads_begin(prewarm: u32) {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::begin(prewarm != 0, $new); }
+            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::begin_plan(prewarm != 0, $plan, $new); }
         }
         /// The app delegate initializer, including after prewarming.
         #[no_mangle]
         pub extern "C" fn exact_preloads_launched() {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::launched($new); }
+            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::launched_plan($plan, $new); }
         }
         /// A foreground launch known to have been opened by a person.
         #[no_mangle]
         pub extern "C" fn exact_preloads_opened() {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::opened($new); }
+            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::opened_plan($plan, $new); }
         }
         /// Number of definitions in the launch marks.
         #[no_mangle]
@@ -314,10 +314,10 @@ macro_rules! host {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, true, |b, _| b.location_of(len), |n| n)
         }
 
-        /// The first root's literal viewport-fit, read before boot. Zero len selects the bake.
+        /// The first root's launch viewport flags (bit 0: cover, bit 1: navigation root).
         #[no_mangle]
         pub extern "C" fn exact_plan_covers_viewport(rt: u32, len: usize) -> u32 {
-            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| u32::from(b.plan_covers_viewport(len, $plan)), |_| 0)
+            $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| b.plan_launch_viewport_flags(len, $plan), |_| 0)
         }
 
         /// Derive a declared protocol handler location from href, scheme and template.

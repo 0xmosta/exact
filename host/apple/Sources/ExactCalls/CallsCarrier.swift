@@ -8,6 +8,7 @@
 #if os(iOS)
 import AVFoundation
 import CallKit
+import ExactAudioHost
 import ExactKit
 import Foundation
 import OSLog

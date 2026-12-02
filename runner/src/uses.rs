@@ -266,11 +266,16 @@ pub enum Capability {
     /// Host-owned CallKit & PushKit carrier on iOS (LLP 1133.033 D9, D12):
     /// linked when `device.calls` or `device.calls-push` is granted.
     Calls,
+    /// `showFile(path, title=)` (LLP 1069.012): Apple's Quick Look preview
+    /// (`QuickLook` / `QuickLookUI`), linked separately from
+    /// [`Capability::Share`] so links and `share(…)` do not pull Quick Look's
+    /// framework closure into launch. Native only ([`apple_uses`]).
+    ShowFile,
 }
 
 impl Capability {
     /// Every capability, in bit order.
-    pub const ALL: [Capability; 64] = [
+    pub const ALL: [Capability; 65] = [
         Capability::Markdown,
         Capability::Motion,
         Capability::Collections,
@@ -335,6 +340,7 @@ impl Capability {
         Capability::DragOut,
         Capability::DragIn,
         Capability::Calls,
+        Capability::ShowFile,
     ];
 
     /// The name an entry, a refusal and a report use.
@@ -404,6 +410,7 @@ impl Capability {
             Capability::DragOut => "drag_out",
             Capability::DragIn => "drag_in",
             Capability::Calls => "calls",
+            Capability::ShowFile => "show_file",
         }
     }
 
@@ -413,14 +420,14 @@ impl Capability {
         Capability::ALL.into_iter().find(|c| c.name() == name)
     }
 
-    const fn bit(self) -> u64 {
+    const fn bit(self) -> u128 {
         1 << self as u32
     }
 }
 
 /// A set of capabilities.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Uses(u64);
+pub struct Uses(u128);
 
 impl Uses {
     /// The core alone.
@@ -455,7 +462,8 @@ impl Uses {
         .with(Capability::ContentIndex)
         .with(Capability::Dialogs)
         .with(Capability::DragIn)
-        .with(Capability::Calls);
+        .with(Capability::Calls)
+        .with(Capability::ShowFile);
 
     /// The native roster's entries the Mac's core presents itself, which a
     /// macOS set never names: a `dialog` is an entry of the top-layer stack
@@ -1050,27 +1058,49 @@ pub fn uses_background_video(plan: &Plan) -> bool {
 // Follow the result of a bound choice back to its producing instructions.
 // A runtime string can opt in. A choice between two pausing literals cannot.
 fn may_continue(plan: &Plan, code: &[u8]) -> bool {
+    str_can_be(plan, code, |policy| policy == "continuesIfPossible")
+}
+
+/// Whether a string expression can evaluate to a value `used` accepts:
+/// follows branches ending in string literals and returns `true` for any
+/// non-literal producer, backward jump, or malformed bytecode.
+pub(crate) fn str_can_be(plan: &Plan, code: &[u8], used: impl Fn(&str) -> bool) -> bool {
+    if let Some(value) = constant_str(plan, code) {
+        return used(value);
+    }
     let body = plan.read_code(code).0;
-    if let Some(policy) = constant_str(plan, code) {
-        return policy == "continuesIfPossible";
+    let mut instructions = Vec::new();
+    for item in crate::vm::instructions(body) {
+        let Ok(inst) = item else { return true };
+        instructions.push(inst);
+    }
+    if instructions.is_empty() {
+        return true;
     }
     let mut results = std::collections::BTreeSet::new();
     let mut next = body.len();
-    let instructions: Vec<_> = crate::vm::instructions(body).flatten().collect();
     for i in instructions.iter().rev() {
         match i.op {
             Opcode::Return => {
                 results.insert(i.pc);
             }
-            Opcode::Jump if results.contains(&(i.args[0] as usize)) => {
-                results.insert(i.pc);
+            Opcode::Jump => {
+                let target = i.args[0] as usize;
+                if target <= i.pc {
+                    return true;
+                }
+                if results.contains(&target) {
+                    results.insert(i.pc);
+                }
             }
-            Opcode::Jump => {}
             Opcode::DropLocal if results.contains(&next) => {
                 results.insert(i.pc);
             }
             Opcode::Str if results.contains(&next) => {
-                if plan.str(StrId(i.args[0] as u32)) == "continuesIfPossible" {
+                let Some(value) = plan.strings.get(i.args[0] as usize) else {
+                    return true;
+                };
+                if used(value) {
                     return true;
                 }
             }
@@ -1079,7 +1109,7 @@ fn may_continue(plan: &Plan, code: &[u8]) -> bool {
         }
         next = i.pc;
     }
-    false
+    results.contains(&0)
 }
 
 pub(crate) fn constant_str<'a>(plan: &'a Plan, code: &[u8]) -> Option<&'a str> {

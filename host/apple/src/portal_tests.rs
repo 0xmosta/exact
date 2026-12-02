@@ -140,3 +140,45 @@ fn at_in(ops: &[Json], parent: u64) -> usize {
         .position(|op| op["op"] == "children" && op["id"] == parent)
         .unwrap()
 }
+
+#[test]
+fn new_button_with_text_does_not_mark_batch_controls() {
+    let src = r#"component App
+  state show = false
+  state count = 0
+  action reveal
+    show = true
+  action bump
+    count = count + 1
+  view
+    column
+      button press=reveal testId="reveal"
+        text "Reveal"
+      if show
+        button press=bump testId="like"
+          text `♥ ${count}`
+"#;
+    let plan = contract::compile(src).unwrap().encode();
+    let (mut host, _) = Host::boot(
+        &plan,
+        NoData,
+        Box::new(MonospaceMeasurer::default()),
+        390.0,
+        844.0,
+    )
+    .unwrap();
+    let reveal_raw = host.dispatch(id(&host, "reveal") as ViewId, Event::Press);
+    let reveal_json: Json = serde_json::from_str(&reveal_raw).unwrap();
+    assert_ne!(
+        reveal_json.get("controls"),
+        Some(&Json::Bool(true)),
+        "creating a button and its text child in the same batch must not set batch.controls"
+    );
+    let bump_raw = host.dispatch(id(&host, "like") as ViewId, Event::Press);
+    let bump_json: Json = serde_json::from_str(&bump_raw).unwrap();
+    assert_eq!(
+        bump_json.get("controls"),
+        Some(&Json::Bool(true)),
+        "updating an existing button's text child must set batch.controls"
+    );
+}

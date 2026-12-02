@@ -205,6 +205,7 @@ final class NavigationStack {
     let order: Int
     let label: String
     var observesHeaderFonts = false
+    var barPrepared = false
     var hatched = false
     var barTint: UIColor?, hatchTintsBar = false
     init(showsBar: Bool, order: Int) { (self.showsBar, self.order, label) = (showsBar, order, "#\(order)") }
@@ -360,7 +361,7 @@ extension NavigationHost {
     func retheme() {
         var seen = Set<ObjectIdentifier>()
         for nav in [primaryNavigation, split?.detail].compactMap({ $0 }) + presentedNavigations + tabStacks.values.compactMap({ $0 as? UINavigationController })
-        where seen.insert(ObjectIdentifier(nav)).inserted { titleInk(nav) }
+        where seen.insert(ObjectIdentifier(nav)).inserted && stacks[ObjectIdentifier(nav)]?.barPrepared != false { titleInk(nav) }
         #if os(iOS)
         for bar in dialogBars.values { if let nav = bar.navigationController { titleInk(nav) } }
         #endif
@@ -370,14 +371,31 @@ extension NavigationHost {
         }
     }
 
-    func makeNavigation(first: NodeView?) -> UINavigationController {
-        let nav = UINavigationController(navigationBarClass: RouteNavigationBar.self, toolbarClass: nil)
-        let stack = registerStack(nav)
+    /// Materialize `nav.navigationBar` once when a stack gets routes, shows, or runs a hatch.
+    /// Leaving empty unselected tabs untouched avoids constructing their UIKit bar chrome at launch.
+    func prepareBar(_ nav: UINavigationController) {
+        guard let stack = stacks[ObjectIdentifier(nav)], !stack.barPrepared else { return }
+        stack.barPrepared = true
+        nav.navigationBar.addSubview(stack.faceTint)
         #if !os(tvOS)
         nav.navigationBar.prefersLargeTitles = true
         #endif
         titleInk(nav)
-        if presenter.session?.natives.hatchesConnected == true {
+        #if os(iOS)
+        presenter.menus.focus.watch(nav.navigationBar)
+        #endif
+    }
+
+    func makeNavigation(first: NodeView?, lazy: Bool = false) -> UINavigationController {
+        let nav = UINavigationController(navigationBarClass: RouteNavigationBar.self, toolbarClass: nil)
+        let stack = registerStack(nav)
+        let hatches = presenter.session?.natives.hatchesConnected == true
+        if lazy, first == nil, !hatches {
+            stack.hidBar = true
+            return nav
+        }
+        prepareBar(nav)
+        if hatches {
             stack.showsBar = hatching(nav) { presenter.session?.natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) } ?? stack.showsBar
             stack.hatched = true
         }
@@ -402,7 +420,6 @@ extension NavigationHost {
         stack.faceTint.changed = { [weak self, weak presenter = livePresenter, weak nav] in
             if presenter != nil, let nav { self?.retintBarFaces(in: nav) }
         }
-        nav.navigationBar.addSubview(stack.faceTint)
         return stack
     }
 
@@ -420,6 +437,7 @@ extension NavigationHost {
     func hatchNavigation(_ nav: UINavigationController) {
         guard nav !== more, let natives = presenter.session?.natives, natives.hatchesConnected,
               let stack = stacks[ObjectIdentifier(nav)], !stack.hatched else { return }
+        prepareBar(nav)
         let before = barShows(nav)
         stack.showsBar = hatching(nav) { natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) }
         stack.hatched = true
@@ -445,9 +463,7 @@ extension NavigationHost {
         let nav = stack as? UINavigationController
         if let nav {
             hatchNavigation(nav)
-            #if os(iOS)
-            presenter.menus.focus.watch(nav.navigationBar) // a bar item's menu (MenuFocusIOS), every stack, rebuilt or not
-            #endif
+            if !routes.isEmpty { prepareBar(nav) }
         }
         followTablist(routes, in: stack)
         let presented = isPresented(nav)

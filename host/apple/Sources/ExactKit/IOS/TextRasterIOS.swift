@@ -249,17 +249,16 @@ final class TextRasterizer {
         // Pixels that hold what `key`'s would are its own (`TextRasterKey.serves`).
         if node.textRasterKey != key, node.textRasterServes(key) { node.adoptTextRaster(key) }
         if node.textRasterKey == key && node.textRasterReady { return true }
-        let visible = node.presenter?.textUrgentRect(node) ?? .zero
-        // A whole paragraph's pixels of other words are none of this text's:
-        // an urgent paint replaces them now, rather than a worker a frame
-        // later. A tall paragraph's bands, a long text and a shadowed one
-        // (each line a blurred layer) keep the worker path.
-        let otherWords = key.clip == nil && node.textRasterSpec != key.spec
-            && key.spec.shadow == nil && !key.spec.runs.contains { $0.shadow != nil }
-            && key.spec.runs.reduce(0) { $0 + $1.text.utf16.count } <= Self.urgentWords
-        let missingPixels = node.textRaster == nil || !node.textRasterFrame.contains(visible) || now || otherWords
-        if node.textRasterKey == key && (node.textRasterReady || !urgent || !missingPixels) { return true }
-        let firstPixels = urgent && missingPixels
+        let missingPixels = !urgent ? false : (node.textRaster == nil || now || {
+            let otherWords = key.clip == nil && node.textRasterSpec != key.spec
+                && key.spec.shadow == nil && !key.spec.runs.contains { $0.shadow != nil }
+                && key.spec.runs.reduce(0) { $0 + $1.text.utf16.count } <= Self.urgentWords
+            if otherWords { return true }
+            let visible = node.presenter?.textUrgentRect(node) ?? .zero
+            return !node.textRasterFrame.contains(visible)
+        }())
+        if node.textRasterKey == key && (node.textRasterReady || !missingPixels) { return true }
+        let firstPixels = missingPixels
         let pending = working.last { $0.node === node }
         guard let engine = node.text else { return true }
         if key.clip == nil, let image = keptImage(key, namespace: engine.namespace) {
@@ -651,17 +650,21 @@ extension NodeView {
         textBoxLayer?.show(from: shown, to: key.spec)
         // The box follows UIKit's resize; the cropped ink rectangle changes atomically with its image.
         // Pixels with no box were placed in the view with the rest (`placeTextRaster`).
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if textBoxLayer != nil { ink.frame = result.frame }
-        ink.contentsScale = key.scale
-        CATransaction.commit()
+        let needsFrame = textBoxLayer != nil && ink.frame != result.frame
+        if needsFrame || ink.contentsScale != key.scale {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if needsFrame { ink.frame = result.frame }
+            ink.contentsScale = key.scale
+            CATransaction.commit()
+        }
         let roll = NumeralRoll.roll(ink, node: self)
-        UIView.performWithoutAnimation {
+        let publishInk = {
             if let coverage, let imageView {
                 imageView.show(coverage, scale: key.scale)
             } else if case .pixels(let pixels) = result.content { ink.contents = pixels }
         }
+        if Presenter.animationMayBeOpen { UIView.performWithoutAnimation(publishInk) } else { publishInk() }
         TextShadowLayer.apply(key.spec.hdrShadow == nil ? key.spec.shadow : nil, to: ink)
         ink.applyTextRange(headroom: result.headroom, limit: style["dynamic_range_limit"]?.string)
         ink.applyTextCast(result.cast, headroom: result.castHeadroom, limit: style["dynamic_range_limit"]?.string, rolling: roll)
@@ -696,21 +699,24 @@ extension NodeView {
     /// Only row recycling keeps the empty UIKit hierarchy; eviction and off-window release still drop it.
     func parkTextRaster() {
         guard let ink = textRasterLayer, let view = ink.delegate as? CoverageImageView else { return dropTextRaster() }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        let needsTransaction = ink.animationKeys() != nil || ink.shadowOpacity != 0 || ink.shadowPath != nil || specs?.rasterView?.superview !== self
+        if needsTransaction {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+        }
         textBoxLayer?.reset()
-        ink.removeAllAnimations()
+        if ink.animationKeys() != nil { ink.removeAllAnimations() }
         NumeralRoll.forget(ink)
         ink.dropTextCast()
-        TextShadowLayer.apply(nil, to: ink)
+        if ink.shadowOpacity != 0 || ink.shadowPath != nil { TextShadowLayer.apply(nil, to: ink) }
         ink.applyTextRange(headroom: 0, limit: nil)
         view.clear()
         textRaster = nil; textRasterKey = nil; textRasterReady = false; textRasterFailed = false; textRasterSpec = nil
         textMore.rasterCovered = .null; textMore.rasterRoom = .null; textMore.rasterBand = false
         textMore.rasterInk = (.null, .null); textMore.rasterFrame = .zero; textMore.rasterScale = 1
-        mountTextBox()
-        CATransaction.commit()
-        presenter?.boxFilters?.changed(self)
+        if specs?.rasterView?.superview !== self { mountTextBox() }
+        if needsTransaction { CATransaction.commit() }
+        if boxFilter != nil || presenter?.boxFilters != nil { presenter?.boxFilters?.changed(self) }
     }
 
     /// The paragraph's ink in this view, where the render server has one
@@ -933,6 +939,7 @@ extension Presenter {
         if applying && changedText.contains(node.id) { return }
         if node.isParagraph && textViews[node.id] === node && !node.textRasterSettled && node.usesTextRaster {
             owedText.insert(node.id)
+            visibleTextPaintedValid = false
         } else { owedText.remove(node.id) }
     }
 
@@ -989,7 +996,13 @@ extension Presenter {
         let expected = Set(textViews.values.filter { !$0.textRasterSettled && $0.usesTextRaster }.map(\.id))
         assert(owedText == expected, "text owed: missing \(expected.subtracting(owedText).sorted()), extra \(owedText.subtracting(expected).sorted())")
         #endif
-        guard !owedText.isEmpty else { return false }
+        guard !owedText.isEmpty else {
+            if viewport.window != nil {
+                visibleTextPaintedEpoch = NodeView.textGeometry &+ Self.scrollOriginEpoch
+                visibleTextPaintedValid = true
+            }
+            return false
+        }
         #if DEBUG
         textSurfaceBuilds += 1
         #endif
@@ -1017,6 +1030,10 @@ extension Presenter {
             return true
         }
         if !missing.isEmpty { textRasters.ensureUrgent(missing) }
+        if viewport.window != nil {
+            visibleTextPaintedEpoch = NodeView.textGeometry &+ Self.scrollOriginEpoch
+            visibleTextPaintedValid = true
+        }
         // The refresh has work while a paragraph within its least lead
         // (a viewport) lacks pixels. A nested scroller's own port can be
         // near its paragraphs while an outer scroller clips them all away.

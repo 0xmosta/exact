@@ -106,27 +106,29 @@ extension NavigationHost {
         // assume one where the plan gives no answer
         let kernel = presenter.rootTabs[p.root.id]
         let needsNavigation = Dictionary(zip(kernel?.panels ?? [], kernel?.navigation ?? []), uniquingKeysWith: { $1 })
-        let navs = tabs.panels.enumerated().map { index, panel in
-            let routes = index == p.at ? first : base(p.wanted[index])
-            let navigation = needsNavigation[panel.id] ?? true
-            let owner: UIViewController
-            if UIDevice.current.userInterfaceIdiom == .pad, !ExactEnv.authoredChrome, routes.isEmpty,
-               kernel?.possibleSplits.contains(panel.id) == true {
-                owner = PendingTab(navigation: navigation)
-            } else {
-                owner = makeTabStack(panel.id, routes, navigation: navigation)
+        let navs = ApplyProfile.time("nav.tabs.stacks") {
+            tabs.panels.enumerated().map { index, panel in
+                let routes = index == p.at ? first : base(p.wanted[index])
+                let navigation = needsNavigation[panel.id] ?? true
+                let owner: UIViewController
+                if UIDevice.current.userInterfaceIdiom == .pad, !ExactEnv.authoredChrome, routes.isEmpty,
+                   kernel?.possibleSplits.contains(panel.id) == true {
+                    owner = PendingTab(navigation: navigation)
+                } else {
+                    owner = makeTabStack(panel.id, routes, navigation: navigation)
+                }
+                tabStacks[panel.id] = owner
+                return owner
             }
-            tabStacks[panel.id] = owner
-            return owner
         }
         split = tabSplits[tabPanels[p.at]]
         primaryNavigation = split?.list ?? (navs[p.at] as? UINavigationController)
-        syncItems(tabs)
+        ApplyProfile.time("nav.tabs.items") { syncItems(tabs) }
         let owned = askTabContainer(tabs, selected: p.at)
         tabContainerAsked = presenter.session?.natives.hatchesConnected == true
         let authored = tabs.tablist.wrote("appearance") && tabs.tablist.style["appearance"]?.string == "none"
         tablistAppearanceNone = authored
-        let holder: UIViewController = owned ?? {
+        let holder: UIViewController = ApplyProfile.time("nav.tabs.container") { owned ?? {
             if authored && navs.count > 5 {
                 let drawn = DrawnTabContainer()
                 drawn.setViewControllers(navs, selected: p.at)
@@ -162,12 +164,14 @@ extension NavigationHost {
                 if known { syncNextTurn() }
             }
             #if os(iOS)
-            adoptMore(container.moreNavigationController)
+            // Only bars with more than five tabs use UIKit's More controller; reading
+            // `moreNavigationController` otherwise eagerly constructs a UIMoreListController.
+            if navs.count > 5 { adoptMore(container.moreNavigationController) }
             #endif
             return container
-        }()
+        }() }
         tabOwner = holder
-        mount(holder, in: parent, at: p.root)
+        ApplyProfile.time("nav.tabs.mount") { mount(holder, in: parent, at: p.root) }
         tint(tabs.tablist)
         // Kept under the agent too, where the authored tablist shows in the
         // bar's place: a real touch refuses it (LLP 1080.000 D7).

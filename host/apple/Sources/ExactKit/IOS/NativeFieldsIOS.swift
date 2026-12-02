@@ -234,7 +234,8 @@ extension NodeView {
         field.adjustsFontForContentSizeCategory = isNativeTextControl
         field.clearButtonMode = search ? .whileEditing : .never
         if search, searchChrome == nil {
-            (clipBox ?? self).insertSubview(SearchChrome(), belowSubview: field)
+            let chrome = presenter?.session?.fieldChrome.takeSpareSearchChrome() ?? SearchChrome()
+            (clipBox ?? self).insertSubview(chrome, belowSubview: field)
         } else if !search, let chrome = searchChrome {
             chrome.removeFromSuperview()
         }

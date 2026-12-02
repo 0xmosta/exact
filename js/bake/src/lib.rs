@@ -150,14 +150,7 @@ fn with_module_identity(compat: &str, meta: &serde_json::Value) -> Result<String
     ))
 }
 
-/// `logic.rs`'s entry over `embedded_data()`. A linked bake names an unnamed
-/// source by the identity the link carries, as `module.rs` reads `APP`, so
-/// the archive compiles the same for apps that differ only in identity.
-fn embedded_entry(mode: &str, inputs: &serde_json::Value, linked: bool) -> Result<String, String> {
-    // A mixed app's composer places its own children (`.placed(..)`): the entry never wraps it again.
-    let app = linked.then_some(linked::LINKED_APP);
-    contract::rust_entry_composed("ExactEmbeddedData", "embedded_data()", mode, inputs, app)
-}
+/// `logic.rs`'s entry over `embedded_data()` (see [`linked::embedded_entry`]).
 
 /// The module's identity, revision and bytecode accessors. A linked bake
 /// reads the grants and bytecode from the mapped data. A package filling the
@@ -397,10 +390,26 @@ fn build_sources(
         } else {
             mode
         };
-        let mut entry = embedded_entry(mode, &compat.inputs, outside && platform != "web")?;
+        let plan = exact_plan::Plan::decode(&baked.plan).map_err(|e| format!("{e:?}"))?;
+        let unreached = linked::ts_unreached(
+            platform,
+            rust.is_some(),
+            updating,
+            &compat,
+            mode,
+            native.slot.is_some(),
+            &plan,
+            &baked.entries,
+            &meta,
+        );
+        let mut entry = linked::embedded_entry(
+            mode,
+            &compat.inputs,
+            outside && platform != "web",
+            unreached,
+        )?;
         // The web entry links what the plan uses (LLP 1047 D3).
         if platform == "web" {
-            let plan = exact_plan::Plan::decode(&baked.plan).map_err(|e| format!("{e:?}"))?;
             entry.push_str(&contract::web_linked(&plan, &compat.inputs));
         }
         replace_changed(&out.join("logic.rs"), entry.as_bytes())?;

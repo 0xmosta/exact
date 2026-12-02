@@ -70,6 +70,7 @@ let allCapabilities: [(name: String, target: String)] = [
     ("content_index", "ExactIndexMirror"),
     ("dialogs", "ExactDialogs"),
     ("share", "ExactSharing"),
+    ("show_file", "ExactShowFile"),
     ("drag_out", "ExactDragOut"),
     ("drag_in", "ExactDragIn"),
     ("calls", "ExactCalls"),
@@ -78,7 +79,7 @@ let allCapabilities: [(name: String, target: String)] = [
 // which the roster links with it, or ExactCore's package API. Surfaces' Canvas
 // 2D images fetch and decode through the images family's static API, which
 // needs no install.
-let capabilityNeeds: [String: [Target.Dependency]] = ["ExactCollections": ["ExactCore"], "ExactContentRegions": ["ExactCore"], "ExactPickers": ["ExactCore"], "ExactTraces": ["ExactCore"], "ExactNativeViews": ["ExactFormaBinding", "ExactHeavyLeaves"], "ExactVideo": ["ExactHeavyLeaves"], "ExactWebViews": ["ExactHeavyLeaves"], "ExactSvg": ["ExactCore", "ExactEffects", "ExactAnimations"], "ExactSurfaces": ["ExactImages"], "ExactGradients": ["ExactCore"], "ExactNavigation": ["ExactCore"], "ExactDrag": ["ExactCore"], "ExactTextSelection": ["ExactCore"], "ExactWidgetPublication": ["ExactCore"], "ExactActivities": ["ExactCore", "ExactWidgetPublication"], "ExactIndexMirror": ["ExactCore"], "ExactDragOut": ["ExactCore"], "ExactDragIn": ["ExactCore"], "ExactFlights": ["ExactCore"]]
+let capabilityNeeds: [String: [Target.Dependency]] = ["ExactCollections": ["ExactCore"], "ExactContentRegions": ["ExactCore"], "ExactPickers": ["ExactCore"], "ExactTraces": ["ExactCore"], "ExactNativeViews": ["ExactFormaBinding", "ExactHeavyLeaves", "ExactAudioHost"], "ExactVideo": ["ExactHeavyLeaves", "ExactAudioHost"], "ExactSound": ["ExactAudioHost"], "ExactCalls": ["ExactAudioHost"], "ExactWebViews": ["ExactHeavyLeaves"], "ExactSvg": ["ExactCore", "ExactEffects", "ExactAnimations"], "ExactSurfaces": ["ExactImages", "ExactAudioHost"], "ExactGradients": ["ExactCore"], "ExactNavigation": ["ExactCore"], "ExactDrag": ["ExactCore"], "ExactTextSelection": ["ExactCore"], "ExactWidgetPublication": ["ExactCore"], "ExactActivities": ["ExactCore", "ExactWidgetPublication"], "ExactIndexMirror": ["ExactCore"], "ExactDragOut": ["ExactCore"], "ExactDragIn": ["ExactCore"], "ExactFlights": ["ExactCore"]]
 // The host lowers a box's transitions, drags and motion to the same
 // `animations` op as its CSS animations, which ExactAnimations plays, so any
 // of them links that product without the keyframe grammar the `animations`
@@ -183,6 +184,7 @@ var core: [Target] = [
     // module family answers a module's bindings through it, and links it.
     .target(name: "ExactFormaBinding", dependencies: ["ExactKit", "CExact"], path: "Sources/ExactFormaBinding", swiftSettings: devTools),
     .target(name: "ExactHeavyLeaves", dependencies: ["ExactKit"], path: "Sources/ExactHeavyLeaves", swiftSettings: devTools),
+    .target(name: "ExactAudioHost", dependencies: ["ExactKit"], path: "Sources/ExactAudioHost", swiftSettings: devTools),
 ]
 core += allCapabilities.map {
     .target(name: $0.target, dependencies: ["ExactKit", "CExact"] + (capabilityNeeds[$0.target] ?? []), path: "Sources/\($0.target)",
@@ -239,7 +241,7 @@ let tests: [Target] = [
     // (`ExactTestsInstall`, `TestsInstall.swift`).
     .target(name: "ExactTestsInstall", path: "tests/ExactTestsInstall"),
     .testTarget(name: "ExactKitTests", dependencies: ["ExactWatchSync", "ExactPackage", "CameraImplementation", "RecordingImplementation", "MediaCaptureObjC", "MediaCaptureImplementation", "SignInImplementation", "PasskeysImplementation", "ExactWidgetTimeline", "ExactCore", "ExactSnapshot", "ExactKit", "ExactUpdates", "ExactComposition", "ExactTestsInstall"]
-                + allCapabilities.map { .target(name: $0.target) } + ["ExactFormaBinding", "ExactHeavyLeaves", "ExactSoundRender", "ExactSoundArm", "ExactNowPlaying", "ExactShare", "ExactSharePlain"], path: "tests/ExactKitTests",
+                + allCapabilities.map { .target(name: $0.target) } + ["ExactFormaBinding", "ExactHeavyLeaves", "ExactAudioHost", "ExactSoundRender", "ExactSoundArm", "ExactNowPlaying", "ExactShare", "ExactSharePlain"], path: "tests/ExactKitTests",
                 resources: [.copy("ColorFixtures"), .copy("SnapshotFixtures")], swiftSettings: devTools + gallerySettings + caltrainSettings),
 ]
 

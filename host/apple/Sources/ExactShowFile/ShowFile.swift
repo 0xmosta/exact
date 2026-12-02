@@ -53,7 +53,7 @@ extension ExactSession {
             cleanup()
             ShowFilePreview.active.removeValue(forKey: previewID)
             let heldRemoved = ticket.flatMap {
-                ShowFilePreview.held.removeValue(forKey: ShareSheet.Key(sessionID, generation: generation, ticket: $0))
+                ShowFilePreview.held.removeValue(forKey: ShowFilePreview.Key(sessionID, generation: generation, ticket: $0))
             } != nil
             guard let self else { return }
             guard let ticket else {
@@ -67,7 +67,7 @@ extension ExactSession {
         // Register `held` before any failure can fire `finish` so `exact_answer_ticket`
         // answers a refused hold cleanly.
         if let ticket {
-            ShowFilePreview.held[ShareSheet.Key(sessionID, generation: generation, ticket: ticket)] = previewID
+            ShowFilePreview.held[ShowFilePreview.Key(sessionID, generation: generation, ticket: ticket)] = previewID
         }
 
         // Copy through the runner's confined `fs.read` door into a unique scratch
@@ -79,7 +79,7 @@ extension ExactSession {
         let scratchURL: URL
         do {
             let name = (path as NSString).lastPathComponent
-            scratchURL = try ShareSheet.scratchFile(dir, 0, name.isEmpty ? "file" : name)
+            scratchURL = try ShowFilePreview.scratchFile(dir, name.isEmpty ? "file" : name)
             let ask = try JSONSerialization.data(withJSONObject: ["op": "shareFile", "path": path, "to": scratchURL.path])
             let reply = (try? JSONSerialization.jsonObject(with: Data(runtime.ask(exact_share_file, String(decoding: ask, as: UTF8.self)).utf8))) as? [String: Any]
             guard reply?["file"] is String else {
@@ -108,15 +108,16 @@ extension ExactSession {
     }
 }
 
-private extension ShareSheet.Key {
-    init(_ sessionID: ObjectIdentifier, generation: Int, ticket: UInt64) {
-        self.session = sessionID
-        self.generation = generation
-        self.ticket = ticket
-    }
-}
-
 enum ShowFilePreview {
+    struct Key: Hashable {
+        let session: ObjectIdentifier, generation: Int, ticket: UInt64
+        init(_ session: ObjectIdentifier, generation: Int, ticket: UInt64) {
+            self.session = session
+            self.generation = generation
+            self.ticket = ticket
+        }
+    }
+
     struct Entry {
         let session: ObjectIdentifier
         let generation: Int
@@ -130,7 +131,13 @@ enum ShowFilePreview {
     }
 
     nonisolated(unsafe) static var active: [UUID: Entry] = [:]
-    nonisolated(unsafe) static var held: [ShareSheet.Key: UUID] = [:]
+    nonisolated(unsafe) static var held: [Key: UUID] = [:]
+
+    static func scratchFile(_ dir: URL, _ name: String) throws -> URL {
+        let folder = dir.appendingPathComponent("0", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(name)
+    }
 
     static func answer(to line: String, ticket: UInt64) -> String {
         var payload: [String: Any] = [
@@ -157,7 +164,7 @@ enum ShowFilePreview {
     static func answered(_ reply: [String: Any], in session: ExactSession) {
         guard reply["capability"] as? String == "showFile",
               let ticket = (reply["ticket"] as? NSNumber)?.uint64Value,
-              let previewID = held.removeValue(forKey: ShareSheet.Key(ObjectIdentifier(session), generation: session.generation, ticket: ticket)),
+              let previewID = held.removeValue(forKey: Key(ObjectIdentifier(session), generation: session.generation, ticket: ticket)),
               let entry = active.removeValue(forKey: previewID)
         else { return }
         entry.close()

@@ -3,7 +3,7 @@
 //! duplicate object key can replace an earlier wrong-shaped value.
 use crate::json::{self, Json, Object};
 use crate::parse::{Error, Items, Members, Parser, Tree, Visit};
-use crate::{describe, from_lean, Shape};
+use crate::{describe, from_lean, project_lean, Shape};
 use exact_plan::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,11 +15,23 @@ type Answer = Result<Value, String>;
 /// JSON syntax and recursion limits are serde_json's (`crate::parse`).
 pub fn from_json_text(text: &str, shape: &Shape) -> Result<Value, String> {
     let mut parser = Parser::new(text.as_bytes());
-    let value = Node(Some(shape), unique_records(shape, text.len()), None)
+    let value = Node(Some(shape), unique_records(shape, text.len()), None, false)
         .decode(&mut parser)
         .map_err(|e| e.to_string())?;
     parser.end().map_err(|e| e.to_string())?;
     value
+}
+
+/// Project JSON text directly into `shape` without building an intermediate
+/// DOM: unknown object fields are validated and discarded, and absent
+/// `option<T>` fields decode as `none` (LLP 1162.001 D2). Syntax errors stay
+/// outside the shape `Result`.
+pub fn project_json_text(text: &str, shape: &Shape) -> Result<Result<Value, String>, Error> {
+    let mut parser = Parser::new(text.as_bytes());
+    let value =
+        Node(Some(shape), unique_records(shape, text.len()), None, true).decode(&mut parser)?;
+    parser.end()?;
+    Ok(value)
 }
 
 /// An executor's envelope, with its `value` decoded separately. Metadata keeps
@@ -193,9 +205,10 @@ fn unique_records(shape: &Shape, bytes: usize) -> bool {
 }
 
 // None validates and discards a subtree, including numeric overflow and depth.
-// The third field is the source's kept rows, when its reply reuses them.
+// The third field is the source's kept rows, when its reply reuses them; the
+// fourth projects (ignoring undeclared keys and defaulting absent options).
 #[derive(Clone, Copy)]
-struct Node<'a>(Option<&'a Shape>, bool, Option<&'a RefCell<Rows>>);
+struct Node<'a>(Option<&'a Shape>, bool, Option<&'a RefCell<Rows>>, bool);
 
 impl Node<'_> {
     /// Hand-built shapes may repeat a field name: those decode through the
@@ -213,10 +226,19 @@ impl Node<'_> {
         }
     }
 
+    fn decode_lean(&self, tree: &Json) -> Answer {
+        let shape = self.0.unwrap_or(&Shape::Unit);
+        if self.3 {
+            project_lean(tree, shape)
+        } else {
+            from_lean(tree, shape)
+        }
+    }
+
     fn decode(self, parser: &mut Parser<'_>) -> Result<Answer, Error> {
         if self.needs_tree() {
             let tree = parser.value(Tree)?;
-            return Ok(from_lean(&tree, self.0.unwrap_or(&Shape::Unit)));
+            return Ok(self.decode_lean(&tree));
         }
         parser.value(self)
     }
@@ -228,7 +250,7 @@ impl Node<'_> {
             shape = Some(inner);
             options += 1;
         }
-        let mut value = f(Node(shape, self.1, self.2))?;
+        let mut value = f(Node(shape, self.1, self.2, self.3))?;
         for _ in 0..options {
             value = Value::Option(Some(Rc::new(value)));
         }
@@ -295,7 +317,7 @@ impl Visit for Node<'_> {
         // An element of a record shape is looked up by its bytes; one decoded
         // is kept for the next reply, and decoded without the rows, so what it
         // holds isn't kept twice.
-        let node = Node(inner, self.1, None);
+        let node = Node(inner, self.1, None, self.3);
         let rows = match (self.2, inner) {
             (Some(rows), Some(shape @ Shape::Record(_))) if !node.needs_tree() => {
                 Some((rows, shape))
@@ -325,7 +347,7 @@ impl Visit for Node<'_> {
                 }
             } else if node.needs_tree() {
                 match items.next(Tree)? {
-                    Some(tree) => from_lean(&tree, node.0.unwrap_or(&Shape::Unit)),
+                    Some(tree) => node.decode_lean(&tree),
                     None => break,
                 }
             } else {
@@ -359,15 +381,14 @@ impl Visit for Node<'_> {
         while let Some(key) = members.key()? {
             match fields.iter().position(|(name, _)| name == key) {
                 Some(i) => {
-                    let node = Node(Some(&fields[i].1), self.1, self.2);
+                    let node = Node(Some(&fields[i].1), self.1, self.2, self.3);
                     slots[i] = Some(node_value(members, node)?);
                 }
                 None => {
-                    let name = key.to_owned();
-                    let _ = node_value(members, Node(None, self.1, None))?;
-                    if extra.as_ref().is_none_or(|old| name < *old) {
-                        extra = Some(name);
+                    if !self.3 && extra.as_ref().is_none_or(|old| key < old.as_str()) {
+                        extra = Some(key.to_owned());
                     }
+                    let _ = node_value(members, Node(None, self.1, None, self.3))?;
                 }
             }
         }
@@ -376,8 +397,12 @@ impl Visit for Node<'_> {
                 return node.mismatch("an object");
             }
             let mut values = Vec::with_capacity(fields.len());
-            for (slot, (name, _)) in slots.into_iter().zip(fields) {
-                let value = slot.ok_or_else(|| format!("field `{name}` is missing"))?;
+            for (slot, (name, field_shape)) in slots.into_iter().zip(fields) {
+                let value = match (slot, field_shape) {
+                    (Some(value), _) => value,
+                    (None, Shape::Option(_)) if node.3 => Ok(Value::Option(None)),
+                    (None, _) => return Err(format!("field `{name}` is missing")),
+                };
                 values.push(value.map_err(|e| format!("field `{name}`: {e}"))?);
             }
             if let Some(name) = extra {
@@ -393,7 +418,7 @@ impl Visit for Node<'_> {
 fn node_value(members: &mut Members<'_, '_>, node: Node<'_>) -> Result<Answer, Error> {
     if node.needs_tree() {
         let tree = members.value(Tree)?;
-        return Ok(from_lean(&tree, node.0.unwrap_or(&Shape::Unit)));
+        return Ok(node.decode_lean(&tree));
     }
     members.value(node)
 }
@@ -435,7 +460,10 @@ impl Visit for Envelope<'_> {
         let mut value = None;
         while let Some(key) = members.key()? {
             if key == "value" {
-                value = Some(node_value(members, Node(Some(self.0), self.1, self.2))?);
+                value = Some(node_value(
+                    members,
+                    Node(Some(self.0), self.1, self.2, false),
+                )?);
             } else {
                 let key = key.to_owned();
                 fields.push((key, members.value(Tree)?));
@@ -486,5 +514,30 @@ mod tests {
             );
         }
         COLLIDE.with(|c| c.set(false));
+    }
+
+    #[test]
+    fn project_json_text_matches_project_json_without_dom() {
+        let item = Shape::Record(vec![
+            ("id".into(), Shape::String),
+            ("count".into(), Shape::Number),
+            ("note".into(), Shape::Option(Box::new(Shape::String))),
+        ]);
+        let shape = Shape::List(Box::new(item));
+        for input in [
+            r#"[{"id":"a","count":1,"extra":{"nested":[1,2,3]}},{"id":"b","count":2,"note":"ok"},{"id":"c","count":"bad","count":3}]"#,
+            r#"[{"id":"missing_count"}]"#,
+            r#"[{"id":1,"count":2}]"#,
+        ] {
+            let via_dom = crate::project_json(&serde_json::from_str(input).unwrap(), &shape)
+                .map(|v| v.to_bytes());
+            let streamed = project_json_text(input, &shape)
+                .unwrap()
+                .map(|v| v.to_bytes());
+            assert_eq!(streamed, via_dom, "{input}");
+        }
+        // Syntax error inside an ignored field or after a shape mismatch still fails as syntax.
+        assert!(project_json_text(r#"[{"id":"a","count":1,"extra":[1,}]"#, &shape).is_err());
+        assert!(project_json_text(r#"[{"id":1,"count":2,}]"#, &shape).is_err());
     }
 }

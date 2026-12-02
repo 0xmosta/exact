@@ -125,6 +125,7 @@ extension CollectionHost {
     /// AppKit insets no list's port by a bar it runs under (iOS's
     /// `portInsets`): nothing moves it.
     func portInsets(_ id: UInt32) -> [Double]? { nil }
+    func batchPortInsets(_ id: UInt32) -> [Double]? { nil }
     /// Where a batch finds the port (`batchStart`): `geometry`'s offset.
     func batchOffset(_ id: UInt32) -> Double? { geometry(id)?.offset }
     func keepStart(_ id: UInt32, at top: Double) {}

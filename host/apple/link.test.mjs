@@ -963,14 +963,14 @@ test('production links the baked set; development links costly frameworks by use
     ['ExactGroupedLists', 'ExactMarkdown', 'ExactCollections', 'ExactSurfaces', 'ExactDrag', 'ExactPickers', 'ExactAuthSession', 'ExactPresence', 'ExactEffects', 'ExactSvg', 'ExactImages', 'ExactNativeViews', 'ExactControls', 'ExactFlights', 'ExactSticky', 'ExactNotifications', 'ExactHostEventMailbox', 'ExactActivities', 'ExactWakeCarriers', 'ExactGradients', 'ExactTraces', 'ExactWakeLock', 'ExactContentRegions', 'ExactVideo', 'ExactWebViews', 'ExactSound', 'ExactMIDI', 'ExactAnimations', 'ExactNavigation', 'ExactTextSelection', 'ExactWidgetPublication', 'ExactToolDoor', 'ExactIndexMirror', 'ExactDialogs', 'ExactSharing', 'ExactDragOut', 'ExactDragIn']);
   assert.deepEqual(appleComposition({ uses: ['picker', 'media_picker'] }, false, [], auth).products,
     ['ExactGroupedLists', 'ExactMarkdown', 'ExactCollections', 'ExactSurfaces', 'ExactDrag', 'ExactPickers', 'ExactMediaPicker', 'ExactAuthSession', 'ExactPresence', 'ExactEffects', 'ExactSvg', 'ExactImages', 'ExactNativeViews', 'ExactControls', 'ExactFlights', 'ExactSticky', 'ExactNotifications', 'ExactHostEventMailbox', 'ExactActivities', 'ExactWakeCarriers', 'ExactGradients', 'ExactTraces', 'ExactWakeLock', 'ExactContentRegions', 'ExactVideo', 'ExactWebViews', 'ExactSound', 'ExactMIDI', 'ExactAnimations', 'ExactNavigation', 'ExactTextSelection', 'ExactWidgetPublication', 'ExactToolDoor', 'ExactIndexMirror', 'ExactDialogs', 'ExactSharing', 'ExactDragOut', 'ExactDragIn']);
-  assert.deepEqual(appleComposition(graph, false, ['auth_session']).products.includes('ExactAuthSession'), true);
-  assert.deepEqual(appleComposition({ uses: ['numerals'] }, false).products.includes('ExactNumerals'), true);
-  assert.ok(!appleComposition(graph, false).products.includes('ExactNumerals'));
-  // TipKit and SwiftUI cost every launch: a tip links them in development too only by use.
-  assert.deepEqual(appleComposition({ uses: ['tips'] }, false).products.includes('ExactTips'), true);
-  assert.ok(!appleComposition(graph, false).products.includes('ExactTips'));
-  assert.equal(appleComposition(undefined, false).link, 'all');
-  assert.equal(appleComposition(graph, true).link, 'all');
+  assert.equal(appleComposition(graph, false, ['auth_session']).products.includes('ExactAuthSession'), true);
+  // Numerals, TipKit, SwiftUI and QuickLook cost every launch: linked in development too only by use.
+  for (const [use, prod] of [['numerals', 'ExactNumerals'], ['tips', 'ExactTips'], ['show_file', 'ExactShowFile']]) {
+    assert.deepEqual([appleComposition({ uses: [use] }, false).products.includes(prod), appleComposition(graph, false).products.includes(prod)], [true, false]);
+  }
+  assert.deepEqual(appleComposition({ uses: ['share'] }, true, [], baked(['share'])).products, ['ExactSharing']);
+  assert.deepEqual(appleComposition({ uses: ['share', 'show_file'] }, true, [], baked(['share', 'show_file'])).products, ['ExactSharing', 'ExactShowFile']);
+  assert.deepEqual([appleComposition(undefined, false).link, appleComposition(graph, true).link], ['all', 'all']);
 });
 
 // The production hello bake that `metrics.mjs --long` measures (`IOS_HELLO_BYTES`), when one is on disk:
@@ -1088,7 +1088,7 @@ agentSymbolCheck('production omits the agent, hatch diagnostics, CSS filter, SVG
       assert.match(symbols, line('_exact_outstanding$'), `${bake.platform} positive control for the exports`);
       assert.doesNotMatch(symbols, line('_exact_agent$'), `${bake.platform} production agent dispatcher`);
       assert.doesNotMatch(symbols, line('exact_runner::agent::handle'), `${bake.platform} production agent dispatcher`);
-      assert.doesNotMatch(symbols, line('ExactSvg\\.SvgHost|exact_svg_islands|ExactImages\\.|ExactCollections\\.|ExactNativeViews\\.|ExactControls\\.|ExactFlights\\.|ExactSticky\\.|ExactNotifications\\.|ExactHostEventMailbox\\.|ExactActivities\\.|ExactWakeCarriers\\.|ExactPickers\\.|ExactTraces\\.|ExactWakeLock\\.|ExactGradients\\.|ExactContentRegions\\.|ExactMarkdown\\.|ExactKit\\.(?:AtomIcons|TextAtomIcon)(?:[ .(]|$)|ExactTextSelection\\.TextSelectionHost|ExactWidgetPublication\\.|HeadlessSession|ExactAnimations\\.|ExactNavigation\\.|ExactToolDoor\\.|ExactIndexMirror\\.|ExactDialogs\\.|ExactFormaBinding\\.|ExactKit\\.PlanURL|ExactKit\\.ExactApp\\.design\\(|ExactVideo\\.|ExactWebViews\\.|ExactSound\\.|ExactMIDI\\.|ExactHeavyLeaves\\.|ExactSharing\\.'), `${bake.platform} production SVG, images, lists, native module, form controls, flights, sticky, session families, the tool door, the content index, pickers, traces, wake lock, gradients, content regions, icons in text, Forma or the plan connection`);
+      assert.doesNotMatch(symbols, line('ExactSvg\\.SvgHost|exact_svg_islands|ExactImages\\.|ExactCollections\\.|ExactNativeViews\\.|ExactControls\\.|ExactFlights\\.|ExactSticky\\.|ExactNotifications\\.|ExactHostEventMailbox\\.|ExactActivities\\.|ExactWakeCarriers\\.|ExactPickers\\.|ExactTraces\\.|ExactWakeLock\\.|ExactGradients\\.|ExactContentRegions\\.|ExactMarkdown\\.|ExactKit\\.(?:AtomIcons|TextAtomIcon)(?:[ .(]|$)|ExactTextSelection\\.TextSelectionHost|ExactWidgetPublication\\.|HeadlessSession|ExactAnimations\\.|ExactNavigation\\.|ExactToolDoor\\.|ExactIndexMirror\\.|ExactDialogs\\.|ExactFormaBinding\\.|ExactKit\\.PlanURL|ExactKit\\.ExactApp\\.design\\(|ExactVideo\\.|ExactWebViews\\.|ExactSound\\.|ExactMIDI\\.|ExactHeavyLeaves\\.|ExactAudioHost\\.|ExactSharing\\.|ExactShowFile\\.'), `${bake.platform} production SVG, images, lists, native module, form controls, flights, sticky, session families, the tool door, the content index, pickers, traces, wake lock, gradients, content regions, icons in text, Forma or the plan connection`);
     } else {
       assert.match(symbols, line('_exact_agent$'), `${bake.platform} agent dispatcher`);
       assert.match(symbols, line(GRID_LAYOUT), `${bake.platform} grid layout`);

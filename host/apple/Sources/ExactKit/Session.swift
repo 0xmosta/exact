@@ -51,7 +51,7 @@ public struct ExactGeneration {
 /// The one Exact app this process links (LLP 1031 D1, D11).
 public final class ExactApp {
     public static let shared = ExactApp()
-    package internal(set) var defaultMediaArtwork = Bundle.main.object(forInfoDictionaryKey: "ExactDefaultMediaArtwork") as? String
+    package internal(set) var defaultMediaArtwork = Bundle.main.infoDictionary?["ExactDefaultMediaArtwork"] as? String
     /// Where an image source, a declared font, or a deck page resolves:
     /// `EXACT_ASSETS`, else the bundle (iOS) or the working directory
     /// (macOS) — the way a page resolves against its URL.
@@ -413,7 +413,7 @@ public final class ExactSession {
     weak package var view: ExactView? { didSet { if view !== oldValue { natives.sessionViewChanged() } } }
     #if os(iOS) || os(tvOS)
     var systemDark = false
-    var launchViewport: (plan: Data?, cover: Bool)?
+    var launchViewport: (plan: Data?, cover: Bool)?, launchWholeView: (plan: Data?, whole: Bool)?, launchPreboot: LaunchPreboot?
     #endif
     #if EXACT_AGENT
     /// This session's agent, once a carrier asked for it (`Agent.swift`).
@@ -785,7 +785,7 @@ public final class ExactSession {
         presenter.controls.radioGroup = { [unowned self] id in runtime.radioGroup(id) }
         presenter.controls.roleKeys = { [unowned self] id, key, focused in runtime.roleKeys(id, key: key, focused: focused) }
         presenter.buttonFace = { [unowned self] id in runtime.buttonFace(id) }
-        presenter.onIntrinsic = { [unowned self] sizes in whenIdle(bound: true) { [unowned self] in applyUnlessEmpty(runtime.intrinsics(sizes)) } }
+        presenter.onIntrinsic = { [unowned self] sizes in let needed = presenter.neededIntrinsics(sizes); if !needed.isEmpty { whenIdle(bound: true) { [unowned self] in applyUnlessEmpty(runtime.intrinsics(needed)) } } }
         // @ref LLP 1075.003 §3.5, Q3 (c) — what a bar covers reaches layout as an intrinsic
         // size does, on AppKit too (LLP 1115.002 D8.1); the hatches replay once the module connects.
         presenter.onCovers = { [unowned self] covers in tellCovers(covers) }
@@ -904,7 +904,7 @@ public final class ExactSession {
         if batch.error != nil { text.restore(cp) }
         return finishBoot(batch, started: t)
     }
-    private func finishBoot(_ batch: Batch, started: Double) -> Batch {
+    func finishBoot(_ batch: Batch, started: Double) -> Batch {
         rustMs = (CACurrentMediaTime() - started) * 1000
         ExactEnv.stamp("runner + layout")
         let tApply = CACurrentMediaTime()
@@ -1134,13 +1134,12 @@ public final class ExactSession {
         // What is made while it applies its own ops (a callback's batch, a report's) waits for them, then
         // applies inside its transaction, before its tail: a row and the cell it goes in commit together.
         let entering = !insideApply, startEpoch = viewsEpoch; insideApply = true
-        var drained = !entering, transaction = false
+        var drained = !entering
         func drain() {
             guard !drained else { return }
             drained = true; insideApply = false
             if !landing, !pending.isEmpty { landFill() }
             runWaitingWork()
-            if transaction { CATransaction.commit() }
         }
         defer { drain() }
         #if os(iOS) || os(tvOS)
@@ -1157,7 +1156,6 @@ public final class ExactSession {
             // A slice it landed staged: this batch, made after that slice, passes or waits (LLP 1072 T13).
             guard stage === plan else { return apply(batch, barrier: barrier, onLanded: landed, onDropped: dropped) }
         }
-        if entering { CATransaction.begin(); transaction = true }
         let outputs = SessionBatchOps(batch.ops)
         if let revision = outputs.routers.last?.payload["revision"] as? String, let count = UInt64(revision) {
             routerRevision = count
@@ -1288,7 +1286,7 @@ public final class ExactSession {
                     continue
                 }
                 if name == "share" { app.deliver { [weak self] in if let self { shareHost.share(self, args, source: source) } }; continue }
-                if name == "showFile" { app.deliver { [weak self] in if let self { shareHost.showFile(self, args, source: source) } }; continue }
+                if name == "showFile" { app.deliver { [weak self] in if let self { showFileHost.showFile(self, args, source: source) } }; continue }
                 if name == "postMessage" {
                     let text = args.first as? String ?? "", surface = args.count > 1 ? args[1] as? String ?? "" : "", iframe = args.count > 2 && args[2] as? String == "iframe"
                     app.deliver { [weak self] in self?.post(text, to: surface, iframe: iframe) }
@@ -1381,7 +1379,7 @@ public final class ExactSession {
     /// Before a first boot the runtime keeps them, so the first frame is laid
     /// out with the device's preferences rather than a mouse's and then again
     /// (`pointer: none` on tvOS sets a different layout).
-    private func primePreferences() {
+    func primePreferences() {
         guard !booted, state != .destroyed else { return }
         primeControlText()
         _ = runtime.setPreferences(preferenceBits())
@@ -1484,7 +1482,7 @@ public final class ExactSession {
         DisplayPreferences.forget(preferenceObservers)
         PageFacts.forget(pageObservers); for (center, token) in placeObservers { center.removeObserver(token) }
         leaveObserver.map(NotificationCenter.default.removeObserver)
-        shareHost.sessionDestroyed(self)
+        shareHost.sessionDestroyed(self); showFileHost.sessionDestroyed(self)
         pendingShareAcks = []
         let pendingCallbacks = pendingApplyCallbacks; pendingApplyCallbacks = []
         for cb in pendingCallbacks { cb.dropped?() }

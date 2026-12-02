@@ -639,6 +639,12 @@ package final class Presenter {
     /// Attached paragraphs that use a raster and lack it whole. Direct drawing owes no raster work.
     var owedText: Set<UInt32> = []
     var movingText: Set<UInt32> = []
+    /// Bumped when a scrollport origin or view visibility moves without changing `NodeView.textGeometry`.
+    static var scrollOriginEpoch: UInt64 = 0
+    /// Epoch at which `paintVisibleText()` last painted every visible unsettled paragraph.
+    var visibleTextPaintedEpoch: UInt64 = 0
+    var visibleTextPaintedValid = false
+    var visibleTextFresh: Bool { visibleTextPaintedValid && visibleTextPaintedEpoch == NodeView.textGeometry &+ Self.scrollOriginEpoch }
     #if DEBUG
     var textSurfaceBuilds = 0, scrollSignpostIntervals = 0
     #endif
@@ -832,16 +838,18 @@ package final class Presenter {
     }
     func apply(_ batch: Batch) {
         NodeView.scrollLayoutEpoch &+= 1
+        visibleTextPaintedValid = false
         defer { NodeView.scrollLayoutEpoch &+= 1 }
         let pressChanged = pressPaintChanges(batch)
-        // Keep the surface's explicit transactions inside the batch: a top-level
-        // commit can submit its size before the following sibling transforms.
-        CATransaction.begin()
+        // Keep a GPU surface's explicit transactions inside the batch so capture reads
+        // committed state; without GPU surfaces, let Core Animation's run-loop transaction coalesce.
+        let wrapTransaction = SurfacesLink.installed != nil && (session?.canvases.isEmpty == false || batch.ops.contains { $0.op == .surface })
+        if wrapTransaction { CATransaction.begin() }
         defer {
-            CATransaction.commit()
-            // The GPU capture renders what Core Animation has committed, and
-            // a transaction still open would give it the previous batch.
-            if !applying { session?.canvases.captureIfNeeded() }
+            if wrapTransaction {
+                CATransaction.commit()
+                if !applying { session?.canvases.captureIfNeeded() }
+            }
         }
         session?.fieldChrome.presented(batch.layoutProvisional)
         let outerWaiting = fieldsWaiting; fieldsWaiting = menus.waitingFields(batch)
@@ -914,15 +922,14 @@ package final class Presenter {
                     if let node = textViews[id] { noteOwedText(node) }
                 }
                 reaimFixedGradients()
-                ApplyProfile.time("pass.text") { paintPresentedText() }
-                paintChangedText()
+                ApplyProfile.time("pass.text") { paintPresentedText(); paintChangedText() }
                 if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
                 ImageLink.pixelated?.refresh(in: self)
                 videoVisibility?.changed()
                 let q = waiting
                 waiting = []
                 for (id, f, dropped) in q { if id.map({ textHost($0) != nil }) ?? true { f() } else { dropped() } }
-                scrollPump.batchApplied(moved: moved)
+                ApplyProfile.time("pass.pump") { scrollPump.batchApplied(moved: moved) }
                 ApplyProfile.time("pass.leaves") { leaves?.batchApplied(moved: moved) }
                 #if os(iOS)
                 if !rowFill || statusBarOwed || !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty { resolveStatusBar() }
@@ -943,7 +950,7 @@ package final class Presenter {
         let animating = Presenter.animationMayBeOpen
         if outermost { placedAnew.removeAll(keepingCapacity: true) } // a flat leaf promoted between batches
         let anewFrom = placedAnew.count
-        if batch.controls { controls.facesChanged() }
+        if let reads = batch.controlReads { controls.took(reads) } else if batch.controls { controls.facesChanged() }
         #if os(iOS)
         var contextReferencesChanged = batch.ops.contains {
             let source = views[$0.id] ?? leaving[$0.id]?.view
@@ -1124,8 +1131,12 @@ package final class Presenter {
             let opBegan = ApplyProfile.on ? CACurrentMediaTime() : 0
             defer { if ApplyProfile.on { ApplyProfile.add("op.\(kind)", since: opBegan) } }
             switch kind {
-            case .create, .props, .style, .children, .paragraph, .flow: touchedIDs.append(op.id); reshapedIDs.append(op.id); controls.faceChanged(op.id)
-            case .frame: touchedIDs.append(op.id); controls.faceChanged(op.id)
+            case .create, .props, .style, .children, .paragraph, .flow:
+                touchedIDs.append(op.id); reshapedIDs.append(op.id)
+                if batch.controlReads == nil { controls.faceChanged(op.id) }
+            case .frame:
+                touchedIDs.append(op.id)
+                if batch.controlReads == nil { controls.faceChanged(op.id) }
             default: break
             }
             if kind == .props || kind == .style { restyledIDs.append(op.id) }
@@ -1209,7 +1220,8 @@ package final class Presenter {
         // whose rows a scroll replaced leave the controls of the rows it
         // kept as they were. Every checkbox in a list of tasks was
         // configured again each batch.
-        ApplyProfile.time("pass.controls") { controls.sync(contents: false, changed: batch.controls ? nil : changed, touched: Set(restyledIDs + placedAnew[anewFrom...])) }
+        let controlsChanged: Set<UInt32>? = batch.controlReads.map { changed.union($0.keys) } ?? (batch.controls ? nil : changed)
+        ApplyProfile.time("pass.controls") { controls.sync(contents: false, changed: controlsChanged, touched: Set(restyledIDs + placedAnew[anewFrom...])) }
         #if os(tvOS)
         // A remembered node's replacement owns focus only after its native
         // control exists, so retarget guides in this same batch after sync.
@@ -1236,7 +1248,7 @@ package final class Presenter {
         let named = touchedAndAbove(batch.ops.compactMap { [.create, .props, .style, .children, .paragraph, .flow].contains($0.op) ? $0.id : nil })
         // Finish controls and frames before UIKit synchronously lays out the destination.
         if navigation.syncOwed { rowFill = false; listRowDependencies = nil }
-        navigation.batchApplied(batch, rowsOnly: rowsOnly)
+        ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly) }
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.sync() }
         owners.writeScrollers() // and what the batch's later passes asked for
@@ -1261,22 +1273,33 @@ package final class Presenter {
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.remove(id) }
         #endif
-        listRowDependencies?.rows.removeValue(forKey: id)
-        listRowDependencies?.rowOwners.removeValue(forKey: id)
+        if listRowDependencies != nil {
+            listRowDependencies?.rows.removeValue(forKey: id)
+            listRowDependencies?.rowOwners.removeValue(forKey: id)
+        }
         focusEvents.removed(id)
-        session?.canvases.destroy(view: id)
-        if !exiting { svg?.forget(id) }
+        if session?.canvases.isEmpty == false { session?.canvases.destroy(view: id) }
+        let view = views[id]
+        if !exiting, view?.kind == "svg" { svg?.forget(id) }
         boxAnimations.forget(id)
-        canvas2d.forget(id)
-        if let view = views[id] { autofocusProcessed.remove(ObjectIdentifier(view)); leaving(view) }
-        listViews.removeValue(forKey: id)
-        textViews.removeValue(forKey: id)
-        owedText.remove(id)
-        movingText.remove(id)
+        if view?.kind == "canvas2d" { canvas2d.forget(id) }
+        if let view {
+            if !autofocusProcessed.isEmpty { autofocusProcessed.remove(ObjectIdentifier(view)) }
+            leaving(view)
+        }
+        if !listViews.isEmpty, view == nil || view?.kind == "list" { listViews.removeValue(forKey: id) }
+        if view == nil || view?.isParagraph == true {
+            if !textViews.isEmpty { textViews.removeValue(forKey: id) }
+            if !owedText.isEmpty { owedText.remove(id) }
+            if !movingText.isEmpty { movingText.remove(id) }
+        }
         scrollPump.forget(id)
         drags.retire(id)
         chrome.forget(id)
-        scrollers.remove(id); pendingScrolls.remove(id); materialNodes.remove(id); contextNodes.remove(id)
+        if !scrollers.isEmpty { scrollers.remove(id) }
+        if !pendingScrolls.isEmpty { pendingScrolls.remove(id) }
+        if !materialNodes.isEmpty { materialNodes.remove(id) }
+        if !contextNodes.isEmpty { contextNodes.remove(id) }
         return views.removeValue(forKey: id)
     }
 

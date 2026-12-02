@@ -175,10 +175,14 @@ package class ScrollView: UIScrollView, SafeIndicators {
     /// How far `content`'s origin is shifted into positive UIKit content coordinates
     /// (`>= 0`) so reversed overflow (`column-reverse`, `row-reverse`, RTL) lies in `0..<contentSize`.
     package var contentShift = CGPoint.zero { didSet { if contentShift != oldValue { fitContent() } } }
+    private var lastFittedContent: (bounds: CGSize, content: CGSize, shift: CGPoint)?
     /// `content` at the content's extent, the port's where the content is smaller
     private func fitContent() {
         guard let content else { return }
-        let extent = CGRect(x: 0, y: 0, width: max(bounds.width, contentSize.width), height: max(bounds.height, contentSize.height))
+        let bSize = bounds.size, cSize = contentSize
+        if let last = lastFittedContent, last.bounds == bSize, last.content == cSize, last.shift == contentShift { return }
+        lastFittedContent = (bSize, cSize, contentShift)
+        let extent = CGRect(x: 0, y: 0, width: max(bSize.width, cSize.width), height: max(bSize.height, cSize.height))
         let origin = CGPoint(x: -contentShift.x, y: -contentShift.y)
         if content.frame != extent { content.frame = extent }
         if content.bounds.origin != origin { content.bounds.origin = origin }
@@ -200,7 +204,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         fitContent() // the port's size may have changed
         settlePort()
         syncIndicators()
-        keepPlatformViewsOver()
+        if content == nil { keepPlatformViewsOver() }
         holdPaddingClip()
     }
     /// Its node's padding edge, in the node's coordinates, while a border puts that edge inside the scroll view
@@ -231,6 +235,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         paddingInset = inset
     }
     private func holdPaddingClip() {
+        guard paddingClip != nil || layer.mask != nil else { return }
         let origin = CGPoint(x: bounds.minX - frame.minX, y: bounds.minY - frame.minY)
         if let clip = paddingClip, layer.mask === clip {
             if clip.position != origin { clip.position = origin }
@@ -301,18 +306,23 @@ package class ScrollView: UIScrollView, SafeIndicators {
     /// the axis has no range. Keep the requested visibility across resizes
     /// and content changes, including CSS `none` and native hatch writes.
     private var horizontalIndicator = true, verticalIndicator = true
+    private var lastIndicators: (size: CGSize, content: CGSize, inset: UIEdgeInsets, flags: UInt8)?
     package override var showsHorizontalScrollIndicator: Bool {
         get { super.showsHorizontalScrollIndicator }
-        set { horizontalIndicator = newValue; syncIndicators() }
+        set { horizontalIndicator = newValue; lastIndicators = nil; syncIndicators() }
     }
     package override var showsVerticalScrollIndicator: Bool {
         get { super.showsVerticalScrollIndicator }
-        set { verticalIndicator = newValue; syncIndicators() }
+        set { verticalIndicator = newValue; lastIndicators = nil; syncIndicators() }
     }
     private func syncIndicators() {
-        let inset = adjustedContentInset
-        let x = horizontalIndicator && scrollsX && isScrollEnabled && contentSize.width + inset.left + inset.right > bounds.width + 0.5
-        let y = verticalIndicator && scrollsY && isScrollEnabled && contentSize.height + inset.top + inset.bottom > bounds.height + 0.5
+        let inset = adjustedContentInset, bSize = bounds.size, cSize = contentSize
+        let flags: UInt8 = (horizontalIndicator ? 1 : 0) | (verticalIndicator ? 2 : 0)
+            | (scrollsX ? 4 : 0) | (scrollsY ? 8 : 0) | (isScrollEnabled ? 16 : 0)
+        if let last = lastIndicators, last.size == bSize, last.content == cSize, last.inset == inset, last.flags == flags { return }
+        lastIndicators = (bSize, cSize, inset, flags)
+        let x = horizontalIndicator && scrollsX && isScrollEnabled && cSize.width + inset.left + inset.right > bSize.width + 0.5
+        let y = verticalIndicator && scrollsY && isScrollEnabled && cSize.height + inset.top + inset.bottom > bSize.height + 0.5
         if super.showsHorizontalScrollIndicator != x { super.showsHorizontalScrollIndicator = x }
         if super.showsVerticalScrollIndicator != y { super.showsVerticalScrollIndicator = y }
     }
@@ -341,8 +351,10 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override var bounds: CGRect {
         get { super.bounds }
         set {
-            guard super.bounds != newValue else { return }
-            noteClamp(from: super.bounds.origin.x, to: newValue.origin.x)
+            let old = super.bounds
+            guard old != newValue else { return }
+            if old.origin != newValue.origin { Presenter.scrollOriginEpoch &+= 1 }
+            if old.origin.x != newValue.origin.x { noteClamp(from: old.origin.x, to: newValue.origin.x) }
             guard Presenter.animationMayBeOpen, let node = scrollingNode, let presenter = node.presenter else { return super.bounds = newValue }
             presenter.moveOrPlace(node) { super.bounds = newValue }
         }

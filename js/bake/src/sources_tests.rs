@@ -815,15 +815,16 @@ fn android_image_module_uses_symbols_accepted_by_rust_2018() {
 fn a_linked_entry_names_its_source_from_the_link() {
     let inputs = |app: &str| serde_json::json!({"app": app, "linked": []});
     for mode in ["off", "native", "tiered", "wasm"] {
-        let a = super::embedded_entry(mode, &inputs("com.example.a"), true).unwrap();
-        let b = super::embedded_entry(mode, &inputs("com.example.b"), true).unwrap();
+        let a = crate::linked::embedded_entry(mode, &inputs("com.example.a"), true, false).unwrap();
+        let b = crate::linked::embedded_entry(mode, &inputs("com.example.b"), true, false).unwrap();
         assert_eq!(a, b);
         assert!(!a.contains("com.example.a"), "{a}");
         assert!(
             a.contains(".named(::exact_apple::baked::identity().app)"),
             "{a}"
         );
-        let embedded = super::embedded_entry(mode, &inputs("com.example.a"), false).unwrap();
+        let embedded =
+            crate::linked::embedded_entry(mode, &inputs("com.example.a"), false, false).unwrap();
         assert!(embedded.contains(".named(\"com.example.a\")"), "{embedded}");
     }
 }

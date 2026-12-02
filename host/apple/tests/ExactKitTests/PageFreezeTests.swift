@@ -7,6 +7,7 @@ import UIKit
 #else
 import AppKit
 #endif
+@testable import ExactAudioHost
 @testable import ExactKit
 @testable import ExactSound
 @testable import ExactSurfaces

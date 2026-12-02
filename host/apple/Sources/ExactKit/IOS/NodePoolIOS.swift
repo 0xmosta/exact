@@ -555,9 +555,9 @@ extension NodeView {
         extras?.reportingIndirectPinch?.resetForRecycle()
         if let scroll = scrollView { PinchLift.clear(for: scroll) }
         #endif
-        presenter?.forgetParagraph(self)
+        if isParagraph { presenter?.forgetParagraph(self) }
         cancelSurfaceControls()
-        invalidateText()
+        if isParagraph || cachedTextLayout != nil || textRaster != nil { invalidateText() }
         cachedTextLayout = nil
         if columnRecord != nil {
             columnRecord = nil
@@ -565,10 +565,10 @@ extension NodeView {
         }
         if let marker = proseMarker { marker.removeFromSuperlayer(); proseMarker = nil }
         removeGroupedSeparator()
-        parkTextRaster()
+        if textRasterLayer != nil || textBoxLayer != nil || textRaster != nil { parkTextRaster() }
         liveText = nil
         loadGeneration += 1
-        presenter?.session?.rasters?.cancel(id)
+        if kind == "image" || imageSource != nil { presenter?.session?.rasters?.cancel(id) }
         // A symbol keeps its glyph and key: the same symbol again costs no
         // image, and `finishReuse` reports its size under the new id.
         buttonRasterView = nil
@@ -589,7 +589,7 @@ extension NodeView {
         if layer.contents != nil { layer.contents = nil }
         drewFallbackText = false
         // Nor an extension: the next node's is set for it (`setExtension`)
-        setExtension(.zero)
+        if boxExtension != nil || extras?.extensionAsked != .zero { setExtension(.zero) }
         // Its material goes, its children back in the node (LLP 1068 §4.1):
         // the next row's props make a new one.
         if materialView != nil { props["backgroundMaterial"] = nil; props["defaultSurface"] = nil; updateMaterial() }
@@ -648,15 +648,16 @@ extension NodeView {
         if !transform.isIdentity { transform = .identity }
         if !isUserInteractionEnabled { isUserInteractionEnabled = true }
         // With assistive technology's runtime loaded every accessibility
-        // getter is UIKit's to answer, and costly. The label, identifier and
-        // hidden-elements are left to the create op's `applyProps`, which
-        // compares each with the new props and sets what differs.
-        if isAccessibilityElement { isAccessibilityElement = false }
-        if accessibilityTraits != [] { accessibilityTraits = [] }
-        if accessibilityValue != nil { accessibilityValue = nil }
-        if accessibilityHint != nil { accessibilityHint = nil }
-        if accessibilityViewIsModal { accessibilityViewIsModal = false }
-        props = [:]
+        // getter is UIKit's to answer, and costly. Plain views that never
+        // touched accessibility skip these ObjC associated-object lookups.
+        if a11yTouched {
+            if isAccessibilityElement { isAccessibilityElement = false }
+            if accessibilityTraits != [] { accessibilityTraits = [] }
+            if accessibilityValue != nil { accessibilityValue = nil }
+            if accessibilityHint != nil { accessibilityHint = nil }
+            if accessibilityViewIsModal { accessibilityViewIsModal = false }
+        }
+        clearPropsForRebind()
         layoutHits = nil
         // The presenter's indexes for the new id (LLP 1068 §4.0): each is
         // filled by a property observer a rebind does not fire.

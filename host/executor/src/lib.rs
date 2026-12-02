@@ -506,11 +506,10 @@ impl Core {
         }
     }
 
-    /// Start `lane`'s workers, once, when the first request for it is
-    /// admitted: the ordered owner, or the independent lane's six, which an
-    /// app that reads only its own files never needs. False when a thread
-    /// could not be made: no job is admitted then, and the workers that did
-    /// start retire with the core.
+    /// Start `lane`'s workers on demand: the ordered owner once, and the
+    /// independent lane's workers one at a time up to `INDEPENDENT` as
+    /// concurrency grows. False when a thread could not be made: no job is
+    /// admitted then, and the workers that did start retire with the core.
     fn start_workers(&self, state: &mut State, lane: usize) -> bool {
         let mut waiting = self.idle.lock().unwrap();
         let Some(starters) = waiting.as_mut() else {
@@ -518,11 +517,25 @@ impl Core {
         };
         let idle = if self.machine.is_some() {
             std::mem::take(starters)
-        } else {
-            let (now, later) = std::mem::take(starters)
+        } else if lane == 0 {
+            starters
+                .iter()
+                .position(|(i, _, _)| *i == 0)
+                .map(|p| starters.remove(p))
                 .into_iter()
-                .partition(|(index, _, _)| usize::from(*index != 0) == lane);
-            *starters = later;
+                .collect()
+        } else {
+            let queued = state.jobs[1].len() + state.jobs[0].iter().filter(|j| j.overlap).count();
+            let need = (state.shared_workers_busy + queued + 1)
+                .min(INDEPENDENT)
+                .saturating_sub(state.shared_workers_started);
+            let mut now = Vec::with_capacity(need);
+            for _ in 0..need {
+                let Some(p) = starters.iter().position(|(i, _, _)| *i != 0) else {
+                    break;
+                };
+                now.push(starters.remove(p));
+            }
             now
         };
         if starters.is_empty() {
@@ -1459,26 +1472,22 @@ mod forget;
 mod lane;
 mod reach;
 use lane::Lane;
-
+mod admission;
 mod body;
 mod body_to;
-
-mod admission;
 mod cache;
 pub use cache::{freshness_of, Freshness};
 mod shared_cache;
 pub use shared_cache::SharedHttpCache;
-pub mod preload;
-pub mod pump;
-mod reads;
-
-#[cfg(test)]
-mod read_tests;
-
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]
 mod lane_tests;
+pub mod preload;
+pub mod pump;
+#[cfg(test)]
+mod read_tests;
+mod reads;
 #[cfg(test)]
 mod scope_tests;
 #[cfg(test)]

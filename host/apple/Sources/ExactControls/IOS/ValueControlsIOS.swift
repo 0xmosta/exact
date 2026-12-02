@@ -126,7 +126,7 @@ extension ControlHost {
             }
         }
         #endif
-        let menu = presenter.selectOptions?(owner.id) ?? SelectMenu()
+        let menu = selectMenu(owner.id)
         guard menus[owner.id] != menu else { return }
         menus[owner.id] = menu
         picked.removeValue(forKey: owner.id)

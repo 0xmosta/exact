@@ -8,6 +8,7 @@
 #if os(iOS) || os(tvOS)
 import QuartzCore
 import UIKit
+import ExactAudioHost
 import ExactKit
 
 /// A canvas node's view: the `CAMetalLayer` the module renders into, a

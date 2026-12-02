@@ -6,6 +6,64 @@
 use crate::replace_changed;
 use std::path::Path;
 
+/// Whether a production, non-updating native build's `app.ts` reaches no
+/// TypeScript code at runtime, so `logic.rs` can bind `GrantsData` and let the
+/// linker dead-strip the JS engine.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ts_unreached(
+    platform: &str,
+    rust_present: bool,
+    updating: bool,
+    compat: &exact_bake::Compat,
+    mode: &str,
+    has_native_slot: bool,
+    plan: &exact_plan::Plan,
+    entries: &std::collections::BTreeMap<String, contract::snapshot::Entry>,
+    meta: &serde_json::Value,
+) -> bool {
+    let plan_clean = |p: &exact_plan::Plan| {
+        p.application_source_rows().next().is_none() && p.tools.is_empty() && p.modules.is_empty()
+    };
+    platform != "web"
+        && !rust_present
+        && !updating
+        && compat.embedded["trust"] == "production"
+        && mode == "off"
+        && !has_native_slot
+        && meta["typescriptHostWork"] != true
+        && compat.inputs["preload"]
+            .as_array()
+            .is_none_or(|preloads| preloads.is_empty())
+        && plan_clean(plan)
+        && entries.values().all(|entry| plan_clean(&entry.plan))
+        && meta["surfaces"]
+            .as_object()
+            .is_none_or(|surfaces| surfaces.is_empty())
+        && meta["env"]
+            .as_object()
+            .is_none_or(|env| env.values().all(|v| v["launch"] != true))
+}
+
+/// `logic.rs`'s entry over `embedded_data()`, or `GrantsData` when the build
+/// reaches no TypeScript code so the linker strips Hermes.
+pub(crate) fn embedded_entry(
+    mode: &str,
+    inputs: &serde_json::Value,
+    linked: bool,
+    unreached: bool,
+) -> Result<String, String> {
+    let app = linked.then_some(LINKED_APP);
+    let (ty, ctor) = if unreached {
+        (
+            "exact_logic::exact_runner::GrantsData",
+            "exact_logic::exact_runner::GrantsData { app: APP.into(), grants: GRANTS.into() }",
+        )
+    } else {
+        ("ExactEmbeddedData", "embedded_data()")
+    };
+    contract::rust_entry_composed(ty, ctor, mode, inputs, app)
+}
+
 /// The files of a bake the archive compiles: all but the plan, the module's
 /// bytecode and their receipts, which the link carries.
 pub(crate) const COMPILED: [&str; 4] = ["module.rs", "logic.rs", "linked.rs", "host.rs"];
@@ -218,5 +276,89 @@ impl crate::Baked {
             let _ = std::fs::remove_dir_all(&output);
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn prod_compat() -> exact_bake::Compat {
+        exact_bake::Compat {
+            embedded: serde_json::json!({ "trust": "production" }),
+            inputs: serde_json::json!({ "preload": [] }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ts_unreached_only_for_production_declared_only_native_builds() {
+        let declared = contract::compile(
+            "shape Row\n  title: string\nsource feed() as shape Row[]\n  url \"https://example.invalid/feed\"\ncomponent App\n  resource data = feed() as shape Row[] else empty()\n  view\n    text \"ok\"\n",
+        )
+        .unwrap();
+        let app_source = contract::compile(
+            "shape Row\n  title: string\ncomponent App\n  resource data = feed() as shape Row[] else empty()\n  view\n    text \"ok\"\n",
+        )
+        .unwrap();
+        let compat = prod_compat();
+        let entries = BTreeMap::new();
+        let meta = serde_json::json!({ "typescriptHostWork": false, "surfaces": {} });
+
+        assert!(ts_unreached(
+            "ios", false, false, &compat, "off", false, &declared, &entries, &meta
+        ));
+        assert!(ts_unreached(
+            "android", false, false, &compat, "off", false, &declared, &entries, &meta
+        ));
+        assert!(!ts_unreached(
+            "web", false, false, &compat, "off", false, &declared, &entries, &meta
+        ));
+        assert!(!ts_unreached(
+            "ios", false, true, &compat, "off", false, &declared, &entries, &meta
+        ));
+        assert!(!ts_unreached(
+            "ios",
+            false,
+            false,
+            &compat,
+            "off",
+            false,
+            &app_source,
+            &entries,
+            &meta
+        ));
+        let mut dev = prod_compat();
+        dev.embedded["trust"] = serde_json::json!("development");
+        assert!(!ts_unreached(
+            "ios", false, false, &dev, "off", false, &declared, &entries, &meta
+        ));
+        let mut with_preload = prod_compat();
+        with_preload.inputs["preload"] = serde_json::json!([{"name": "boot"}]);
+        assert!(!ts_unreached(
+            "ios",
+            false,
+            false,
+            &with_preload,
+            "off",
+            false,
+            &declared,
+            &entries,
+            &meta
+        ));
+        let with_surface =
+            serde_json::json!({ "typescriptHostWork": false, "surfaces": { "chart": 1 } });
+        assert!(!ts_unreached(
+            "ios",
+            false,
+            false,
+            &compat,
+            "off",
+            false,
+            &declared,
+            &entries,
+            &with_surface
+        ));
     }
 }

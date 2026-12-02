@@ -360,6 +360,7 @@ public final class Agent {
             // An iframe guest's `open-file` and `save-file` are the arm's, not a document picker's (LLP 1020.002 §10).
             if !session.webviews.answered(answer, request: req) { session.picker.documentAnswered(answer, request: req) }
             session.shareHost.answered(session, answer)
+            session.showFileHost.answered(session, answer)
             listedAnswered(answer)
             emit(tagged(answer))
             return

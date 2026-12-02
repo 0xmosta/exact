@@ -1,5 +1,6 @@
 // @ref LLP 1042. AVKit belongs to an on-demand artifact, never ExactKit's link graph.
 import Foundation
+import ExactAudioHost
 import ExactKit
 import ExactHeavyLeaves
 #if os(macOS)

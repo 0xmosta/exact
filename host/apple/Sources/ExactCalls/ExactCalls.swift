@@ -3,13 +3,18 @@
 // `application(_:didFinishLaunchingWithOptions:)` so a single CXProvider and
 // (under `device.calls-push`) `.voIP` PKPushRegistry exist before any lazy
 // package Swift loads.
+import ExactAudioHost
 import ExactKit
 import Foundation
 
 public enum ExactCalls {
-    /// No-op capability install: launch registration runs from
-    /// `ExactComposition.installCalls(on:boot:)` in `didFinishLaunching`.
-    public static func install() {}
+    /// Wire the audio session claim; CallKit/PushKit launch registration runs
+    /// from `ExactComposition.installCalls(on:boot:)` in `didFinishLaunching`.
+    public static func install() {
+        #if os(iOS) || os(tvOS)
+        AudioSession.claim()
+        #endif
+    }
 }
 
 extension ExactApp {

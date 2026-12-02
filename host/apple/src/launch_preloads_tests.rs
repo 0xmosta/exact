@@ -1455,3 +1455,39 @@ fn manifest_settings_leave_at_launch_and_equal_reads_take_the_reply() {
         .iter()
         .any(|fact| fact.outcome == crate::executor::PreloadEvent::Taken));
 }
+
+#[test]
+fn unconditional_root_declared_get_source_preloads_automatically() {
+    let body = br#"[{"title":"hello"}]"#;
+    let resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes()
+    .into_iter()
+    .chain(body.iter().copied())
+    .collect();
+    let server = Server::responding(vec![resp]);
+    let src = format!(
+        "shape Row\n  title: string\nsource feed() as shape Row[]\n  url \"http://{}/items\"\ncomponent App\n  resource items = feed() as shape Row[] else empty()\n  view\n    text \"ok\"\n",
+        server.address
+    );
+    let plan: &'static [u8] =
+        Box::leak(contract::compile(&src).unwrap().encode().into_boxed_slice());
+    let launch = fixture();
+    launch.begin_with_plan(false, plan, exact_runner::GrantsData::default);
+    assert!(server.request().starts_with("GET /items HTTP/1.1"));
+    server.release(0);
+    ready(&launch);
+    let mut runner = exact_runner::Runner::boot(
+        exact_plan::Plan::decode(plan).unwrap(),
+        exact_runner::GrantsData::default(),
+        exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default())),
+        exact_runner::Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    let (pending, fulfilled) = (&launch as &dyn LaunchWork).settle(&mut runner).unwrap();
+    assert!(pending.is_empty());
+    assert_eq!(fulfilled, vec!["feed"]);
+}

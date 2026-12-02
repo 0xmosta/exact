@@ -189,10 +189,12 @@ extension NavigationHost {
             setRoutes(routes, in: plain)
             return plain
         }
-        let nav = makeNavigation(first: routes.first?.node)
-        prepareRoutes(routes, in: nav)
-        nav.setViewControllers(routes, animated: false)
-        watchPops(nav)
+        let nav = makeNavigation(first: routes.first?.node, lazy: routes.isEmpty)
+        if !routes.isEmpty {
+            prepareRoutes(routes, in: nav)
+            nav.setViewControllers(routes, animated: false)
+            watchPops(nav)
+        }
         return nav
     }
 
@@ -204,6 +206,7 @@ extension NavigationHost {
     func setRoutes(_ routes: [RouteController], in stack: UIViewController) {
         let nav = stack as? UINavigationController
         if let nav, nav.stackRoutes.isEmpty, let first = routes.first {
+            prepareBar(nav)
             let hidden = !(barShows(nav) && bar(of: first.node, pushed: false) != .hidden)
             nav.setNavigationBarHidden(hidden, animated: false)
             stacks[ObjectIdentifier(nav)]?.hidBar = hidden
@@ -212,6 +215,7 @@ extension NavigationHost {
         if let plain = stack as? PlainTab { return plain.show(routes.first) }
         guard let nav else { return }
         if !nav.stackRoutes.elementsEqual(routes, by: ===) { writeStack(nav.stackFront + routes, in: nav, animated: false) }
+        if !routes.isEmpty { watchPops(nav) }
     }
 
     /// Build the tabs More's list shows a row for that the runner has not
@@ -290,6 +294,7 @@ extension NavigationHost {
         guard nav !== adoptedMore else { return }
         if let old = adoptedMore { retireStack(old) }
         registerStack(nav)
+        prepareBar(nav)
         adoptedMore = nav
         #endif
     }

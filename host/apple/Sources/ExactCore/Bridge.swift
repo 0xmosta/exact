@@ -460,6 +460,23 @@ package final class Runtime {
     }
     /// Boot the plan baked into the library under a viewport; the first batch.
     package func boot(width: CGFloat, height: CGFloat) -> Batch { islands(on { replaced(read(exact_boot(rt, Float(width), Float(height)))) }) }
+    /// Run the baked boot on the owner thread without blocking main, delivering
+    /// the batch and island flags on the owner before main awaits completion.
+    package func startBoot(width: CGFloat, height: CGFloat, completion: @escaping (Batch, UInt8, Bool) -> Void) {
+        let rt = self.rt
+        Owner.shared.post { [weak self] in
+            guard let self else { return }
+            let batch = self.replaced(self.read(exact_boot(rt, Float(width), Float(height))))
+            let svg = CoreExports.svgIslands?(rt) ?? 0
+            let early = exact_evaluates_from_draw(rt) != 0
+            completion(batch, svg, early)
+        }
+    }
+    /// Apply the island and data-eval flags collected during `startBoot`.
+    package func finishIslands(svg: UInt8, evaluatesFromDraw early: Bool) {
+        evaluatesFromDraw = early
+        hooks.prewarmIslands?(svg)
+    }
     /// Whether the data source's activation evaluates a TypeScript module on
     /// the owner, which the presenter then posts from the first draw's own
     /// callback (`exact_evaluates_from_draw`, LLP 1027.008 D1). Read after

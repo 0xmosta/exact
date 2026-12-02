@@ -42,6 +42,15 @@ package final class ControlHost: NSObject {
     /// other batch keeps it, so a commit that changes no button waits on
     /// the owner thread for none.
     private var faces: [UInt32: ButtonFace] = [:]
+    private var selectMenus: [UInt32: SelectMenu] = [:], radioGroups: [UInt32: RadioGroup] = [:]
+    func took(_ reads: [UInt32: ControlRead]) {
+        for (id, read) in reads {
+            if let face = read.face { faces[id] = ButtonFace(json: face) }
+            if let select = read.select { selectMenus[id] = SelectMenu(json: select) }
+            if let radio = read.radio { radioGroups[id] = RadioGroup(json: radio) }
+        }
+    }
+    package func selectMenu(_ id: UInt32) -> SelectMenu { selectMenus[id] ?? presenter.selectOptions?(id) ?? SelectMenu() }
     func face(_ id: UInt32) -> ButtonFace {
         if let face = faces[id] { return face }
         let face = presenter.buttonFace?(id) ?? ButtonFace()
@@ -116,7 +125,8 @@ package final class ControlHost: NSObject {
         #endif
         controls.removeValue(forKey: id)
         reported.removeValue(forKey: id); faces.removeValue(forKey: id); kinds.removeValue(forKey: id)
-        menus.removeValue(forKey: id); lastRange.removeValue(forKey: id); appliedRange.removeValue(forKey: id)
+        menus.removeValue(forKey: id); selectMenus.removeValue(forKey: id); radioGroups.removeValue(forKey: id)
+        lastRange.removeValue(forKey: id); appliedRange.removeValue(forKey: id)
         picked.removeValue(forKey: id)
     }
 
@@ -127,18 +137,33 @@ package final class ControlHost: NSObject {
     /// items are made from faces too, while the host hides it: the cover
     /// leaves after the box shows again. It gets one when that changes, as
     /// a field in a closed box waits for it to show.
-    private func unshown(_ node: NodeView) -> Bool {
-        if presenter.menus.inClosedBox(node) { return true }
-        let covers = presenter.navigation.covers
-        // A bar's hosted item (LLP 1141.004 D2) is in the bar's own view, outside the header it replaced.
-        let replaced = { (cover: HostCover?) in cover?.hidesContent == true }
-        guard covers.values.contains(where: replaced) else { return false }
+    private func unshown(_ node: NodeView, hiddenCovers: Set<UInt32>, memo: inout [ObjectIdentifier: Bool]) -> Bool {
         var at: UIView? = node
+        var path: [ObjectIdentifier] = []
+        var checkClosed = true
+        var result = false
         while let view = at {
-            if let box = view as? NodeView, replaced(covers[box.id]), box.hiddenByHost { return true }
+            let oid = ObjectIdentifier(view)
+            if checkClosed, let cached = memo[oid] { result = cached; break }
+            if let box = view as? NodeView {
+                if checkClosed, let closed = presenter.menus.closedState(box) {
+                    if closed { result = true; break }
+                    checkClosed = false
+                    if hiddenCovers.isEmpty { break }
+                }
+                if !hiddenCovers.isEmpty, hiddenCovers.contains(box.id), box.hiddenByHost { result = true; break }
+            }
+            if checkClosed { path.append(oid) }
             at = view.superview
         }
-        return false
+        if checkClosed || result { for oid in path { memo[oid] = result } }
+        return result
+    }
+
+    private func currentHiddenCovers() -> Set<UInt32> {
+        var set: Set<UInt32> = []
+        for (id, cover) in presenter.navigation.covers where cover.hidesContent { set.insert(id) }
+        return set
     }
 
     /// The native buttons the last sync left without a control (`unshown`).
@@ -147,13 +172,18 @@ package final class ControlHost: NSObject {
     /// sheet, a context menu's preview): its buttons get their controls now,
     /// whether or not a batch laid it out.
     package func syncShown() {
-        if waiting.contains(where: { presenter.views[$0].map { !unshown($0) } ?? false }) { sync(contents: false) }
+        guard !waiting.isEmpty else { return }
+        let hidden = currentHiddenCovers()
+        var memo: [ObjectIdentifier: Bool] = [:]
+        if waiting.contains(where: { presenter.views[$0].map { !unshown($0, hiddenCovers: hidden, memo: &memo) } ?? false }) {
+            sync(contents: false)
+        }
     }
 
     /// Asks for the face of `id` again at its next read.
     func faceChanged(_ id: UInt32) { faces.removeValue(forKey: id) }
-    /// A radio's group, as the runtime gives it now: iOS stages no batch.
-    func group(_ id: UInt32) -> RadioGroup? { radioGroup?(id) }
+    /// A radio's group, from the batch read or the runtime.
+    func group(_ id: UInt32) -> RadioGroup? { radioGroups[id] ?? radioGroup?(id) }
     /// Asks for every face again at its next read.
     func facesChanged() { faces.removeAll() }
 
@@ -180,25 +210,40 @@ package final class ControlHost: NSObject {
         if contents { faces.removeAll() }
         // A face read with no control (a tab's, a menu row's) goes with its view.
         for id in faces.keys where controls[id] == nil && presenter.views[id] == nil { faces.removeValue(forKey: id) }
-        let all = ControlKinds.indexed.flatMap { presenter.carrying($0) }.filter { $0.kind == "control" }
-        let owners = all.filter { !($0.isNativeButton && unshown($0)) }
-        let live = Set(owners.map(\.id))
-        waiting = Set(all.map(\.id)).subtracting(live)
+        let hidden = currentHiddenCovers()
+        var unshownMemo: [ObjectIdentifier: Bool] = [:]
+        var touchedMemo: [ObjectIdentifier: Bool] = [:]
+        var owners: [NodeView] = []
+        var live: Set<UInt32> = []
+        var nextWaiting: Set<UInt32> = []
+        for kind in ControlKinds.indexed {
+            for view in presenter.carrying(kind) where view.kind == "control" {
+                if view.isNativeButton && unshown(view, hiddenCovers: hidden, memo: &unshownMemo) {
+                    nextWaiting.insert(view.id)
+                } else {
+                    owners.append(view)
+                    live.insert(view.id)
+                }
+            }
+        }
+        waiting = nextWaiting
         // A leaving control keeps drawing until its exit ends (LLP 1069.011 D9).
-        let leaving = Set(presenter.leaving.values.flatMap { $0.members.map(\.id) })
+        let leaving: Set<UInt32> = presenter.leaving.isEmpty ? [] : Set(presenter.leaving.values.flatMap { $0.members.map(\.id) })
         for id in Array(controls.keys) where !live.contains(id) && !leaving.contains(id) {
             controls.removeValue(forKey: id)?.removeFromSuperview()
             reported.removeValue(forKey: id)
             faces.removeValue(forKey: id)
             kinds.removeValue(forKey: id)
             menus.removeValue(forKey: id)
+            selectMenus.removeValue(forKey: id)
+            radioGroups.removeValue(forKey: id)
             lastRange.removeValue(forKey: id)
             appliedRange.removeValue(forKey: id)
             picked.removeValue(forKey: id)
         }
         var sizes: [(UInt32, CGSize?)] = []
         for owner in owners {
-            if let changed, stands(owner, changed, touched) { continue }
+            if let changed, stands(owner, changed, touched, touchedMemo: &touchedMemo) { continue }
             let native = owner.style["appearance"]?.string != "none"
             let control = control(for: owner)
             if !native {
@@ -306,19 +351,26 @@ package final class ControlHost: NSObject {
     /// restyled or moved (an inherited disabled or a closing box), and it
     /// is mounted where it was. A live list's tick then configures its
     /// changed rows' controls, not every row's.
-    private func stands(_ owner: NodeView, _ changed: Set<UInt32>, _ touched: Set<UInt32>) -> Bool {
+    private func stands(_ owner: NodeView, _ changed: Set<UInt32>, _ touched: Set<UInt32>, touchedMemo: inout [ObjectIdentifier: Bool]) -> Bool {
         guard !changed.contains(owner.id), !touched.contains(owner.id), let control = controls[owner.id],
               control.superview === owner.controlMount,
               !(control is NativeButtonIOS) || faces[owner.id] != nil else { return false }
         // A grouped toggle row's switch is named by the row's words (`controlLabel`).
         if let row = owner.groupedToggleRow, ([row] + row.container.subviews.compactMap { $0 as? NodeView })
             .contains(where: { changed.contains($0.id) || touched.contains($0.id) }) { return false }
+        if touched.isEmpty { return true }
         var at = presenter.accessibilityParent(of: owner)
+        var path: [ObjectIdentifier] = []
+        var ancestorTouched = false
         while let view = at {
-            if let node = view as? NodeView, touched.contains(node.id) { return false }
+            let oid = ObjectIdentifier(view)
+            if let cached = touchedMemo[oid] { ancestorTouched = cached; break }
+            if let node = view as? NodeView, touched.contains(node.id) { ancestorTouched = true; break }
+            path.append(oid)
             at = presenter.accessibilityParent(of: view)
         }
-        return true
+        for oid in path { touchedMemo[oid] = ancestorTouched }
+        return !ancestorTouched
     }
 
     #if EXACT_AGENT
@@ -352,6 +404,8 @@ package final class ControlHost: NSObject {
         waiting.removeAll()
         kinds.removeAll()
         menus.removeAll()
+        selectMenus.removeAll()
+        radioGroups.removeAll()
         lastRange.removeAll()
         appliedRange.removeAll()
         picked.removeAll()

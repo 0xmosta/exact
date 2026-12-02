@@ -4,15 +4,22 @@ impl<D: DataSource> Bridge<D> {
     /// Read the first root's literal viewport policy without settling a runner.
     /// A zero length selects the embedded plan; otherwise read the input buffer.
     pub fn plan_covers_viewport(&self, len: usize, embedded: &'static [u8]) -> bool {
+        self.plan_launch_viewport_flags(len, embedded) & 1 != 0
+    }
+
+    /// Launch viewport policy bitmask read from the first unconditional root
+    /// before boot: bit 0 is `viewport-fit="cover"`, bit 1 is a navigation
+    /// root (`navigationBack`) whose native container takes the whole view.
+    pub fn plan_launch_viewport_flags(&self, len: usize, embedded: &'static [u8]) -> u32 {
         let bytes = if len == 0 {
             embedded
         } else if let Some(bytes) = self.input.get(..len) {
             bytes
         } else {
-            return false;
+            return 0;
         };
         let Ok(plan) = exact_plan::Plan::decode(bytes) else {
-            return false;
+            return 0;
         };
         let Some(root) = plan
             .nodes
@@ -20,7 +27,7 @@ impl<D: DataSource> Bridge<D> {
             .filter(|n| n.parent.is_none() && n.arm.is_none())
             .min_by_key(|n| n.order)
         else {
-            return false;
+            return 0;
         };
         // A preceding conditional root cannot be selected without app state.
         if plan
@@ -28,27 +35,34 @@ impl<D: DataSource> Bridge<D> {
             .iter()
             .any(|r| r.parent.is_none() && r.arm.is_none() && r.order < root.order)
         {
-            return false;
+            return 0;
         }
-        plan.bindings
+        let mut cover = false;
+        let mut nav_root = false;
+        for b in plan
+            .bindings
             .iter()
             .skip(root.bindings.start as usize)
             .take(root.bindings.len as usize)
-            .find(|b| {
-                b.kind == exact_plan::BindingKind::Prop
-                    && b.id == exact_kernel::PropId::ViewportFit as u16
-            })
-            .is_some_and(|b| {
+        {
+            if b.kind != exact_plan::BindingKind::Prop {
+                continue;
+            }
+            if b.id == exact_kernel::PropId::ViewportFit as u16 {
                 use exact_plan::Opcode;
-                match plan.read_code(plan.code(b.expr)).0 {
+                cover = match plan.read_code(plan.code(b.expr)).0 {
                     [op, a, b, c, d, ret]
                         if *op == Opcode::Str as u8 && *ret == Opcode::Return as u8 =>
                     {
                         plan.str(exact_plan::StrId(u32::from_le_bytes([*a, *b, *c, *d]))) == "cover"
                     }
                     _ => false,
-                }
-            })
+                };
+            } else if b.id == exact_kernel::PropId::NavigationBack as u16 {
+                nav_root = true;
+            }
+        }
+        u32::from(cover) | (u32::from(nav_root) << 1)
     }
 
     /// `exact_host_back`: the platform's own Back from visit `id` (LLP 1115

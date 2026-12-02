@@ -1209,6 +1209,13 @@ fn style_json_shown(
             "{\"direction_natural\":true,".to_owned() + &json[1..]
         };
     }
+    if node.node_type == NodeType::Image && node.image_ignores_intrinsic() {
+        json = if json == "{}" {
+            "{\"fixed_box\":true}".into()
+        } else {
+            "{\"fixed_box\":true,".to_owned() + &json[1..]
+        };
+    }
     // @ref LLP 1053.000.000.000 D2 — an auto glass group's spacing rides the
     // string the host compares, so a gap, direction or display change sends it.
     if let Some(points) = glass_auto_spacing(node) {

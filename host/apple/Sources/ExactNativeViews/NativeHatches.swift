@@ -67,6 +67,7 @@ import CExact
 import AVFoundation
 #endif
 import Foundation
+import ExactAudioHost
 import ExactFormaBinding
 import ExactKit
 #if os(macOS)

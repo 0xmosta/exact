@@ -62,7 +62,7 @@ final class CoverBootIOSTests: XCTestCase {
     func testARefusedGenerationUsesTheBakesOwnViewportPolicy() throws {
         let app = ExactApp.shared
         let probe = app.makeSession(label: "baked-policy")
-        let bakedCover = probe.runtime.on(busy: false) { exact_plan_covers_viewport(probe.runtime.rt, 0) != 0 }
+        let bakedCover = probe.runtime.on(busy: false) { (exact_plan_covers_viewport(probe.runtime.rt, 0) & 1) != 0 }
         probe.destroy()
         let plan = try fixturePlan(bakedCover ? "FIELDLESS" : "COVER_SCROLL")
         let previous = app.lastPlan.map { ExactGeneration(plan: $0, assets: app.resolver, token: app.selectedToken, module: app.lastModule) }

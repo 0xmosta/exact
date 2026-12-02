@@ -11,7 +11,8 @@
 
 use super::{
     code_uses, constant_str, declares_sounds, decoration_rows, hears_midi, plan_uses, reads_midi,
-    Capability, Uses, DOCUMENT_PICKERS, MIDI_COMMANDS, PICTURE_IN_PICTURE, SOUND_COMMANDS,
+    str_can_be, Capability, Uses, DOCUMENT_PICKERS, MIDI_COMMANDS, PICTURE_IN_PICTURE,
+    SOUND_COMMANDS,
 };
 use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, EventKind, Plan};
@@ -256,6 +257,7 @@ fn command_capability(name: &str) -> Option<Capability> {
         // The same Swift family presents the file and document pickers.
         // `requestPermission` and dropped or pasted documents are core.
         name if DOCUMENT_PICKERS.contains(&name) => Capability::Picker,
+        "showFile" => Capability::ShowFile,
         "startTrace_EXPERIMENTAL" | "stopTrace_EXPERIMENTAL" => Capability::Traces,
         PICTURE_IN_PICTURE => Capability::Video,
         name if SOUND_COMMANDS.contains(&name) => Capability::Sound,
@@ -399,10 +401,10 @@ fn uses_controls(plan: &Plan) -> bool {
         })
 }
 
-/// Whether a binding's value can be one `used` accepts: a constant that it
-/// accepts, or a computed one, which can be anything.
+/// Whether a binding's value can be one `used` accepts: follows literal
+/// branches and counts any non-literal computation as matching.
 fn can_be(plan: &Plan, binding: &BindingsRow, used: impl Fn(&str) -> bool) -> bool {
-    constant_str(plan, plan.code(binding.expr)).is_none_or(used)
+    str_can_be(plan, plan.code(binding.expr), used)
 }
 
 /// Whether a link can get the host's own context menu, as

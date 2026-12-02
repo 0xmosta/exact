@@ -66,7 +66,7 @@ extension ExactApp {
             }
         }
         #endif
-        let writtenKinds = kinds ?? Bundle.main.object(forInfoDictionaryKey: "ExactWidgetKinds") as? [String]
+        let writtenKinds = kinds ?? Bundle.main.infoDictionary?["ExactWidgetKinds"] as? [String]
         sharedStore.observer = WidgetLink.publication?.observeStore(root: root, appID: appID, kinds: kinds, foreground: foreground, needsRefresh: { [weak self] in
             self?.sessions.contains { $0.booted && $0.state != .destroyed && $0.storeRefresh.pending } ?? false
         }) { [weak self] retryOnly, finished in

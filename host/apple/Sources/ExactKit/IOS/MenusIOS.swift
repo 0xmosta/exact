@@ -714,14 +714,11 @@ package final class MenuHost {
             stack.append(contentsOf: view.subviews)
         }
     }
-    /// Whether `node` is inside a `dialog` or popover covered while closed:
-    /// the kernel has not laid it out, and nothing in it shows.
+    /// Closed state of `box` if it is a popover or dialog (`nil` otherwise), and whether `node` sits inside one.
+    func closedState(_ box: NodeView) -> Bool? { (box.props["popover"] != nil || isDialog(box)) ? (!laidOut.contains(box.id) && !showsInViews(box)) : nil }
     func inClosedBox(_ node: NodeView) -> Bool {
         var at: UIView? = node
-        while let view = at {
-            if let box = view as? NodeView, box.props["popover"] != nil || isDialog(box) { return !laidOut.contains(box.id) && !showsInViews(box) }
-            at = view.superview
-        }
+        while let view = at { if let box = view as? NodeView, let closed = closedState(box) { return closed }; at = view.superview }
         return false
     }
     /// The `input`s `batch` makes inside a closed `dialog` or popover: the

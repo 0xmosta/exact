@@ -1365,6 +1365,31 @@ mod native_tests {
     }
 }
 
+/// A data source that answers no application queries, carrying only an app's
+/// identity and grants. Used by production embedded builds whose `app.ts`
+/// reaches no TypeScript code, allowing the linker to strip the JS engine.
+#[derive(Clone, Default)]
+pub struct GrantsData {
+    /// App identity for runtime grants and storage scoping.
+    pub app: String,
+    /// Declared grants string for the embedded app.
+    pub grants: String,
+}
+
+impl DataSource for GrantsData {
+    fn app_id(&self) -> &str {
+        &self.app
+    }
+    fn grants(&self) -> &str {
+        &self.grants
+    }
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::Unavailable(format!(
+            "{source}: no application data source is linked"
+        )))
+    }
+}
+
 #[cfg(test)]
 mod target_tests {
     use super::Target;

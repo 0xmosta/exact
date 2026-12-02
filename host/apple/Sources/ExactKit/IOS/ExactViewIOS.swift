@@ -13,7 +13,7 @@ import UIKit
 
 /// The catalogue's components, emitted by host/apple/assets.mjs so the host
 /// need not load Assets.car before UIApplicationMain.
-public let launchScreenColor = LaunchScreenColor.make(Bundle.main.object(forInfoDictionaryKey: "ExactLaunchColor"))
+public let launchScreenColor = LaunchScreenColor.make(Bundle.main.infoDictionary?["ExactLaunchColor"])
 
 enum LaunchScreenColor {
     /// `light` and, where it differs, `dark`: each sRGB components, or Display
@@ -626,7 +626,8 @@ public final class ExactView: UIView {
         // covers (LLP 1075.003 §3.5); `env()` stays what the page authored.
         // The agent's explicit size is drawn inside the safe area, where nothing of the device's overlaps the page.
         let explicit = Self.agentSize
-        let whole = explicit == nil && (cover || presenter.navigation.wantsWholeView)
+        let whole = explicit == nil && (cover || presenter.navigation.wantsWholeView
+            || (!session.booted && !ExactEnv.authoredChrome && session.launchWantsWholeView))
         var frame = whole ? bounds : bounds.inset(by: safe)
         var insets = whole && cover ? safe : .zero
         let keyboard = fitKeyboard(in: frame)
@@ -726,6 +727,23 @@ public final class ExactView: UIView {
             // A refused boot is terminal (LLP 1031 D8): the session says why
             // in `bootError`, and a layout does not ask again.
             if case .failed = session.state { return }
+            if boot, let pre = session.launchPreboot {
+                // Record the geometry the preboot laid out with; `fitSession()`
+                // immediately below reconciles any difference (regions, fold, resize).
+                lastSize = pre.size
+                lastScreen = pre.size
+                lastInsets = .zero
+                presenter.insets = .zero
+                lastRegions = []
+                presenter.regions = nil
+                lastFold = .flat
+                presenter.fold = .flat
+                primedGeometry = true
+                if session.finishPreboot() != nil {
+                    if session.booted { fitSession() }
+                    return
+                }
+            }
             lastSize = size
             lastScreen = screen
             lastInsets = insets

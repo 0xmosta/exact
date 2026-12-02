@@ -94,7 +94,7 @@ public final class AssetResolver {
 
     package init(root: URL) {
         self.root = root; names = nil; nameSet = nil; read = nil; digests = nil; retained = nil
-        publicationID = "embedded:" + (Bundle.main.object(forInfoDictionaryKey: "ExactWidgetGeneration") as? String ?? root.path)
+        publicationID = "embedded:" + (Bundle.main.infoDictionary?["ExactWidgetGeneration"] as? String ?? root.path)
     }
 
     deinit { if let directory { try? FileManager.default.removeItem(at: directory) } }

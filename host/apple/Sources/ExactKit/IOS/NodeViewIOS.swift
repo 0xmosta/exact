@@ -36,7 +36,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// stands in for, a placement); a `display: none` box is hidden besides, as
     /// CSS removes it with its subtree, or its texts paint at its 0×0 frame's
     /// origin (recipes F19). Reading says whether it is hidden, for either reason.
-    private var hostHidden = false
+    var hostHidden = false
     var groupedOwner = false
     package var pressed = false { didSet { if pressed != oldValue { pressChanged() } } }
     /// A surface control's focus from its touch (SurfaceInput), which the
@@ -90,7 +90,23 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             presenter?.noteOwedText(self)
         }
     }
-    package var props: [String: String] = [:] { didSet { presenter?.propsChanged(self) } }
+    var storedProps: [String: String] = [:]
+    package var props: [String: String] {
+        get { storedProps }
+        set {
+            let wasEmpty = storedProps.isEmpty
+            storedProps = newValue
+            if !wasEmpty || !newValue.isEmpty { presenter?.propsChanged(self) }
+        }
+    }
+    /// Rebind clears props without notifying the presenter: the next create op's `applyProps` immediately sets them.
+    func clearPropsForRebind() {
+        let hadAriaDisabled = storedProps["accessibilityDisabled"] != nil
+        storedProps.removeAll(keepingCapacity: true)
+        if hadAriaDisabled, let p = presenter { AriaCarriers.note(self, of: p) }
+    }
+    /// Set once any UIKit accessibility property has been written on this view, so `NodePool.rebind` skips ObjC associated-object lookups on plain boxes.
+    var a11yTouched = false
     package var style: NodeStyle = [:] {
         didSet { if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 } }
     }
@@ -117,12 +133,20 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // UIKit's setter walks the subtree's backdrop masks and accessibility
             // even when the value stands (a list hiding its hidden sections every batch).
             guard super.isHidden != hidden else { return }
-            super.isHidden = hidden; if !hidden { presenter?.shownAgain(self); materializeAppearingGlass() }
+            super.isHidden = hidden
+            if !hidden { Presenter.scrollOriginEpoch &+= 1; presenter?.shownAgain(self); materializeAppearingGlass() }
             if scrollView != nil { presenter?.keyboardToolbars.backendChanged() }
         }
     }
     package var handlers: Set<String> = [] {
         didSet {
+            if handlers == oldValue {
+                if !handlers.isEmpty {
+                    trackClipboardHandlers(true)
+                    trackIntersections()
+                }
+                return
+            }
             trackClipboardHandlers(true)
             trackIntersections()
             updateContextGestures()
@@ -1039,108 +1063,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         get { extras?.pendingScrollTop }
         set { if newValue != nil || extras != nil { more.pendingScrollTop = newValue; more.pendingScrollTransfer = false }; presenter?.pendingScrolls.insert(id) }
     }
-    func applyProps(set: [String: String], clear: [String]) {
-        if clear.contains("action") { cancelSurfaceControls() }
-        if clear.contains("scrollLeft") { pendingScrollLeft = nil }
-        if let raw = set["scrollLeft"], let left = Double(raw), left.isFinite { pendingScrollLeft = left; askedToScroll() }
-        if clear.contains("scrollTop") { pendingScrollTop = nil }
-        if let raw = set["scrollTop"], let top = Double(raw), top.isFinite { pendingScrollTop = top; askedToScroll() }
-        if let raw = set["scrollZoom"], let zoom = Double(raw), zoom.isFinite, zoom > 0 { more.pendingZoom = zoom }
-        let popoverTouched = set["popover"] != nil || clear.contains("popover")
-        let wasOutOfFlow = popoverTouched ? ["absolute", "fixed"].contains(layoutPosition) : false
-        // One assignment: `props` tells the presenter of each.
-        var next = props
-        for k in clear { next.removeValue(forKey: k) }
-        for (k, v) in set { next[k] = v }
-        props = next
-        if popoverTouched { popoverFlowChanged(wasOutOfFlow: wasOutOfFlow) }
-        if set["fixedHidden"] != nil || clear.contains("fixedHidden") { isHidden = hostHidden }
-        if set["fixedHost"] != nil || clear.contains("fixedHost") { presenter?.fixedOverlay.noteHost(id) }
-        if set["listMarker"] != nil || clear.contains("listMarker") { layoutProseMarker() }
-        if isParagraph, set.keys.contains(where: Self.paragraphProps.contains) || clear.contains(where: Self.paragraphProps.contains) { invalidateText() }
-        #if os(iOS)
-        if set["declaredParent"] != nil || clear.contains("declaredParent") { syncPortalRelay() }
-        if let edges = set["boxExtension"]?.split(separator: " ").compactMap({ Double($0) }), edges.count == 4 {
-            setExtension(UIEdgeInsets(top: edges[0], left: edges[3], bottom: edges[2], right: edges[1]))
-        } else if clear.contains("boxExtension") {
-            setExtension(.zero)
-        }
-        // A box naming edges to mirror on, which the host sizes while the kernel gives it no extension (`sideExtension`)
-        if set["boxExtendEdges"] != nil { Self.namesExtension.add(self) } else if clear.contains("boxExtendEdges") {
-            Self.namesExtension.remove(self)
-            if props["boxExtension"] == nil { setExtension(.zero) }
-        }
-        let nativeList = kind == "list" && next["listStyle"] != nil
-        if groupedOwner != nativeList { groupedOwner = nativeList; syncScroll() }
-        #endif
-        if disabled { pressEpoch &+= 1; cancelPressContact() }
-        if props["inert"] == "true" { cancelPressContactsInSubtree() }
-        swipeOwner = props["swipeContent"] != nil
-        if isParagraph, ["textOffset", "textLeft", "textWidth"].contains(where: { set[$0] != nil || clear.contains($0) }) { textRasterGeometryChanged() }
-        if set["groupedSeparator"] != nil || clear.contains("groupedSeparator") { applyGroupedSeparator() }
-        if set["symbolEffectValue"] != nil || clear.contains("symbolEffectValue") || set["symbolColorWritten"] != nil || clear.contains("symbolColorWritten")
-            || set["symbolFillRule"] != nil || clear.contains("symbolFillRule")
-            || set["symbolAsset"] != nil || clear.contains("symbolAsset") { updateSymbol() }
-        if (pendingScrollLeft ?? 0) != 0 || (pendingScrollTop ?? 0) != 0 { needScroll() }
-        if set["inert"] != nil || clear.contains("inert") {
-            let ownInert = props["inert"] == "true"
-            if ownInert { endEditing(true) }
-            isUserInteractionEnabled = !ownInert
-        }
-        // UIKit keeps each accessibility property a view is given, an unchanged
-        // one too, in an associated object table: so each is set only on change.
-        if super.accessibilityElementsHidden != hidesAccessibility { super.accessibilityElementsHidden = hidesAccessibility }
-        if set["keyboardDismissMode"] != nil || clear.contains("keyboardDismissMode") { presenter?.keyboardDismissalCommitted(self) }
-        updateMaterial()
-        applyTextArea()
-        if let f = field { applyField(f, set: set, clear: clear) }
-        if accessibilityTraits.contains(.notEnabled) != (disabled || ariaUnavailable) { accessibilityTraits.formSymmetricDifference(.notEnabled) }
-        if accessibilityIdentifier != props["testId"] { accessibilityIdentifier = props["testId"] }
-        if accessibilityLabel != props["accessibilityLabel"] { accessibilityLabel = props["accessibilityLabel"] }
-        updateTextAccessibility()
-        if actsAsButton {
-            isAccessibilityElement = true
-            // A `link`, pressable or a box with the role, is a link to VoiceOver, never also a button (LLP 1115.000 D11.6);
-            // a list row is a cell, a button whatever it opens (`listRow`).
-            let link = props["accessibilityRole"] == "link" && !listRow
-            accessibilityTraits.insert(link ? .link : .button); accessibilityTraits.remove(link ? .button : .link)
-            // `aria-current` (not `false`) is the selected trait too: UIKit has no
-            // current, and a bar's current item is its selected one (theme2 2026-10-22 06:40).
-            let current = props["accessibilityCurrent"].map { !["", "false"].contains($0) } ?? false
-            if props["accessibilitySelected"] == "true" || current { accessibilityTraits.insert(.selected) } else { accessibilityTraits.remove(.selected) }
-            setAccessibilityToggle(pressedState)
-            if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.checked) }
-            if #available(iOS 18, tvOS 18, *) {
-                accessibilityExpandedStatus = props["accessibilityExpanded"].map { $0 == "true" ? .expanded : .collapsed } ?? .unsupported
-            }
-        } else if rangeRole != nil {
-            // A range role is one element and its value (LLP 1116 D8).
-            isAccessibilityElement = true
-            accessibilityTraits.remove(.image)
-            accessibilityValue = rangeValueText
-        } else if kind == "image" || props["accessibilityRole"] == "img" {
-            updateImageAccessibility()
-        }
-        // A drawn `slider` or `spinbutton` steps by VoiceOver's swipe up and down (`stepRange`).
-        if accessibilityTraits.contains(.adjustable) != (adjustsRange && !actsAsButton) { accessibilityTraits.formSymmetricDifference(.adjustable) }
-        if kind == "image", let src = props["imageSource"], src != imageSource { loadImage(src) }
-        if kind == "image", props["imageSource"] == nil, imageSource != nil {
-            loadGeneration += 1
-            presenter?.session?.rasters?.cancel(id)
-            raster = nil
-            imageSource = nil
-            clearSymbol()
-            image = nil
-            presenter?.intrinsic(id, nil)
-        }
-        updateEmbedded()
-        video?.update()
-        // Paragraph ops publish the new ink separately. A change of words
-        // leaves the box's paint alone; bitmap text still needs its draw.
-        let wordsOnly = isParagraph && set.keys.allSatisfy { $0 == "text" } && clear.allSatisfy { $0 == "text" }
-        if !wordsOnly || !canRasterText { setNeedsDisplay() }
-    }
-
     /// CSS `filter` (LLP 1055.000 D14), as a picture or the layer's own effect.
     package private(set) var boxFilter: (any BoxFilterEffect)?
     var hasBoxFilter: Bool { boxFilter != nil }
@@ -1210,7 +1132,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         defer { video?.update(); layoutContent(); applyCssVisibility(); if columnRecord?.columns.isEmpty == false { layoutColumnRules() } }
         let origin = style["transform_origin"]
         let old = style
+        let wasFixedImage = kind == "image" && raster != nil && hasFixedImageBox
         style = s
+        if wasFixedImage && !hasFixedImageBox, let natural = raster?.image.naturalSize {
+            presenter?.intrinsic(id, natural)
+        }
         #if os(iOS)
         // A scroller's rows are among the writer's inputs: new ones write it again with the batch's others (LLP 1123 D14)
         if extras?.scrollTerms != nil, scrollView != nil, ScrollInsetsIOS.Rows(style: old) != ScrollInsetsIOS.Rows(style: s) {
@@ -1222,17 +1148,20 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if old["zoom"] != s["zoom"], kind == "iframe" { updateEmbedded() } // the guest's page zoom (LLP 1020.002 D6)
         if old["color_scheme"] != s["color_scheme"] { applyColorScheme() }
         applyTint(from: old)
-        updateSymbol(); syncDynamicRange(from: old)
-        (clipPath, clipRule) = (ClipPath.path(s["clip_path"], size: bounds.size), ClipPath.rule(s["clip_path"]))
+        if kind == "image" || symbolView != nil { updateSymbol() }
+        syncDynamicRange(from: old)
+        if s["clip_path"] != nil || clipPath != nil {
+            (clipPath, clipRule) = (ClipPath.path(s["clip_path"], size: bounds.size), ClipPath.rule(s["clip_path"]))
+        }
         applyBoxMask()
         applyFilter()
-        updateMaterial()
+        if materialView != nil || storedProps["backgroundMaterial"] != nil || storedProps["defaultSurface"] != nil { updateMaterial() }
         syncVibrancy()
         presenter?.accent.restyled(self)
         syncScroll()
         applyAffordances()
-        styleTextArea()
-        applyFieldStyle()
+        if textArea != nil { styleTextArea() }
+        if field != nil { applyFieldStyle() }
         if s["transform_origin"] != origin { applyTransform() }
         applySpace(changedFrom: old)
         decorationChanged(from: old)

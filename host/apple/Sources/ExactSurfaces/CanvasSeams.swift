@@ -7,6 +7,7 @@ import AppKit
 #else
 import UIKit
 #endif
+import ExactAudioHost
 import ExactKit
 
 struct SurfaceControl {

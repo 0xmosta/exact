@@ -706,5 +706,39 @@ final class NativeButtonFidelityIOSTests: XCTestCase {
         }
     }
 
+    func testCountSkeletonMatchesUIButtonForPrefixedAndSuffixedCounts() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 700))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let cache = ButtonMeasureCache()
+        cache.configure(host.view.traitCollection, in: host.view)
+        func faceData(_ title: String, style: String) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["title": title, "style": style])
+        }
+        let samples: [(style: String, seed: String, titles: [String])] = [
+            ("gray", "♥ 3", ["♥ 0", "♥ 7", "♥ 42", "♥ 1234", "♥ 1,234"]),
+            ("filled", "♥ 10", ["♥ 1", "♥ 99", "♥ 1000"]),
+            ("bordered", "12 replies", ["0 replies", "3 replies", "999 replies"]),
+        ]
+        for group in samples {
+            for widthKind: UInt8 in [0, 1, 2] {
+                let width: Float = widthKind == 0 ? 320 : 0
+                _ = cache.answer(face: try faceData(group.seed, style: group.style), widthKind: widthKind, width: width)
+                let missesAfterSeed = cache.misses
+                for title in group.titles {
+                    let data = try faceData(title, style: group.style)
+                    let cached = cache.answer(face: data, widthKind: widthKind, width: width)
+                    XCTAssertEqual(cache.misses, missesAfterSeed, "\(group.style) '\(title)' kind=\(widthKind) should hit numeral cache")
+                    let direct = cache.measure(ButtonFace(json: data), widthKind: widthKind, width: CGFloat(width),
+                                               traits: host.view.traitCollection, probe: data)
+                    XCTAssertEqual(cached.width, direct.width, accuracy: 0.01, "\(group.style) '\(title)' kind=\(widthKind) width")
+                    XCTAssertEqual(cached.height, direct.height, accuracy: 0.01, "\(group.style) '\(title)' kind=\(widthKind) height")
+                }
+            }
+        }
+    }
+
 }
 #endif

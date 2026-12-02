@@ -186,14 +186,19 @@ package final class NativeButtonIOS: UIButton {
         /// accessibility reads (the face's label among them). A list's next
         /// row of the same face sets no configuration on the button it reuses.
         func draws(as other: Written) -> Bool {
+            guard raster == other.raster && accent == other.accent && tint == other.tint && destructive == other.destructive
+                && enabled == other.enabled && traits == other.traits && interactive == other.interactive && padding == other.padding else { return false }
             var face = face, theirs = other.face
             face.label = nil; theirs.label = nil
-            face.rows.button["written"] = nil; theirs.rows.button["written"] = nil
-            face.rows.title["written"] = nil; theirs.rows.title["written"] = nil
-            face.rows.subtitle["written"] = nil; theirs.rows.subtitle["written"] = nil
-            face.rows.symbol["written"] = nil; theirs.rows.symbol["written"] = nil
-            return face == theirs && raster == other.raster && accent == other.accent && tint == other.tint && destructive == other.destructive
-                && enabled == other.enabled && traits == other.traits && interactive == other.interactive && padding == other.padding
+            if face.rows.button["written"] != nil { face.rows.button["written"] = nil }
+            if theirs.rows.button["written"] != nil { theirs.rows.button["written"] = nil }
+            if face.rows.title["written"] != nil { face.rows.title["written"] = nil }
+            if theirs.rows.title["written"] != nil { theirs.rows.title["written"] = nil }
+            if face.rows.subtitle["written"] != nil { face.rows.subtitle["written"] = nil }
+            if theirs.rows.subtitle["written"] != nil { theirs.rows.subtitle["written"] = nil }
+            if face.rows.symbol["written"] != nil { face.rows.symbol["written"] = nil }
+            if theirs.rows.symbol["written"] != nil { theirs.rows.symbol["written"] = nil }
+            return face == theirs
         }
     }
     /// A native button sent no padding: every side UIKit's
@@ -472,11 +477,13 @@ extension ControlHost {
         } else if previous.map({ $0.active.properties(over: $0.face.rows) }) != written.active.properties(over: face.rows) {
             ButtonConfigurationIOS.syncActive(on: button)
         }
-        button.accessibilityLabel = written.label
-        button.accessibilityIdentifier = written.testId
-        if written.selected { button.accessibilityTraits.insert(.selected) } else { button.accessibilityTraits.remove(.selected) }
-        button.setAccessibilityToggle(written.pressed)
-        if #available(iOS 18, tvOS 18, *) {
+        if previous?.label != written.label { button.accessibilityLabel = written.label }
+        if previous?.testId != written.testId { button.accessibilityIdentifier = written.testId }
+        if previous?.selected != written.selected {
+            if written.selected { button.accessibilityTraits.insert(.selected) } else { button.accessibilityTraits.remove(.selected) }
+        }
+        if previous?.pressed != written.pressed { button.setAccessibilityToggle(written.pressed) }
+        if #available(iOS 18, tvOS 18, *), previous?.expanded != written.expanded {
             button.accessibilityExpandedStatus = written.expanded.map { $0 == "true" ? .expanded : .collapsed } ?? .unsupported
         }
     }

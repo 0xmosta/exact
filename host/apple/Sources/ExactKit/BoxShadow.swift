@@ -257,6 +257,7 @@ extension NodeView {
                 }
             }
         }
+        guard let value else { return defaultSurfaceShadow.map { [$0] } ?? [] }
         let current = colorOwner.color("text_color", SystemColor.canvasText).cgColor
         let list = BoxShadowSpec.list(value, dark: drawsDark, contrast: drawsHighContrast, elevated: drawsElevated, tint: ownTint(for: value), currentColor: current)
         return list.isEmpty ? defaultSurfaceShadow.map { [$0] } ?? [] : list

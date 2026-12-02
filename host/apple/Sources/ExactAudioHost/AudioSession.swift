@@ -53,6 +53,7 @@
 // on the queue from the main thread, as it always waited for the session.
 #if os(iOS) || os(tvOS)
 import AVFoundation
+import ExactKit
 import Foundation
 import UIKit
 
@@ -68,6 +69,22 @@ protocol AudioSessionBackend: AnyObject {
 extension AVAudioSession: AudioSessionBackend {}
 
 package enum AudioSession {
+    /// Wire the audio session and AVFoundation layer checks into ExactKit's core hooks.
+    package static func claim() {
+        MediaLink.audioSession = AudioSessionCalls(
+            beginPresentation: beginPresentation,
+            endPresentation: endPresentation,
+            backgroundExecutionEligible: backgroundExecutionEligible,
+            enteredBackground: enteredBackground
+        )
+        MediaLink.isRenderServerMediaLayer = { layer in
+            #if os(iOS)
+            layer is AVPlayerLayer || layer is AVSampleBufferDisplayLayer || layer is AVCaptureVideoPreviewLayer
+            #else
+            layer is AVPlayerLayer || layer is AVSampleBufferDisplayLayer
+            #endif
+        }
+    }
     nonisolated(unsafe) static var session: any AudioSessionBackend = AVAudioSession.sharedInstance()
     /// Where the session is changed, in order (file doc).
     static let queue = DispatchQueue(label: "exact.audio-session", qos: .userInitiated)

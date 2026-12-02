@@ -3,13 +3,14 @@
 // when its plan declares a sound or a sequence or runs a voice-table command,
 // and installs it before any session is made; the core reaches it only
 // through `MediaLink`.
+import ExactAudioHost
 import ExactKit
 
 public enum ExactSound {
     public static func install() {
         MediaLink.makeSound = { SoundOutput($0) }
         #if os(iOS) || os(tvOS)
-        MediaLink.claimsAudioSession()
+        AudioSession.claim()
         #endif
     }
 }

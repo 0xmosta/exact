@@ -8,6 +8,7 @@
 // session is made;
 // the core reaches it only through `NativeModuleLink`.
 @_exported import ExactFormaBinding
+import ExactAudioHost
 import ExactKit
 import ExactHeavyLeaves
 
@@ -20,7 +21,7 @@ public enum ExactNativeViews {
         NativeModuleLink.makeElements = { ElementHatches($0) }
         // Speech, calls and capture claim the audio session.
         #if os(iOS) || os(tvOS)
-        MediaLink.claimsAudioSession()
+        AudioSession.claim()
         #endif
     }
 }

@@ -52,7 +52,7 @@ package enum PageFacts {
     /// The drive's values stand in for the machine's (LLP 1069.007 D2, D8).
     package static let substituted = ExactEnv.agentMode && ExactEnv.environment["EXACT_DEVICE"] != "real"
     private static let agentChanged = Notification.Name("ExactPageFactsChanged")
-    static func changed() { NotificationCenter.default.post(name: agentChanged, object: nil) }
+    package static func changed() { NotificationCenter.default.post(name: agentChanged, object: nil) }
 
     /// One path monitor for the process, started at the first read of
     /// `onLine`: by a session whose plan reads it, or by a native module's
@@ -456,7 +456,7 @@ package enum AppBackground {
         return value
     }
     package static func invalidate() { cached = nil }
-    static func heard(_ name: Notification.Name) {
+    package static func heard(_ name: Notification.Name) {
         switch name {
         case UIApplication.didEnterBackgroundNotification:
             guard cached != true else { return }

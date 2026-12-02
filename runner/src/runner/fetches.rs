@@ -145,27 +145,44 @@ impl<D: DataSource> Runner<D> {
             }
             _ => return Err(failed(FailureCode::Error, format!("{source}: no response"))),
         };
-        let json: Json = serde_json::from_slice(&body).map_err(|e| {
-            failed(
-                FailureCode::Error,
-                format!("{source}: the reply is not JSON: {e}"),
-            )
-        })?;
-        if self.plan.str(row.body) == "graphql" {
-            if let Some((message, code)) = template::graphql_error(&json) {
-                return Err(DataError::Failed(
-                    FailureCode::Error,
-                    format!("{source}: {message}"),
-                    code,
-                ));
-            }
-        }
         let pointer = self.plan.str(row.pointer);
         let shaped = |why: String| failed(FailureCode::Shape, format!("{source}: {why}"));
-        let at = template::pointer(&json, pointer)
-            .ok_or_else(|| shaped(format!("the reply has nothing at `{pointer}`")))?;
         let shape = Shape::from_plan(&self.plan, ty).map_err(DataError::Unavailable)?;
-        let value = exact_js_value::project_json(at, &shape).map_err(shaped)?;
+        let value = if self.plan.str(row.body) != "graphql" && pointer.is_empty() {
+            let text = std::str::from_utf8(&body).map_err(|e| {
+                failed(
+                    FailureCode::Error,
+                    format!("{source}: the reply is not JSON: {e}"),
+                )
+            })?;
+            exact_js_value::project_json_text(text, &shape)
+                .map_err(|e| {
+                    failed(
+                        FailureCode::Error,
+                        format!("{source}: the reply is not JSON: {e}"),
+                    )
+                })?
+                .map_err(shaped)?
+        } else {
+            let json: Json = serde_json::from_slice(&body).map_err(|e| {
+                failed(
+                    FailureCode::Error,
+                    format!("{source}: the reply is not JSON: {e}"),
+                )
+            })?;
+            if self.plan.str(row.body) == "graphql" {
+                if let Some((message, code)) = template::graphql_error(&json) {
+                    return Err(DataError::Failed(
+                        FailureCode::Error,
+                        format!("{source}: {message}"),
+                        code,
+                    ));
+                }
+            }
+            let at = template::pointer(&json, pointer)
+                .ok_or_else(|| shaped(format!("the reply has nothing at `{pointer}`")))?;
+            exact_js_value::project_json(at, &shape).map_err(shaped)?
+        };
         if !value.conforms(&self.plan, ty) {
             return Err(shaped(crate::conform::mismatch(&self.plan, &value, ty)));
         }

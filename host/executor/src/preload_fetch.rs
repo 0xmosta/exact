@@ -131,12 +131,14 @@ fn finish(
 
 fn worker_pool(
     destination: &Arc<Location>,
+    count: usize,
 ) -> std::io::Result<ibex2::stdlib::fetch_async::BoundedWorkerPool> {
     #[cfg(test)]
     if destination.fail_pool.swap(false, Ordering::Relaxed) {
         return Err(std::io::Error::other("injected preload pool failure"));
     }
-    let guards: Vec<_> = (0..MAX_PRELOADS)
+    let threads = count.clamp(1, MAX_PRELOADS);
+    let guards: Vec<_> = (0..threads)
         .map(|_| ThreadGuard::new(destination))
         .collect();
     ibex2::stdlib::fetch_async::BoundedWorkerPool::with_worker_guards(guards, MAX_PRELOADS)
@@ -148,12 +150,19 @@ pub(super) fn run(
     receive: mpsc::Receiver<Message>,
     lane: &Lane,
 ) {
-    let mut launch_workers = None;
+    let mut launch_workers: Vec<Arc<ibex2::stdlib::fetch_async::BoundedWorkerPool>> = Vec::new();
+    let mut launch_threads = 0usize;
     let mut prefetch_workers = None;
     let _closed = CloseGuard(destination.clone());
     loop {
+        let mut release_launch = false;
         let delay = update(destination, |cache| {
             expire(cache);
+            release_launch = matches!(cache.preload_wait, NameWait::Idle | NameWait::Ended)
+                && !cache
+                    .preloads
+                    .iter()
+                    .any(|p| !p.prefetch && matches!(p.reply, ReplyState::Pending { .. }));
             let now = (cache.clock)();
             cache
                 .preloads
@@ -167,6 +176,10 @@ pub(super) fn run(
                 .min()
                 .map(|at| at.saturating_duration_since(now))
         });
+        if release_launch {
+            launch_workers.clear();
+            launch_threads = 0;
+        }
         let Some(delay) = delay else {
             return;
         };
@@ -178,43 +191,60 @@ pub(super) fn run(
         };
         match message {
             Ok(Message::Start(indices, grants)) => {
-                let prefetch = update(destination, |cache| {
-                    indices
+                let (prefetch, pending_launch) = update(destination, |cache| {
+                    let prefetch = indices
                         .first()
-                        .is_some_and(|(i, _)| cache.preloads[*i].prefetch)
+                        .is_some_and(|(i, _)| cache.preloads[*i].prefetch);
+                    let pending = if prefetch {
+                        0
+                    } else {
+                        cache
+                            .preloads
+                            .iter()
+                            .filter(|p| {
+                                !p.prefetch && matches!(p.reply, ReplyState::Pending { .. })
+                            })
+                            .count()
+                    };
+                    (prefetch, pending)
                 })
-                .unwrap_or(false);
-                let workers = if prefetch {
-                    &mut prefetch_workers
-                } else {
-                    &mut launch_workers
-                };
-                if workers.is_none() {
-                    match worker_pool(destination) {
-                        Ok(pool) => *workers = Some(Arc::new(pool)),
-                        Err(_) if prefetch => {
-                            update(destination, |cache| {
-                                for (i, generation) in indices {
-                                    if cache.preloads[i].generation == generation {
-                                        drop_held(cache, i, Event::Cancelled);
+                .unwrap_or((false, 0));
+                let pool = if prefetch {
+                    if prefetch_workers.is_none() {
+                        match worker_pool(destination, MAX_PRELOADS) {
+                            Ok(pool) => prefetch_workers = Some(Arc::new(pool)),
+                            Err(_) => {
+                                update(destination, |cache| {
+                                    for (i, generation) in indices {
+                                        if cache.preloads[i].generation == generation {
+                                            drop_held(cache, i, Event::Cancelled);
+                                        }
                                     }
-                                }
-                            });
-                            continue;
-                        }
-                        Err(_) => {
-                            return;
+                                });
+                                continue;
+                            }
                         }
                     }
-                }
-                start_indices(
-                    destination,
-                    send,
-                    lane,
-                    &grants,
-                    workers.as_ref().unwrap(),
-                    indices,
-                )
+                    prefetch_workers.as_ref().unwrap().clone()
+                } else {
+                    let need = pending_launch.max(indices.len()).min(MAX_PRELOADS);
+                    if need > launch_threads {
+                        let add = need - launch_threads;
+                        match worker_pool(destination, add) {
+                            Ok(pool) => {
+                                let pool = Arc::new(pool);
+                                launch_workers.push(pool.clone());
+                                launch_threads += add;
+                                pool
+                            }
+                            Err(_) if launch_workers.is_empty() => return,
+                            Err(_) => launch_workers.last().unwrap().clone(),
+                        }
+                    } else {
+                        launch_workers.last().unwrap().clone()
+                    }
+                };
+                start_indices(destination, send, lane, &grants, &pool, indices)
             }
             Ok(Message::Reply(i, generation, result, at)) => {
                 update(destination, |c| finish(c, i, generation, result, at));

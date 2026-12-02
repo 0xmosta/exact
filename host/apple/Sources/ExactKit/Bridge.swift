@@ -33,9 +33,7 @@ extension Runtime {
             prepareBatch: { runtime, batch in
                 batch.prepare()
                 batch.takeBeneath(runtime)
-                #if os(macOS)
                 batch.takeControls(runtime)
-                #endif
                 #if os(iOS) || os(macOS)
                 batch.takeSplit(runtime)
                 #endif
@@ -340,7 +338,6 @@ extension Runtime {
 }
 #endif
 
-#if os(macOS)
 extension Batch {
     /// The ops after which a native control's state may differ.
     static let dropsFace: Set<BatchOp.Kind> = [.create, .renew, .props, .style, .children, .paragraph, .flow, .frame, .fieldContent]
@@ -382,7 +379,6 @@ extension Batch {
         controlReads = reads
     }
 }
-#endif
 
 /// What UIKit's own list gives a grouped list's cards and cells under one layout (`Runtime.groupedMargins`), by name,
 /// so that no reader takes one for another by its position.

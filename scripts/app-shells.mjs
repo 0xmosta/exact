@@ -342,7 +342,9 @@ fn embedded_data() -> ExactEmbeddedData {
         .placed(TYPESCRIPT_PLACEMENT)
 }
 `
-    : `type ExactEmbeddedData = exact_js::Placed<exact_js::Module>;
+    : `#[allow(dead_code)]
+type ExactEmbeddedData = exact_js::Placed<exact_js::Module>;
+#[allow(dead_code)]
 fn embedded_data() -> ExactEmbeddedData {
     exact_js::Module::new(APP_BYTECODE, APP, GRANTS)
 ${preload ? '        .with_preloads(PRELOAD)\n' : ''}        .with_canvas_surfaces(CANVAS_SURFACES)

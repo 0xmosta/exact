@@ -157,6 +157,16 @@ extension CollectionHost {
         let through = drawnThrough(id, node, scroll), i = scroll.adjustedContentInset
         return [Double(i.top - through.top), Double(i.left - through.left)]
     }
+    /// Insets for `keepStart` across a batch: skipped while the user or an
+    /// animation moves the scroller (`keepStart` is a no-op then), and avoids
+    /// `layoutBelowIfNeeded()` when the list's layer needs no layout.
+    func batchPortInsets(_ id: UInt32) -> [Double]? {
+        guard let node = presenter?.views[id], let scroll = node.scroll,
+              !animating.contains(id), !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating else { return nil }
+        if node.layer.needsLayout() { node.layoutIfNeeded() }
+        let through = drawnThrough(id, node, scroll), i = scroll.adjustedContentInset
+        return [Double(i.top - through.top), Double(i.left - through.left)]
+    }
     func drawnThrough(_ id: UInt32) -> UIEdgeInsets? {
         guard let node = presenter?.views[id], let scroll = node.scroll else { return nil }
         return drawnThrough(id, node, scroll)

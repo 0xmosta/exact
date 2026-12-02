@@ -13,7 +13,6 @@
 // menu when no authored menu answers. While the agent paints, this host is
 // off and the popover opens painted (D4, `MenuHost.agentContext`).
 #if os(iOS)
-import AVFoundation
 import UIKit
 
 final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditMenuInteractionDelegate {
@@ -1292,7 +1291,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// effect view's own filters never get here (`effect(of:)`).
     private static func drawnByRenderServer(_ layer: CALayer) -> Bool {
         if let node = layer.delegate as? NodeView, ["iframe", "native", "video"].contains(node.kind) { return true }
-        return layer is CAMetalLayer || layer is AVPlayerLayer || layer is AVSampleBufferDisplayLayer || layer is AVCaptureVideoPreviewLayer
+        return layer is CAMetalLayer || MediaLink.isRenderServerMediaLayer?(layer) == true
             || layer.filters?.isEmpty == false || layer.backgroundFilters?.isEmpty == false || layer.compositingFilter != nil
             || !CATransform3DIsAffine(layer.transform)
     }

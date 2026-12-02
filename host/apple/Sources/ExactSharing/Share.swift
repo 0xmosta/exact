@@ -96,7 +96,6 @@ extension ExactSession {
 /// The built-in sharing behind `ShareLink`.
 final class BuiltInShare: ShareHosting {
     func share(_ session: ExactSession, _ args: [Any], source: UInt32?) { session.share(args, source: source) }
-    func showFile(_ session: ExactSession, _ args: [Any], source: UInt32?) { session.showFile(args, source: source) }
     func claimCold(_ session: ExactSession) { session.claimColdShare() }
     func land(_ session: ExactSession) { session.landColdShare() }
     func claimPending(_ session: ExactSession) { session.claimDeferredInbox() }
@@ -107,7 +106,6 @@ final class BuiltInShare: ShareHosting {
     func reconcileAfterBoot(_ session: ExactSession) { session.reconcileShareStateAfterBoot() }
     func sessionDestroyed(_ session: ExactSession) {
         session.destroyShareState()
-        ShowFilePreview.sessionDestroyed(session)
     }
     #if os(iOS)
     func shareLink(_ url: URL, from view: UIView, at rect: CGRect, log: @escaping (String) -> Void) {
@@ -117,15 +115,14 @@ final class BuiltInShare: ShareHosting {
     #if EXACT_AGENT
     func answered(_ session: ExactSession, _ reply: [String: Any]) {
         ShareSheet.answered(reply, in: session)
-        ShowFilePreview.answered(reply, in: session)
     }
     func receive(_ session: ExactSession, _ request: [String: Any]) -> [String: Any] { session.receiveShare(request) }
     #if os(iOS)
     func agentBack(_ session: ExactSession) -> Bool {
-        ShareSheet.agentBack(in: session) || ShowFilePreview.agentBack(in: session)
+        ShareSheet.agentBack(in: session)
     }
     func arriving(_ session: ExactSession) -> Bool {
-        ShareSheet.arriving(in: session) || ShowFilePreview.arriving(in: session)
+        ShareSheet.arriving(in: session)
     }
     #endif
     #endif

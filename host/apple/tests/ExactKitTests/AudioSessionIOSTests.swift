@@ -3,6 +3,7 @@ import AVFoundation
 import ObjectiveC
 import UIKit
 import XCTest
+@testable import ExactAudioHost
 @testable import ExactKit
 @testable import ExactSurfaces
 

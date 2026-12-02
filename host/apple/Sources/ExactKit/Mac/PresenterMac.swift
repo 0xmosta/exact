@@ -1012,6 +1012,7 @@ package final class Presenter {
         }
     }
     package func intrinsic(_ id: UInt32, _ size: CGSize?) { onIntrinsic?([(id, size)]) }
+    func neededIntrinsics(_ sizes: [(UInt32, CGSize?)]) -> [(UInt32, CGSize?)] { sizes }
     /// Symbols report after the batch that creates them: all sizes from a turn
     /// reach the runner under one layout, as on iOS, not a layout each.
     struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }

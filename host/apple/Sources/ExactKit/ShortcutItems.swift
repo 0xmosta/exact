@@ -68,7 +68,7 @@ public enum ExactShortcuts {
     #if os(macOS)
     /// The Dock menu: the manifest's items, then the app's; nil with none.
     public static func dockMenu() -> NSMenu? {
-        let manifest = Bundle.main.object(forInfoDictionaryKey: "ExactShortcutItems") as? [[String: Any]] ?? []
+        let manifest = Bundle.main.infoDictionary?["ExactShortcutItems"] as? [[String: Any]] ?? []
         let all = manifest + items
         guard !all.isEmpty else { return nil }
         let menu = NSMenu()

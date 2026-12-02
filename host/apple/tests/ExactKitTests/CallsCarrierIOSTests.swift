@@ -4,6 +4,7 @@ import AVFoundation
 import CallKit
 import ExactPackage
 import XCTest
+@testable import ExactAudioHost
 @testable import ExactCalls
 @testable import ExactKit
 

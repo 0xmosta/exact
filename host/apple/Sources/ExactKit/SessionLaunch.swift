@@ -4,16 +4,97 @@ import CExact
 import ExactCore
 
 #if os(iOS) || os(tvOS)
+/// Speculative baked boot started on `exact.owner` at the end of
+/// `didFinishLaunching` so plan decoding, preload collection, and initial
+/// layout overlap UIKit scene and window construction.
+final class LaunchPreboot: @unchecked Sendable {
+    let size: CGSize
+    let started: Double
+    let checkpoint: TextEngine.Checkpoint
+    /// Written once on `exact.owner` before main synchronizes via `Owner.shared.sync`.
+    var result: (batch: Batch, svg: UInt8, early: Bool)?
+    init(size: CGSize, started: Double, checkpoint: TextEngine.Checkpoint) {
+        self.size = size
+        self.started = started
+        self.checkpoint = checkpoint
+    }
+}
+
 extension ExactSession {
-    /// The initial view needs its layout policy before resources settle.
-    var launchCoversViewport: Bool {
-        if let cached = launchViewport, cached.plan == app.lastPlan { return cached.cover }
-        let cover = runtime.on(busy: false) {
-            let length = app.lastPlan.map { runtime.write($0) } ?? 0
-            return exact_plan_covers_viewport(runtime.rt, length) != 0
+    private func launchViewportFlags() -> UInt32 {
+        let plan = app.lastPlan
+        if let v = launchViewport, v.plan == plan, let w = launchWholeView, w.plan == plan {
+            return (v.cover ? 1 : 0) | (w.whole ? 2 : 0)
         }
-        launchViewport = (app.lastPlan, cover)
-        return cover
+        let flags = runtime.on(busy: UInt32(0)) {
+            let length = plan.map { runtime.write($0) } ?? 0
+            return exact_plan_covers_viewport(runtime.rt, length)
+        }
+        launchViewport = (plan, (flags & 1) != 0)
+        launchWholeView = (plan, (flags & 2) != 0)
+        return flags
+    }
+
+    /// The initial view needs its layout policy before resources settle.
+    package var launchCoversViewport: Bool { (launchViewportFlags() & 1) != 0 }
+
+    /// Whether the first unconditional root is a navigation root whose native
+    /// container takes the whole view (`wantsWholeView`).
+    package var launchWantsWholeView: Bool { (launchViewportFlags() & 2) != 0 }
+
+    /// Begin booting the embedded baked plan on `exact.owner` while UIKit
+    /// creates the initial window scene. Safe only when no launch URL,
+    /// restoration state, or external plan overrides the baked start.
+    package func startPreboot(size: CGSize, displayScale: Double, marksInputs: Bool) {
+        guard !booted, state != .destroyed, app.lastPlan == nil, launchPreboot == nil,
+              size.width > 0, size.height > 0 else { return }
+        let started = CACurrentMediaTime()
+        ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
+        openStartLocation()
+        primePreferences()
+        primeTime(); shareHost.claimCold(self)
+        let geometry = Runtime.ViewChange(screen: .some(size), insets: (0, 0, 0, 0), regions: .some(nil))
+        _ = primeView(geometry, fold: .flat, displayScale: displayScale)
+        runtime.setMarksInputs(marksInputs)
+        let cp = text.checkpoint()
+        runtime.setProfileResolver(app.resolver)
+        let box = LaunchPreboot(size: size, started: started, checkpoint: cp)
+        launchPreboot = box
+        runtime.startBoot(width: size.width, height: size.height) { batch, svg, early in
+            box.result = (batch, svg, early)
+        }
+    }
+
+    /// Serve any pending `callMain` measurement callbacks while a speculative
+    /// preboot runs on `exact.owner`.
+    package func drainPreboot() {
+        if launchPreboot != nil { Owner.shared.drainMainCalls() }
+    }
+
+    /// Abandon an in-flight speculative preboot (for example when a launch URL,
+    /// notification, shortcut, restoration state, or external plan arrives).
+    package func cancelPreboot() {
+        guard let box = launchPreboot else { return }
+        launchPreboot = nil
+        Owner.shared.sync {}
+        if box.result?.batch.error != nil { text.restore(box.checkpoint) }
+        _ = ApplyProfile.end()
+    }
+
+    /// Complete the speculative preboot on the main thread, servicing any
+    /// `callMain` measurement requests from `exact.owner` while awaiting it.
+    @discardableResult
+    func finishPreboot() -> Batch? {
+        guard let box = launchPreboot else { return nil }
+        launchPreboot = nil
+        Owner.shared.sync {}
+        guard let (batch, svg, early) = box.result else {
+            _ = ApplyProfile.end()
+            return nil
+        }
+        runtime.finishIslands(svg: svg, evaluatesFromDraw: early)
+        if batch.error != nil { text.restore(box.checkpoint) }
+        return finishBoot(batch, started: box.started)
     }
 }
 #endif

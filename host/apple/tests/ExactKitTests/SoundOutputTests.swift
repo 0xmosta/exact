@@ -11,6 +11,7 @@
 import AVFAudio
 import ExactSoundRender
 import XCTest
+@testable import ExactAudioHost
 @testable import ExactKit
 @testable import ExactSound
 @testable import ExactSoundArm

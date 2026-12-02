@@ -123,6 +123,9 @@ import ExactDialogs
 #if EXACT_LINK_SHARE
 import ExactSharing
 #endif
+#if EXACT_LINK_SHOW_FILE
+import ExactShowFile
+#endif
 #if EXACT_LINK_DRAG_OUT
 import ExactDragOut
 #endif
@@ -264,6 +267,9 @@ public enum ExactComposition {
         #endif
         #if EXACT_LINK_SHARE
         ExactSharing.install()
+        #endif
+        #if EXACT_LINK_SHOW_FILE
+        ExactShowFile.install()
         #endif
         #if EXACT_LINK_DRAG_OUT
         ExactDragOut.install()

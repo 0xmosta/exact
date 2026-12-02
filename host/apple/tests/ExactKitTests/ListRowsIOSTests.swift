@@ -519,5 +519,35 @@ final class ListRowsIOSTests: XCTestCase {
         XCTAssertTrue(kept.ariaUnavailable, "a row moved under an unavailable box takes it")
         XCTAssertEqual(kept.accessibilityLabel, "Done 10")
     }
+
+    /// A button update inside a list row keeps the presenter on the row-only
+    /// fast path when `controlReads` names only controls inside list rows.
+    func testRowButtonUpdateStaysOnListRowFastPath() throws {
+        let p = Presenter()
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 50, "totalExtent": 2400,
+                                              "rows": [["view": 10, "root": 10, "epoch": 1]]]]],
+            ["op": "create", "id": 30, "kind": "view"],
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 10, "kind": "view"],
+            ["op": "create", "id": 11, "kind": "control", "props": ["type": "button", "buttonStyle": "gray"]],
+            ["op": "children", "id": 10, "ids": [11]],
+            ["op": "children", "id": 1, "ids": [10]],
+            ["op": "children", "id": 30, "ids": [1]],
+            ["op": "roots", "ids": [30]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 300.0, "h": 48.0],
+            ["op": "frame", "id": 11, "x": 16.0, "y": 8.0, "w": 72.0, "h": 32.0],
+        ]))
+        let syncsBefore = p.navigationHost.syncCalls
+        var batch = wireBatch([
+            ["op": "props", "id": 11, "props": ["buttonStyle": "filled"]],
+        ])
+        batch.controls = true
+        batch.controlReads = [11: ControlRead(face: #"{"title":"♥ 4","style":"filled"}"#.data(using: .utf8))]
+        XCTAssertTrue(p.onlyListRows(batch), "control update inside a list row stays on the list-row fast path")
+        p.apply(batch)
+        XCTAssertEqual(p.navigationHost.syncCalls, syncsBefore, "row button update must not trigger navigation sync")
+    }
 }
 #endif

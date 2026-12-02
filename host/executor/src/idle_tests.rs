@@ -217,7 +217,10 @@ fn check_worker_start(core: &Core, woke: &std::sync::mpsc::Receiver<()>, bound: 
         None,
     )
     .unwrap();
-    assert!(core.idle.lock().unwrap().is_none());
+    // One independent request starts only one worker on the worker core; the
+    // remaining independent workers stay idle until concurrency demands them.
+    let waiting = core.idle.lock().unwrap().as_ref().map(Vec::len);
+    assert_eq!(waiting, core.machine.is_none().then_some(INDEPENDENT - 1));
     assert!(matches!(
         next_within(core, woke, bound),
         (

@@ -130,16 +130,27 @@ package final class NoAudioOutput: AudioOutputting {
 }
 
 #if os(iOS) || os(tvOS)
-/// What the core asks of the process's audio session (AudioSession.swift).
+/// What the core asks of the process's audio session (`ExactAudioHost`).
 /// Functions, not a conforming type, so that an app with no claimant links
-/// none of the session's code.
+/// none of the session's code or AVFoundation.
 package struct AudioSessionCalls {
     /// Around a batch's presentation: claims made while it is applied settle once.
-    let beginPresentation: () -> Void
-    let endPresentation: () -> Void
+    package let beginPresentation: () -> Void
+    package let endPresentation: () -> Void
     /// Whether a background audio claim keeps the app running in the background.
-    let backgroundExecutionEligible: () -> Bool
-    let enteredBackground: () -> Void
+    package let backgroundExecutionEligible: () -> Bool
+    package let enteredBackground: () -> Void
+    package init(
+        beginPresentation: @escaping () -> Void,
+        endPresentation: @escaping () -> Void,
+        backgroundExecutionEligible: @escaping () -> Bool,
+        enteredBackground: @escaping () -> Void
+    ) {
+        self.beginPresentation = beginPresentation
+        self.endPresentation = endPresentation
+        self.backgroundExecutionEligible = backgroundExecutionEligible
+        self.enteredBackground = enteredBackground
+    }
 }
 #endif
 
@@ -154,14 +165,13 @@ package enum MediaLink {
     package static var makeMIDI: ((ExactSession) -> any AudioOutputting)?
     #if os(iOS) || os(tvOS)
     /// The process's audio session: nil until a family that claims it
-    /// (players, sound, canvases' audio, hatches) is installed, since
+    /// (players, sound, canvases' audio, calls, hatches) is installed, since
     /// without a claim the core's four calls have nothing to do.
     package static var audioSession: AudioSessionCalls?
-    /// A family that claims the audio session installs it.
-    package static func claimsAudioSession() {
-        audioSession = AudioSessionCalls(beginPresentation: AudioSession.beginPresentation, endPresentation: AudioSession.endPresentation,
-                                         backgroundExecutionEligible: AudioSession.backgroundExecutionEligible, enteredBackground: AudioSession.enteredBackground)
-    }
+    /// Whether `layer` is an AVFoundation render-server layer (`AVPlayerLayer`,
+    /// `AVSampleBufferDisplayLayer`, `AVCaptureVideoPreviewLayer`); wired by
+    /// `ExactAudioHost` so apps without media/camera link no AVFoundation.
+    package static var isRenderServerMediaLayer: ((CALayer) -> Bool)?
     #endif
     /// An image's picture in picture: the page's `requestPictureInPicture`
     /// and `exitPictureInPicture`; its source changed, or it left the document.

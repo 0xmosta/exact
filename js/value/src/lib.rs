@@ -11,7 +11,8 @@ mod decode;
 pub mod json;
 mod parse;
 pub use decode::{
-    from_json_text, reply_from_json_slice, reply_from_json_text, reply_reusing, Reply, Rows,
+    from_json_text, project_json_text, reply_from_json_slice, reply_from_json_text, reply_reusing,
+    Reply, Rows,
 };
 
 /// A declared shape, owned: what one `TypesId` in a plan denotes.
@@ -101,6 +102,10 @@ pub fn project_json(j: &serde_json::Value, shape: &Shape) -> Result<Value, Strin
 
 pub(crate) fn from_lean(j: &json::Json, shape: &Shape) -> Result<Value, String> {
     decode_tree(j, shape, false)
+}
+
+pub(crate) fn project_lean(j: &json::Json, shape: &Shape) -> Result<Value, String> {
+    decode_tree(j, shape, true)
 }
 
 /// A JSON value tree, as `decode_tree` reads one: the rules are written

@@ -523,10 +523,15 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         moving.removeAllObjects(); heldForRest = false
     }
     func forget(_ id: UInt32) {
-        forgetTravel(id); costs[id] = nil; glimpseCosts[id] = nil
+        if !travel.isEmpty { forgetTravel(id) }
+        if !costs.isEmpty { costs[id] = nil }
+        if !glimpseCosts.isEmpty { glimpseCosts[id] = nil }
     }
     /// A smooth correction ended: no travel sample outlives it.
-    func forgetTravel(_ id: UInt32) { travel[id] = nil; updateRasterTravel() }
+    func forgetTravel(_ id: UInt32) {
+        guard travel.removeValue(forKey: id) != nil else { return }
+        updateRasterTravel()
+    }
 
 }
 #endif

@@ -22,6 +22,8 @@ final class NavigationDelegateProxy: ForwardingDelegate, UINavigationControllerD
 
     func navigationController(_ nav: UINavigationController, willShow controller: UIViewController, animated: Bool) {
         let app = self.app
+        host?.prepareBar(nav)
+        host?.watchPops(nav)
         // A column of a split UIKit is moving shows its routes as a step of the move, and the host only records the
         // call (LLP 1127 D23): the pass after the move shows the columns' bars (`splitChanged`), and the size-class
         // change that moves an iPad's tab split follows the tab bar's wish once its transition ends (`refollowTabBarWish`)

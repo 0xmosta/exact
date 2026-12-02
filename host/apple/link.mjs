@@ -104,9 +104,9 @@ const PLAYED = ['animations', 'motion', 'drag', 'timelines', 'transitions'];
 
 /** The capabilities a development build links only as production would
  * (LLP 1047.001.000 F): each links a framework that costs every iOS launch
- * its images (PhotosUI, AuthenticationServices, ~300 each; SwiftUI; TipKit),
- * and the agent's substitutes answer without the first two. */
-const BY_USE_IN_DEVELOPMENT = ['media_picker', 'auth_session', 'numerals', 'tips', 'calls'];
+ * its images (QuickLook ~588; PhotosUI, AuthenticationServices ~300 each;
+ * SwiftUI; TipKit), and the agent's substitutes answer without them. */
+const BY_USE_IN_DEVELOPMENT = ['media_picker', 'auth_session', 'numerals', 'tips', 'show_file', 'calls'];
 
 /** What the archive links (LLP 1047.001 D2, D4, D6; LLP 1047 D8): for a
  * production build, the bake's `inputs.linked`, which the Rust entry also
@@ -141,7 +141,7 @@ export function appleComposition(graph, production, ahead = [], compat = null, d
  * composition links none of them (LLP 1047.001.000 §6, the check's first
  * form). SafariServices belongs to @exact/in-app-browser in ExactAppModules,
  * not a SwiftPM capability product. */
-const CAPABILITY_FRAMEWORKS = [['SafariServices', ['@exact/in-app-browser']], ['PhotosUI', ['ExactMediaPicker']], ['AuthenticationServices', ['ExactAuthSession']], ['SwiftUI', ['ExactNumerals', 'ExactTips']], ['TipKit', ['ExactTips']], ['WidgetKit', ['ExactSnapshot']], ['ActivityKit', ['ExactSnapshot']], ['CallKit', ['ExactCalls']], ['PushKit', ['ExactCalls']]];
+const CAPABILITY_FRAMEWORKS = [['SafariServices', ['@exact/in-app-browser']], ['PhotosUI', ['ExactMediaPicker']], ['AuthenticationServices', ['ExactAuthSession']], ['SwiftUI', ['ExactNumerals', 'ExactTips']], ['TipKit', ['ExactTips']], ['QuickLook', ['ExactShowFile']], ['QuickLookUI', ['ExactShowFile']], ['WidgetKit', ['ExactSnapshot']], ['ActivityKit', ['ExactSnapshot']], ['CallKit', ['ExactCalls']], ['PushKit', ['ExactCalls']]];
 
 export function appleLaunchFrameworks(destination, product) {
   return destination === 'ios' && ['ExactIOS', 'ExactHostIOS'].includes(product) ? ['SafariServices'] : [];

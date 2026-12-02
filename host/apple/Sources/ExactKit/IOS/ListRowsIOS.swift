@@ -67,6 +67,12 @@ extension Presenter {
     func onlyRowFill(_ batch: Batch) -> Bool {
         guard !applying, !pageGeometryOwed, pendingScrolls.isEmpty, !navigation.syncOwed, let dependencies = listRowDependencies,
               dependencies.scrollers == scrollers, !dependencies.nestedScrollers else { return false }
+        if batch.controls {
+            guard let reads = batch.controlReads, reads.keys.allSatisfy({ id in
+                guard let owner = dependencies.rowOwners[id] else { return false }
+                return collections.owns(owner) && views[owner]?.scroll != nil
+            }) else { return false }
+        }
         return batch.ops.allSatisfy { op in
             if op.op == .collections { return true }
             if op.op == .children {
@@ -100,8 +106,8 @@ extension Presenter {
     /// root tabs (`rootTabs`), which the projection reads. Read before the
     /// batch applies, while its destroys still have views.
     func onlyListRows(_ batch: Batch) -> Bool {
-        guard !batch.controls, batch.rootTabs == nil else { return false }
-        if batch.ops.isEmpty { return true }
+        guard batch.rootTabs == nil, !batch.controls || batch.controlReads != nil else { return false }
+        if batch.ops.isEmpty && (!batch.controls || batch.controlReads?.isEmpty == true) { return true }
         let dependencies = listRowDependencies ?? ListRowDependencies(self, scrolls: Set(
             navigation.routeSurfaces.values.compactMap { $0.node.props["navigationScroll"] }))
         listRowDependencies = dependencies
@@ -228,6 +234,9 @@ extension Presenter {
                  .reorder, .exit, .flight, .land, .sticky, .fragments, .table, .sound, .midi, .unknown:
                 return false
             }
+        }
+        if batch.controls, let reads = batch.controlReads {
+            guard reads.keys.allSatisfy({ !targets.contains($0) && inRows($0) }) else { return false }
         }
         return batch.ops.allSatisfy(accepts)
     }

@@ -6,11 +6,11 @@ import Foundation
 import CommonCrypto
 
 public enum WidgetContainer {
-    public static var appID: String? { Bundle.main.object(forInfoDictionaryKey: "ExactAppIdentifier") as? String }
+    public static var appID: String? { Bundle.main.infoDictionary?["ExactAppIdentifier"] as? String }
     public static var root: URL? {
         if let appID, getenv("EXACT_APP_GROUP_APP").map({ String(cString: $0) }) == appID,
            let path = getenv("EXACT_APP_GROUP_ROOT") { return URL(fileURLWithPath: String(cString: path)) }
-        guard let group = Bundle.main.object(forInfoDictionaryKey: "ExactAppGroup") as? String else { return nil }
+        guard let group = Bundle.main.infoDictionary?["ExactAppGroup"] as? String else { return nil }
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
     }
     /// Called before any session. Only widget-enabled binaries carry these keys.
@@ -18,7 +18,7 @@ public enum WidgetContainer {
         guard let root, let appID else { return }
         setenv("EXACT_APP_GROUP_ROOT", root.path, 1)
         setenv("EXACT_APP_GROUP_APP", appID, 1)
-        if Bundle.main.object(forInfoDictionaryKey: "ExactWidgetKinds") != nil {
+        if Bundle.main.infoDictionary?["ExactWidgetKinds"] != nil {
             setenv("EXACT_WIDGET_WRITER", appID, 1)
         }
     }
@@ -47,7 +47,7 @@ public enum WidgetContainer {
     }
     /// The bundle's own embedded plan, `ExactWidgetGeneration`: the app's
     /// and its extension's are one build's.
-    public static var embeddedGeneration: String? { Bundle.main.object(forInfoDictionaryKey: "ExactWidgetGeneration") as? String }
+    public static var embeddedGeneration: String? { Bundle.main.infoDictionary?["ExactWidgetGeneration"] as? String }
     /// A published generation is pinned only when the binary that
     /// published it is this one (`embedded`): after a binary update the
     /// published plan is the old app's until the new app launches and

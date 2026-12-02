@@ -366,19 +366,18 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
     /// answers once, on the sessions' queue, or at once for a stored response
     /// it may show.
     func start(_ cancellation: RasterCancellation, done: @escaping (Result<(RasterPayload, RasterHTTPStatus?), Error>) -> Void) {
-        // Show a stored response that is stale but within its
-        // `stale-while-revalidate` window now and refresh it behind, as a
-        // browser does (RFC 5861): URLCache knows only freshness, so it would
-        // wait on the network for an image it already holds.
-        if policy == .useProtocolCachePolicy, let data = Self.staleWithinWindow(url) {
-            Self.revalidate(url)
-            if data.count <= threshold {
-                return done(.success((.memory(data), nil)))
+        // Serve a fresh or stale-within-window stored response directly from
+        // `responseCache` without creating a `URLSessionDataTask`; stale
+        // responses revalidate behind (RFC 5861).
+        if policy == .useProtocolCachePolicy, let hit = Self.cached(url) {
+            if hit.revalidate { Self.revalidate(url) }
+            if hit.data.count <= threshold {
+                return done(.success((.memory(hit.data), nil)))
             }
             do {
                 let dest = try RasterSpool.file()
-                try data.write(to: dest, options: .atomic)
-                return done(.success((.spool(dest, data.count), nil)))
+                try hit.data.write(to: dest, options: .atomic)
+                return done(.success((.spool(dest, hit.data.count), nil)))
             } catch {
                 return done(.failure(error))
             }
@@ -478,13 +477,12 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
             answer?(.success((.memory(bytes), status)))
         }
     }
-    /// The stored body for `url` when it is stale but may still be shown:
-    /// its age past `max-age` and within `stale-while-revalidate`, no
-    /// directive that forbids serving it stale (RFC 9111 §4.2.4), and no
-    /// `Vary` this lookup, which has no request headers, cannot match. Its
-    /// age runs from when its origin generated it, which the download stored
-    /// with it; one stored without that is not reused.
-    private static func staleWithinWindow(_ url: URL) -> Data? {
+    /// A stored body for `url` that may be shown without a network round-trip:
+    /// either fresh (`age <= max-age`, no revalidation) or stale within its
+    /// `stale-while-revalidate` window (RFC 5861, revalidated behind). Rejects
+    /// directives that forbid reuse (`no-store`, `no-cache`), incompatible
+    /// `Vary` headers, and entries without a recorded generation timestamp.
+    private static func cached(_ url: URL) -> (data: Data, revalidate: Bool)? {
         guard let stored = responseCache.cachedResponse(for: URLRequest(url: url)),
               let http = stored.response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               !stored.data.isEmpty, stored.data.count <= RasterMetadata.encodedLimit,
@@ -495,11 +493,15 @@ private final class RasterDownload: NSObject, @unchecked Sendable {
         func seconds(_ name: String) -> Double? {
             directives.first { $0.hasPrefix(name + "=") }.flatMap { Double($0.dropFirst(name.count + 1).trimmingCharacters(in: ["\""])) }
         }
-        guard directives.allSatisfy({ !["no-store", "no-cache", "must-revalidate"].contains($0) }),
-              let maxAge = seconds("max-age"), let window = seconds("stale-while-revalidate"),
+        guard directives.allSatisfy({ !["no-store", "no-cache"].contains($0) }),
+              let maxAge = seconds("max-age"),
               let generated = stored.userInfo?[generatedKey] as? Double else { return nil }
         let age = Date().timeIntervalSinceReferenceDate - generated
-        return age > maxAge && age <= maxAge + window ? stored.data : nil
+        if age <= maxAge { return (stored.data, false) }
+        guard !directives.contains("must-revalidate"),
+              let window = seconds("stale-while-revalidate"),
+              age <= maxAge + window else { return nil }
+        return (stored.data, true)
     }
     private static let httpDate = {
         let formatter = DateFormatter()

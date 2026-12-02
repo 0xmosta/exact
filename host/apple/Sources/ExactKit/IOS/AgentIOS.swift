@@ -448,7 +448,7 @@ extension Agent {
     func back() -> [String: Any] {
         if presenter.navigation.holdsAgentTargets { return ["error": "Back is held by a UIKit transition. Run clock settle first."] }
         #if os(iOS)
-        if session.shareHost.agentBack(session) || session.picker.agentBackDocument() { return backReply(("sheet", "")) }
+        if session.shareHost.agentBack(session) || session.showFileHost.agentBack(session) || session.picker.agentBackDocument() { return backReply(("sheet", "")) }
         #endif
         if let cancelled = presenter.menus.agentCancel() { return backReply(("dialog", cancelled ? "" : "the alert is still moving: `clock settle` first")) }
         if let refused = presenter.dialogs.agentCancel() { return backReply(("dialog", refused)) }

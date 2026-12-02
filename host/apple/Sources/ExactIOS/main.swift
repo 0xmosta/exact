@@ -230,6 +230,17 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         TraceSignal.install { session }
         if ExactEnv.agentFreezes { session.clock = 0 }
         ExactLaunch.shared.didFinishLaunching()
+        #if os(iOS)
+        if !ExactEnv.agentMode, !ExactEnv.authoredChrome, ExactView.agentSize == nil,
+           (launchOptions == nil || launchOptions!.isEmpty),
+           environment["EXACT_PLAN"] == nil, environment["EXACT_DEV_PLAN"] == nil,
+           environment["EXACT_LAUNCH_URL"] == nil,
+           session.launchWantsWholeView, !session.launchCoversViewport {
+            session.startPreboot(size: UIScreen.main.bounds.size,
+                                 displayScale: Double(max(1, UIScreen.main.scale)),
+                                 marksInputs: true)
+        }
+        #endif
         return true
     }
     #if !os(tvOS)
@@ -288,6 +299,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneWillEnterForeground(_ scene: UIScene) { ExactLaunch.shared.opened() }
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
+        #if os(iOS)
+        let hasOverride = session.stateRestorationActivity != nil
+            || connectionOptions.notificationResponse != nil
+            || connectionOptions.shortcutItem != nil
+            || !connectionOptions.urlContexts.isEmpty
+            || !connectionOptions.userActivities.isEmpty
+            || environment["EXACT_LAUNCH_URL"] != nil
+            || environment["EXACT_PLAN"] != nil
+            || devPlanPath != nil
+            || ExactView.agentSize != nil
+        if hasOverride { ExactIOS.session.cancelPreboot() }
+        else { ExactIOS.session.drainPreboot() }
+        #endif
         if let activity = session.stateRestorationActivity, activity.activityType == Self.restorationActivity,
            let archive = activity.userInfo?["windowState"] as? [String: String] {
             ExactIOS.session.restoreWindowState(archive)
@@ -356,6 +380,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         window = w
         DevMenu.install(on: w, session: ExactIOS.session, controller: c, planPath: devPlanPath ?? environment["EXACT_PLAN"], frameHealthContainer: c.view)
+        #if os(iOS)
+        ExactIOS.session.drainPreboot()
+        #endif
         w.makeKeyAndVisible()
         ScreenshotMode.install()
         // A cold development connection needs the mounted session and window.

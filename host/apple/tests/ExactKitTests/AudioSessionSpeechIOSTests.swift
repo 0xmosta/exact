@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVFoundation
 import XCTest
+@testable import ExactAudioHost
 @testable import ExactKit
 
 /// LLP 1133.012 D4: speech claims on the audio-session owner. The session

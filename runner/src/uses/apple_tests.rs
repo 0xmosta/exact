@@ -38,8 +38,14 @@ fn apple_links_grid_layout_for_every_plan_that_lays_out_a_grid() {
         ("text \"a\"".to_string(), false, false),
         (column("display=\"flex\""), false, false),
         (column("display=\"none\""), false, false),
-        // A computed value counts as a use of whatever it might select.
-        (column("display=(wide ? \"block\" : \"flex\")"), true, false),
+        // A choice between non-grid literals never lays out a grid; a branch
+        // that can produce grid or a runtime string does.
+        (
+            column("display=(wide ? \"block\" : \"flex\")"),
+            false,
+            false,
+        ),
+        (column("display=(wide ? \"grid\" : \"flex\")"), true, false),
         (column("display=\"grid\""), true, false),
         ("text \"a\" display=\"grid\"".to_string(), true, false),
         (grid_rows, true, true),
@@ -666,4 +672,32 @@ fn a_link_with_the_hosts_menu_links_sharing() {
         apple_uses(&computed).has(Capability::Share),
         "a computed href can be any"
     );
+}
+
+#[test]
+fn show_file_links_quick_look_apart_from_share() {
+    let link = plan("link href=\"/\"\n      text \"Home\"");
+    assert!(apple_uses(&link).has(Capability::Share));
+    assert!(!apple_uses(&link).has(Capability::ShowFile));
+
+    let share = contract::compile(
+        "component A\n  action go\n    share(text=\"hi\")\n  view\n    button \"Share\" press=go\n",
+    )
+    .unwrap();
+    assert!(apple_uses(&share).has(Capability::Share));
+    assert!(!apple_uses(&share).has(Capability::ShowFile));
+
+    let preview = contract::compile(
+        "component A\n  action go\n    showFile(\"app:/a.pdf\")\n  view\n    button \"View\" press=go\n",
+    )
+    .unwrap();
+    assert!(apple_uses(&preview).has(Capability::Share));
+    assert!(apple_uses(&preview).has(Capability::ShowFile));
+    assert!(!uses(&preview).has(Capability::ShowFile));
+
+    let computed_display = contract::compile(
+        "component A\n  state mode = \"flex\"\n  view\n    column display=mode\n      text \"a\"\n",
+    )
+    .unwrap();
+    assert!(apple_uses(&computed_display).has(Capability::Grid));
 }
