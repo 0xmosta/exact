@@ -99,6 +99,14 @@ const REFERENCES: Record<string, Record<string, string>> = {
   WebSite: { publisher: 'Organization' },
   TechArticle: { author: 'Organization', publisher: 'Organization', isPartOf: 'WebSite' },
 };
+const LIGHTHOUSE_VAGUE_LINK_TEXTS = new Set(['click here', 'click this', 'go', 'here', 'information', 'learn more', 'more', 'more info', 'more information', 'right here', 'read more', 'see more', 'start', 'this']);
+const vagueLinks = (html: string) =>
+  [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].flatMap(([, attrs, inner]) => {
+    const href = attrs.match(/\bhref="([^"]*)"/)?.[1];
+    if (!href || href.startsWith('#') || /^(javascript|mailto):/i.test(href) || /\brel="[^"]*\bnofollow\b/.test(attrs)) return [];
+    const text = inner.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return LIGHTHOUSE_VAGUE_LINK_TEXTS.has(text) ? [`"${text}" to ${href}`] : [];
+  });
 
 const pathsByTitle = new Map<string, string[]>();
 for (const p of pages) {
@@ -139,6 +147,7 @@ for (const p of pages) {
   if (!html.includes(`<meta name="twitter:site" content="${site.twitterSite}">`)) fail(p.path, 'no twitter:site');
   if (!html.includes('<link rel="llms-txt" href="/llms.txt">')) fail(p.path, 'no llms-txt link');
   if (ORIGIN) for (const tag of ['property="og:image"', 'property="og:image:url"', 'property="og:image:secure_url"', 'name="twitter:image"']) if (!html.includes(`<meta ${tag} content="${ORIGIN}${SHARE_IMAGE}"`)) fail(p.path, `no ${tag} for ${SHARE_IMAGE}`);
+  for (const link of vagueLinks(html)) fail(p.path, `link ${link} does not say where it goes; Lighthouse's link-text audit fails it, so name the target in the link`);
   const canonical = html.match(/<link rel="canonical" href="([^"]*)">/)?.[1];
   if (ORIGIN && canonical !== ORIGIN + p.path) fail(p.path, `canonical is ${JSON.stringify(canonical)}, not ${ORIGIN + p.path}`);
   if (!ORIGIN && canonical) fail(p.path, 'a canonical link without an origin');

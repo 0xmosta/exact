@@ -40,5 +40,5 @@ bun exact.mjs agent ios "clock data" "screenshot .exact/a.png compare ref/a.png"
 - Drive controls by `testId` (their `accessibilityIdentifier`); `tap` and `type` scroll their
   target into view.
 - A wheel or `tap <scroller> drag 0 -300` moves content (and bars) that far; a real
-  drag glides unless held 100 ms ([more](../contract-for-agents.md#drags-on-ios)).
+  drag glides unless held 100 ms (see [Drags on iOS](../contract-for-agents.md#drags-on-ios)).
 - Tapping an alert or action-sheet button waits for dismissal. `clock data` reads the reply.

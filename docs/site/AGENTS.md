@@ -145,3 +145,10 @@ carries `data-markdown-ignore`: the hidden agent note, the prompt card's title a
 previous and next links. `app.json` declares the word under `data`, as the build requires for each
 `data-*` word. afdocs' `markdown-content-parity` skips an element with the attribute, so it compares
 the content alone. Give new HTML-only text of this kind the same attribute.
+
+## Link text
+
+A link's text names what it opens, as "[Drags on iOS](...)" does, not "more" or "here".
+`tools/seo-check.ts` stops the build on a link whose whole text is one of the phrases that
+Lighthouse's `link-text` audit fails (`LIGHTHOUSE_VAGUE_LINK_TEXTS`), and it skips the links
+Lighthouse skips: a fragment of the same page, `mailto:`, `javascript:` and `rel="nofollow"`.
