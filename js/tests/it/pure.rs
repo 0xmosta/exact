@@ -113,10 +113,12 @@ try {
 }
 "#;
 
-/// A data module formats in the locale it names, on every host: a currency, a date and a compact number in two
-/// languages other than English, with each kind of space read as a plain one. Linux has no operating-system Intl and
-/// links ICU 74's full locale data for this (`js/Cargo.toml`); the forms are ones ICU 74 and the browsers' ICU 78
-/// both write (Spanish compact currency and German two-digit month and year are not).
+/// A data module formats in the locale it names, on every host but Android, which links English alone: a currency,
+/// a date and a compact number in two languages other than English, with each kind of space read as a plain one.
+/// Linux has no operating-system Intl and links ICU 74's full locale data for this (`js/Cargo.toml`); the forms are
+/// ones ICU 74 and the browsers' ICU 78 both write (Spanish compact currency and German two-digit month and year are
+/// not).
+#[cfg(not(target_os = "android"))]
 #[test]
 fn a_module_formats_in_locales_other_than_english() {
     let mut module = Module::loaded(
