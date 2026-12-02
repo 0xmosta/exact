@@ -221,6 +221,26 @@ fn test_compile(source: &str) -> Vec<u8> {
     plan.unwrap().encode()
 }
 
+/// What a test that needs a GPU device opened: the device, a backend on it or a presenter
+/// booted with one. `None` on a machine with no adapter, where the test skips what needs
+/// the device; under `EXACT_REQUIRED=1`, which the hourly lane sets, that fails with the
+/// adapter's error instead. Any other failure to open fails everywhere.
+#[cfg(test)]
+pub(crate) fn test_device<T, E: std::fmt::Display>(opened: Result<T, E>) -> Option<T> {
+    let error = match opened {
+        Ok(device) => return Some(device),
+        Err(error) => error.to_string(),
+    };
+    // A presenter's refusal is its painter's, wrapped: `Painter("no GPU: no adapter: …")`.
+    let reason = error.strip_prefix("Painter(\"").unwrap_or(&error);
+    let reason = reason.strip_prefix("no GPU: ").unwrap_or(reason);
+    let skipped =
+        reason.starts_with("no adapter: ") && std::env::var("EXACT_REQUIRED").as_deref() != Ok("1");
+    assert!(skipped, "{error}");
+    eprintln!("skipped for want of a GPU adapter: {error}");
+    None
+}
+
 /// An empty directory `<name>-<pid>` under the temp dir, removed when dropped.
 #[cfg(test)]
 pub(crate) struct TestDir(std::path::PathBuf);

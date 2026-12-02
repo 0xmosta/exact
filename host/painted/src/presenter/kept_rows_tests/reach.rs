@@ -33,7 +33,7 @@ fn ink_draws_the_red_the_cpu_draws(
         "the CPU draws red in the port"
     );
     let mut ink = boot();
-    ink.reader_replaced(Box::new(super::ink()?));
+    ink.reader_replaced(Box::new(crate::test_device(crate::ink::Ink::new())?));
     drive(&mut ink);
     let drawn: Vec<_> = ink.frame().pixels().iter().map(red).collect();
     assert!(
@@ -162,7 +162,7 @@ fn a_pinned_and_a_pushed_off_heading_draw_over_their_section() {
             p.frame();
             scroll(p, at);
         }) else {
-            return;
+            continue;
         };
         assert_eq!(red[17 * 200 + 100], covers, "scrolled {at}");
     }

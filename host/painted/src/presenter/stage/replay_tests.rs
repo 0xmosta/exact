@@ -2,11 +2,11 @@
 use super::through::SWAP;
 use super::*;
 
-fn backend(canvas: bool) -> Box<dyn Backend> {
+fn backend(canvas: bool) -> Option<Box<dyn Backend>> {
     if canvas {
-        Box::new(crate::canvas::Recorder::new())
+        Some(Box::new(crate::canvas::Recorder::new()))
     } else {
-        Box::new(crate::gpu::Gpu::new().expect("a GPU"))
+        Some(Box::new(crate::test_device(crate::gpu::Gpu::new())?))
     }
 }
 
@@ -69,12 +69,15 @@ fn a_surviving_filters_bounds_follow_live_descendant_placement() {
 
 #[test]
 fn a_removed_row_keeps_its_page_placement() {
+    let Some(backend) = backend(false) else {
+        return;
+    };
     let source = SWAP.replace(
         "main navigationKey=",
         "main overflow=\"scroll\" navigationKey=",
     );
     let mut p = phone_source(&source);
-    p.brush.replace_backend(backend(false));
+    p.brush.replace_backend(backend);
     after(&mut p, 0.0);
     assert_eq!(red(&mut p, 20, 200), 0);
     tap(&mut p, "swap");
@@ -100,7 +103,8 @@ fn canvas_draws_the_outgoing_rows_through_a_surviving_ancestors_filter() {
     let source = SWAP.replace("main navigationKey=", "main filter=(second ? \"opacity(0.9)\" : \"none\") navigationKey=")
         .replace("          button press=swap", "          column overflow=\"scroll\" width=200 height=400\n            column\n              for i in [1, 2, 3, 4] key=i\n                column width=180 height=80 background-color=\"#00ff00\"\n          button press=swap");
     let mut p = phone_source(&source);
-    p.brush.replace_backend(backend(true));
+    p.brush
+        .replace_backend(Box::new(crate::canvas::Recorder::new()));
     after(&mut p, 0.0);
     p.host
         .dispatch_at(id(&p, "swap"), Event::Press, p.host().now());
@@ -112,16 +116,20 @@ fn canvas_draws_the_outgoing_rows_through_a_surviving_ancestors_filter() {
 
 #[test]
 fn gpu_rows_stay_inside_a_removed_sticky_containers_opacity() {
-    sticky_rows(false, false);
-    sticky_rows(false, true);
+    for filtered in [false, true] {
+        let Some(backend) = backend(false) else {
+            return;
+        };
+        sticky_rows(backend, false, filtered);
+    }
 }
 
 #[test]
 fn canvas_rows_stay_inside_a_removed_sticky_containers_opacity() {
-    sticky_rows(true, true);
+    sticky_rows(Box::new(crate::canvas::Recorder::new()), true, true);
 }
 
-fn sticky_rows(canvas: bool, filtered: bool) {
+fn sticky_rows(backend: Box<dyn Backend>, canvas: bool, filtered: bool) {
     let source = SWAP
         .replace("background-color=\"#ff0000\"", "")
         .replace("main navigationKey=", if filtered {
@@ -135,7 +143,7 @@ fn sticky_rows(canvas: bool, filtered: bool) {
         })
         .replace("          button press=swap", "          column position=\"sticky\" top=0 opacity=0.5\n            column overflow=\"scroll\" width=200 height=240\n              column\n                for i in [1, 2, 3, 4] key=i\n                  column width=180 height=80 background-color=\"#ff0000\"\n          button press=swap");
     let mut p = phone_source(&source);
-    p.brush.replace_backend(backend(canvas));
+    p.brush.replace_backend(backend);
     after(&mut p, 0.0);
     assert!(p.brush.rows_referred().0 > 0);
     if !canvas {
@@ -169,6 +177,9 @@ fn sticky_rows(canvas: bool, filtered: bool) {
 }
 
 fn filtered_rows(canvas: bool) {
+    let Some(backend) = backend(canvas) else {
+        return;
+    };
     let filter = format!(
         "main filter=(second ? \"{}\" : \"none\") navigationKey=",
         opacity(canvas)
@@ -177,7 +188,7 @@ fn filtered_rows(canvas: bool) {
         .replace("          button press=swap", "          column overflow=\"scroll\" width=200 height=400\n            column\n              for i in [1, 2, 3, 4] key=i\n                column width=180 height=80 background-color=\"#00ff00\"\n          button press=swap");
     {
         let mut p = phone_source(&source);
-        p.brush.replace_backend(backend(canvas));
+        p.brush.replace_backend(backend);
         after(&mut p, 0.0);
         assert!(p.brush.rows_referred().0 > 0);
         // The button is below the list; dispatch without hit targeting.
@@ -251,9 +262,12 @@ fn sticky_replay_in_a_retained_row_follows_live_scroll() {
             "      column height=1000\n      if second",
         );
     for canvas in [false, true] {
+        let Some(backend) = backend(canvas) else {
+            continue;
+        };
         let main = format!("main testId=\"port\" overflow=\"scroll\" filter=(second ? \"{}\" : \"none\") navigationKey=", opacity(canvas));
         let mut p = phone_source(&source.replace("main navigationKey=", &main));
-        p.brush.replace_backend(backend(canvas));
+        p.brush.replace_backend(backend);
         let port = id(&p, "port");
         p.scroll.insert(port, (0.0, 100.0));
         p.dirty = true;

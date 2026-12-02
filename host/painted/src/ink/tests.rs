@@ -2,17 +2,6 @@ use super::*;
 use crate::raster::Raster;
 use exact_kernel::gradient::Geometry;
 
-fn open() -> Option<Ink> {
-    match Ink::new() {
-        Ok(ink) => Some(ink),
-        Err(e) if e.starts_with("no adapter:") => {
-            eprintln!("Ink unavailable: {e}");
-            None
-        }
-        Err(e) => panic!("ink device: {e}"),
-    }
-}
-
 pub(super) fn compare(a: &Pixmap, b: &Pixmap) {
     let mut sum = 0u64;
     let mut over = 0;
@@ -37,7 +26,7 @@ pub(super) fn compare(a: &Pixmap, b: &Pixmap) {
 
 #[test]
 fn geometry_survives_nested_layers_transforms_and_resizes() {
-    let Some(mut ink) = open() else {
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
         return;
     };
     geometry(&mut Raster::new(), &mut ink, &mut |cpu, ink| {
@@ -117,7 +106,7 @@ pub(super) fn geometry(cpu: &mut Raster, ink: &mut Ink, frame: &mut dyn FnMut(Pi
 
 #[test]
 fn image_revisions_and_mips_preserve_alpha_and_group_opacity() {
-    let Some(mut ink) = open() else {
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
         return;
     };
     images(&mut Raster::new(), &mut ink, &mut |cpu, ink| {
@@ -190,9 +179,12 @@ pub(super) fn images(cpu: &mut Raster, ink: &mut Ink, frame: &mut dyn FnMut(Pixm
 
 #[test]
 fn finish_returns_a_group_error_without_hanging() {
+    use std::sync::mpsc::RecvTimeoutError;
     let (send, receive) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut ink = Ink::new().expect("native adapter");
+    let painting = std::thread::spawn(move || {
+        let Some(mut ink) = crate::test_device(Ink::new()) else {
+            return;
+        };
         ink.begin(8., 8., 1.);
         ink.push_opacity(0.5);
         ink.error = Some("allocation refused".into());
@@ -205,17 +197,23 @@ fn finish_returns_a_group_error_without_hanging() {
         }
         send.send(error).unwrap();
     });
-    assert_eq!(
-        receive
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap(),
-        "allocation refused"
-    );
+    match receive.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(error) => assert_eq!(error, "allocation refused"),
+        Err(RecvTimeoutError::Timeout) => panic!("finish hangs"),
+        // The thread ended with nothing to send: it had no device, or it panicked.
+        Err(RecvTimeoutError::Disconnected) => {
+            if let Err(panic) = painting.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    }
 }
 
 #[test]
 fn shadow_exclusion_packs_device_pixel_radii() {
-    let mut ink = Ink::new().unwrap();
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     ink.begin(80., 80., 2.);
     let shape = Shape::new((10., 10., 40., 40.), [7.34375; 4]);
     assert!(ink.blurred_shadow(&shape, [0, 0, 0, 255], 2., &shape, Transform::identity()));
@@ -228,7 +226,9 @@ fn shadow_exclusion_packs_device_pixel_radii() {
 #[test]
 fn clipped_backdrops_keep_the_unclipped_filter_samples() {
     use exact_kernel::style::{BackdropFilter, BackdropOp};
-    let Some(mut ink) = open() else { return };
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let ts = Transform::identity();
     for scale in [1., 1.5] {
         for transform in [ts, Transform::from_row(0.9, 0.2, -0.15, 1., 8., -7.)] {
@@ -311,7 +311,9 @@ fn clipped_backdrops_keep_the_unclipped_filter_samples() {
 
 #[test]
 fn overlapping_blends_match_cpu_with_transforms_clips_and_opacity() {
-    let Some(mut ink) = open() else { return };
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     blends(&mut Raster::new(), &mut ink, &mut |cpu, ink| {
         compare(&cpu, &ink)
     });
@@ -357,7 +359,9 @@ pub(super) fn blends(cpu: &mut Raster, ink: &mut Ink, frame: &mut dyn FnMut(Pixm
 
 #[test]
 fn moving_blends_reuse_completed_snapshot_storage() {
-    let Some(mut ink) = open() else { return };
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let mut pixels = Pixmap::new(1, 1).unwrap();
     pixels.fill(tiny_skia::Color::from_rgba8(180, 90, 130, 255));
     let pixels = Arc::new(pixels);
@@ -385,7 +389,9 @@ fn moving_blends_reuse_completed_snapshot_storage() {
 
 #[test]
 fn fractional_clip_intersections_survive_retained_replay_and_shadows() {
-    let Some(mut ink) = open() else { return };
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let identity = Transform::identity();
     let masks = [
         Shape::new((-2.75, 3.25, 54., 41.), [11., 7., 10., 12.]),
@@ -460,7 +466,9 @@ fn fractional_clip_intersections_survive_retained_replay_and_shadows() {
 /// share a draw with, and its mask covers the target's last pixel.
 #[test]
 fn a_shape_clip_draws_only_the_masks_its_parents_need() {
-    let Some(mut ink) = open() else { return };
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let identity = Transform::identity();
     let scissor = Shape::rect((0., 0., 64., 64.));
     let round = Shape::new((1., 1., 80., 80.), [8.; 4]);
@@ -491,7 +499,9 @@ fn a_shape_clip_draws_only_the_masks_its_parents_need() {
 
 #[test]
 fn opacity_layers_preserve_fractional_edges_after_flush_and_replay() {
-    let Some(mut ink) = open() else { return };
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let viewport = (0., 0., 32., 24.);
     let identity = Transform::identity();
     let pixel = |image: &Pixmap, x: usize, y: usize, expected: u8| {
@@ -555,7 +565,9 @@ fn opacity_layers_preserve_fractional_edges_after_flush_and_replay() {
 
 #[test]
 fn canvas_upload_changes_only_its_rectangle_and_preserves_retained_revisions() {
-    let Some(mut ink) = open() else { return };
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let mut image = Pixmap::new(17, 9).unwrap();
     let mut images = images::Images::default();
     let mut update = CanvasUpdate {
@@ -628,7 +640,9 @@ fn canvas_upload_changes_only_its_rectangle_and_preserves_retained_revisions() {
 #[test]
 fn a_backdrop_halved_before_its_blur_keeps_to_the_cpu_painter_over_moving_content() {
     use exact_kernel::style::{BackdropFilter, BackdropOp};
-    let Some(mut ink) = open() else { return };
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let mut cpu = Raster::new();
     let id = Transform::identity();
     let bands: [(u32, &[u32]); 3] = [

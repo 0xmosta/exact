@@ -158,19 +158,6 @@ pub(super) struct Heard {
     whole_sections: bool,
 }
 
-/// An Ink device, or none on a machine without one, which fails under
-/// `EXACT_REQUIRED=1`.
-fn ink() -> Option<crate::ink::Ink> {
-    match crate::ink::Ink::new() {
-        Ok(ink) => Some(ink),
-        Err(e) => {
-            assert_ne!(std::env::var("EXACT_REQUIRED").as_deref(), Ok("1"), "{e}");
-            eprintln!("no Ink device: {e}");
-            None
-        }
-    }
-}
-
 /// Keeps rows and draws nothing.
 pub(super) struct Keeps {
     pub(super) heard: Rc<RefCell<Heard>>,
@@ -571,7 +558,7 @@ fn a_lowered_sticky_section_paints_its_body_inside_the_layer() {
     assert!(error.is_none(), "{error:?}");
     p.host_mut().lowering = true;
     p.host_mut().engine.set_lowered_properties(&LOWERED);
-    let Some(ink) = ink() else {
+    let Some(ink) = crate::test_device(crate::ink::Ink::new()) else {
         return;
     };
     p.reader_replaced(Box::new(ink));
@@ -883,8 +870,8 @@ fn sticky_sections_draw_shadows_reaching_into_the_port_from_below() {
             .find(|(_, pixel)| (pixel.red(), pixel.green(), pixel.blue()) == (255, 0, 0))
             .expect("the shadow casts into the scroll port");
 
-        let Some(ink) = ink() else {
-            return;
+        let Some(ink) = crate::test_device(crate::ink::Ink::new()) else {
+            continue;
         };
         p.reader_replaced(Box::new(ink));
         assert_eq!(p.frame().pixels()[at], expected, "{row}");
@@ -926,7 +913,7 @@ fn overflowing_lines_still_draw_when_their_sticky_section_row_is_offscreen() {
         expected.iter().any(|red| *red),
         "the ungrouped text is in view"
     );
-    let Some(ink) = ink() else {
+    let Some(ink) = crate::test_device(crate::ink::Ink::new()) else {
         return;
     };
     p.reader_replaced(Box::new(ink));
@@ -1178,15 +1165,16 @@ fn fractional_row_scroll_matches_a_fresh_walk_with_clips_and_hinted_text() {
       button testId="rename" press=rename height=20
         text "Rename"
 "##;
-    let (mut p, _) = Presenter::boot_with_fixture_fonts(
+    let Some((mut p, _)) = crate::test_device(Presenter::boot_with_fixture_fonts(
         &crate::test_plan(source),
         (),
         (140., 240.),
         1.,
         PathBuf::new(),
         PainterChoice::Ink,
-    )
-    .unwrap();
+    )) else {
+        return;
+    };
     p.frame();
     let k = p.host.kernel();
     let port = k.node_by_key(k.find_by_test_id("port")[0]).unwrap().id;
@@ -1449,14 +1437,11 @@ fn a_removed_pages_rows_take_a_surviving_ancestors_scale() {
 /// calls into the drawing.
 #[test]
 fn a_removed_pages_rows_scale_in_pixels() {
-    let backends: [(Box<dyn Backend>, bool); 2] = [
-        (
-            Box::new(crate::ink::Ink::new().expect("an Ink device")),
-            false,
-        ),
-        (Box::new(crate::gpu::Gpu::new().expect("a GPU")), true),
-    ];
-    for (backend, referred) in backends {
+    let ink = crate::test_device(crate::ink::Ink::new())
+        .map(|ink| (Box::new(ink) as Box<dyn Backend>, false));
+    let gpu = crate::test_device(crate::gpu::Gpu::new())
+        .map(|gpu| (Box::new(gpu) as Box<dyn Backend>, true));
+    for (backend, referred) in ink.into_iter().chain(gpu) {
         let mut p = stage::tests::phone_source(&scaled_lists());
         p.brush.replace_backend(backend);
         stage::tests::after(&mut p, 16.0);

@@ -382,7 +382,7 @@ fn a_stroked_line_draws_the_same_whatever_whole_pixels_move_it() {
         .unwrap();
         assert_eq!(error, None);
         if ink {
-            p.reader_replaced(Box::new(super::ink()?));
+            p.reader_replaced(Box::new(crate::test_device(crate::ink::Ink::new())?));
         }
         Some(p.frame().data().to_vec())
     };

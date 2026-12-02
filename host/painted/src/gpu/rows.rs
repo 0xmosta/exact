@@ -349,7 +349,9 @@ impl Gpu {
 #[cfg(test)]
 #[test]
 fn refused_images_do_not_publish_rows_slots_or_layers() {
-    let mut gpu = Gpu::new().unwrap();
+    let Some(mut gpu) = crate::test_device(Gpu::new()) else {
+        return;
+    };
     for failure in 0..3 {
         gpu.begin(32., 32., 1.);
         gpu.row_begin(1, (0., 0.), None);
@@ -407,7 +409,9 @@ fn refused_images_do_not_publish_rows_slots_or_layers() {
 #[cfg(test)]
 #[test]
 fn a_row_drawn_through_a_scale_blends_with_what_is_under_it() {
-    let mut gpu = Gpu::new().unwrap();
+    let Some(mut gpu) = crate::test_device(Gpu::new()) else {
+        return;
+    };
     let mut red = Pixmap::new(100, 100).unwrap();
     red.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
     gpu.begin(100., 100., 1.);

@@ -79,13 +79,8 @@ impl Ink {
 #[cfg(test)]
 #[test]
 fn clipped_gpu_text_matches_replaying_the_complete_row() {
-    let mut ink = match Ink::new() {
-        Ok(ink) => ink,
-        Err(e) => {
-            assert_ne!(std::env::var("EXACT_REQUIRED").as_deref(), Ok("1"), "{e}");
-            eprintln!("no Ink device: {e}");
-            return;
-        }
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
     };
     let mut engine = crate::text::fixtures::engine();
     let spec = crate::paint::text_spec(&Default::default(), &"abc אבג é W ".repeat(800));

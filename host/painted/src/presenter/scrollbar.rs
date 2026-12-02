@@ -467,16 +467,15 @@ mod tests {
       box height=200 flex-shrink=0
 "##;
         let plan = crate::test_plan(source);
-        let offsets = [PainterChoice::Cpu, PainterChoice::Ink].map(|choice| {
-            let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        let drag = |choice| {
+            let (mut p, error) = crate::test_device(Presenter::boot_with_fixture_fonts(
                 &plan,
                 (),
                 (320., 180.),
                 1.,
                 PathBuf::new(),
                 choice,
-            )
-            .unwrap();
+            ))?;
             assert!(error.is_none(), "{error:?}");
             p.set_scrollbars(false);
             let pixels = p.frame();
@@ -489,10 +488,14 @@ mod tests {
             p.pointer_down(194., 10., 0.).unwrap();
             p.pointer_move(194., 50., 1.).unwrap();
             p.pointer_up(194., 50., 2.).unwrap();
-            (drawn, p.scroll_of(inner).1)
-        });
-        assert!(offsets[0].0 && offsets[0].1 > 0., "{offsets:?}");
-        assert_eq!(offsets[1], offsets[0]);
+            Some((drawn, p.scroll_of(inner).1))
+        };
+        let cpu = drag(PainterChoice::Cpu).unwrap();
+        assert!(cpu.0 && cpu.1 > 0., "{cpu:?}");
+        let Some(ink) = drag(PainterChoice::Ink) else {
+            return;
+        };
+        assert_eq!(ink, cpu);
     }
 
     fn input(direction: &str) -> (Presenter<()>, ViewId) {

@@ -228,18 +228,6 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-fn open() -> Option<Native> {
-    match Native::from_env() {
-        Ok(device) => Some(device),
-        Err(Error::NoAdapter(e)) => {
-            assert_ne!(std::env::var("EXACT_REQUIRED").as_deref(), Ok("1"), "{e}");
-            eprintln!("Ink unavailable: {e}");
-            None
-        }
-        Err(e) => panic!("ink device: {e}"),
-    }
-}
-
 /// A scene draws its frames on Ink and on the CPU painter, and hands each frame's
 /// pixels over: the CPU's, then Ink's.
 type Scene = fn(Ink, &mut dyn FnMut(Pixmap, Pixmap));
@@ -414,7 +402,7 @@ fn list(ink: Ink, frame: &mut dyn FnMut(Pixmap, Pixmap)) {
 
 /// The scene's stream, and the CPU painter's image of each frame with Ink's.
 fn record(scene: Scene, live: bool) -> Option<(stream::Stream, Vec<[Pixmap; 2]>)> {
-    let native = open()?;
+    let native = crate::test_device(Native::from_env())?;
     let device = stream::device_name(&native);
     let records = Rc::new(RefCell::new(Vec::new()));
     let ink = Ink::from_device(Selected::Recorded(Box::new(Recorder {
@@ -483,7 +471,7 @@ fn files(
         // Replayed from the file's bytes, on a device that has drawn nothing.
         let bytes = stream.encode();
         let stream = stream::Stream::decode(&bytes);
-        let mut device = open().unwrap();
+        let mut device = Native::from_env().unwrap();
         let replayed = stream::replay(&mut device, &stream.records).unwrap();
         let replayed = replayed.iter().map(|pixels| sha256(pixels));
         if !stream.readbacks().eq(replayed) {
@@ -563,7 +551,10 @@ fn the_recorded_device_calls_redraw_each_scene() {
 /// sheet makes the textures it makes when every call completes at once.
 #[test]
 fn a_frame_appends_to_the_atlas_pages_its_held_passes_sample() {
-    if !matches!(open(), Some(Native::Wgpu(_))) {
+    if !matches!(
+        crate::test_device(Native::from_env()),
+        Some(Native::Wgpu(_))
+    ) {
         return;
     }
     let textures = |live| {

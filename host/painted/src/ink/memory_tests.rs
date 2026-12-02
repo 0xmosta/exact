@@ -26,14 +26,14 @@ fn bytes(d: TextureDesc) -> u64 {
 }
 
 impl Counted {
-    fn open() -> Self {
-        Self {
-            native: Native::from_env().unwrap(),
+    fn open() -> Option<Self> {
+        Some(Self {
+            native: crate::test_device(Native::from_env())?,
             textures: HashMap::new(),
             retired: Vec::new(),
             created: 0,
             freed: 0,
-        }
+        })
     }
     fn report(&mut self, phase: &str) -> u64 {
         self.completed().unwrap();
@@ -134,7 +134,10 @@ fn canvas(size: [u32; 2], draw: impl FnOnce(&exact_canvas::Context2d)) -> Arc<Pi
 
 #[test]
 fn visible_trim_preserves_the_compose_target_for_presentation() {
-    let mut ink = Ink::from_device(Selected::Counted(Box::new(Counted::open())));
+    let Some(device) = Counted::open() else {
+        return;
+    };
+    let mut ink = Ink::from_device(Selected::Counted(Box::new(device)));
     ink.begin(64., 48., 1.);
     ink.push_opacity(0.5);
     ink.fill(
@@ -157,7 +160,9 @@ fn visible_trim_preserves_the_compose_target_for_presentation() {
 
 #[test]
 fn large_canvases_release_drawing_storage_when_hidden() {
-    let device = Counted::open();
+    let Some(device) = Counted::open() else {
+        return;
+    };
     let mut ink = Ink::from_device(Selected::Counted(Box::new(device)));
     let desktop = canvas([6000, 1440], |c| {
         let mut pixels = c.create_image_data_with_sw_and_sh(6000., 1440.).unwrap();
@@ -216,7 +221,10 @@ fn large_canvases_release_drawing_storage_when_hidden() {
 
 #[test]
 fn large_layers_keep_one_set_of_targets_across_submitted_frames() {
-    let mut ink = Ink::from_device(Selected::Counted(Box::new(Counted::open())));
+    let Some(device) = Counted::open() else {
+        return;
+    };
+    let mut ink = Ink::from_device(Selected::Counted(Box::new(device)));
     for frame in 0..3 {
         ink.begin(6000., 1440., 1.);
         for layer in 0..6 {
@@ -242,6 +250,9 @@ fn large_layers_keep_one_set_of_targets_across_submitted_frames() {
 
 #[test]
 fn idle_bitmaps_stay_bounded_drop_with_their_decodes_and_clear_on_trim() {
+    let Some(device) = Counted::open() else {
+        return;
+    };
     let session = exact_raster::Gate::new().session();
     let make = || {
         let [w, h] = [256u32, 192];
@@ -259,7 +270,7 @@ fn idle_bitmaps_stay_bounded_drop_with_their_decodes_and_clear_on_trim() {
         mipmapped: true,
         ..TextureDesc::rgba(256, 192)
     });
-    let mut ink = Ink::from_device(Selected::Counted(Box::new(Counted::open())));
+    let mut ink = Ink::from_device(Selected::Counted(Box::new(device)));
     let mut pictures: Vec<_> = (0..36).map(|_| make()).collect();
     for picture in &pictures {
         ink.begin(64., 48., 1.);

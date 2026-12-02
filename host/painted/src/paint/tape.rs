@@ -810,7 +810,9 @@ mod tests {
     /// than the viewport turned 90° shows its far end.
     #[test]
     fn ink_draws_a_scaled_or_turned_drawing_whole_and_blended() {
-        let mut ink = crate::ink::Ink::new().unwrap();
+        let Some(mut ink) = crate::test_device(crate::ink::Ink::new()) else {
+            return;
+        };
         assert!(!ink.rows_through());
         let mut red = Pixmap::new(100, 100).unwrap();
         red.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));

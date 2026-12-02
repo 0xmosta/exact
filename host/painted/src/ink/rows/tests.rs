@@ -43,7 +43,9 @@ fn outer(b: &mut dyn Backend, n: usize) {
 
 #[test]
 fn retained_coverage_matches_a_fresh_walk_at_the_viewport_origin() {
-    let mut ink = Ink::new().unwrap();
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let mut differences = Vec::new();
     for scale in [1., 2.] {
         for origin in [
@@ -93,9 +95,9 @@ fn retained_coverage_matches_a_fresh_walk_at_the_viewport_origin() {
 
 #[test]
 fn kept_rows_move_reclip_and_replace_a_slot_without_recording_the_row() {
-    let mut backends: Vec<Box<dyn Backend>> =
-        vec![Box::new(Ink::new().unwrap()), Box::new(Gpu::new().unwrap())];
-    for b in &mut backends {
+    let ink = crate::test_device(Ink::new()).map(|ink| Box::new(ink) as Box<dyn Backend>);
+    let gpu = crate::test_device(Gpu::new()).map(|gpu| Box::new(gpu) as Box<dyn Backend>);
+    for mut b in ink.into_iter().chain(gpu) {
         for scale in [1., 2.] {
             b.begin(90., 85., scale);
             outer(b.as_mut(), 0);
@@ -149,9 +151,13 @@ fn kept_rows_move_reclip_and_replace_a_slot_without_recording_the_row() {
 
 #[test]
 fn failed_recordings_are_not_kept_and_the_next_row_is_complete() {
-    let mut ink = Ink::new().unwrap();
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let ts = Transform::identity();
-    let mut fresh = Ink::new().unwrap();
+    let Some(mut fresh) = crate::test_device(Ink::new()) else {
+        return;
+    };
     fresh.begin(90., 85., 1.);
     fresh.row_begin(1, (0., 0.), None);
     scene(&mut fresh, (0., 0.), true);
@@ -225,7 +231,9 @@ fn failed_recordings_are_not_kept_and_the_next_row_is_complete() {
 
 #[test]
 fn oversized_retained_coverage_rasterizes_only_the_visible_region() {
-    let mut ink = Ink::new().unwrap();
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     for height in [20_000., ink.device.max_texture_dimension() as f32 - 1.] {
         let shape = Shape::elliptical((0., 0., 300., height), [(80., 40.); 4]);
         ink.begin(320., 200., 1.);
@@ -250,7 +258,9 @@ fn oversized_retained_coverage_rasterizes_only_the_visible_region() {
 
 #[test]
 fn translated_layer_respects_stationary_outer_clip_or_refuses_lowering() {
-    let mut ink = Ink::new().unwrap();
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     ink.begin(100., 50., 1.);
     ink.push_clip(&Shape::rect((0., 0., 50., 50.)), Transform::identity());
     let lowered = ink.layer_begin(
@@ -315,7 +325,9 @@ fn moved_rows_resnapshot_blends_and_backdrops_under_the_current_clip() {
         }
         b.pop_opacity();
     }
-    let mut ink = Ink::new().unwrap();
+    let Some(mut ink) = crate::test_device(Ink::new()) else {
+        return;
+    };
     let mut pixels = Pixmap::new(2, 2).unwrap();
     pixels.fill(tiny_skia::Color::from_rgba8(220, 50, 100, 170));
     let pixels = Arc::new(pixels);

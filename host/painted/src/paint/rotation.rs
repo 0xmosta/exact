@@ -175,9 +175,14 @@ mod tests {
             std::process::id()
         ));
         for scale in [1., 2.] {
-            let mut p = Presenter::boot_with(&plan, (), (48., 32.), scale, ".".into(), choice)
-                .unwrap()
-                .0;
+            let opened = Presenter::boot_with(&plan, (), (48., 32.), scale, ".".into(), choice);
+            let opened = match choice {
+                PainterChoice::Cpu => Some(opened.unwrap()),
+                _ => crate::test_device(opened),
+            };
+            let Some((mut p, _)) = opened else {
+                return;
+            };
             for (w, h) in [(48., 32.), (72., 40.)] {
                 assert!(p.resize(w, h).is_none());
                 p.set_output_rotation(Rotation::R0);

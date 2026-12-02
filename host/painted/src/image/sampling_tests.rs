@@ -214,16 +214,8 @@ fn painters() -> Vec<(&'static str, Box<dyn Backend>)> {
             crate::gpu::Gpu::new().map(|p| Box::new(p) as Box<dyn Backend>),
         ),
     ] {
-        match painter {
-            Ok(painter) => painters.push((name, painter)),
-            Err(why) => {
-                assert_ne!(
-                    std::env::var("EXACT_REQUIRED").as_deref(),
-                    Ok("1"),
-                    "{name}: {why}"
-                );
-                eprintln!("{name} sampling not checked: {why}");
-            }
+        if let Some(painter) = crate::test_device(painter) {
+            painters.push((name, painter));
         }
     }
     painters
