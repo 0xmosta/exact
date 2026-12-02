@@ -12,6 +12,9 @@ pub(crate) struct Shrunk {
     pub observation: Vec<String>,
     pub kept: Vec<usize>,
     pub candidates: usize,
+    /// The driver that ran exactly `case`'s events, where a candidate
+    /// replaced the case given.
+    pub driver: Option<observe::Driver>,
 }
 
 pub(crate) fn runner(
@@ -26,6 +29,7 @@ pub(crate) fn runner(
         observation: observation.to_vec(),
         kept: (0..case.events.len()).collect(),
         candidates: 0,
+        driver: None,
     };
     let mut width = groups(&best.case.events).len().max(1);
     loop {
@@ -38,7 +42,7 @@ pub(crate) fn runner(
             candidate.events.drain(range.clone());
             let mut kept = best.kept.clone();
             kept.drain(range);
-            let (lines, indices) = normalize(plan, &mut candidate);
+            let (lines, indices, driver) = normalize(plan, &mut candidate);
             let kept = indices.into_iter().map(|i| kept[i]).collect();
             best.candidates += 1;
             seen(&lines);
@@ -46,6 +50,7 @@ pub(crate) fn runner(
                 best.case = candidate;
                 best.kept = kept;
                 best.observation = lines;
+                best.driver = Some(driver);
             } else {
                 start += width;
             }
@@ -124,7 +129,9 @@ fn groups(events: &[Event]) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-fn normalize(plan: &Plan, case: &mut Case) -> (Vec<String>, Vec<usize>) {
+/// `case` without the landings and clocks of inputs that deliver nothing:
+/// its observation, the events kept, and the driver that ran them.
+fn normalize(plan: &Plan, case: &mut Case) -> (Vec<String>, Vec<usize>, observe::Driver) {
     let (mut driver, mut lines) = observe::Driver::new(plan.clone(), Oracle::for_case(plan, case));
     let mut events = Vec::new();
     let mut kept = Vec::new();
@@ -140,7 +147,7 @@ fn normalize(plan: &Plan, case: &mut Case) -> (Vec<String>, Vec<usize>) {
         kept.push(i);
     }
     case.events = events;
-    (lines, kept)
+    (lines, kept, driver)
 }
 
 #[cfg(test)]
@@ -162,7 +169,7 @@ mod tests {
         assert_eq!(case.events, expected);
         case.events
             .splice(1..1, [Event::InputLand, Event::TestClock(1.0)]);
-        let (lines, kept) = normalize(&plan, &mut case);
+        let (lines, kept, _) = normalize(&plan, &mut case);
         assert_eq!(case.events, expected);
         assert_eq!(kept, [0, 3]);
         assert_eq!(crate::chunks(&lines).last().unwrap()[0], "== land");

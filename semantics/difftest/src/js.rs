@@ -144,10 +144,19 @@ fn event(e: &Event) -> String {
     }
 }
 
+/// What the driver needs of a case the runner ran, but its program: the
+/// events, and what the oracle answered and held when the run ended. The
+/// oracle is one thread's, so a run is recorded on the thread that made it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recorded(String);
+
+/// A case the runner has run already: its observation and its record.
+pub(crate) type Run<'a> = (&'a [String], &'a Recorded);
+
 /// A case run on the runner, ready for the driver.
 struct Ready {
     rust: Vec<String>,
-    json: String,
+    json: Recorded,
     /// The case's program ([`program_files`]).
     file: PathBuf,
 }
@@ -163,8 +172,16 @@ impl Ready {
             .iter()
             .map(|(k, v)| format!("{}:{}", string(k), string(v)))
             .collect();
-        let open = self.json.strip_suffix('}').expect("the case is an object");
-        format!("{open},\"trig\":{{{}}}}}", answers.join(","))
+        let open = self
+            .json
+            .0
+            .strip_suffix('}')
+            .expect("the case is an object");
+        format!(
+            "{open},\"file\":{},\"trig\":{{{}}}}}",
+            string(&self.file.display().to_string()),
+            answers.join(",")
+        )
     }
 }
 
@@ -197,18 +214,39 @@ fn program_files(cases: &[Case], dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// Run `case` on the runner and write its half of a batch, its program
-/// `file`.
-fn prepare(case: &Case, file: &Path, plan: Option<&exact_plan::Plan>) -> Result<Ready, JsVerdict> {
+/// The runner's half of `case`, whose program is `file`: `run`, where the
+/// case has run already, else a run here.
+fn prepare(
+    case: &Case,
+    file: &Path,
+    plan: Option<&exact_plan::Plan>,
+    run: Option<Run>,
+) -> Result<Ready, JsVerdict> {
     if case.prerendered {
         return Err(JsVerdict::Outside(
             "a prerendered page: the driver boots the agent's way, every tab panel waiting".into(),
         ));
     }
-    let plan = crate::plan_of(case, plan).map_err(JsVerdict::Refused)?;
+    let (rust, json) = match run {
+        Some((rust, recorded)) => (rust.to_vec(), recorded.clone()),
+        None => {
+            let plan = crate::plan_of(case, plan).map_err(JsVerdict::Refused)?;
+            let (rust, data) =
+                observe::run(plan.clone(), Oracle::for_case(&plan, case), &case.events);
+            let recorded = record(&plan, case, &data.expect("the oracle comes back"));
+            (rust, recorded)
+        }
+    };
+    Ok(Ready {
+        rust,
+        json,
+        file: file.to_path_buf(),
+    })
+}
+
+/// The record of `case`'s run on `plan`, which ended with `data`.
+pub(crate) fn record(plan: &exact_plan::Plan, case: &Case, data: &Oracle) -> Recorded {
     let events = &case.events;
-    let (rust, data) = observe::run(plan.clone(), Oracle::for_case(&plan, case), events);
-    let data = data.expect("the oracle comes back");
     let answers: Vec<String> = data
         .transcript
         .borrow()
@@ -262,7 +300,7 @@ fn prepare(case: &Case, file: &Path, plan: Option<&exact_plan::Plan>) -> Result<
             .iter()
             .copied()
             .chain(changes)
-            .filter(|s| crate::oracle::platform_source(&plan, s)),
+            .filter(|s| crate::oracle::platform_source(plan, s)),
     );
     let hosts: Vec<_> = host_sources.into_iter().map(string).collect();
     let launch_answers: Vec<_> = launch_answers.into_iter().map(string).collect();
@@ -283,11 +321,10 @@ fn prepare(case: &Case, file: &Path, plan: Option<&exact_plan::Plan>) -> Result<
         .platform
         .map(|p| format!(",\"platform\":{}", string(p.name())))
         .unwrap_or_default();
-    let json = format!(
-        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"file\":{},\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}],\"commandTypes\":[{}]{}}}",
+    Recorded(format!(
+        "{{\"hostSources\":[{}],\"launchAnswers\":[{}],\"events\":[{}],\"answers\":[{}],\"facts\":{{{}}},\"stored\":{{{}}},\"persisted\":[{}],\"commandTypes\":[{}]{}}}",
         hosts.join(","),
         launch_answers.join(","),
-        string(&file.display().to_string()),
         events.join(","),
         answers.join(","),
         facts.join(","),
@@ -295,12 +332,7 @@ fn prepare(case: &Case, file: &Path, plan: Option<&exact_plan::Plan>) -> Result<
         persisted.join(","),
         command_types.join(","),
         platform_field
-    );
-    Ok(Ready {
-        rust,
-        json,
-        file: file.to_path_buf(),
-    })
+    ))
 }
 
 /// What a driver process printed, and whether it exited well.
@@ -490,7 +522,19 @@ pub fn check_with(
     tag: &str,
     plan: Option<&exact_plan::Plan>,
 ) -> Result<Vec<JsVerdict>, String> {
-    check_driven(&bun_driver, compiler, cases, batch, tag, plan)
+    check_driven(&bun_driver, compiler, cases, batch, tag, plan, None)
+}
+
+/// [`check`] of cases the runner has run already, `runs` by case: the JS
+/// target is compared with those runs, and the runner runs nothing here.
+pub(crate) fn check_recorded(
+    compiler: &Path,
+    cases: &[Case],
+    runs: &[Run],
+    batch: usize,
+    tag: &str,
+) -> Result<Vec<JsVerdict>, String> {
+    check_driven(&bun_driver, compiler, cases, batch, tag, None, Some(runs))
 }
 
 fn check_driven(
@@ -500,6 +544,7 @@ fn check_driven(
     batch: usize,
     tag: &str,
     plan: Option<&exact_plan::Plan>,
+    runs: Option<&[Run]>,
 ) -> Result<Vec<JsVerdict>, String> {
     let root = crate::work_dir()
         .join("js")
@@ -507,7 +552,9 @@ fn check_driven(
     std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     let (batch, jobs) = (batch.max(1), crate::jobs());
     let files = program_files(cases, &root)?;
-    let prepared = crate::side_by_side(cases.len(), jobs, |i| prepare(&cases[i], &files[i], plan));
+    let prepared = crate::side_by_side(cases.len(), jobs, |i| {
+        prepare(&cases[i], &files[i], plan, runs.map(|r| r[i]))
+    });
     // Each program a ready case runs is compiled and bundled once, at most
     // `batch` programs to a process.
     let mut seen = BTreeSet::new();
@@ -888,6 +935,7 @@ mod tests {
             2,
             "one-prepare",
             None,
+            None,
         )
         .unwrap();
         assert_eq!(*prepared.lock().unwrap(), [2]);
@@ -912,12 +960,12 @@ mod tests {
         assert_eq!(libm("tan:3fe0000000000000"), None);
         let ready = Ready {
             rust: Vec::new(),
-            json: "{\"file\":\"a\"}".into(),
-            file: PathBuf::new(),
+            json: Recorded("{\"events\":[]}".into()),
+            file: PathBuf::from("a"),
         };
         assert_eq!(
             ready.line(&Trig::from([(key, "bfe837b9dddc1eae".to_string())])),
-            "{\"file\":\"a\",\"trig\":{\"sin:4010000000000000\":\"bfe837b9dddc1eae\"}}"
+            "{\"events\":[],\"file\":\"a\",\"trig\":{\"sin:4010000000000000\":\"bfe837b9dddc1eae\"}}"
         );
     }
 }

@@ -250,7 +250,7 @@ fn the_eighteen_kept_blocks_survive_without_existing_property_suppression() {
                         } else {
                             None
                         };
-                        let walk = crate::walk::generate(
+                        let (walk, _) = crate::walk::generate(
                             &plan,
                             &base,
                             prefix,

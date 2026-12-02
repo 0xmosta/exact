@@ -45,7 +45,7 @@ fn walk_reobserves_controls_replays_and_keeps_prefix_facts() {
     let plan = compile(&base).unwrap();
     let tests = contract::tests("test \"entry\"\n  type \"note\" \"authored\"\n").unwrap();
     let inputs = walk::Inputs::new(source, tests.into_iter());
-    let walk = walk::generate(&plan, &base, None, 7, 0, 40, &inputs);
+    let (walk, _) = walk::generate(&plan, &base, None, 7, 0, 40, &inputs);
     assert!(walk
         .scripted
         .case
@@ -76,7 +76,7 @@ fn walk_reobserves_controls_replays_and_keeps_prefix_facts() {
         epoch_at_zero: 1234.0,
         utc_offset: 0.0,
     });
-    let walk = walk::generate(&plan, &base, Some(&prefix), 8, 1, 10, &inputs);
+    let (walk, _) = walk::generate(&plan, &base, Some(&prefix), 8, 1, 10, &inputs);
     assert!(walk.scripted.case.events.starts_with(&prefix.events));
     assert_eq!(walk.scripted.case.seed, Some(98));
     assert_eq!(

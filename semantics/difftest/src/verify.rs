@@ -51,6 +51,7 @@ struct Located {
 struct Found {
     located: Located,
     observation: Vec<String>,
+    recorded: Option<crate::js::Recorded>,
     predicate: crate::finding::Predicate,
     store_only: bool,
 }
@@ -201,17 +202,21 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     delivery.mutation_events += located[tests].scripted.delivery.mutation_events;
     delivery.mutation_bounds += located[tests].scripted.delivery.mutation_bounds;
     let base = located[tests].scripted.case.clone();
+    // Each script's run as the JS check replays it (`--js`), beside its observation.
+    let record = |case: &Case, data: &oracle::Oracle| {
+        options.js.then(|| crate::js::record(&plan, case, data))
+    };
     let mut observations = Vec::new();
+    let mut recorded = Vec::new();
     for l in &located {
         let case = &l.scripted.case;
-        observations.push(
-            crate::observe::run(
-                plan.clone(),
-                oracle::Oracle::for_case(&plan, case),
-                &case.events,
-            )
-            .0,
+        let (lines, data) = crate::observe::run(
+            plan.clone(),
+            oracle::Oracle::for_case(&plan, case),
+            &case.events,
         );
+        recorded.push(record(case, &data.expect("the oracle comes back")));
+        observations.push(lines);
     }
     let mut rendered = BTreeSet::new();
     let mut walk_census = crate::census::Census::default();
@@ -222,7 +227,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
         } else {
             None
         };
-        let walk = crate::walk::generate(
+        let (walk, driver) = crate::walk::generate(
             &plan,
             &base,
             prefix,
@@ -235,6 +240,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
         delivery.mutation_bounds += walk.scripted.delivery.mutation_bounds;
         rendered.extend(walk.rendered);
         walk_census.observe(&walk.observation);
+        recorded.push(record(&walk.scripted.case, driver.oracle()));
         observations.push(walk.observation);
         located.push(Located {
             scripted: walk.scripted,
@@ -247,31 +253,13 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
         for i in 0..originals {
             let l = &located[i];
             let scripted = crate::stored_variant(&l.scripted);
-            let c = &scripted.case;
-            let (mut driver, mut lines) =
-                crate::observe::Driver::new(plan.clone(), oracle::Oracle::for_case(&plan, c));
             let is_walk = i > tests;
-            let record = |driver: &crate::observe::Driver, rendered: &mut BTreeSet<String>| {
-                if is_walk {
-                    for control in driver.controls() {
-                        rendered.extend(
-                            control
-                                .press
-                                .into_iter()
-                                .chain(control.input)
-                                .chain(control.key_actions),
-                        );
-                    }
-                }
-            };
-            record(&driver, &mut rendered);
-            for event in &c.events {
-                lines.extend(driver.step(event));
-                record(&driver, &mut rendered);
-            }
+            let (lines, actions, driver) = stored_run(&plan, &scripted.case, is_walk);
+            rendered.extend(actions);
             if is_walk {
                 walk_census.observe(&lines);
             }
+            recorded.push(record(&scripted.case, driver.oracle()));
             observations.push(lines);
             let steps = l.steps.clone();
             located.push(Located { scripted, steps });
@@ -321,6 +309,11 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
                 .iter()
                 .filter_map(|i| l.steps.get(*i).cloned())
                 .collect();
+            // An unshrunk finding is its script, run already.
+            let rerecorded = match &shrunk.driver {
+                Some(driver) => record(&shrunk.case, driver.oracle()),
+                None => recorded[i].clone(),
+            };
             let scripted = Scripted {
                 case: shrunk.case,
                 items: Vec::new(),
@@ -329,6 +322,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
             found.push(Found {
                 located: Located { scripted, steps },
                 observation: shrunk.observation,
+                recorded: rerecorded,
                 predicate,
                 store_only,
             });
@@ -456,8 +450,12 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
         semantics.seconds = then.elapsed().as_secs_f64();
     }
     let js = if options.js {
+        let runs = (observations.iter().zip(&recorded))
+            .chain(found.iter().map(|f| (&f.observation, &f.recorded)))
+            .map(|(lines, run)| (&lines[..], run.as_ref().expect("recorded under --js")))
+            .collect::<Vec<_>>();
         let (passed, summary) =
-            verify_js(&plan, &located, &found, &properties, &property_files, &map);
+            verify_js(&located, &found, &runs, &properties, &property_files, &map);
         ok &= passed;
         summary
     } else {
@@ -496,10 +494,43 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     Ok(ok)
 }
 
-fn verify_js(
+/// A stored variant's run: its observation, the actions its controls named
+/// at any step when it is a walk's (`walk`), and the driver that ran it.
+fn stored_run(
     plan: &exact_plan::Plan,
+    case: &Case,
+    walk: bool,
+) -> (
+    Vec<String>,
+    std::collections::BTreeSet<String>,
+    crate::observe::Driver,
+) {
+    let (mut driver, mut lines) =
+        crate::observe::Driver::new(plan.clone(), oracle::Oracle::for_case(plan, case));
+    let mut actions = std::collections::BTreeSet::new();
+    let mut render = |driver: &crate::observe::Driver| {
+        for control in driver.controls().into_iter().filter(|_| walk) {
+            actions.extend(
+                control
+                    .press
+                    .into_iter()
+                    .chain(control.input)
+                    .chain(control.key_actions),
+            );
+        }
+    };
+    render(&driver);
+    for event in &case.events {
+        lines.extend(driver.step(event));
+        render(&driver);
+    }
+    (lines, actions, driver)
+}
+
+fn verify_js(
     located: &[Located],
     found: &[Found],
+    runs: &[crate::js::Run],
     properties: &[contract_syntax::PropertyDecl],
     files: &[PathBuf],
     map: &contract::SourceMap,
@@ -520,7 +551,7 @@ fn verify_js(
             .chain(found.iter().map(|f| &f.located))
             .collect();
         let cases: Vec<_> = selected.iter().map(|l| l.scripted.case.clone()).collect();
-        let verdicts = js::check_with(&compiler, &cases, 16, "verify", Some(plan))?;
+        let verdicts = js::check_recorded(&compiler, &cases, runs, 16, "verify")?;
         let mut passed = js::report(&compiler, &cases, &verdicts, None, false, true, true)?;
         let always: Vec<_> = properties
             .iter()
@@ -1194,6 +1225,76 @@ fn print_property(
 #[cfg(test)]
 mod tests {
     use super::test_files;
+
+    /// Verify hands the JS check each script's run as the search made it:
+    /// from a walk's driver, a stored variant's and a shrink candidate's.
+    /// Each is the run the JS check makes of the same case by itself.
+    #[test]
+    fn a_run_recorded_as_its_script_ran_is_the_run_the_js_check_makes() {
+        use crate::{js, observe, oracle::Oracle, shrink, walk};
+        let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus");
+        let (mut stored, mut shrunk) = (0, 0);
+        for program in [
+            "persist/settings.contract",
+            "resources/gate.contract",
+            "resources/record-args.contract",
+            "mutations/send.contract",
+        ] {
+            let file = corpus.join(program);
+            let source = std::fs::read_to_string(&file).unwrap();
+            let (plan, _) = super::compiled(&file, &source).unwrap();
+            let alone = |case: &crate::script::Case| {
+                let (lines, data) =
+                    observe::run(plan.clone(), Oracle::for_case(&plan, case), &case.events);
+                (lines, js::record(&plan, case, &data.unwrap()))
+            };
+            let base = crate::explore_with(program, &source, Some(&file), Some(&plan));
+            let inputs = walk::Inputs::new(&source, std::iter::empty());
+            for i in 0..2 {
+                let prefix = (i % 2 == 1).then_some(&base.case);
+                let seed = 0x2641 + i as u64;
+                let (walk, driver) =
+                    walk::generate(&plan, &base.case, prefix, seed, i, 12, &inputs);
+                let case = &walk.scripted.case;
+                let run = (
+                    walk.observation.clone(),
+                    js::record(&plan, case, driver.oracle()),
+                );
+                assert_eq!(run, alone(case), "{program}: {}", case.name);
+                if plan.slots.iter().any(|s| s.is_persisted()) {
+                    let variant = crate::stored_variant(&walk.scripted).case;
+                    let (lines, _, driver) = super::stored_run(&plan, &variant, true);
+                    let run = (lines, js::record(&plan, &variant, driver.oracle()));
+                    assert_eq!(run, alone(&variant), "{program}: {}", variant.name);
+                    stored += 1;
+                }
+                // Keep the last state the walk reached that it did not boot with.
+                let boot = crate::chunks(&walk.observation)[0].to_vec();
+                let Some(reached) = (walk.observation.iter().rev())
+                    .find(|l| l.starts_with("slot ") && !boot.contains(l))
+                else {
+                    continue;
+                };
+                let found = shrink::runner(
+                    &plan,
+                    case,
+                    &walk.observation,
+                    |lines| lines.contains(reached),
+                    |_| {},
+                );
+                let Some(driver) = &found.driver else {
+                    continue;
+                };
+                let run = (
+                    found.observation.clone(),
+                    js::record(&plan, &found.case, driver.oracle()),
+                );
+                assert_eq!(run, alone(&found.case), "{program}: shrunk {}", case.name);
+                shrunk += 1;
+            }
+        }
+        assert!(stored > 0 && shrunk > 0, "{stored} stored, {shrunk} shrunk");
+    }
 
     /// Removes its directory when dropped, so a failing test leaves nothing behind.
     struct TempDir(std::path::PathBuf);

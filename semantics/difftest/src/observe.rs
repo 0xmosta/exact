@@ -346,6 +346,11 @@ impl Driver {
     }
 
     /// Whether another event can be delivered.
+    /// The source the runner asks, with what it has answered so far.
+    pub(crate) fn oracle(&self) -> &Oracle {
+        &self.oracle
+    }
+
     pub fn live(&self) -> bool {
         self.runner.as_ref().is_some_and(|r| !r.is_poisoned())
     }

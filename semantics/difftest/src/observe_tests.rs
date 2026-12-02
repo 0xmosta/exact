@@ -719,7 +719,7 @@ fn a_walk_presses_the_keys_its_key_handlers_hold() {
     let source = format!("{KEYED}\ntest \"focus traversal\"\n  type \"window\" key \"Tab\"\n");
     let tests = contract_syntax::parse(&source).unwrap().tests;
     let inputs = crate::walk::Inputs::new(&source, tests.into_iter());
-    let walk = crate::walk::generate(&plan, &base, None, 3, 0, 40, &inputs);
+    let (walk, _) = crate::walk::generate(&plan, &base, None, 3, 0, 40, &inputs);
     let keys: Vec<_> = walk
         .scripted
         .case

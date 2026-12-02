@@ -87,6 +87,7 @@ pub(crate) struct Walk {
     pub rendered: BTreeSet<String>,
 }
 
+/// A walk, and the driver that ran exactly its events.
 pub(crate) fn generate(
     plan: &Plan,
     base: &Case,
@@ -95,7 +96,7 @@ pub(crate) fn generate(
     index: usize,
     steps: usize,
     inputs: &Inputs,
-) -> Walk {
+) -> (Walk, Driver) {
     let start = prefix.unwrap_or(base);
     let from = prefix.map_or("boot", |c| c.name.as_str());
     let mut case = Case {
@@ -207,7 +208,7 @@ pub(crate) fn generate(
             break;
         }
     }
-    Walk {
+    let walk = Walk {
         scripted: Scripted {
             items: case.events.iter().cloned().map(Item::Event).collect(),
             case,
@@ -219,5 +220,6 @@ pub(crate) fn generate(
         },
         observation,
         rendered,
-    }
+    };
+    (walk, driver)
 }
