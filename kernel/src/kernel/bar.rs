@@ -156,7 +156,7 @@ impl crate::Kernel {
     /// `Kernel::set_owner_layout` turned a scroller's bars on or off: on, they lie on its
     /// scrollport (D12); off, they stay in its flow, as no bars. The next layout applies it.
     pub(super) fn restyle_scrollport_bars(&mut self) {
-        let (arena, Some(layout)) = (&self.arena, self.layout.as_deref_mut()) else {
+        let (arena, Some(layout)) = (&mut self.arena, self.layout.as_deref_mut()) else {
             return;
         };
         let styled: Vec<u32> = arena.observations.bars.styled.iter().collect();
@@ -195,7 +195,11 @@ impl crate::Kernel {
 
 /// Restyles `parent`, whose children may have become bars or stopped being ones, which moves its
 /// slots and its reservations (D11, D12).
-fn restyle_bars_of(arena: &NodeArena, layout: &mut dyn crate::layout::LayoutMirror, parent: u32) {
+fn restyle_bars_of(
+    arena: &mut NodeArena,
+    layout: &mut dyn crate::layout::LayoutMirror,
+    parent: u32,
+) {
     if let Some(node) = arena.taffy(parent) {
         layout.restyle(arena, parent, node);
         layout.mark_dirty(node);

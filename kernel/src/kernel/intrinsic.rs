@@ -269,17 +269,18 @@ impl Kernel {
 
     /// Ask the measurer, before the layout that places it, for the size of
     /// the segmented control an Apple host draws for each tablist or radio
-    /// group it has not reported on yet (`NodeArena::native_segments`): that
-    /// layout has the control's size, and the host's report of the same
-    /// size owes none. Once the host reports, its report stands. A group
-    /// under a box its host replaced takes no space and is asked once it is
-    /// placed again.
+    /// group: on iOS and tvOS for each group the kernel decides UIKit draws
+    /// (`decide_segments`); on the Mac for each one its host has not
+    /// reported on yet (`NodeArena::native_segments`), whose report then
+    /// stands. That layout has the control's size, and a report of the same
+    /// size owes none. On the Mac a group under a box its host replaced
+    /// takes no space and is asked once it is placed again.
     pub(crate) fn measure_segments(&mut self) {
         use crate::style::metrics::{self, Column};
-        if self.arena.segments_unreported.is_empty()
-            || !matches!(metrics::column(), Column::Ios | Column::Mac)
-        {
-            return;
+        match metrics::column() {
+            Column::Ios => return self.decide_segments(),
+            Column::Mac if !self.arena.segments_unreported.is_empty() => {}
+            _ => return,
         }
         let revision = self.measurer.measure_revision();
         let groups: Vec<u32> = self.arena.segments_unreported.iter().collect();
@@ -310,6 +311,102 @@ impl Kernel {
         }
     }
 
+    /// Decide each group whose inputs changed (`NodeArena::apple_group`), before the layout that places it, and
+    /// measure each segmented control UIKit draws: one height at its control size whatever its segments, which
+    /// its host measured for the session's traits, so no request names a segment. A new measuring revision
+    /// measures every group again. A tab bar is the size its host reports, as it takes the bottom safe area
+    /// where it sits there.
+    fn decide_segments(&mut self) {
+        use crate::segmented::AppleKind;
+        let revision = self.measurer.measure_revision();
+        if self.segments_revision != Some(revision) {
+            self.segments_revision = Some(revision);
+            let groups = self.arena.segment_groups.clone();
+            for slot in groups.iter() {
+                self.arena.segments_dirty.insert(slot);
+            }
+        }
+        if self.arena.segments_dirty.is_empty() {
+            return;
+        }
+        let dirty: Vec<u32> = self.arena.segments_dirty.iter().collect();
+        self.arena.segments_dirty.clear();
+        for slot in dirty {
+            if !self.arena.is_live(slot) {
+                continue;
+            }
+            let group = crate::segmented::native_group(&self.arena, slot)
+                .then(|| self.arena.apple_group(slot))
+                .flatten();
+            let kind = group.as_ref().map(|g| g.kind);
+            let before = self.arena.segment_size(slot);
+            if self.arena.apple_groups.get(&slot) != group.as_ref() {
+                self.arena.apple_changed.insert(slot);
+                // A report is of the kind of control its host drew
+                if self.arena.apple_groups.get(&slot).map(|g| g.kind) != kind {
+                    self.arena.segment_reports.remove(&slot);
+                }
+                match group {
+                    Some(group) => drop(self.arena.apple_groups.insert(slot, group)),
+                    None => drop(self.arena.apple_groups.remove(&slot)),
+                }
+            }
+            if kind == Some(AppleKind::Segmented) {
+                let request = crate::SegmentedRequest {
+                    segments: Vec::new(),
+                    control_size: self.arena.style(slot).control_size,
+                };
+                let known = self.arena.segment_measures.get(&slot);
+                if !known
+                    .is_some_and(|k| k.revision == revision && k.request.as_ref() == Some(&request))
+                {
+                    let size = (self.measurer.segmented_size(&request))
+                        .filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0);
+                    let measure = crate::segmented::SegmentMeasure {
+                        request: Some(request),
+                        revision,
+                        size,
+                    };
+                    self.arena.segment_measures.insert(slot, measure);
+                }
+            } else {
+                self.arena.segment_measures.remove(&slot);
+            }
+            if self.arena.segment_size(slot) != before {
+                self.intrinsic_changed(slot);
+            }
+        }
+    }
+
+    /// The groups whose decision changed since this was last asked
+    /// (`decide_segments`), each with what UIKit draws for it: its kind and
+    /// its members in order, or `None` for its members as authored. The
+    /// iOS and tvOS host reads it with each batch, which draws exactly that.
+    pub fn take_apple_groups(
+        &mut self,
+    ) -> Vec<(ViewId, Option<(crate::segmented::AppleKind, Vec<ViewId>)>)> {
+        if self.arena.apple_changed.is_empty() {
+            return Vec::new();
+        }
+        let changed: Vec<u32> = self.arena.apple_changed.iter().collect();
+        self.arena.apple_changed.clear();
+        let arena = &self.arena;
+        let mut said: Vec<_> = (changed.into_iter())
+            .filter(|&slot| arena.is_live(slot))
+            .map(|slot| {
+                let group = (arena.apple_groups.get(&slot)).map(|g| {
+                    (
+                        g.kind,
+                        g.members.iter().map(|&m| arena.local_id(m)).collect(),
+                    )
+                });
+                (arena.local_id(slot), group)
+            })
+            .collect();
+        said.sort_unstable_by_key(|(id, _)| *id);
+        said
+    }
+
     /// A host's report of the segmented control it draws for `slot`, a
     /// tablist or radio group (`None`: it draws none): the least the group's
     /// content box can be, which may be none (`segmented::apply_size`). It
@@ -326,6 +423,21 @@ impl Kernel {
             if !(w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0) {
                 return Err(LayoutError::InvalidIntrinsicSize(self.arena.local_id(slot)).into());
             }
+        }
+        if crate::style::metrics::column() == crate::style::metrics::Column::Ios {
+            // On iOS and tvOS a host reports only the size layout cannot know: a tab bar's, and a control a hatch's
+            // look sizes. It stands while the kernel draws the group as that kind of control.
+            let decided = self.arena.apple_groups.contains_key(&slot);
+            let before = self.arena.segment_size(slot);
+            match size {
+                Some(size) if decided => drop(self.arena.segment_reports.insert(slot, size)),
+                _ => drop(self.arena.segment_reports.remove(&slot)),
+            }
+            if self.arena.segment_size(slot) == before {
+                return Ok(false);
+            }
+            self.intrinsic_changed(slot);
+            return Ok(!super::block::replaced_over(&self.arena, slot));
         }
         let before = self.arena.segment_size(slot);
         // The host's report stands: the kernel asks about the group no more
@@ -356,6 +468,10 @@ impl Kernel {
         for &view in views {
             if let Some(slot) = self.arena.slot_of(view) {
                 self.arena.presses.insert(slot);
+                // Its group, whose members are the buttons that handle a press, is decided again
+                if let Some(group) = self.arena.parent(slot) {
+                    self.arena.segments_dirty.insert(group);
+                }
             }
         }
     }

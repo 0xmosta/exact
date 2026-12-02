@@ -149,7 +149,7 @@ final class SymbolColorIOSTests: XCTestCase {
                 ["op": "children", "id": id, "ids": [id + 1]]]
         }
         ops += [["op": "children", "id": 100, "ids": [102, 104]], ["op": "children", "id": 1, "ids": [100]]]
-        p.apply(wireBatch(ops))
+        p.apply(wireBatch(ops, segments: [segmented(100, [102, 104])]))
         let control = try XCTUnwrap(p.segments.control(of: 100)), icon = try XCTUnwrap(p.views[103])
         let glyph = icon.image, before = try picture(control.imageForSegment(at: 0))
         p.apply(wireBatch([["op": "style", "id": 103, "style": ["font_size": 24, "symbol_rendering": "palette",
@@ -184,7 +184,7 @@ final class SymbolColorIOSTests: XCTestCase {
                 ["op": "children", "id": id, "ids": [id + 1]]]
         }
         ops += [["op": "children", "id": 100, "ids": [102, 104]], ["op": "children", "id": 1, "ids": [100]]]
-        p.apply(wireBatch(ops))
+        p.apply(wireBatch(ops, segments: [segmented(100, [102, 104])]))
         let control = try XCTUnwrap(p.segments.control(of: 100))
         let before = try picture(control.imageForSegment(at: 0))
         p.viewport.tintAdjustmentMode = .dimmed
@@ -223,7 +223,7 @@ final class SymbolColorIOSTests: XCTestCase {
         ops.append(["op": "create", "id": 400, "kind": "image", "props": symbol, "handlers": [], "style": style])
         ops.append(["op": "frame", "id": 400, "x": 0.0, "y": 0.0, "w": 24.0, "h": 24.0])
         ops.append(["op": "children", "id": 1, "ids": [100, 200, 300, 400]])
-        p.apply(wireBatch(ops))
+        p.apply(wireBatch(ops, segments: [segmented(100, [102, 104]), segmented(200, [202, 204])]))
         let green = [0.0, 200.0, 0.0, 255.0]
         for id: UInt32 in [400, 303] { try assertInk(p, id, green, "\(id): a page symbol takes its written green") }
         let written = UIImage.SymbolConfiguration(hierarchicalColor: try XCTUnwrap(p.views[400]?.symbolInk))

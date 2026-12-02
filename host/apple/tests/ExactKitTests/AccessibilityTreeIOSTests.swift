@@ -362,7 +362,7 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         XCTAssertNil(p.segments.control(of: 30))
         XCTAssertFalse(tab.isHidden)
         reads("as authored")
-        p.apply(wireBatch([["op": "props", "id": 30, "set": ["accessibilityRole": "tablist"]]]))
+        p.apply(wireBatch([["op": "props", "id": 30, "set": ["accessibilityRole": "tablist"]]], segments: [segmented(30, [31, 32])]))
         XCTAssertNotNil(p.segments.control(of: 30))
         XCTAssertTrue(tab.isHidden)
         reads("drawn by the segmented control")
@@ -380,7 +380,7 @@ final class AccessibilityTreeIOSTests: XCTestCase {
             ["op": "children", "id": 31, "ids": [33]], ["op": "children", "id": 32, "ids": [34]],
             ["op": "children", "id": 30, "ids": [31, 32]], ["op": "children", "id": 1, "ids": [2, 3, 4, 30]],
             ["op": "frame", "id": 30, "x": 0, "y": 220, "w": 250, "h": 40],
-        ]))
+        ], segments: [segmented(30, [31, 32])]))
         let control = try XCTUnwrap(p.segments.control(of: 30))
         control.layoutIfNeeded()
         func projected() -> [[String: Any]] { elements(p.axElements(roots: [p.viewport])).filter { ($0["name"] as? String).map(["One", "Two"].contains) == true } }

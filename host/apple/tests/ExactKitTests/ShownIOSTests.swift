@@ -547,7 +547,7 @@ final class ShownIOSTests: XCTestCase {
                 ["op": "children", "id": 10, "ids": [11, 12]],
                 ["op": "children", "id": 1, "ids": [10, 20]],
                 ["op": "props", "id": 20, "set": ["glassGroup": "12"]],
-            ]))
+            ], segments: [segmented(10, [11, 12])]))
         }
         // A native control or tab bar over the tablist, as the tabs ask
         let bar = try XCTUnwrap(p.views[10]?.subviews.first { $0 is UISegmentedControl || $0 is UITabBar }, "the tablist's native view")
@@ -574,7 +574,7 @@ final class ShownIOSTests: XCTestCase {
             ["op": "children", "id": 10, "ids": [11, 12, 13]],
             ["op": "roots", "ids": [10]],
             ["op": "frame", "id": 10, "x": 0.0, "y": 100.0, "w": 300.0, "h": 40.0],
-        ]))
+        ], segments: [segmented(10, [11, 12, 13])]))
         waitForFrame(p, showing: 10)
         let control = try XCTUnwrap(p.segments.control(of: 10))
         animating { p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 100.0, "w": 200.0, "h": 40.0]])) }
@@ -627,7 +627,7 @@ final class ShownIOSTests: XCTestCase {
             ["op": "children", "id": 10, "ids": [11, 12, 13]],
             ["op": "roots", "ids": [10]],
             ["op": "frame", "id": 10, "x": 0.0, "y": 100.0, "w": 300.0, "h": 40.0],
-        ]))
+        ], segments: [segmented(10, [11, 12, 13])]))
     }
 
     /// With no animation UIKit has open, a segmented control takes each new box of its tablist at once: one a later

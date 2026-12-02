@@ -132,7 +132,7 @@ extension Presenter {
     /// root tabs (`rootTabs`), which the projection reads. Read before the
     /// batch applies, while its destroys still have views.
     func onlyListRows(_ batch: Batch) -> Bool {
-        guard batch.rootTabs == nil, !batch.controls || batch.controlReads != nil else { return false }
+        guard batch.rootTabs == nil, batch.segmentGroups == nil, !batch.controls || batch.controlReads != nil else { return false }
         if batch.ops.isEmpty && (!batch.controls || batch.controlReads?.isEmpty == true) { return true }
         let dependencies = listRowDependencies ?? ListRowDependencies(self, scrolls: Set(
             navigation.routeSurfaces.values.compactMap { $0.node.props["navigationScroll"] }))

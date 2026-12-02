@@ -110,6 +110,12 @@ pub struct NodeArena {
     /// being made: what their hosts said of them goes when the commit ends
     /// with them out of it (`NodeArena::settle_segments`).
     pub(crate) segments_left: SlotSet,
+    /// What UIKit draws for each group it draws a control for (`NodeArena::apple_group`).
+    pub(crate) apple_groups: IdMap<u32, crate::segmented::AppleGroup>,
+    /// The groups whose inputs changed since the kernel last decided them (`Kernel::measure_segments`).
+    pub(crate) segments_dirty: SlotSet,
+    /// The groups whose decision changed since their host last read it (`Kernel::take_apple_groups`).
+    pub(crate) apple_changed: SlotSet,
     /// What a host last reported for a mark it sizes alike for every node
     /// (`control::shared_size`), by kind and font size bits.
     pub(crate) mark_sizes: Vec<((crate::ControlKind, u32), (f32, f32))>,
@@ -251,6 +257,9 @@ impl Clone for NodeArena {
             segment_reports: self.segment_reports.clone(),
             presses: self.presses.clone(),
             segments_left: self.segments_left.clone(),
+            apple_groups: self.apple_groups.clone(),
+            segments_dirty: self.segments_dirty.clone(),
+            apple_changed: self.apple_changed.clone(),
             mark_sizes: self.mark_sizes.clone(),
             mark_reports: self.mark_reports.clone(),
             bar_symbols: self.bar_symbols.clone(),
@@ -365,6 +374,9 @@ impl NodeArena {
         self.segment_reports.clear();
         self.presses.clear();
         self.segments_left.clear();
+        self.apple_groups.clear();
+        self.segments_dirty.clear();
+        self.apple_changed.clear();
         self.mark_sizes.clear();
         self.mark_reports.clear();
         self.bar_symbols.clear();

@@ -6,9 +6,9 @@
 //! the web's neutral segmented control, `host/web/neutral.css`'s track with
 //! the checked radio raised on it (LLP 1115.000 D17).
 //!
-//! Which group is one is iOS's rule (`SegmentsIOS.sync`): horizontal,
-//! no written `appearance: none`, each live child a native button with
-//! the group's member role (`tab` or `radio`). Material asks for two or
+//! Which group is one is iOS's rule (`NodeArena::apple_group`, which the iOS
+//! host draws): horizontal, no written `appearance: none`, each live child a
+//! native button with the group's member role (`tab` or `radio`). Material asks for two or
 //! more, each one text or one symbol. Navigation-root tabs keep their bar.
 //! The neutral look follows the web's sheet: `bordered` or `gray` members,
 //! and tablists with `aria-controls` keep their tab-bar treatment.
@@ -20,6 +20,11 @@
 //! parent, its children and what they hold) restyles the group and its
 //! radios when it changes ([`prop_changed`], [`style_changed`],
 //! [`children_changed`]); a segment's place is read when it is asked for.
+mod apple;
+
+pub(crate) use apple::AppleGroup;
+pub use apple::AppleKind;
+
 use crate::arena::NodeArena;
 use crate::generated::{AlignItems, AlignSelf, Display, FlexDirection};
 use crate::style::metrics::{self, Column};
@@ -134,12 +139,23 @@ impl NodeArena {
     }
 
     /// The least the content box of `slot`, a tablist or radio group, can be
-    /// for the segmented control or tab bar an Apple host draws in it: its
-    /// host's report, else, until that report, what the host's measurer
-    /// answered for the group's segments (`Kernel::measure_segments`).
-    /// `None` for one its host said it does not draw (`segments_declined`).
-    /// Layout takes it as the content box's minimum (`apply_size`).
+    /// for the segmented control or tab bar an Apple host draws in it
+    /// (`Kernel::measure_segments`). On iOS and tvOS, for what the kernel
+    /// decides UIKit draws: a segmented control's measured height, or its
+    /// host's report where a hatch's look sizes it, and a tab bar's report.
+    /// On the Mac its host's report, else, until that report, what the
+    /// host's measurer answered for its segments; `None` for one its host
+    /// said it does not draw (`segments_declined`). Layout takes it as the
+    /// content box's minimum (`apply_size`).
     pub(crate) fn segment_size(&self, slot: u32) -> Option<(f32, f32)> {
+        if metrics::column() == Column::Ios {
+            // A report, of a tab bar or a control a hatch's look sizes, is what layout cannot know
+            let reported = self.segment_reports.get(&slot).copied();
+            return match self.apple_groups.get(&slot)?.kind {
+                AppleKind::Segmented => reported.or_else(|| self.segment_measures.get(&slot)?.size),
+                AppleKind::TabBar => reported,
+            };
+        }
         if self.segments_declined.contains(slot) {
             return None;
         }
@@ -151,6 +167,9 @@ impl NodeArena {
     /// gone.
     pub(crate) fn forget_segments(&mut self, slot: u32) {
         self.leave_segments(slot);
+        self.apple_groups.remove(&slot);
+        self.segments_dirty.remove(slot);
+        self.apple_changed.remove(slot);
         self.segment_reports.remove(&slot);
         self.segments_declined.remove(slot);
     }
@@ -614,7 +633,7 @@ fn changed(
             groups.extend(std::iter::once(slot).filter(|s| role || group(*s)));
             groups.extend(parent.filter(|p| group(*p)));
         }
-        Change::Prop(PropId::Text | PropId::ImageSource) => {
+        Change::Prop(PropId::Text | PropId::ImageSource | PropId::AccessibilityElementsHidden) => {
             groups.extend(parent.and_then(|p| arena.parent(p)).filter(|g| group(*g)));
         }
         Change::Prop(PropId::NavigationKey) => {
@@ -689,7 +708,7 @@ fn changed(
 /// [`changed`] for a change to `parent`'s children: `parent` a group, a
 /// radio (whose face is read from its children), or a group's new parent.
 pub(crate) fn children_changed(
-    arena: &NodeArena,
+    arena: &mut NodeArena,
     layout: &mut dyn crate::layout::LayoutMirror,
     parent: u32,
 ) {
@@ -725,9 +744,11 @@ pub(crate) fn children_changed(
     }
 }
 
-/// Restyle each of `groups` alone, whose size (`NodeArena::segment_size`) its segments decide.
-fn restyle(arena: &NodeArena, layout: &mut dyn crate::layout::LayoutMirror, groups: &[u32]) {
+/// Restyle each of `groups` alone, whose size (`NodeArena::segment_size`) its segments decide,
+/// and have the kernel decide it again before the next layout (`Kernel::measure_segments`).
+fn restyle(arena: &mut NodeArena, layout: &mut dyn crate::layout::LayoutMirror, groups: &[u32]) {
     for &group in groups {
+        arena.segments_dirty.insert(group);
         if let Some(node) = arena.taffy(group) {
             layout.restyle(arena, group, node);
             layout.mark_dirty(node);

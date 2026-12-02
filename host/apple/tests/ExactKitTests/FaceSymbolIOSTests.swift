@@ -149,7 +149,10 @@ final class FaceSymbolIOSTests: XCTestCase {
                      "style": ["appearance": "auto", "text_color": [0, 0, 0, 255]]],
                     ["op": "frame", "id": id, "x": Double(i) * 100, "y": 0.0, "w": 100.0, "h": 40.0]]
         }
-        p.apply(wireBatch(ops + [["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]]]))
+        // A tab bar where each tab is a symbol over its words, as the kernel decides (`NodeArena::apple_group`)
+        let bar = faces.values.allSatisfy { $0.symbol != nil && $0.title != nil }
+        p.apply(wireBatch(ops + [["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]]],
+                          segments: [bar ? tabBar(1, [2, 3]) : segmented(1, [2, 3])]))
         return p
     }
     private func face(_ symbol: String?, title: String? = nil, label: String? = nil) -> ButtonFace {

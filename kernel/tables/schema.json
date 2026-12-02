@@ -6896,6 +6896,10 @@
           "member": "rootTabs",
           "codec": "rootTabs"
         },
+        "segmentGroups": {
+          "member": "segmentGroups",
+          "codec": "segmentGroups"
+        },
         "budgetWarning": {
           "member": "budgetWarning",
           "codec": "optionalString"

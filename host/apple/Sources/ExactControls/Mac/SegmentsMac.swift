@@ -364,6 +364,9 @@ final class SegmentHost: SegmentHosting {
                 "selected": control.selectedSegment, "segments": control.segmentCount]
     }
 
+    /// The kernel decides groups for UIKit only; AppKit's are this host's to read
+    func take(_ groups: [SegmentGroup]) {}
+
     func forgetReports() {
         sizes.removeAll()
         declined.removeAll()

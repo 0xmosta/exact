@@ -14,7 +14,8 @@ final class AgentNativePointerIOSTests: XCTestCase {
         super.tearDown()
     }
 
-    private func mount(_ ops: [[String: Any]]) -> Agent {
+    /// `ops` mounted in a window, with what the kernel decides UIKit draws for each group in `segments`.
+    private func mount(_ ops: [[String: Any]], segments: [[String: Any]] = []) -> Agent {
         session = ExactApp.shared.makeSession(label: "native-pointer")
         let p = session.presenter
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
@@ -22,7 +23,7 @@ final class AgentNativePointerIOSTests: XCTestCase {
         window.rootViewController!.view.addSubview(p.viewport)
         p.viewport.frame = window.bounds
         window.makeKeyAndVisible()
-        p.apply(wireBatch(ops))
+        p.apply(segments.isEmpty ? wireBatch(ops) : wireBatch(ops, segments: segments))
         window.layoutIfNeeded()
         return Agent(session: session)
     }
@@ -155,7 +156,7 @@ final class AgentNativePointerIOSTests: XCTestCase {
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
             ["op": "frame", "id": 2, "x": 20.0, "y": 60.0, "w": 200.0, "h": 40.0],
             ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
-        ])
+        ], segments: [segmented(2, [3, 5])])
         let p = session.presenter
         XCTAssertNotNil(p.segments.control(of: 2))
         var events: [String] = []
@@ -192,7 +193,7 @@ final class AgentNativePointerIOSTests: XCTestCase {
         for (index, tab) in tabs.enumerated() {
             ops.append(["op": "frame", "id": tab.id, "x": 250.0 * Double(index), "y": 0.0, "w": 250.0, "h": 83.0])
         }
-        let agent = mount(ops), p = session.presenter, tab = try XCTUnwrap(p.views[9]), own = agent.box(tab)
+        let agent = mount(ops, segments: [tabBar(2, tabs.map { UInt32($0.id) })]), p = session.presenter, tab = try XCTUnwrap(p.views[9]), own = agent.box(tab)
         XCTAssertFalse(p.reach(of: tab).contains(CGPoint(x: own.midX, y: own.midY)), "the tab's own box is past the window")
         var samples: [PointerSample] = [], pressed: [UInt32] = []
         p.onPointer = { _, _, sample in samples.append(sample) }

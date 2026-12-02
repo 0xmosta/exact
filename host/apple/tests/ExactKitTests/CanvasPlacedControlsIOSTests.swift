@@ -137,7 +137,7 @@ final class CanvasPlacedControlsIOSTests: XCTestCase {
             ["op": "children", "id": 31, "ids": [33]], ["op": "children", "id": 32, "ids": [34]],
             ["op": "children", "id": 30, "ids": [31, 32]], ["op": "children", "id": 101, "ids": [30]],
             ["op": "frame", "id": 30, "x": 10, "y": 10, "w": 200, "h": 40],
-        ]))
+        ], segments: [segmented(30, [31, 32])]))
         try XCTUnwrap(p.segments.control(of: 30)).layoutIfNeeded()
         placesFirst = true
         d.frame()

@@ -105,6 +105,7 @@ impl<D: DataSource> Host<D> {
         batch.must_finish = self.finish_moved();
         batch.delivery_hold = self.delivery_hold_moved();
         self.navigation_shapes(&mut batch);
+        self.segment_groups(&mut batch);
         // A package view's displayed state, by the same rule, now the
         // presenter's covers are set (LLP 1133.008 D8 item 2).
         self.runner.report_views();

@@ -99,8 +99,12 @@ package final class NoControlKinds: ControlKinding {
 package protocol SegmentHosting: AnyObject {
     func sync()
     func reset()
-    /// A new runtime replaced the one that heard this host's reports, its
-    /// views kept: the next `sync` reports each group's control again.
+    /// What the kernel decides UIKit draws for each tablist and radio group a
+    /// batch says changed (`Batch.segmentGroups`), taken before its ops apply.
+    func take(_ groups: [SegmentGroup])
+    /// A new runtime replaced the one this host heard and told, its views
+    /// kept: what the old one decided goes, as the new one's first batch says
+    /// each group again, and the next `sync` reports each size it owes again.
     func forgetReports()
     #if EXACT_AGENT
     func observation(_ node: NodeView) -> [String: Any]?
@@ -144,6 +148,7 @@ package final class NoSegments: SegmentHosting {
     package init() {}
     package func sync() {}
     package func reset() {}
+    package func take(_ groups: [SegmentGroup]) {}
     package func forgetReports() {}
     package func observation(_ node: NodeView) -> [String: Any]? { nil }
     package func inspectionOwns(_ view: PlatformView) -> Bool { false }

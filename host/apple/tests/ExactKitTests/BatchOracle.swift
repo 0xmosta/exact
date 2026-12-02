@@ -371,6 +371,22 @@ func wireBatch(_ ops: [[String: Any]]) -> Batch {
     return batch
 }
 
+/// A batch of `ops` with what the kernel decides UIKit draws for each group in `segments` (`Batch.segmentGroups`),
+/// as the Apple adapter writes it: `segmented`, `tabBar` or `authored`.
+func wireBatch(_ ops: [[String: Any]], segments: [[String: Any]]) -> Batch {
+    let data = try! JSONSerialization.data(withJSONObject: ["ops": ops, "segmentGroups": segments])
+    let batch = Batch.decode(data)
+    precondition(batch.error == nil && batch.segmentGroups?.count == segments.count, "a test batch did not decode: \(ops)")
+    return batch
+}
+
+/// `group` drawn as UIKit's segmented control of `members`, in order.
+func segmented(_ group: UInt32, _ members: [UInt32]) -> [String: Any] { ["id": group, "kind": "segmented", "members": members] }
+/// `group` drawn as UIKit's tab bar of `members`, in order.
+func tabBar(_ group: UInt32, _ members: [UInt32]) -> [String: Any] { ["id": group, "kind": "tabBar", "members": members] }
+/// `group`'s members drawn as authored.
+func authored(_ group: UInt32) -> [String: Any] { ["id": group] }
+
 /// A batch with no ops that says a control's viewless contents changed, as
 /// the runner sends when a native button's text or symbol changes: the
 /// presenter reads its buttons' faces again (`ControlsHost.face`).

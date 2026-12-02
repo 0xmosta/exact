@@ -57,7 +57,7 @@ final class PresenceIOSTests: XCTestCase {
             ["op": "children", "id": 10, "ids": [11, 12]],
             ["op": "roots", "ids": [1, 10]],
             ["op": "frame", "id": 10, "x": 0.0, "y": y, "w": 400.0, "h": height],
-        ])
+        ], segments: [ExactKitTests.tabBar(10, [11, 12])])
     }
 
     private func drainIntrinsicSizes() {
@@ -80,7 +80,7 @@ final class PresenceIOSTests: XCTestCase {
         p.apply(wireBatch([
             ["op": "children", "id": 11, "ids": [14]],
             ["op": "children", "id": 12, "ids": [16]],
-        ]))
+        ], segments: [segmented(10, [11, 12])]))
         let control = try XCTUnwrap(p.segments.control(of: 10) as? LabelledSegmentedControl)
         control.layoutIfNeeded()
         XCTAssertTrue(control.isEnabledForSegment(at: 0))
@@ -133,10 +133,9 @@ final class PresenceIOSTests: XCTestCase {
         XCTAssertEqual(reports.count, 1, "the bar's narrowest does not follow its box")
         XCTAssertEqual(bar.frame, owner.bounds)
         p.apply(wireBatch([["op": "props", "id": 10,
-                            "set": ["accessibilityRole": "tablist", "accessibilityOrientation": "vertical"]]]))
+                            "set": ["accessibilityRole": "tablist", "accessibilityOrientation": "vertical"]]], segments: [authored(10)]))
         drainIntrinsicSizes()
-        XCTAssertEqual(reports.count, 2)
-        XCTAssertNil(reports.last ?? nil, "leaving the projection clears its native minimum")
+        XCTAssertEqual(reports.count, 1, "a group the kernel no longer draws a control for is told nothing")
         XCTAssertNil(bar.superview)
         XCTAssertFalse(try XCTUnwrap(p.views[11]).isHidden)
         p.reset()
@@ -192,11 +191,13 @@ final class PresenceIOSTests: XCTestCase {
         XCTAssertEqual(bar.items?.last?.image?.pngData(), UIImage(systemName: "star.fill")?.pngData())
     }
 
-    /// Measured again when what sizes it changes: a segment's title, the
-    /// text size, a hatch's background image; not otherwise.
-    func testASegmentedTablistIsMeasuredAgainWhenWhatSizesItChanges() throws {
+    /// UIKit's segmented control is the height the kernel measured for its control size, whatever its segments and
+    /// the text size, so its host reports nothing; a hatch's background image sizes it otherwise, which it reports,
+    /// and withdraws when the image goes.
+    func testASegmentedControlReportsOnlyTheHeightAHatchsLookGivesIt() throws {
         let p = tabBarFixture()
         defer { p.reset() }
+        drainIntrinsicSizes()
         var reports: [CGSize?] = []
         p.onIntrinsic = { sizes in
             for (id, size) in sizes where id == 10 { reports.append(size) }
@@ -204,31 +205,34 @@ final class PresenceIOSTests: XCTestCase {
         p.apply(wireBatch([
             ["op": "children", "id": 11, "ids": [14]],
             ["op": "children", "id": 12, "ids": [16]],
-        ]))
+        ], segments: [segmented(10, [11, 12])]))
         let control = try XCTUnwrap(p.segments.control(of: 10))
         drainIntrinsicSizes()
-        XCTAssertEqual(reports.last ?? nil, CGSize(width: 1, height: control.intrinsicContentSize.height))
-        // A hatch's background image, taller than the control.
+        XCTAssertTrue(reports.isEmpty, "UIKit's own control reports nothing")
         let tall = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 60)).image { _ in }
         control.setBackgroundImage(tall, for: .normal, barMetrics: .default)
         p.segments.sync()
         drainIntrinsicSizes()
+        XCTAssertEqual(reports.count, 1)
         XCTAssertEqual((reports.last ?? nil)?.height, control.intrinsicContentSize.height, "a hatch's look is measured")
         control.setBackgroundImage(nil, for: .normal, barMetrics: .default)
         p.segments.sync()
         drainIntrinsicSizes()
-        XCTAssertEqual((reports.last ?? nil)?.height, control.intrinsicContentSize.height, "and again when it goes")
-        // A larger text size.
+        XCTAssertEqual(reports.count, 2)
+        XCTAssertNil(reports.last ?? nil, "and withdrawn when it goes")
         control.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
         control.updateTraitsIfNeeded()
         p.segments.sync()
         drainIntrinsicSizes()
-        XCTAssertEqual((reports.last ?? nil)?.height, control.intrinsicContentSize.height, "the text size is in what it is measured from")
+        XCTAssertEqual(reports.count, 2, "the text size does not size UIKit's control")
     }
 
-    func testSegmentsReportNativeHeightWithoutRepeatedOrStaleMeasurements() throws {
+    /// The control is its own height, centred in the content box until the kernel's box takes that height, then
+    /// filling it, padding around it; a group the kernel keeps as authored gives its tabs back. It reports nothing.
+    func testASegmentedControlIsPlacedInItsContentBoxAndReportsNothing() throws {
         let p = tabBarFixture()
         defer { p.reset() }
+        drainIntrinsicSizes()
         var reports: [CGSize?] = []
         p.onIntrinsic = { sizes in
             for (id, size) in sizes where id == 10 { reports.append(size) }
@@ -236,55 +240,29 @@ final class PresenceIOSTests: XCTestCase {
         p.apply(wireBatch([
             ["op": "children", "id": 11, "ids": [14]],
             ["op": "children", "id": 12, "ids": [16]],
-        ]))
+        ], segments: [segmented(10, [11, 12])]))
         let owner = try XCTUnwrap(p.views[10])
         let control = try XCTUnwrap(p.segments.control(of: 10))
-        drainIntrinsicSizes()
-        let size = try XCTUnwrap(reports.last ?? nil)
-        XCTAssertEqual(size, CGSize(width: 1, height: control.intrinsicContentSize.height),
-                       "the control's own height, not the box's; its narrowest none (LLP 1116.004 D2)")
-        XCTAssertGreaterThan(size.height, 20, "an unsized text row must not squash the native control")
+        let height = control.intrinsicContentSize.height
+        XCTAssertGreaterThan(height, 20, "an unsized text row must not squash the native control")
         let unsized = owner.contentBox()
-        XCTAssertEqual(control.frame, CGRect(x: unsized.minX, y: unsized.midY - size.height / 2, width: unsized.width, height: size.height),
+        XCTAssertEqual(control.frame, CGRect(x: unsized.minX, y: unsized.midY - height / 2, width: unsized.width, height: height),
                        "before the kernel's box takes its height, its own height, centred")
-        p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0,
-                            "w": 400.0, "h": Double(size.height)]]))
-        drainIntrinsicSizes()
-        let count = reports.count
-        p.segments.sync()
-        drainIntrinsicSizes()
-        XCTAssertEqual(reports.count, count, "unchanged native sizes are not published again")
-        p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0,
-                            "w": 300.0, "h": Double(size.height)]]))
-        drainIntrinsicSizes()
-        XCTAssertEqual(reports.count, count, "its height does not follow the box's width, so a resize does not remeasure")
+        p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 300.0, "h": Double(height)]]))
         XCTAssertEqual(control.frame, owner.contentBox())
-        // The control fills the content box: a border-box minimum also holds
-        // the padding and border around it; a content-box one does not.
-        p.apply(wireBatch([["op": "style", "id": 10,
-                            "style": ["box_sizing": "border-box", "padding_top": 6.0, "padding_bottom": 4.0]],
-                           contentOp(10, 300, Double(size.height), padding: [6, 0, 4, 0])]))
-        drainIntrinsicSizes()
-        XCTAssertEqual((reports.last ?? nil)?.height, size.height + 10)
-        p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0,
-                            "w": 300.0, "h": Double(size.height + 10)],
-                           contentOp(10, 300, Double(size.height + 10), padding: [6, 0, 4, 0])]))
+        p.apply(wireBatch([["op": "style", "id": 10, "style": ["box_sizing": "border-box", "padding_top": 6.0, "padding_bottom": 4.0]],
+                           ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 300.0, "h": Double(height + 10)],
+                           contentOp(10, 300, Double(height + 10), padding: [6, 0, 4, 0])]))
         XCTAssertEqual(control.frame, owner.contentBox())
-        XCTAssertEqual(control.frame.height, size.height, "the padding does not squash the control")
-        p.apply(wireBatch([["op": "style", "id": 10,
-                            "style": ["box_sizing": "content-box", "padding_top": 6.0, "padding_bottom": 4.0]]]))
-        drainIntrinsicSizes()
-        XCTAssertEqual((reports.last ?? nil)?.height, size.height)
-        // Measured at zero width too: tabs replaced there still reserve it.
+        XCTAssertEqual(control.frame.height, height, "the padding does not squash the control")
         p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0],
-                           ["op": "children", "id": 10, "ids": [12, 11]]]))
-        drainIntrinsicSizes()
-        XCTAssertEqual((reports.last ?? nil)?.height, size.height, "a zero-width tablist keeps its native minimum")
+                           ["op": "children", "id": 10, "ids": [12, 11]]], segments: [segmented(10, [12, 11])]))
         let replaced = try XCTUnwrap(p.segments.control(of: 10))
+        XCTAssertEqual(replaced.titleForSegment(at: 0), "Saved", "the members in the kernel's order")
         p.apply(wireBatch([["op": "props", "id": 10,
-                            "set": ["accessibilityRole": "tablist", "accessibilityOrientation": "vertical"]]]))
+                            "set": ["accessibilityRole": "tablist", "accessibilityOrientation": "vertical"]]], segments: [authored(10)]))
         drainIntrinsicSizes()
-        XCTAssertNil(reports.last ?? nil, "leaving the projection clears its native minimum")
+        XCTAssertTrue(reports.isEmpty)
         XCTAssertNil(control.superview)
         XCTAssertNil(replaced.superview)
         XCTAssertFalse(try XCTUnwrap(p.views[11]).isHidden)
@@ -319,7 +297,7 @@ final class PresenceIOSTests: XCTestCase {
             ["op": "children", "id": 11, "ids": [13]],
             ["op": "children", "id": 12, "ids": [15]],
             ["op": "frame", "id": 13, "x": 0.0, "y": 0.0, "w": 24.0, "h": 24.0],
-        ]))
+        ], segments: [segmented(10, [11, 12])]))
         let segments = try XCTUnwrap(owner.subviews.first { $0 is UISegmentedControl } as? UISegmentedControl)
         XCTAssertNotNil(segments.imageForSegment(at: 0))
         for name in ["exact.nonexistent.symbol", "", "airpodsmax"] {
@@ -340,17 +318,13 @@ final class PresenceIOSTests: XCTestCase {
     func testASegmentedControlTooWideForItsBoxApportionsItsSegmentsByContent() throws {
         let p = tabBarFixture()
         defer { p.reset() }
-        var reports: [CGSize?] = []
-        p.onIntrinsic = { sizes in for (id, size) in sizes where id == 10 { reports.append(size) } }
         p.apply(wireBatch([
             ["op": "props", "id": 14, "set": ["text": "Length"]],
             ["op": "props", "id": 16, "set": ["text": "Temperature and pressure"]],
             ["op": "children", "id": 11, "ids": [14]],
             ["op": "children", "id": 12, "ids": [16]],
-        ]))
+        ], segments: [segmented(10, [11, 12])]))
         let control = try XCTUnwrap(p.segments.control(of: 10))
-        drainIntrinsicSizes()
-        XCTAssertEqual((reports.last ?? nil)?.width, 1, "the tablist's automatic minimum width: none")
         XCTAssertFalse(control.apportionsSegmentWidthsByContent, "wide enough: equal segments")
         let equal = control.intrinsicContentSize.width
         XCTAssertLessThan(equal, 400)
@@ -386,7 +360,7 @@ final class PresenceIOSTests: XCTestCase {
             ["op": "children", "id": 30, "ids": [31, 32]],
             ["op": "roots", "ids": [1, 30]],
             ["op": "frame", "id": 30, "x": 0.0, "y": 0.0, "w": 160.0, "h": 32.0],
-        ]))
+        ], segments: [segmented(30, [31, 32])]))
         let control = try XCTUnwrap(p.segments.control(of: 30))
         control.layoutIfNeeded()
         XCTAssertTrue(control.apportionsSegmentWidthsByContent, "too narrow for equal segments")
@@ -426,7 +400,7 @@ final class PresenceIOSTests: XCTestCase {
             ["op": "props", "id": 12, "set": ["accessibilityLabel": "Saved items"]],
             ["op": "children", "id": 11, "ids": [14]],
             ["op": "children", "id": 12, "ids": [16]],
-        ]))
+        ], segments: [segmented(10, [11, 12])]))
         let control = try XCTUnwrap(p.segments.control(of: 10) as? LabelledSegmentedControl, "still the native control")
         XCTAssertTrue(try XCTUnwrap(p.views[12]).isHidden, "the authored pill is not drawn")
         XCTAssertEqual([control.titleForSegment(at: 0), control.titleForSegment(at: 1)], ["Home", "Saved"], "the words are the titles")
@@ -455,7 +429,8 @@ final class PresenceIOSTests: XCTestCase {
         XCTAssertNil(old.superview)
         XCTAssertFalse(first.isHidden)
         XCTAssertFalse(second.isHidden)
-        p.segments.sync()
+        // The new host's first batch says what it draws again
+        p.apply(wireBatch([], segments: [ExactKitTests.tabBar(10, [11, 12])]))
         let fresh = try XCTUnwrap(owner.subviews.first { $0 is UITabBar })
         XCTAssertFalse(fresh === old)
         p.reset()

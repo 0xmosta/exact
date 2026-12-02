@@ -58,6 +58,14 @@ extension BatchReader {
         }
     }
 
+    package mutating func batchSegmentGroups() throws -> [SegmentGroup]? {
+        guard case .array(let groups) = try value() else { return nil }
+        return groups.compactMap { group in
+            guard case .object(let o) = group else { return nil }
+            return SegmentGroup(o)
+        }
+    }
+
     package mutating func batchSequence() throws -> (UInt64, UInt64)? {
         let range = try array { try $0.number() }
         if range.count == 2, range.allSatisfy({ $0 >= 0 && $0 == $0.rounded() }) { return (UInt64(range[0]), UInt64(range[1])) }

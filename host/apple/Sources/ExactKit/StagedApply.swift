@@ -350,10 +350,12 @@ extension StagePlan {
     /// op's motion value, or a paint value, which Apple's runtime sends in
     /// the node's whole `style` (`present_colors`, LLP 1055.000 D6); a
     /// style op passes with this batch's own values withheld (`withheld`).
-    /// The navigation roots' tabs a batch carries replace those shown, so
-    /// two that carry them keep their order.
+    /// The navigation roots' tabs a batch carries replace those shown, and
+    /// the segment groups it carries change those drawn, so two that carry
+    /// either keep their order.
     func disjoint(_ other: Batch) -> Bool {
         if other.rootTabs != nil, batch.rootTabs != nil { return false }
+        if other.segmentGroups != nil, batch.segmentGroups != nil { return false }
         if other.routeInspectors != nil, batch.routeInspectors != nil { return false }
         if other.splitChanged { return false }
         if changesLanguage, other.ops.contains(where: { $0.op != .present }) { return false }
@@ -813,6 +815,7 @@ struct BatchFootprint {
         for (id, read) in batch.controlReads ?? [:] { written[id, default: []].formUnion(read.parts) }
         if batch.routeInspectors != nil { written[.max, default: []].insert("routeInspectors") }
         if batch.rootTabs != nil { written[.max, default: []].insert("rootTabs") }
+        if batch.segmentGroups != nil { written[.max, default: []].insert("segmentGroups") }
         if batch.splitChanged { written[.max, default: []].insert("split") }
         for op in batch.ops {
             if op.op == .style { styled.insert(op.id); if sampling { paints.insert(op.id) } }

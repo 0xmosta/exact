@@ -3,23 +3,25 @@
 //! its segments (`Kernel::measure_segments`), so the host's report of its
 //! control owes no layout; from that report on, the report stands. The
 //! column is process-wide, so the cases share one test.
+use exact_kernel::segmented::AppleKind;
 use exact_kernel::style::metrics::{self, Column};
 use exact_kernel::{
-    ControlSize, HostCover, Kernel, MonospaceMeasurer, NodeType, Offer, Op, PropId, PropValue,
-    SegmentFace, SegmentedRequest, StyleId, StyleProps, StyleValue, TextMeasureRequest,
-    TextMeasurer, TextMetrics,
+    ControlSize, Kernel, MonospaceMeasurer, NodeType, Offer, Op, PropId, PropValue, SegmentFace,
+    SegmentedRequest, StyleId, StyleProps, StyleValue, TextMeasureRequest, TextMeasurer,
+    TextMetrics,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The reference measurer, and a segmented control 31 points tall (48 at
-/// `large`) and a point taller for each measuring revision; its narrowest
-/// width 1, or on the Mac 10 points a letter and 20 a symbol; with every
-/// request it was asked.
+/// `large`), a point taller for each measuring revision and `extra` taller
+/// still; its narrowest width 1, or on the Mac 10 points a letter and 20 a
+/// symbol; with every request it was asked.
 struct Segments {
     text: MonospaceMeasurer,
     asked: Rc<RefCell<Vec<SegmentedRequest>>>,
     revision: Rc<Cell<u64>>,
+    extra: f32,
 }
 
 impl TextMeasurer for Segments {
@@ -47,7 +49,7 @@ impl TextMeasurer for Segments {
         } else {
             1.0
         };
-        Some((width, base + self.revision.get() as f32))
+        Some((width, base + self.revision.get() as f32 + self.extra))
     }
 }
 
@@ -116,6 +118,7 @@ fn build(
         text: MonospaceMeasurer::default(),
         asked: asked.clone(),
         revision: revision.clone(),
+        extra: 0.0,
     };
     let mut k = Kernel::new(Box::new(measurer));
     let mut ops = vec![
@@ -216,14 +219,12 @@ fn width(k: &mut Kernel) -> f32 {
     k.node(2).unwrap().frame.width
 }
 
-fn titles(words: &[&str]) -> Vec<SegmentFace> {
-    words
-        .iter()
-        .map(|w| SegmentFace::Title(w.to_string()))
-        .collect()
-}
-
 const WORDS: [Member; 2] = [Member::Words("Reading"), Member::Words("Finished")];
+
+/// What the kernel told the host it draws for each group whose decision changed since it last asked.
+fn told(k: &mut Kernel) -> Vec<(u32, Option<(AppleKind, Vec<u32>)>)> {
+    k.take_apple_groups()
+}
 
 #[test]
 fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
@@ -235,79 +236,63 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
             asked.borrow().is_empty(),
             "authored tabs are not asked about"
         );
+        assert!(told(&mut k).is_empty());
         h
     };
     assert!(words_alone < 31.0, "{words_alone}");
 
-    // The control's size in the first layout; the host's report of it owes none, and stands from then on
+    // iOS draws the control the kernel decides, at the height its measurer gives for the control size, whatever the
+    // segments, in the first layout; the host is told once, and reports nothing
     let (mut k, asked, revision) = group("tablist", &WORDS, &[]);
     assert_eq!(height(&mut k), 31.0);
+    let medium = SegmentedRequest {
+        segments: Vec::new(),
+        control_size: ControlSize::Medium,
+    };
+    assert_eq!(*asked.borrow(), [medium.clone()]);
     assert_eq!(
-        *asked.borrow(),
-        [SegmentedRequest {
-            segments: titles(&["Reading", "Finished"]),
-            control_size: ControlSize::Medium
-        }]
+        told(&mut k),
+        [(2, Some((AppleKind::Segmented, vec![10, 11])))]
     );
-    assert!(!k.set_intrinsic_size(2, Some((1.0, 31.0))).unwrap());
-    k.apply(0, 2, &[prop(20, PropId::Text, "Read")]).unwrap();
-    revision.set(1);
-    assert_eq!(height(&mut k), 31.0, "the report stands");
-    assert_eq!(
-        asked.borrow().len(),
-        1,
-        "a reported group is not asked about"
-    );
-    assert!(
-        k.set_intrinsic_size(2, Some((1.0, 40.0))).unwrap(),
-        "a new report lays out"
-    );
-    assert_eq!(height(&mut k), 40.0);
-
-    // Asked again before its report when its segments or the measuring traits change
-    let (mut k, asked, revision) = group("tablist", &WORDS, &[]);
-    height(&mut k);
     k.apply(0, 2, &[prop(20, PropId::Text, "Read")]).unwrap();
     height(&mut k);
-    assert_eq!(
-        asked.borrow().last().unwrap().segments,
-        titles(&["Read", "Finished"])
-    );
+    assert_eq!(asked.borrow().len(), 1, "its words do not size it");
+    assert!(told(&mut k).is_empty(), "nor change what is drawn");
     revision.set(1);
-    assert_eq!(height(&mut k), 32.0);
-    assert_eq!(asked.borrow().len(), 3);
+    assert_eq!(height(&mut k), 32.0, "new traits measure it again");
+    assert_eq!(asked.borrow().len(), 2);
     height(&mut k);
     assert_eq!(
         asked.borrow().len(),
-        3,
+        2,
         "a layout that changes neither asks nothing"
     );
+    // A control a hatch's look sizes reports its height, which stands until it withdraws it
+    assert!(k.set_intrinsic_size(2, Some((1.0, 40.0))).unwrap());
+    assert_eq!(height(&mut k), 40.0);
+    assert!(k.set_intrinsic_size(2, None).unwrap());
+    assert_eq!(height(&mut k), 32.0);
+
+    // A kernel rehydrated with another measurer at the same revision asks it, as its answers are not the first's
+    let mut rehydrated = k.rehydrate(Box::new(Segments {
+        text: MonospaceMeasurer::default(),
+        asked: Asked::default(),
+        revision: Rc::new(Cell::new(1)),
+        extra: 10.0,
+    }));
+    assert_eq!(height(&mut rehydrated), 42.0);
 
     // Pictures and native buttons' symbols are segments on iOS; a large control is asked as large
     let pictures = [Member::Picture, Member::Picture];
-    let (mut k, asked, _) = group("radiogroup", &pictures, &[]);
+    let (mut k, _, _) = group("radiogroup", &pictures, &[]);
     assert_eq!(height(&mut k), 31.0, "a radio group is the same control");
-    assert_eq!(
-        asked.borrow()[0].segments,
-        [SegmentFace::Picture, SegmentFace::Picture]
-    );
     let symbols = [Member::NativeSymbol, Member::NativeSymbol];
     let (mut k, asked, _) = group("tablist", &symbols, &[(StyleId::ControlSize, "large")]);
     assert_eq!(height(&mut k), 48.0);
-    assert_eq!(
-        *asked.borrow(),
-        [SegmentedRequest {
-            segments: vec![
-                SegmentFace::Symbol("star".into()),
-                SegmentFace::Symbol("star".into())
-            ],
-            control_size: ControlSize::Large
-        }]
-    );
+    assert_eq!(asked.borrow()[0].control_size, ControlSize::Large);
 
     // The control fills the group's content box, whatever box sizing layout gives the group: a border-box
-    // group holds its padding and border, a safe-area reservation and a percentage of padding around it, and
-    // its host's report of the control alone owes no layout
+    // group holds its padding and border, a safe-area reservation and a percentage of padding around it
     let padded = [
         (StyleId::BoxSizing, "border-box"),
         (StyleId::PaddingTop, "4px"),
@@ -318,7 +303,6 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
     ];
     let (mut k, _, _) = group("tablist", &WORDS, &padded);
     assert_eq!(height(&mut k), 31.0 + 4.0 + 6.0 + 2.0);
-    assert!(!k.set_intrinsic_size(2, Some((1.0, 31.0))).unwrap());
     let reserved = [
         (StyleId::BoxSizing, "border-box"),
         (StyleId::SafeAreaPaddingTop, "12px"),
@@ -343,37 +327,6 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
         31.0 + padding,
         "the padding as layout resolves it"
     );
-    // A border-box group whose style reads its box sizing adds its padding lengths
-    let sized = [
-        (StyleId::BoxSizing, "border-box"),
-        (StyleId::PaddingTop, "5px"),
-        (StyleId::MaxHeight, "400px"),
-    ];
-    let (mut k, _, _) = group("tablist", &WORDS, &sized);
-    assert_eq!(height(&mut k), 31.0 + 5.0);
-    // An iOS tab bar fills its whole box: its host reports its height less the padding it spans
-    let bar = [
-        Member::SymbolOverWords("Home"),
-        Member::SymbolOverWords("Saved"),
-    ];
-    let (mut k, asked, _) = group(
-        "tablist",
-        &bar,
-        &[
-            (StyleId::BoxSizing, "border-box"),
-            (StyleId::PaddingTop, "10px"),
-        ],
-    );
-    let tabs_alone = height(&mut k);
-    assert!(
-        asked.borrow().is_empty(),
-        "a symbol over its words is no segment"
-    );
-    assert!(k.set_intrinsic_size(2, Some((1.0, 39.0))).unwrap());
-    assert_eq!(height(&mut k), 49.0);
-    // A bar no taller than the padding it spans leaves the content box no least size
-    assert!(k.set_intrinsic_size(2, Some((1.0, 0.0))).unwrap());
-    assert_eq!(height(&mut k), tabs_alone);
     // A border-box radio group with a percentage of padding and a size of its own: the control's height in its
     // content box
     let sized = [
@@ -390,36 +343,68 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
     let padding = height(&mut authored) - words_alone;
     assert_eq!(height(&mut k), 31.0 + padding);
 
-    // No size of the control where its host draws none
-    let (mut k, _, _) = group("tablist", &WORDS, &[]);
-    height(&mut k);
-    assert!(
-        k.set_intrinsic_size(2, None).unwrap(),
-        "a host that does not draw the control withdraws its size"
+    // A tablist each of whose tabs is a symbol over its words is a tab bar, which fills its whole box: its host
+    // reports its height less the padding it spans, as it takes the bottom safe area where it sits there
+    let bar = [
+        Member::SymbolOverWords("Home"),
+        Member::SymbolOverWords("Saved"),
+    ];
+    let (mut k, asked, _) = group(
+        "tablist",
+        &bar,
+        &[
+            (StyleId::BoxSizing, "border-box"),
+            (StyleId::PaddingTop, "10px"),
+        ],
     );
+    let tabs_alone = height(&mut k);
+    assert!(asked.borrow().is_empty(), "a tab bar is not measured");
+    assert_eq!(told(&mut k), [(2, Some((AppleKind::TabBar, vec![10, 11])))]);
+    assert!(k.set_intrinsic_size(2, Some((1.0, 39.0))).unwrap());
+    assert_eq!(height(&mut k), 49.0);
+    // A bar no taller than the padding it spans leaves the content box no least size
+    assert!(k.set_intrinsic_size(2, Some((1.0, 0.0))).unwrap());
+    assert_eq!(height(&mut k), tabs_alone);
+
+    // A tab bar that stops being one drops its host's report, which was of the bar
+    let (mut k, _, _) = group("tablist", &bar, &[]);
+    let tabs_alone = height(&mut k);
+    k.set_intrinsic_size(2, Some((1.0, 80.0))).unwrap();
+    assert_eq!(height(&mut k), 80.0);
+    k.apply(0, 3, &[prop(20, PropId::ImageSource, "picture.png")])
+        .unwrap();
+    assert_eq!(height(&mut k), tabs_alone);
+    k.apply(0, 4, &[prop(20, PropId::ImageSource, "symbol:star")])
+        .unwrap();
+    assert_eq!(
+        height(&mut k),
+        tabs_alone,
+        "a tab bar again, until its host reports"
+    );
+
+    // Tabs that come to handle a press, and a new control size, are decided and measured again
+    let (mut k, _, _) = build(NodeType::View, "tablist", &WORDS, &[], false);
     assert_eq!(height(&mut k), words_alone);
+    k.set_presses(&[10, 11]);
+    assert_eq!(height(&mut k), 31.0);
+    k.apply(0, 2, &[style(2, &[(StyleId::ControlSize, "large")])])
+        .unwrap();
+    assert_eq!(height(&mut k), 48.0);
+
+    // A member that cannot be a segment keeps the group as authored, and its host is told
     let (mut k, _, _) = group("tablist", &WORDS, &[]);
     height(&mut k);
-    k.set_host_cover(2, Some(HostCover::Whole)).unwrap();
-    assert!(
-        !k.set_intrinsic_size(2, None).unwrap(),
-        "a group its host replaces whole takes no space: no size of it owes no layout"
-    );
+    told(&mut k);
+    k.apply(0, 2, &[prop(20, PropId::AccessibilityElementsHidden, true)])
+        .unwrap();
+    assert_eq!(height(&mut k), words_alone);
+    assert_eq!(told(&mut k), [(2, None)]);
 
-    // A group under a box its host replaced is not asked about until it is placed again
-    let (mut k, asked, _) = group("tablist", &WORDS, &[]);
-    k.set_host_cover(1, Some(HostCover::Whole)).unwrap();
-    k.compute_layout(1, Offer::definite(390., 800.)).unwrap();
-    assert!(asked.borrow().is_empty());
-    k.set_host_cover(1, None).unwrap();
-    assert_eq!(height(&mut k), 31.0);
-
-    // A group that leaves the role leaves its control's size. Its host's report stays through a role cleared and
-    // restored in one commit, which its host sees as no change, and goes with a commit that ends with the group out
-    // of the role, as its host forgets it too: it is asked about as new when it is a group again
-    let (mut k, asked, _) = group("tablist", &WORDS, &[]);
+    // A role cleared and restored in one commit changes nothing its host is told; one cleared in a commit takes
+    // the control's size, and restored is drawn again
+    let (mut k, _, _) = group("tablist", &WORDS, &[]);
     height(&mut k);
-    k.set_intrinsic_size(2, Some((1.0, 40.0))).unwrap();
+    told(&mut k);
     k.apply(
         0,
         2,
@@ -429,26 +414,19 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
         ],
     )
     .unwrap();
-    assert_eq!(height(&mut k), 40.0, "the report stands");
-    assert_eq!(asked.borrow().len(), 1);
+    assert_eq!(height(&mut k), 31.0);
+    assert!(told(&mut k).is_empty());
     k.apply(0, 3, &[prop(2, PropId::AccessibilityRole, "group")])
         .unwrap();
     assert_eq!(height(&mut k), words_alone);
+    assert_eq!(told(&mut k), [(2, None)]);
     k.apply(0, 4, &[prop(2, PropId::AccessibilityRole, "tablist")])
         .unwrap();
-    assert_eq!(height(&mut k), 31.0, "asked again as new");
-    assert_eq!(asked.borrow().len(), 2);
-    // A decline goes the same way
-    let (mut k, asked, _) = group("tablist", &WORDS, &[]);
-    height(&mut k);
-    k.set_intrinsic_size(2, None).unwrap();
-    k.apply(0, 2, &[prop(2, PropId::AccessibilityRole, "group")])
-        .unwrap();
-    height(&mut k);
-    k.apply(0, 3, &[prop(2, PropId::AccessibilityRole, "tablist")])
-        .unwrap();
-    assert_eq!(height(&mut k), 31.0, "asked again as new");
-    assert_eq!(asked.borrow().len(), 2);
+    assert_eq!(height(&mut k), 31.0);
+    assert_eq!(
+        told(&mut k),
+        [(2, Some((AppleKind::Segmented, vec![10, 11])))]
+    );
 
     // A picture or a control with a group's role keeps its own size
     let (mut k, _, _) = group("tablist", &WORDS, &[]);
@@ -474,14 +452,7 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
         "its reported size's ratio"
     );
 
-    // A fixed child, which its host lifts out of the button: not asked about
-    let (mut k, asked, _) = group("tablist", &WORDS, &[]);
-    k.apply(0, 2, &[style(20, &[(StyleId::PositionType, "fixed")])])
-        .unwrap();
-    height(&mut k);
-    assert!(asked.borrow().is_empty());
-
-    // A table's column header with the role is its native header's to size: not asked about
+    // A table's column header with the role is its native header's to size
     let (mut k, asked, _) = group("tablist", &WORDS, &[]);
     k.apply(
         0,
@@ -509,58 +480,45 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
     .unwrap();
     k.compute_layout(1, Offer::definite(390., 800.)).unwrap();
     assert!(asked.borrow().is_empty());
+    assert!(told(&mut k).is_empty());
 
-    // A group with a member out of flow, which its host may lift out of the group (a fixed one, a popover in the
-    // top layer): not asked about
+    // A member, or a member's child, out of flow or a shared element is still a member: the host draws members by
+    // their ids, wherever their views are
     for op in [
         style(10, &[(StyleId::PositionType, "fixed")]),
         prop(10, PropId::Popover, "auto"),
         prop(10, PropId::SharedElement, "hero"),
+        style(20, &[(StyleId::PositionType, "fixed")]),
     ] {
-        let (mut k, asked, _) = group("tablist", &WORDS, &[]);
+        let (mut k, _, _) = group("tablist", &WORDS, &[]);
         k.apply(0, 2, &[op]).unwrap();
-        height(&mut k);
-        assert!(asked.borrow().is_empty());
+        assert_eq!(height(&mut k), 31.0);
+        assert_eq!(
+            told(&mut k),
+            [(2, Some((AppleKind::Segmented, vec![10, 11])))]
+        );
     }
 
-    // Groups iOS keeps as authored or shows as a tab bar
+    // Groups iOS keeps as authored
     let (mut unpressed, asked, _) = build(NodeType::View, "tablist", &WORDS, &[], false);
     height(&mut unpressed);
     assert!(
         asked.borrow().is_empty(),
         "tabs that handle no press are not segments"
     );
-    for (role, members, rows) in [
-        ("tablist", &[Member::Words("Only")][..], &[][..]),
-        (
-            "tablist",
-            &[
-                Member::SymbolOverWords("Home"),
-                Member::SymbolOverWords("Saved"),
-            ][..],
-            &[][..],
-        ),
-        ("tablist", &WORDS[..], &[(StyleId::Appearance, "none")][..]),
-    ] {
-        let (mut k, asked, _) = group(role, members, rows);
-        height(&mut k);
-        assert!(asked.borrow().is_empty());
-    }
-    let (mut k, asked, _) = group("tablist", &WORDS, &[]);
+    assert!(told(&mut unpressed).is_empty());
+    let (mut k, _, _) = group("tablist", &[Member::Words("Only")], &[]);
+    height(&mut k);
+    assert!(told(&mut k).is_empty(), "one tab is no control");
+    let (mut k, _, _) = group("tablist", &WORDS, &[]);
     k.apply(
         0,
         2,
         &[prop(2, PropId::AccessibilityOrientation, "vertical")],
     )
     .unwrap();
-    height(&mut k);
-    assert!(asked.borrow().is_empty());
-    // A text the kernel cannot read as its host does: not asked about
-    let (mut k, asked, _) = group("tablist", &WORDS, &[]);
-    k.apply(0, 2, &[prop(20, PropId::Markup, "markdown")])
-        .unwrap();
-    height(&mut k);
-    assert!(asked.borrow().is_empty());
+    assert_eq!(height(&mut k), words_alone);
+    assert!(told(&mut k).is_empty());
 
     // The Mac's control is as wide as its segments; its words are its texts' as written, but those not shown
     metrics::set_column(Column::Mac);

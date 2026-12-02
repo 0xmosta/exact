@@ -88,6 +88,8 @@ public struct Batch {
     public var deliveryHold: Bool? = nil
     /// Every navigation root's tabs, when they changed (LLP 1115.001 D11).
     public var rootTabs: [RootTabs]? = nil
+    /// The tablists and radio groups whose UIKit control changed, as the kernel decides it.
+    public var segmentGroups: [SegmentGroup]? = nil
     public var routeInspectors: [RouteInspector]? = nil
     /// The kernel transactions it carries, while the runner measures (LLP 1079 D3).
     public var seq: (UInt64, UInt64)?
@@ -139,7 +141,9 @@ public struct Batch {
     /// viewless contents, page facts, the native control state it carries or
     /// the navigation roots' tabs, whose placement the views may not carry.
     /// The presenter resolves an orientation request separately.
-    package var changesScreen: Bool { !ops.isEmpty || controls || facts || rootTabs != nil || routeInspectors != nil || controlReads?.isEmpty == false || splitChanged }
+    package var changesScreen: Bool {
+        !ops.isEmpty || controls || facts || rootTabs != nil || segmentGroups != nil || routeInspectors != nil || controlReads?.isEmpty == false || splitChanged
+    }
     package init(ops: [BatchOp], timers: Bool, motion: Bool, clock: Double?, error: String?, timerDueMs: Double? = nil, pending: Bool = false, busy: Bool = false) {
         self.ops = ops; self.timers = timers; self.motion = motion; self.clock = clock
         self.error = error; self.timerDueMs = timerDueMs; self.pending = pending
@@ -1416,6 +1420,26 @@ public struct RootTabs: Equatable {
                   footer: o["footer"]?.number.map { UInt32($0) }, navigation: (o["navigation"]?.array ?? []).map { $0 == .bool(true) },
                   possibleSplits: ids("possibleSplits"), unsaid: o["unsaid"] == .bool(true), covered: o["covered"] == .bool(true),
                   accessory: o["accessory"]?.number.map { UInt32($0) }, accessoryNote: o["accessoryNote"]?.string, rowsAbove: ids("rowsAbove"))
+    }
+}
+
+/// What UIKit draws for a tablist or radio group, as the kernel decides it
+/// (`Kernel::take_apple_groups`, `NodeArena::apple_group`): the iOS and tvOS
+/// host draws exactly that, and the kernel has laid the group out for it.
+public struct SegmentGroup: Equatable {
+    public enum Kind: Equatable { case segmented, tabBar }
+    public let id: UInt32
+    /// `nil` for a group whose members are drawn as authored.
+    public let kind: Kind?
+    /// Its members, in order.
+    public let members: [UInt32]
+
+    public init(id: UInt32, kind: Kind?, members: [UInt32]) { (self.id, self.kind, self.members) = (id, kind, members) }
+
+    init?(_ o: [String: BatchValue]) {
+        guard let id = o["id"]?.number else { return nil }
+        let kind: Kind? = switch o["kind"]?.string { case "segmented": .segmented; case "tabBar": .tabBar; default: nil }
+        self.init(id: UInt32(id), kind: kind, members: (o["members"]?.array ?? []).compactMap { $0.number.map { UInt32($0) } })
     }
 }
 

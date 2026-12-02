@@ -304,7 +304,7 @@ final class AppAccentIOSTests: XCTestCase {
             ["op": "frame", "id": 12, "x": 150.0, "y": 0.0, "w": 150.0, "h": 50.0],
             ["op": "frame", "id": 20, "x": 0.0, "y": 60.0, "w": 300.0, "h": 50.0],
             ["op": "frame", "id": 30, "x": 0.0, "y": 120.0, "w": 300.0, "h": 32.0],
-        ]))
+        ], segments: [tabBar(10, [11, 12]), tabBar(20, [21, 22]), segmented(30, [31, 32])]))
         let bars = try [10, 20].map { id in try XCTUnwrap(p.views[UInt32(id)]?.subviews.first { $0 is UITabBar }, "tablist \(id) is a tab bar") }
         let control = try XCTUnwrap(p.segments.control(of: 30), "tablist 30 is a segmented control")
         // The tint itself is no bar's own: each inherits its tablist's, and the background is UIKit's tint

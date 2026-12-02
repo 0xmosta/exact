@@ -33,7 +33,7 @@ final class SegmentedSizeIOSTests: XCTestCase {
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 400, "h": 400],
             ["op": "frame", "id": 2, "x": 20, "y": 100, "w": 360, "h": 64],
-        ]))
+        ], segments: [segmented(2, [3, 4])]))
         window.layoutIfNeeded()
         let control = try XCTUnwrap(p.segments.control(of: 2))
         let own = control.intrinsicContentSize.height
@@ -56,9 +56,10 @@ final class SegmentedSizeIOSTests: XCTestCase {
         XCTAssertEqual(control.frame.height, own, accuracy: 0.5, "medium, UIKit's own height again")
     }
 
-    /// A tablist each of whose tabs is a symbol over its words is UIKit's tab bar, read from the children that stay:
-    /// a child leaving keeps its place for its exit but is no longer its tab's. The bar spans the box's whole height,
-    /// so its report is the least the content box can be, the bar's height less the padding above it.
+    /// A tablist the kernel decides is a tab bar, each of its tabs a symbol over its words once a third child leaves,
+    /// is UIKit's tab bar of those tabs, whose faces are read from the children that stay: a child leaving keeps its
+    /// place for its exit but is no longer its tab's. The bar spans the box's whole height, so its report is the
+    /// least the content box can be, the bar's height less the padding above it.
     func testATabBarReportsItsContentBoxFromTheTabsThatStay() throws {
         let p = Presenter()
         window = hostedWindowScene().map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
@@ -87,9 +88,10 @@ final class SegmentedSizeIOSTests: XCTestCase {
             ["op": "frame", "id": 2, "x": 0, "y": 100, "w": 400, "h": 70],
             contentOp(2, 400, 70, padding: [10, 0, 0, 0]),
         ]))
-        XCTAssertNil(p.segments.bar(of: 2), "a tab of three children is no tab bar's")
-        p.apply(wireBatch([["op": "exit", "id": 9]]))
-        let bar = try XCTUnwrap(p.segments.bar(of: 2), "a leaving child is no longer its tab's")
+        XCTAssertNil(p.segments.bar(of: 2), "kept as authored")
+        p.apply(wireBatch([["op": "exit", "id": 9]], segments: [tabBar(2, [3, 4])]))
+        let bar = try XCTUnwrap(p.segments.bar(of: 2))
+        XCTAssertEqual(bar.items?.map(\.title), ["New", "Saved"], "a leaving child is no longer its tab's")
         window.layoutIfNeeded()
         waitForMainQueue("the bar's report")
         let height = bar.sizeThatFits(CGSize(width: 400, height: 0)).height

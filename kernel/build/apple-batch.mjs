@@ -35,6 +35,7 @@ const codecs = {
   orientation: ['OrientationRequest?', 'nil', 'batchOrientation()'],
   routeInspectors: ['[RouteInspector]?', 'nil', 'batchRouteInspectors()'],
   rootTabs: ['[RootTabs]?', 'nil', 'batchRootTabs()'],
+  segmentGroups: ['[SegmentGroup]?', 'nil', 'batchSegmentGroups()'],
   sequence: ['(UInt64, UInt64)?', 'nil', 'batchSequence()'],
   sectionTables: ['[BatchValue]?', 'nil', 'array { try $0.value() }'],
   collectionSnapshots: ['[CollectionSnapshot]?', 'nil', 'linkedCollectionSnapshots()'],

@@ -90,6 +90,16 @@ private struct TabBarFace: Equatable {
     /// bar UIKit's tint (LLP 1115 D4).
     let tint: UIColor?
 
+    /// `tab`'s face, which the kernel found a symbol over its words (`NodeArena::apple_group`); its words alone
+    /// where its views say otherwise.
+    static func of(_ tab: NodeView) -> TabBarFace {
+        TabBarFace(tab) ?? TabBarFace(symbol: "", title: tab.segmentName, label: tab.segmentName, tint: nil)
+    }
+
+    private init(symbol: String, title: String, label: String, tint: UIColor?) {
+        (self.symbol, self.title, self.label, self.tint) = (symbol, title, label, tint)
+    }
+
     init?(_ tab: NodeView) {
         // A native tab's face, from the kernel; its tint its accent
         // (LLP 1069.011.000 D4).
@@ -140,9 +150,8 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
     private weak var adoptedList: NodeView?
     /// The last projection decision journaled per tablist, so each is said once.
     private var decisions: [UInt32: String] = [:]
-    /// The tablists and radio groups told, once each, that they show neither a segmented control nor a tab bar: a
-    /// report of no size withdraws the control's height the kernel gives a group it takes for one (`segment_size`).
-    private var declined: Set<UInt32> = []
+    /// What the kernel decides UIKit draws for each group it draws a control for (`take`).
+    private var groups: [UInt32: SegmentGroup] = [:]
     /// LLP 1080.001 D3: the bar or control standing in for a tablist, the
     /// tabs hidden for it, and the tablist hidden for a tab container's bar.
     func inspectionOwns(_ view: UIView) -> Bool { bars.values.contains { $0 === view } || controls.values.contains { $0 === view } }
@@ -196,16 +205,6 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         presenter.contextmenu(tab.id)
     }
 
-    /// A tablist's pressable tabs, or a radio group's pressable radios
-    /// (LLP 1116.004 D5.2: a value chosen from a few is the same control).
-    private func tabs(in owner: NodeView) -> [NodeView] {
-        let role = Self.member(of: owner)
-        // The committed views: one leaving keeps its place for its exit, but is no member
-        return owner.container.subviews.compactMap { $0 as? NodeView }.filter {
-            presenter.views[$0.id] === $0 && $0.isButton && $0.props["accessibilityRole"] == role && $0.handlers.contains("press")
-        }
-    }
-    static func member(of owner: NodeView) -> String { owner.props["accessibilityRole"] == "radiogroup" ? "radio" : "tab" }
     /// The chosen member: a tab `aria-selected`, a radio `aria-checked`.
     static func chosen(_ tab: NodeView) -> Bool {
         tab.props[tab.props["accessibilityRole"] == "radio" ? "accessibilityChecked" : "accessibilitySelected"] == "true"
@@ -339,10 +338,8 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         let segments = (0..<control.numberOfSegments).map { "\(control.titleForSegment(at: $0) ?? "")|\(control.imageForSegment(at: $0)?.size ?? .zero)|\(control.widthForSegment(at: $0))" }
         let t = control.traitCollection
         let source = "\(segments)|\(fonts)|\(t.preferredContentSizeCategory.rawValue)|\(t.legibilityWeight.rawValue)"
-        // A hatch's own look (a background image, a divider) sizes it too:
-        // such a control is measured every time, as before.
-        let customized = control.backgroundImage(for: .normal, barMetrics: .default) != nil
-            || control.dividerImage(forLeftSegmentState: .normal, rightSegmentState: .normal, barMetrics: .default) != nil
+        // A hatch's own look sizes it too: such a control is measured every time
+        let customized = Self.customized(control)
         if !customized, let known = naturals[id], known.source == source { return known.size }
         // As equal segments: the width they fit in before the control
         // apportions a narrower box by their content (`sync`).
@@ -354,20 +351,15 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         return size
     }
 
+    /// Report what layout cannot know of `owner`'s control: a tab bar's height, as it spans the box and takes the
+    /// bottom safe area where it sits there, and a segmented control's that a hatch's look (a background image, a
+    /// divider) sizes. UIKit's own segmented control is the height the kernel measured for its control size
+    /// (`SegmentedMeasureCache`) and reports nothing; one a hatch's look no longer sizes withdraws its report.
     private func measure(_ owner: NodeView, _ control: UIView) {
         guard bars[owner.id] === control || controls[owner.id] === control, presenter.views[owner.id] === owner else { return }
-        var size: CGSize
-        if control is UISegmentedControl {
-            // Its own height, at any width of the box: its height does not
-            // follow that width, so a resize does not remeasure. Its width
-            // is the narrowest it can be (LLP 1116.004 D2), the tablist's
-            // automatic minimum: none, as UIKit fits its segments to any
-            // box, so a row's other parts never push it past the row's edge
-            // (unit-converter: four text tabs overflowed a grouped row by
-            // the hidden tabs' own widths). It fills the content box: the
-            // runtime adds the group's padding and border around it
-            // (`segmented::apply_size`).
-            size = CGSize(width: 1, height: height(owner, control as! UISegmentedControl))
+        var size: CGSize?
+        if let control = control as? UISegmentedControl {
+            size = Self.customized(control) ? CGSize(width: 1, height: height(owner, control)) : nil
         } else {
             let box = owner.contentBox()
             guard box.width > 0 else { return }
@@ -378,10 +370,16 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             let bar = control.sizeThatFits(CGSize(width: box.width, height: 0)).height
             size = CGSize(width: 1, height: max(0, bar - (owner.layoutBounds.height - box.height)))
         }
-        guard size.width.isFinite, size.height.isFinite, size.height >= 0 else { return }
+        if let size, !(size.width.isFinite && size.height.isFinite && size.height >= 0) { return }
         guard sizes[owner.id] != size else { return }
         sizes[owner.id] = size
         presenter.queueIntrinsicSize(owner, generation: owner.loadGeneration, size)
+    }
+
+    /// Whether a hatch gave `control` a look of its own that sizes it: a background image or a divider.
+    private static func customized(_ control: UISegmentedControl) -> Bool {
+        control.backgroundImage(for: .normal, barMetrics: .default) != nil
+            || control.dividerImage(forLeftSegmentState: .normal, rightSegmentState: .normal, barMetrics: .default) != nil
     }
 
     /// Hide the authored tabs the control stands in for, remembering how
@@ -481,59 +479,43 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         presenter.press(tab.id)
     }
 
+    /// What the kernel decides UIKit draws for each tablist and radio group a batch says changed (`Batch.segmentGroups`),
+    /// taken before the batch's ops apply: `sync` draws exactly that, and the kernel has laid each group out for it.
+    func take(_ said: [SegmentGroup]) {
+        for group in said { groups[group.id] = group.kind == nil ? nil : group }
+    }
+
     func sync() {
         #if DEBUG
         syncCount += 1
         #endif
-        // @ref LLP 1039 D6 — only explicit vertical tablists opt out; ignore invalid ARIA values.
-        // A tablist whose place a tab container's bar takes is the container's
-        // (LLP 1075.003 §3.7): it is hidden, and projects nothing of its own.
-        // A radio group of two or more radios is the same segmented control
-        // (LLP 1116.004 D5.2); it is never a tab bar. A written `appearance:
-        // none` keeps either one's authored tabs or radios.
-        let tablists = presenter.carrying("role:tablist").filter { $0.props["accessibilityRole"] == "tablist" && SegmentGroups.owns($0) }
-        let radiogroups = presenter.carrying("role:radiogroup").filter { $0.props["accessibilityRole"] == "radiogroup" && SegmentGroups.owns($0) }
-        let owners = tablists.filter {
-            $0.props["accessibilityOrientation"] != "vertical" && !presenter.navigationAdopts(tablist: $0) && !presenter.navigationScopes(tablist: $0) &&
-                !($0.wrote("appearance") && $0.style["appearance"]?.string == "none")
-        } + radiogroups.filter {
-            $0.props["accessibilityOrientation"] != "vertical" && !($0.wrote("appearance") && $0.style["appearance"]?.string == "none")
-        }
-        // One tablist at most (`NavigationHost.adoptedTablist`), known by its view: after a restart the
-        // new tablist has the old one's id. The old one is shown again only while the presenter holds it:
-        // a leaving view keeps its look until its exit ends.
+        // A tablist whose place a tab container's bar takes is the container's (LLP 1075.003 §3.7), and a search
+        // bar's scope bar takes a filter: either is hidden, and draws nothing of its own. One tablist at most is
+        // adopted (`NavigationHost.adoptedTablist`), known by its view: after a restart the new tablist has the old
+        // one's id. The old one is shown again only while the presenter holds it: a leaving view keeps its look until
+        // its exit ends.
         let adopted = presenter.carrying("role:tablist").first { presenter.navigationAdopts(tablist: $0) }
         if adopted !== adoptedList {
             if let old = adoptedList, presenter.views[old.id] === old { old.hiddenByHost = false }
             adopted?.hiddenByHost = true
             adoptedList = adopted
         }
-        let live = Set(owners.map(\.id))
-        for id in Array(controls.keys) + Array(bars.keys) where !live.contains(id) { restore(owner: id) }
-        for id in Array(decisions.keys) where !live.contains(id) { decisions.removeValue(forKey: id) }
-        for owner in owners {
-            let tabs = tabs(in: owner)
-            let radios = Self.member(of: owner) == "radio"
-            let faces = radios ? [] : tabs.compactMap(TabBarFace.init)
-            if tabs.count > 1, faces.count == tabs.count {
-                owner.accessibilityTraits.remove(.tabBar)
+        var drawn = Set<UInt32>()
+        for group in Array(groups.values) {
+            guard let owner = presenter.views[group.id] else { groups[group.id] = nil; continue }
+            let claimed = owner.props["accessibilityRole"] == "tablist" && (presenter.navigationAdopts(tablist: owner) || presenter.navigationScopes(tablist: owner))
+            // Its members by their ids, wherever their views are
+            let tabs = group.members.compactMap { presenter.views[$0] }
+            guard !claimed, tabs.count == group.members.count else { continue }
+            drawn.insert(owner.id)
+            owner.accessibilityTraits.remove(.tabBar)
+            if group.kind == .tabBar {
                 decide(owner, "projected to UITabBar (\(tabs.count) items)")
                 for tab in tabs { tab.rejectNativeActiveProperties(on: "UITabBarItem") }
-                project(owner, tabs, faces)
+                project(owner, tabs, tabs.map(TabBarFace.of))
                 continue
             }
             removeBar(owner: owner.id)
-            // Authored tabs a segment cannot show stay as authored, and the
-            // tablist tells VoiceOver it is a tab bar (LLP 1035.001 D10).
-            let unshown = tabs.first { $0.segmentFace == nil }
-            if tabs.count <= 1 || unshown != nil {
-                restore(owner: owner.id)
-                if !radios { owner.accessibilityTraits.insert(.tabBar) }
-                let member = radios ? "radio" : "tab"
-                decide(owner, unshown.map { "kept as authored: \(member) #\($0.id) is not one image or its label alone, which a segment cannot show" } ?? "kept as authored: fewer than two pressable \(member)s")
-                continue
-            }
-            owner.accessibilityTraits.remove(.tabBar)
             decide(owner, "projected to UISegmentedControl (\(tabs.count) segments)")
             for tab in tabs { tab.rejectNativeActiveProperties(on: "UISegmentedControl") }
             adopt(owner, tabs)
@@ -548,20 +530,20 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             owner.moveOrPlace(new: new) { place(owner) }
             if shown, let control = controls[owner.id] { choose(control, tabs) }
         }
-        decline(tablists + radiogroups)
+        for id in Array(controls.keys) + Array(bars.keys) where !drawn.contains(id) { restore(owner: id) }
+        for id in Array(decisions.keys) where !drawn.contains(id) { decisions.removeValue(forKey: id) }
+        // A tablist UIKit draws no control for keeps its authored tabs and tells VoiceOver it is a tab bar
+        // (LLP 1035.001 D10)
+        for tablist in presenter.carrying("role:tablist") where !drawn.contains(tablist.id) && Self.kept(tablist) && tablist !== adopted {
+            tablist.accessibilityTraits.insert(.tabBar)
+        }
     }
 
-    /// Report no size, once, for each of `groups`, the tablists and radio groups, that shows neither a segmented
-    /// control nor a tab bar (`declined`).
-    private func decline(_ groups: [NodeView]) {
-        declined.formIntersection(groups.map(\.id))
-        for group in groups {
-            if controls[group.id] != nil || bars[group.id] != nil {
-                declined.remove(group.id)
-            } else if declined.insert(group.id).inserted {
-                presenter.queueIntrinsicSize(group, generation: group.loadGeneration, nil)
-            }
-        }
+    /// Whether `tablist` is one the kernel can draw as a control and kept its tabs as authored: not vertical, and
+    /// with no written `appearance: none` (LLP 1039 D6).
+    private static func kept(_ tablist: NodeView) -> Bool {
+        tablist.props["accessibilityRole"] == "tablist" && SegmentGroups.owns(tablist) && tablist.props["accessibilityOrientation"] != "vertical"
+            && !(tablist.wrote("appearance") && tablist.style["appearance"]?.string == "none")
     }
 
     /// `owner`'s segmented control, made if it has none, for `tabs`: its segments and its state, its choice too where
@@ -716,7 +698,7 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
 
     func forgetReports() {
         sizes.removeAll()
-        declined.removeAll()
+        groups.removeAll()
         presenter.intrinsicSizes.removeAll { $0.view.map(SegmentGroups.owns) ?? true }
     }
 
@@ -735,7 +717,7 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         sizes.removeAll()
         naturals.removeAll()
         decisions.removeAll()
-        declined.removeAll()
+        groups.removeAll()
     }
 }
 #endif

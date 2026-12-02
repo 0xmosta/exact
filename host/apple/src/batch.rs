@@ -26,8 +26,7 @@ pub struct Batch {
     pub(crate) ops: Vec<String>,
     /// The first frame updates the native views left by the previous runner.
     pub(crate) replaces_tree: bool,
-    /// The views this batch creates: each starts at its presentation's
-    /// identity (`Host::present`).
+    /// The views this batch creates: each starts at its presentation's identity (`Host::present`).
     created: std::collections::HashSet<u32>,
     /// The properties this batch presents of a view it creates: one
     /// presented away from identity is no longer at it.
@@ -35,8 +34,7 @@ pub struct Batch {
     /// What moves changes place or size (`Engine::spatial`): the display
     /// link asks for the panel's full rate (LLP 1061 D4).
     pub spatial: bool,
-    /// A frame task wants each display frame (LLP 1073 D5): the display
-    /// link runs and each tick is `exact_frame`.
+    /// A frame task wants each display frame (LLP 1073 D5): the display link runs and each tick is `exact_frame`.
     pub frames: bool,
     /// The lists whose rows the layout after a runner commit moved, `"rides":[…]`:
     /// each of their rows moves from where it showed (`Host::emit_rides`).
@@ -88,20 +86,18 @@ pub struct Batch {
     pub window_state: Option<String>,
     /// Topics this batch's durable writes announced to other sessions (LLP 1030.004 D2).
     pub announced: Vec<String>,
-    /// Whether a displayed element holds the wake lock, when that changed
-    /// (`Host::wakelock_moved`, LLP 1125 D11).
+    /// Whether a displayed element holds the wake lock, when that changed (`Host::wakelock_moved`, LLP 1125 D11).
     pub wakelock: Option<bool>,
-    /// The session's orientation lock, JSON, when it changed
-    /// (`Host::orientation_moved`, LLP 1133.029 D3).
+    /// The session's orientation lock, JSON, when it changed (`Host::orientation_moved`, LLP 1133.029 D3).
     pub orientationlock: Option<String>,
-    /// Whether the app must finish work an answer started, when that
-    /// changed (`Host::finish_moved`).
+    /// Whether the app must finish work an answer started, when that changed (`Host::finish_moved`).
     pub must_finish: Option<bool>,
     /// Whether any mounted element holds warm OTA replacement (`Host::delivery_hold_moved`).
     pub delivery_hold: Option<bool>,
-    /// Every navigation root's tabs, a JSON array, when they changed
-    /// (`Host::navigation_shapes`, LLP 1115.001 D11).
+    /// Every navigation root's tabs, a JSON array, when they changed (`Host::navigation_shapes`, LLP 1115.001 D11).
     pub root_tabs: Option<String>,
+    /// Each changed UIKit tablist or radio group control, as the kernel decides it (`Kernel::take_apple_groups`).
+    pub segment_groups: Option<String>,
     /// Each Mac route’s full-height trailing aside, when those panes change.
     pub route_inspectors: Option<String>,
 }
@@ -467,6 +463,7 @@ impl Batch {
             && self.must_finish.is_none()
             && self.delivery_hold.is_none()
             && self.root_tabs.is_none()
+            && self.segment_groups.is_none()
             && self.route_inspectors.is_none()
     }
 
@@ -1226,6 +1223,9 @@ impl Batch {
         }
         if let Some(tabs) = &self.root_tabs {
             let _ = write!(s, ",\"rootTabs\":{tabs}");
+        }
+        if let Some(groups) = &self.segment_groups {
+            let _ = write!(s, ",\"segmentGroups\":{groups}");
         }
         for (key, srcs) in [
             ("canvasImages", &self.images),
