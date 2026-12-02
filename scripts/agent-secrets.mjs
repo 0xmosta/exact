@@ -117,13 +117,14 @@ export function withSeedTempFile(payload, stage) {
   try { return stage(file); } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-/** Clean up a per-test scratch store on hosts whose store lives outside `storeBase` (LLP 1018.000 D3). */
+/** Clean up a drive's scratch store on hosts whose store lives outside `storeBase` (LLP 1018.000 D3). A simulator's
+ * is in the app's data container, or in its App Group's when the build has one (host/apple `app_dirs`). */
 export function cleanRemoteStore({ host, appId, store, env = process.env, udid = null, serial = null, apk = false }) {
   if (!store || !appId || /[\\/]|\.\./.test(store)) return;
   if (host === 'ios' && udid) {
-    const c = spawnSync('xcrun', ['simctl', 'get_app_container', udid, appId, 'data'], { encoding: 'utf8', timeout: 5000 });
-    const root = c.status === 0 ? c.stdout.trim() : '';
-    if (root) rmSync(resolve(root, 'Library/Caches/exact', appId, 'agent', store), { recursive: true, force: true });
+    const containers = (kind) => { const c = spawnSync('xcrun', ['simctl', 'get_app_container', udid, appId, kind], { env, encoding: 'utf8', timeout: 5000 }); return c.status === 0 ? c.stdout.trim().split('\n') : []; };
+    // `groups` lists each as `<group id>\t<path>`.
+    for (const root of [...containers('data'), ...containers('groups').map((line) => line.split('\t')[1])]) if (root) rmSync(resolve(root, 'Library/Caches/exact', appId, 'agent', store), { recursive: true, force: true });
     return;
   }
   if (host === 'android' && !apk && serial) {

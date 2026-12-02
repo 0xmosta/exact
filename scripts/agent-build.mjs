@@ -80,6 +80,17 @@ export function macSandboxed(app) {
   try { return /<key>com\.apple\.security\.app-sandbox<\/key>\s*<true\/>/.test(JSON.parse(readFileSync(receiptPath('macos', app), 'utf8')).entitlements ?? ''); } catch { return false; }
 }
 
+/** The App Group the macOS build a drive of `app` launches keeps its files in, or null: its `ExactAppGroup`, which a
+ * widget build signed with a team carries (LLP 1126.001 WP16) and the host reads (`WidgetContainer`). `EXACT_MAC_BIN`
+ * names the binary a drive launches instead, in its own bundle or in none. */
+export function macAppGroup(app, env = process.env) {
+  try {
+    const bundle = env.EXACT_MAC_BIN ? resolve(env.EXACT_MAC_BIN, '../../..') : appleArtifacts(app).bundle;
+    const read = spawnSync('plutil', ['-extract', 'ExactAppGroup', 'raw', '-o', '-', resolve(bundle, 'Contents/Info.plist')], { encoding: 'utf8' });
+    return read.status === 0 && read.stdout.trim() || null;
+  } catch { return null; }
+}
+
 /** The receipt of the build a drive of `app` on `host` (`ios`, else macOS) launches, or undefined without one. */
 export function receiptPath(host, app, { sample = false } = {}) {
   if (host === 'ios') {

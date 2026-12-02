@@ -3,17 +3,37 @@
 // host sections (D2, D3); 7a, `layout agree` (LLP 1080.001 D5) at the drive's
 // settled points; and the pooling drive on Carousel's virtualized feed.
 import { render } from './agent-inspect.mjs';
-import { pollUntil } from './agent-launch.mjs';
+import { macAppGroup, macSandboxed } from './agent-build.mjs';
+import { driveStore, pollUntil, removeDriveStore } from './agent-launch.mjs';
+import { cleanRemoteStore } from './agent-secrets.mjs';
+import { storeBase } from './agent-test.mjs';
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { HOST_DEV, resolveApp } from './app.mjs';
 
 const byTestId = (t, id) => t.nodes.find((n) => n.props.testId === id);
 const box = (l, id) => l.nodes.find((n) => n.testId === id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The app drive's scratch store: `open`'s `options` for it, and `remove`, which deletes it after the close, given
+ * the session when one opened. Every app gets one, because a host refuses a drive's storage without it and the smoke
+ * fails on the refusal's journal line. On the web, macOS and Linux each run names its own, so two smokes of one app
+ * on a machine share nothing. An iOS device runs one drive at a time, and the driver cannot delete a phone's store:
+ * there the name is fixed and the store emptied at launch, as `runTests` names its own, so runs cannot pile up. */
+export function appDriveStore(app, host, env = process.env) {
+  const name = `smoke-${randomUUID()}`;
+  if (host === 'web') return { options: { storage: name, env: { EXACT_AGENT_EPHEMERAL_PORT: '1' } }, remove: async () => {
+    const store = driveStore(app, name, env);
+    if (!await removeDriveStore(store, name)) console.error(`kept ${store.profile}: its Chrome did not confirm its exit`);
+  } };
+  const base = storeBase(app.id, host, env, env.HOME || homedir(), host === 'macos' && macSandboxed(app), host === 'macos' ? macAppGroup(app) : null);
+  if (base) return { options: { storage: name }, remove: async () => rmSync(resolve(base, name), { recursive: true, force: true }) };
+  return { options: { storage: 'smoke', env: { EXACT_AGENT_STORAGE_FRESH: '1' } }, remove: async (s) => cleanRemoteStore({ host, appId: app.id, store: 'smoke', udid: s?.carrier?.udid }) };
+}
 
 export function webSmokeBuild(app, appOnly) {
   const root = resolve(import.meta.dir, '..'), dir = mkdtempSync(resolve(tmpdir(), 'exact-smoke-web-'));
