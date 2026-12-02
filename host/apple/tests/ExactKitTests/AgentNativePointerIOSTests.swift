@@ -165,6 +165,57 @@ final class AgentNativePointerIOSTests: XCTestCase {
         XCTAssertNil(reply["error"], "\(reply)")
         XCTAssertEqual(events, ["1:down", "1:up", "3:press"])
     }
+
+    /// A tab bar places its items in its own room, so a tab is judged at its
+    /// item: one whose hidden box is laid out past the window is tapped
+    /// there, and one whose bar is off the window is refused.
+    func testATabIsTappedWhereItsTabBarShowsItsItem() throws {
+        var ops: [[String: Any]] = [
+            ["op": "create", "id": 1, "kind": "view", "handlers": ["pointerdown", "pointerup"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["accessibilityRole": "tablist"]],
+        ]
+        let tabs = [(id: 3, symbol: "house", title: "Home"), (id: 6, symbol: "star", title: "Saved"), (id: 9, symbol: "gear", title: "Settings")]
+        for tab in tabs {
+            ops += [
+                ["op": "create", "id": tab.id, "kind": "button", "props": ["accessibilityRole": "tab"], "handlers": ["press"]],
+                ["op": "create", "id": tab.id + 1, "kind": "image", "props": ["imageSource": "symbol:sf/\(tab.symbol)", "symbolName": tab.symbol]],
+                ["op": "create", "id": tab.id + 2, "kind": "text", "props": ["text": tab.title]],
+                ["op": "children", "id": tab.id, "ids": [tab.id + 1, tab.id + 2]],
+            ]
+        }
+        ops += [
+            ["op": "children", "id": 2, "ids": tabs.map(\.id)], ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 300.0, "w": 400.0, "h": 83.0],
+        ]
+        // Each tab as wide as its symbol beside its label: the third begins past the window's 400 points.
+        for (index, tab) in tabs.enumerated() {
+            ops.append(["op": "frame", "id": tab.id, "x": 250.0 * Double(index), "y": 0.0, "w": 250.0, "h": 83.0])
+        }
+        let agent = mount(ops), p = session.presenter, tab = try XCTUnwrap(p.views[9]), own = agent.box(tab)
+        XCTAssertFalse(p.reach(of: tab).contains(CGPoint(x: own.midX, y: own.midY)), "the tab's own box is past the window")
+        var samples: [PointerSample] = [], pressed: [UInt32] = []
+        p.onPointer = { _, _, sample in samples.append(sample) }
+        p.onPress = { pressed.append($0) }
+        let reply = agent.tap(["id": 9])
+        XCTAssertNil(reply["error"], "\(reply)")
+        XCTAssertEqual(pressed, [9])
+        guard case .success(let item)? = agent.tablistBarItem(tab) else { return XCTFail("the tab bar shows no item for the third tab") }
+        let drawn = agent.box(item), middle = p.client(agent.windowPoint(CGPoint(x: drawn.midX, y: drawn.midY)))
+        XCTAssertEqual(samples.count, 2)
+        for sample in samples {
+            XCTAssertEqual(sample.clientX, Double(middle.x), accuracy: 0.01)
+            XCTAssertEqual(sample.clientY, Double(middle.y), accuracy: 0.01)
+        }
+        // A bar moved off the window shows no item to tap, wherever the tab's own box then lies.
+        p.apply(wireBatch([["op": "frame", "id": 2, "x": -450.0, "y": 300.0, "w": 400.0, "h": 83.0]]))
+        window.layoutIfNeeded()
+        let moved = agent.box(tab)
+        XCTAssertTrue(p.reach(of: tab).contains(CGPoint(x: moved.midX, y: moved.midY)), "the tab's own box is now inside the window")
+        pressed = []
+        XCTAssertEqual(agent.tap(["id": 9])["error"] as? String, "tap #9: its tab bar is not shown")
+        XCTAssertEqual(pressed, [])
+    }
 }
 final class AgentGroupedPointerIOSTests: GroupedListFixture {
     func testADisabledRowIsNotReportedAsChangedDuringPointerHandlers() throws {

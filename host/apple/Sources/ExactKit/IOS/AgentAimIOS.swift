@@ -104,6 +104,17 @@ extension Agent {
         #endif
     }
 
+    /// For a tab whose tablist is drawn as a tab bar (LLP 1059), the bar's item for it, or why the bar
+    /// shows none; nil for any other node.
+    func tablistBarItem(_ node: NodeView) -> Result<UIView, AimRefusal>? {
+        #if os(iOS)
+        guard node.props["accessibilityRole"] == "tab", let (bar, item) = presenter.segments.barItem(of: node) else { return nil }
+        return presentedTabItem(item, in: bar)
+        #else
+        return nil
+        #endif
+    }
+
     #if os(iOS)
     func presentedTabItem(_ item: UITabBarItem, in bar: UIView?, controller: UITabBarController? = nil) -> Result<UIView, AimRefusal> {
         guard let bar = RouteGeometry.shownBar(bar) else { return .failure(AimRefusal(why: "its tab bar is not shown")) }
