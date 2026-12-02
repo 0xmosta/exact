@@ -629,8 +629,10 @@ pub trait TextMeasurer {
     }
 
     /// Native button border-box size, including its platform chrome and
-    /// authored content insets (LLP 1069.011.001 D11). None preserves the
-    /// default size / set_intrinsic_size path for existing hosts.
+    /// authored content insets (LLP 1069.011.001 D11). `None` preserves the
+    /// default size / `set_intrinsic_size` path for hosts that decline native
+    /// measurement; both `Some` (when non-provisional) and `None` answers are
+    /// cached as stable for an equal `(request, measure_revision)` (LLP 1208.000 D1.3).
     fn button_measure(
         &mut self,
         _request: &crate::ButtonMeasureRequest,

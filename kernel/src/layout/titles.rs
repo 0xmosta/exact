@@ -1,5 +1,5 @@
 //! The neutral route title's `1lh` is measured by the host, including an
-//! empty title and `line-height: normal` (host/web/neutral.css).
+//! empty title and `line-height: normal` (host/web/neutral.css; LLP 1208.000 D3).
 use super::*;
 
 impl LayoutTree {
@@ -8,16 +8,69 @@ impl LayoutTree {
         root: NodeId,
         arena: &NodeArena,
         measurer: &mut dyn TextMeasurer,
+        node_for: &dyn Fn(u32) -> Option<NodeId>,
     ) -> Result<(), LayoutError> {
-        if self.neutral_titles.is_empty()
-            && (crate::style::metrics::column() != crate::style::metrics::Column::Neutral
-                || !arena.has_prop(crate::PropId::AccessibilityHeadingLevel))
+        self.prepare_titles_for_column(
+            root,
+            arena,
+            measurer,
+            node_for,
+            crate::style::metrics::column(),
+        )
+    }
+
+    pub(super) fn prepare_titles_for_column(
+        &mut self,
+        root: NodeId,
+        arena: &NodeArena,
+        measurer: &mut dyn TextMeasurer,
+        node_for: &dyn Fn(u32) -> Option<NodeId>,
+        column: crate::style::metrics::Column,
+    ) -> Result<(), LayoutError> {
+        #[cfg(test)]
         {
+            self.probes.title_visits = 0;
+        }
+        let neutral = column == crate::style::metrics::Column::Neutral;
+        if self.neutral_titles.is_empty()
+            && (!neutral || (arena.heading_slots.is_empty() && self.raw_leaves.is_empty()))
+        {
+            #[cfg(any(debug_assertions, test))]
+            self.shadow_check_titles(arena);
             return Ok(());
         }
+        let mut seen = IdSet::default();
+        let mut candidates = Vec::new();
+        if neutral {
+            for &slot in &arena.heading_slots {
+                if let Some(node) = node_for(slot).filter(|n| self.slots.get(n) == Some(&slot)) {
+                    if seen.insert(node) {
+                        candidates.push((node, slot));
+                    }
+                }
+            }
+            for &node in &self.raw_leaves {
+                if seen.insert(node) {
+                    if let Some(&slot) = self.slots.get(&node) {
+                        candidates.push((node, slot));
+                    }
+                }
+            }
+        }
+        for &node in &self.neutral_titles {
+            if seen.insert(node) {
+                if let Some(&slot) = self.slots.get(&node) {
+                    candidates.push((node, slot));
+                }
+            }
+        }
         let mut styles = Vec::new();
-        for (&node, &slot) in &self.slots {
-            let title = arena.neutral_header_title(slot);
+        for (node, slot) in candidates {
+            #[cfg(test)]
+            {
+                self.probes.title_visits += 1;
+            }
+            let title = arena.neutral_header_title_in(slot, column);
             if !title && !self.neutral_titles.contains(&node) {
                 continue;
             }
@@ -76,14 +129,41 @@ impl LayoutTree {
             }
             styles.push((node, title, style));
         }
+        let mut removed = false;
         for (node, title, style) in styles {
             if title {
                 self.neutral_titles.insert(node);
-            } else {
-                self.neutral_titles.remove(&node);
+            } else if self.neutral_titles.remove(&node) {
+                removed = true;
             }
             self.set_style(node, style);
         }
+        if removed {
+            fields::shrink_set_if_sparse(&mut self.neutral_titles);
+        }
+        #[cfg(any(debug_assertions, test))]
+        self.shadow_check_titles(arena);
         Ok(())
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    fn shadow_check_titles(&self, arena: &NodeArena) {
+        if self.slots.len() > 512 || arena.live_count() > 512 {
+            return;
+        }
+        let expected: IdSet<u32> = arena
+            .iter_live()
+            .filter(|&slot| {
+                arena.node_type(slot) == NodeType::Text
+                    && arena
+                        .props(slot)
+                        .get(crate::PropId::AccessibilityHeadingLevel)
+                        == Some(&crate::PropValue::Int(1))
+            })
+            .collect();
+        assert_eq!(
+            arena.heading_slots, expected,
+            "arena.heading_slots diverged from live level-1 Text headings"
+        );
     }
 }

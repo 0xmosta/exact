@@ -65,10 +65,29 @@ pub(super) fn same_reach(
 
 impl Changes {
     pub(super) fn clear(&mut self) {
-        self.before.clear();
-        self.made.clear();
-        self.repositioned.clear();
-        self.dirtied.clear();
+        const CAP: usize = 64;
+        if self.before.capacity() > CAP {
+            self.before = IdMap::default();
+        } else {
+            self.before.clear();
+        }
+        for set in [&mut self.made, &mut self.repositioned, &mut self.dirtied] {
+            if set.capacity() > CAP {
+                *set = IdSet::default();
+            } else {
+                set.clear();
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn scratch_capacity(&self) -> usize {
+        self.before.capacity()
+            + self.made.capacity()
+            + self.repositioned.capacity()
+            + self.dirtied.capacity()
+            + self.resized.capacity()
+            + self.resizing.capacity()
     }
 }
 

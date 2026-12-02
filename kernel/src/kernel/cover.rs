@@ -201,6 +201,9 @@ impl Kernel {
             r.within(&self.arena, slot);
         }
         if let Some(layout) = self.layout.as_deref_mut() {
+            if let Some(tree) = layout.tree() {
+                tree.observe_button_edit(&self.arena, slot);
+            }
             for &row in self.arena.children(slot) {
                 crate::grouped::restyle(&self.arena, layout, row);
             }

@@ -154,6 +154,7 @@ fn content_tabs_are_segments_on_the_painted_looks() {
         assert_eq!(k.button_face_style(2).unwrap().segment, None);
     }
     gaining_a_navigation_key_restyles_tabs_behind_the_new_boundary();
+    material_radiogroup_image_rendering_and_keyed_tablist_detach();
 }
 
 fn gaining_a_navigation_key_restyles_tabs_behind_the_new_boundary() {
@@ -287,5 +288,427 @@ fn same_segments(mounted: &Kernel, fresh: &Kernel) {
             "equal columns: {first:?} {last:?}"
         );
         assert_eq!(last.x, first.x + first.width - 1., "shared outline");
+    }
+}
+
+/// Whole-request button measurer for integration tests (LLP 1208.000 D5.4).
+struct SegmentDigestMeasurer(exact_kernel::MonospaceMeasurer);
+
+impl exact_kernel::TextMeasurer for SegmentDigestMeasurer {
+    fn measure(
+        &mut self,
+        request: &exact_kernel::TextMeasureRequest<'_>,
+    ) -> exact_kernel::TextMetrics {
+        self.0.measure(request)
+    }
+
+    fn button_measure(
+        &mut self,
+        request: &exact_kernel::ButtonMeasureRequest,
+    ) -> Option<exact_kernel::ButtonMeasure> {
+        let mut h = 0xcbf29ce484222325u64;
+        for b in format!("{request:?}").bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        Some(exact_kernel::ButtonMeasure {
+            width: 56.0 + ((h & 0x03FF) as f32) * 0.05,
+            height: 36.0 + (((h >> 10) & 0x00FF) as f32) * 0.05,
+            provisional: false,
+        })
+    }
+}
+
+fn style_patch(id: u32, rows: &[(exact_kernel::StyleId, &str)]) -> Op {
+    let mut patch = exact_kernel::StyleProps::default();
+    for &(row, value) in rows {
+        patch
+            .set_dynamic(row, &exact_kernel::StyleValue::Text(value.into()))
+            .unwrap();
+    }
+    patch.written = patch.mask;
+    Op::SetStyle {
+        id,
+        patch: Box::new(patch),
+    }
+}
+
+fn assert_all_match_fresh(mounted: &mut Kernel, log: &[Vec<Op>], root: u32, label: &str) {
+    let offer = exact_kernel::Offer::definite(400.0, 600.0);
+    mounted.compute_layout(root, offer).unwrap();
+    let mut fresh = Kernel::on_demand(Box::new(SegmentDigestMeasurer(
+        exact_kernel::MonospaceMeasurer::default(),
+    )));
+    for (i, batch) in log.iter().enumerate() {
+        fresh.apply(0, i as u64 + 1, batch).unwrap();
+    }
+    fresh.compute_layout(root, offer).unwrap();
+    // Walk only nodes reachable from `root` for frame equality (detached orphans retain historical
+    // arena frames until reattached); compare button_face_style across every live node.
+    let mut stack = vec![root];
+    let mut attached = Vec::new();
+    while let Some(id) = stack.pop() {
+        attached.push(id);
+        if let Some(node) = mounted.node(id) {
+            stack.extend(node.children().iter().copied());
+        }
+    }
+    for id in attached {
+        let (a, b) = (mounted.node(id).unwrap(), fresh.node(id).unwrap());
+        assert!(
+            a.frame.bits_eq(b.frame),
+            "{label}: node {id} frame {:?} != {:?}",
+            a.frame,
+            b.frame
+        );
+    }
+    for id in [1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 20, 30, 31] {
+        if mounted.node(id).is_some() {
+            assert_eq!(
+                mounted.button_face_style(id),
+                fresh.button_face_style(id),
+                "{label}: node {id} button_face_style"
+            );
+        }
+    }
+}
+
+/// Covers Material `radiogroup` raster `image-rendering: auto -> pixelated` (both direct
+/// on `Image` and inherited from button/group) and attaching/detaching a keyed route holding
+/// a `tablist` on both `Material` and `Neutral` (LLP 1208.000 D1.2, D5.4).
+fn material_radiogroup_image_rendering_and_keyed_tablist_detach() {
+    use exact_kernel::StyleId;
+
+    // 1. Material radiogroup: raster image-rendering direct + inherited from button + inherited from group.
+    metrics::set_column(Column::Material);
+    for (case, target_id) in [
+        ("direct-image", 3),
+        ("inherited-button", 2),
+        ("inherited-group", 1),
+    ] {
+        let mut k = Kernel::new(Box::new(SegmentDigestMeasurer(
+            exact_kernel::MonospaceMeasurer::default(),
+        )));
+        let mut log: Vec<Vec<Op>> = Vec::new();
+        let init = vec![
+            Op::CreateView {
+                id: 10,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            prop(1, PropId::AccessibilityRole, "radiogroup"),
+            // Radio 1 (id=2): raster Image (id=3)
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::Control,
+            },
+            prop(2, PropId::Type, "button"),
+            prop(2, PropId::AccessibilityRole, "radio"),
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            prop(3, PropId::ImageSource, "https://example.invalid/icon.png"),
+            Op::SetChildren {
+                id: 2,
+                children: vec![3],
+            },
+            // Radio 2 (id=5): Text (id=6)
+            Op::CreateView {
+                id: 5,
+                node_type: NodeType::Control,
+            },
+            prop(5, PropId::Type, "button"),
+            prop(5, PropId::AccessibilityRole, "radio"),
+            Op::CreateView {
+                id: 6,
+                node_type: NodeType::Text,
+            },
+            prop(6, PropId::Text, "List"),
+            Op::SetChildren {
+                id: 5,
+                children: vec![6],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 5],
+            },
+            Op::SetChildren {
+                id: 10,
+                children: vec![1],
+            },
+            Op::AttachRoot { id: 10 },
+        ];
+        k.apply(0, 1, &init).unwrap();
+        log.push(init);
+        assert_all_match_fresh(&mut k, &log, 10, &format!("{case} initial"));
+        assert_eq!(
+            k.button_face_style(5).unwrap().segment,
+            Some(SegmentPlace::Last)
+        );
+
+        // Flip image-rendering to pixelated: must invalidate sibling radio 5's segment_place and group grid!
+        let pix = vec![style_patch(
+            target_id,
+            &[(StyleId::ImageRendering, "pixelated")],
+        )];
+        k.apply(0, 2, &pix).unwrap();
+        log.push(pix);
+        assert_all_match_fresh(&mut k, &log, 10, &format!("{case} pixelated"));
+        assert_eq!(
+            k.button_face_style(5).unwrap().segment,
+            None,
+            "{case}: sibling must lose segment when raster image becomes pixelated"
+        );
+
+        // Flip back to auto: both radios regain segments.
+        let auto = vec![style_patch(target_id, &[(StyleId::ImageRendering, "auto")])];
+        k.apply(0, 3, &auto).unwrap();
+        log.push(auto);
+        assert_all_match_fresh(&mut k, &log, 10, &format!("{case} back to auto"));
+        assert_eq!(
+            k.button_face_style(5).unwrap().segment,
+            Some(SegmentPlace::Last)
+        );
+    }
+
+    // 1b. Material radiogroup: hiding/restoring a sole symbol Image face child (display: none)
+    // disqualifies/restores the group's grid layout and sibling segment.
+    {
+        let mut k = Kernel::new(Box::new(SegmentDigestMeasurer(
+            exact_kernel::MonospaceMeasurer::default(),
+        )));
+        let mut log: Vec<Vec<Op>> = Vec::new();
+        let init = vec![
+            Op::CreateView {
+                id: 10,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            prop(1, PropId::AccessibilityRole, "radiogroup"),
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::Control,
+            },
+            prop(2, PropId::Type, "button"),
+            prop(2, PropId::AccessibilityRole, "radio"),
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            prop(3, PropId::ImageSource, "symbol:sf/star"),
+            Op::SetChildren {
+                id: 2,
+                children: vec![3],
+            },
+            Op::CreateView {
+                id: 5,
+                node_type: NodeType::Control,
+            },
+            prop(5, PropId::Type, "button"),
+            prop(5, PropId::AccessibilityRole, "radio"),
+            Op::CreateView {
+                id: 6,
+                node_type: NodeType::Text,
+            },
+            prop(6, PropId::Text, "List"),
+            Op::SetChildren {
+                id: 5,
+                children: vec![6],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 5],
+            },
+            Op::SetChildren {
+                id: 10,
+                children: vec![1],
+            },
+            Op::AttachRoot { id: 10 },
+        ];
+        k.apply(0, 1, &init).unwrap();
+        log.push(init);
+        assert_all_match_fresh(&mut k, &log, 10, "face-child display initial");
+        assert_eq!(
+            k.button_face_style(5).unwrap().segment,
+            Some(SegmentPlace::Last)
+        );
+
+        let hide = vec![style_patch(3, &[(StyleId::Display, "none")])];
+        k.apply(0, 2, &hide).unwrap();
+        log.push(hide);
+        assert_all_match_fresh(&mut k, &log, 10, "face-child display:none");
+        assert_eq!(k.button_face_style(5).unwrap().segment, None);
+
+        let show = vec![Op::ClearStyle {
+            id: 3,
+            mask: exact_kernel::StyleMask::of(StyleId::Display),
+            written: false,
+        }];
+        k.apply(0, 3, &show).unwrap();
+        log.push(show);
+        assert_all_match_fresh(&mut k, &log, 10, "face-child display restored");
+        assert_eq!(
+            k.button_face_style(5).unwrap().segment,
+            Some(SegmentPlace::Last)
+        );
+    }
+
+    // 2. Attach & detach a keyed route (NavigationKey) holding a tablist on both Material and Neutral.
+    for column in [Column::Material, Column::Neutral] {
+        metrics::set_column(column);
+        let mut k = Kernel::new(Box::new(SegmentDigestMeasurer(
+            exact_kernel::MonospaceMeasurer::default(),
+        )));
+        let mut log: Vec<Vec<Op>> = Vec::new();
+        let init = vec![
+            Op::CreateView {
+                id: 10,
+                node_type: NodeType::View,
+            },
+            prop(10, PropId::NavigationKey, "root"),
+            // Container 20 holds tablist 1 (tabs 2, 4) and tabpanel 30.
+            Op::CreateView {
+                id: 20,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            prop(1, PropId::AccessibilityRole, "tablist"),
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::Control,
+            },
+            prop(2, PropId::Type, "button"),
+            prop(2, PropId::AccessibilityRole, "tab"),
+            prop(2, PropId::AccessibilityControls, "panel-a"),
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Text,
+            },
+            prop(3, PropId::Text, "Overview"),
+            Op::SetChildren {
+                id: 2,
+                children: vec![3],
+            },
+            Op::CreateView {
+                id: 4,
+                node_type: NodeType::Control,
+            },
+            prop(4, PropId::Type, "button"),
+            prop(4, PropId::AccessibilityRole, "tab"),
+            prop(4, PropId::AccessibilityControls, "panel-b"),
+            Op::CreateView {
+                id: 5,
+                node_type: NodeType::Text,
+            },
+            prop(5, PropId::Text, "Activity"),
+            Op::SetChildren {
+                id: 4,
+                children: vec![5],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 4],
+            },
+            Op::CreateView {
+                id: 30,
+                node_type: NodeType::View,
+            },
+            prop(30, PropId::AccessibilityRole, "tabpanel"),
+            prop(30, PropId::Id, "panel-a"),
+            Op::SetChildren {
+                id: 20,
+                children: vec![1, 30],
+            },
+            Op::SetChildren {
+                id: 10,
+                children: vec![20],
+            },
+            Op::AttachRoot { id: 10 },
+        ];
+        k.apply(0, 1, &init).unwrap();
+        log.push(init);
+        assert_all_match_fresh(
+            &mut k,
+            &log,
+            10,
+            &format!("{column:?} initial root tablist"),
+        );
+
+        // Attach a keyed route wrapper (id=12) between root 10 and container 20.
+        let attach_keyed = vec![
+            Op::CreateView {
+                id: 12,
+                node_type: NodeType::View,
+            },
+            prop(12, PropId::NavigationKey, "child-route"),
+            Op::SetChildren {
+                id: 12,
+                children: vec![20],
+            },
+            Op::SetChildren {
+                id: 10,
+                children: vec![12],
+            },
+        ];
+        k.apply(0, 2, &attach_keyed).unwrap();
+        log.push(attach_keyed);
+        assert_all_match_fresh(&mut k, &log, 10, &format!("{column:?} attach keyed route"));
+
+        // Detach keyed route 12 (orphan it) and reattach container 20 directly under root 10!
+        let detach_keyed = vec![
+            Op::SetChildren {
+                id: 10,
+                children: vec![20],
+            },
+            Op::SetChildren {
+                id: 12,
+                children: vec![],
+            },
+        ];
+        k.apply(0, 3, &detach_keyed).unwrap();
+        log.push(detach_keyed);
+        assert_all_match_fresh(&mut k, &log, 10, &format!("{column:?} detach keyed route"));
+
+        // Also test detaching the keyed container 12 WHILE it still holds tablist 1 (orphaned subtree),
+        // then reattaching 12 directly as a root!
+        let re_wrap = vec![
+            Op::SetChildren {
+                id: 12,
+                children: vec![20],
+            },
+            Op::SetChildren {
+                id: 10,
+                children: vec![12],
+            },
+        ];
+        k.apply(0, 4, &re_wrap).unwrap();
+        log.push(re_wrap);
+        assert_all_match_fresh(&mut k, &log, 10, &format!("{column:?} re-wrap keyed"));
+
+        let orphan_keyed = vec![
+            Op::SetChildren {
+                id: 10,
+                children: vec![],
+            },
+            Op::AttachRoot { id: 12 },
+        ];
+        k.apply(0, 5, &orphan_keyed).unwrap();
+        log.push(orphan_keyed);
+        assert_all_match_fresh(
+            &mut k,
+            &log,
+            12,
+            &format!("{column:?} orphaned keyed as root"),
+        );
     }
 }

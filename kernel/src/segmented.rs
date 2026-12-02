@@ -466,6 +466,12 @@ fn changed(
                 groups.extend(std::iter::once(slot).filter(|s| group(*s)));
                 groups.extend(parent.filter(|p| group(*p)));
             }
+            if mask.has(StyleId::ImageRendering)
+                || mask.has(StyleId::Display)
+                || mask.intersects(crate::StyleMask::TEXT)
+            {
+                groups.extend(parent.and_then(|p| arena.parent(p)).filter(|g| group(*g)));
+            }
             if [
                 StyleId::Display,
                 StyleId::FlexDirection,
@@ -566,7 +572,7 @@ fn restyle(arena: &NodeArena, layout: &mut dyn crate::layout::LayoutMirror, grou
 /// ([`navigation_lists`]) stops at a route key, so tabs moved into a keyed
 /// container that is then attached would keep a root tab's layout.
 fn behind_keyed_children(arena: &NodeArena, parent: u32) -> Vec<u32> {
-    if metrics::column() != Column::Material {
+    if !matches!(metrics::column(), Column::Material | Column::Neutral) {
         return Vec::new();
     }
     (arena.children(parent).iter())
@@ -574,6 +580,33 @@ fn behind_keyed_children(arena: &NodeArena, parent: u32) -> Vec<u32> {
         .flat_map(|c| arena.subtree(*c))
         .filter(|s| arena.props(*s).str(PropId::AccessibilityRole) == Some("tablist"))
         .collect()
+}
+
+/// A detached keyed subtree's tablists can become or stop being root lists
+/// (`navigation_root_list`), flipping `segment_place` on their member buttons
+/// (LLP 1208.000 D1.2).
+pub(crate) fn detached_keyed(
+    arena: &NodeArena,
+    layout: &mut dyn crate::layout::LayoutMirror,
+    slot: u32,
+) {
+    if !matches!(metrics::column(), Column::Material | Column::Neutral)
+        || arena.props(slot).get(PropId::NavigationKey).is_none()
+    {
+        return;
+    }
+    for group in arena
+        .subtree(slot)
+        .into_iter()
+        .filter(|s| arena.props(*s).str(PropId::AccessibilityRole) == Some("tablist"))
+    {
+        for member in std::iter::once(group).chain(arena.children(group).iter().copied()) {
+            if let Some(node) = arena.taffy(member) {
+                layout.restyle(arena, member, node);
+                layout.mark_dirty(node);
+            }
+        }
+    }
 }
 
 /// Root-tab membership also reads panel ids and topology outside the group.

@@ -91,6 +91,7 @@ fn change(k: &mut Kernel, ops: &[Op]) {
 fn a_route_title_keeps_the_large_title_line() {
     metrics::set_column(Column::Neutral);
     button_font_variants();
+    dense_neutral_heading_index_and_churn();
     for text in ["Inbox", "", " "] {
         for button in [false, true] {
             let mut k = route(text, button);
@@ -372,4 +373,235 @@ fn button_font_variants() {
         inherited.font_variant_ligatures
     );
     assert_eq!(title.font_variant_numeric, inherited.font_variant_numeric);
+}
+
+/// Late-allocated Neutral `h1` (slot > 10,000) stays indexed across level transitions,
+/// excludes `View` with level 1 and `h3` cards, survives slot reuse, and matches fresh
+/// from-ops kernels (LLP 1208.000 D3, D5.4).
+fn dense_neutral_heading_index_and_churn() {
+    let mut log: Vec<Vec<Op>> = Vec::new();
+    let mut k = Kernel::with_monospace();
+    fn run(k: &mut Kernel, log: &mut Vec<Vec<Op>>, batch: Vec<Op>) {
+        change(k, &batch);
+        log.push(batch);
+    }
+
+    // Build 1,000 cards (each 10 nodes -> > 10,000 slots), each card containing an `h3`
+    // and a `View` carrying AccessibilityHeadingLevel == 1 (excluded: not NodeType::Text).
+    let mut init = vec![
+        Op::CreateView {
+            id: 1,
+            node_type: NodeType::View,
+        },
+        prop(1, PropId::NavigationKey, "route"),
+        Op::CreateView {
+            id: 2,
+            node_type: NodeType::View,
+        },
+        prop(2, PropId::SemanticTag, "header"),
+        Op::CreateView {
+            id: 3,
+            node_type: NodeType::View,
+        },
+    ];
+    let mut cards = Vec::with_capacity(1000);
+    for i in 0..1000u32 {
+        let base = 100 + i * 11;
+        init.push(Op::CreateView {
+            id: base,
+            node_type: NodeType::View,
+        });
+        // A View with heading level 1 must NOT enter heading_slots.
+        init.push(Op::CreateView {
+            id: base + 1,
+            node_type: NodeType::View,
+        });
+        init.push(prop(
+            base + 1,
+            PropId::AccessibilityHeadingLevel,
+            PropValue::Int(1),
+        ));
+        // An h3 Text card title must NOT enter heading_slots.
+        init.push(Op::CreateView {
+            id: base + 2,
+            node_type: NodeType::Text,
+        });
+        init.push(prop(base + 2, PropId::AccessibilityRole, "heading"));
+        init.push(prop(
+            base + 2,
+            PropId::AccessibilityHeadingLevel,
+            PropValue::Int(3),
+        ));
+        init.push(prop(base + 2, PropId::Text, format!("Card {i}")));
+        let mut kids = vec![base + 1, base + 2];
+        for extra in 3..11 {
+            init.push(Op::CreateView {
+                id: base + extra,
+                node_type: NodeType::View,
+            });
+            kids.push(base + extra);
+        }
+        init.push(Op::SetChildren {
+            id: base,
+            children: kids,
+        });
+        cards.push(base);
+    }
+    init.push(Op::SetChildren {
+        id: 3,
+        children: cards,
+    });
+    // Allocate the route title AFTER 1,000 cards (> 10,000 live slots!).
+    let late_title = 20_000;
+    init.extend([
+        Op::CreateView {
+            id: late_title,
+            node_type: NodeType::Text,
+        },
+        prop(late_title, PropId::AccessibilityRole, "heading"),
+        prop(
+            late_title,
+            PropId::AccessibilityHeadingLevel,
+            PropValue::Int(2),
+        ),
+        prop(late_title, PropId::Text, "Late Title"),
+        style(late_title, &[(StyleId::FontSize, "1.6875rem")]),
+        Op::SetChildren {
+            id: 2,
+            children: vec![late_title],
+        },
+        Op::SetChildren {
+            id: 1,
+            children: vec![2, 3],
+        },
+        Op::AttachRoot { id: 1 },
+    ]);
+    run(&mut k, &mut log, init);
+    assert!(k.live_count() > 10_000);
+
+    let assert_matches_fresh = |k: &mut Kernel, log: &[Vec<Op>], label: &str| {
+        let got_hdr = frame(k, 2);
+        let got_title = frame(k, late_title);
+        let mut fresh = Kernel::with_monospace_on_demand();
+        for batch in log {
+            change(&mut fresh, batch);
+        }
+        assert_eq!(frame(&mut fresh, 2), got_hdr, "{label}: header frame");
+        assert_eq!(
+            frame(&mut fresh, late_title),
+            got_title,
+            "{label}: title frame"
+        );
+    };
+
+    // Level 2 -> not large-title height yet.
+    assert_matches_fresh(&mut k, &log, "h2 initial");
+    near(frame(&mut k, late_title).y, 6.0);
+
+    // Promote h2 -> h1: must enter heading_slots and apply large-title centering!
+    run(
+        &mut k,
+        &mut log,
+        vec![prop(
+            late_title,
+            PropId::AccessibilityHeadingLevel,
+            PropValue::Int(1),
+        )],
+    );
+    assert_matches_fresh(&mut k, &log, "h2 -> h1");
+    near(frame(&mut k, late_title).y, 9.6);
+
+    // Demote h1 -> h2: must leave heading_slots and strip large-title defaults.
+    run(
+        &mut k,
+        &mut log,
+        vec![prop(
+            late_title,
+            PropId::AccessibilityHeadingLevel,
+            PropValue::Int(2),
+        )],
+    );
+    assert_matches_fresh(&mut k, &log, "h1 -> h2");
+    near(frame(&mut k, late_title).y, 6.0);
+
+    // Back to h1, then ClearProp, then destroy + recreate reusing slot!
+    run(
+        &mut k,
+        &mut log,
+        vec![prop(
+            late_title,
+            PropId::AccessibilityHeadingLevel,
+            PropValue::Int(1),
+        )],
+    );
+    assert_matches_fresh(&mut k, &log, "h2 -> h1 again");
+    run(
+        &mut k,
+        &mut log,
+        vec![Op::ClearProp {
+            id: late_title,
+            prop: PropId::AccessibilityHeadingLevel,
+        }],
+    );
+    assert_matches_fresh(&mut k, &log, "clear heading level");
+
+    // Churn 200 temporary h1 titles in header, then remove them to exercise neutral_titles shrink.
+    let mut churn_add = Vec::new();
+    let mut churn_ids = Vec::with_capacity(200);
+    for i in 0..200u32 {
+        let id = 30_000 + i;
+        churn_add.extend([
+            Op::CreateView {
+                id,
+                node_type: NodeType::Text,
+            },
+            prop(id, PropId::AccessibilityRole, "heading"),
+            prop(id, PropId::AccessibilityHeadingLevel, PropValue::Int(1)),
+            prop(id, PropId::Text, "Temp"),
+        ]);
+        churn_ids.push(id);
+    }
+    let mut hdr_kids = vec![late_title];
+    hdr_kids.extend_from_slice(&churn_ids);
+    churn_add.push(Op::SetChildren {
+        id: 2,
+        children: hdr_kids,
+    });
+    run(&mut k, &mut log, churn_add);
+    let _ = frame(&mut k, 2);
+
+    let mut churn_del = vec![Op::SetChildren {
+        id: 2,
+        children: vec![late_title],
+    }];
+    for id in churn_ids {
+        churn_del.push(Op::DestroyView { id });
+    }
+    // Also destroy and recreate late_title (slot reuse) as a fresh h1.
+    churn_del.extend([
+        Op::SetChildren {
+            id: 2,
+            children: vec![],
+        },
+        Op::DestroyView { id: late_title },
+        Op::CreateView {
+            id: late_title,
+            node_type: NodeType::Text,
+        },
+        prop(late_title, PropId::AccessibilityRole, "heading"),
+        prop(
+            late_title,
+            PropId::AccessibilityHeadingLevel,
+            PropValue::Int(1),
+        ),
+        prop(late_title, PropId::Text, "Reused Title"),
+        style(late_title, &[(StyleId::FontSize, "1.6875rem")]),
+        Op::SetChildren {
+            id: 2,
+            children: vec![late_title],
+        },
+    ]);
+    run(&mut k, &mut log, churn_del);
+    assert_matches_fresh(&mut k, &log, "post churn + slot reuse");
+    near(frame(&mut k, late_title).y, 9.6);
 }

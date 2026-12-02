@@ -106,6 +106,10 @@ pub(super) fn inherited_changed(
         receipt.layout_invalidated = true;
     }
     symbol_font_changed(arena, slot, rows, receipt);
+    if rows.has(crate::StyleId::ImageRendering) || rows.intersects(StyleMask::TEXT) {
+        receipt.layout_invalidated |=
+            crate::segmented::style_changed(arena, layout, slot, rows, touched);
+    }
     if !rows.minus(StyleMask::TEXT).is_empty() {
         arena.mark_export_dirty(slot, NodeFlags::PAINT_DIRTY);
         if !rows.intersects(StyleMask::TEXT) {

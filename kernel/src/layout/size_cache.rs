@@ -5,7 +5,36 @@ pub use taffy::tree::{SizeCacheCounts, SizeCachePolicy};
 #[cfg(test)]
 mod cost_probe;
 #[cfg(test)]
+mod dense_prep_oracle_tests;
+#[cfg(test)]
+mod dense_prep_tests;
+#[cfg(test)]
 mod shapes_tests;
+
+/// Preparation work counts exposed to tests (LLP 1208.000 D5).
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct PrepProbes {
+    pub(crate) button_slots: usize,
+    pub(crate) button_probes: usize,
+    pub(crate) button_clears: usize,
+    pub(crate) button_width_writes: usize,
+    pub(crate) field_visits: usize,
+    pub(crate) title_visits: usize,
+}
+
+#[cfg(test)]
+impl super::LayoutTree {
+    pub(crate) fn scratch_capacities(&self) -> (usize, usize, usize, usize, usize) {
+        (
+            self.deferred.capacity(),
+            self.absolute.scratch_capacity(),
+            self.button_scratch_capacity(),
+            self.field_chrome.capacity(),
+            self.neutral_titles.capacity(),
+        )
+    }
+}
 
 impl super::LayoutTree {
     pub(crate) fn reset_size_cache_counts(&mut self) {

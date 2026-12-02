@@ -1,8 +1,42 @@
-//! Native field chrome is engine geometry, never authored rows. LLP 1104 D5.
+//! Native field chrome is engine geometry, never authored rows. LLP 1104 D5; LLP 1208.000 D2.
 use super::*;
 use crate::{ControlFont, FieldChrome, FieldChromeRequest, FieldKind};
 
+pub(super) fn shrink_map_if_sparse<K: Eq + std::hash::Hash, V>(map: &mut IdMap<K, V>) {
+    if map.is_empty() {
+        *map = IdMap::default();
+    } else if map.capacity() > 2 * map.len().max(16) {
+        map.shrink_to_fit();
+    }
+}
+
+pub(super) fn shrink_set_if_sparse<K: Eq + std::hash::Hash>(set: &mut IdSet<K>) {
+    if set.is_empty() {
+        *set = IdSet::default();
+    } else if set.capacity() > 2 * set.len().max(16) {
+        set.shrink_to_fit();
+    }
+}
+
 impl LayoutTree {
+    pub(super) fn index_field(&mut self, arena: &NodeArena, slot: u32, node: NodeId) {
+        if !arena.node_type(slot).is_measured_leaf() {
+            return;
+        }
+        let native = arena.is_native_text_control(slot);
+        use std::collections::hash_map::Entry;
+        match self.field_chrome.entry(node) {
+            Entry::Vacant(entry) if native => {
+                entry.insert(None);
+            }
+            Entry::Occupied(entry) if !native && entry.get().is_none() => {
+                entry.remove();
+                shrink_map_if_sparse(&mut self.field_chrome);
+            }
+            _ => {}
+        }
+    }
+
     /// Local editor geometry from the engine that measured the field's chrome.
     /// Shared by ordinary, shell and retained-region publication (LLP 1104 D5).
     pub(crate) fn field_content_rect(
@@ -11,10 +45,18 @@ impl LayoutTree {
         slot: u32,
         node: NodeId,
     ) -> Option<Frame> {
+        self.field_content_rect_for(arena, slot, self.layout(node))
+    }
+
+    pub(crate) fn field_content_rect_for(
+        &self,
+        arena: &NodeArena,
+        slot: u32,
+        l: taffy::tree::Layout,
+    ) -> Option<Frame> {
         if !arena.is_native_text_control(slot) {
             return None;
         }
-        let l = self.layout(node);
         let inset = l.border + l.padding;
         Some(Frame {
             x: inset.left,
@@ -29,16 +71,47 @@ impl LayoutTree {
         root: NodeId,
         arena: &NodeArena,
         measurer: &mut dyn TextMeasurer,
+        _node_for: &dyn Fn(u32) -> Option<NodeId>,
     ) -> Result<(), LayoutError> {
+        #[cfg(test)]
+        {
+            self.probes.field_visits = 0;
+        }
         self.provisional_chrome = false;
-        if !arena.has_type(NodeType::TextInput) && self.field_chrome.is_empty() {
+        if self.field_chrome.is_empty() && self.raw_leaves.is_empty() {
+            #[cfg(any(debug_assertions, test))]
+            self.shadow_check_fields(root, arena, _node_for);
             return Ok(());
         }
+        let mut candidates: Vec<NodeId> =
+            Vec::with_capacity(self.field_chrome.len() + self.raw_leaves.len());
+        candidates.extend(self.field_chrome.keys().copied());
+        if !self.raw_leaves.is_empty() {
+            for &node in &self.raw_leaves {
+                if !self.field_chrome.contains_key(&node) {
+                    candidates.push(node);
+                }
+            }
+        }
         let mut answers = Vec::new();
-        for (&node, &slot) in &self.slots {
-            let native = arena.is_native_text_control(slot);
-            if !native && !self.field_chrome.contains_key(&node) {
+        for node in candidates {
+            #[cfg(test)]
+            {
+                self.probes.field_visits += 1;
+            }
+            let Some(&slot) = self.slots.get(&node) else {
                 continue;
+            };
+            let native = arena.is_native_text_control(slot);
+            if !native {
+                match self.field_chrome.get(&node) {
+                    None => continue,
+                    Some(None) => {
+                        answers.push((node, slot, None));
+                        continue;
+                    }
+                    Some(Some(_)) => {}
+                }
             }
             let mut at = Some(node);
             let mut visible = true;
@@ -91,7 +164,13 @@ impl LayoutTree {
         self.provisional_chrome = answers
             .iter()
             .any(|(_, _, c)| c.is_some_and(|c| c.provisional));
+        let mut removed = false;
         for (node, slot, chrome) in answers {
+            if chrome.is_none() && self.field_chrome.get(&node).is_some_and(Option::is_none) {
+                self.field_chrome.remove(&node);
+                removed = true;
+                continue;
+            }
             // Keep engine-only overrides, such as an auto-height measurement.
             // Only border insets and the field floor belong to this derivation.
             let authored = crate::style::taffy_style(arena, slot);
@@ -99,7 +178,11 @@ impl LayoutTree {
             style.border = authored.border;
             style.min_size.height = authored.min_size.height;
             if let Some(chrome) = chrome {
-                let previous = self.field_chrome.insert(node, chrome);
+                let previous = self
+                    .field_chrome
+                    .entry(node)
+                    .or_insert(None)
+                    .replace(chrome);
                 if previous.map(|mut c| {
                     c.provisional = false;
                     c
@@ -125,10 +208,64 @@ impl LayoutTree {
             } else {
                 self.field_chrome.remove(&node);
                 self.field_minima.remove(&node);
+                removed = true;
                 self.set_style(node, style);
             }
         }
+        if removed {
+            shrink_map_if_sparse(&mut self.field_chrome);
+            shrink_map_if_sparse(&mut self.field_minima);
+        }
+        #[cfg(any(debug_assertions, test))]
+        self.shadow_check_fields(root, arena, _node_for);
         Ok(())
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    fn shadow_check_fields(
+        &self,
+        root: NodeId,
+        arena: &NodeArena,
+        node_for: &dyn Fn(u32) -> Option<NodeId>,
+    ) {
+        if self.slots.len() > 512 {
+            return;
+        }
+        for (&node, &slot) in &self.slots {
+            // Skip synthetic holder leaves whose slot maps to a different handle.
+            if self.raw_leaves.is_empty() && node_for(slot) != Some(node) {
+                continue;
+            }
+            let mut at = Some(node);
+            let mut visible = true;
+            let mut inside = false;
+            while let Some(n) = at {
+                visible &= self
+                    .taffy
+                    .style(n)
+                    .is_ok_and(|s| s.display != taffy::Display::None);
+                if n == root {
+                    inside = true;
+                    break;
+                }
+                at = self.taffy.parent(n);
+            }
+            if !inside || !visible {
+                continue;
+            }
+            let native = arena.is_native_text_control(slot);
+            if native {
+                assert!(
+                    self.field_chrome.get(&node).is_some_and(Option::is_some),
+                    "visible native field {slot} missing chrome in field_chrome"
+                );
+            } else {
+                assert!(
+                    !self.field_chrome.get(&node).is_some_and(Option::is_some),
+                    "non-native visible node {slot} retained stale field_chrome"
+                );
+            }
+        }
     }
 
     /// Whether this layout used a stand-in chrome answer, including cache hits.

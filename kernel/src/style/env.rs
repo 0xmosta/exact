@@ -470,6 +470,71 @@ pub struct Env {
     pub segments_held: Option<HeldSegments>,
 }
 
+impl Env {
+    /// Fieldwise equality ignoring `viewport_width` and `viewport_height`,
+    /// avoiding a full `Env` clone on hot layout-preparation checks.
+    pub(crate) fn eq_without_viewport(&self, other: &Self) -> bool {
+        let Self {
+            top,
+            right,
+            bottom,
+            left,
+            cols,
+            rows,
+            segments,
+            viewport_width: _,
+            viewport_height: _,
+            cell_borders,
+            border_scale,
+            cell_spaces,
+            control_text_styles,
+            button_fonts,
+            bar_item_font,
+            screen,
+            container,
+            regions,
+            default_padding,
+            titlebar_area,
+            root_font_size,
+            font_size,
+            root_local,
+            local,
+            properties,
+            rtl,
+            observed,
+            targets,
+            segments_held,
+        } = self;
+        *top == other.top
+            && *right == other.right
+            && *bottom == other.bottom
+            && *left == other.left
+            && *cols == other.cols
+            && *rows == other.rows
+            && *segments == other.segments
+            && *cell_borders == other.cell_borders
+            && *border_scale == other.border_scale
+            && *cell_spaces == other.cell_spaces
+            && *control_text_styles == other.control_text_styles
+            && *button_fonts == other.button_fonts
+            && *bar_item_font == other.bar_item_font
+            && *screen == other.screen
+            && *container == other.container
+            && *regions == other.regions
+            && *default_padding == other.default_padding
+            && *titlebar_area == other.titlebar_area
+            && *root_font_size == other.root_font_size
+            && *font_size == other.font_size
+            && *root_local == other.root_local
+            && *local == other.local
+            && *properties == other.properties
+            && *rtl == other.rtl
+            && *observed == other.observed
+            && *targets == other.targets
+            && *segments_held == other.segments_held
+    }
+}
+
 /// The segments a node reads by `--exact-viewport-segment-*` (LLP 1123 D16).
 #[derive(Debug, Clone, PartialEq)]
 pub enum HeldSegments {

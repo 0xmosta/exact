@@ -168,7 +168,11 @@ impl NodeArena {
     }
 
     pub(crate) fn is_neutral_header(&self, slot: u32) -> bool {
-        metrics::column() == Column::Neutral
+        self.is_neutral_header_in(slot, metrics::column())
+    }
+
+    fn is_neutral_header_in(&self, slot: u32, column: Column) -> bool {
+        column == Column::Neutral
             && self.props(slot).str(PropId::SemanticTag) == Some("header")
             && self
                 .parent(slot)
@@ -191,8 +195,8 @@ impl NodeArena {
 
     /// The neutral sheet's large-title line belongs to level-1 text in
     /// the route's first header, outside any dialog or popover.
-    pub(crate) fn neutral_header_title(&self, slot: u32) -> bool {
-        if metrics::column() != Column::Neutral
+    pub(crate) fn neutral_header_title_in(&self, slot: u32, column: Column) -> bool {
+        if column != Column::Neutral
             || self.node_type(slot) != NodeType::Text
             || self.props(slot).str(PropId::AccessibilityRole) != Some("heading")
             || self.props(slot).get(PropId::AccessibilityHeadingLevel) != Some(&PropValue::Int(1))
@@ -208,7 +212,7 @@ impl NodeArena {
             {
                 return false;
             }
-            if header.is_none() && self.is_neutral_header(s) {
+            if header.is_none() && self.is_neutral_header_in(s, column) {
                 header = Some(s);
             }
             at = self.parent(s);

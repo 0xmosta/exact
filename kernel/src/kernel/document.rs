@@ -208,12 +208,36 @@ impl Kernel {
         if self.receipts.len() == RECEIPT_RING {
             self.receipts.pop_front();
         }
-        if self
+        let region_dropped = self
             .region
             .as_mut()
-            .is_some_and(|r| !r.observe(&self.arena, &receipt))
-        {
+            .is_some_and(|r| !r.observe(&self.arena, &receipt));
+        if region_dropped {
             self.region = None;
+        }
+        if let Some(tree) = self.layout.as_deref_mut().and_then(LayoutMirror::tree) {
+            if tree.has_button_work() {
+                for &key in &receipt.reparented {
+                    if let Some(slot) = self.arena.resolve(key) {
+                        tree.button_slot_moved(&self.arena, slot);
+                    }
+                }
+                for &key in &receipt.touched {
+                    if let Some(slot) = self.arena.resolve(key) {
+                        tree.observe_button_edit(&self.arena, slot);
+                    }
+                }
+                for &key in &receipt.created {
+                    if let Some(slot) = self.arena.resolve(key) {
+                        if tree.button_index_has(slot) {
+                            tree.observe_button_edit(&self.arena, slot);
+                        }
+                    }
+                }
+                if region_dropped {
+                    tree.mark_all_button_widths_changed();
+                }
+            }
         }
         self.receipts.push_back(RetainedReceipt::new(&receipt));
         if changed {

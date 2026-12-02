@@ -7,7 +7,7 @@
 //!
 //! Rehydration rebuilds frames and Taffy handles from authored columns.
 
-use crate::id::{BoxInset, IdMap};
+use crate::id::{BoxInset, IdMap, IdSet};
 use crate::shared_style::SharedStyles;
 use crate::sorted::SlotSet;
 use std::rc::Rc;
@@ -101,6 +101,8 @@ pub struct NodeArena {
     pub(crate) table_column_widths: IdMap<u32, f32>,
     /// Slots that are `position: sticky` (LLP 1083 D3).
     pub(crate) sticky_slots: SlotSet,
+    /// Live `Text` slots whose `AccessibilityHeadingLevel` is `Int(1)` (LLP 1208.000 D3).
+    pub(crate) heading_slots: IdSet<u32>,
     /// Scrollers, and boxes whose style can reach past their border box (LLP 1123 D13, D14).
     pub(crate) reach_slots: (SlotSet, SlotSet),
     /// Slots whose node carries `navigationBack`, attached or not (bars.rs).
@@ -229,6 +231,7 @@ impl Clone for NodeArena {
             reach_slots: self.reach_slots.clone(),
             navigation_slots: self.navigation_slots.clone(),
             toolbar_slots: self.toolbar_slots.clone(),
+            heading_slots: self.heading_slots.clone(),
             top_layer_slots: self.top_layer_slots.clone(),
             timelines: self.timelines.clone(),
             root_font_size_next: self.root_font_size_next,
@@ -337,6 +340,7 @@ impl NodeArena {
         self.top_layer_slots.clear();
         self.navigation_slots.clear();
         self.toolbar_slots.clear();
+        self.heading_slots = IdSet::default();
         self.timelines = Default::default();
         self.shared.unshared.clear();
         for slot in 0..self.live.len() {
@@ -955,12 +959,22 @@ impl NodeArena {
         id: PropId,
         value: PropValue,
     ) -> Option<PropValue> {
+        let heading_one = id == PropId::AccessibilityHeadingLevel
+            && self.node_type(slot) == NodeType::Text
+            && value == PropValue::Int(1);
         let old = self.props[slot as usize].set(id, value);
         if old.is_none() {
             bump(&mut self.prop_counts, id as usize, true);
             self.note_navigation(slot, id, true);
             if id == PropId::ToolbarPlacement {
                 self.toolbar_slots.insert(slot);
+            }
+        }
+        if id == PropId::AccessibilityHeadingLevel {
+            if heading_one {
+                self.heading_slots.insert(slot);
+            } else if self.heading_slots.remove(&slot) {
+                self.shrink_headings();
             }
         }
         old
@@ -975,6 +989,9 @@ impl NodeArena {
             if id == PropId::ToolbarPlacement {
                 self.toolbar_slots.remove(slot);
             }
+            if id == PropId::AccessibilityHeadingLevel && self.heading_slots.remove(&slot) {
+                self.shrink_headings();
+            }
         }
         old
     }
@@ -985,6 +1002,17 @@ impl NodeArena {
         }
         self.navigation_slots.remove(slot);
         self.toolbar_slots.remove(slot);
+        if self.heading_slots.remove(&slot) {
+            self.shrink_headings();
+        }
+    }
+
+    fn shrink_headings(&mut self) {
+        if self.heading_slots.is_empty() {
+            self.heading_slots = IdSet::default();
+        } else if self.heading_slots.capacity() > 2 * self.heading_slots.len().max(16) {
+            self.heading_slots.shrink_to_fit();
+        }
     }
 
     /// Whether any live node (attached or not) has prop `id`.

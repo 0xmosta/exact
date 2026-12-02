@@ -134,8 +134,13 @@ where
     }
     #[cfg(not(test))]
     let _ = kept;
-    changes.resized.clear();
-    changes.resizing.clear();
+    for set in [&mut changes.resized, &mut changes.resizing] {
+        if set.capacity() > 64 {
+            *set = IdSet::default();
+        } else {
+            set.clear();
+        }
+    }
     Ok(held)
 }
 
