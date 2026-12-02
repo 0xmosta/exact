@@ -1287,6 +1287,13 @@ pub fn runner_owned_source(name: &str) -> bool {
 }
 
 impl Plan {
+    /// Whether a data source that names `app_id` is this plan's app: the
+    /// identity gate (LLP 1023 D5). Unnamed (empty, either side) matches
+    /// anything, so fixtures and stand-ins stay bootable.
+    pub fn is_app(&self, app_id: &str) -> bool {
+        self.app_id.is_empty() || app_id.is_empty() || self.app_id == app_id
+    }
+
     /// The bit a platform holds in a `hatches` row's mask (LLP
     /// 1075.003.000.001 §4.3), in the order the manifest's names are listed.
     pub fn hatch_platform_bit(platform: &str) -> u16 {

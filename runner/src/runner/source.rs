@@ -1052,10 +1052,17 @@ data_source! {
         None
     }
 
-    /// The plan this source answers for — once, at boot, after the identity
-    /// gate and before any answer (LLP 1027 D2). An executor that marshals
-    /// by the plan's declared shapes reads the `sources` table here; a Rust
-    /// crate has nothing to learn and ignores it.
+    /// The plan this source answers for: at each boot, after the identity
+    /// gate ([`Plan::is_app`]) and before any answer (LLP 1027 D2). An
+    /// executor that marshals by the plan's declared shapes reads the
+    /// `sources` table here; a Rust crate has nothing to learn and ignores it.
+    ///
+    /// A source can be bound more than once. A host that loads one ahead of
+    /// its boot binds it first, behind the same gate, so what a module reads
+    /// of the plan as it loads is what its boot binds; a source kept from one
+    /// boot to the next is bound at each. So binding replaces what an earlier
+    /// binding learned, and binding the plan a source already holds changes
+    /// nothing.
     fn bind(&mut self, plan: &Plan) {
         let _ = plan;
     }

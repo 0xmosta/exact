@@ -819,12 +819,17 @@ pub(crate) fn shutdown_render_thread() {
 /// left for the render to make, and to report. It is bound to `plan`, the
 /// server's, before it loads, as a render's own source is: what a module
 /// reads of the plan while it initializes (the page's language, for a
-/// formatter it builds then) is what its render will read.
+/// formatter it builds then) is what its render will read. The identity
+/// gate comes first, as at boot: another app's source is neither bound nor
+/// loaded here, and its render's boot refuses it.
 pub(crate) fn make_realm<D: DataSource + 'static>(data: fn() -> D, plan: &Plan) {
     if warm_realms() || MADE.with(|m| m.borrow().is_some()) {
         return;
     }
     let mut source = Anonymous::new(data());
+    if !plan.is_app(source.app_id()) {
+        return;
+    }
     source.bind(plan);
     if matches!(source.preload(), Ok(true)) && source.activate().is_ok() {
         MADE.with(|m| *m.borrow_mut() = Some(Box::new(source)));
@@ -1063,26 +1068,39 @@ fn json(text: &str) -> String {
 mod realm_tests {
     use super::*;
     use exact_runner::{Answer, DataError, Store};
-    use std::sync::atomic::AtomicUsize;
 
-    static MADE_SOURCES: AtomicUsize = AtomicUsize::new(0);
+    thread_local! {
+        /// The sources this thread made.
+        static MADE_SOURCES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// What this thread's sources were asked, in order, each by its number: `bind`, and `load` at its first
+        /// `activate`.
+        static ASKED: std::cell::RefCell<Vec<(usize, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
+        /// The app this thread's sources say they are.
+        static APP: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+    }
 
-    /// The sources that loaded before they were bound to a plan.
-    static LOADED_UNBOUND: AtomicUsize = AtomicUsize::new(0);
-
-    /// A source that names itself: its number, in the order made, and whether it is bound.
+    /// A source that names itself: its number, in the order made, and whether it has loaded.
     struct Counted(usize, bool);
 
     fn counted() -> Counted {
-        Counted(MADE_SOURCES.fetch_add(1, Ordering::SeqCst), false)
+        Counted(MADE_SOURCES.replace(MADE_SOURCES.get() + 1), false)
+    }
+
+    fn asked() -> Vec<(usize, &'static str)> {
+        ASKED.with(|asked| std::mem::take(&mut *asked.borrow_mut()))
     }
 
     impl DataSource for Counted {
+        fn app_id(&self) -> &str {
+            APP.get()
+        }
         fn bind(&mut self, _: &Plan) {
-            self.1 = true;
+            ASKED.with(|asked| asked.borrow_mut().push((self.0, "bind")));
         }
         fn activate(&mut self) -> Result<(), DataError> {
-            LOADED_UNBOUND.fetch_add(usize::from(!self.1), Ordering::SeqCst);
+            if !std::mem::replace(&mut self.1, true) {
+                ASKED.with(|asked| asked.borrow_mut().push((self.0, "load")));
+            }
             Ok(())
         }
         fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -1108,27 +1126,33 @@ mod realm_tests {
 
     use exact_plan::Value;
 
-    /// D10: a realm made ahead serves the next render, and only that one. It loads bound to the plan, as a
-    /// render's own does.
-    #[test]
-    fn a_realm_made_ahead_serves_one_render() {
+    fn placeholder() -> Plan {
         let src = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../contract/corpus/placeholder.contract"),
         )
         .unwrap();
-        let plan = contract::compile(&src).unwrap();
-        let site = Site {
-            name: "Blog",
-            origin: None,
-        };
+        contract::compile(&src).unwrap()
+    }
+
+    const SITE: Site = Site {
+        name: "Blog",
+        origin: None,
+    };
+
+    /// D10: a realm made ahead serves the next render, and only that one. It is bound to the plan before it
+    /// loads, as a render's own is, and its render's boot binds it to that plan again. Each render's second
+    /// source is the one its document boots from the checkpoint.
+    #[test]
+    fn a_realm_made_ahead_serves_one_render() {
+        let plan = placeholder();
         let render = || {
             render(
                 &plan,
                 counted,
                 Default::default(),
                 "/post/7",
-                &site,
+                &SITE,
                 DEADLINE,
             )
             .unwrap()
@@ -1136,15 +1160,44 @@ mod realm_tests {
             .root
         };
         make_realm(counted, &plan);
-        let made = MADE_SOURCES.load(Ordering::SeqCst) - 1;
+        let made = MADE_SOURCES.get() - 1;
+        assert_eq!(asked(), [(made, "bind"), (made, "load")]);
         let first = render();
         assert!(first.contains(&format!(">source-{made}<")), "{first}");
+        assert_eq!(asked(), [(made, "bind"), (made + 1, "bind")]);
         let second = render();
         assert!(!second.contains(&format!(">source-{made}<")), "{second}");
+        assert_eq!(
+            asked(),
+            [(made + 2, "bind"), (made + 2, "load"), (made + 3, "bind")]
+        );
         assert!(MADE.with(|m| m.borrow().is_none()));
-        assert_eq!(LOADED_UNBOUND.load(Ordering::SeqCst), 0);
         retire_renders();
         assert!(RETIRED.with(|r| r.borrow().is_empty()));
+    }
+
+    /// The identity gate comes first (LLP 1023 D5): no realm is made ahead for a plan that names another
+    /// app, so its source is neither bound nor loaded, and the render refuses it at boot.
+    #[test]
+    fn no_realm_is_made_ahead_for_another_apps_plan() {
+        let mut plan = placeholder();
+        plan.app_id = "com.example.blog".into();
+        APP.set("com.example.shop");
+        make_realm(counted, &plan);
+        assert!(MADE.with(|m| m.borrow().is_none()));
+        let refused = render(
+            &plan,
+            counted,
+            Default::default(),
+            "/post/7",
+            &SITE,
+            DEADLINE,
+        )
+        .err()
+        .expect("boot refuses another app's plan");
+        assert!(refused.contains("AppMismatch"), "{refused}");
+        assert_eq!(asked(), []);
+        retire_renders();
     }
 }
 

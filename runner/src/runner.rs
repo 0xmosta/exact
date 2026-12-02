@@ -767,9 +767,8 @@ impl<D: DataSource> Runner<D> {
         }
         // The identity gate (LLP 1023 D5): a plan naming one app against a
         // data crate naming another is a poisoned boot — the seam's names
-        // and shapes cannot be trusted to line up. Unnamed (empty, either
-        // side) matches anything: fixtures and stand-ins stay bootable.
-        if !plan.app_id.is_empty() && !data.app_id().is_empty() && plan.app_id != data.app_id() {
+        // and shapes cannot be trusted to line up.
+        if !plan.is_app(data.app_id()) {
             return Err(RunnerError::AppMismatch {
                 plan: plan.app_id.clone(),
                 host: data.app_id().to_string(),
