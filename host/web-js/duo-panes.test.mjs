@@ -234,6 +234,57 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
         }
       }
     }
+    // Folded off the route's middle with no band, as Safari reports the Duo's fold, Fold's detail slides on the fold's
+    // spring to the crease and back as the device opens, or takes its place at once under Reduce Motion; the list meets
+    // it there, each pane pads its content 20 points off the line, as UIKit's band keeps content, and across the fold the
+    // tabs keep 20 points either side of it
+    const watchDetail = start => page.evaluate(start => {
+      const drawn = globalThis.foldDrawn = [];
+      const look = () => {
+        if (globalThis.foldDrawn !== drawn) return;
+        drawn.push(document.querySelector('[data-testid="pane-detail"]').getBoundingClientRect()[start]);
+        requestAnimationFrame(look);
+      };
+      look();
+    }, start);
+    const between = (from, to) => page.evaluate(() => { const drawn = globalThis.foldDrawn; globalThis.foldDrawn = null; return drawn; })
+      .then(drawn => drawn.some(edge => edge > Math.min(from, to) + 1 && edge < Math.max(from, to) - 1));
+    for (const reducedMotion of ['no-preference', 'reduce']) {
+      await page.emulateMedia({ reducedMotion });
+      const motion = reducedMotion === 'no-preference';
+      for (const [width, height, orientation, start, end, listSide, detailSide] of [[951, 669, 'vertical', 'left', 'right', 'paddingRight', 'paddingLeft'], [669, 951, 'horizontal', 'top', 'bottom', 'paddingBottom', 'paddingTop']]) {
+        const pose = displayFeature => cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false, displayFeature });
+        // Rests at `edge`, or flat (`edge` null): laid out for this window, the panes meeting anywhere but the crease
+        const rests = edge => page.waitForFunction(([width, start, end, edge]) => {
+          const at = id => document.querySelector(`[data-testid="${id}"]`);
+          const line = at('pane-detail').getBoundingClientRect()[start], meets = Math.abs(at('pane-list').getBoundingClientRect()[end] - line) < 0.5;
+          const still = ['pane-list', 'pane-detail', 'tab-bar'].every(id => !at(id).getAnimations({ subtree: true }).length);
+          return innerWidth === width && still && meets && (edge == null ? Math.abs(line - 400) > 1 : Math.abs(line - edge) < 0.5);
+        }, [width, start, end, edge]);
+        const meet = () => page.evaluate(([start, listSide, detailSide]) => {
+          const at = id => document.querySelector(`[data-testid="${id}"]`);
+          return { line: at('pane-detail').getBoundingClientRect()[start],
+            padding: [getComputedStyle(at('item-list'))[listSide], getComputedStyle(at('detail-scroll'))[detailSide]],
+            tabs: [at('tab-arrangement').getBoundingClientRect().right, at('tab-scroll').getBoundingClientRect().left].map(Math.round) };
+        }, [start, listSide, detailSide]);
+        await pose();
+        await page.getByTestId('tab-fold').click();
+        await rests(null);
+        const flat = await meet();
+        expect({ reducedMotion, orientation, padding: flat.padding }).toEqual({ reducedMotion, orientation, padding: ['20px', '20px'] });
+        await watchDetail(start);
+        await pose({ orientation, offset: 400, maskLength: 0 });
+        await rests(400);
+        expect({ reducedMotion, orientation, folding: await between(flat.line, 400) }).toEqual({ reducedMotion, orientation, folding: motion });
+        const folded = await meet();
+        expect({ reducedMotion, orientation, padding: folded.padding, tabs: orientation === 'vertical' ? folded.tabs : null })
+          .toEqual({ reducedMotion, orientation, padding: ['20px', '20px'], tabs: orientation === 'vertical' ? [380, 420] : null });
+        await watchDetail(start);
+        await pose();
+        await rests(flat.line);
+        expect({ reducedMotion, orientation, opening: await between(400, flat.line) }).toEqual({ reducedMotion, orientation, opening: motion });
+      }
+    }
     // Folded like a laptop with 80 points of the lower segment left, the note sheet rests above the fold, its bottom at
     // the fold's top, with a field a tap reaches; with the room it needs, it keeps to the lower segment
     await page.emulateMedia({ reducedMotion: 'reduce' });

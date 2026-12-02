@@ -1,4 +1,4 @@
-use ArrangementScreen, PaneViewport, Head, foldBand, foldFirst, foldSpring from "./arrangement.contract"
+use ArrangementScreen, PaneViewport, Head, foldSpring from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 
 // Duo Lab (LLP 1078 D8): the iPhone Duo's layout cases, the first consumer of `device-posture` and the viewport
@@ -122,13 +122,16 @@ style Card
 // A sheet snaps between a peek and a reading height from where it was let go.
 fn sheetStop(projected: number): number = projected < 300 ? 200 : 400
 
-// For the Fold screen's panes, the middle of the band between two segments, across and down, and half its width, each
-// falling back to the last segments reported; with one segment, the middle of the route and the 20 points either side
-// of it that the Duo's band would take
+// For the Fold screen's panes and the tab bar, the middle of the band between two segments, across and down, and how far
+// content and controls keep from it, each falling back to the last segments reported; with one segment, the middle of
+// the route. They keep at least 20 points either side of the middle: UIKit's band on the Duo is the crease and the
+// 20-point margins it keeps clear for interactive content (LLP 1078), while Safari reports the same fold as two
+// segments with no band between them (the iPhone Duo simulator, iOS 27.1, with Safari's Device Posture and Viewport
+// Segments feature flags on, 2026-11-20)
 fn middleX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-width 0 0, ${a.width}px) + env(viewport-segment-left 1 0, ${b.x}px)) / 2)`, case none => "50%" }, case none => "50%" }
 fn middleY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-height 0 0, ${a.height}px) + env(viewport-segment-top 0 1, ${b.y}px)) / 2)`, case none => "50%" }, case none => "50%" }
-fn halfBandX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-left 1 0, ${b.x}px) - env(viewport-segment-width 0 0, ${a.width}px)) / 2)`, case none => "20px" }, case none => "20px" }
-fn halfBandY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-top 0 1, ${b.y}px) - env(viewport-segment-height 0 0, ${a.height}px)) / 2)`, case none => "20px" }, case none => "20px" }
+fn clearHalfX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `max(20px, calc((env(viewport-segment-left 1 0, ${b.x}px) - env(viewport-segment-width 0 0, ${a.width}px)) / 2))`, case none => "20px" }, case none => "20px" }
+fn clearHalfY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `max(20px, calc((env(viewport-segment-top 0 1, ${b.y}px) - env(viewport-segment-height 0 0, ${a.height}px)) / 2))`, case none => "20px" }, case none => "20px" }
 
 // The posture in words, as a person holds the device
 fn postureSaid(v: Viewport): string = v.devicePosture == "folded" ? (v.horizontalViewportSegments == 2 ? "Folded like a book: two segments side by side" : v.verticalViewportSegments == 2 ? "Folded like a laptop: one segment above the other" : "Folded") : "Flat: one segment"
@@ -166,17 +169,18 @@ component DuoLab
   // The Fold screen's list and detail sit side by side across a book fold and on a flat display at least 700 points wide
   // (the inner display on its side, 951), else one above the other (upright, 669, as a laptop fold stacks them); width
   // alone decides, so a keyboard that shortens the viewport changes nothing. The panes meet at a line in the middle of
-  // the band, or, flat, of the route, and each pads its content off the band inside its scroller (flat, the 20 points
-  // either side of the middle that the Duo's band would take), so a fold of the whole panel moves nothing and rewraps no
-  // line; a window smaller than the panel, or a hinge off its centre, still moves them at once. Scrolling content may
-  // cross the band, as Apple's adaptive-layout talk allows. Folded, a browser drops `env(viewport-segment-*)` a frame
-  // before it reports the posture, so each length falls back to the last segments `exactViewport()` gave.
+  // the band, or, flat, of the route, and each pads its content at least 20 points off that line inside its scroller, so
+  // a fold of the whole panel moves nothing and rewraps no line; where the fold is off the route's middle (a page beside
+  // Safari's tabs, or above the web's tablist), the line moves there, the detail sliding on the fold's spring on the
+  // web. Scrolling content may cross the band, as Apple's adaptive-layout talk allows. Folded, a browser drops
+  // `env(viewport-segment-*)` a frame before it reports the posture, so each length falls back to the last segments
+  // `exactViewport()` gave.
   derive across = twoAcross or (not twoDown and viewport.width >= 700)
   derive listWidth = across ? middleX(paneViewport) : "100%"
   derive listHeight = across ? "100%" : middleY(paneViewport)
   derive detailLeft = across ? middleX(paneViewport) : "0px"
   derive detailTop = across ? "0px" : middleY(paneViewport)
-  derive halfBand = across ? halfBandX(paneViewport) : halfBandY(paneViewport)
+  derive clearHalf = across ? clearHalfX(paneViewport) : clearHalfY(paneViewport)
   // The note screen is a pane that does not scroll, so a fold
   // moves it (docs/recipes/foldables.md). On a book fold (two segments across) it takes
   // the trailing segment, as Apple's talk moves an alert there, near the outer display as
@@ -184,16 +188,18 @@ component DuoLab
   // panel, so a fold hardly resizes it; it is centred on the display, as UIKit centres a
   // form sheet there. Its padding keeps only the part of an inset that its margin does
   // not clear.
-  // The tablist's tabs, on a book fold, keep off the band between the segments, as Apple keeps
-  // controls off the hinge: the first three share the first segment inside the bar's left
-  // padding, and the last two the second, the fourth starting after the band.
+  // The tablist's tabs, on a book fold, keep at least 20 points either side of the band's middle,
+  // as Apple keeps controls off the hinge: the first three share the first segment inside the bar's
+  // left padding, and the last two the second, the fourth starting past the band.
   // The bar writes that padding itself, since the web drops its own where Safari's keyboard
   // lifts the bar. Duo Lab is left to right (it has no strings table), so the first segment is
   // the left one, and each segment holds its tabs, as the Duo's do; one too narrow for them
   // would push them off it. Each tab moves on the panes' spring.
-  derive tabBasis = twoAcross ? `calc((${foldFirst(paneViewport)} - env(safe-area-inset-left, 0px)) / 3)` : "0%"
-  derive tabBand = twoAcross ? foldBand(paneViewport) : "0px"
+  derive tabBasis = twoAcross ? `calc((${middleX(paneViewport)} - ${clearHalfX(paneViewport)} - env(safe-area-inset-left, 0px)) / 3)` : "0%"
+  derive tabBand = twoAcross ? `calc(2 * ${clearHalfX(paneViewport)})` : "0px"
   derive spring = foldSpring(paneViewport)
+  // Where UIKit's arrangement is available (iOS 27.1), the window is the display and a fold does not move Fold's detail
+  derive detailSpring = paneSupport.available ? "none" : spring
   derive gutter = "max(0px, calc((100% - 480px) / 2))"
   derive paneLeft = twoAcross ? "env(viewport-segment-left 1 0)" : gutter
   derive paneRight = twoAcross ? "0px" : gutter
@@ -443,22 +449,22 @@ component DuoLab
                     // edges and the line, so its content scrolls under the safe area
                     // and its scroll indicator stands at the edge, outside the Duo's
                     // side bar. Inside it, the safe area kept clear of the panel's
-                    // corners (LLP 1123 D10) and half the band pad the content, which
-                    // rests off the band (LLP 1078 D1, D3). A pane reaching the bottom
+                    // corners (LLP 1123 D10) and at least 20 points either side of the
+                    // line pad the content (LLP 1078 D1, D3). A pane reaching the bottom
                     // ends where the route does: under UIKit's tab bar along the
                     // bottom; at the bottom beside UIKit's rail; above the web's
-                    // tablist. The line is the detail's edge, with a soft shadow, which
-                    // dark mode does not show. The two panes stay the same views in
-                    // every posture, so the list keeps its place, and have no layout
-                    // transition: a pane that moves rewraps its text at once, and a
-                    // transition would show both wraps.
+                    // tablist. The line is the detail's edge. The two panes stay the
+                    // same views in every posture, so the list keeps its place. Where
+                    // a fold moves the line (on the web, whose page need not be centred
+                    // on the display), the detail slides there on the fold's spring;
+                    // each pane's text takes its new width at once.
                     column testId="pane-list" width=listWidth height=listHeight
                       // The title and the readout scroll with the claims, so a short pane shows more of them
-                      scroll flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top=safeTop padding-right=(across ? halfBand : safeRight) padding-bottom=(across ? safeBottom : halfBand) padding-left=safeLeft testId="item-list"
+                      scroll flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top=safeTop padding-right=(across ? clearHalf : safeRight) padding-bottom=(across ? safeBottom : clearHalf) padding-left=safeLeft testId="item-list"
                         Facts(viewport=viewport)
                         ItemList(items=items, selected=selected, choose=choose)
-                    column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" border-left-width=(across ? "-exact-hairline" : "0px") border-left-style="solid" border-top-width=(across ? "0px" : "-exact-hairline") border-top-style="solid" border-color="-exact-separator" box-shadow=(across ? "-2px 0 6px rgba(0, 0, 0, 0.06)" : "0 -2px 6px rgba(0, 0, 0, 0.06)") background-color="-exact-secondary-background"
-                      Detail(items=items, selected=selected, show=navigate, showSheet=showSheet, padTop=(across ? safeTop : halfBand), padRight=safeRight, padBottom=safeBottom, padLeft=(across ? halfBand : safeLeft))
+                    column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" border-left-width=(across ? "-exact-hairline" : "0px") border-left-style="solid" border-top-width=(across ? "0px" : "-exact-hairline") border-top-style="solid" border-color="-exact-separator" -exact-layout-transition=detailSpring background-color="-exact-secondary-background"
+                      Detail(items=items, selected=selected, show=navigate, showSheet=showSheet, padTop=(across ? safeTop : clearHalf), padRight=safeRight, padBottom=safeBottom, padLeft=(across ? clearHalf : safeLeft))
                     // The sheet a claim opens, which UIKit places
                     dialog id="fold-sheet" testId="fold-sheet" width="100%" box-sizing="border-box"
                       header

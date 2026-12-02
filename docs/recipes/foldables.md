@@ -5,8 +5,7 @@ On a Duo, `fold 130` bends the hinge. Posture is `continuous` at 0° and
 Place panes by `horizontalViewportSegments` (columns) and `verticalViewportSegments`
 (rows). A flat separating hinge still gives two segments, the cover display one.
 `env(viewport-segment-<left|top|width|height> <x> <y>)` excludes the hinge band.
-Safari 27 reports no hinge. For the Duo’s cover in landscape, write `fold 0` then
-`rotate landscapeLeft`.
+For the Duo’s cover in landscape, write `fold 0` then `rotate landscapeLeft`.
 
 ```contract
 shape Viewport
@@ -28,7 +27,7 @@ component Reply
 At the hinge ([HIG](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo#Dynamic-layouts),
 [Apple's talk](https://developer.apple.com/videos/play/tech-talks/111463/)):
 
-- Scrolling content can span the hinge; keep controls off it.
+- Scrolling content can span the hinge; keep controls 20 pt off its middle.
 - Centre a non-scrolling pane (full width if narrow) or use the trailing segment.
 - **A list and its detail** is a split view (`pattern list-detail`; UIKit's on iOS,
   LLP 1127). **Peer panes** say [`arrangement`](../contract-for-agents.md#arranged-panes):
