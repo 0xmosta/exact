@@ -648,6 +648,7 @@ export async function open({
       // fired.
       if (spec === 'data') {
         const r = await s.op({ op: 'clock', data: true });
+        if (Number.isFinite(r.clock)) s.now = Math.max(s.now, r.clock);
         if (r.settled === false)
           r.diagnostic =
             r.reason === 'data'
@@ -912,6 +913,7 @@ export async function open({
       const l = await carrier.ask({ op: 'clock', land: true });
       // delivered: not `error`, so neither an agent nor a test sends it again as if refused
       if (l.error) return { ...r, landError: l.error };
+      if (Number.isFinite(l.clock)) s.now = Math.max(s.now, l.clock);
       // A sheet the input (or its answer's `then`) opened or closed still moving past the iOS host's bound.
       if (l.settled === false) {
         r.settled = false;
@@ -945,6 +947,7 @@ export async function open({
     async tagged(r) {
       if (r == null || r.generation != null) return r;
       const tags = await s.op({ op: 'tags' });
+      if (Number.isFinite(tags.clock)) s.now = Math.max(s.now, tags.clock);
       for (const key of Object.keys(tags)) if (r[key] === undefined) r[key] = tags[key];
       return r;
     },

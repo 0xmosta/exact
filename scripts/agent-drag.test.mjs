@@ -1011,3 +1011,45 @@ test('a refused release cleans up every step and reports its own error', async (
   const held = { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'Fuji' }], files: [], dragOperationsMask: 1 } };
   expect(await drop(['refusing probe', 'dragOver away'], held)).toEqual({ steps: ['probe', ...away], error: 'view 1 took no drop: nothing at its middle takes this drag', dragged: null });
 });
+
+test('landed and clock data track a host clock advanced by an input such as an Android scroller drag', async () => {
+  const { launchFacts } = await import('./agent-launch.mjs');
+  let hostClock = 0;
+  const asked = [];
+  const carrier = {
+    host: 'web',
+    browser: 'chrome',
+    launchFacts: launchFacts({}),
+    reset() {},
+    close() {},
+    async ask(req) {
+      asked.push(req);
+      if (req.op === 'clock' && req.to !== undefined) {
+        if (req.to < hostClock) return { error: `clock: the clock cannot go backwards (${hostClock} → ${req.to})` };
+        hostClock = req.to;
+        return { clock: hostClock, generation: 1, epoch: 1, incarnation: 1 };
+      }
+      if (req.op === 'clock' && (req.land || req.data)) return { clock: hostClock, generation: 1, epoch: 1, incarnation: 1 };
+      if (req.op === 'tags') return { clock: hostClock, generation: 1, epoch: 1, incarnation: 1 };
+      if (req.op === 'logs') return { lines: [], next: 0 };
+      if (req.op === 'state') return { pending: [], tasks: [] };
+      return { clock: hostClock, generation: 1, epoch: 1, incarnation: 1 };
+    },
+  };
+  const s = await open({ reuse: carrier, storage: null });
+  // Simulate Android presenter scroll drag advancing the host clock by 250 ms before landing.
+  hostClock = 250;
+  const reply = await s.landed({ delivery: 'presenter', clock: 250, generation: 1, epoch: 1, incarnation: 1 });
+  expect(reply.clock).toBe(250);
+  expect(s.now).toBe(250);
+  const zero = await s.clock('+0');
+  expect(zero.clock).toBe(250);
+  const plus = await s.clock('+100');
+  expect(plus.clock).toBe(350);
+  // clock data also keeps s.now aligned when the host clock moved.
+  hostClock = 600;
+  await s.clock('data');
+  expect(s.now).toBe(600);
+  const afterData = await s.clock('+50');
+  expect(afterData.clock).toBe(650);
+});
