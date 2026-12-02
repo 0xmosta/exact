@@ -172,12 +172,26 @@ function scheduleAll() {
 // its file as the mask; one that becomes a symbol (or no tint) drops them, and what `tintFit` wrote.
 const TEMPLATE = ["mask-image", "mask-size", "mask-position", "--exact-tint-fit"];
 // The selectors whose rules declare `--exact-tint` (the class rules nest under the root's selector, as `& .c1`), read
-// from the sheets once, and again when a sheet is added (symbols.js's own, a loaded piece's): the scan per image
-// built was 6% of a scrolling feed's task time (LLP 1071.001 A5).
-let Tints = null, Sheets = 0;
+// from the sheets once, and again when the document holds another sheet (the plan's, in place of a served page's; a
+// loaded piece's) or one holds another count of rules: the scan per image built was 6% of a scrolling feed's task time
+// (LLP 1071.001 A5).
+let Tints = null, Sheets = [], Counts = [];
 const collect = (rules, into) => { for (const r of rules) { if (r.selectorText && r.style?.getPropertyValue("--exact-tint")) into.add(r.selectorText.replace(/^&\s*/, "")); if (r.cssRules) collect(r.cssRules, into); } };
-export const tints = () => { const n = document.styleSheets.length; if (!Tints || n !== Sheets) { Sheets = n; Tints = new Set(); for (const sh of document.styleSheets) { try { collect(sh.cssRules, Tints); } catch {} } } return Tints; };
-const tinted = e => !!e.style.getPropertyValue("--exact-tint") || (e.classList.length > 0 && [...e.classList].some(c => tints().has("." + c)));
+const count = sh => { try { return sh.cssRules.length; } catch { return 0; } }; // another origin's sheet gives no rule
+export const tints = () => {
+  const sheets = document.styleSheets;
+  if (!Tints || sheets.length !== Sheets.length || Sheets.some((sh, i) => sh !== sheets[i] || Counts[i] !== count(sh))) {
+    Sheets = [...sheets]; Counts = Sheets.map(count); Tints = new Set();
+    Sheets.forEach((sh, i) => { if (Counts[i]) collect(sh.cssRules, Tints); });
+  }
+  return Tints;
+};
+const tinted = e => {
+  if (e.style.getPropertyValue("--exact-tint")) return true;
+  if (!e.classList.length) return false;
+  const rules = tints();
+  return [...e.classList].some(c => rules.has("." + c));
+};
 export function template(e, v, literal) {
   if (e.localName !== "img" || !v || !tinted(e)) {
     if (e.$template) {

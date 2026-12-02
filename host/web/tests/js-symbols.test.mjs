@@ -144,6 +144,38 @@ test('a bound raster writes its tint mask during rendering without reading brows
   }
 });
 
+// The entry replaces a served page's sheet with the plan's (build.mjs): the document then holds as many sheets as
+// before, and another could come to hold more rules than it did.
+test('a class that tints is found in a sheet that replaced another, and in a rule a sheet gained', async () => {
+  const { symbols } = await import(resolve(dir, 'symbols.js'));
+  const rule = name => ({ selectorText: `.${name}`, style: { getPropertyValue: k => (k === '--exact-tint' ? 'red' : '') } });
+  const templated = name => {
+    const image = new Img();
+    image.classList = [name];
+    try {
+      PropHooks.src(image, 'assets/a.png');
+      return image.hasAttribute('data-exact-tinted');
+    } finally { PropHooks.src(image, null); }
+  };
+  const sheets = document.styleSheets;
+  globalThis.__exactRender = true;
+  try {
+    symbols({});
+    const grown = { cssRules: [rule('page')] };
+    document.styleSheets = [grown];
+    expect([templated('page'), templated('plan')]).toEqual([true, false]);
+    document.styleSheets = [{ cssRules: [rule('plan')] }];
+    expect([templated('page'), templated('plan')]).toEqual([false, true]);
+    document.styleSheets = [grown];
+    expect(templated('late')).toBe(false);
+    grown.cssRules.push(rule('late'));
+    expect(templated('late')).toBe(true);
+  } finally {
+    document.styleSheets = sheets;
+    delete globalThis.__exactRender;
+  }
+});
+
 // LLP 1011 §4: under `fill`, CSS's initial `object-fit`, a symbol keeps its
 // aspect in a box of another shape, as on the Apple hosts; `none` draws it at
 // its size.
