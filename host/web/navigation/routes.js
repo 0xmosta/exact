@@ -588,7 +588,7 @@ const titleOf = (route) => {
   }
   return "";
 };
-let saidTitle = null, appName = null;
+let saidTitle = null, appName = null, title = null;
 export function routeTitle(root) {
   for (const nav of root?.getElementsByTagName("*") ?? []) {
     if (nav.hasAttribute("navigationBack")) return titleOf(selectedRoute(nav)) || null;
@@ -598,11 +598,15 @@ export function routeTitle(root) {
 export function pageTitle(said = saidTitle) {
   saidTitle = said;
   appName ??= document.querySelector("meta[property=\"og:site_name\"]")?.content ?? document.title;
-  const title = said ?? routeTitle(root) ?? appName;
+  title = said ?? routeTitle(root) ?? appName;
   if (document.title !== title) {
     document.title = title;
   }
 }
+// What a view's head tags say beside its head's fields (head-tags.js): the page's title as `pageTitle` last set it
+// (`document.title` collapses its spaces), the app's name, and the page's address: the top visit's, which the
+// browser's own lags while it makes a traversal, and with no router the document's.
+export const pageSaid = () => (title ?? pageTitle(), [title, appName, (last?.url ?? location.pathname + location.search).split("#")[0]]);
 const clearInset = new WeakMap(), clearBars = new WeakMap(), pendingBars = new Set();
 let barResized, barFrame = 0;
 function restoreBarInset(route) {

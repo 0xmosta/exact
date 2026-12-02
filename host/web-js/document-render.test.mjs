@@ -359,7 +359,7 @@ globalThis.__render = () => {
     expect({ status, stderr }).toEqual({ status: 0, stderr: '' });
     expect(html).toContain('<title>en-US/UTC/Asia/Tokyo/UTC/2-digit/function</title>');
     expect(html).toContain('<html lang="en-US" dir="ltr">');
-    expect([...html.matchAll(/<meta name="description" content="([^"]*)">/g)].map(m => m[1]))
+    expect([...html.matchAll(/<meta name="description" content="([^"]*)" data-exact-head>/g)].map(m => m[1]))
       .toEqual(['true,true,true/1:1,1:1,1:1', 'true,true,true/1:1,1:1,1:1']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30000);
@@ -536,7 +536,7 @@ component Crawled
           head title="Café" canonical="/café" robots="max-image-preview:none"
       text "page"
 `;
-  const crawled = page => [...page.matchAll(/<title>[^<]*<\/title>|<meta (?:name|property)="(?:viewport|description|robots|og:[a-z_]+|twitter:[a-z]+)" content="[^"]*">|<link rel="canonical"[^>]*>/g)].map(m => m[0]);
+  const crawled = page => [...page.matchAll(/<title>[^<]*<\/title>|<meta (?:name|property)="(?:viewport|description|robots|og:[a-z_]+|twitter:[a-z]+)" content="[^"]*"(?: data-exact-head)?>|<link rel="canonical"[^>]*>/g)].map(m => m[0]);
   const heads = {}, files = {};
   for (const renderer of ['rust', 'js']) await renderedPages(source, (_, html, dist) => {
     heads[renderer] = ['', 'art', 'café'].map(path => crawled(html(path)));
@@ -546,20 +546,20 @@ component Crawled
   expect(heads.js).toEqual(heads.rust);
   expect(heads.js[1]).toEqual([
     '<title>Pikachu &amp; "co"</title>', '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    '<meta name="description" content="An electric &quot;mouse&quot;&#13;">', '<meta name="robots" content="noindex">',
-    '<link rel="canonical" href="https://caltrain.exact.invalid/pokemon/25">', '<meta property="og:type" content="website">',
-    '<meta property="og:site_name" content="Caltrain">', '<meta property="og:title" content="Pikachu &amp; &quot;co&quot;">',
-    '<meta property="og:description" content="An electric &quot;mouse&quot;&#13;">', '<meta property="og:url" content="https://caltrain.exact.invalid/pokemon/25">',
-    '<meta property="og:image" content="https://caltrain.exact.invalid/art/25.png">', '<meta name="twitter:card" content="summary_large_image">',
-    '<meta name="twitter:title" content="Pikachu &amp; &quot;co&quot;">', '<meta name="twitter:description" content="An electric &quot;mouse&quot;&#13;">',
-    '<meta name="twitter:image" content="https://caltrain.exact.invalid/art/25.png">',
+    '<meta name="description" content="An electric &quot;mouse&quot;&#13;" data-exact-head>', '<meta name="robots" content="noindex" data-exact-head>',
+    '<link rel="canonical" href="https://caltrain.exact.invalid/pokemon/25" data-exact-head>', '<meta property="og:type" content="website" data-exact-head>',
+    '<meta property="og:site_name" content="Caltrain" data-exact-head>', '<meta property="og:title" content="Pikachu &amp; &quot;co&quot;" data-exact-head>',
+    '<meta property="og:description" content="An electric &quot;mouse&quot;&#13;" data-exact-head>', '<meta property="og:url" content="https://caltrain.exact.invalid/pokemon/25" data-exact-head>',
+    '<meta property="og:image" content="https://caltrain.exact.invalid/art/25.png" data-exact-head>', '<meta name="twitter:card" content="summary_large_image" data-exact-head>',
+    '<meta name="twitter:title" content="Pikachu &amp; &quot;co&quot;" data-exact-head>', '<meta name="twitter:description" content="An electric &quot;mouse&quot;&#13;" data-exact-head>',
+    '<meta name="twitter:image" content="https://caltrain.exact.invalid/art/25.png" data-exact-head>',
   ]);
-  expect(heads.js[0]).toContain('<meta property="og:url" content="https://caltrain.exact.invalid/">');
+  expect(heads.js[0]).toContain('<meta property="og:url" content="https://caltrain.exact.invalid/" data-exact-head>');
   expect(heads.js[0]).toContain('<title>Caltrain</title>');
   expect(heads.js[2]).toContain('<title>Café</title>');
-  expect(heads.js[2]).toContain('<meta name="description" content="Book details">');
-  expect(heads.js[2]).toContain('<link rel="canonical" href="https://caltrain.exact.invalid/café">');
-  expect(heads.js[2]).toContain('<meta name="robots" content="max-image-preview:none">');
+  expect(heads.js[2]).toContain('<meta name="description" content="Book details" data-exact-head>');
+  expect(heads.js[2]).toContain('<link rel="canonical" href="https://caltrain.exact.invalid/café" data-exact-head>');
+  expect(heads.js[2]).toContain('<meta name="robots" content="max-image-preview:none" data-exact-head>');
   expect(files.js).toEqual(files.rust);
   expect(files.js).toEqual(['User-agent: *\nAllow: /\nSitemap: https://caltrain.exact.invalid/sitemap.xml\n',
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>https://caltrain.exact.invalid/</loc></url>\n  <url><loc>https://caltrain.exact.invalid/caf%C3%A9</loc></url>\n</urlset>\n']);

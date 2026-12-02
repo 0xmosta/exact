@@ -1,0 +1,20 @@
+# A view's `head` as tags in a page's `<head>` (LLP 1048.003 D1): what page.rs `head_tags` writes, and what
+# host/web-js/head-tags.js and document-glue.js `headTags` give. Read by tests/it/page.rs and
+# host/web-js/head-tags.test.mjs. Tab-separated: the page's title, the head's description, robots, canonical and
+# image, the app's name, the manifest's origin, the app's mount and the page's address; then each tag, `name=value`,
+# in a render's order. `-` is absent and `""` empty. Only the JS target mounts an app, so a row with another mount
+# than `/` is its alone.
+Home	The home page	noindex	https://example.com/	https://example.com/home.png	App	-	/	/	description=The home page	robots=noindex	canonical=https://example.com/	og:type=website	og:site_name=App	og:title=Home	og:description=The home page	og:url=https://example.com/	og:image=https://example.com/home.png	twitter:card=summary_large_image	twitter:title=Home	twitter:description=The home page	twitter:image=https://example.com/home.png
+Settings	-	-	-	-	App	-	/	/settings	og:type=website	og:site_name=App	og:title=Settings	twitter:card=summary	twitter:title=Settings
+Settings	-	-	-	-	App	https://example.com	/	/settings	og:type=website	og:site_name=App	og:title=Settings	og:url=https://example.com/settings	twitter:card=summary	twitter:title=Settings
+Settings	-	-	-	-	App	https://example.com/	/	/settings?tab=2	og:type=website	og:site_name=App	og:title=Settings	og:url=https://example.com/settings?tab=2	twitter:card=summary	twitter:title=Settings
+Post	A "claim"	-	/post/7	/assets/card.png	Site & Co	https://example.com	/	/post/7	description=A "claim"	canonical=https://example.com/post/7	og:type=website	og:site_name=Site & Co	og:title=Post	og:description=A "claim"	og:url=https://example.com/post/7	og:image=https://example.com/assets/card.png	twitter:card=summary_large_image	twitter:title=Post	twitter:description=A "claim"	twitter:image=https://example.com/assets/card.png
+Post	-	-	post/7	card.png	App	https://example.com	/	/post/7	canonical=https://example.com/post/7	og:type=website	og:site_name=App	og:title=Post	og:url=https://example.com/post/7	og:image=https://example.com/card.png	twitter:card=summary_large_image	twitter:title=Post	twitter:image=https://example.com/card.png
+Post	-	-	?page=2	-	App	https://example.com	/	/post/7	canonical=https://example.com/?page=2	og:type=website	og:site_name=App	og:title=Post	og:url=https://example.com/?page=2	twitter:card=summary	twitter:title=Post
+Post	-	-	/post/7	/card.png	App	-	/	/post/7	canonical=/post/7	og:type=website	og:site_name=App	og:title=Post	og:url=/post/7	og:image=/card.png	twitter:card=summary_large_image	twitter:title=Post	twitter:image=/card.png
+Post	-	-	 /post/7 	//cdn.example.com/card.png	App	https://example.com	/	/p	canonical=https://example.com/post/7	og:type=website	og:site_name=App	og:title=Post	og:url=https://example.com/post/7	og:image=//cdn.example.com/card.png	twitter:card=summary_large_image	twitter:title=Post	twitter:image=//cdn.example.com/card.png
+Post	""	""	""	""	App	https://example.com	/	/p	og:type=website	og:site_name=App	og:title=Post	og:url=https://example.com/p	twitter:card=summary	twitter:title=Post
+Post	-	-	javascript:alert(1)	data:image/png;base64,AAAA	App	https://example.com	/	/p	og:type=website	og:site_name=App	og:title=Post	og:url=https://example.com/p	twitter:card=summary	twitter:title=Post
+""	-	nofollow	-	-	App	-	/	/	robots=nofollow	og:type=website	og:site_name=App	og:title=	twitter:card=summary	twitter:title=
+Item	-	-	/item	/assets/p.png	App	https://site.invalid	/app/	/app/item	canonical=https://site.invalid/app/item	og:type=website	og:site_name=App	og:title=Item	og:url=https://site.invalid/app/item	og:image=https://site.invalid/app/assets/p.png	twitter:card=summary_large_image	twitter:title=Item	twitter:image=https://site.invalid/app/assets/p.png
+Item	-	-	-	-	App	https://site.invalid	/app/	/app/item	og:type=website	og:site_name=App	og:title=Item	og:url=https://site.invalid/app/item	twitter:card=summary	twitter:title=Item

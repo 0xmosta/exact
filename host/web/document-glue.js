@@ -253,15 +253,26 @@ function difference(root, batch) {
   return `the same ${els.length} views; a property or text differs`;
 }
 
-// The head's fields in the page's <head>, as the renderer first wrote them:
-// what a share sheet, a bookmark or a tab reads while the runtime runs. The
-// title is the page's as the glue has just set it (navigation.js `pageTitle`):
-// the head's, else the selected route's heading, else the app's name.
-function meta(key, name, content) {
-  let el = document.head.querySelector(`meta[${key}="${name}"]`);
-  if (content == null) { el?.remove(); return; }
-  if (!el) { el = document.createElement("meta"); el.setAttribute(key, name); document.head.append(el); }
-  if (el.content !== content) el.content = content;
+// A view's head as tags in the page's <head>, as a render writes them: what a share sheet, a bookmark or a crawler
+// that runs the page reads. The import-free twin of host/web-js/head-tags.js, held to it by
+// host/web/src/head_cases.tsv; this target mounts no app. `ORIGIN` is the manifest's, which the build writes.
+const ORIGIN = null;
+function headTags(head, title, name, location, origin) {
+  const url = v => {
+    if (!v) return null;
+    v = v.replace(/^[\0- ]+|[\0- ]+$/g, "").replace(/[\t\n\r]/g, "");
+    try { if (!["http:", "https:", "mailto:", "tel:"].includes(new URL(v, "https://render.invalid/").protocol)) return null; } catch { return null; }
+    if (!origin || /^[a-z0-9+.-]+:/i.test(v) || v.startsWith("//")) return v;
+    return origin.replace(/\/+$/, "") + (v.startsWith("/") ? "" : "/") + v;
+  };
+  const description = head.description || null, canonical = url(head.canonical), image = url(head.image);
+  return [
+    ["name", "description", description], ["name", "robots", head.robots || null], ["rel", "canonical", canonical],
+    ["property", "og:type", "website"], ["property", "og:site_name", name], ["property", "og:title", title],
+    ["property", "og:description", description], ["property", "og:url", canonical ?? (origin ? url(location) : null)],
+    ["property", "og:image", image], ["name", "twitter:card", image ? "summary_large_image" : "summary"],
+    ["name", "twitter:title", title], ["name", "twitter:description", description], ["name", "twitter:image", image],
+  ].filter(tag => tag[2] != null);
 }
 // Strict LLP 1115 precedence for <meta name="theme-color"> (import-free twin of host/web-js/theme-color.js).
 let themeBaseline = null, activeHeadTheme = null, watchingThemeScheme = false, themeInk = null;
@@ -341,21 +352,25 @@ function syncThemeColor(headColor) {
   if (canvas && cs.backgroundColor) writeDynamic("canvas", cs.backgroundColor, canvas);
   else writeDynamic();
 }
-function documentHead(op) {
-  const title = document.title;
-  meta("name", "description", op.description);
-  meta("name", "robots", op.robots);
-  syncThemeColor(op.themeColor ?? null);
-  let canonical = document.head.querySelector('link[rel="canonical"]');
-  if (op.canonical == null) canonical?.remove();
-  else {
-    if (!canonical) { canonical = document.createElement("link"); canonical.rel = "canonical"; document.head.append(canonical); }
-    if (canonical.getAttribute("href") !== op.canonical) canonical.setAttribute("href", op.canonical);
+// The tags of the active head (`op`, the last `head` op's fields), the page's title, the app's name and the page's
+// address (navigation.js `pageSaid`). The document's are those a renderer or this wrote, each `data-exact-head`: any
+// other tag is a server's or the app's (`host.web.head`), and stays. A tag whose value alone differs is rewritten in
+// place, so a head that still says what the page was served with is not written at all.
+let headSaid = {};
+function documentHead([title, name, address], op) {
+  if (op) { headSaid = op; syncThemeColor(op.themeColor ?? null); }
+  const tags = headTags(headSaid, title, name, address, ORIGIN), value = key => key === "rel" ? "href" : "content";
+  const head = document.head, own = [...head.querySelectorAll("[data-exact-head]")];
+  if (own.length === tags.length && tags.every(([key, name], i) => own[i].getAttribute(key) === name)) {
+    tags.forEach(([key, , v], i) => { if (own[i].getAttribute(value(key)) !== v) own[i].setAttribute(value(key), v); });
+    return;
   }
-  for (const [key, prefix] of [["property", "og:"], ["name", "twitter:"]]) {
-    meta(key, `${prefix}title`, title);
-    meta(key, `${prefix}description`, op.description);
-    meta(key, `${prefix}image`, op.image);
+  const next = own.length ? own.at(-1).nextSibling : head.querySelector('meta[name="viewport"]')?.nextSibling ?? null;
+  for (const e of own) e.remove();
+  for (const [key, name, v] of tags) {
+    const e = document.createElement(key === "rel" ? "link" : "meta");
+    e.setAttribute(key, name); e.setAttribute(value(key), v); e.setAttribute("data-exact-head", "");
+    head.insertBefore(e, next);
   }
 }
 

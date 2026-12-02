@@ -77,7 +77,7 @@ pub fn frame_app_source(src: &str) -> bool {
 
 /// `href` as the URL parser reads it: surrounding C0 controls and spaces
 /// stripped, tabs and newlines removed anywhere.
-fn parsed(href: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn parsed(href: &str) -> std::borrow::Cow<'_, str> {
     let trimmed = href.trim_matches(|c: char| c <= ' ');
     if trimmed.contains(['\t', '\n', '\r']) {
         trimmed

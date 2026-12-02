@@ -24,7 +24,7 @@ export async function renderedPages(source, check, files = {}, manifest = {}, re
     const html = path => readFileSync(resolve(dir, 'dist', path, 'index.html'), 'utf8');
     await check(path => {
       const page = html(path);
-      return [/<title>([^<]*)<\/title>/.exec(page)?.[1], /<meta name="description" content="([^"]*)">/.exec(page)?.[1]];
+      return [/<title>([^<]*)<\/title>/.exec(page)?.[1], /<meta name="description" content="([^"]*)" data-exact-head>/.exec(page)?.[1]];
     }, html, resolve(dir, 'dist'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }

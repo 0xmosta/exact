@@ -587,6 +587,8 @@ function copyHostFiles(group, only) {
     let code = name === 'module-prelude.js' ? modulePrelude(root)
       : readFileSync(source.startsWith('target/web-host/') ? resolve(hostDir, name) : resolve(root, source), 'utf8');
     if (name === 'native-glue.js' && !packageViews) code = writeFalse(code, name, ['PACKAGE_LIFETIME']);
+    // The manifest's origin, against which the document glue makes a head's URLs absolute as a render does.
+    if (name === 'document-glue.js' && app.origin) code = code.replace('const ORIGIN = null;', () => `const ORIGIN = ${JSON.stringify(app.origin)};`);
     // Production ships executable code, without source comments and long
     // local names. Keep exports and property names intact across modules.
     const module = !['module-prelude.js', 'module-binary.js', 'audio-session.js'].includes(name);

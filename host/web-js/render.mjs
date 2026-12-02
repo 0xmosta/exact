@@ -19,6 +19,7 @@ import { createCSS, createDocument, esc } from './dom.js';
 import { cachingFetch, directives, FRESH } from './http-cache.mjs';
 import { canonical, matchPattern, mountedHref, withBase } from './route-pattern.js';
 import { select, tokens } from './page-style.mjs';
+import { headTags } from './head-tags.js';
 import { lightDarkHalves } from './theme-color.js';
 import { buildPageFiles, pageRoute, writeCrawlerFiles } from '../web/crawl.mjs';
 import { buildBase, generationOf, treeAt, withGenerationBase } from '../web/generations.mjs';
@@ -116,14 +117,6 @@ const builtMarkdown = (shell, seen) => {
 const UNAVAILABLE = "<title>Unavailable</title>\n<p>This page couldn't be rendered.</p>\n";
 const unesc = s => s.replace(/&(amp|lt|gt|quot);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e]);
 
-/** `url` if it navigates (document_url.rs `navigable`), made absolute against the manifest's origin (page.rs `absolute`). */
-function crawlable(url, origin, base = "/") {
-  url = url.replace(/^[\0- ]+|[\0- ]+$/g, '').replace(/[\t\n\r]/g, '');
-  try { if (!['http:', 'https:', 'mailto:', 'tel:'].includes(new URL(url, 'https://render.invalid/').protocol)) return null; } catch { return null; }
-  if (base !== '/') url = mountedHref(/^[?#]/.test(url) ? '/' + url : url, base);
-  if (!origin || /^[a-z0-9+.-]+:/i.test(url) || url.startsWith('//')) return url;
-  return origin.replace(/\/+$/, '') + (url.startsWith('/') ? '' : '/') + url;
-}
 // Use Place's default zone inside each realm, keeping Intl prototypes and exceptions local to that render.
 // A render that formats in the default zone notes it: its page then waits for no interaction (\`infer\`).
 const utcIntl = new vm.Script(`{
@@ -224,20 +217,11 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     const stripped = media ? tag.replace(/\smedia="[^"]*"/i, '') : tag;
     return stripped.replace(/>$/, ` data-exact-media="${media ? media[1] : ''}" media="not all">`);
   });
-  // The head's fields a crawler reads after the title and viewport, as page.rs `page_head` writes them.
-  const crawled = (out, location, themeTags = '') => {
-    const meta = (key, n, v) => `<meta ${key}="${n}" content="${esc(v, true)}">`, title = out.title ?? name;
-    const canonical = out.canonical ? crawlable(out.canonical, out.origin, base) : null, image = out.image ? crawlable(out.image, out.origin, base) : null;
-    const url = canonical ?? (out.origin ? crawlable(location, out.origin) : null);
-    return (out.description ? meta('name', 'description', out.description) : '') + (out.robots ? meta('name', 'robots', out.robots) : '')
-      + themeTags
-      + (canonical ? `<link rel="canonical" href="${esc(canonical, true)}">` : '')
-      + meta('property', 'og:type', 'website') + meta('property', 'og:site_name', name) + meta('property', 'og:title', title)
-      + (out.description ? meta('property', 'og:description', out.description) : '') + (url ? meta('property', 'og:url', url) : '')
-      + (image ? meta('property', 'og:image', image) : '')
-      + meta('name', 'twitter:card', image ? 'summary_large_image' : 'summary') + meta('name', 'twitter:title', title)
-      + (out.description ? meta('name', 'twitter:description', out.description) : '') + (image ? meta('name', 'twitter:image', image) : '');
-  };
+  // The view's head tags after the title and viewport, as page.rs `page_head` writes them: each `data-exact-head`,
+  // the mark by which the runtime knows the tags it keeps from any other a server or the app wrote (document.js).
+  const mounted = base === '/' ? null : url => mountedHref(url, base);
+  const crawled = (out, location) => headTags(out, out.title ?? name, name, location, out.origin, mounted)
+    .map(([key, n, v]) => key === 'rel' ? `<link rel="canonical" href="${esc(v, true)}" data-exact-head>` : `<meta ${key}="${n}" content="${esc(v, true)}" data-exact-head>`).join('');
   // The shell's places, as page.rs `head_js`/`body_js` compose them: what
   // comes before anything the render decides (the head a server flushes as
   // a request arrives), then the head's fields, the document and its
@@ -499,7 +483,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         const headTheme = out.themeColor ? themeColorTags(out.themeColor, 'head') : [];
         const canvasTheme = !out.themeColor && !shellHasManifestTheme ? themeColorTags(canvas || staticCanvas, 'canvas') : [];
         const themeTags = (headTheme.length ? headTheme : canvasTheme).join('');
-        const fields = `<title>${esc(out.title ?? name)}</title><meta name="viewport" content="${viewportMeta}">${crawled(out, url.pathname + url.search, themeTags)}`;
+        const fields = `<title>${esc(out.title ?? name)}</title><meta name="viewport" content="${viewportMeta}">${crawled(out, url.pathname + url.search)}${themeTags}`;
         const revalidate = info.activate !== 'never' && (out.outstanding || out.continuing);
         const checkpoint = `{"location":${JSON.stringify(url.pathname + url.search)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);

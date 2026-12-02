@@ -60,7 +60,7 @@ use exact_runner::{DataSource, DocTree, Runner};
 pub use markup::dataset;
 use markup::{markup_pieces, Json};
 pub use page::{
-    build_locations, canonical_location, checkpoint, digest, read_checkpoint, route_at,
+    build_locations, canonical_location, checkpoint, digest, head_tags, read_checkpoint, route_at,
     route_location, route_title, Site,
 };
 use std::borrow::Cow;

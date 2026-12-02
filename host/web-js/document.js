@@ -9,15 +9,18 @@
 // `navigationKey`; its selected route is in its direct stack or one of its
 // tabpanels (`unselectedForHead`, navigation.js). Selection comes from those
 // attributes, never from what the projection hides (`projectRoots`).
-// After each commit's tree update, once the page has had a head, the active
-// head is found again, so one that changes, leaves or is covered gives its
-// fields to the next; the page's title and description follow it as the web
-// host's `documentHead` writes them (document-glue.js). Where no head sets a
-// title it is the selected route's header's heading, else the app's name
-// (navigation.js `pageTitle`, both web targets': LLP 1115.000 D4.1).
-import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, viewParent, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from "./navigation.js";
+// After each commit's tree update, once the page has had a head or has a
+// navigation root, the active head is found again, so one that changes, leaves
+// or is covered gives its fields to the next. The page's title follows it, and
+// the document's head tags are those a render of the view at the page's
+// address writes (head-tags.js), as the web host's `documentHead` keeps them
+// (document-glue.js). Where no head sets a title it is the selected route's
+// header's heading, else the app's name (navigation.js `pageTitle`, both web
+// targets': LLP 1115.000 D4.1).
+import { unselected, unselectedForHead, pageTitle, pageSaid, panelsOf, viewChildren, viewParent, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from "./navigation.js";
 import { rt as Link } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
+import { headTags } from "./head-tags.js";
 import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation } from "./rt.js";
 
 /** The active head's fields by prop name (`headTitle` …): what a renderer
@@ -85,7 +88,7 @@ function place(t, root, selections) {
 export function head(t, fields, effect, after) {
   const h = { t, f: {} };
   for (const k in fields) { const v = fields[k]; if (typeof v === "function") effect(() => { h.f[k] = v(); }); else h.f[k] = v; }
-  if (!after.includes(publish)) after.push(publish);
+  if (!after.includes(publish)) before(after, publish);
   Heads.add(h);
   return () => Heads.delete(h);
 }
@@ -111,11 +114,47 @@ function publish() {
   if (JSON.stringify(next) === JSON.stringify(Head)) return;
   for (const k in Head) delete Head[k];
   Object.assign(Head, next);
+  Title = undefined;
   pageTitle(Head.headTitle ?? null);
-  let m = document.querySelector('meta[name="description"]');
-  if (Head.headDescription == null) m?.remove();
-  else { if (!m) { m = document.createElement("meta"); m.setAttribute("name", "description"); document.head.append(m); } m.content = Head.headDescription; }
   syncThemeColor(Head.headThemeColor ?? null);
+}
+// The manifest's origin, which the build writes (build.mjs), and a mounted build's `siteHref` (site.js).
+const ORIGIN = null;
+const MOUNTED = null;
+// The title and address the document's tags last followed; `publish` forgets the title as the head changes.
+let Title, Address;
+/** The document's head tags are the view's (head-tags.js), found again as the head, the page's title or its
+ * address changes: after each commit, once `publish` and the projection have set those. */
+function keepTags() {
+  if (globalThis.__exactRender) return;
+  const [title, name, address] = pageSaid();
+  if (title === Title && address === Address) return;
+  Title = title; Address = address;
+  writeTags(headTags({ description: Head.headDescription, robots: Head.headRobots, canonical: Head.headCanonical, image: Head.headImage }, title, name, address, ORIGIN, MOUNTED), Object.keys(Head).length);
+}
+/** `fs` among what a commit runs after its tree, before `keepTags`, which reads what they set. */
+function before(after, ...fs) {
+  const at = after.indexOf(keepTags);
+  if (at < 0) after.push(...fs, keepTags); else after.splice(at, 0, ...fs);
+}
+/** The view's tags in the document's head (head-tags.js), on a page that has them or whose view has a head (`said`).
+ * The document's are those a renderer or this wrote, each `data-exact-head`: any other tag is a server's or the
+ * app's (`host.web.head`), and stays. A tag whose value alone differs is rewritten in place, so a head that still
+ * says what the page was served with is not written at all. */
+function writeTags(tags, said) {
+  const head = document.head, own = [...head.querySelectorAll("[data-exact-head]")], value = key => key === "rel" ? "href" : "content";
+  if (!own.length && !said) return;
+  if (own.length === tags.length && tags.every(([key, name], i) => own[i].getAttribute(key) === name)) {
+    tags.forEach(([key, , v], i) => { if (own[i].getAttribute(value(key)) !== v) own[i].setAttribute(value(key), v); });
+    return;
+  }
+  const next = own.length ? own.at(-1).nextSibling : head.querySelector('meta[name="viewport"]')?.nextSibling ?? null;
+  for (const e of own) e.remove();
+  for (const [key, name, v] of tags) {
+    const e = document.createElement(key === "rel" ? "link" : "meta");
+    e.setAttribute(key, name); e.setAttribute(value(key), v); e.setAttribute("data-exact-head", "");
+    head.insertBefore(e, next);
+  }
 }
 
 /** The page's navigation roots, with a router or without (`history` is
@@ -127,7 +166,7 @@ function publish() {
 export function projectRoots(history, navigate, say, after, hostBack, hostGo, routeMatches, canonical) {
   const root = document.getElementById("exact-root"), project = () => history.project(root, say);
   history.connect(root, navigate, say, hostBack, hostGo, routeMatches, true, canonical);
-  after.push(project, markDocument); history.activate(root, say);
+  before(after, project, markDocument); history.activate(root, say);
 }
 
 /** Project route visibility before startup. A modal, or a full-screen route

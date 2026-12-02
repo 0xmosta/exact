@@ -469,7 +469,7 @@ engineTest.chromium.each(['media', 'markdown', 'head', 'head-whitespace', 'one-o
         await page.getByTestId('name-kept').waitFor();
       });
     } else if (kind.startsWith('head')) {
-      for (const tag of ['<link rel="canonical" href="https://site.invalid/app/item">', '<meta property="og:url" content="https://site.invalid/app/item">', '<meta property="og:image" content="https://site.invalid/app/assets/pixel.svg">', '<meta name="twitter:image" content="https://site.invalid/app/assets/pixel.svg">']) expect(html).toContain(tag);
+      for (const tag of ['<link rel="canonical" href="https://site.invalid/app/item" data-exact-head>', '<meta property="og:url" content="https://site.invalid/app/item" data-exact-head>', '<meta property="og:image" content="https://site.invalid/app/assets/pixel.svg" data-exact-head>', '<meta name="twitter:image" content="https://site.invalid/app/assets/pixel.svg" data-exact-head>']) expect(html).toContain(tag);
       const other = (await renderer(dist)('/app/item')).html;
       expect(other).toContain('href="https://else.invalid/item"');
       const references = (await renderer(dist)('/app/kept')).html;

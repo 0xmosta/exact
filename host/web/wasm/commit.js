@@ -1,6 +1,6 @@
 import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, motion, loadAfterPaint, root, agentMode, log, t0, readOut, writeIn, loadLiveTime, lists, arrange, pieces, loadGpuIfNeeded, afterNativePaint, deferFulfill, holds, agentKeepsStore, pendingStore, moduleReady, safelyFulfill, encoder, track, byTicket, forgettable, surfaceGranted, HOST_WORK_BASE64, loadPageNative, localAssetURL, controllers, pageFile, heldAsks, httpHelpers, now, postSurface, ask, picker, inflight, documentsGlue, frameNav, followScroll, messageFrames, messageViews, dropSurface, register, seek, settleFollow, pendingScrolls, rememberScroll, ownFollowed, releaseFollowed, collections, focusAutofocus, markScrollDocument, letGo, holdWake, holdOrientation, clocks } from "../glue.js";
 import { prepareContexts, positionContexts } from "./context.js";
-import { carry, pageTitle, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
+import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
 import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists } from "./views.js";
 import { attach, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
@@ -87,6 +87,8 @@ function settleMovers(later) {
   }
   refocus = null;
 }
+// The batch's `head` op, and the title and address the document's head tags last followed.
+let headOp = null, headTitle, headAddress;
 // `apply` and its `children` case name the portal functions above only on a batch with movers: the page's tests run
 // them alone.
 function apply(batch) {
@@ -167,7 +169,7 @@ function apply(batch) {
         }
         case "head":
           pageTitle(op.title ?? null);
-          (loadOnce(host, "headGlue", () => loadAfterPaint("./document-glue.js", "documentHead"))).then((head) => head(op));
+          headOp = op;
           break;
         // the title at once: the head's, else the route's (LLP 1115.000 D4.1)
         case "router":
@@ -1002,6 +1004,16 @@ function apply(batch) {
     pendingStore.flush();
   }
   navigation.project(root, log);
+  // The document's head tags follow the active head, the page's title and its address (document-glue.js
+  // `documentHead`), on a page that has them or whose view has a head.
+  const [title, , address] = pageSaid();
+  if (headOp || title !== headTitle || address !== headAddress) {
+    const op = headOp;
+    [headOp, headTitle, headAddress] = [null, title, address];
+    if (op || host.headGlue || document.head.querySelector("[data-exact-head]")) {
+      loadOnce(host, "headGlue", () => loadAfterPaint("./document-glue.js", "documentHead")).then((head) => head(pageSaid(), op));
+    }
+  }
   refreshSymbols();
   for (const snapshot of collectionOp?.items ?? []) {
     followScroll(views.get(snapshot.view), false);
