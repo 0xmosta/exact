@@ -399,6 +399,37 @@ component App
     );
 }
 
+/// The JavaScript runtime's document carries a bound `autofocus` as that runtime keeps it (focus.js
+/// `autofocusProp`), so the browser focuses the served field at load; the wasm glue's document leaves it out.
+#[test]
+fn a_javascript_document_carries_a_bound_autofocus() {
+    let src = r#"
+component App
+  state focus = "input"
+  view
+    column
+      input type="text" value="" autofocus=(focus == "input")
+      button autofocus=(focus == "submit")
+        text "Go"
+"#;
+    let host = host(src, Says(""), "/");
+    let tables = exact_web::document::NodeTables::default();
+    let js = exact_web::document::project_for_js_with(host.runner(), Some(&tables)).unwrap();
+    let tag = |name: &str| {
+        let at = js.root.find(&format!("<{name}")).unwrap();
+        js.root[at..at + js.root[at..].find('>').unwrap() + 1].to_owned()
+    };
+    assert!(tag("input").contains(" autofocus"), "{}", tag("input"));
+    assert!(!tag("input").contains("data-autofocus"), "{}", tag("input"));
+    assert!(!tag("button").contains(" autofocus"), "{}", tag("button"));
+    assert!(
+        tag("button").contains(" data-autofocus=\"false\""),
+        "{}",
+        tag("button")
+    );
+    assert!(!document(src).contains("autofocus"), "{}", document(src));
+}
+
 #[test]
 fn properties_become_the_attributes_and_text_the_glue_gives_them() {
     let src = r#"

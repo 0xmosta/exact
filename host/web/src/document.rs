@@ -887,6 +887,13 @@ impl<S: Source> Walk<'_, '_, S> {
         for (name, value) in &props {
             match name.as_str() {
                 "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
+                // As the JavaScript runtime keeps it (focus.js `autofocusProp`): the browser
+                // focuses the served field at load, and a false one is kept for the agent's tree.
+                "autofocus" if self.tables.is_some() => attrs.push(if value == "true" {
+                    (name.clone(), None)
+                } else {
+                    ("data-autofocus".into(), Some("false".into()))
+                }),
                 // Browser-owned state the glue keeps in JavaScript.
                 "scrollFollowEnd" | "scrollTop" | "scrollLeft" | "autofocus" => {}
                 // A sized, transparent source supplies the natural box before
