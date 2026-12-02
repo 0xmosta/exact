@@ -44,6 +44,7 @@ fn a_tinted_raster_is_its_alpha_masking_the_tint() {
       image "assets/mark.png" testId="down" object-fit="scale-down" -exact-tint-color="#ff0000" transition="-exact-tint-color 200ms linear" crossorigin="use-credentials"
       image "assets/mark.png" testId="plain" object-fit="cover"
       image "symbol:search" testId="symbol" -exact-tint-color="#ff0000"
+      image `assets/${wide ? "wide" : "mark"}.png` testId="spelled" -exact-tint-color="#ff0000"
 "##,
     )
     .unwrap();
@@ -95,6 +96,15 @@ fn a_tinted_raster_is_its_alpha_masking_the_tint() {
         down.contains("transition:--exact-tint 0.2s linear 0s;"),
         "{down}"
     );
+    // A bound source is a template of the file it names now.
+    let spelled = create("spelled");
+    for part in [
+        "\"data-exact-tinted\":\"\"",
+        "\"crossorigin\":\"\"",
+        "mask-image:url(\\\"assets/mark.png\\\");",
+    ] {
+        assert!(spelled.contains(part), "{part}: {spelled}");
+    }
     for bare in ["plain", "symbol"] {
         let bare = create(bare);
         assert!(!bare.contains("mask-image:url("), "{bare}");

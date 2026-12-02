@@ -106,8 +106,9 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a ti
   } finally { await browser.close(); own.stop(true); other.stop(true); }
 }, 30000);
 
-// An app built with Bun's renderer and served: a literal picture, whose class holds its mask, and a bound one, whose
-// own style does.
+// An app built with Bun's renderer and served: a literal picture, whose class holds its mask, and two bound ones, whose
+// own styles do. `bound` chooses between files, so its tint is a binding beside its source (the compiler answers a
+// symbol's tint there: contract/lower/src/symbols/ink.rs); `spelled` can only be a file, so its tint is its class's.
 describe('a build of tinted pictures', () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-tinted-')), dist = join(app, 'dist');
   const requests = [];
@@ -117,7 +118,7 @@ describe('a build of tinted pictures', () => {
   const build = () => {
     if (server) return;
     mkdirSync(join(app, 'assets'));
-    for (const name of ['a', 'b', 'c']) writeFileSync(join(app, `assets/${name}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 2h12v12H2z"/></svg>');
+    for (const name of ['a', 'b', 'c', 'd', 'e']) writeFileSync(join(app, `assets/${name}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 2h12v12H2z"/></svg>');
     writeFileSync(join(app, 'app.json'), JSON.stringify({ name: 'tinted', app: { id: 'com.exact.tinted', name: 'Tinted' } }));
     writeFileSync(join(app, 'app.contract'), `routes nav
   home "/" render=build
@@ -130,6 +131,7 @@ component App
     column
       image "assets/a.svg" -exact-tint-color="currentcolor" width=16 height=16 alt="" testId="literal"
       image (n == 0 ? "assets/b.svg" : "assets/c.svg") -exact-tint-color="currentcolor" width=16 height=16 alt="" testId="bound"
+      image \`assets/\${n == 0 ? "d" : "e"}.svg\` -exact-tint-color="currentcolor" width=16 height=16 alt="" testId="spelled"
       button "Swap" press=flip testId="swap"
 `);
     const built = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), 'tinted', '--out', dist, '--render', 'js'], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: app }, encoding: 'utf8' });
@@ -152,7 +154,7 @@ component App
     await tab.evaluate(() => globalThis.exact.ready.then(() => null));
     return tab;
   };
-  const pictures = tab => tab.evaluate(() => ['literal', 'bound'].map((id) => {
+  const pictures = tab => tab.evaluate(() => ['literal', 'bound', 'spelled'].map((id) => {
     const picture = document.querySelector(`[data-testid="${id}"]`), style = getComputedStyle(picture);
     return [id, style.backgroundColor === style.color, style.maskImage.replace(/^.*\/|-[^-.]*(?=\.svg)|"\)$/g, ''),
       style.maskSize, style.maskRepeat, style.maskPosition, style.maskOrigin, style.maskClip, style.objectPosition];
@@ -162,16 +164,22 @@ component App
     build();
     const served = readBuilt(join(dist, 'index.html'), 'utf8');
     expect(served.match(/mask-(?:size|repeat|position|origin|clip):/g)).toHaveLength(5);
+    // Each bound picture is served as a template of its first file: the mark, the mask and the mask's fetch mode.
+    for (const [id, file] of [['bound', 'b-[^.]*'], ['spelled', 'd']]) {
+      const tag = served.match(new RegExp(`<img[^>]*data-testid="${id}"[^>]*>`))[0];
+      expect([id, / data-exact-tinted[ >]/.test(tag), / crossorigin[ >]/.test(tag), new RegExp(`mask-image:url\\(&quot;assets/${file}\\.svg&quot;\\)`).test(tag)]).toEqual([id, true, true, true]);
+    }
     const browser = await suiteBrowser('chromium');
     try {
       const tab = await open(browser);
       expect(await pictures(tab)).toEqual([
         ['literal', true, 'a.svg', ...template],
         ['bound', true, 'b.svg', ...template],
+        ['spelled', true, 'd.svg', ...template],
       ]);
       await tab.click('[data-testid="swap"]');
       await tab.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="bound"]')).maskImage.includes('/c-'));
-      expect((await pictures(tab))[1]).toEqual(['bound', true, 'c.svg', ...template]);
+      expect((await pictures(tab)).slice(1)).toEqual([['bound', true, 'c.svg', ...template], ['spelled', true, 'e.svg', ...template]]);
     } finally { await browser.close(); }
   }, 600_000);
 
@@ -195,12 +203,12 @@ component App
         observer.observe(document, { subtree: true, attributes: true, attributeFilter: ['style'] });
         globalThis.styleWrites = (id) => { note(observer.takeRecords()); return seen.filter(seen => seen === id).length; };
       });
-      const masks = () => tab.evaluate(() => ['literal', 'bound'].map(id => [...document.querySelector(`[data-testid="${id}"]`).style].filter(name => name.startsWith('mask'))));
-      expect([await tab.evaluate(() => ['literal', 'bound'].map(globalThis.styleWrites)), await masks()]).toEqual([[0, 0], [[], ['mask-image']]]);
+      const masks = () => tab.evaluate(() => ['literal', 'bound', 'spelled'].map(id => [...document.querySelector(`[data-testid="${id}"]`).style].filter(name => name.startsWith('mask'))));
+      expect([await tab.evaluate(() => ['literal', 'bound', 'spelled'].map(globalThis.styleWrites)), await masks()]).toEqual([[0, 0, 0], [[], ['mask-image'], ['mask-image']]]);
       // The swap's commit fits every picture again, and writes the bound one its new file.
       await tab.click('[data-testid="swap"]');
       await tab.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="bound"]')).maskImage.includes('/c-'));
-      expect([await tab.evaluate(() => [globalThis.styleWrites('literal'), globalThis.styleWrites('bound') > 0]), await masks()]).toEqual([[0, true], [[], ['mask-image']]]);
+      expect([await tab.evaluate(() => [globalThis.styleWrites('literal'), globalThis.styleWrites('bound') > 0, globalThis.styleWrites('spelled') > 0]), await masks()]).toEqual([[0, true, true], [[], ['mask-image'], ['mask-image']]]);
     } finally { await browser.close(); }
   }, 600_000);
 
@@ -215,12 +223,12 @@ component App
       const tab = await open(browser);
       const files = async () => {
         await tab.waitForLoadState('networkidle');
-        return ['a', 'b', 'c'].map(name => requests.filter(path => path.startsWith(`/assets/${name}-`)).length);
+        return ['a', 'b', 'c', 'd', 'e'].map(name => requests.filter(path => new RegExp(`^/assets/${name}[-.]`).test(path)).length);
       };
-      expect(await files()).toEqual([1, 1, 0]);
+      expect(await files()).toEqual([1, 1, 0, 1, 0]);
       await tab.click('[data-testid="swap"]');
       await tab.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="bound"]')).maskImage.includes('/c-'));
-      expect(await files()).toEqual([1, 1, 1]);
+      expect(await files()).toEqual([1, 1, 1, 1, 1]);
     } finally { await browser.close(); }
   }, 600_000);
 });

@@ -523,9 +523,13 @@ export function createCSS() {
 
 /** A document for one render: `#exact-root` in a body, a head for metas. */
 export function createDocument(shell = '') {
-  // The shell's classes that set a font size, `display: none`, and a visibility (a static style is a class: emit.rs).
-  const fonts = new Map(), displays = new Map(), visibilities = new Map();
+  // The shell's classes that set a font size, `display: none`, a visibility, and a tint (a static style is a class:
+  // emit.rs). The last are the document's style sheet, where symbols.js `tinted` asks which classes tint a picture: a
+  // bound source that can only be a file leaves its tint in its class (contract/lower/src/symbols/ink.rs).
+  const fonts = new Map(), displays = new Map(), visibilities = new Map(), tints = [];
   for (const rule of shell.matchAll(/\.([\w-]+)\{([^}]+)\}/g)) {
+    const tint = /(?:^|;)--exact-tint:([^;]+)(?:;|$)/.exec(rule[2]);
+    if (tint) tints.push({ selectorText: `.${rule[1]}`, style: { getPropertyValue: name => (name === '--exact-tint' ? tint[1] : '') } });
     const size = /(?:^|;)font-size:([^;]+)(?:;|$)/.exec(rule[2]);
     if (size) fonts.set(rule[1], size[1]);
     if (/(?:^|;)display:none(?:;|$)/.test(rule[2])) displays.set(rule[1], 'none');
@@ -560,7 +564,7 @@ export function createDocument(shell = '') {
   const head = new Element('head'); const body = new Element('body');
   doc.append(head, body); body.append(root);
   Object.assign(doc, {
-    title: '', head, body, documentElement: body, styleSheets: [], // symbols.js reads a tint from the stylesheets: a render has none
+    title: '', head, body, documentElement: body, styleSheets: [{ cssRules: tints }],
     createElement: t => new Element(t, fonts), createElementNS: (_, t) => new Element(t, fonts),
     createTextNode: t => new Text(t), createComment: () => new Comment(), createDocumentFragment: () => new Fragment(),
     getElementById: id => (id === 'exact-root' ? root : id ? root.getElementsByTagName('*').find(e => e.getAttribute('id') === id) ?? null : null), // navigation.js `opens` names a popover or dialog
