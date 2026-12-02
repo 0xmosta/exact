@@ -41,8 +41,34 @@ pub const TARGET: &str = env!("EXACT_LOGIC_TARGET");
 /// Maximum admitted compiled artifact, before any engine is created.
 pub const MAX_MODULE: usize = 32 << 20;
 
+/// Host clock context for one logic-module call (LLP 1069.005 D5, LLP 1195.000 D2).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CallContext {
+    pub(crate) clock_ms: f64,
+    pub(crate) epoch_at_zero: f64,
+    pub(crate) allow_ambient: bool,
+}
+
+/// Host-observed ambient clock and entropy reads from one logic-module call.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CallObservations {
+    pub(crate) clock: bool,
+    pub(crate) entropy: bool,
+}
+
 trait Executor {
     fn call(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String>;
+    fn call_with(
+        &mut self,
+        bytes: &[u8],
+        _ctx: CallContext,
+    ) -> Result<(Vec<u8>, CallObservations), String> {
+        self.call(bytes)
+            .map(|out| (out, CallObservations::default()))
+    }
+    fn module_observations(&self) -> CallObservations {
+        CallObservations::default()
+    }
     #[cfg(any(
         target_os = "macos",
         target_os = "linux",
@@ -82,6 +108,10 @@ pub struct Swappable<D> {
     /// The source the binary compiled natively, and how to make that source
     /// again: a Rust candidate built from the same source runs it instead.
     native: Option<Native<D>>,
+    /// Sticky ambient clock/entropy taint observed from this Wasm module
+    /// (LLP 1069.005 D5, LLP 1195.000 D2), retained across trap re-instantiation.
+    module_clock: bool,
+    module_entropy: bool,
 }
 
 /// The source digest a binary compiled its data crate from, and its constructor.
@@ -105,6 +135,8 @@ impl<D: DataSource> Swappable<D> {
             plan: None,
             executor: None,
             native: None,
+            module_clock: false,
+            module_entropy: false,
         }
     }
     /// The app's identity from its manifest (`app.json`'s `app.id`), for an
@@ -246,7 +278,20 @@ impl<D: DataSource> Swappable<D> {
     ) -> Result<Answer, DataError> {
         let request = abi::call_request(target, store, source, args, outcome)
             .map_err(DataError::Interface)?;
-        let bytes = self.run(&request)?;
+        let (bytes, obs) = self.run_with(
+            &request,
+            CallContext {
+                clock_ms: store.clock_ms(),
+                epoch_at_zero: store.epoch_at_zero(),
+                allow_ambient: true,
+            },
+        )?;
+        if obs.clock {
+            store.observe_clock();
+        }
+        if obs.entropy {
+            store.observe_entropy();
+        }
         abi::call_reply(&bytes, store)
     }
     /// Run one request on the active executor. A call that fails may have
@@ -255,12 +300,20 @@ impl<D: DataSource> Swappable<D> {
     /// bound is refused after its answer ran. So the instance is discarded
     /// and the module activated afresh, and the failure costs that call only
     /// (LLP 1029.000 §3: module-local caches may be discarded).
-    fn run(&mut self, request: &[u8]) -> Result<Vec<u8>, DataError> {
+    fn run_with(
+        &mut self,
+        request: &[u8],
+        ctx: CallContext,
+    ) -> Result<(Vec<u8>, CallObservations), DataError> {
         let engine = self.executor.as_mut().ok_or_else(|| {
             DataError::Unavailable("Rust module awaits post-pixel activation".into())
         })?;
-        let error = match engine.call(request) {
-            Ok(bytes) => return Ok(bytes),
+        let result = engine.call_with(request, ctx);
+        let module_obs = engine.module_observations();
+        self.module_clock |= module_obs.clock;
+        self.module_entropy |= module_obs.entropy;
+        let error = match result {
+            Ok(out) => return Ok(out),
             Err(error) => error,
         };
         self.executor = None;
@@ -292,6 +345,9 @@ impl<D: DataSource> Swappable<D> {
             abi::unit_reply(&engine.call(&abi::bind_request(plan)?)?)?;
         }
         abi::unit_reply(&engine.call(&abi::activate_request())?)?;
+        let obs = engine.module_observations();
+        self.module_clock |= obs.clock;
+        self.module_entropy |= obs.entropy;
         self.executor = Some(engine);
         Ok(())
     }
@@ -352,7 +408,9 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
     fn ambient_taint(&self, source: &str) -> (bool, bool) {
         self.embedded
             .as_ref()
-            .map_or((false, false), |embedded| embedded.ambient_taint(source))
+            .map_or((self.module_clock, self.module_entropy), |embedded| {
+                embedded.ambient_taint(source)
+            })
     }
     fn dropped_reply(&mut self, store: &mut Store, outcome: &Outcome) {
         if let Some(embedded) = &mut self.embedded {
@@ -462,7 +520,14 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
         }
         let request =
             abi::overlay_request(source, args, answer, writes).map_err(DataError::Interface)?;
-        let bytes = self.run(&request)?;
+        let (bytes, _) = self.run_with(
+            &request,
+            CallContext {
+                clock_ms: 0.0,
+                epoch_at_zero: 0.0,
+                allow_ambient: false,
+            },
+        )?;
         abi::overlay_reply(&bytes)
     }
     fn forgotten(&mut self, store: &exact_runner::Store, in_flight: &[exact_runner::InFlight<'_>]) {
@@ -727,6 +792,8 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
                 executor: None,
                 canvas_surfaces: self.canvas_surfaces.clone(),
                 native: self.native,
+                module_clock: false,
+                module_entropy: false,
             })
         };
         build().map_err(DataError::Unavailable)

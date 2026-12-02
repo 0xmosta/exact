@@ -31,7 +31,7 @@ async function bridge() {
   const instance = await WebAssembly.instantiate(module, { ...placeholderImports(module, unexpected),
     exact_grants: grantOrigins(() => instance.exports.memory), exact_js: { call: unexpected },
     exact_rust: { load: unexpected, call: unexpected, read: unexpected, drop: unexpected },
-    exact_data: { random: unexpected, agent_seed: unexpected }, exact_clock: { now: unexpected },
+    exact_data: { random: unexpected, agent_seed: unexpected }, exact_clock: { now: unexpected, epoch: unexpected },
     exact_geometry: { scroll_metrics: unexpected, range: unexpected, read: unexpected, point: unexpected, points: unexpected, shown: unexpected },
   });
   const w = instance.exports;

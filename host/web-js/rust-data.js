@@ -4,12 +4,21 @@ import { boundedHttpBody, longPollRefusal, streamed } from './http-body.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
 // A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 12,
-// `logic/abi/src/lib.rs`): the app's importless module wasm and its plan's
-// source signatures (`app.bind.plan`),
-// fetched after first pixel; once bound and activated, every answer is a
-// synchronous call, as the runner's `DataSource::answer` is. Until then the
-// runtime shows its compiled value or placeholder and asks again at `ready`.
-const ABI = 12, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target');
+// `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
+// deterministic host table `exact_data.{random, agent_seed}` and
+// `exact_clock.{now, epoch}`; LLP 1069.005 D5) and its plan's source
+// signatures (`app.bind.plan`), fetched after first pixel; once bound and
+// activated, every answer is a synchronous call, as the runner's
+// `DataSource::answer` is. Until then the runtime shows its compiled value or
+// placeholder and asks again at `ready`.
+const ABI = 12, MAX_RANDOM = 65536, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target');
+const ALLOWED_IMPORTS = { exact_data: ['random', 'agent_seed'], exact_clock: ['now', 'epoch'] };
+function checkImports(compiled) {
+  const bad = WebAssembly.Module.imports(compiled)
+    .filter(i => i.kind !== 'function' || !ALLOWED_IMPORTS[i.module]?.includes(i.name))
+    .map(i => `${i.module}.${i.name}`);
+  if (bad.length) throw new Error(`Rust module has unsupported imports: ${bad.join(', ')}`);
+}
 // shape.js's `FailureClass`, by its registered key, so this module imports nothing more.
 const FAILURE_CLASS = Symbol.for('exact.failure-class');
 const FAILURE_CLASSES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'];
@@ -79,18 +88,60 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
 }, e => { throw new Error(`${p.slice(2)} could not be fetched: ${e?.message ?? e}`); })) {
   const [wasm, plan] = await Promise.all([load('./rust/wasm/app.module.wasm'), load('./app.bind.plan')]);
   // Bytes, or a module a renderer compiled once for every render.
-  const made = await WebAssembly.instantiate(wasm, {}), compiled = made.module ?? wasm;
+  const compiled = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
+  checkImports(compiled);
   // The instance and its session, which a failed call replaces (`call`); `unavailable` once that failed too.
-  let e, session, active = false, unavailable = null;
+  // `phase` refuses ambient reads during overlay (`op 5`) and latches module-wide taint across resets.
+  let e, session, active = false, unavailable = null, phase = 'init', moduleEntropy = false, moduleClock = false;
+  const noteEntropy = () => { moduleEntropy = true; globalThis.__exactAmbientEntropy?.(); };
+  const noteClock = () => { moduleClock = true; globalThis.__exactClock?.(); };
+  const refuseOverlay = what => { if (phase === 'overlay') throw new Error(`overlay must be deterministic: cannot read ${what} during overlay`); };
+  const imports = {
+    exact_data: {
+      random: (ptr, len) => {
+        refuseOverlay('randomness');
+        const offset = ptr >>> 0, count = len >>> 0;
+        if (count > MAX_RANDOM) throw new Error(`exact_data.random: at most ${MAX_RANDOM} bytes a draw, not ${count}`);
+        const mem = e?.memory;
+        if (!mem || offset + count > mem.buffer.byteLength) throw new Error('exact_data.random: buffer out of bounds');
+        if (count > 0) {
+          globalThis.crypto.getRandomValues(new Uint8Array(mem.buffer, offset, count));
+          noteEntropy();
+        }
+      },
+      agent_seed: () => {
+        refuseOverlay('agent seed');
+        noteEntropy();
+        return globalThis.__exactRender ? -1 : (rt.agentSeed?.() ?? -1);
+      },
+    },
+    exact_clock: {
+      now: () => {
+        refuseOverlay('ambient clock');
+        noteClock();
+        if (rt.clock && !rt.clock.agent) rt.time?.();
+        return rt.clock?.now ?? 0;
+      },
+      epoch: () => {
+        refuseOverlay('ambient clock');
+        noteClock();
+        return globalThis.__exactRender ? 0 : (rt.epoch?.() ?? Math.floor(Date.now() - (rt.clock?.now ?? 0)));
+      },
+    },
+  };
+  const made = await WebAssembly.instantiate(compiled, imports);
   const start = instance => {
     e = instance.exports;
     if (e.exact_logic_abi() !== ABI) throw new Error(`Rust module ABI ${e.exact_logic_abi()} is not ${ABI}`);
+    phase = 'init';
     session = e.exact_logic_create();
   };
   start(made.instance ?? made);
-  const call = bytes => {
+  const call = (bytes, callPhase = 'call') => {
     if (unavailable) throw new Error(`the Rust module is unavailable: ${unavailable}`);
     let rc;
+    const prevPhase = phase;
+    phase = callPhase;
     try {
       const p = e.exact_logic_alloc(bytes.length);
       if (!p && bytes.length) throw new Error(`Rust module refused to allocate ${bytes.length} bytes for operation ${bytes[4]}`);
@@ -98,6 +149,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       rc = e.exact_logic_call(session, p, bytes.length);
       e.exact_logic_dealloc(p, bytes.length);
     } catch (trap) { rc = trap; }
+    finally { phase = prevPhase; }
     if (rc !== 0) {
       const error = rc instanceof Error ? rc : new Error('Rust module rejected the call');
       // A failed call may have run, and changed the module's own state, before it failed: a trap leaves its memory
@@ -105,7 +157,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       // instance, activated again now, as natively (logic/src/lib.rs `run`; LLP 1029.000 §3).
       if (active) {
         active = false;
-        try { start(new WebAssembly.Instance(compiled, {})); activate(); } catch (again) {
+        try { start(new WebAssembly.Instance(compiled, imports)); activate(); } catch (again) {
           unavailable = again?.message ?? String(again);
           throw new Error(`${error.message}; activating the module again failed: ${unavailable}`);
         }
@@ -183,7 +235,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     if (tag === 5) { const payload = r.bytes(r.u32()), scoped = r.u8() === 1, scope = r.str(); return { req: { storage: text.decode(payload), scope: scoped ? scope : null } }; }
     throw new Error(`a Rust answer of kind ${tag} (surface work) is not carried by the JS target`);
   };
-  const op = (code, fill) => { const w = writer(); w.u32(ABI); w.u8(code); fill?.(w); return call(w.done()); };
+  const op = (code, fill, callPhase = code === 5 ? 'overlay' : code <= 2 ? 'init' : 'call') => { const w = writer(); w.u32(ABI); w.u8(code); fill?.(w); return call(w.done(), callPhase); };
   let meta;
   // The module's identity and grants, then its plan's declarations bound and the module activated.
   const activate = () => {
@@ -292,6 +344,8 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     for (let n = r.u32(); n--;) topics.push(r.str());
     // Draws of randomness, which make a server render's page its reader's alone (render.mjs, LLP 1069.005 D2)
     if (r.u32() > 0) globalThis.__exactDrew?.();
+    if (moduleEntropy) globalThis.__exactAmbientEntropy?.();
+    if (moduleClock) globalThis.__exactClock?.();
     const writes = [];
     // A write's tag: bit 0, a value follows; bit 1, written under a lease (the page's store keeps no lease).
     for (let n = r.u32(); n--;) {

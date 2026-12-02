@@ -3146,7 +3146,7 @@ name a display they are not using. A name no display has, or two have, is refuse
 back when it exits, however it exits (LLP 1121 stage 9 F2).
 A data module's `crypto.getRandomValues()` and `crypto.randomUUID()` draw from the seed too, so every drive with the same seed
 repeats the same identifiers: against a live backend that deduplicates on one, give each drive a seed of its own.
-A Rust data crate asks whether its draws are seeded with `exact_data::crypto::seeded(&store)`; code that makes a key refuses while they are. The hosts keep a
+A Rust data crate asks whether its draws are seeded with `exact_data::crypto::seeded(&store)`; code that makes a key refuses while they are. Portable Rust data modules on `wasm32` (web JS, web `--wasm`, SSR, and `wasmi`) receive a closed 4-import deterministic host table: `exact_data.{random, agent_seed}` and `exact_clock.{now, epoch}` (LLP 1069.005 D5). Non-game `wasm32` builds pass `--cfg getrandom_backend="custom"` so `getrandom` 0.3/0.4 links without `wasm-bindgen` (drawing from an isolated `"rust-ambient"` substream under `--seed`), and `exact_data::time::{monotonic_ms, unix_ms}` reads the runner's clock with host-side tainting; all other Wasm imports (`__wbindgen_*`, WASI) are refused at build and load time. The hosts keep a
 production bake out of agent mode; a development build, a release build under another trust, a terminal entry and an embedded session honour `EXACT_AGENT=1`.
 Seeds are whole numbers from 0 through 2^32 − 1, the range every host draws (LLP 1116.005 D5); an epoch is an ISO date, Unix milliseconds, or `now`: the machine's clock,
 read once by the driver at launch, for a drive against a live backend on real time (`snapback4 dev`). Native carriers pass

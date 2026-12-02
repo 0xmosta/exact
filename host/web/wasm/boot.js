@@ -78,7 +78,11 @@ export async function loadRust() {
     return;
   }
   loadOnce(host, "rustLoading", () => loadAfterPaint("./rust-glue.js", "createRustRuntime").then((create) => {
-    host.rustLoader = create(() => host.memory);
+    host.rustLoader = create(() => host.memory, {
+      agentSeed: () => dataImports.agent_seed(),
+      clockNow: () => now(),
+      clockEpoch: () => reportTime(now())[0],
+    });
   }));
   await host.rustLoading;
 }
@@ -545,7 +549,7 @@ export async function main() {
     exact_js: { call: moduleCall },
     exact_rust: rustImports,
     exact_data: dataImports,
-    exact_clock: { now: () => performance.now() - t0 },
+    exact_clock: { now: () => now(), epoch: () => reportTime(now())[0] },
     exact_geometry: {
       shown: (view, first) => {
         if (first) {

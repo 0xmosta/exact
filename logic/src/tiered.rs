@@ -102,17 +102,37 @@ impl Executor for Tiered {
     }
 
     fn call(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.call_with(
+            bytes,
+            crate::CallContext {
+                clock_ms: 0.0,
+                epoch_at_zero: 0.0,
+                allow_ambient: true,
+            },
+        )
+        .map(|(reply, _)| reply)
+    }
+
+    fn call_with(
+        &mut self,
+        bytes: &[u8],
+        ctx: crate::CallContext,
+    ) -> Result<(Vec<u8>, crate::CallObservations), String> {
         // Calls are serialized by the owning session. Host-owned requests keep
         // their tickets and explicit parse arguments; no request is reissued.
         if matches!(bytes.get(4), Some(3 | 4)) {
             self.promote();
         }
-        let reply = self.active.call(bytes)?;
+        let (reply, obs) = self.active.call_with(bytes, ctx)?;
         if bytes.get(4) == Some(&1) && abi::unit_reply(&reply).is_ok() {
             self.binding = Some(bytes.to_vec());
         } else if bytes.get(4) == Some(&2) && abi::unit_reply(&reply).is_ok() {
             self.activated = true;
         }
-        Ok(reply)
+        Ok((reply, obs))
+    }
+
+    fn module_observations(&self) -> crate::CallObservations {
+        self.active.module_observations()
     }
 }

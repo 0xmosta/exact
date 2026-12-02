@@ -13,6 +13,8 @@ use exact_runner::{
 };
 
 pub mod draw;
+#[cfg(all(target_arch = "wasm32", getrandom_backend = "custom"))]
+mod random;
 pub mod sources;
 
 /// Seam version, independent of the plan format version.

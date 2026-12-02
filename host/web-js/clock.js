@@ -18,9 +18,39 @@ export function time() {
 // A release build never enters agent mode (LLP 1069.007 D2): its build writes this false, as the wasm host's files
 // are gated.
 const AGENT_ADMITTED = true;
+const AGENT_EPOCH = 1767225600000;
+function agentLaunchURL() {
+  try {
+    const href = globalThis.performance?.getEntriesByType?.('navigation')[0]?.name ?? globalThis.location?.href;
+    if (!href) return null;
+    const url = new URL(href);
+    return AGENT_ADMITTED && ['', '1'].includes(url.searchParams.get('agent')) ? url : null;
+  } catch {
+    return null;
+  }
+}
 /** Whether the agent drives this page (or a render does): the clock is then the driver's. */
-export const agentMode = () =>
-  !!globalThis.__exactRender || (AGENT_ADMITTED && ['', '1'].includes(new URL(globalThis.performance?.getEntriesByType?.('navigation')[0]?.name ?? location.href).searchParams.get('agent')));
+export const agentMode = () => !!globalThis.__exactRender || !!agentLaunchURL();
+/** The launch seed under a loopback agent drive, or -1 (LLP 1069.005 D2b). */
+export function agentSeed() {
+  if (globalThis.__exactRender) return -1;
+  const url = agentLaunchURL();
+  if (!url || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return -1;
+  const seed = Number(url.searchParams.get('seed') ?? 1);
+  return Number.isSafeInteger(seed) && seed >= 0 && seed < 2 ** 32 ? seed : 1;
+}
+/** Launch wall-clock Unix epoch at `clock.now == 0` (LLP 1195.000 D2). */
+export function launchEpoch() {
+  if (globalThis.__exactRender) return 0;
+  if (globalThis.exact?.epochAtZero != null) return globalThis.exact.epochAtZero;
+  const url = agentLaunchURL();
+  if (url) {
+    const raw = url.searchParams.get('epoch'),
+      n = raw == null ? AGENT_EPOCH : Number(raw);
+    return Number.isSafeInteger(n) && n >= 0 ? n : AGENT_EPOCH;
+  }
+  return Math.floor(Date.now() - clock.now);
+}
 let Order = 0;
 export const order = () => Order++,
   // every task, for the agent's `state.tasks`

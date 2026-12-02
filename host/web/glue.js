@@ -210,7 +210,10 @@ export const rustImports = Object.fromEntries([
 // storage-environment.js's `agentSeed`: a loopback page only; -1 is none.
 export const dataImports = {
   random: (ptr, len) => {
-    crypto.getRandomValues(new Uint8Array(host.wasm.memory.buffer, ptr, len));
+    const offset = ptr >>> 0, count = len >>> 0;
+    if (count > 65536) throw new Error(`exact_data.random: at most 65536 bytes a draw, not ${count}`);
+    if (offset + count > host.wasm.memory.buffer.byteLength) throw new Error("exact_data.random: buffer out of bounds");
+    if (count > 0) crypto.getRandomValues(new Uint8Array(host.wasm.memory.buffer, offset, count));
   },
   agent_seed: () => {
     const url = launchURL(), seed = Number(url.searchParams.get("seed") ?? 1);

@@ -202,7 +202,7 @@ export const answer: TypeScriptAnswer = (source, args, store, storage, native) =
 }
 
 export { EXE };
-import { buildScriptDir, compilerPaths, crateDir, depInfoOf, fresh as cargoFresh, refreshCargoRustBindings } from '../../scripts/cargo-dep-info.mjs';
+import { buildScriptDir, compilerPaths, crateDir, depInfoOf, fresh as cargoFresh, refreshCargoRustBindings, usesWasmGetrandom } from '../../scripts/cargo-dep-info.mjs';
 export { buildScriptDir, crateDir, depInfoOf, freshCompiler };
 export const fresh = (product, dep, also = []) => cargoFresh(product, dep, also);
 import { BINARYEN_DOWNLOAD } from '../web/stages.mjs';
@@ -266,7 +266,7 @@ const WASM_FLAGS = () => (wasmFlags ??= [...WEB_STD, ...wasmRemapFlags(null, WEB
 // A wasm link's flags: the toolchain is checked once first, so a machine that
 // cannot link is refused with its install command (scripts/cargo-check.mjs).
 let linkChecked = false;
-const LINK_FLAGS = () => { if (!linkChecked) { webToolchainEnv(process.env, { linksWasm: true }); linkChecked = true; } return WASM_FLAGS(); };
+const LINK_FLAGS = (extra = []) => { if (!linkChecked) { webToolchainEnv(process.env, { linksWasm: true }); linkChecked = true; } return extra.length ? [...WEB_STD, ...wasmRemapFlags(null, WEB, extra)] : WASM_FLAGS(); };
 // Each directory a WEB_STD build runs Cargo in, under each lockfile variable, once Cargo's configuration there names
 // no lockfile (`refuseStdLockfile`).
 const stdChecked = new Set();
@@ -338,9 +338,9 @@ function replace(path, write) {
   try { written = write(temp); } catch (error) { clean(); throw error; }
   return written instanceof Promise ? written.then(land, (error) => { clean(); throw error; }) : land(written);
 }
-const cargoWasmArgs = (manifest, profile = ['--release']) => [`+${WEB}`, 'build', ...profile, '--target', 'wasm32-unknown-unknown', '--manifest-path', manifest, ...LINK_FLAGS()];
-function cargoWasm(manifest, args, profile) {
-  return spawnSync('cargo', [...cargoWasmArgs(manifest, profile), ...args], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, CARGO_TARGET_DIR: TARGET, EXACT_RUST_BINDINGS: '1' } });
+const cargoWasmArgs = (manifest, profile = ['--release'], extra = []) => [`+${WEB}`, 'build', ...profile, '--target', 'wasm32-unknown-unknown', '--manifest-path', manifest, ...LINK_FLAGS(extra)];
+function cargoWasm(manifest, args, profile, extra = []) {
+  return spawnSync('cargo', [...cargoWasmArgs(manifest, profile, extra), ...args], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, CARGO_TARGET_DIR: TARGET, EXACT_RUST_BINDINGS: '1' } });
 }
 // The dev loop's app module: the profile a build ships (`inherits`) without whole-module LTO, in parallel units and
 // incremental, so an edit recompiles the data crate and relinks. It is given on Cargo's command line, so no manifest,
@@ -439,14 +439,37 @@ function module(manifest, name, out, label, writeInputs, dev = false) {
   const release = awaitBuildOutput({ id: label, dir: crate }, resolve(TARGET, '.claims', `${name}.lock`));
   try {
     writeInputs?.();
-    prepareModule(wasm, done, { manifest, targetDir: TARGET, profile: dev ? DEV_PROFILE : 'release', wrapper: dev && !!writeInputs, dev }, locked => {
+    prepareModule(wasm, done, { manifest, targetDir: TARGET, profile: dev ? DEV_PROFILE : 'release', wrapper: dev && !!writeInputs, dev }, (locked, extra) => {
       const args = locked ? ['--locked'] : [];
-      if (cargoWasm(manifest, args, dev ? devProfile('release') : undefined).status !== 0) throw new Error(`${label} did not build`);
+      if (cargoWasm(manifest, args, dev ? devProfile('release') : undefined, extra).status !== 0) throw new Error(`${label} did not build`);
     });
     moduleDepInfo.set(done, { depInfo: wasm.replace(/\.wasm$/, '.d'), wrapper: writeInputs ? realpathSync(crate) : undefined });
     return done;
   } finally { release(); }
 }
+
+/** The closed 4-import deterministic host table permitted for Rust Wasm data modules (LLP 1069.005 D5). */
+const ALLOWED_MODULE_IMPORTS = { exact_data: ['random', 'agent_seed'], exact_clock: ['now', 'epoch'] };
+
+/** Validate that a compiled Rust logic Wasm module uses only the closed 4-import table.
+ * Throws an actionable diagnostic naming offending imports and crate-feature fixes for wasm-bindgen. */
+export function checkWasmModuleImports(wasm, label = 'Rust module') {
+  const compiled = wasm instanceof WebAssembly.Module ? wasm : new WebAssembly.Module(wasm);
+  const bad = WebAssembly.Module.imports(compiled)
+    .filter(i => i.kind !== 'function' || !ALLOWED_MODULE_IMPORTS[i.module]?.includes(i.name));
+  if (!bad.length) return compiled;
+  const names = bad.map(i => `${i.module}.${i.name}`);
+  const hasBindgen = bad.some(i => i.module === 'wbg' || i.name.startsWith('__wbindgen_') || i.module.startsWith('./'));
+  const hint = hasBindgen
+    ? '; drop wasm-bindgen features such as getrandom/wasm_js, uuid/js, web-time, or chrono/wasmbind — Exact links getrandom 0.3/0.4 via its custom backend (--cfg getrandom_backend="custom") and provides exact_data::time::{monotonic_ms, unix_ms} for portable clocks'
+    : '';
+  throw new Error(`${label} has unsupported Wasm imports: ${names.join(', ')} (only exact_data.{random, agent_seed} and exact_clock.{now, epoch} are permitted; LLP 1069.005 D5)${hint}`);
+}
+
+const INSPECT_IMPORTS = {
+  exact_data: { random: () => {}, agent_seed: () => -1 },
+  exact_clock: { now: () => 0, epoch: () => 0 },
+};
 
 // A dev build's staging directory is replaced each time. Keep the optimized
 // module beside Cargo's artifact so a new stage need not optimize it again.
@@ -457,10 +480,13 @@ function prepareModule(wasm, done, { manifest, targetDir, profile, wrapper = fal
   const env = { ...process.env, CARGO_TARGET_DIR: targetDir, EXACT_RUST_BINDINGS: '1' };
   const { metadata, locked } = moduleMetadata(manifest, env, wrapper);
   refreshCargoRustBindings(targetDir, 'wasm32-unknown-unknown', profile, metadata.packages, env, metadata.build_directory);
-  build(locked);
-  if (dev) return void replace(done, temp => writeFileSync(temp, devMarked(readFileSync(wasm))));
+  const extra = usesWasmGetrandom(metadata) ? ['--cfg', 'getrandom_backend="custom"'] : [];
+  build(locked, extra);
+  const builtBytes = readFileSync(wasm);
+  checkWasmModuleImports(builtBytes, wasm);
+  if (dev) return void replace(done, temp => writeFileSync(temp, devMarked(builtBytes)));
   // Cargo may restore an older artifact when features change back.
-  const id = createHash('sha256').update(readFileSync(wasm)).update(JSON.stringify([WASM_OPT(), OPT])).digest('hex');
+  const id = createHash('sha256').update(builtBytes).update(JSON.stringify([WASM_OPT(), OPT])).digest('hex');
   if (!existsSync(cached) || !existsSync(from) || readFileSync(from, 'utf8') !== id) {
     replace(cached, temp => optimize(wasm, temp, 'module'));
     replace(from, temp => writeFileSync(temp, id));
@@ -493,8 +519,8 @@ export function buildModule(app, out, draw = false, dir = resolve(root, 'apps', 
     const release = awaitBuildOutput(resolved, resolve(resolved.target, '.claims', `${name}.lock`));
     try {
       keep(resolve(crate, 'src/lib.rs'), lib);
-      prepareModule(wasm, done, { manifest: manifestPath, targetDir: resolved.target, profile: dev ? DEV_PROFILE : 'web', dev }, () => {
-        const args = [`+${WEB}`, 'build', '--locked', '--offline', ...dev ? devProfile('web') : ['--profile', 'web'], '--target', 'wasm32-unknown-unknown', '--manifest-path', manifestPath, ...injectedProfiles({ manifest }, workspace), ...LINK_FLAGS()];
+      prepareModule(wasm, done, { manifest: manifestPath, targetDir: resolved.target, profile: dev ? DEV_PROFILE : 'web', dev }, (_, extra) => {
+        const args = [`+${WEB}`, 'build', '--locked', '--offline', ...dev ? devProfile('web') : ['--profile', 'web'], '--target', 'wasm32-unknown-unknown', '--manifest-path', manifestPath, ...injectedProfiles({ manifest }, workspace), ...LINK_FLAGS(extra)];
         if (spawnSync('cargo', args, { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, CARGO_TARGET_DIR: resolved.target, EXACT_RUST_BINDINGS: '1' } }).status !== 0) throw new Error(`${app}: the module did not build; if Cargo says above that it could not download a crate offline, ${SETUP_FETCHES}`);
       });
       return done;
@@ -593,7 +619,8 @@ function moduleMeta(instance, path) {
 /** A logic module's grants: what its storage requests may name, which decides whether the page ships the storage
  * adapters. A `production` build refuses a dev loop's module. */
 export async function moduleGrants(path, { production = false } = {}) {
-  const { module, instance } = await WebAssembly.instantiate(readFileSync(path), {});
+  const module = checkWasmModuleImports(readFileSync(path), path);
+  const instance = await WebAssembly.instantiate(module, INSPECT_IMPORTS);
   if (production && WebAssembly.Module.customSections(module, DEV_MARK).length) throw new Error(`this production build was given a dev loop's Rust module (built at ${DEV_PROFILE}, not optimized): give --data or --plan a build made without --dev`);
   return moduleMeta(instance, path)?.grants ?? '';
 }
@@ -603,7 +630,8 @@ export async function moduleGrants(path, { production = false } = {}) {
  * over `Placed::named`): a source named twice or empty, and data whose app id is neither empty nor app.ts's, which is
  * `manifest.app.id` (the selected variant's) as the page runs it. */
 export async function moduleSources(path, manifest) {
-  const { module, instance } = await WebAssembly.instantiate(readFileSync(path), {});
+  const module = checkWasmModuleImports(readFileSync(path), path);
+  const instance = await WebAssembly.instantiate(module, INSPECT_IMPORTS);
   const [section] = WebAssembly.Module.customSections(module, 'exact.rust_sources');
   if (!section) return null;
   const names = JSON.parse(new TextDecoder().decode(section)), bad = names.find((name, i) => !name || names.indexOf(name) !== i);

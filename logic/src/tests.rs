@@ -559,3 +559,157 @@ fn replacement_binds_projected_plan_for_large_ui_plans() {
     candidate.activate().unwrap();
     assert_eq!(candidate.query("x", &[]).unwrap(), Value::Number(42.));
 }
+
+#[test]
+fn wasm_closed_host_imports_work_and_enforce_bounds_overlay_and_taint() {
+    // Disallowed imports (including wasm-bindgen and wrong signatures on allowed names) are refused.
+    let bindgen =
+        wat::parse_str(r#"(module (import "wbg" "__wbindgen_throw" (func (param i32 i32))))"#)
+            .unwrap();
+    let msg = crate::wasm::load(&bindgen).err().unwrap();
+    assert!(
+        msg.contains("wbg.__wbindgen_throw")
+            && msg.contains("getrandom")
+            && msg.contains("exact_data::time"),
+        "{msg}"
+    );
+    let wrong_sig =
+        wat::parse_str(r#"(module (import "exact_clock" "now" (func (result i32))))"#).unwrap();
+    assert!(crate::wasm::load(&wrong_sig).is_err());
+
+    // Build a module that imports all 4 closed host functions and dispatches by input length / op:
+    // - op 0/1/2: standard metadata/bind/activate replies
+    // - op 3 (answer): writes (epoch + now) into the answer reply's f64 payload, draws 16 random
+    //   bytes at offset 1024, reads agent_seed, and traps on source "trap" (len > 40) to test
+    //   sticky ambient_taint preservation across trap recovery.
+    // - op 5 (overlay): tries to read exact_clock.now -> refused by host.
+    let metadata = encoded(0, |w| {
+        w.string("test.logic");
+        w.string("secret.keep token");
+    });
+    let unit = encoded(1, |w| {
+        w.u8(0);
+        Value::Unit.encode(w);
+    });
+    let answer = encoded(2, |w| {
+        w.u8(0); // store not read
+        w.u32(0); // no topics
+        w.u32(0); // no abi draws (host-side taint must still catch ambient calls)
+        w.u32(0); // no writes
+        w.u32(0); // no socket ops
+        w.u8(0); // no overload
+        w.string("");
+        w.u8(0); // tag 0: Answer::Now
+        Value::Number(0.0).encode(w);
+    });
+    let f64_offset = 256 + answer.len() - 8;
+    let escape = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .map(|b| format!("\\{b:02x}"))
+            .collect::<String>()
+    };
+    let module = wat::parse_str(format!(
+        r#"(module
+        (import "exact_data" "random" (func $random (param i32 i32)))
+        (import "exact_data" "agent_seed" (func $seed (result f64)))
+        (import "exact_clock" "now" (func $now (result f64)))
+        (import "exact_clock" "epoch" (func $epoch (result f64)))
+        (memory (export "memory") 1 2048)
+        (global $out (mut i32) (i32.const 0))
+        (global $len (mut i32) (i32.const 0))
+        (data (i32.const 0) "{meta}")
+        (data (i32.const 128) "{unit}")
+        (data (i32.const 256) "{ans}")
+        (func (export "exact_logic_abi") (result i32) i32.const {abi})
+        (func (export "exact_logic_create") (result i32) i32.const 1)
+        (func (export "exact_logic_destroy") (param i32))
+        (func (export "exact_logic_alloc") (param i32) (result i32) i32.const 4096)
+        (func (export "exact_logic_dealloc") (param i32 i32))
+        (func (export "exact_logic_output") (param i32) (result i32) global.get $out)
+        (func (export "exact_logic_output_len") (param i32) (result i32) global.get $len)
+        (func (export "exact_logic_call") (param i32 i32 i32) (result i32)
+          (local $op i32)
+          (local.set $op (i32.load8_u (i32.add (local.get 1) (i32.const 4))))
+          (if (i32.eq (local.get $op) (i32.const 0))
+            (then (global.set $out (i32.const 0)) (global.set $len (i32.const {meta_len})) (return (i32.const 0))))
+          (if (i32.le_u (local.get $op) (i32.const 2))
+            (then (global.set $out (i32.const 128)) (global.set $len (i32.const {unit_len})) (return (i32.const 0))))
+          (if (i32.eq (local.get $op) (i32.const 5))
+            (then (drop (call $now)) (return (i32.const 0))))
+          ;; First byte of source name is at offset 9: 'b'=98 (big random), 'o'=111 (oob), 't'=116 (trap), else ok
+          (if (i32.eq (i32.load8_u (i32.add (local.get 1) (i32.const 9))) (i32.const 98))
+            (then (call $random (i32.const 1024) (i32.const 65537)) (return (i32.const 0))))
+          (if (i32.eq (i32.load8_u (i32.add (local.get 1) (i32.const 9))) (i32.const 111))
+            (then (call $random (i32.const 65530) (i32.const 32)) (return (i32.const 0))))
+          (if (i32.eq (i32.load8_u (i32.add (local.get 1) (i32.const 9))) (i32.const 116))
+            (then unreachable))
+          (call $random (i32.const 1024) (i32.const 16))
+          (drop (call $seed))
+          (f64.store (i32.const {f64_offset}) (f64.add (call $epoch) (call $now)))
+          (global.set $out (i32.const 256))
+          (global.set $len (i32.const {ans_len}))
+          (i32.const 0)))"#,
+        meta = escape(&metadata),
+        unit = escape(&unit),
+        ans = escape(&answer),
+        abi = abi::ABI,
+        meta_len = metadata.len(),
+        unit_len = unit.len(),
+        ans_len = answer.len(),
+        f64_offset = f64_offset,
+    ))
+    .unwrap();
+
+    let plan = plan();
+    let mut candidate = Swappable::wasm(Fixture)
+        .replacement(&plan, &receipt(&plan, &module), module)
+        .unwrap();
+    candidate.activate().unwrap();
+    assert_eq!(candidate.ambient_taint("good"), (false, false));
+
+    let mut store = Store::new(Fixture.grants(), []);
+    store.set_clock_ms(125.0);
+    store.set_epoch_at_zero(1_767_225_600_000.0);
+    let Answer::Now(Value::Number(n)) = candidate.answer(&mut store, "good", &[]).unwrap() else {
+        panic!("expected numeric clock answer");
+    };
+    assert_eq!(n, 1_767_225_600_125.0);
+    assert!(store.clock_reads() > 0);
+    assert!(store.entropy_draws() > 0);
+    assert_eq!(candidate.ambient_taint("good"), (true, true));
+
+    // Oversize random draw (> 65,536) and out-of-bounds buffer are refused cleanly.
+    let big_err = candidate.answer(&mut store, "big", &[]).unwrap_err();
+    assert!(
+        matches!(big_err, DataError::Interface(ref m) if m.contains("65536")),
+        "{big_err:?}"
+    );
+    let oob_err = candidate.answer(&mut store, "oob", &[]).unwrap_err();
+    assert!(
+        matches!(oob_err, DataError::Interface(ref m) if m.contains("out of bounds")),
+        "{oob_err:?}"
+    );
+
+    // Overlay refuses ambient clock/entropy reads.
+    let overlay_err = candidate
+        .overlay("good", &[], &Value::Number(1.0), &[])
+        .unwrap_err();
+    assert!(
+        matches!(overlay_err, DataError::Interface(ref m) if m.contains("overlay must be deterministic")),
+        "{overlay_err:?}"
+    );
+
+    // A trap re-instantiates cleanly and retains sticky module-wide ambient_taint.
+    assert!(candidate.answer(&mut store, "trap", &[]).is_err());
+    assert_eq!(candidate.ambient_taint("good"), (true, true));
+    let mut fresh_store = Store::new(Fixture.grants(), []);
+    fresh_store.set_clock_ms(500.0);
+    fresh_store.set_epoch_at_zero(1000.0);
+    let Answer::Now(Value::Number(after)) =
+        candidate.answer(&mut fresh_store, "good", &[]).unwrap()
+    else {
+        panic!("expected recovered answer after trap");
+    };
+    assert_eq!(after, 1500.0);
+}

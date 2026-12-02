@@ -206,6 +206,12 @@ fn agent() -> &'static Option<Mutex<AgentStream>> {
     AGENT.get_or_init(|| platform::agent_seed().map(|s| Mutex::new(AgentStream::new(s, "rust"))))
 }
 
+/// Fill `out` from the host's OS entropy source directly (used by `exact-logic`
+/// when servicing a Wasm logic module's `exact_data.random` import; LLP 1069.005 D5).
+pub fn fill_host_random(out: &mut [u8]) -> Result<(), String> {
+    platform::fill(out)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod platform {
     pub fn fill(out: &mut [u8]) -> Result<(), String> {
@@ -216,9 +222,10 @@ pub(crate) mod platform {
     }
 }
 
-/// In the page's wasm, entropy and the drive's seed are the page's (the
-/// `exact_data` imports `host/web/glue.js` supplies). A Wasm logic module
-/// (LLP 1029.000) has no such import yet: one that draws is refused at load.
+/// On `wasm32`, entropy and the drive's seed come from the host's closed
+/// `exact_data.{random, agent_seed}` imports, supplied identically by
+/// `host/web/glue.js`, `host/web-js/rust-data.js`, `host/web/rust-glue.js`,
+/// `host/web-js/module.mjs`, and `logic/src/wasm.rs` (LLP 1069.005 D5).
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod platform {
     #[link(wasm_import_module = "exact_data")]

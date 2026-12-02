@@ -819,3 +819,32 @@ export function refreshCargoRustBindings(targetDir, target, profile, packages, e
 export function freshCompiler(product) {
   return fresh(product, depInfoOf(product), [resolve(ROOT, 'Cargo.lock'), resolve(ROOT, 'Cargo.toml')]);
 }
+
+function targetMatchesWasm32(target) {
+  if (!target) return true;
+  if (target === 'wasm32-unknown-unknown') return true;
+  if (/not\s*\(\s*target_arch\s*=\s*"wasm32"\s*\)/.test(target)) return false;
+  if (/\b(?:unix|windows|macos|ios|tvos|android|linux|target_os|target_vendor|target_family)\b/.test(target)) return false;
+  return /\bwasm32\b/.test(target);
+}
+
+/** Whether `rootId`'s normal `wasm32-unknown-unknown` dependency graph pulls in
+ * `getrandom` 0.3 or 0.4, so the build should pass `--cfg getrandom_backend="custom"`
+ * without forcing unused `exact_data` imports into modules that never call `getrandom`
+ * (LLP 1069.005 D5, expo/exact#2840). */
+export function usesWasmGetrandom(metadata, rootId = metadata?.resolve?.root) {
+  const nodes = new Map((metadata?.resolve?.nodes ?? []).map(n => [n.id, n]));
+  const pkgs = new Map((metadata?.packages ?? []).map(p => [p.id, p]));
+  const seen = new Set(), stack = rootId ? [rootId] : [...(metadata?.workspace_members ?? [])];
+  while (stack.length) {
+    const id = stack.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const pkg = pkgs.get(id);
+    if (pkg?.name === 'getrandom' && /^0\.[34]\./.test(pkg.version)) return true;
+    for (const dep of nodes.get(id)?.deps ?? []) {
+      if (dep.dep_kinds?.some(k => k.kind === null && targetMatchesWasm32(k.target))) stack.push(dep.pkg);
+    }
+  }
+  return false;
+}

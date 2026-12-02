@@ -42,4 +42,5 @@ impl DataSource for MyApp {
 - **Re-asking dependents:** write shared state with `store.set(...)` or `exact_data::storage`. Mutating a Rust field inside the module does **not** notify the session.
 - **Parallel items (e.g. encrypted thumbnails):** declare one resource per item (`Request::get` + decrypt in `parse`); Exact overlaps resource reads on every host.
 - **Sign-in & push:** use `Request::auth` for interactive OAuth (`docs/recipes/oauth.md`), and `Answer::stream(Request::get("wss://..."))` (or SSE/long-poll) for server push whose `parse` updates the value or `Store`.
+- **Randomness and time (no `wasm-bindgen`):** Exact links `getrandom` 0.3/0.4 through its custom backend (`exact_data.{random, agent_seed}` with deterministic `--seed` support) and provides `exact_data::time::{monotonic_ms, unix_ms}` over `exact_clock.{now, epoch}`. Drop `wasm_js` / `js` / `wasmbind` features and `web-time`; `__wbindgen_*` imports are refused at build and load time.
 - **Native-only continuations:** gate native-only branches with `#[cfg(not(target_arch = "wasm32"))]`.
