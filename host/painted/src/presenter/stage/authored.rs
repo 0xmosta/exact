@@ -14,6 +14,50 @@
 use super::*;
 use exact_motion::Animations;
 
+/// A route's motion in its box, or in the page for a fade through.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Pose {
+    pub(super) dx: f32,
+    pub(super) dy: f32,
+    pub(super) scale: f32,
+    pub(super) scale_axes: (f32, f32),
+    /// Degrees clockwise, about `origin`.
+    pub(super) rotate: f32,
+    /// The point it scales and turns about, in that drawing space.
+    pub(super) origin: (f32, f32),
+    pub(super) opacity: f32,
+    /// Its corners' radius while Back shrinks it or a container grows.
+    pub(super) radius: f32,
+    /// A width-fitted container clips the route to this local height.
+    pub(super) height: Option<f32>,
+}
+
+impl Pose {
+    pub(super) const REST: Pose = Pose {
+        dx: 0.0,
+        dy: 0.0,
+        scale: 1.0,
+        scale_axes: (1.0, 1.0),
+        rotate: 0.0,
+        origin: (0.0, 0.0),
+        opacity: 1.0,
+        radius: 0.0,
+        height: None,
+    };
+
+    /// The pose about its origin, translated to `at`.
+    pub(super) fn transform(&self, at: (f32, f32)) -> Transform {
+        Transform::from_translate(at.0 + self.dx, at.1 + self.dy)
+            .pre_translate(self.origin.0, self.origin.1)
+            .pre_rotate(self.rotate)
+            .pre_scale(
+                self.scale * self.scale_axes.0,
+                self.scale * self.scale_axes.1,
+            )
+            .pre_translate(-self.origin.0, -self.origin.1)
+    }
+}
+
 /// A part a crossing plays: the owner's keyframes over its box.
 #[derive(Debug, Clone)]
 pub(super) struct Authored {
@@ -162,6 +206,50 @@ impl<D: DataSource> Presenter<D> {
         let top = self.stage.top.as_ref()?;
         preview.progress_for(top.key)?;
         top.exit.as_ref()
+    }
+
+    /// An exiting route drawn above the sheet(s) it reveals (`Shift::alone`):
+    /// appended after `stage.sheets` so the sheet's scrim still dims the page
+    /// and its bars while the leaving route animates out over the sheet.
+    pub(super) fn stage_over_sheets(
+        &self,
+        stage: &mut Stage,
+        key: NodeKey,
+        live: Option<(ViewId, f32, f32)>,
+        pose: Pose,
+        bar: Option<(Rc<Tape>, Rect4)>,
+    ) {
+        let origin = match live {
+            Some((_, x, y)) => Transform::from_translate(x - self.page.0, y - self.page.1),
+            None => self
+                .brush
+                .kept_placement(key)
+                .unwrap_or_else(Transform::identity),
+        };
+        let ts = origin.pre_concat(pose.transform((0.0, 0.0)));
+        let fades = pose.opacity < 1.0;
+        if fades {
+            stage.sheets.push(Item::Opacity(pose.opacity));
+        }
+        match live {
+            Some((id, _, _)) => {
+                stage.skip.push(id);
+                let tape = !self.motion_off();
+                stage.sheets.push(Item::Route { id, ts, tape });
+            }
+            None => stage.sheets.push(Item::Taped(key, ts)),
+        }
+        if let Some((tape, frame)) = bar {
+            let bar_page = self.window_to_page(frame);
+            let bar_ts = match origin.invert() {
+                Some(inverse) => ts.pre_concat(inverse).pre_concat(bar_page),
+                None => bar_page,
+            };
+            stage.sheets.push(Item::Picture(tape, bar_ts));
+        }
+        if fades {
+            stage.sheets.push(Item::PopOpacity);
+        }
     }
 
     /// An authored or container entrance takes no input until it ends,

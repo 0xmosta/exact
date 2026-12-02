@@ -8,8 +8,11 @@ import android.graphics.Color
 import android.graphics.HardwareRenderer
 import android.graphics.RenderNode
 import android.graphics.SurfaceTexture
+import android.os.Handler
 import android.os.Looper
 import android.view.Choreographer
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.TextureView
 import java.io.File
 import org.junit.After
@@ -31,10 +34,24 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE, shadows = [
     NativesWindowFrameRateTest.Host::class, NativesWindowFrameRateTest.Wrapped::class,
-    NativesReloadTest.Texture::class,
+    NativesReloadTest.Texture::class, NativesReloadTest.Copy::class,
 ])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NativesReloadTest {
+    @Implements(PixelCopy::class)
+    class Copy {
+        companion object {
+            @JvmStatic var result = PixelCopy.ERROR_SOURCE_NO_DATA
+            @JvmStatic @Implementation fun request(
+                source: SurfaceView,
+                dest: Bitmap,
+                listener: PixelCopy.OnPixelCopyFinishedListener,
+                listenerThread: Handler,
+            ) {
+                listenerThread.post { listener.onPixelCopyFinished(result) }
+            }
+        }
+    }
     /** TextureView latches a queued frame during draw, then notifies its listener. */
     @Implements(TextureView::class)
     class Texture : ShadowTextureView() {
@@ -183,5 +200,29 @@ class NativesReloadTest {
         assertFalse("SurfaceView must be removed once taped", natives.getChildAt(0) is android.view.SurfaceView)
         assertTrue(ReflectionHelpers.getField<CanvasPresentation>(e, "presentation").taped)
         assertEquals(Color.BLUE, pixel(natives))
+    }
+
+    @Test fun aFailedPixelCopyKeepsTheRetainedSnapshot() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val natives = Natives(activity, { File(".") }, emptyMap())
+        natives.ensure(7, 3, 8, 8, "{}", 0, fullWindow = true)
+        val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+        val e = element(natives)
+        ReflectionHelpers.setField(e, "last", bmp)
+        natives.ensure(7, 3, 8, 8, "{}", 0, fullWindow = true)
+        natives.unrowed(setOf(7))
+        assertTrue(natives.getChildAt(0) is android.view.SurfaceView)
+        // A SurfaceView with no valid native surface fails PixelCopy (ERROR_SOURCE_INVALID).
+        val tapedStream = java.nio.IntBuffer.wrap(intArrayOf(28, 7, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        var resumed = false
+        assertFalse(natives.prepare(tapedStream, Structure()) { resumed = true })
+        repeat(10) { if (!resumed) shadowOf(Looper.getMainLooper()).runOneTask() }
+        assertTrue(resumed)
+        assertTrue(ReflectionHelpers.getField<Boolean>(e, "snapshotReady"))
+        assertEquals(bmp, ReflectionHelpers.getField<Bitmap?>(e, "last"))
+        natives.ensure(7, 3, 8, 8, "{\"taped\":true}", 0, fullWindow = false)
+        natives.unrowed(setOf(7))
+        assertEquals(Color.MAGENTA, pixel(natives))
+        natives.unrowed(emptySet())
     }
 }

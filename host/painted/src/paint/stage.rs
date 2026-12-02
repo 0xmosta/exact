@@ -336,6 +336,11 @@ impl Painter {
         self.kept.routes.contains_key(&key)
     }
 
+    /// Where a kept route's border box sits in the page.
+    pub(crate) fn kept_placement(&self, key: NodeKey) -> Option<Transform> {
+        self.kept.routes.get(&key).map(|route| route.placement)
+    }
+
     /// The rows are gone from the backend: no drawing holding one stands.
     pub(super) fn unkeep_rows(&mut self) {
         self.kept.routes.retain(|_, route| !route.tape.draws_rows());
@@ -907,15 +912,19 @@ impl Painter {
         let texts = std::mem::take(&mut walk.text);
         let fields = std::mem::take(&mut walk.fields);
         let inline = std::mem::take(&mut walk.inline);
+        let fixed = std::mem::take(&mut walk.fixed);
+        walk.fixed.push_viewport();
         let scrollbars = std::mem::take(&mut self.scrollbars.enabled);
         let scrollbar_cover = std::mem::take(&mut walk.scrollbar_cover);
         let recording = self.kept.recording.replace(recorder.clone());
         let window = std::mem::take(&mut self.kept.window);
         draw(self, walk);
+        self.flush_fixed(walk);
         self.kept.window = window;
         self.kept.recording = recording;
         self.scrollbars.enabled = scrollbars;
         walk.scrollbar_cover = scrollbar_cover;
+        walk.fixed = fixed;
         (walk.text, walk.fields, walk.inline) = (texts, fields, inline);
         walk.boxes.truncate(boxes);
         self.rows_resume(rows);

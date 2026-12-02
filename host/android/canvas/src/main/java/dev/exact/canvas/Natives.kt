@@ -1122,9 +1122,9 @@ class Natives internal constructor(
     private fun copy(e: Element, done: () -> Unit) {
         val view = e.view as? SurfaceView ?: return
         e.copying = true
-        copySurface(e.id, view, e.w, e.h, handler) { bitmap ->
+        copySurface(e.id, view, e.w, e.h, handler ?: android.os.Handler(context.mainLooper)) { bitmap ->
             e.copying = false
-            if (elements[e.id] === e && e.view === view) { e.last = bitmap; e.snapshotReady = true }
+            if (elements[e.id] === e && e.view === view) { if (bitmap != null) e.last = bitmap; e.snapshotReady = true }
             else bitmap?.recycle()
             done()
         }

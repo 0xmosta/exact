@@ -368,3 +368,110 @@ component App
         "pinned footer at large detent stays inside the window: {expanded_footer:?}"
     );
 }
+
+#[test]
+fn a_full_screen_route_fades_out_over_a_modal_sheet() {
+    let source = r##"routes nav
+  home "/"
+    sheet "/sheet"
+      studio "/sheet/studio"
+keyframes fade-in
+  from opacity=0
+keyframes fade-out
+  to opacity=0
+style Fades
+  ::view-transition-new
+    animation="fade-in 400ms linear both"
+  ::view-transition-old
+    animation="fade-out 400ms linear both"
+component App
+  action open(url: string)
+    nav = push(nav, url)
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%" background-color="#101010"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="#101010"
+            button press=open("/sheet") testId="open-sheet" height=40
+              text "Sheet"
+        if e.name == "sheet"
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="large" position="absolute" inset=0 background-color="#202020"
+            button press=open("/sheet/studio") testId="open-studio" height=40
+              text "Studio"
+        if e.name == "studio"
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" class=Fades position="absolute" inset=0 background-color="#f0f0f0"
+            text "Studio"
+"##;
+    let mut p = phone_source(source);
+    tap(&mut p, "open-sheet");
+    after(&mut p, 1000.0);
+    tap(&mut p, "open-studio");
+    after(&mut p, 1000.0);
+    let mid_rgb = |p: &mut Presenter<()>| {
+        let pm = p.frame();
+        let px = pm.pixel(pm.width() / 2, pm.height() / 2).unwrap();
+        (px.red(), px.green(), px.blue())
+    };
+    assert_eq!(mid_rgb(&mut p), (0xf0, 0xf0, 0xf0));
+    back(&mut p);
+    after(&mut p, 200.0);
+    let (r, g, b) = mid_rgb(&mut p);
+    assert!(
+        r > 0x70 && r < 0xb0 && r == g && g == b,
+        "halfway through a fullscreen exit over a modal sheet, the exiting route must blend above the sheet (got #{r:02x}{g:02x}{b:02x})"
+    );
+    after(&mut p, 250.0);
+    assert_eq!(mid_rgb(&mut p), (0x20, 0x20, 0x20));
+}
+
+#[test]
+fn a_leaving_route_keeps_its_fixed_descendant_in_its_tape() {
+    let source = r##"routes nav
+  home "/"
+    studio "/studio"
+keyframes fade-in
+  from opacity=0
+keyframes fade-out
+  to opacity=0
+style Fades
+  ::view-transition-new
+    animation="fade-in 400ms linear both"
+  ::view-transition-old
+    animation="fade-out 400ms linear both"
+component App
+  action open
+    nav = push(nav, "/studio")
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%" background-color="#000000"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="#000000"
+            button press=open testId="open" height=40
+              text "Open"
+        if e.name == "studio"
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" class=Fades position="absolute" inset=0 overflow="hidden" background-color="#000000"
+            view position="fixed" left=100 top=200 width=100 height=100 background-color="#ffffff"
+"##;
+    let mut p = phone_source(source);
+    tap(&mut p, "open");
+    after(&mut p, 1000.0);
+    let sample = |p: &mut Presenter<()>| {
+        let pm = p.frame();
+        let px = pm.pixel(150, 250).unwrap();
+        px.red()
+    };
+    assert_eq!(sample(&mut p), 255);
+    back(&mut p);
+    after(&mut p, 200.0);
+    let mid = sample(&mut p);
+    assert!(
+        mid > 90 && mid < 170,
+        "fixed descendant inside overflow:hidden leaving route must fade in the tape (got {mid})"
+    );
+    after(&mut p, 250.0);
+    assert_eq!(sample(&mut p), 0);
+}

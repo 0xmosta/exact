@@ -50,7 +50,7 @@ pub(super) mod tests;
 mod touch;
 mod zoom;
 
-use authored::{keys_above, Authored, Top};
+use authored::{keys_above, Authored, Pose, Top};
 pub use detents::SHEET_HANDLE;
 use detents::{fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners};
 pub(crate) use detents::{sheet_handle, sheet_span};
@@ -255,50 +255,6 @@ impl Shift {
             false => live(self.incoming).unwrap_or_default(),
         };
         destination_path(kernel, route, &other)
-    }
-}
-
-/// A route's motion in its box, or in the page for a fade through.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Pose {
-    dx: f32,
-    dy: f32,
-    scale: f32,
-    scale_axes: (f32, f32),
-    /// Degrees clockwise, about `origin`.
-    rotate: f32,
-    /// The point it scales and turns about, in that drawing space.
-    origin: (f32, f32),
-    opacity: f32,
-    /// Its corners' radius while Back shrinks it or a container grows.
-    radius: f32,
-    /// A width-fitted container clips the route to this local height.
-    height: Option<f32>,
-}
-
-impl Pose {
-    const REST: Pose = Pose {
-        dx: 0.0,
-        dy: 0.0,
-        scale: 1.0,
-        scale_axes: (1.0, 1.0),
-        rotate: 0.0,
-        origin: (0.0, 0.0),
-        opacity: 1.0,
-        radius: 0.0,
-        height: None,
-    };
-
-    /// The pose about its origin, translated to `at`.
-    fn transform(&self, at: (f32, f32)) -> Transform {
-        Transform::from_translate(at.0 + self.dx, at.1 + self.dy)
-            .pre_translate(self.origin.0, self.origin.1)
-            .pre_rotate(self.rotate)
-            .pre_scale(
-                self.scale * self.scale_axes.0,
-                self.scale * self.scale_axes.1,
-            )
-            .pre_translate(-self.origin.0, -self.origin.1)
     }
 }
 
@@ -1063,6 +1019,7 @@ impl<D: DataSource> Presenter<D> {
         let page_pair = page_shift
             .map(|s| (s.outgoing, s.incoming))
             .or_else(|| (self.stage.preview.as_ref()).and_then(|p| p.page_pair()));
+        let mut over_sheets = None;
         if let Some((outgoing, incoming)) = page_pair {
             let (out_pose, in_pose) = self.shift_poses(now, None);
             let forward = page_shift.is_some_and(|s| s.forward);
@@ -1079,9 +1036,15 @@ impl<D: DataSource> Presenter<D> {
                 false => [(incoming, in_pose, in_bar), (outgoing, out_pose, out_bar)],
             };
             // Under an owner alone, the other route is its sheet's to draw.
+            let alone_exit = page_shift.is_some_and(|s| s.alone && !s.forward);
             let skip = page_shift.filter(|s| s.alone).map(|_| order[0].0);
             for (key, pose, bar) in order {
-                if Some(key) != skip {
+                if Some(key) == skip {
+                    continue;
+                }
+                if alone_exit && key == outgoing {
+                    over_sheets = Some((key, pose, bar));
+                } else {
                     self.stage_page_route(&mut stage, key, pose, bar, None);
                 }
             }
@@ -1097,12 +1060,20 @@ impl<D: DataSource> Presenter<D> {
         }
         let crossing_bars = self.prepare_sheet_bars();
         self.stage_sheets(&mut stage, now, &crossing_bars);
+        if let Some((key, pose, bar)) = over_sheets {
+            let live = self
+                .host
+                .kernel()
+                .node_by_key(key)
+                .map(|n| (n.id, n.frame.x, n.frame.y));
+            self.stage_over_sheets(&mut stage, key, live, pose, bar);
+        }
         stage
     }
 
     /// A bar's frame in the window to the transform that draws its picture
     /// in the page.
-    fn window_to_page(&self, frame: Rect4) -> Transform {
+    pub(super) fn window_to_page(&self, frame: Rect4) -> Transform {
         let page = self.chrome().frame;
         Transform::from_translate(frame.0 - page[0], frame.1 - page[1])
     }

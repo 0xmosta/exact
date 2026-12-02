@@ -163,6 +163,7 @@ impl Painter {
                 painter.paint_stage(walk, *root, Some(*root) == last);
             }
             painter.replay_kept(walk, &kept, roots.len(), space);
+            painter.flush_fixed(walk);
             painter.paint_sheets(walk);
             painter.paint_ghost(walk);
             painter.paint_alert(walk);
