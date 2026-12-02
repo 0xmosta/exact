@@ -161,6 +161,7 @@ routes nav
   recipeWaitForAFrameClick "/recipes/wait-for-a-frame-click" render=build activate=idle
   recipeWaveformAndTail "/recipes/waveform-and-tail" render=build activate=idle
   recipeWebLook "/recipes/web-look" render=build activate=idle
+  recipeWebRustData "/recipes/web-rust-data" render=build activate=idle
   recipeWebSessions "/recipes/web-sessions" render=build activate=idle
   recipeWebsite "/recipes/website" render=build activate=idle
   recipeWebsiteHosting "/recipes/website-hosting" render=build activate=idle
