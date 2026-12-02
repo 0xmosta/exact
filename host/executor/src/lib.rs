@@ -123,6 +123,7 @@ struct Running {
     /// Who claimed the terminal transition: only its outcome settles it.
     claim: asynch::Claim,
     cached: bool,
+    independent_continuation: bool,
     cache_exchange: Option<cache::Exchange>,
     cache_barrier: bool,
     cache_replacing: Option<cache::Key>,
@@ -1012,13 +1013,13 @@ fn reservation(request: &Request) -> Result<(usize, usize, usize), String> {
     {
         return Err("a stream is independent HTTP (LLP 1016.000)".into());
     }
-    let (lane, body) = match request.http {
-        HttpScheduling::Ordered => (0, MAX_BODY),
-        HttpScheduling::Independent { max_response_bytes } => {
+    let (lane, body) = match (request.http, request.independent_continuation) {
+        (HttpScheduling::Ordered, Some(max_response_bytes)) => (1, max_response_bytes as usize),
+        (HttpScheduling::Ordered, None) => (0, MAX_BODY),
+        (HttpScheduling::Independent { max_response_bytes }, _) => {
             if request.storage.is_some() || request.continuation.is_some() {
                 return Err("only HTTP may opt into independent transport".into());
             }
-            // 1..=64 MiB, or 1 GiB for a body written to a file.
             if let Some(why) = request.ceiling_refusal() {
                 return Err(why.into());
             }
@@ -1057,17 +1058,14 @@ fn reservation(request: &Request) -> Result<(usize, usize, usize), String> {
     if bytes > MAX_REQUEST {
         return Err(format!("{bytes} request bytes (maximum {MAX_REQUEST}, including URL, headers and body). Send a larger body from an app file with exactBodyFrom"));
     }
-    // A plain independent reply is read into one buffer of its ceiling
-    // (`body_to::receive`; the asynchronous core grows its buffer only up to
-    // the ceiling). Elsewhere Vec growth while collecting can reserve up to
-    // twice it. Headers, error text and queue bookkeeping have a separate
-    // allowance.
-    let body = if reads_within_ceiling(request) {
-        body
+    // A plain independent reply reads into one buffer of its ceiling; elsewhere
+    // Vec growth can reserve up to twice it, plus header and queue headroom.
+    let limit = if request.is_independent_continuation() {
+        bytes + body + std::mem::size_of::<Completed>()
     } else {
-        body.saturating_mul(2)
+        let cap = body.saturating_mul(2 - usize::from(reads_within_ceiling(request)));
+        bytes + cap.max(32 << 10) + MAX_HEADERS * 2
     };
-    let limit = bytes + body.max(32 << 10) + MAX_HEADERS * 2;
     // Admission charges the request buffers; the worker charges the
     // ceiling when it starts the job, waiting for bytes (LLP 1054.000 R3).
     // A ceiling the lane can never hold is refused here, not left waiting.

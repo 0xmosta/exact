@@ -209,6 +209,9 @@ pub(super) fn reservation(
     request: &Request,
     overlap: bool,
 ) -> Result<(usize, usize, usize), String> {
+    if let Some(why) = request.independent_continuation_refusal() {
+        return Err(why.into());
+    }
     super::reservation(request).map(|(lane, charge, limit)| {
         // LLP 1162 D1: one buffer reserved before reading, on the ordered lane.
         (lane, charge, limit - if overlap { MAX_BODY } else { 0 })
@@ -355,6 +358,7 @@ fn take_job(state: &mut State, lane: usize, index: usize) -> Option<(Job, AbortC
         generation: 0,
         claim: asynch::Claim::None,
         cached: false,
+        independent_continuation: job.request.is_independent_continuation(),
         cache_exchange: cache::exchange(state, &job),
         cache_replacing: cache::replacing(
             &job.request,

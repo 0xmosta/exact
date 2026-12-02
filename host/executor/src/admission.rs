@@ -1,6 +1,10 @@
 //! Admission and the bounded ordered fence (LLP 1041 §8.4, LLP 1162 D1).
 use super::*;
 
+/// Maximum concurrent lane-1 independent handoff continuations per executor
+/// so leaked person-interactive waits cannot exhaust `COUNTS[1]` (LLP 1162 D1).
+const INDEPENDENT_CONTINUATIONS: usize = 16;
+
 /// What a core's workers count against: `MAX_WORKERS` live at once,
 /// retired ones included until they exit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +180,14 @@ impl Core {
             .or(r.request.body_to_refusal())
             .or(r.request.upload_progress_refusal())
             .or(r.request.stream_open_refusal())
+            .or(r.request.independent_continuation_refusal())
+            .or_else(|| {
+                (r.request.is_independent_continuation()
+                    && !matches!(work, Some(OwnedWork::Later(_))))
+                .then_some(
+                    "independent continuations require DataSource::dispatch to return Dispatch::Run(Work::Later(..)) so they never block an executor worker (LLP 1162 D1)",
+                )
+            })
             .map_or_else(
                 || {
                     reads::reservation(
@@ -276,6 +288,23 @@ impl Core {
             } else if one_shot {
                 0
             } else if lane == 1 {
+                if r.request.is_independent_continuation() {
+                    let in_flight = state.jobs[1]
+                        .iter()
+                        .filter(|j| j.request.is_independent_continuation())
+                        .count()
+                        + state
+                            .running
+                            .iter()
+                            .filter(|run| run.independent_continuation)
+                            .count();
+                    budget(
+                        "independent continuations",
+                        in_flight,
+                        1,
+                        INDEPENDENT_CONTINUATIONS,
+                    )?;
+                }
                 budget(
                     "independent requests",
                     state.counts[1] - state.streams.len(),
@@ -417,6 +446,7 @@ impl Core {
                 generation: 0,
                 claim: asynch::Claim::None,
                 cached: false,
+                independent_continuation: false,
                 cache_exchange: None,
                 cache_replacing: None,
                 refresh: None,
@@ -488,6 +518,7 @@ impl Core {
                 generation: 0,
                 claim: asynch::Claim::None,
                 cached: false,
+                independent_continuation: false,
                 cache_exchange: None,
                 cache_replacing: cache::replacing(
                     &r.request,

@@ -232,6 +232,7 @@ fn error_from(error: &Json) -> DataError {
 fn request_json(request: &Request) -> Json {
     json!({
         "continuation": request.continuation,
+        "independent_continuation": request.independent_continuation,
         "local": request.local.then_some(true),
         "max_response_bytes": match request.http {
             HttpScheduling::Ordered => None,
@@ -294,6 +295,17 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
         reach: Default::default(),
         listen: None,
         continuation: json["continuation"].as_u64(),
+        independent_continuation: match &json["independent_continuation"] {
+            Json::Null => None,
+            value => Some(
+                value
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| {
+                        unavailable("turn reply: invalid continuation response limit")
+                    })?,
+            ),
+        },
         local: json["local"].as_bool().unwrap_or(false),
         http: match &json["max_response_bytes"] {
             Json::Null => HttpScheduling::Ordered,

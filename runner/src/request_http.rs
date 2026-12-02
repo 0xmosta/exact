@@ -113,4 +113,44 @@ impl super::Request {
             .then_some("exactPreload must match ^[a-z][a-z0-9-]*$")
         })
     }
+
+    /// Opt a linked-native non-local continuation out of lane 0's FIFO sequence
+    /// onto lane 1 (LLP 1162 D1). The source must implement `DataSource::dispatch`
+    /// returning `Dispatch::Run(Work::Later(..))` so author code never blocks an
+    /// executor worker, and declares the maximum reply size (`1..=64 MiB`).
+    pub fn independent(mut self, max_response_bytes: u32) -> Self {
+        self.independent_continuation = Some(max_response_bytes);
+        self
+    }
+
+    /// Whether this request is a valid lane-1 independent handoff continuation.
+    pub fn is_independent_continuation(&self) -> bool {
+        self.independent_continuation.is_some() && self.independent_continuation_refusal().is_none()
+    }
+
+    /// Why an `.independent(...)` continuation annotation is refused, if invalid.
+    pub fn independent_continuation_refusal(&self) -> Option<&'static str> {
+        let max_bytes = self.independent_continuation?;
+        if self.continuation.is_none() {
+            return Some("Request::independent applies only to Request::continuation; use independent_http for HTTP");
+        }
+        if self.local {
+            return Some("local continuations (HostWork::LOCAL) must remain ordered on lane 0");
+        }
+        if self.storage.is_some()
+            || self.surface.is_some()
+            || self.stream
+            || self.socket
+            || self.listen.is_some()
+            || self.http != super::HttpScheduling::Ordered
+        {
+            return Some("Request::independent cannot be combined with storage, surface, stream, or independent HTTP");
+        }
+        if !(1..=(64 << 20)).contains(&max_bytes) {
+            return Some(
+                "Request::independent max_response_bytes must be between 1 byte and 64 MiB",
+            );
+        }
+        None
+    }
 }

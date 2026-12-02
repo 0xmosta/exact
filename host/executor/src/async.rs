@@ -679,6 +679,7 @@ impl Machine {
             generation: run.1,
             claim: Claim::None,
             cached: false,
+            independent_continuation: job.request.is_independent_continuation(),
             cache_exchange: super::cache::exchange(state, &job),
             cache_replacing: super::cache::replacing(
                 &job.request,

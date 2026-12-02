@@ -103,6 +103,9 @@ pub struct Request {
     /// Executor-local continuation token, not an HTTP request. The browser
     /// drains its module's microtasks; native hosts take source-owned worker work.
     pub continuation: Option<u64>,
+    /// Maximum retained reply bytes for a lane-1 handoff continuation
+    /// (`Request::independent`, LLP 1162 D1); `None` keeps the continuation ordered.
+    pub independent_continuation: Option<u32>,
     /// Whether a continuation is local module/storage work eligible for `RequestClass::Local`.
     pub local: bool,
     /// Portable storage operation; independent of HTTP and native closures.
@@ -310,6 +313,7 @@ impl Request {
                 max_response_bytes: 1 << 20,
             },
             continuation: None,
+            independent_continuation: None,
             local: false,
             storage: None,
             surface: None,
@@ -405,9 +409,13 @@ impl Request {
             && self.long_poll.is_none()
             && !self.is_held()
     }
-    /// Native ordered lane is mandatory for storage and continuations, even
-    /// when an invalid HTTP annotation will cause their admission to refuse.
+    /// Native ordered lane is mandatory for storage and default continuations,
+    /// even when an invalid HTTP annotation will cause their admission to refuse.
+    /// An independent handoff continuation (`Request::independent`) leaves lane 0.
     pub fn is_ordered(&self) -> bool {
+        if self.is_independent_continuation() {
+            return false;
+        }
         self.http == HttpScheduling::Ordered
             || self.storage.is_some()
             || self.continuation.is_some()
@@ -455,6 +463,7 @@ impl Request {
             module: None,
             http: HttpScheduling::Ordered,
             continuation: None,
+            independent_continuation: None,
             local: false,
             storage: None,
             surface: None,
@@ -505,6 +514,7 @@ impl Request {
             module: None,
             http: HttpScheduling::Ordered,
             continuation: None,
+            independent_continuation: None,
             local: false,
             storage: None,
             surface: None,
