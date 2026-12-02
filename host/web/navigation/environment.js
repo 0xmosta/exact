@@ -1,5 +1,5 @@
 import { beneathApp } from "./type.js";
-import { agentParameters } from "./agent-parameters.js";
+import { agentParameters, editQuery } from "./agent-parameters.js";
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
 // Read safe-area insets from probe padding and keyboard height from the visual viewport
 let probe;
@@ -611,16 +611,12 @@ export function timeReporter(params, platform = globalThis) {
 // LLP 1038 D5: the platform's location as the launch reads it, its path, query and fragment, excluding agent-only
 // parameters where the launch is a drive. Agent mode is the launch's, so a later location's own `agent` is the app's query.
 export function launchLocation(platform = globalThis, launch = launchURL(platform)) {
-  const { pathname, search, hash = "" } = platform.location, q = new URLSearchParams(search);
+  const { pathname, search, hash = "" } = platform.location;
   // the fragment is the launch's too (LLP 1153 D5)
   if (!(AGENT_ADMITTED && ["", "1"].includes(launch.searchParams.get("agent")))) {
     return pathname + search + hash;
   }
-  for (const k of agentParameters) {
-    q.delete(k);
-  }
-  const rest = q.toString();
-  return pathname + (rest ? "?" + rest : "") + hash;
+  return pathname + editQuery(search, agentParameters) + hash;
 }
 /** The locations of this document's history entries before the current one, oldest first, by the Navigation API: after
  * a reload, the visits Back returns to without loading a page (`NavigationHistoryEntry.sameDocument`), each as the launch

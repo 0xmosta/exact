@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { historyURL } from './navigation/routes.js';
 import { launchLocation, launchVisits } from './navigation/environment.js';
-import { agentParameters } from './navigation/agent-parameters.js';
-import { agentPage, launchFacts, suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { agentParameters, editQuery } from './navigation/agent-parameters.js';
+import { agentPage, launchFacts, suiteBrowser, withEpoch, withFaults } from '../../scripts/agent-launch.mjs';
 import { renderedPages } from '../web-js/rendered-pages.mjs';
 
 // A drive's launch parameters (scripts/agent-launch.mjs) are the carrier's, not the app's: none reaches the launch
@@ -17,7 +17,7 @@ const launchedAt = url => ({ getEntriesByType: type => type === 'navigation' ? [
 const at = (path, launch = path) => ({ location: new URL(path, 'http://127.0.0.1:9'), performance: launchedAt(new URL(launch, 'http://127.0.0.1:9').href) });
 
 test('the router\'s drive parameters are the ones a drive opens its page with', () => {
-  const facts = launchFacts({ formatLocale: 'en-GB', failFetch: 'https://api.example/' });
+  const facts = launchFacts({ formatLocale: 'en-GB', platform: 'ios', failFetch: 'https://api.example/' });
   const page = agentPage(new URL('http://127.0.0.1:9/'), { facts, storage: 'drive', env: { EXACT_AUTH_FIXTURE: 'http://127.0.0.1:4400', EXACT_HATCHES: 'off' } });
   expect([...new Set(page.searchParams.keys())].sort()).toEqual([...agentParameters].sort());
 });
@@ -30,6 +30,36 @@ test('a drive\'s parameters stay out of the launch route', () => {
   // location leaves the drive's parameters out
   expect(launchLocation(at('/one?agent=1&locale=fr&keep=yes', '/'))).toBe('/one?agent=1&locale=fr&keep=yes');
   expect(launchLocation(at(`/one?${DRIVE}&keep=yes`, `/?${DRIVE}`))).toBe('/one?keep=yes');
+});
+
+test('a drive leaves the app\'s own query as written', () => {
+  // An encoded space, a comma, a plus, an empty value, a name alone, a repeated name, bad escapes and empty parts:
+  // `URLSearchParams` would write each again as a form.
+  const OWN = 'q=a%20b,c&plus=a+b&empty=&bare&tag=x&tag=y&bad=%zz%&&';
+  expect(editQuery('', agentParameters)).toBe('');
+  expect(editQuery(`?${OWN}`, agentParameters)).toBe(`?${OWN}`);
+  expect(editQuery(OWN, ['tag', 'empty'], [['to', 'a b,c'], ['tag', 'z']])).toBe('?q=a%20b,c&plus=a+b&bare&bad=%zz%&&&to=a+b%2Cc&tag=z');
+  // A name is the one `URLSearchParams` reads: an escaped letter and a plus for a space are decoded, a "?" inside the query is not dropped.
+  expect(editQuery('?%61gent=1&a+b=2&?agent=3&agent', ['agent', 'a b'])).toBe('??agent=3');
+  // The drive's parameters before the app's, among them, after them and alone.
+  for (const [search, route] of [[`${DRIVE}&${OWN}`, `?${OWN}`], [`q=a%20b,c&${DRIVE}&plus=a+b`, '?q=a%20b,c&plus=a+b'], [`${OWN}&${DRIVE}`, `?${OWN}`], [DRIVE, '']]) {
+    expect(launchLocation(at(`/search?${search}#top`))).toBe(`/search${route}#top`);
+  }
+  // The address a drive opens, and the same page at another date or under a fault table.
+  const page = agentPage(new URL(`http://127.0.0.1:9/search?${OWN}#top`), { facts: launchFacts({ seed: 3, epoch: '1000' }) });
+  expect(page.href).toBe(`http://127.0.0.1:9/search?${OWN}&agent=1&seed=3&locale=en-US&timeZone=UTC&epoch=1000#top`);
+  const later = withFaults(withEpoch(page.href, 60000), 'https://api.example/');
+  expect(later).toBe(`http://127.0.0.1:9/search?${OWN}&agent=1&seed=3&locale=en-US&timeZone=UTC&epoch=60000&failFetch=1#top`);
+  expect(withFaults(later, '')).toBe(`http://127.0.0.1:9/search?${OWN}&agent=1&seed=3&locale=en-US&timeZone=UTC&epoch=60000#top`);
+  expect(launchLocation({ location: new URL(later), performance: launchedAt(page.href) })).toBe(`/search?${OWN}#top`);
+  // A History entry the app writes under a drive, and the route a reload there launches at.
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'http://127.0.0.1:9', href: `http://127.0.0.1:9/?${DRIVE}` } });
+  try {
+    const entry = historyURL(`/search?${OWN}#top`);
+    expect(entry).toBe(`http://127.0.0.1:9/search?${OWN}&${DRIVE}#top`);
+    expect(launchLocation({ location: new URL(entry), performance: launchedAt(entry) })).toBe(`/search?${OWN}#top`);
+  } finally { if (saved) Object.defineProperty(globalThis, 'location', saved); else delete globalThis.location; }
 });
 
 test('the launch keeps its fragment, after the query a drive leaves out (LLP 1153 D5)', () => {

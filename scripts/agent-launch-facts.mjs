@@ -1,5 +1,6 @@
 // Launch facts shared by the agent CLI, programmatic driver and test runner.
 import { fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
+import { editQuery } from '../host/web/navigation/agent-parameters.js';
 
 export const AGENT_EPOCH = '2026-01-01T00:00:00Z';
 /** The executor names `exactPage().platform` reports (`runner/src/page.rs` `Platform::name`). */
@@ -31,11 +32,11 @@ export function faultSpec(spec) {
  * whose sign-in URLs a held request shows whole (LLP 1146 D4), its storage, and hatches off when the drive turns them
  * off (LLP 1075.003.000.001 §2.6). */
 export function agentPage(address, { facts, storage, env }) {
-  address.searchParams.set('agent', '1');
-  for (const [key, value] of Object.entries(facts)) if (key !== 'failFetch' && key !== 'substitutes' && key !== 'restoreSubstitutes') address.searchParams.set(key, value);
-  if (env?.EXACT_AUTH_FIXTURE) address.searchParams.set('authFixture', env.EXACT_AUTH_FIXTURE);
-  if (storage !== undefined) address.searchParams.set('storage', storage);
-  if ((env?.EXACT_HATCHES ?? process.env.EXACT_HATCHES) === 'off') address.searchParams.set('hatches', 'off');
+  const set = [['agent', '1'], ...Object.entries(facts).filter(([key]) => key !== 'failFetch' && key !== 'substitutes' && key !== 'restoreSubstitutes')];
+  if (env?.EXACT_AUTH_FIXTURE) set.push(['authFixture', env.EXACT_AUTH_FIXTURE]);
+  if (storage !== undefined) set.push(['storage', storage]);
+  if ((env?.EXACT_HATCHES ?? process.env.EXACT_HATCHES) === 'off') set.push(['hatches', 'off']);
+  address.search = editQuery(address.search, set.map(([key]) => key), set);
   address.href = withFaults(address.href, facts.failFetch); return address;
 }
 
@@ -44,7 +45,7 @@ export function withFaults(href, failFetch) {
   if (failFetch === undefined) return href;
   failFetch = faultSpec(failFetch);
   const url = new URL(href);
-  if (failFetch) url.searchParams.set('failFetch', '1'); else url.searchParams.delete('failFetch');
+  url.search = editQuery(url.search, ['failFetch'], failFetch ? [['failFetch', '1']] : []);
   return url.href;
 }
 
@@ -52,7 +53,7 @@ export function withFaults(href, failFetch) {
 export function withEpoch(href, epoch) {
   if (epoch === undefined) return href;
   const url = new URL(href);
-  url.searchParams.set('epoch', String(epoch));
+  url.search = editQuery(url.search, ['epoch'], [['epoch', epoch]]);
   return url.href;
 }
 

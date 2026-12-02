@@ -2,7 +2,7 @@ import { leaving, live, liveChildren, viewChildren, viewParent } from "./lists.j
 import { placeTabBar, inFlow } from "./tab-bar.js";
 import { fold, foldColumns, launched, onFold, launchLocation, launchVisits } from "./environment.js";
 import { contentScroller, offerPage, ownPosition, projected } from "./page-scroll.js";
-import { agentParameters } from "./agent-parameters.js";
+import { agentParameters, editQuery } from "./agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
 import { inspectorColumn, sheetsLeft, slideAway, slidesEnd, stackSheets } from "./sheet-stack.js";
@@ -477,13 +477,7 @@ export function historyURL(path) {
   // Carry exactly the drive's launch parameters: a listed name the launch lacks is the app's, which the launch route
   // leaves out (`launchLocation`) and a reload would read as the drive's
   if (AGENT_ADMITTED && ["", "1"].includes(facts?.get("agent"))) {
-    for (const key of agentParameters) {
-      if (facts.has(key)) {
-        url.searchParams.set(key, facts.get(key));
-      } else {
-        url.searchParams.delete(key);
-      }
-    }
+    url.search = editQuery(route.search, agentParameters, agentParameters.filter((key) => facts.has(key)).map((key) => [key, facts.get(key)]));
   }
   return url.href;
 }
