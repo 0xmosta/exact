@@ -243,6 +243,36 @@ final class SwipeActionsIOSTests: XCTestCase {
         XCTAssertEqual(pressed, [], "the stale action presses nothing")
     }
 
+    /// A painted row offers VoiceOver no action for a disabled control, as
+    /// UIKit's swipe offers none: disabled before the row is adopted or
+    /// after it, and offered again once enabled.
+    func testAPaintedRowOffersNoActionForADisabledControl() throws {
+        let p = fixture()
+        let body = try XCTUnwrap(p.views[3])
+        let painted: NodeStyle = ["appearance": "none", "written": ["appearance"]]
+        var paint = BatchOp(op: .style, nodeID: 4); paint.style = painted
+        var both = BatchOp(op: .props, nodeID: 1); both.props = ["swipeTrailing": "delete archive"]
+        var content = BatchOp(op: .content, nodeID: 1)
+        content.w = 480; content.h = 80
+        var disable = BatchOp(op: .props, nodeID: 4); disable.props = ["disabled": "true"]
+        var enable = BatchOp(op: .props, nodeID: 4); enable.clear = ["disabled"]
+        let offered = { body.accessibilityCustomActions?.map(\.name) }
+        apply(p, [
+            create(5, "button", props: ["id": "archive", "accessibilityLabel": "Archive"], style: painted),
+            children(2, [3, 4, 5]), paint, both, disable, frame(2, 0, 480, 80), frame(5, 390, 90, 80), content,
+        ])
+        XCTAssertEqual(offered(), ["Archive"], "disabled before the row was adopted")
+        apply(p, [enable])
+        XCTAssertEqual(offered(), ["Delete", "Archive"], "enabled again")
+        let delete = try XCTUnwrap(body.accessibilityCustomActions?.first)
+        apply(p, [disable])
+        XCTAssertEqual(offered(), ["Archive"], "disabled after it")
+        var pressed: [UInt32] = []
+        p.onPress = { pressed.append($0) }
+        XCTAssertEqual(delete.actionHandler?(delete), false)
+        XCTAssertEqual(pressed, [], "the action VoiceOver held from before presses nothing")
+    }
+
     /// Both action edges follow the row's layout direction.
     func testAPaintedFullSwipeFollowsTheRowsLayoutDirection() throws {
         for leading in [false, true] {

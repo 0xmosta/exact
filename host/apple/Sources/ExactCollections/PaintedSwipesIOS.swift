@@ -49,12 +49,14 @@ final class PaintedSwipes {
         if let old = rows[owner.id] { release(old, keeping: row) }
         rows[owner.id] = row
         let id = owner.id
-        let actions = (trailing + leading).map { control in
+        // UIKit's swipe offers no action for a disabled control. A batch that
+        // changes `disabled` on a control inside the row adopts it again.
+        let actions = (trailing + leading).filter { !$0.disabled }.map { control in
             UIAccessibilityCustomAction(name: label(control)) { [weak self, weak control] _ in
                 // Still one of this row's actions, as when it was offered.
                 guard let self, let control, self.presenter.views[control.id] === control, !control.disabled,
                       self.rows[id].map({ ($0.leading + $0.trailing).contains { $0.node === control } }) == true else { return false }
-                self.presenter.session?.personAct { self.presenter.press(control.id) }
+                self.presenter.personAct { self.presenter.press(control.id) }
                 return true
             }
         }
