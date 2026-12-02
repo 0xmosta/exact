@@ -33,8 +33,8 @@ final class BorderParityMacTests: XCTestCase {
     /// Animation says the box, `BoxLayerMac.swift`). Every node is a
     /// presenter's root in a 100×70 cell that clips as a window of its own
     /// would, so one window, one wait and one capture serve a whole page;
-    /// nil where no window server answers (a process may read its own
-    /// windows without permission).
+    /// nil where no window server answers with the window's pixels (a
+    /// process may read its own windows without permission).
     private func onScreen(_ styles: [NodeStyle], dark: Bool, page: CGColor, native: Bool = false) -> (scale: Int, pixels: [[UInt8]])? {
         _ = NSApplication.shared
         let columns = min(styles.count, 10), rows = (styles.count + columns - 1) / columns
@@ -71,7 +71,11 @@ final class BorderParityMacTests: XCTestCase {
               let image = unsafeBitCast(sym, to: Create.self)(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0)?.takeRetainedValue(),
               !Agent.emptyPicture(image)
         else { return nil }
-        let scale = CGFloat(image.width) / size.width
+        // The cells are cropped at a whole scale, so the picture must be the
+        // window's size times one. A sleeping display behind a locked screen
+        // has answered 980×138 for a 1000×140 window (macOS 27.2).
+        let scale = CGFloat(image.width / Int(size.width))
+        guard scale > 0, image.width == Int(size.width * scale), image.height == Int(size.height * scale) else { return nil }
         let pictures = styles.indices.map { i in
             let cell = CGRect(x: CGFloat(i % columns) * 100 * scale, y: CGFloat(i / columns) * 70 * scale, width: 100 * scale, height: 70 * scale)
             let crop = image.cropping(to: cell)!
