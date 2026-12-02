@@ -1,7 +1,8 @@
 # A link's `target` and `rel` on the web: what element.rs `props_of` writes for an authored `href`, `target` and
 # `rel`, and what links.js writes as any of them is bound (LLP 1141.002 D1). Read by element_tests.rs and
-# host/web-js/links.test.mjs. Tab-separated: href, target, rel, then the written target and rel. `-` is absent
-# and `""` empty.
+# host/web-js/links.test.mjs. Tab-separated: href, target, rel, then the written target and rel, then the link's
+# role where it has one. `-` is absent and `""` empty. A tab's `rel` names its kind to the platform, and is not
+# written.
 /c/42	-	-	-	-
 /c/42	-	help	-	help
 /c/42	-	help  NoFollow	-	help  NoFollow
@@ -33,3 +34,6 @@ https://example.com/	help	noreferrer	help	noreferrer
 https://example.com/	""	-	""	-
 /c/42	""	help	""	help
 /c/42	-	""	-	""
+/c/42	-	search	-	-	tab
+https://example.com/	-	search	_blank	external noopener	tab
+/c/42	_blank	search	_blank	noopener	tab

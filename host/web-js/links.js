@@ -13,10 +13,11 @@ function made(e, attrs, later) {
   if (later) { e.$adopting = true; later(() => { e.$adopting = false; written(e); }); } else written(e);
 }
 
-/** A bound `rel`, `target` or `href`, which tree.js `P` leaves to this. */
+/** A bound `rel`, `target` or `href`, which tree.js `P` leaves to this. A tab's `rel` names its kind to the platform
+ * and is no attribute (element.rs `props_of`), so the template has none (commands.rs) and a bound one is not kept. */
 function prop(e, name, v) {
   if (name === "href") { if (v == null) e.removeAttribute(name); else if (e.getAttribute(name) !== v) e.setAttribute(name, v); }
-  else e["$" + name] = v;
+  else if (name !== "rel" || e.getAttribute("role") !== "tab") e["$" + name] = v;
   written(e);
 }
 

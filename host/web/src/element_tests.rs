@@ -348,6 +348,9 @@ fn a_link_writes_the_shared_cases() {
         if let Some(r) = field(f[2]) {
             props.set(PropId::Rel, PropValue::Str(r.into()));
         }
+        if let Some(role) = f.get(5) {
+            props.set(PropId::AccessibilityRole, PropValue::Str((*role).into()));
+        }
         let out = super::props_of(&NodeFacts {
             id: 1,
             node_type: NodeType::Pressable,

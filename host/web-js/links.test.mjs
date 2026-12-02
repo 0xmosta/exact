@@ -36,12 +36,12 @@ test('a bound target is written to the link', () => {
 // whichever of them a link binds and in whatever order their first values arrive.
 const field = f => f === '-' ? null : f === '""' ? '' : f;
 const cases = readFileSync(new URL('../web/src/link_cases.tsv', import.meta.url), 'utf8').split('\n')
-  .filter(line => line && !line.startsWith('#')).map(line => line.split('\t').map(field));
+  .filter(line => line && !line.startsWith('#')).map(line => Array.from({ length: 6 }, (_, i) => field(line.split('\t')[i] ?? '-')));
 const orders = names => names.length < 2 ? [names] : names.flatMap(first => orders(names.filter(n => n !== first)).map(rest => [first, ...rest]));
 const subsets = ['href', 'target', 'rel'].reduce((all, name) => all.concat(all.map(s => [...s, name])), [[]]);
 
 /** A link with `attrs`, counting the attribute writes that change it. */
-function link(attrs) {
+function roleless(attrs) {
   const a = createDocument().createElement('a'), writes = [];
   for (const [name, v] of Object.entries(attrs)) a.setAttribute(name, v);
   const { setAttribute, removeAttribute } = a;
@@ -51,15 +51,16 @@ function link(attrs) {
 }
 const present = attrs => Object.fromEntries(Object.entries(attrs).filter(([, v]) => v != null));
 
-test.each(cases)('href %p target %p rel %p writes target %p rel %p', (href, target, rel, wroteTarget, wroteRel) => {
+test.each(cases)('href %p target %p rel %p writes target %p rel %p', (href, target, rel, wroteTarget, wroteRel, role) => {
   const { made, prop } = linkUse(), authored = { href, target, rel }, wrote = [wroteTarget, wroteRel];
+  const link = attrs => roleless(present({ ...attrs, role }));
   // A link that binds none: the template has what `props_of` wrote.
   const whole = present({ href, target: wroteTarget, rel: wroteRel }), fixed = link(whole);
   made(fixed.a, whole);
   expect([fixed.shown(), fixed.writes]).toEqual([wrote, []]);
   for (const bound of subsets.slice(1)) for (const order of orders(bound)) {
-    // The template has the author's own props, less the bound ones (style.rs).
-    const attrs = present(Object.fromEntries(Object.entries(authored).filter(([name]) => !bound.includes(name))));
+    // The template has the author's own props, less the bound ones (style.rs) and a tab's `rel` (commands.rs).
+    const attrs = present(Object.fromEntries(Object.entries(authored).filter(([name]) => !bound.includes(name) && !(role === 'tab' && name === 'rel'))));
     const created = link(attrs);
     made(created.a, attrs);
     for (const name of order) prop(created.a, name, authored[name]);
@@ -76,7 +77,7 @@ test.each(cases)('href %p target %p rel %p writes target %p rel %p', (href, targ
 test('an adopted link is written once, when its bound props have their first values', () => {
   const { made, prop } = linkUse(), mounts = [];
   // Rendered with another `href` and `target` than the page now has.
-  const { a, writes, shown } = link({ href: '/c/42', rel: 'noreferrer' });
+  const { a, writes, shown } = roleless({ href: '/c/42', rel: 'noreferrer' });
   made(a, { rel: 'noreferrer' }, mount => mounts.push(mount));
   prop(a, 'href', 'https://example.com/');
   expect([shown(), writes]).toEqual([[null, 'noreferrer'], ['href']]);
@@ -111,6 +112,8 @@ component App
         text "Named"
       link href="https://example.com/a" testId="plain"
         text "Plain"
+      link href=home role="tab" rel="search" testId="tab"
+        text "Tab"
       button "More" press=show testId="more"
       if more
         link href=url rel="noreferrer" testId="made"
@@ -133,7 +136,7 @@ component App
         }).observe(document, { subtree: true, attributeFilter: ['href', 'rel', 'target'] });
       });
       const links = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('a')].map(a => [a.dataset.testid, [a.getAttribute('target'), a.getAttribute('rel')]])));
-      const rendered = { out: ['_blank', 'noopener noreferrer external'], in: ['_self', 'noopener'], named: ['_self', 'external'], plain: ['_blank', 'external noopener'] };
+      const rendered = { out: ['_blank', 'noopener noreferrer external'], in: ['_self', 'noopener'], named: ['_self', 'external'], plain: ['_blank', 'external noopener'], tab: [null, null] };
       await page.goto(server.url.href);
       expect(await links()).toEqual(rendered);
       // The press starts the runtime, which adopts the page and then makes the two links.

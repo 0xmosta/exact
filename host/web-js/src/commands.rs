@@ -32,8 +32,13 @@ pub(crate) fn authored_link(
     if parts.tag != "a" || !binds_link(plan, node) {
         return;
     }
+    // A tab's `rel` is no attribute (element.rs `props_of`).
+    let tab = authored
+        .as_ref()
+        .is_some_and(|n| n.props.str(PropId::AccessibilityRole) == Some("tab"));
     for (name, id) in [("rel", PropId::Rel), ("target", PropId::Target)] {
-        match authored.as_ref().and_then(|n| n.props.str(id)) {
+        let said = authored.as_ref().and_then(|n| n.props.str(id));
+        match said.filter(|_| !(tab && id == PropId::Rel)) {
             Some(v) => parts.props.insert(name.into(), v.into()),
             None => parts.props.remove(name),
         };
