@@ -6161,6 +6161,7 @@
     {
       "bit": 301,
       "field": "list_style_type",
+      "terminal": "admit",
       "codec": "enum:ListMarkerType",
       "inherited": true,
       "_comment": "CSS Lists 3 §3.4. Supplies the marker for an HTML list item."

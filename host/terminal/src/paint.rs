@@ -17,6 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod grouped;
+mod marker;
 
 /// A painted frame: the grid, and the boxes a press can hit, in paint order.
 pub struct Painted {
@@ -82,14 +83,35 @@ pub fn paint(scene: &Scene<'_>, roots: &[ViewId], cols: usize, rows: usize, top:
     let clip = out.grid.bounds();
     let dy = top as f32 * ROW;
     let mut fixed = Vec::new();
+    let mut markers = marker::Markers::default();
     for &root in roots {
         if let Some(n) = scene.kernel.node(root) {
-            node(scene, &mut out, n, clip, 0.0, dy, false, Some(&mut fixed));
+            node(
+                scene,
+                &mut out,
+                &mut markers,
+                n,
+                clip,
+                0.0,
+                dy,
+                false,
+                Some(&mut fixed),
+            );
         }
     }
     for id in fixed {
         if let Some(n) = scene.kernel.node(id) {
-            node(scene, &mut out, n, clip, 0.0, 0.0, false, None);
+            node(
+                scene,
+                &mut out,
+                &mut markers,
+                n,
+                clip,
+                0.0,
+                0.0,
+                false,
+                None,
+            );
         }
     }
     for &layer in &scene.layers {
@@ -103,7 +125,7 @@ pub fn paint(scene: &Scene<'_>, roots: &[ViewId], cols: usize, rows: usize, top:
         if let Some(n) = scene.kernel.node(layer) {
             let f = n.frame;
             out.layer = Some(cells(f.x - dx, f.y - ldy, f.width, f.height));
-            node(scene, &mut out, n, clip, dx, ldy, true, None);
+            node(scene, &mut out, &mut markers, n, clip, dx, ldy, true, None);
         }
     }
     out.grid.limit_colors(scene.colors);
@@ -186,6 +208,7 @@ fn is_layer(n: &NodeRef<'_>) -> bool {
 fn node(
     scene: &Scene<'_>,
     out: &mut Painted,
+    markers: &mut marker::Markers,
     n: NodeRef<'_>,
     clip: CellRect,
     dx: f32,
@@ -264,6 +287,7 @@ fn node(
         }
         border(scene, out, &n, rect, clip, current);
         grouped::separator(scene, out, &n, clip, dx, dy);
+        markers.draw(scene, &mut out.grid, &n, rect, clip, dy);
     }
     let [bt, br, bb, bl] = n.style.border_widths_in(&kernel.env_of(n.id));
     let (pl, _, pr, _) = kernel.resolved_padding(n.key).unwrap_or_default();
@@ -328,6 +352,7 @@ fn node(
             node(
                 scene,
                 out,
+                markers,
                 child,
                 child_clip,
                 dx,

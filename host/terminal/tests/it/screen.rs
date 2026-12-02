@@ -80,6 +80,43 @@ fn line_clamp_marks_the_last_visible_line() {
 }
 
 #[test]
+fn list_markers_align_outside_their_items() {
+    let source = r#"component App
+  view
+    column
+      ul
+        li "outer" overflow="hidden"
+        li
+          ul
+            li "inner"
+      ol
+        for n in [1,2,3,4,5,6] key=n
+          li "item"
+        li "hidden" visibility="hidden"
+        li "unmarked" list-style-type="none"
+        li "ninth"
+        li "removed" display="none"
+        li "tenth"
+      for pad in ["0", "1ch"] key=pad
+        column padding-left=pad
+          ol padding-left="3ch"
+            for n in [1,2,3,4,5,6,7,8,9,10] key=n
+              li "short"
+"#;
+    let plan = contract::compile_terminal(source).unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 40, 50).unwrap();
+    let mut vt = Vt::new(&mut host);
+    vt.render(&mut host);
+    let screen = vt.text(false);
+    let rows: Vec<_> = screen.lines().filter(|row| !row.is_empty()).collect();
+    assert_eq!(&rows[..2], ["   • outer", "   •    ◦ inner"]);
+    // The hidden and the unmarked item count; the removed one does not.
+    assert_eq!(&rows[8..11], ["     unmarked", "  9. ninth", " 10. tenth"]);
+    assert_eq!(&rows[19..21], ["9. short", "0. short"], "cut at the screen");
+    assert_eq!(&rows[29..], [" 9. short", "10. short"], "over padding");
+}
+
+#[test]
 fn line_clamp_keeps_whole_clusters_and_marks_only_a_cut() {
     for (width, value, style, expected) in [
         (4, "abcd ef", "", "abc…"),
