@@ -269,7 +269,8 @@ export function markDocument() {
     else e.removeAttribute("data-exact-offpage");
   }
   const offered = live.length ? null : offer?.scroller ?? null, page = live.length === 1 ? live[0] : offered;
-  const scrolls = typeof globalThis.scrollTo === "function" && typeof globalThis.scrollY === "number";
+  // Whether the realm scrolls a window, asked without reading how far: that read brings layout up to date.
+  const scrolls = typeof globalThis.scrollTo === "function" && "scrollY" in globalThis;
   if ((live.length > 0 || offered) && !Listening && typeof addEventListener === "function") {
     Listening = true;
     const onScroll = dispatchDocScroll("$docScroll", false);

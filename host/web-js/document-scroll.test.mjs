@@ -493,3 +493,42 @@ component App
     }
   }, {}, {}, 'js');
 }, 120000);
+
+// #2647: a commit asks whether the realm scrolls a window without reading how far it has scrolled, which would
+// bring style and layout up to date with the commit's writes in its own task.
+chromeTest('a commit on a scroll document page reads no window scroll offset', async () => {
+  await renderedPages(`routes nav
+  home "/" render=build activate=idle
+
+component App
+  state n = 0
+  action bump
+    n = n + 1
+  view
+    scroll document=true flex=1 min-height=0 testId="page"
+      button "Bump" press=bump testId="bump"
+      text \`\${n}\` testId="count"
+`, async (_, html, dist) => {
+    const server = serveDist(dist), browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage();
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      await page.evaluate(() => {
+        globalThis.scrollReads = 0;
+        for (const name of ['scrollX', 'scrollY', 'pageXOffset', 'pageYOffset']) {
+          const own = Object.getOwnPropertyDescriptor(window, name);
+          Object.defineProperty(window, name, { ...own, get() { scrollReads++; return own.get.call(this); } });
+        }
+      });
+      for (let n = 1; n <= 4; n++) {
+        await page.click('[data-testid="bump"]');
+        await page.waitForFunction(n => document.querySelector('[data-testid="count"]').textContent === String(n), n, { timeout: 5000 });
+      }
+      expect(await page.evaluate(() => [document.documentElement.getAttribute('data-scrolldocument'), scrollReads])).toEqual(['', 0]);
+    } finally {
+      await browser.close();
+      server.stop(true);
+    }
+  }, {}, {}, 'js');
+}, 120000);
