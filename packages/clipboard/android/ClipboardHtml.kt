@@ -454,15 +454,15 @@ private fun whatwgHost(authority: String): Boolean {
     // Bounded before ICU, whose UTS 46 is super-linear in a long label or many marks. The bound, a DNS name's 253
     // characters, is Android's own: Chromium and WebKit keep longer hosts, so Android refuses more than the web here.
     // Also in its decomposition: UTS 46 composes `<` or `>` with U+0338 into U+226E or U+226F, which the web refuses.
-    // A run of more than 30 combining marks (UAX #15's stream-safe bound) is refused before any normalization, whose
-    // canonical reordering is quadratic in a run.
+    // A run of more than 30 combining marks (general category M, as spelled; the number is UAX #15's stream-safe
+    // bound) is refused before any normalization, whose canonical reordering is quadratic in a run.
     if (decoded.length > MOST_HOST || decoded.any(::forbiddenInDomain) || markRun(decoded) > MOST_MARKS ||
         java.text.Normalizer.normalize(decoded, java.text.Normalizer.Form.NFD).any(::forbiddenInDomain)) return false
     val ascii = asciiDomain(decoded) ?: return false
     return ascii.length <= MOST_HOST && domain(ascii)
 }
 
-/** The longest run of combining marks a host may hold: UAX #15's stream-safe bound of 30 non-starters. */
+/** The longest run of combining marks (general category M) a host may hold, the number of UAX #15's stream-safe bound. */
 private const val MOST_MARKS = 30
 
 /** The longest run of combining marks in [s]. */
