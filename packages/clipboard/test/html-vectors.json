@@ -1665,5 +1665,105 @@
   },
   "web": "a&amp;#x",
   "apple": "<p>a</p>"
+ },
+ {
+  "name": "href bare xn-- after an ideographic full stop",
+  "input": "<a href=\"http://a\u3002xn--/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href bare full-width xn-- after an IDN",
+  "input": "<a href=\"http://\u00e9.\uff58\uff4e--/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href xn with full-width hyphens before an IDN",
+  "input": "<a href=\"http://xn\uff0d\uff0d.\u00e9/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href xn-- with a small roman numeral before an IDN",
+  "input": "<a href=\"http://\u2179n--.\u00e9/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href bare xn-- after a percent-encoded full stop",
+  "input": "<a href=\"http://a%E3%80%82xn--/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a href=\"http://a%E3%80%82xn--/\">x</a>"
+ },
+ {
+  "name": "href valid punycode label before an ideographic full stop",
+  "input": "<a href=\"http://xn--mnchen-3ya\u3002a/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://xn--mnchen-3ya\u3002a/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://xn--mnchen-3ya\u3002a/\">x</a>",
+  "apple": "<a href=\"http://xn--mnchen-3ya\u3002a/\">x</a>"
+ },
+ {
+  "name": "href valid punycode label with a soft hyphen",
+  "input": "<a href=\"http://xn--mnchen-3ya\u00ad.example/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://xn--mnchen-3ya\u00ad.example/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://xn--mnchen-3ya\u00ad.example/\">x</a>",
+  "apple": "<a href=\"http://xn--mnchen-3ya\u00ad.example/\">x</a>"
+ },
+ {
+  "name": "href punycode label with a leading delimiter",
+  "input": "<a href=\"http://\u00e9.xn---a/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href host of 253 letters",
+  "input": "<a href=\"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\">x</a>",
+  "apple": "<a href=\"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\">x</a>"
+ },
+ {
+  "name": "href host of 254 letters",
+  "input": "<a href=\"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\">x</a>",
+  "apple": "<a href=\"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\">x</a>"
  }
 ]
