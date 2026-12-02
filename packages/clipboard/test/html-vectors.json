@@ -1079,7 +1079,7 @@
   "name": "href IDN host",
   "input": "<a href=\"http://ex\u00e4mple.com/\">x</a>",
   "android": {
-   "html": "<a>x</a>",
+   "html": "<a href=\"http://ex\u00e4mple.com/\">x</a>",
    "text": "x"
   },
   "web": "<a href=\"http://ex\u00e4mple.com/\">x</a>",
@@ -1179,7 +1179,7 @@
   "name": "href punycode label",
   "input": "<a href=\"http://xn--nxasmq6b.example/\">x</a>",
   "android": {
-   "html": "<a>x</a>",
+   "html": "<a href=\"http://xn--nxasmq6b.example/\">x</a>",
    "text": "x"
   },
   "web": "<a href=\"http://xn--nxasmq6b.example/\">x</a>",
@@ -1189,7 +1189,7 @@
   "name": "href percent-encoded non-ASCII host",
   "input": "<a href=\"http://ex%C3%A4mple.com/\">x</a>",
   "android": {
-   "html": "<a>x</a>",
+   "html": "<a href=\"http://ex%C3%A4mple.com/\">x</a>",
    "text": "x"
   },
   "web": "<a href=\"http://ex%C3%A4mple.com/\">x</a>",
@@ -1249,7 +1249,7 @@
   "name": "hexadecimal reference with no digits",
   "input": "a&#x;b",
   "android": {
-   "refused": "a numeric reference with no digits"
+   "refused": "a hexadecimal reference with no digits"
   },
   "web": "a&amp;#x;b",
   "apple": "<p>ab</p>"
@@ -1273,5 +1273,236 @@
   },
   "web": "abc",
   "apple": "<p>ab</p>"
+ },
+ {
+  "name": "href valid punycode label",
+  "input": "<a href=\"http://xn--e1afmkfd.example/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://xn--e1afmkfd.example/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://xn--e1afmkfd.example/\">x</a>",
+  "apple": "<a href=\"http://xn--e1afmkfd.example/\">x</a>"
+ },
+ {
+  "name": "href valid punycode label in upper case",
+  "input": "<a href=\"http://XN--E1AFMKFD.example/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://XN--E1AFMKFD.example/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://XN--E1AFMKFD.example/\">x</a>",
+  "apple": "<a href=\"http://XN--E1AFMKFD.example/\">x</a>"
+ },
+ {
+  "name": "href punycode emoji label",
+  "input": "<a href=\"http://xn--ls8h.example/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://xn--ls8h.example/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://xn--ls8h.example/\">x</a>",
+  "apple": "<a href=\"http://xn--ls8h.example/\">x</a>"
+ },
+ {
+  "name": "href invalid punycode label xn--a",
+  "input": "<a href=\"http://xn--a.example/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://xn--a.example/\">x</a>",
+  "apple": "<a>x</a>",
+  "node": "<a>x</a>"
+ },
+ {
+  "name": "href empty punycode label xn--",
+  "input": "<a href=\"http://xn--.example/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://xn--.example/\">x</a>",
+  "apple": "<a>x</a>",
+  "node": "<a>x</a>"
+ },
+ {
+  "name": "href IDN host muenchen",
+  "input": "<a href=\"https://m\u00fcnchen.de/\">x</a>",
+  "android": {
+   "html": "<a href=\"https://m\u00fcnchen.de/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"https://m\u00fcnchen.de/\">x</a>",
+  "apple": "<a href=\"https://m\u00fcnchen.de/\">x</a>"
+ },
+ {
+  "name": "href IDN host in Han",
+  "input": "<a href=\"http://\u4f8b\u5b50.example/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://\u4f8b\u5b50.example/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://\u4f8b\u5b50.example/\">x</a>",
+  "apple": "<a href=\"http://\u4f8b\u5b50.example/\">x</a>"
+ },
+ {
+  "name": "href bidi failure",
+  "input": "<a href=\"http://a\u05d0.example/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>",
+  "node": "<a href=\"http://a\u05d0.example/\">x</a>"
+ },
+ {
+  "name": "href ZWJ outside a joining context",
+  "input": "<a href=\"http://a\u200db.example/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href full-width letters map to ASCII",
+  "input": "<a href=\"http://\uff45xample.com/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://\uff45xample.com/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://\uff45xample.com/\">x</a>",
+  "apple": "<a href=\"http://\uff45xample.com/\">x</a>"
+ },
+ {
+  "name": "href soft hyphen is ignored",
+  "input": "<a href=\"http://ex\u00adample.com/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://ex\u00adample.com/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://ex\u00adample.com/\">x</a>",
+  "apple": "<a href=\"http://ex\u00adample.com/\">x</a>"
+ },
+ {
+  "name": "href disallowed code point",
+  "input": "<a href=\"http://a\u2028b.example/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href percent-encoded invalid UTF-8",
+  "input": "<a href=\"http://ex%C3mple.com/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "mailto with a host",
+  "input": "<a href=\"mailto://example.com\">x</a>",
+  "android": {
+   "html": "<a href=\"mailto://example.com\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"mailto://example.com\">x</a>",
+  "apple": "<a href=\"mailto://example.com\">x</a>"
+ },
+ {
+  "name": "mailto with a host and port",
+  "input": "<a href=\"mailto://a:25/\">x</a>",
+  "android": {
+   "html": "<a href=\"mailto://a:25/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"mailto://a:25/\">x</a>",
+  "apple": "<a href=\"mailto://a:25/\">x</a>"
+ },
+ {
+  "name": "mailto with an empty authority",
+  "input": "<a href=\"mailto://\">x</a>",
+  "android": {
+   "html": "<a href=\"mailto://\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"mailto://\">x</a>",
+  "apple": "<a href=\"mailto://\">x</a>"
+ },
+ {
+  "name": "mailto with a backslash in the host",
+  "input": "<a href=\"mailto://a\\b/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "decimal reference with no digits",
+  "input": "R&#D a&#;b a&#",
+  "android": {
+   "html": "R&amp;#D a&amp;#;b a&amp;#",
+   "text": "R&#D a&#;b a&#"
+  },
+  "web": "R&amp;#D a&amp;#;b a&amp;#",
+  "apple": "<p>RD ab a</p>"
+ },
+ {
+  "name": "hexadecimal reference with no digits, upper case",
+  "input": "a&#X;b",
+  "android": {
+   "refused": "a hexadecimal reference with no digits"
+  },
+  "web": "a&amp;#X;b",
+  "apple": "<p>ab</p>"
+ },
+ {
+  "name": "hexadecimal reference with no digits before a letter",
+  "input": "a&#xg",
+  "android": {
+   "refused": "a hexadecimal reference with no digits"
+  },
+  "web": "a&amp;#xg",
+  "apple": "<p>ag</p>"
+ },
+ {
+  "name": "basefont in head",
+  "input": "<head><basefont></head><body>x</body>",
+  "android": {
+   "html": "x",
+   "text": "x"
+  },
+  "web": "x",
+  "apple": "x"
+ },
+ {
+  "name": "bgsound before the body",
+  "input": "<bgsound> x",
+  "android": {
+   "html": "x",
+   "text": "x"
+  },
+  "web": "x",
+  "apple": ""
+ },
+ {
+  "name": "noframes in head",
+  "input": "<head><noframes>a</noframes></head><body>x</body>",
+  "android": {
+   "html": "x",
+   "text": "x"
+  },
+  "web": "x",
+  "apple": "x"
  }
 ]

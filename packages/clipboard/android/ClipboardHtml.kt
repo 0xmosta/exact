@@ -29,7 +29,7 @@ private val VOID = setOf("area", "base", "basefont", "bgsound", "br", "embed", "
 /** Elements whose contents are text up to their end tag, which no host keeps. */
 private val RAW = setOf("script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes")
 /** What may stand in `head`. */
-private val HEAD = setOf("meta", "link", "base", "title", "style", "script")
+private val HEAD = setOf("meta", "link", "base", "basefont", "bgsound", "title", "noframes", "style", "script")
 /** What the tokenizer does not model: `noscript` (parsed as markup or as text, as scripting is off or on), text with no
  * end, foreign content, and elements whose parsing reopens, moves or merges others. */
 private val REFUSED = setOf("noscript", "plaintext", "listing",
@@ -405,8 +405,13 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
             code = minOf(code * (if (hex) 16 else 10) + Character.digit(value[j], 16), 0x110000L)
             j++
         }
-        // `&#;` and `&#x;` are text by HTML's tokenizer, U+FFFD by Chromium's DOMParser: not modelled.
-        if (j == digits) refuse("a numeric reference with no digits")
+        // With no digits HTML writes the reference as text. Chromium's DOMParser reads `&#x;` as U+FFFD, its HTML parser
+        // as text, so a hexadecimal one with no digits is not modelled; a decimal one is text in both.
+        if (j == digits) {
+            if (hex) refuse("a hexadecimal reference with no digits")
+            out.append(value, start, j)
+            return j
+        }
         if (value.getOrNull(j) == ';') j++
         if (code in 0x80..0x9F) refuse("a numeric reference to a C1 control")
         out.appendCodePoint(if (code == 0L || code > 0x10FFFF || code in 0xD800..0xDFFF) 0xFFFD else code.toInt())
@@ -419,8 +424,9 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
  * URL parser (`new URL`) accepts it, with a host for http(s). The parse here is WHATWG's for what decides that: trailing
  * C0 controls and spaces trimmed and tabs and newlines removed; for http(s) extra slashes and backslashes skipped, the
  * authority up to `/`, `\`, `?` or `#`, userinfo up to its last `@`, a port of at most 65535, IPv6 without a zone, and
- * a percent-decoded host checked as a domain and, where its last label is a number, as an IPv4 address. Deliberately
- * narrower than the web: a non-ASCII or `xn--` host (IDNA is not implemented) and `mailto://…` are refused.
+ * a percent-decoded host turned to ASCII by UTS 46 as WHATWG's domain-to-ASCII does ([asciiDomain]), then checked
+ * as a domain and, where its last label is a number, as an IPv4 address. A `mailto://` authority is an opaque host,
+ * checked as WHATWG checks one ([opaqueAuthority]).
  */
 private fun linkable(href: String): Boolean {
     val start = href.take(8).asciiLower()
@@ -428,7 +434,7 @@ private fun linkable(href: String): Boolean {
     if (!http && !start.startsWith("mailto:")) return false
     val url = href.trimEnd { it <= ' ' }.filterNot { it == '\t' || it == '\n' || it == '\r' }
     val rest = url.substring(url.indexOf(':') + 1)
-    if (!http) return !rest.startsWith("//")
+    if (!http) return !rest.startsWith("//") || opaqueAuthority(rest.substring(2).takeWhile { it !in "/?#" })
     val authority = rest.trimStart('/', '\\').takeWhile { it !in "/\\?#" }
     val at = authority.lastIndexOf('@')
     val hostPort = authority.substring(at + 1)
@@ -442,33 +448,82 @@ private fun whatwgHost(authority: String): Boolean {
     val host = if (bracket) authority.substring(1, close) else authority.substringBefore(':')
     val port = authority.substring(if (bracket) close + 1 else host.length)
     if (!bracket && host.isEmpty()) return false
-    if (port.isNotEmpty()) {
-        if (port[0] != ':' || !port.substring(1).all { it in '0'..'9' }) return false
-        val digits = port.substring(1).trimStart('0')
-        if (digits.length > 5 || (digits.isNotEmpty() && digits.toInt() > 65535)) return false
-    }
-    return if (bracket) ipv6(host) else domain(percentDecoded(host) ?: return false)
+    if (port.isNotEmpty() && !port(port)) return false
+    return if (bracket) ipv6(host) else domain(asciiDomain(percentDecoded(host)) ?: return false)
 }
 
-/** [host] with its `%XX` escapes decoded, or null where that gives a non-ASCII byte (IDNA is not implemented). */
-private fun percentDecoded(host: String): String? {
-    if ('%' !in host) return host.takeIf { h -> h.all { it.code < 0x80 } }
-    val out = StringBuilder(host.length)
+/** WHATWG's forbidden host code points, which an opaque host may not hold. */
+private const val FORBIDDEN_HOST = "\u0000\t\n\r #/:<>?@[\\]^|"
+
+/** Whether a non-special URL's [authority] (`mailto://…`) is one WHATWG accepts: userinfo up to its last `@`, then an
+ * opaque host, possibly empty but not after `@` or before a port, of no forbidden host code point, and a port of at
+ * most 65535. */
+private fun opaqueAuthority(authority: String): Boolean {
+    val at = authority.lastIndexOf('@')
+    val hostPort = authority.substring(at + 1)
+    if (at >= 0 && hostPort.isEmpty()) return false
+    if (hostPort.startsWith("[")) return whatwgHostPort(hostPort, ::ipv6)
+    val colon = hostPort.indexOf(':')
+    val host = if (colon < 0) hostPort else hostPort.substring(0, colon)
+    if (colon >= 0 && host.isEmpty()) return false
+    if (host.any { it in FORBIDDEN_HOST }) return false
+    return colon < 0 || port(hostPort.substring(colon))
+}
+
+private fun whatwgHostPort(authority: String, address: (String) -> Boolean): Boolean {
+    val close = authority.indexOf(']').takeIf { it > 0 } ?: return false
+    return address(authority.substring(1, close)) && authority.substring(close + 1).let { it.isEmpty() || port(it) }
+}
+
+/** Whether [port], `:` and digits, is one WHATWG accepts: at most 65535, empty allowed. */
+private fun port(port: String): Boolean {
+    if (port[0] != ':' || !port.substring(1).all { it in '0'..'9' }) return false
+    val digits = port.substring(1).trimStart('0')
+    return digits.length <= 5 && (digits.isEmpty() || digits.toInt() <= 65535)
+}
+
+/** UTS 46 as WHATWG's domain-to-ASCII sets it: non-transitional, CheckBidi and CheckJoiners, no STD3 rules. */
+private val uts46: android.icu.text.IDNA? = try {
+    android.icu.text.IDNA.getUTS46Instance(android.icu.text.IDNA.NONTRANSITIONAL_TO_ASCII or
+        android.icu.text.IDNA.NONTRANSITIONAL_TO_UNICODE or android.icu.text.IDNA.CHECK_BIDI or android.icu.text.IDNA.CHECK_CONTEXTJ)
+} catch (_: Throwable) { null }
+
+/** The errors WHATWG's settings leave unchecked: CheckHyphens and VerifyDnsLength are false. */
+private val IGNORED_IDNA = setOf(android.icu.text.IDNA.Error.LEADING_HYPHEN, android.icu.text.IDNA.Error.TRAILING_HYPHEN,
+    android.icu.text.IDNA.Error.HYPHEN_3_4, android.icu.text.IDNA.Error.EMPTY_LABEL, android.icu.text.IDNA.Error.LABEL_TOO_LONG,
+    android.icu.text.IDNA.Error.DOMAIN_NAME_TOO_LONG)
+
+/** [domain] as WHATWG's domain-to-ASCII gives it (UTS 46 ToASCII by the device's ICU), or null where it fails, or where
+ * ICU is missing or throws. */
+private fun asciiDomain(domain: String): String? {
+    val idna = uts46 ?: return null
+    return try {
+        val info = android.icu.text.IDNA.Info()
+        val out = StringBuilder(domain.length)
+        idna.nameToASCII(domain, out, info)
+        out.toString().takeIf { info.errors.all { it in IGNORED_IDNA } && it.isNotEmpty() }
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/** [host] percent-decoded to bytes and read as UTF-8 (a BOM kept, malformed bytes as U+FFFD), as WHATWG reads it. */
+private fun percentDecoded(host: String): String {
+    if ('%' !in host) return host
+    val bytes = java.io.ByteArrayOutputStream(host.length)
     var i = 0
     while (i < host.length) {
         val c = host[i]
         if (c == '%' && i + 2 <= host.lastIndex && host[i + 1].isHexDigit() && host[i + 2].isHexDigit()) {
-            val byte = (Character.digit(host[i + 1], 16) shl 4) or Character.digit(host[i + 2], 16)
-            if (byte >= 0x80) return null
-            out.append(byte.toChar())
+            bytes.write((Character.digit(host[i + 1], 16) shl 4) or Character.digit(host[i + 2], 16))
             i += 3
         } else {
-            if (c.code >= 0x80) return null
-            out.append(c)
-            i++
+            val end = if (c.isHighSurrogate() && i + 1 < host.length) i + 2 else i + 1
+            bytes.write(host.substring(i, end).toByteArray(Charsets.UTF_8))
+            i = end
         }
     }
-    return out.toString()
+    return String(bytes.toByteArray(), Charsets.UTF_8)
 }
 
 /** An IPv6 address as WHATWG parses one: eight groups of up to four hex digits, one `::`, an IPv4 tail; no zone. */
@@ -499,12 +554,11 @@ private fun ipv6(address: String): Boolean {
 /** WHATWG's forbidden domain code points, ASCII ones; C0 controls and DEL too. */
 private const val FORBIDDEN_DOMAIN = " #%/:<>?@[\\]^|"
 
-/** A decoded ASCII domain WHATWG accepts: lower-cased by UTS 46, none of its forbidden code points, no `xn--` label
- * (whose Punycode is not checked here), and where its last label is a number, an IPv4 address by WHATWG's rules. */
+/** An ASCII domain from [asciiDomain] that WHATWG accepts: none of its forbidden code points, and where its last
+ * label is a number, an IPv4 address by WHATWG's rules. */
 private fun domain(host: String): Boolean {
     if (host.any { it < ' ' || it == '\u007f' || it in FORBIDDEN_DOMAIN }) return false
     val parts = host.asciiLower().split('.')
-    if (parts.any { it.startsWith("xn--") }) return false
     val labels = if (parts.size > 1 && parts.last().isEmpty()) parts.dropLast(1) else parts
     val last = labels.last()
     val numeric = last.isNotEmpty() && (last.all { it in '0'..'9' } || ipv4Number(last) != null)
