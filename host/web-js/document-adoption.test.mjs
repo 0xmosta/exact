@@ -13,7 +13,7 @@ beforeAll(warmRustRenderer, 1_800_000);
 // static class beside bound rows, a paint summary, a bound `autofocus` true and false, state looks and an authored
 // `opacity`. A symbol's source is the renderer's, of the size the runtime's pass asks for, whose only writes are
 // the mask it draws and how that fits, in the symbol's style: also at a font size whose product with the look's
-// `symbol-scale` no binary float holds (24 and 15.5 by 1.2).
+// `symbol-scale` no binary float holds (24 and 15.5 by 1.2), and for a path-only icon whose box is not square.
 const SOURCE = `routes nav
   home "/" render=build activate=idle
 
@@ -56,6 +56,7 @@ component Page
       image "symbol:search" font-size=20
       image "symbol:add" font-size=24
       image "symbol:add" font-size=15.5
+      image "symbol:icon||0 0 13 24|M0 0H13V24H0Z|" font-size=13.5
       column padding=8 border-width=1 color=(warm ? "#aa0000" : "#0000aa")
         text "bound"
       column padding=8 border-width=1 color="#0000aa"
@@ -116,7 +117,7 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
         // Two frames: the commit's paint decisions and after-updates have run.
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         const seen = await page.evaluate(() => ({ startedBefore: __startedBefore, writes: __writes }));
-        const writes = { ...(made ? { '+<!---->': made } : {}), style: 12 };
+        const writes = { ...(made ? { '+<!---->': made } : {}), style: 15 };
         expect([how, made, seen, await page.evaluate(focused)]).toEqual([how, made, { startedBefore: false, writes }, 'field']);
         return page;
       };

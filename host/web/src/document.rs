@@ -914,11 +914,16 @@ impl<S: Source> Walk<'_, '_, S> {
                     let drawn = props.get("data-symbol-path").is_some_and(|d| !d.is_empty())
                         && !value.starts_with("symbol:icon||");
                     let size = f64::from(font) * if drawn { symbol_scale() } else { 1.0 };
+                    // A path-only template's box in doubles, as `symbolSize` computes it.
                     let (width, height) = value
                         .strip_prefix("symbol:")
                         .and_then(exact_kernel::Icon::parse)
-                        .and_then(|icon| icon.template_size(size as f32))
-                        .map_or((size, size), |(w, h)| (f64::from(w), f64::from(h)));
+                        .filter(|icon| icon.template_size(1.0).is_some())
+                        .map_or((size, size), |icon| {
+                            let [_, _, w, h] =
+                                exact_kernel::object::view_box(icon.view_box).map(f64::from);
+                            (size * (w / w.max(h)), size * (h / w.max(h)))
+                        });
                     // To the thousandth of a pixel, as `symbolPlaceholder` spells a side
                     // (symbol-geometry.js): the pass then finds its own source served.
                     let side = |px: f64| (px * 1000.0).round() / 1000.0;
