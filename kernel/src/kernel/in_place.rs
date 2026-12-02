@@ -1,13 +1,15 @@
 //! @ref LLP 1123, the bullet "A route in place of another" (the amendment of 2026-11-27, "a presented owner waits for
-//! its block") and the amendment of 2026-12-01 that describes this build (expo/exact-llp#549): a route a commit shows
-//! without a transition in place of another in its native container waits for the block its host gives it once the
-//! platform has placed its controller. The commit's layout leaves it out, and the block's layout lays it out once, with
-//! the band the platform gave it. A route the same commit made under it waits too, until the platform shows it, as a
-//! pop does. The host says which stacks show their detail in place (a split's, while it is expanded and not moving its
-//! columns). A telling that comes late costs layouts: a stack told in place late leaves its route laid out as it was
-//! before this rule; one told out of place late keeps its route waiting until the next telling or its block. A wait
-//! always ends: with the route's block, its removal, the next commit that changes its stack, or its stack told out of
-//! place.
+//! its block"), as expo/exact-llp#549 and #562 describe this build: a route a commit shows without a transition in
+//! place of another in its native container waits for the block its host gives it once the platform has placed its
+//! controller. The commit's layout leaves it out, and the block's layout lays it out once, with the band the platform
+//! gave it. A route the same commit made under it waits too, until the platform shows it, as a pop does. The host says
+//! which stacks show their detail in place (a split's, while it is expanded and not moving its columns). A telling that
+//! comes late costs layouts: a stack told in place late leaves its route laid out as it was before this rule; one told
+//! out of place late keeps its route waiting until the next telling or its block. A wait always ends: with the route's
+//! block, its removal, a commit that takes it out of its stack's column, or its stack told out of place. A commit that
+//! changes the stack and leaves the route in its column (a pop of the route above it, a push above it) keeps it
+//! waiting, since the platform places it as it shows it; one that presents a route below it hands it to that
+//! presentation, where it waits for its block as a presented owner does.
 //!
 //! A route its host presents with a block of its own (a sheet, a popover, a full-screen presentation) waits for that
 //! block too, from the commit that makes it (LLP 1123, "a presented owner waits for its block"): it is laid out once, in
@@ -47,25 +49,27 @@ impl Kernel {
     /// After a commit and before its layout, under the owner layout: where the commit made (`created`) the route
     /// above the root of a stack shown in place, each route of the stack's column the commit made waits for its block
     /// (`set_pending`) unless it has one: the platform places the column's top without a transition, and a route under
-    /// it only as it shows it. A route that waits from an earlier commit stops where this one changed its stack
-    /// (`touched`), to be laid out in flow as a route its host never placed is. The routes that now wait.
-    pub fn hold_in_place(&mut self, created: &[NodeKey], touched: &[NodeKey]) -> Vec<ViewId> {
+    /// it only as it shows it. A route that waits from an earlier commit stops where this one took it out of every such
+    /// column: laid out in flow, as a route its host never placed is, where its stack's root is gone, and waiting on as
+    /// a presented owner does where a route presented below it put it in that presentation. The routes that now wait.
+    pub fn hold_in_place(&mut self, created: &[NodeKey]) -> Vec<ViewId> {
         if !self.owner_layout() {
             return Vec::new();
         }
+        let stacks: Vec<u32> = self.arena.blocks.in_place.iter().collect();
+        let columns: Vec<u32> = stacks.iter().flat_map(|&root| self.column(root)).collect();
         let waiting: Vec<u32> = self.arena.blocks.arriving.iter().collect();
         for slot in waiting {
-            let changed = self
-                .arena
-                .parent(slot)
-                .is_some_and(|parent| touched.contains(&self.arena.key(parent)));
-            if !self.arena.blocks.pending(slot) || changed {
-                self.arena.blocks.arriving.remove(slot);
+            if self.arena.blocks.pending(slot) && columns.contains(&slot) {
+                continue;
+            }
+            self.arena.blocks.arriving.remove(slot);
+            // A route a presentation now holds waits on for its block, as a presented owner does
+            if !self.presented_below(slot) {
                 let _ = self.set_pending(self.arena.local_id(slot), false);
             }
         }
         let mut held = Vec::new();
-        let stacks: Vec<u32> = self.arena.blocks.in_place.iter().collect();
         for root in stacks {
             let Some(&base) = self.column(root).first() else {
                 continue;
@@ -123,6 +127,20 @@ impl Kernel {
                         .unwrap_or(false)
             })
             .collect()
+    }
+
+    /// Whether a route presented over its stack lies below `route` in it, which puts `route` in that presentation's
+    /// column.
+    fn presented_below(&self, route: u32) -> bool {
+        let Some(parent) = self.arena.parent(route) else {
+            return false;
+        };
+        let props = |slot: u32| self.arena.props(slot);
+        (self.arena.children(parent).iter().copied())
+            .take_while(|s| *s != route)
+            .any(|s| {
+                props(s).str(PropId::NavigationKey).is_some() && props(s).presentation().is_some()
+            })
     }
 
     /// The routes in the column above the stack's root `root`, base first: its following siblings that are routes, as

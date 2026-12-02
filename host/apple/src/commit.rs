@@ -220,10 +220,7 @@ impl<D: DataSource> Host<D> {
             let created: Vec<NodeKey> = (receipts.iter())
                 .flat_map(|t| t.receipt.created.iter().copied())
                 .collect();
-            let touched: Vec<NodeKey> = (receipts.iter())
-                .flat_map(|t| t.receipt.touched.iter().copied())
-                .collect();
-            self.runner.kernel_mut().hold_in_place(&created, &touched);
+            self.runner.kernel_mut().hold_in_place(&created);
             self.runner.kernel_mut().hold_presented(&created);
         }
         // An advance, a list's feedback, an action, a pump of replies or a

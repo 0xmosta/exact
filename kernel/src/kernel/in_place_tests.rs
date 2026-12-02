@@ -41,7 +41,7 @@ fn commit(k: &mut Kernel, stack: &[ViewId], detail: ViewId, inner: ViewId) -> Co
 }
 
 fn hold(k: &mut Kernel, receipt: &CommitReceipt) -> Vec<ViewId> {
-    k.hold_in_place(&receipt.created, &receipt.touched)
+    k.hold_in_place(&receipt.created)
 }
 
 fn block() -> Option<HostBlock> {
@@ -97,22 +97,64 @@ fn only_a_route_shown_in_place_without_a_block_waits() {
     );
 }
 
-/// A route that waits stops waiting at the next commit that changes its stack, laid out in flow as a route its host
-/// never placed is, so no route waits for a block its host will not give.
+/// A route that waits keeps waiting through the commits that change its stack while it stays in the stack's column: one
+/// that pushes a route above it, whose view the platform loads alone, and the pop of that route, as the platform places
+/// the route it shows. Its wait ends with its block, or in flow once a commit takes it out of the column (its stack's
+/// root gone), since its host will place it no more.
 #[test]
-fn a_wait_ends_when_its_stack_changes_again() {
+fn a_wait_lasts_while_its_route_stays_in_the_column() {
     let mut k = stack(true);
     let receipt = commit(&mut k, &[2, 5], 5, 6);
     assert_eq!(hold(&mut k, &receipt), vec![5]);
-    let unrelated = k.apply(1, 2, &[children(5, &[6])]).unwrap();
-    assert!(hold(&mut k, &unrelated).is_empty());
+    let pushed = commit(&mut k, &[2, 5, 7], 7, 8);
+    assert!(
+        hold(&mut k, &pushed).is_empty(),
+        "7 is pushed, not in place"
+    );
+    assert!(k.inside_pending(6), "under the top, 5 waits for a pop");
+    let popped = k.apply(1, 2, &[children(1, &[2, 5])]).unwrap();
+    assert!(hold(&mut k, &popped).is_empty());
     assert!(
         k.inside_pending(6),
-        "a commit that leaves the stack alone keeps the wait"
+        "the pop's platform placement gives 5 its block"
     );
-    let receipt = commit(&mut k, &[2, 5, 7], 7, 8);
-    hold(&mut k, &receipt);
-    assert!(!k.inside_pending(6));
+    k.compute_layout(1, Offer::definite(800.0, 700.0)).unwrap();
+    assert!(k.laid_out_frame(k.node(6).unwrap().key).is_none());
+    k.set_host_block(5, block()).unwrap();
+    k.compute_layout(1, Offer::definite(800.0, 700.0)).unwrap();
+    assert!(k.laid_out_frame(k.node(6).unwrap().key).is_some());
+
+    let mut k = stack(true);
+    let receipt = commit(&mut k, &[2, 5], 5, 6);
+    assert_eq!(hold(&mut k, &receipt), vec![5]);
+    let rootless = k.apply(1, 2, &[children(1, &[5])]).unwrap();
+    hold(&mut k, &rootless);
+    assert!(
+        !k.inside_pending(6),
+        "no stack shown in place holds 5 any more"
+    );
+}
+
+/// A route that waits in place and that a commit puts above a route presented over its stack is that presentation's
+/// now: it waits on for its block, as a presented owner does, and is never laid out in flow.
+#[test]
+fn a_wait_a_presentation_takes_over_lasts_until_the_block() {
+    let mut k = stack(true);
+    let receipt = commit(&mut k, &[2, 5], 5, 6);
+    assert_eq!(hold(&mut k, &receipt), vec![5]);
+    let mut ops = create([9]);
+    ops.extend([route(9), presented(9), children(1, &[2, 9, 5])]);
+    let receipt = k.apply(1, 2, &ops).unwrap();
+    assert!(hold(&mut k, &receipt).is_empty());
+    assert!(k.inside_pending(6), "5 waits for the presentation's block");
+    assert!(
+        !k.set_stack_in_place(2, false).unwrap(),
+        "the in-place stack holds 5 no more"
+    );
+    assert!(k.inside_pending(6));
+    k.set_host_block(5, block()).unwrap();
+    k.compute_layout(1, Offer::definite(800.0, 700.0)).unwrap();
+    assert!(k.laid_out_frame(k.node(6).unwrap().key).is_some());
 }
 
 /// A stack said off while its route waits (a split whose columns move, which could not place the route) ends the wait,

@@ -55,6 +55,28 @@ extension SplitIOSTests {
         XCTAssertLessThanOrEqual(home.convert(home.bounds, to: window).maxX, window.bounds.width - 84 + 0.5, "the notes clear the side band")
     }
 
+    /// Book c, made under its notes in one commit, waits through the app's pop that shows it: UIKit places it as the pop
+    /// begins, and its block lays it out, with the band, though the pop's commit changed its stack.
+    func testUnderTheOwnerLayoutABookUnderItsNotesWaitsThroughThePop() throws {
+        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular, ownerLayout: true)
+        let host = try XCTUnwrap(window?.rootViewController)
+        host.additionalSafeAreaInsets.right = 84
+        let agent = Agent(session: session), split = try split(session)
+        try tap(session, "row-show-notes")
+        until("book c's notes beside the list") { has(session, "notes-page") && split.detailRoutes.count == 2 && !agent.nativeInFlight() }
+        let book = split.detailRoutes[0]
+        XCTAssertNil(book.viewIfLoaded?.window, "UIKit places only the top")
+        waitForMainQueue("the notes' reports told")
+        let before = try kernelLayouts(session)
+        try tap(session, "back-notes-c")
+        let layouts = try kernelLayouts(session) - before
+        until("book c shown") { split.detailRoutes.count == 1 && split.detail.topViewController === book && !agent.nativeInFlight() }
+        XCTAssertEqual(layouts, 2, "the pop's commit, with book c waiting, and book c's block")
+        let notes = try node(session, "notes-c"), window = try XCTUnwrap(self.window)
+        XCTAssertGreaterThan(notes.bounds.width, 0, "book c is laid out")
+        XCTAssertLessThanOrEqual(notes.convert(notes.bounds, to: window).maxX, window.bounds.width - 84 + 0.5, "book c clears the side band")
+    }
+
     /// A collapsed split pushes the detail, which arrives with UIKit's transition: no stack shows it in place, and the
     /// commit lays it out as it lays out any pushed route.
     func testUnderTheOwnerLayoutACollapsedSplitPushesTheDetailWithNothingWaiting() throws {
