@@ -104,13 +104,19 @@ pub struct Prepared {
 }
 
 /// Compile a case's program: by its file when it has one (its `use`s
-/// resolve), else as a text.
+/// resolve), else as a text. A file's error is every independent refusal,
+/// one per line, as `contract build` prints them: the first alone can be
+/// a consequence of a later one.
 pub fn compile(case: &Case) -> Result<exact_plan::Plan, String> {
     match &case.path {
-        Some(p) => contract::compile_path_source(p, &case.source),
-        None => contract::compile(&case.source),
+        Some(p) => contract::compile_path_source_all(p, &case.source, false)
+            .map(|(plan, _)| plan)
+            .map_err(|refusals| {
+                let lines: Vec<String> = refusals.iter().map(ToString::to_string).collect();
+                lines.join("\n")
+            }),
+        None => contract::compile(&case.source).map_err(|e| e.to_string()),
     }
-    .map_err(|e| e.to_string())
 }
 
 /// Compile a case, run it on the runner, and emit its Lean half as the

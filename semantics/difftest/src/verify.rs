@@ -55,6 +55,23 @@ struct Found {
     store_only: bool,
 }
 
+/// The program at `file` with its map, or a `REFUSED` line for each
+/// independent refusal, as `contract build` prints them: the first alone
+/// can be a consequence of a later one.
+fn compiled(
+    file: &Path,
+    source: &str,
+) -> Result<(exact_plan::Plan, contract::SourceMap), Vec<String>> {
+    contract::compile_path_source_all(file, source, true)
+        .map(|(plan, map)| (plan, map.expect("map requested")))
+        .map_err(|refusals| {
+            refusals
+                .iter()
+                .map(|e| format!("REFUSED {}: {e}", show(file)))
+                .collect()
+        })
+}
+
 /// Search on the runner, shrink its findings, then confirm with the semantics.
 pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     use std::{collections::BTreeSet, time::Instant};
@@ -63,10 +80,12 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
         .canonicalize()
         .map_err(|e| format!("{}: {e}", file.display()))?;
     let source = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let (plan, map) = match contract::compile_path_mapped(&file) {
+    let (plan, map) = match compiled(&file, &source) {
         Ok(compiled) => compiled,
-        Err(e) => {
-            println!("REFUSED {}: {e}", show(&file));
+        Err(refusals) => {
+            for line in refusals {
+                println!("{line}");
+            }
             return Ok(false);
         }
     };
@@ -1208,6 +1227,36 @@ mod tests {
         assert!(check(
             "  answer source readStatus with {\"phase\":\"ready\"}\n"
         ));
+    }
+
+    #[test]
+    fn every_independent_refusal_is_reported() {
+        let file = std::path::Path::new("app.contract");
+        let source = "component App\n  view\n    column\n      text missing\n      text absent\n";
+        let at = ["4:12 [type-unknown-name]", "5:12 [type-unknown-name]"];
+        let lines = super::compiled(file, source).err().unwrap();
+        assert_eq!(lines.len(), at.len(), "{lines:?}");
+        for (line, at) in lines.iter().zip(at) {
+            assert!(
+                line.starts_with(&format!("REFUSED app.contract: app.contract:{at}")),
+                "{line}"
+            );
+        }
+        let case = crate::script::Case {
+            name: "refused".into(),
+            seed: None,
+            source: source.into(),
+            events: Vec::new(),
+            path: Some(file.into()),
+            stored: false,
+            prerendered: false,
+            launch: Default::default(),
+            answers: Vec::new(),
+        };
+        let error = crate::compile(&case).err().unwrap();
+        let said: Vec<&str> = error.lines().collect();
+        assert_eq!(said.len(), at.len(), "{error}");
+        assert!(said.iter().zip(at).all(|(l, at)| l.contains(at)), "{error}");
     }
 
     #[test]
