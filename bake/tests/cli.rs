@@ -603,3 +603,74 @@ fn android_plan_graph_requires_bound_package_manifest_and_app_permissions() {
         "expected non-array permissions to fail"
     );
 }
+
+#[test]
+fn graph_validates_named_live_activity_entries_and_rejects_mismatched_entries() {
+    let dir = App::new("activity-graph");
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/activity-fixture");
+    let manifest = contract::Manifest::read(&app).unwrap();
+    let entries = contract::snapshot::compile_entries(&app, &manifest).unwrap();
+    let departure_path = dir.0.join("departure.plan");
+    std::fs::write(&departure_path, entries["departure"].plan.encode()).unwrap();
+
+    let compat_out = Command::new(env!("CARGO_BIN_EXE_exact-bake"))
+        .args([
+            "compat",
+            app.to_str().unwrap(),
+            "--platform",
+            "ios",
+            "--target",
+            "aarch64-apple-ios",
+            "--json",
+        ])
+        .env_remove("OUT_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        compat_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compat_out.stderr)
+    );
+    let compat_path = dir.0.join("compat.json");
+    std::fs::write(&compat_path, &compat_out.stdout).unwrap();
+
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_exact-bake"))
+            .arg("graph")
+            .arg(&departure_path)
+            .arg(&compat_path)
+            .arg("aarch64-apple-ios")
+            .arg(&app)
+            .args(extra)
+            .env_remove("OUT_DIR")
+            .output()
+            .unwrap()
+    };
+
+    for extra in [&[][..], &["--entry", "departure"][..]] {
+        let out = run(extra);
+        assert!(
+            out.status.success(),
+            "extra={extra:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let graph: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(graph["entry"], "departure");
+        assert_eq!(
+            graph["artifacts"][0]["requires"]["app"],
+            "com.exact.activityfixture"
+        );
+    }
+
+    // Main-app check and mismatched/undeclared entries must still refuse.
+    for (extra, needle) in [
+        (&["--entry", ""][..], "WrongEntry"),
+        (&["--entry", "alert"][..], "WrongEntry"),
+        (&["--entry", "unknown"][..], "unknown entry"),
+    ] {
+        let out = run(extra);
+        assert!(!out.status.success(), "expected failure for {extra:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(needle), "extra={extra:?}: {stderr}");
+    }
+}

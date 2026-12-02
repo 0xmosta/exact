@@ -178,23 +178,25 @@ function typescriptBundle(bundle, build, baked, cohort) {
   return { bundle: { ...bundle, assets: [...bundle.assets.filter(other), ...assets] }, build: { ...build, graph: { ...build.graph, artifacts } } };
 }
 
-function planGraph(tool, app, plan, compat, env, entries) {
+function planGraph(tool, app, plan, compat, env, entries, entryName) {
   const dir = mkdtempSync(resolve(app.target, 'push-graph-'));
   try {
     writeFileSync(resolve(dir, 'app.plan'), plan);
     writeFileSync(resolve(dir, 'compat.json'), JSON.stringify(compat));
     const graphPath = resolve(dir, 'graph.json');
     const output = openSync(graphPath, 'w');
+    const args = ['graph', resolve(dir, 'app.plan'), resolve(dir, 'compat.json'), compat.target, app.dir,
+      '--entry', entryName ?? ''];
     try {
-      const r = spawnSync(tool, ['graph', resolve(dir, 'app.plan'), resolve(dir, 'compat.json'), compat.target, app.dir],
-        { env, encoding: 'utf8', stdio: ['ignore', output, 'pipe'] });
+      const r = spawnSync(tool, args, { env, encoding: 'utf8', stdio: ['ignore', output, 'pipe'] });
       if (r.status !== 0) refuse(r.stderr?.trim() || r.error?.message || `exact-bake graph exited with ${r.signal ?? r.status}`);
     } finally { closeSync(output); }
     const graph = JSON.parse(readFileSync(graphPath, 'utf8'));
     const icons = [...(graph.appleIcons ?? [])];
     for (const [name, bytes] of entries ?? []) {
       if (!name.startsWith('plans/') || !name.endsWith('.plan')) continue;
-      const entry = planGraph(tool, app, bytes, compat, env);
+      const kind = name.slice('plans/'.length, -'.plan'.length);
+      const entry = planGraph(tool, app, bytes, compat, env, undefined, kind);
       icons.push(...(entry.appleIcons ?? []));
       const req = entry.artifacts[0].requires;
       const copied = {};

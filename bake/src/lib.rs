@@ -33,7 +33,7 @@ pub use compat::{
 /// D12), for a build script's call of [`compatibility_id`].
 pub use exact_runner::hands_out_work;
 pub use link::{ahead, apple_link, take_linked};
-pub use receipt::{plan_graph, write_development_artifacts};
+pub use receipt::{plan_graph, plan_graph_entry, write_development_artifacts};
 pub use windows_resources::link_windows_resources;
 
 /// Pair a `DataSource` expression with its Rust type path, checked at compile time against the external crate root
