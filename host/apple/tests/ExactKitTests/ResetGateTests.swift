@@ -351,20 +351,27 @@ final class ResetGateTests: XCTestCase {
     /// answer lands, and reaches the held runtime, which its queue keeps it for.
     func testANativeFiringThatWaitsForAHeldAdvanceIsAskedAgainAsItLands() throws {
         let (session, _) = try boot()
-        let row = try XCTUnwrap(session.taskTimers.rows.first, "the ticker's native timer")
-        let timer = try XCTUnwrap(session.taskTimers.timerForTests(row.index))
+        let index = try XCTUnwrap(session.taskTimers.rows.first, "the ticker's native timer").index
         until("the timer runs, with nothing in flight, queued or pending") {
             (try? ticks(session)) ?? 0 > 1 && !session.ownerInFlight && !session.applying && !session.taskTimers.hasReady
-                && !session.taskTimers.pendingForTests(row.index)
+                && !session.taskTimers.pendingForTests(index)
         }
+        // The queue ignores a wake before its row is due: sleep to it without turning the run loop, so the timer cannot fire first.
+        let row = try XCTUnwrap(session.taskTimers.rows.first { $0.index == index }, "the ticker's next beat")
+        let timer = try XCTUnwrap(session.taskTimers.timerForTests(index))
+        while session.now() < row.due + 1 { Thread.sleep(forTimeInterval: 0.002) }
         func fired() -> Bool { session.runtime.heldCalls.contains { $0.hasPrefix("fireNativeTimer") } }
         _ = held(session) {
+            // Marked in flight by hand, and the advance sent in the turn after the ask's, so a drain already queued on main
+            // cannot land its held answer ahead of the ask.
+            session.advanceInFlight = true
             timer.fire()
-            XCTAssertTrue(session.taskTimers.hasReady, "the firing is queued, and the ask for it posted before the advance")
-            session.sendAdvance(now: session.now())
-            // Read the queue in the turn after the ask's: the advance's answer may land in the same drain and ask again
+            XCTAssertTrue(session.taskTimers.hasReady, "the firing is queued")
             var afterAsk: (queued: Bool, fired: Bool)?
-            DispatchQueue.main.async { afterAsk = (session.taskTimers.hasReady, fired()) }
+            DispatchQueue.main.async {
+                afterAsk = (session.taskTimers.hasReady, fired())
+                session.sendAdvance(now: session.now())
+            }
             waitFor("the ask's turn") { afterAsk != nil }
             XCTAssertEqual(afterAsk?.queued, true, "the ask found the advance in flight and left the firing queued")
             XCTAssertEqual(afterAsk?.fired, false, "the ask found the advance in flight and left the firing queued")
