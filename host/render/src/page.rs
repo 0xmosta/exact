@@ -873,6 +873,9 @@ pub(crate) fn root_open(shell: &str) -> &str {
 /// inside `#exact-root#exact-root{…}`): by their CSS text, and, for a class
 /// no other rule of the shell names (no `:hover`, no media variant), its
 /// declarations, which an element's inline style may contain with more.
+/// Each is held as the attributes of an element the runtime gives it:
+/// ` class="c<n>"`, and the mark its rows have for the safe-area executor
+/// (LLP 1123 D17), which the JavaScript target writes with the class.
 pub(crate) struct Classes {
     exact: std::collections::HashMap<String, String>,
     plain: Vec<(String, Vec<String>)>,
@@ -897,11 +900,14 @@ fn classes(shell: &str) -> Classes {
             break;
         }
         // `c<n>`, from the `.c<n>{` at the head of `rest`.
-        let class = &rest[1..2 + open];
+        let mut class = format!(" class=\"{}\"", &rest[1..2 + open]);
+        if let Some((mark, value)) = exact_web::document::safe_area::attribute(css) {
+            class.push_str(&format!(" {mark}=\"{value}\""));
+        }
         found
             .exact
             .entry(css.to_string())
-            .or_insert_with(|| class.to_string());
+            .or_insert_with(|| class.clone());
         let named = shell
             .match_indices(&rest[..2 + open])
             .filter(|(at, dot)| {
@@ -911,10 +917,9 @@ fn classes(shell: &str) -> Classes {
             })
             .count();
         if named == 1 {
-            found.plain.push((
-                class.to_string(),
-                declarations(css).map(str::to_string).collect(),
-            ));
+            found
+                .plain
+                .push((class, declarations(css).map(str::to_string).collect()));
         }
         rest = &tail[open + close + 1..];
     }
@@ -929,9 +934,9 @@ fn declarations(css: &str) -> impl Iterator<Item = &str> {
     css.split(';').filter(|d| !d.is_empty())
 }
 
-/// An inline style as the class that carries most of it and the rest
-/// (a dynamic style row's element: its static class and its live rows), or
-/// `None` when no plain class's declarations are all in it.
+/// An inline style as the class that carries most of it, its attributes,
+/// and the rest (a dynamic style row's element: its static class and its
+/// live rows), or `None` when no plain class's declarations are all in it.
 fn split_style<'a>(classes: &'a Classes, css: &str) -> Option<(&'a str, String)> {
     let inline: Vec<&str> = declarations(css).collect();
     let (class, of) = classes.plain.iter().find(|(_, d)| {
@@ -1055,20 +1060,18 @@ fn start_tag<'t>(
 /// (`for_runtime`): its static class when the style is one, else the
 /// class carrying most of it and only the live rows inline (a dynamic style
 /// row's element, as the runtime writes it after adoption), written to
-/// `out` as the attributes; `false`, writing nothing, when no class
-/// carries it. The kernel-free writer shares it (LLP 1048.004).
+/// `out` as the attributes, the class's safe-area mark with it; `false`,
+/// writing nothing, when no class carries it. The kernel-free writer
+/// shares it (LLP 1048.004).
 pub(crate) fn runtime_style(classes: &Classes, css: &str, out: &mut String) -> bool {
     if let Some(class) = classes.exact.get(css) {
-        out.push_str(" class=\"");
         out.push_str(class);
-        out.push('"');
         return true;
     }
     match split_style(classes, css) {
         Some((class, rest)) => {
-            out.push_str(" class=\"");
             out.push_str(class);
-            out.push_str("\" style=\"");
+            out.push_str(" style=\"");
             out.push_str(&escape_attr(&rest));
             out.push('"');
             true
@@ -1342,6 +1345,40 @@ mod tests {
             );
             assert_eq!(preloads(&shell, &js.at).len(), 1, "{shell}");
         }
+    }
+
+    /// @ref LLP 1123 D17 — a served node carries the mark the JavaScript target gives the node for the rows its static
+    /// class holds, so the safe-area executor finds it in the page as served and adoption writes no attribute. Rows
+    /// left inline need none: the executor's own selectors read them.
+    #[test]
+    fn a_static_class_carries_its_safe_area_mark() {
+        let shell = concat!(
+            "<style>#exact-root#exact-root{.c1{overflow:hidden;}",
+            ".c2{padding-top:var(--exact-safe-area-inset-top);}",
+            ".c3{overflow-y:auto;padding-bottom:var(--exact-keyboard-inset-bottom);}",
+            ".c4{color:red;}.c5{overflow-x:scroll;height:300px;}}</style>",
+        );
+        let root = concat!(
+            "<div style=\"overflow:hidden;\"></div>",
+            "<div style=\"padding-top:var(--exact-safe-area-inset-top);\"></div>",
+            "<div style=\"overflow-y:auto;padding-bottom:var(--exact-keyboard-inset-bottom);\"></div>",
+            "<div style=\"color:red;\"></div>",
+            "<div style=\"overflow-x:scroll;height:300px;width:50%;\"></div>",
+            "<div style=\"color:red;overflow-y:auto;\"></div>",
+        );
+        let mut out = String::new();
+        for_runtime(&mut out, root, &classes(shell));
+        assert_eq!(
+            out,
+            concat!(
+                "<div class=\"c1\" data-exact-safe-area=\"scroller\"></div>",
+                "<div class=\"c2\" data-exact-safe-area=\"reader\"></div>",
+                "<div class=\"c3\" data-exact-safe-area=\"reader scroller\"></div>",
+                "<div class=\"c4\"></div>",
+                "<div class=\"c5\" data-exact-safe-area=\"scroller\" style=\"width:50%;\"></div>",
+                "<div class=\"c4\" style=\"overflow-y:auto;\"></div>",
+            )
+        );
     }
 
     /// LLP 1047.003 D6: the shell's preload of the TypeScript seam is the
