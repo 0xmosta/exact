@@ -828,7 +828,7 @@ test('non-pairing commits leave a running shared-element flight alive while genu
     transitions[2].finishAll();
     await globalThis.exact.viewTransition();
 
-    // 11. Lazy SSR `each` (`lazy: true` with an unadopted `!r.s` row) must not publish kept-row writes before `adoptAll()`,
+    // 11. Lazy SSR `each` (`lazy: true` with an unadopted `!r.s` row) must not publish kept-row writes before the list adopts it,
     //     while a fully adopted list (all rows have `r.s`) is unaffected by another list's `lazy: true`.
     let wroteDuringLazy = false;
     const prevWriteItem = rt.writeItem;

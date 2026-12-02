@@ -196,6 +196,58 @@ test.each(['earlier', 'parsed'])('a rendered field awaiting adoption is a candid
   expect(result).toEqual({ atMount: 'waiting', afterCommit: mode === 'parsed' ? 'after' : 'waiting', identity: true });
 }));
 
+// Rows wait under two lists and under a list inside the first list's rows, with every slice held.
+test('a list that changes adopts its own waiting rows and leaves the other lists\' to their slices', () => fixture(async page => {
+  const result = await page.evaluate(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    const root = document.getElementById('exact-root');
+    const group = '<section>' + '<b></b>'.repeat(3) + '</section>';
+    root.innerHTML = `<div>${group.repeat(6)}</div><div>${'<p></p>'.repeat(4)}</div>`;
+    const rendered = [...root.querySelectorAll('section, b, p')];
+    rt.checkpoint().kept = new Map();
+    const now = performance.now.bind(performance), postTask = scheduler.postTask;
+    let elapsed = now(), slice = null;
+    const built = { group: 0, inner: 0, other: 0 }, steps = [];
+    const step = name => steps.push([name, built.group, built.inner, built.other]);
+    const inner = rt.sig([0, 1, 2]), other = rt.sig([0, 1, 2, 3]);
+    performance.now = () => elapsed += 100;
+    scheduler.postTask = f => { slice = f; return new Promise(() => {}); };
+    try {
+      rt.mount(() => {
+        rt.each(rt.h(root, 'div', 0, 0, 0), () => [0, 1, 2, 3, 4, 5], item => item(), (p, item) => {
+          built.group++;
+          rt.each(rt.h(p, 'section', 0, 0, 0), item() ? () => [0, 1, 2] : inner, item => item(), p => { built.inner++; rt.h(p, 'b', 0, 0, 0); }, 1);
+        }, 1);
+        rt.each(rt.h(root, 'div', 0, 0, 0), other, item => item(), p => { built.other++; rt.h(p, 'p', 0, 0, 0); }, 1);
+      });
+      performance.now = now;
+      step('mount');
+      rt.commit(() => rt.W(other, [3, 0, 1, 2, 4]));
+      step('the second list changes');
+      rt.commit(() => rt.W(inner, [2, 1]));
+      step('the first group\'s list changes');
+      root.firstChild.children[4].lastChild.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      step('a press in the fifth group');
+      while (slice) { const f = slice; slice = null; f(); }
+      step('the slices');
+    } finally { performance.now = now; scheduler.postTask = postTask; }
+    const kept = rendered.filter(e => e.isConnected);
+    return { steps, kept: kept.length, adopted: kept.every(e => e.$exactTree), settled: rt.inflight.n,
+      shape: [...root.children].map(list => [...list.children].map(e => e.children.length)),
+      afresh: rt.journal.filter(line => line.includes('afresh')) };
+  });
+  expect(result.steps).toEqual([
+    ['mount', 1, 1, 1],
+    ['the second list changes', 1, 1, 5],
+    ['the first group\'s list changes', 1, 3, 5],
+    ['a press in the fifth group', 2, 6, 5],
+    ['the slices', 6, 18, 5],
+  ]);
+  // Every rendered element but the removed `b` is the one the plan now owns.
+  expect(result).toMatchObject({ kept: 27, adopted: true, settled: 0, afresh: [],
+    shape: [[2, 3, 3, 3, 3, 3], [0, 0, 0, 0, 0]] });
+}));
+
 // expo/exact#543: a box whose transform changes frame after frame is its own compositor layer while it changes, and
 // is not once the transform has held for 200 ms; one change, or another property's, promotes nothing.
 test('a box whose transform changes every frame is promoted while it changes', () => fixture(async page => {

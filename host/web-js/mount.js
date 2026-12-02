@@ -259,7 +259,9 @@ export function each(p, list, key, row, pure, _region, sh) {
     own = Owner;
   let rows = new Map(),
     single = false,
-    order = null;
+    order = null,
+    // This list's rows that wait for a slice, until it next changes.
+    waiting = null;
   const pending = new Map();
   const prepare = () => {
     const items = list(),
@@ -287,7 +289,12 @@ export function each(p, list, key, row, pure, _region, sh) {
       if (b) p = a.parentNode;
       // Rows moving or leaving are adopted rows (a row waiting for its slice
       // shows its rendered values until then, and adopts at the current ones).
-      if (b && LazyAt < Lazy.length) adoptAll();
+      // Another list's waiting rows keep their slices: no row's adoption reads
+      // outside its own element.
+      if (b && waiting) {
+        for (const x of waiting) adoptLazy(x);
+        waiting = null;
+      }
       // Keys that didn't move: new items to their rows, nothing else (LLP 1071.000 D2).
       if (pure && order && items.length === order.length) {
         let i = 0;
@@ -321,13 +328,13 @@ export function each(p, list, key, row, pure, _region, sh) {
           AdoptedLists.add(p);
           if (single && i && performance.now() > AdoptBy) {
             // Past the adoption's budget, a row of one element waits for a
-            // slice (`lazy`); a press on it or any commit adopts it first.
+            // slice (`lazy`); a press on it or a change to its list adopts it first.
             let e = at(p);
             while (e && e.nodeType !== 1) e = e.nextSibling;
             if (!e) throw new Mismatch(`adoption: expected a row, found nothing`);
             p.$n = e.nextSibling;
             r.start = r.end = e;
-            lazy([p, r, row, own]);
+            (waiting ??= []).push(lazy([p, r, row, own]));
           } else {
             const next = at(p),
               last = next ? next.previousSibling : p.lastChild;
@@ -462,13 +469,13 @@ export function each(p, list, key, row, pure, _region, sh) {
       Paint?.list(parent);
       b ??= mark(p);
     });
-  }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: LazyAt < Lazy.length }); // for shared.js
+  }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: !!waiting }); // for shared.js
 }
 // Adoption in slices (LLP 1048.001): a keyed list's rows adopt in the
 // adoption's own task until its budget runs out, then in tasks of a few
 // milliseconds after it, so no one task holds the page. A press, key or
 // edit on a row still waiting adopts that row before the event reaches it;
-// a list that changes adopts every row still waiting first. A waiting row
+// a list that changes adopts its own rows still waiting first. A waiting row
 // shows its rendered values, and its bindings take the current ones when it
 // adopts (a structure that no longer matches builds that row afresh).
 const ADOPT_MS = 16,
@@ -495,6 +502,7 @@ function lazy(x) {
   Paint?.wait(x[1].start);
   Lazy.push(x);
   LazyRows.set(x[1].start, x);
+  return x;
 }
 function adoptLazy(x) {
   const [p, r, row, own] = x;
@@ -529,6 +537,8 @@ function adoptLazy(x) {
     p.$n = save;
   }
 }
+// A language change adopts every waiting row, whose text is the render's (language-assets.js; a build with languages
+// exports this).
 function adoptAll() {
   while (LazyAt < Lazy.length) adoptLazy(Lazy[LazyAt++]);
   lazyDone();

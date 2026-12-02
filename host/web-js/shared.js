@@ -134,7 +134,7 @@ function inspectEach(d) {
   const { a, b, rows, order, pure, list, key, prepared, sh, lazy } = d;
   if (!b) return {};
   // While this list still holds unadopted lazy SSR rows (`!r.s`), never write new item/index
-  // values before `adoptAll()` reads the server-rendered branch; fall back conservatively.
+  // values before its update adopts them (mount.js `each`), reading the server-rendered branch; fall back conservatively.
   if (lazy && [...rows.values()].some(r => !r.s)) return { ranges: [[a, b, false, false]], scopes: [], arrives: 1 };
   const untracked = Link.untracked ?? (f => f());
   const catchUp = Link.catchUp ?? (f => f());
