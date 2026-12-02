@@ -87,7 +87,7 @@ final class KeyboardSheetIOSTests: XCTestCase {
         wait(for: [shown], timeout: 10)
         until("the keyboard's overlap is told") { p.keyboardInset > 100 }
         let top = try XCTUnwrap(p.keyboardTop), sheet = try XCTUnwrap(p.modalHost.coordinateView)
-        // On the keys, or at the sheet's own bottom where UIKit floats it above them, as a form sheet in a regular width
+        // On the keys, or at the sheet's own bottom where UIKit floats it above them, as an iPad's form sheet
         let rest = { min(top, sheet.convert(sheet.bounds, to: nil).maxY - sheet.safeAreaInsets.bottom) }
         until("the toolbar sits on the keys, or on the sheet's bottom above them") { abs(bar.convert(bar.bounds, to: nil).maxY - rest()) < 1 }
         XCTAssertEqual(bar.keyboardLift, 0, "the sheet's layout ends at the keys: nothing to lift")
