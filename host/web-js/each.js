@@ -3,7 +3,7 @@
 // row is: an element that joins makes one, which asks, unless the boot makes it from a page that answered it
 // (`keptMember`); one that leaves lets only its own ticket go, once the commit that dropped it stands; the others go
 // on. `r` reads their values as `S[]` in the list's order, pending or failed when any element's is.
-import { res, memo, scope, end, untracked, sig, write, eq, say, stood, restoring, owner, onEnd, Resources, Mutations, Invocation, Refusal, checkpoint, booting, equal, conforms } from "./rt.js";
+import { res, memo, scope, end, untracked, sig, write, eq, say, stood, restoring, unasked, owner, onEnd, Resources, Mutations, Invocation, Refusal, checkpoint, booting, equal, conforms } from "./rt.js";
 import { join, forget, drop } from "./overlay.js";
 
 /** The page's answer for an element of list `name` at its arguments `args()`, while the runtime boots (LLP 1048.000
@@ -77,16 +77,17 @@ export function resEach(name, source, list, key, args, type, elem, zero) {
       const k = keyText(key(x));
       if (k === null) throw new Refusal(`ResourceKey { resource: ${JSON.stringify(name)} }`);
       let e = members.get(k);
-      if (!e && restoring()) continue; // a refused commit's settle asks nothing
+      // a refused commit's settle asks nothing; the next commit makes the element
+      if (!e && restoring()) { unasked(g.n); continue; }
       if (!e) {
         e = untracked(() => { const item = sig(x), e = { item }; e.s = scope(() => { e.g = res(name, source, () => e.left ? r.ticket?.args ?? r.settled : args(item()), undefined, undefined, elem, zero, false, keptMember(name, source, () => args(x), elem)); }, parent); const r = e.g.r; return e; }); // a leaving element asks nothing more
         e.g.r.family = g.r;
         e.g.r.member = true; // diagnostics key it apart from the other elements (resource-inspection.js `resourceKey`)
         join(e.g.r);
         members.set(k, e);
-        // A refused join has no checkpoint to restore and no request to keep.
+        // A refused join has no checkpoint to restore: the element goes, and the next commit reads the list again.
         const joined = () => {};
-        joined.refused = () => remove(k, e);
+        joined.refused = () => { remove(k, e); unasked(g.n); };
         stood(joined);
       } else if (!seen.has(k) && !eq(e.item.n.v, x)) write(e.item.n, x); // a repeated key reads the first element's answer
       e.left = false;

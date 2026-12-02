@@ -492,7 +492,8 @@ export const owner = () => Owner,
   rev = () => Rev,
   // Run `f` once this commit stands (each.js).
   stood = f => Out.push(f),
-  restoring = () => Restoring;
+  restoring = () => Restoring,
+  unasked = n => Unasked.push(n);
 // `Why`: the step the last commit was refused in and the exception's own words, cut (`why`): a boot refusal's
 // reason (`mount`); the journal keeps them whole.
 export let Writes = null,
@@ -738,6 +739,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   Finishes = finished ? [finished] : [];
   Refused = null;
   Why = '';
+  for (const n of Unasked.splice(0)) if (!n.gone) stale(n, DIRTY);
   time();
   const was = Now.v,
     wasFrozen = Sounds.frozen === true,
@@ -1015,9 +1017,12 @@ export function settled(inCommit) {
   // a list's own mounts (list.js); a commit's scan follows its commands
   if (!inCommit && !Booting) autofocus();
 }
-// `Restoring`: a refused commit's settle over what it put back, which asks nothing. The boot's own offsets (`Booting`,
-// mount.js) are no reader's scroll (the web host hears none: its input opens after them): `scroll` skips one
+// `Restoring`: a refused commit's settle over what it put back, which asks nothing. `Unasked`: the resources that
+// settle read, and the lists whose elements the refusal took away, which the next commit reads again as it starts: one
+// the refused commit was the first to read has nothing put back that answers its arguments. The boot's own offsets
+// (`Booting`, mount.js) are no reader's scroll (the web host hears none: its input opens after them): `scroll` skips one
 export let Restoring = false;
+const Unasked = [];
 function drain() {
   for (const [e, o] of Scrolls)
     for (const name in o) {

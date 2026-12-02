@@ -38,6 +38,8 @@ import {
   Writes,
   Refused,
   Restoring,
+  unasked,
+  stood,
   Sched,
   Origin,
   Invocation,
@@ -172,6 +174,25 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
   return a && a.then
     ? (a.then(undefined, e => globalThis.exact?.generationGone?.(e)), { promise: a, call: a.call, madeBy: a.call })
     : a;
+}
+/** An answer in flight whose commit is refused is kept until the turn ends: its source has run, and a TypeScript
+ * source has sent what it fetches (ts-fetch.js `fetchOf`). The resource, or an element of the same list, that asks at
+ * the same arguments in that turn hears it (`heard`) in place of calling the source again, as the boot does after a
+ * refused adoption (mount.js). A refresh calls the source, and so does an ask in a later turn: by then the answer has
+ * run on with its ticket let go (ts-fetch.js `letGo`). A stream, an upload and an answer that sent on a socket, which
+ * the refusal took back, are not kept. */
+function unheard(r, a, ans) {
+  if (!ans.promise || ans.stream || ans.upload || ans.effects?.length) return;
+  const of = r.family ?? r, kept = [a, ans];
+  const refused = () => {
+    (of.unheard ??= []).push(kept);
+    queueMicrotask(() => (of.unheard = of.unheard.filter(k => k !== kept)));
+  };
+  stood(Object.assign(() => {}, { refused }));
+}
+function heard(r, a) {
+  const of = r.family ?? r, k = of.unheard?.findIndex(([b]) => equal(a, b)) ?? -1;
+  return k < 0 ? null : of.unheard.splice(k, 1)[0][1];
 }
 /** The reply to ticket `t` while its target `held()` it: a commit in which `f` takes the source's answer (a TypeScript
  * promise's value, or the parse of the outcome). Any refusal spends the reply: the ticket goes in a commit of its own,
@@ -453,6 +474,9 @@ export function res(
         // `asked`: the overlay's arguments while a placeholder stands; a refused commit put `failed` back, and `fail`
         // follows it there too
         const a = (r.asked = args());
+        // A refused commit's settle asks nothing, and the next commit reads this again; one waiting for its source is
+        // asked as the source becomes ready (`data.ready`).
+        if (Restoring && !r.waiting) unasked(m.n);
         // Hold the landed value during its own reply commit and outside commits
         // (while the tree flushes); a later commit must still evaluate new arguments
         // so refusals roll back immediately.
@@ -534,7 +558,7 @@ export function res(
         }
         const cause = Origin.noInput(pendingCause ? Origin.join(pendingCause, baseCause) : baseCause);
         try {
-          ans = Origin.as(cause, () => ask(source, a, name, false, refresh, r));
+          ans = Origin.as(cause, () => (!forced && !rev && heard(r, a)) || ask(source, a, name, false, refresh, r));
           // what its source sent on a socket goes once this commit stands (LLP 1016.000 D7, amended 2026-10-18)
           Out.push(...(ans?.effects ?? []));
         } catch (e) {
@@ -637,6 +661,7 @@ export function res(
           r.ticket = t;
           flag(pend, true);
           send(t, land(t));
+          unheard(r, a, ans);
           return r.value;
         }
         // Not ready (Rust loads after first paint): the bake's answer stands, not pending, asked at `ready` as at

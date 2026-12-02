@@ -703,6 +703,39 @@ test.each([['not pending', false], ['pending', true]])('resource pending state r
   } finally { await browser.close(); server.stop(true); }
 }, 30000);
 
+// A page rendered for one location and opened at another may not fit the view: the adoption commit is refused and the
+// boot builds afresh in the same turn, reading the same root resources (mount.js). The boot asks at the arguments the
+// page did not answer, and hears the call the refused commit made in place of making it again (resources.js `unheard`).
+test.each([['at once', false, ['x', 'x']], ['later', true, ['x']]])('the boot after an abandoned adoption asks a resource at its arguments (answers %s)', async (_, later, calls) => {
+  const server = runtimeServer(), browser = await suiteBrowser(), page = await browser.newPage();
+  try {
+    await page.goto(server.url.href);
+    expect(await page.evaluate(async later => {
+      document.getElementById('exact-root').innerHTML = '<p>rendered</p>';
+      const checkpoint = document.createElement('script');
+      checkpoint.type = 'application/vnd.exact.checkpoint';
+      checkpoint.textContent = JSON.stringify({ location: '/', answers: [] });
+      document.head.append(checkpoint);
+      await import('/host/web-js/page-checkpoint.js'); // a rendered page's entry links its reader (build.mjs)
+      const rt = await import('/host/web-js/rt.js'), asked = [], answers = [];
+      rt.data.answer = (_source, [q]) => {
+        asked.push(q);
+        if (!later) return { v: `items for ${q}` };
+        const answer = Promise.withResolvers();
+        answers.push(() => answer.resolve(`items for ${q}`));
+        return { promise: answer.promise };
+      };
+      // settled for "" as the page was rendered, and read at "x"
+      const items = rt.res('items', 'items', () => ['x'], 'items for ', [''], 's', undefined, true);
+      rt.mount(root => { items(); rt.h(root, 'div', 0, null, 'rendered'); });
+      const booted = [items(), items.p()];
+      for (const answer of answers) answer();
+      while (rt.inflight.n) await new Promise(resolve => setTimeout(resolve, 10));
+      return { abandoned: rt.journal.some(l => l.includes('adoption abandoned')), asked, booted, shown: items() };
+    }, later)).toEqual({ abandoned: true, asked: calls, booted: [later ? 'items for ' : 'items for x', later], shown: 'items for x' });
+  } finally { await browser.close(); server.stop(true); }
+}, 30000);
+
 test.each([
   ['derive', false], ['derive', true], ['source', false], ['source', true],
 ])('a list element first asked in a refused commit is asked again (refusal: %s, existing pending: %s)', async (refuseAt, initiallyPending) => {
