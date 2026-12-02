@@ -944,30 +944,40 @@ impl<D: DataSource> Runner<D> {
             .map(|f| (f.prefix.clone(), f.response.clone(), f.after_ms))?;
         if let Some(fixture) = response {
             self.delay_fetch_fixture(r.ticket, self.now_ms, after_ms, request.timeout_ms);
+            let will_timeout = after_ms > 0 && request.timeout_ms.is_some_and(|ms| ms <= after_ms);
             let (faults, request) = (self.faults.clone(), request.clone());
             return Some(Dispatch::Run(Work::HttpResponse(Arc::new(move || {
                 let mut response = (*fixture).clone();
                 if request.method.eq_ignore_ascii_case("HEAD") {
                     response.body.clear();
                 }
-                let refusal = if request.body_to.is_some() {
-                    Some("answer fetch does not support exactBodyTo")
-                } else if response.body.len()
-                    > match request.http {
-                        crate::HttpScheduling::Independent { max_response_bytes } => {
-                            max_response_bytes as usize
-                        }
-                        _ => 64 * 1024 * 1024,
+                let ceiling = match request.http {
+                    crate::HttpScheduling::Independent { max_response_bytes } => {
+                        max_response_bytes as usize
                     }
-                {
-                    Some("answer fetch exceeds the request's maxResponseBytes")
-                } else {
-                    None
+                    _ if request.body_to.is_some() => {
+                        if (200..300).contains(&response.status) {
+                            crate::MAX_BODY_TO_BYTES as usize
+                        } else {
+                            crate::BODY_TO_HELD_BYTES as usize
+                        }
+                    }
+                    _ => 64 * 1024 * 1024,
                 };
-                if let Some(message) = refusal {
+                if response.body.len() > ceiling {
                     return Outcome::Failed {
                         kind: FailureKind::Refused,
-                        message: message.into(),
+                        message: "answer fetch exceeds the request's maxResponseBytes".into(),
+                    };
+                }
+                // A delayed `exactBodyTo` fixture whose request timeout beats
+                // `after_ms` skips writing the destination file; `park_fixture_reply`
+                // holds this timeout until the virtual clock reaches `timeout_ms`.
+                if request.body_to.is_some() && will_timeout {
+                    let ms = request.timeout_ms.unwrap_or(0);
+                    return Outcome::Failed {
+                        kind: FailureKind::Timeout,
+                        message: format!("the request timed out after {ms} ms"),
                     };
                 }
                 // A replacement entry owns fresh counters; an older in-flight answer cannot increment them.

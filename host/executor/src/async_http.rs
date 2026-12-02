@@ -27,17 +27,9 @@ impl Machine {
         let transport_lane = find(&mut self.shared.state.lock().unwrap().running, run)
             .expect("starting run")
             .transport_lane;
-        let Some((_, fetch)) = self.transports.lock().unwrap()[transport_lane].clone() else {
+        let Some((_, fetch, _)) = self.transports.lock().unwrap()[transport_lane].clone() else {
             return refuse(failed(FailureKind::Refused, self.unbound.clone()));
         };
-        if request.body_to.is_some()
-            && !self.shared.state.lock().unwrap().book.portable[transport_lane]
-        {
-            return refuse(failed(
-                FailureKind::Unsupported,
-                "exactBodyTo: not on the native DarwinLane (URLSession) yet",
-            ));
-        }
         // A source's narrower scope runs on the lane's transport too.
         let fetch = match scoped {
             Some(scope) => fetch.with_grants(scope),

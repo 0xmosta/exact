@@ -26,6 +26,15 @@ impl AsyncTransport for Tracked {
             }
             transport_lane
         };
+        let is_file = self
+            .machine
+            .shared
+            .state
+            .lock()
+            .unwrap()
+            .book
+            .downloads
+            .contains(&self.run);
         let sink = Box::new(TrackedSink {
             inner: sink,
             machine: self.machine.clone(),
@@ -36,21 +45,19 @@ impl AsyncTransport for Tracked {
             ended: false,
             sends,
             redirect: false,
-            file: self
-                .machine
-                .shared
-                .state
-                .lock()
-                .unwrap()
-                .book
-                .downloads
-                .contains(&self.run),
+            file: is_file,
         });
         // The sink owns the physical hold before calling opaque transport
         // code, including refusal or unwind before an exchange is returned.
         let inner = self.machine.transports.lock().unwrap()[transport_lane]
             .as_ref()
-            .map(|(transport, _)| transport.clone())
+            .map(|(transport, _, file_transport)| {
+                if is_file {
+                    file_transport.as_ref().unwrap_or(transport).clone()
+                } else {
+                    transport.clone()
+                }
+            })
             .ok_or_else(ibex2::stdlib::fetch_async::aborted)?;
         let exchange = if let Some(work) = self.fixture.lock().unwrap().take() {
             let pending = Arc::new(Mutex::new(Some((work, sink))));

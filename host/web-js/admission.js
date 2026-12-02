@@ -131,7 +131,6 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
   const due = delay && (rt.clock?.now ?? 0) + (timeout || delay);
   if (delay) { deadline = until = null; }
   if (fixture && !fixture.response) { countFault(value, fixture); throw new FetchError('Network', faultMessage(value)); }
-  if (fixture && init.exactBodyTo !== undefined) throw new FetchError('Refused', 'answer fetch does not support exactBodyTo');
   const unreached = asset ? null : reachRefusal(value, origin);
   if (unreached) throw new FetchError('Refused', `NotAllowedError: ${unreached}`);
   redirect = redirectFor(origin, redirect);
@@ -191,17 +190,29 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     // (`failure(x)`'s `offline`, LLP 1109 D3); one over its ceiling is
     // Refused, and the response is let go. The response keeps its URL,
     // type and null body, and its own read is served from what the clone took.
-    await read(response, ceiling);
-    if (fixture) {
+    if (fixture && delay && init.exactBodyTo !== undefined) {
       if (until && performance.now() >= until.at) throw new FetchError('Timeout', `the request timed out after ${until.ms} ms`);
       if (own?.aborted) throw own.reason;
-      if (delay && globalThis.__exactRender) {
+      if (globalThis.__exactRender) {
         throw Object.assign(new Error('delayed HTTP fixture'), { renderDeferred: true, unavailable: "the test clock" });
       }
+      await delayFixture({ clock: rt.clock, drive: rt.drive }, wait, due, own);
+      if (timeout) throw new FetchError('Timeout', `the request timed out after ${timeout} ms`);
+      await read(response, ceiling);
       countFault(value, fixture);
-      if (delay) {
-        await delayFixture({ clock: rt.clock, drive: rt.drive }, wait, due, own);
-        if (timeout) throw new FetchError('Timeout', `the request timed out after ${timeout} ms`);
+    } else {
+      await read(response, ceiling);
+      if (fixture) {
+        if (until && performance.now() >= until.at) throw new FetchError('Timeout', `the request timed out after ${until.ms} ms`);
+        if (own?.aborted) throw own.reason;
+        if (delay && globalThis.__exactRender) {
+          throw Object.assign(new Error('delayed HTTP fixture'), { renderDeferred: true, unavailable: "the test clock" });
+        }
+        countFault(value, fixture);
+        if (delay) {
+          await delayFixture({ clock: rt.clock, drive: rt.drive }, wait, due, own);
+          if (timeout) throw new FetchError('Timeout', `the request timed out after ${timeout} ms`);
+        }
       }
     }
     if (deadline) deadline.signal.removeEventListener('abort', relay);

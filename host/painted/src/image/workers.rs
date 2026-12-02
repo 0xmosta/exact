@@ -28,6 +28,9 @@ pub(super) struct SourceOwner {
     generation: u64,
     pub(super) canvas: std::sync::atomic::AtomicBool,
     name: String,
+    /// File stamp captured for `app:/` paths so overwrites or removals
+    /// invalidate live and cold decoded bitmaps (#2960).
+    app_stamp: Option<crate::picker::AppFileStamp>,
     assets: Weak<Assets>,
     prepared: Mutex<Prepared>,
     /// What its readers will ask for once its header is read: a worker that
@@ -239,22 +242,40 @@ impl Backend {
         order: u64,
     ) -> Result<Arc<SourceOwner>, Refusal> {
         Workers::process().start();
+        let is_app_file = name.starts_with("app:/");
+        let app_stamp = if is_app_file {
+            crate::picker::stamp(name)
+        } else {
+            None
+        };
         let mut state = self.state.lock().unwrap();
         let mut queued = false;
+        let mut stale_id = None;
         state.sources.retain(|_, source| source.strong_count() > 0);
         // Keep upgraded owners until AFTER releasing the index lock: their
         // asset descriptor may have an arbitrary final destructor.
-        let owners: Vec<_> = state.sources.values().filter_map(Weak::upgrade).collect();
-        let result = if let Some(source) = owners
+        let mut owners: Vec<_> = state.sources.values().filter_map(Weak::upgrade).collect();
+        let existing = owners
             .iter()
-            .find(|s| s.generation == generation && s.name == name)
-        {
+            .position(|s| s.generation == generation && s.name == name)
+            .and_then(|idx| {
+                let source = &owners[idx];
+                if is_app_file && (app_stamp.is_none() || source.app_stamp != app_stamp) {
+                    stale_id = Some(source.id);
+                    state.sources.remove(&source.id);
+                    owners.swap_remove(idx);
+                    None
+                } else {
+                    Some(source.clone())
+                }
+            });
+        let result = if let Some(source) = existing {
             source.min_order(order);
             // Now one that fills the screen: its download, still waiting, goes first.
             if urgent {
-                self.promote(source);
+                self.promote(&source);
             }
-            Ok(source.clone())
+            Ok(source)
         } else if state.sources.len() >= SUBSCRIPTIONS + COLD_ENTRIES + 2
             || owners
                 .iter()
@@ -294,6 +315,7 @@ impl Backend {
                     id: state.next_source,
                     generation,
                     name: name.to_owned(),
+                    app_stamp,
                     assets: Arc::downgrade(assets),
                     canvas: Default::default(),
                     prepared: Mutex::new(Prepared::Queued),
@@ -313,6 +335,9 @@ impl Backend {
         };
         drop(state);
         drop(owners);
+        if let Some(id) = stale_id {
+            self.session.forget_source(id, generation);
+        }
         // Header work is outside the decode gate; announce it after insertion.
         if queued {
             self.session.wake();
@@ -890,6 +915,51 @@ mod tests {
             .unwrap();
         assert_eq!(replacement.id, next);
         assert_eq!(backend.sources(), cap);
+    }
+
+    #[test]
+    fn app_file_overwrite_removal_and_recreation_invalidate_cached_source() {
+        let base =
+            std::env::temp_dir().join(format!("exact-painted-app-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let cache = base.join("cache");
+        let tmp = base.join("tmp");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        crate::picker::set_roots(data, cache.clone(), tmp);
+
+        let backend = Backend::new();
+        let assets = Arc::new(Assets::embedded(Default::default()));
+        let generation = backend.generation();
+        let path = "app:/cache/avatar.png";
+        let disk = cache.join("avatar.png");
+        let staging = cache.join("avatar.png.next");
+
+        // Missing -> created allocates a new source id.
+        let missing = backend.source(generation, path, &assets, false).unwrap();
+        std::fs::write(&disk, b"aaaa").unwrap();
+        let first = backend.source(generation, path, &assets, false).unwrap();
+        assert_ne!(first.id, missing.id);
+
+        // Unchanged file reuses the cached source id.
+        let same = backend.source(generation, path, &assets, false).unwrap();
+        assert_eq!(same.id, first.id);
+
+        // Same-size atomic replace (new inode) invalidates even within the same clock tick.
+        std::fs::write(&staging, b"bbbb").unwrap();
+        std::fs::rename(&staging, &disk).unwrap();
+        let replaced = backend.source(generation, path, &assets, false).unwrap();
+        assert_ne!(replaced.id, first.id);
+
+        // Removal invalidates so deleted files never serve stale cached pixels.
+        std::fs::remove_file(&disk).unwrap();
+        let removed = backend.source(generation, path, &assets, false).unwrap();
+        assert_ne!(removed.id, replaced.id);
+
+        drop((missing, first, same, replaced, removed));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 

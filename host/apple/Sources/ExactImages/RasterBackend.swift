@@ -215,6 +215,9 @@ final class RasterWant: @unchecked Sendable {
 final class RasterSource: RasterSourceOwner, @unchecked Sendable {
     let id: UInt64
     let key: RasterSourceKey
+    /// File stamp captured at acquire time for `app:/` paths so overwrites or
+    /// removals invalidate live and cold raster cache entries (#2960).
+    let appStamp: AppFileStamp?
     var name: String { key.name }
     weak var resolver: AssetResolver?
     // Mutable preparation facts are accessed only under the backend lock.
@@ -245,8 +248,9 @@ final class RasterSource: RasterSourceOwner, @unchecked Sendable {
     /// does not carry (LLP 1011.001 D3): the worker draws the scene at the
     /// plan's size over this. Under the backend lock.
     var svgScales: [RasterDecodeKey: Double] = [:]
-    init(id: UInt64, name: String, resolver: AssetResolver) {
-        self.id = id; key = RasterSourceKey(name: name, resolver: ObjectIdentifier(resolver)); self.resolver = resolver
+    init(id: UInt64, name: String, resolver: AssetResolver, appStamp: AppFileStamp? = nil) {
+        self.id = id; self.appStamp = appStamp
+        key = RasterSourceKey(name: name, resolver: ObjectIdentifier(resolver)); self.resolver = resolver
     }
 }
 /// What admission answered: a source (and whether its pending `Want` was
@@ -299,6 +303,8 @@ final class RasterBackend: @unchecked Sendable {
 
     func acquire(_ name: String, resolver: AssetResolver, order: RasterOrder = .unplaced, want: RasterWant? = nil) -> RasterAcquire {
         RasterWorkers.shared.start()
+        let isAppFile = name.hasPrefix("app:/")
+        let appStamp = isAppFile ? AppFiles.stamp(name) : nil
         var evicted: [RasterSource] = []
         var priorityUpdate: (String, RasterOrder)?
         lock.lock(); defer {
@@ -313,35 +319,42 @@ final class RasterBackend: @unchecked Sendable {
         let key = RasterSourceKey(name: name, resolver: ObjectIdentifier(resolver))
         if let known = byName[key], let source = sources[known]?.value, source.resolver === resolver,
            !source.cancellation.isCancelled {
-            // A retained private spool reuses its validated metadata and pixels,
-            // even for no-store: HTML §4.8.4.3.1's list of available images
-            // ignores HTTP cache freshness within a document.
-            // https://html.spec.whatwg.org/multipage/images.html#list-of-available-images
-            cold.removeAll { $0 === source }
-            source.users += 1
-            let previousOrder = source.order
-            if source.users == 1 || order < source.order { source.order = order }
-            if source.inspecting,
-               source.order.taskPriority != previousOrder.taskPriority || (source.order.urgent && !previousOrder.urgent) {
-                priorityUpdate = (source.name, source.order)
+            if isAppFile && (appStamp == nil || source.appStamp != appStamp) {
+                cold.removeAll { $0 === source }
+                byName.removeValue(forKey: key)
+                sources.removeValue(forKey: source.id)
+                evicted.append(source)
+            } else {
+                // A retained private spool reuses its validated metadata and pixels,
+                // even for no-store: HTML §4.8.4.3.1's list of available images
+                // ignores HTTP cache freshness within a document.
+                // https://html.spec.whatwg.org/multipage/images.html#list-of-available-images
+                cold.removeAll { $0 === source }
+                source.users += 1
+                let previousOrder = source.order
+                if source.users == 1 || order < source.order { source.order = order }
+                if source.inspecting,
+                   source.order.taskPriority != previousOrder.taskPriority || (source.order.urgent && !previousOrder.urgent) {
+                    priorityUpdate = (source.name, source.order)
+                }
+                var registered = false
+                if let want, source.metadata == nil, source.failure == nil {
+                    source.wants.removeAll { !$0.isAlive }
+                    source.wants.append(want)
+                    registered = true
+                }
+                // Released before its header was read: a worker reads it now.
+                if source.users == 1 && source.metadata == nil && source.failure == nil {
+                    exact_raster_session_control(self.id, 5)
+                }
+                return .source(source, wantRegistered: registered)
             }
-            var registered = false
-            if let want, source.metadata == nil, source.failure == nil {
-                source.wants.removeAll { !$0.isAlive }
-                source.wants.append(want)
-                registered = true
-            }
-            // Released before its header was read: a worker reads it now.
-            if source.users == 1 && source.metadata == nil && source.failure == nil {
-                exact_raster_session_control(self.id, 5)
-            }
-            return .source(source, wantRegistered: registered)
         }
         var live = sources.values.compactMap(\.value)
         // Cold metadata is a cache, never what keeps a shown image out at the
         // source cap: its identity goes first (a painted lease keeps pixels).
         if live.count >= sourceLimit {
-            evicted = evictColdLocked(live.count - sourceLimit + 1)
+            evicted.append(contentsOf: evictColdLocked(live.count - sourceLimit + 1))
             live = sources.values.compactMap(\.value)
         }
         guard live.count < sourceLimit,
@@ -349,7 +362,7 @@ final class RasterBackend: @unchecked Sendable {
             refusals += 1; return .busy
         }
         serial += 1
-        let source = RasterSource(id: serial, name: name, resolver: resolver)
+        let source = RasterSource(id: serial, name: name, resolver: resolver, appStamp: appStamp)
         source.users = 1; source.order = order
         let registered = want != nil
         if let want { source.wants.append(want) }
@@ -413,7 +426,23 @@ final class RasterBackend: @unchecked Sendable {
         return evicted
     }
     func invalidate(_ name: String) {
-        lock.lock(); byName = byName.filter { $0.key.name != name }; lock.unlock()
+        var evicted: [RasterSource] = []
+        lock.lock()
+        let matching = byName.filter { $0.key.name == name }
+        for (key, sourceID) in matching {
+            byName.removeValue(forKey: key)
+            if let source = sources.removeValue(forKey: sourceID)?.value {
+                cold.removeAll { $0 === source }
+                evicted.append(source)
+            }
+        }
+        for source in cold where source.name == name {
+            sources.removeValue(forKey: source.id)
+            evicted.append(source)
+        }
+        cold.removeAll { $0.name == name }
+        lock.unlock()
+        retire(evicted)
     }
     /// The scale an SVG's decode draws at, for the worker (`svgScales`).
     func noteScale(_ source: RasterSource, _ key: RasterDecodeKey, _ scale: Double) {

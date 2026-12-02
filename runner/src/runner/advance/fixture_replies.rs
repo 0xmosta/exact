@@ -86,8 +86,18 @@ impl<D: DataSource> Runner<D> {
         let Some(i) = self.clock.fixtures.iter().position(|f| f.ticket == ticket) else {
             return Some((outcome, timing));
         };
-        // An explicit abort, grant refusal or failed body read wins immediately.
-        if !matches!(outcome, Outcome::Response(_)) {
+        // An explicit abort, grant refusal or failed body read wins immediately;
+        // a delayed `exactBodyTo` fixture whose timeout beat `after_ms` returns
+        // Timeout early to avoid writing the file and still waits until `f.due`.
+        let delayed_timeout = self.clock.fixtures[i].timeout.is_some()
+            && matches!(
+                outcome,
+                Outcome::Failed {
+                    kind: FailureKind::Timeout,
+                    ..
+                }
+            );
+        if !matches!(outcome, Outcome::Response(_)) && !delayed_timeout {
             self.clock.fixtures.remove(i);
             return Some((outcome, timing));
         }

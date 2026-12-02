@@ -202,6 +202,65 @@ final class AppFilesLinkTests: XCTestCase {
     }
     #endif
 
+    func testAnAppFileRasterInvalidatesOnOverwriteRemovalAndRecreation() throws {
+        let files = FileManager.default
+        let data = base.appendingPathComponent("data"), cache = base.appendingPathComponent("cache"), tmp = base.appendingPathComponent("tmp")
+        for dir in [data, cache, tmp] { try files.createDirectory(at: dir, withIntermediateDirectories: true) }
+        AppFiles.learn(["roots": ["data": data.path, "cache": cache.path, "tmp": tmp.path]])
+        let resolver = AssetResolver(root: base)
+        let loader = RasterLoader()
+        defer { loader.shutdown() }
+        let backend = RasterBackend(id: loader.id)
+        defer { backend.reset(stop: true) }
+        let path = "app:/cache/avatar.png"
+        let disk = cache.appendingPathComponent("avatar.png")
+        let staging = cache.appendingPathComponent("avatar.png.next")
+
+        func acquireAndInspect(keepAlive: Bool = false) -> (RasterSource, UInt64) {
+            guard case .source(let src, _) = backend.acquire(path, resolver: resolver) else {
+                XCTFail("expected source")
+                fatalError("unreachable")
+            }
+            _ = backend.inspectOne()
+            if !keepAlive { backend.release(src.id) }
+            return (src, src.id)
+        }
+
+        // Missing -> created allocates a new source generation even while the failed source is still live.
+        let (missingSrc, missingID) = acquireAndInspect(keepAlive: true)
+        XCTAssertNotNil(backend.metadata(missingSrc).1)
+        try PNG.write(to: disk)
+        let (firstSrc, firstID) = acquireAndInspect()
+        XCTAssertNotEqual(firstID, missingID)
+        XCTAssertNotNil(backend.metadata(firstSrc).0)
+        backend.release(missingSrc.id)
+
+        // Unchanged file reuses the cold-cached source id after release.
+        let (_, reusedID) = acquireAndInspect()
+        XCTAssertEqual(reusedID, firstID)
+
+        // Same-size atomic replace (new inode) invalidates the cold cache even within one clock tick.
+        try PNG.write(to: staging)
+        _ = try files.replaceItemAt(disk, withItemAt: staging)
+        let (replacedSrc, replacedID) = acquireAndInspect()
+        XCTAssertNotEqual(replacedID, firstID)
+        XCTAssertNotNil(backend.metadata(replacedSrc).0)
+
+        // Removal invalidates so deleted files never serve stale cached pixels.
+        try files.removeItem(at: disk)
+        let (removedSrc, removedID) = acquireAndInspect(keepAlive: true)
+        XCTAssertNotEqual(removedID, replacedID)
+        XCTAssertNotNil(backend.metadata(removedSrc).1)
+
+        // Recreation after removal loads the new file.
+        try PNG.write(to: disk)
+        let (recreatedSrc, recreatedID) = acquireAndInspect()
+        XCTAssertNotEqual(recreatedID, removedID)
+        XCTAssertNotNil(backend.metadata(recreatedSrc).0)
+        backend.release(removedSrc.id)
+        withExtendedLifetime((missingSrc, firstSrc, replacedSrc, removedSrc, recreatedSrc)) {}
+    }
+
     private enum PNG {
         /// A 1 × 1 opaque PNG.
         static let bytes = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")!

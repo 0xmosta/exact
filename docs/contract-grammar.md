@@ -1356,7 +1356,7 @@ A web launch revalidates only matching checkpoint answers through the real sourc
 unrelated rendered answers stay settled.
 The real source parses the response, so an HTTP error status is a response,
 where `fail fetch` is a rejected connection. `answer fetch` covers buffered HTTP
-requests, including a worker's; streams, long polls, redirects, `exactBodyTo`
+requests, including a worker's and `exactBodyTo`; streams, long polls, redirects
 and response files are not supported.
 
 `answer stream "<prefix>" [method POST] with <status> [header "<name>" "<value>"]…`

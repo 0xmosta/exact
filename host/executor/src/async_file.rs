@@ -87,7 +87,14 @@ impl Machine {
             if !open {
                 return;
             }
-            let copies = if state.book.portable[lane] { 2 } else { 1 };
+            let copies = if state
+                .book
+                .uses_blocking(lane, file.request.body_to.is_some())
+            {
+                2
+            } else {
+                1
+            };
             let size = sized.then(|| {
                 state
                     .book
@@ -217,7 +224,8 @@ impl Machine {
             return None;
         };
         let size = size.expect("checked") as usize;
-        let Some(upload) = state.book.upload_bytes(lane, size) else {
+        let body_to = state.book.downloads.contains(&run);
+        let Some(upload) = state.book.upload_bytes(lane, size, body_to) else {
             tell(Decision::Exit);
             return Some(self.settle(
                 state,

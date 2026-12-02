@@ -70,12 +70,11 @@ const PER_ORIGIN: usize = 6;
 const BASE: usize = 6;
 /// The base set and the workers of [`portable_lanes`].
 pub(super) const PORTABLE_THREADS: usize = BASE + 1 + super::INDEPENDENT;
-/// The threads [`asynch_lanes`] take.
-pub(super) const THREADS: usize = if cfg!(any(not(target_vendor = "apple"), test)) {
-    PORTABLE_THREADS
-} else {
-    BASE
-};
+/// The threads [`asynch_lanes`] take. Apple reserves the same lazy worker
+/// budget as portable lanes so `exactBodyTo` on `DarwinLane` can run on
+/// bounded blocking workers without touching `DarwinLane`'s serial delegate
+/// queue; zero threads start until a file download runs (#2960).
+pub(super) const THREADS: usize = PORTABLE_THREADS;
 
 /// A job's run: its ticket and generation.
 type Run = (u64, u64);
@@ -173,7 +172,7 @@ impl Book {
                 self.sized.get(&j.ticket).map(|n| {
                     j.limit - j.charge
                         + self
-                            .upload_bytes(lane, *n as usize)
+                            .upload_bytes(lane, *n as usize, j.request.body_to.is_some())
                             .expect("admitted upload")
                 })
             })
@@ -184,7 +183,7 @@ impl Book {
         request: &Request,
         (lane, charge, limit): (usize, usize, usize),
     ) -> Result<(usize, usize, usize), String> {
-        let extra = if self.portable[lane] {
+        let extra = if self.uses_blocking(lane, request.body_to.is_some()) {
             request.body.len()
         } else {
             0
@@ -193,8 +192,15 @@ impl Book {
         response_room(lane, limit)?;
         Ok((lane, charge, limit))
     }
-    fn upload_bytes(&self, lane: usize, size: usize) -> Option<usize> {
-        size.checked_mul(if self.portable[lane] { 2 } else { 1 })
+    pub(super) fn uses_blocking(&self, lane: usize, body_to: bool) -> bool {
+        self.portable[lane] || body_to
+    }
+    pub(super) fn upload_bytes(&self, lane: usize, size: usize, body_to: bool) -> Option<usize> {
+        size.checked_mul(if self.uses_blocking(lane, body_to) {
+            2
+        } else {
+            1
+        })
     }
 }
 
@@ -261,7 +267,11 @@ type Start = Box<dyn FnOnce(&Arc<Machine>) + Send>;
 /// What a finisher runs after an event, off the lock.
 type After = Box<dyn FnOnce(&Arc<Machine>)>;
 /// A lane's transport and the grants its owner holds.
-type Lane = (Arc<dyn AsyncTransport>, ibex2::host::Fetch);
+type Lane = (
+    Arc<dyn AsyncTransport>,
+    ibex2::host::Fetch,
+    Option<Arc<dyn AsyncTransport>>,
+);
 
 /// What a finisher applies.
 enum Event {
@@ -344,7 +354,15 @@ impl Machine {
             b.map(|b| {
                 let (transport, portable) = lanes(lane, &b, worker_budget.clone());
                 shared.state.lock().unwrap().book.portable[lane] = portable;
-                (transport, b.fetch)
+                // A non-portable lane (DarwinLane) runs `exactBodyTo` through a
+                // lazy blocking adapter over `b.fetch` so disk writes and fsync
+                // never stall its serial URLSession delegate queue (#2960).
+                let file_transport = (!portable).then(|| {
+                    let threads = if lane == 0 { 1 } else { super::INDEPENDENT };
+                    let workers = Arc::new(workers::Workers::new(threads, worker_budget.clone()));
+                    Arc::new(b.fetch.blocking_adapter(workers)) as Arc<dyn AsyncTransport>
+                });
+                (transport, b.fetch, file_transport)
             })
         };
         let transports = [transport(0, ordered), transport(1, independent)];
@@ -1080,7 +1098,7 @@ fn charge(book: &Book, lane: usize, job: &Job, kind: Kind) -> (usize, usize) {
     };
     (
         more,
-        book.upload_bytes(lane, sized.unwrap_or(0))
+        book.upload_bytes(lane, sized.unwrap_or(0), job.request.body_to.is_some())
             .expect("admitted upload"),
     )
 }

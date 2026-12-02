@@ -124,3 +124,61 @@ test('known-folder paths refuse with NotSupportedError before browser app storag
   });
   expect(result).toEqual(Array(7).fill(['NotSupportedError', 'failed', 'NotSupportedError: well-known folders are unavailable on this host']));
 });
+
+test('putBlob falls back to ArrayBuffer when IndexedDB refuses Blob puts, keeping MIME types and refusal checks', async () => {
+  const result = await inPage(async () => {
+    const { createFileStore } = await import('/storage-fs.js');
+    const originalPut = IDBObjectStore.prototype.put;
+    let blobPutAttempts = 0;
+    let failMode = 'blob';
+    IDBObjectStore.prototype.put = function (value, ...rest) {
+      if (value?.contents instanceof Blob) {
+        blobPutAttempts++;
+        if (failMode === 'blob') throw new DOMException('Error preparing Blob/File data to be stored in object store', 'UnknownError');
+        if (failMode === 'quota') throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      }
+      return originalPut.call(this, value, ...rest);
+    };
+    const store = createFileStore('webkit-private-fallback');
+    try {
+      const payload = new Uint8Array([1, 2, 3, 4]);
+      await store.putBlob('app:/cache/typed.png', new File([payload], 'a.png', { type: 'image/png' }));
+      await store.putBlob('app:/cache/untyped.png', new Blob([payload]));
+      await store.copyFile('app:/cache/typed.png', 'app:/cache/copied.png');
+      await store.appendFile('app:/cache/typed.png', new Uint8Array([5]));
+      const typed = await store.blob('app:/cache/typed.png', 'application/octet-stream');
+      const untyped = await store.blob('app:/cache/untyped.png', 'image/webp');
+      const copied = await store.blob('app:/cache/copied.png', '');
+      const refused = await store.putBlob('app:/cache/refused.png', new Blob([payload]), () => new Error('stopped')).then(() => 'ok', e => e.message);
+      // QuotaExceededError must never trigger fallback on a fresh store.
+      failMode = 'quota';
+      const quotaStore = createFileStore('webkit-quota-check');
+      let quotaErr;
+      try {
+        await quotaStore.putBlob('app:/cache/q.png', new Blob([payload]));
+      } catch (e) { quotaErr = e.message; }
+      finally { quotaStore.close(); }
+      return {
+        blobPutAttempts,
+        typedBytes: Array.from(new Uint8Array(await typed.blob.arrayBuffer())),
+        typedType: typed.blob.type,
+        untypedType: untyped.blob.type,
+        copiedType: copied.blob.type,
+        refused,
+        quotaErr,
+      };
+    } finally {
+      IDBObjectStore.prototype.put = originalPut;
+      store.close();
+    }
+  });
+  expect(result).toEqual({
+    blobPutAttempts: 2,
+    typedBytes: [1, 2, 3, 4, 5],
+    typedType: 'image/png',
+    untypedType: 'image/webp',
+    copiedType: 'image/png',
+    refused: 'stopped',
+    quotaErr: 'Quota exceeded',
+  });
+}, 60_000);

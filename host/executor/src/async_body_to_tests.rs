@@ -603,3 +603,115 @@ fn a_completed_reply_forgotten_during_cleanup_keeps_its_admission_place() {
     assert_eq!(files.cache(), ["a"]);
     assert_eq!(std::fs::read(files.0.join("cache/a")).unwrap().len(), 100);
 }
+
+#[cfg(target_vendor = "apple")]
+#[test]
+fn darwin_lane_downloads_exact_body_to_without_blocking_concurrent_fetches() {
+    use ibex2::transport::darwin_async::DarwinLane;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let _turn = crate::tests::one_at_a_time();
+    let files = Files::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            std::thread::spawn(move || {
+                let mut req = Vec::new();
+                let mut byte = [0u8; 1];
+                while !req.ends_with(b"\r\n\r\n") && req.len() < 8192 {
+                    if stream.read_exact(&mut byte).is_err() {
+                        return;
+                    }
+                    req.push(byte[0]);
+                }
+                let line = String::from_utf8_lossy(&req);
+                let path = line.split_whitespace().nth(1).unwrap_or("/");
+                if let Some(n) = path
+                    .strip_prefix("/bytes/")
+                    .and_then(|s| s.parse::<usize>().ok())
+                {
+                    let body = vec![b'x'; n];
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(&body);
+                } else {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope"
+                    );
+                }
+            });
+        }
+    });
+    let grants = format!("net.fetch {origin}\nfs.read app:/\nfs.write app:/");
+    let owners =
+        (0..2)
+            .map(|_| {
+                Some(ibex2::host::Host::new().endow(
+                    ibex2::grant::GrantSet::parse(&exact_runner::io_grants(&grants)).unwrap(),
+                ))
+            })
+            .collect();
+    let (wake, woke) = std::sync::mpsc::channel();
+    let lanes: crate::asynch::Lanes = Arc::new(|lane, _, _| {
+        (
+            Arc::new(DarwinLane::new(if lane == 1 {
+                crate::asynch::IN_FLIGHT
+            } else {
+                0
+            })),
+            false,
+        )
+    });
+    let core = Core::with_owners_lanes(
+        owners,
+        &grants,
+        Box::new(move || {
+            let _ = wake.send(());
+        }),
+        Arc::new(ibex2::host::Host::new),
+        Some(lanes),
+    );
+    core.set_app_roots(files.roots());
+    let (write_gate, hook) = Gate::at(Phase::Write, 1);
+    *core.machine.as_ref().unwrap().body_to_hook.lock().unwrap() = Some(hook);
+    let url1 = format!("{origin}/bytes/64");
+    core.run(
+        job(
+            1,
+            Request::get(&url1)
+                .body_to("app:/cache/a")
+                .independent_http(1024),
+        ),
+        None,
+    )
+    .unwrap();
+    write_gate.wait();
+    // While ticket 1 is paused mid-disk-write, a concurrent plain GET on DarwinLane completes freely.
+    let url2 = format!("{origin}/bytes/12");
+    core.run(job(2, Request::get(&url2).independent_http(1024)), None)
+        .unwrap();
+    let first = collect(&core, &woke, 1);
+    assert_eq!(first[0].0, 2);
+    assert!(matches!(&first[0].1, Outcome::Response(r) if r.body.len() == 12));
+    write_gate.release();
+    let second = collect(&core, &woke, 1);
+    assert_eq!(second[0].0, 1);
+    assert!(matches!(
+        &second[0].1,
+        Outcome::Response(r) if r.body.is_empty() && r.body_written() == Some(64)
+    ));
+    // Non-2xx leaves existing destination untouched.
+    let url3 = format!("{origin}/status/404");
+    core.run(job(3, Request::get(&url3).body_to("app:/cache/a")), None)
+        .unwrap();
+    let third = collect(&core, &woke, 1);
+    assert!(matches!(&third[0].1, Outcome::Response(r) if r.status == 404));
+    physically_ended(&core);
+    server.join().unwrap();
+    assert_eq!(std::fs::read(files.0.join("cache/a")).unwrap().len(), 64);
+}

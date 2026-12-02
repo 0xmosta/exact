@@ -62,6 +62,12 @@ package enum AppFiles {
         lock.lock(); let roots = roots; lock.unlock()
         return AppFileWalk.open(path, roots: roots)
     }
+    /// Identity and modification stamp of the regular file `path` names,
+    /// checked without following symbolic links; nil if missing or non-regular.
+    package static func stamp(_ path: String) -> AppFileStamp? {
+        lock.lock(); let roots = roots; lock.unlock()
+        return AppFileWalk.stamp(path, roots: roots)
+    }
     /// The URL of the file `open` finds, for a reader that takes a URL (a
     /// player, picture in picture); nil where `open` refuses.
     package static func file(_ path: String) -> URL? {

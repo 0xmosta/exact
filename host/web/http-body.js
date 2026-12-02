@@ -965,7 +965,6 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     const fixture = !early && !asset && !op.stream && matchFault(url, true, method);
     if (fixture && !fixture.response) { countFault(url, fixture); return failed(1, faultMessage(url)); }
     if (!early && expired()) return failed(10, `the request timed out after ${op.timeoutMs} ms`);
-    if (fixture && target) return failed(2, 'answer fetch does not support exactBodyTo');
     if (fixture && signal.aborted) return failed(4, 'request aborted');
     if (asset && globalThis.__exactRender && !globalThis.document?.URL) new Request(url);
     const asked = new Request(asset ? localAssetURL(url) : url, init);
@@ -1002,8 +1001,22 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
       return await read(readBytes);
     const headerText = [...response.headers].map(([k, v]) => `${k}: ${v}`).join('\n');
     // Written: its size first, as a pseudo-header (host.rs `outcome_from`); any other reply is read as usual, at most 1 MiB.
-    if (target && response.ok) return { kind: 0, status: response.status, headers: `:exact-body-to: ${await target.put(response, op.maxResponseBytes ?? 1024 * 1024 * 1024)}\n${headerText}`, body: new Uint8Array() };
-    const result = { kind: 0, status: response.status, headers: headerText, headersObj: response.headers, body: await boundedHttpBody(response, target ? Math.min(op.maxResponseBytes ?? 1024 * 1024, 1024 * 1024) : op.maxResponseBytes, quiet?.heard) };
+    const timedOut = () => Object.assign(new Error(`the request timed out after ${op.timeoutMs} ms`), { kind: 'Timeout' });
+    const aborted = () => Object.assign(new Error('request aborted'), { kind: 'Aborted' });
+    const result = target && response.ok
+      ? {
+          kind: 0,
+          status: response.status,
+          headers: `:exact-body-to: ${await target.put(response, op.maxResponseBytes ?? 1024 * 1024 * 1024, signal, () => expired() ? timedOut() : signal.aborted ? aborted() : undefined)}\n${headerText}`,
+          body: new Uint8Array(),
+        }
+      : {
+          kind: 0,
+          status: response.status,
+          headers: headerText,
+          headersObj: response.headers,
+          body: await boundedHttpBody(response, target ? Math.min(op.maxResponseBytes ?? 1024 * 1024, 1024 * 1024) : op.maxResponseBytes, quiet?.heard),
+        };
     if (fixture) {
       if (expired()) return failed(10, `the request timed out after ${op.timeoutMs} ms`);
       if (signal.aborted) return failed(4, 'request aborted');
@@ -1017,7 +1030,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     if (deadline && signal.aborted && signal.reason === deadline.reason) return failed(10, `the request timed out after ${op.timeoutMs} ms`);
     if (quiet?.passed) return quietEnd();
     // A store that would not take a written body (`Unavailable`) refuses it, as natively.
-    return failed(controller.signal.aborted ? 4 : error?.kind === 'Refused' || error?.kind === 'Unavailable' ? 2 : 1, error);
+    return failed(error?.kind === 'Timeout' ? 10 : controller.signal.aborted || error?.kind === 'Aborted' ? 4 : error?.kind === 'Refused' || error?.kind === 'Unavailable' ? 2 : 1, error);
   }
   finally { controllers.delete(controller); target?.close(); quiet?.hold(); }
 }

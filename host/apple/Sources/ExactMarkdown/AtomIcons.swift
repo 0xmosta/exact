@@ -41,6 +41,7 @@ package enum AtomIcons {
     /// Each source's picture by its decode's longest side; a failed one is
     /// remembered as none, so it is not read again.
     nonisolated(unsafe) private static var decoded: [String: CGImage?] = [:]
+    nonisolated(unsafe) private static var appStamps: [String: AppFileStamp?] = [:]
     private struct Waiting {
         var anonymous: [() -> Void] = []
         var nodes: [ObjectIdentifier: () -> Void] = [:]
@@ -66,7 +67,13 @@ package enum AtomIcons {
     static func image(_ source: String, pixels: Int, resolver: AssetResolver?, log: @escaping (String) -> Void = { _ in },
                       subscriber: ObjectIdentifier? = nil, ready: @escaping () -> Void) -> CGImage? {
         let key = "\(pixels) \(source)"
+        let isAppFile = source.hasPrefix("app:/")
+        let stamp = isAppFile ? AppFiles.stamp(source) : nil
         lock.lock()
+        if isAppFile, decoded[key] != nil, stamp == nil || appStamps[key] != stamp {
+            decoded.removeValue(forKey: key)
+            appStamps.removeValue(forKey: key)
+        }
         if let known = decoded[key] { lock.unlock(); return known }
         if waiting[key] != nil { waiting[key]?.add(ready, subscriber: subscriber); lock.unlock(); return nil }
         // A `data:` URL is its own bytes; any other source is the app's to
@@ -86,6 +93,7 @@ package enum AtomIcons {
     /// system can decline one; a file that is not there or a source that
     /// does not parse is not.
     private static func read(_ key: String, _ source: String, pixels: Int, resolver: AssetResolver?, log: @escaping (String) -> Void, attempt: Int) {
+        let stampAtRead = source.hasPrefix("app:/") ? AppFiles.stamp(source) : nil
         var image: CGImage?, failure: Failure?
         do { image = try decode(source, pixels: pixels, resolver: resolver) } catch {
             failure = error as? Failure ?? .read(error)
@@ -99,6 +107,7 @@ package enum AtomIcons {
         }
         lock.lock()
         decoded[key] = .some(image)
+        if source.hasPrefix("app:/") { appStamps[key] = stampAtRead }
         let pending = waiting.removeValue(forKey: key)
         let readies = (pending?.anonymous ?? []) + Array(pending?.nodes.values ?? [:].values)
         lock.unlock()
@@ -126,7 +135,7 @@ package enum AtomIcons {
     #endif
 
     /// Forget every picture (a test's).
-    package static func reset() { lock.lock(); decoded = [:]; lock.unlock() }
+    package static func reset() { lock.lock(); decoded = [:]; appStamps = [:]; lock.unlock() }
 
     /// Why a picture cannot be drawn: the step that failed.
     enum Failure: Error, CustomStringConvertible {

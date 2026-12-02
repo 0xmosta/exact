@@ -5,8 +5,11 @@ impl Machine {
     pub(in super::super) fn retire(&self) {
         self.stop(&mut self.shared.state.lock().unwrap());
         let transports = std::mem::take(&mut *self.transports.lock().unwrap());
-        for (transport, _) in transports.iter().flatten() {
+        for (transport, _, file_transport) in transports.iter().flatten() {
             transport.retire();
+            if let Some(ft) = file_transport {
+                ft.retire();
+            }
         }
         self.worker_budget.0.lock().unwrap().clear();
         self.shared.ready.notify_all();

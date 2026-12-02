@@ -256,7 +256,7 @@ test('long polls and presence ignore answers when choosing a failure prefix', ()
   expect(takeFault(url, true).body).toBe('fixture');
 });
 
-for (const host of ['js', 'wasm']) for (const cause of ['deadline', 'abort', 'destination', 'ceiling']) {
+for (const host of ['js', 'wasm']) for (const cause of ['deadline', 'abort', 'ceiling']) {
   test(`a ${host} ${cause} refusal neither counts nor journals a fixture`, async () => {
     const url = 'https://api.test/refused', set = normalized('net.fetch https://api.test\nfs.write app:/tmp');
     faultOp({ answer: url, response: { status: 200, headers: {}, body: 'fixture' } });
@@ -264,10 +264,10 @@ for (const host of ['js', 'wasm']) for (const cause of ['deadline', 'abort', 'de
     const controller = new AbortController();
     if (cause === 'abort') controller.abort();
     if (host === 'js') {
-      const init = { signal: controller.signal, ...(cause === 'destination' ? { exactBodyTo: 'app:/tmp/result' } : {}), ...(cause === 'ceiling' ? { exactIndependentHttp: { maxResponseBytes: 1 } } : {}) };
+      const init = { signal: controller.signal, ...(cause === 'ceiling' ? { exactIndependentHttp: { maxResponseBytes: 1 } } : {}) };
       expect(await fetchWith(set, url, init, cause === 'deadline' ? { at: -1, ms: 1 } : null).then(() => 'answered', () => 'rejected')).toBe('rejected');
     } else {
-      const op = { method: 'GET', url, headers: [], ...(cause === 'destination' ? { bodyTo: 'app:/tmp/result' } : {}), ...(cause === 'ceiling' ? { maxResponseBytes: 1 } : {}), ...(cause === 'deadline' ? { timeoutMs: 1 } : {}) };
+      const op = { method: 'GET', url, headers: [], ...(cause === 'ceiling' ? { maxResponseBytes: 1 } : {}), ...(cause === 'deadline' ? { timeoutMs: 1 } : {}) };
       const original = performance.now;
       let ticks = 0;
       if (cause === 'deadline') performance.now = () => ticks++ * 10;
@@ -281,7 +281,7 @@ for (const host of ['js', 'wasm']) for (const cause of ['deadline', 'abort', 'de
   });
 }
 
-test('app-facing fetch refuses a fixture download before writing its destination', async () => {
+test('app-facing fetch writes a 2xx fixture download to exactBodyTo and leaves non-2xx untouched', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-fixture-download-'));
   const { hostFixtureFile } = await import('./tests/glue-fixture.mjs');
   try {
@@ -291,16 +291,37 @@ test('app-facing fetch refuses a fixture download before writing its destination
     for (const name of ['grant-admission.js', 'faults.js', 'address-space.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
     for (const name of ['rt-link.js', 'ts-fetch.js', 'ts-body-from.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
     writeFileSync(resolve(dir, 'admission-data.js'), `export const tsGrantSet = ${JSON.stringify(set)};`);
-    writeFileSync(resolve(dir, 'storage-fs.js'), `export let writes = 0; export const bodyTarget = async () => ({ put() { writes++; return 7; }, close() {} });`);
+    writeFileSync(resolve(dir, 'storage-fs.js'), `export let writes = []; export const bodyTarget = async (_id, _g, path) => ({ async put(reply) { const text = await reply.text(); writes.push({ path, text }); return text.length; }, close() {} });`);
     const { fetch } = await import(resolve(dir, 'ts-fetch.js'));
-    faultOp({ answer: 'https://api.test/', response: { status: 200, headers: {}, body: 'fixture' } });
+    faultOp({ answer: 'https://api.test/ok', response: { status: 200, headers: { 'content-type': 'image/png' }, body: 'fixture' } });
+    faultOp({ answer: 'https://api.test/err', response: { status: 404, headers: {}, body: 'missing' } });
     for (const init of [{ exactBodyTo: 'app:/tmp/result' }, Object.create({ exactBodyTo: 'app:/tmp/result' })]) {
-      const result = await fetch('https://api.test/file', init).catch(e => e);
-      expect(result.kind).toBe('Refused');
-      expect(result.message).toContain('answer fetch does not support exactBodyTo');
+      const response = await fetch('https://api.test/ok', init);
+      expect(response.status).toBe(200);
+      expect(response.exactBodyTo).toEqual({ path: 'app:/tmp/result', bytes: 7 });
+      expect(await response.text()).toBe('');
     }
-    expect((await import(resolve(dir, 'storage-fs.js'))).writes).toBe(0);
-    expect(faultsJson()[0].hits).toBe(0);
+    const failed = await fetch('https://api.test/err', { exactBodyTo: 'app:/tmp/result' });
+    expect(failed.status).toBe(404);
+    expect(failed.exactBodyTo).toBeUndefined();
+    expect(await failed.text()).toBe('missing');
+    expect((await import(resolve(dir, 'storage-fs.js'))).writes).toEqual([
+      { path: 'app:/tmp/result', text: 'fixture' },
+      { path: 'app:/tmp/result', text: 'fixture' },
+    ]);
+    expect(faultsJson().find(f => f.prefix === 'https://api.test/ok').hits).toBe(2);
+    expect(faultsJson().find(f => f.prefix === 'https://api.test/err').hits).toBe(1);
+    // Wasm host writes 2xx fixture download and counts the hit too.
+    let wasmWritten = null;
+    const wasm = await request({ method: 'GET', url: 'https://api.test/ok', headers: [], bodyTo: 'app:/tmp/result' }, {
+      grantSet: set, controllers: new Set(),
+      bodyTarget: async () => ({ async put(reply) { wasmWritten = await reply.text(); return wasmWritten.length; }, close() {} }),
+    });
+    expect(wasm.kind).toBe(0);
+    expect(wasm.headers).toContain(':exact-body-to: 7');
+    expect(wasm.body.byteLength).toBe(0);
+    expect(wasmWritten).toBe('fixture');
+    expect(faultsJson().find(f => f.prefix === 'https://api.test/ok').hits).toBe(3);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -313,7 +334,7 @@ test('Chromium validates fixture requests and the app-facing download path', asy
     if (path === '/') return new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } });
     let source;
     if (path === '/host/web-js/admission-data.js') source = `export const tsGrantSet = ${JSON.stringify(grants)};`;
-    else if (path === '/host/web-js/storage-fs.js') source = 'export let writes = 0; export const bodyTarget = async () => ({ put() { writes++; return 7; }, close() {} });';
+    else if (path === '/host/web-js/storage-fs.js') source = 'export let writes = 0; export const bodyTarget = async () => ({ async put(reply) { writes++; return (await reply.arrayBuffer()).byteLength; }, close() {} });';
     else if (path.startsWith('/host/')) source = hostFixtureFile(resolve(ROOT, '.' + path));
     else return new Response('', { status: 404 });
     return new Response(source, { headers: { 'content-type': 'text/javascript' } });
@@ -338,11 +359,11 @@ test('Chromium validates fixture requests and the app-facing download path', asy
         const wasm = await request({ method: 'GET', url, headers: Object.entries(init.headers ?? {}), body: init.body ? btoa(init.body) : '' }, { grantSet: grants, controllers: new Set() });
         results.push(wasm.kind);
       }
-      const download = await fetch(url, { exactBodyTo: 'app:/tmp/result' }).catch(e => e);
+      const download = await fetch(url, { exactBodyTo: 'app:/tmp/result' });
       const checkpoint = prepare('digest\n' + JSON.stringify({urls: [[url], ['https://other.test/']]})).split('\n')[0];
-      return { checkpoint, results, kind: download.kind, writes: (await import('/host/web-js/storage-fs.js')).writes, hits: faultsJson()[0].hits };
+      return { checkpoint, results, status: download.status, exactBodyTo: download.exactBodyTo, body: await download.text(), writes: (await import('/host/web-js/storage-fs.js')).writes, hits: faultsJson()[0].hits };
     }, grants);
-    expect(result).toEqual({ checkpoint: 'digest driven:0', results: ['rejected', 1, 'rejected', 1], kind: 'Refused', writes: 0, hits: 0 });
+    expect(result).toEqual({ checkpoint: 'digest driven:0', results: ['rejected', 1, 'rejected', 1], status: 200, exactBodyTo: { path: 'app:/tmp/result', bytes: 7 }, body: '', writes: 1, hits: 1 });
   } finally { await page.close(); server.stop(true); }
 }, 30_000);
 

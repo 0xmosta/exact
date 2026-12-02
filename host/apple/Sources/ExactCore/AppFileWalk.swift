@@ -4,6 +4,16 @@
 // own module.
 import Foundation
 
+/// Snapshot of a regular file's identity and content metadata for invalidating
+/// cached `app:/` image decodes when a file is overwritten or removed.
+public struct AppFileStamp: Hashable, Sendable {
+    public let dev: dev_t
+    public let ino: ino_t
+    public let size: off_t
+    public let mtimeSec: Int
+    public let mtimeNsec: Int
+}
+
 public enum AppFileWalk {
     private static func valid(_ names: [String]) -> Bool {
         !names.isEmpty && !names.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.contains("/") || $0.contains("\0") })
@@ -40,6 +50,39 @@ public enum AppFileWalk {
         let parts = path.dropFirst(5).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard let name = parts.first, let root = roots[name] else { return nil }
         return open(root, Array(parts.dropFirst()))
+    }
+
+    /// Identity and modification stamp for the regular file at `names` below
+    /// `root`, checked without following symbolic links or opening the leaf.
+    public static func stamp(_ root: URL, _ names: [String]) -> AppFileStamp? {
+        guard valid(names), let leaf = names.last else { return nil }
+        var current = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard current >= 0 else { return nil }
+        defer { Darwin.close(current) }
+        for name in names.dropLast() {
+            let next = openat(current, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard next >= 0 else { return nil }
+            Darwin.close(current)
+            current = next
+        }
+        var info = stat()
+        guard fstatat(current, leaf, &info, AT_SYMLINK_NOFOLLOW) == 0,
+              info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return AppFileStamp(
+            dev: info.st_dev,
+            ino: info.st_ino,
+            size: info.st_size,
+            mtimeSec: info.st_mtimespec.tv_sec,
+            mtimeNsec: info.st_mtimespec.tv_nsec
+        )
+    }
+
+    /// Identity and modification stamp for an `app:/` path in `roots`.
+    public static func stamp(_ path: String, roots: [String: URL]) -> AppFileStamp? {
+        guard path.hasPrefix("app:/") else { return nil }
+        let parts = path.dropFirst(5).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard let name = parts.first, let root = roots[name] else { return nil }
+        return stamp(root, Array(parts.dropFirst()))
     }
 
     /// A package can create a destination of `kind`. Check every existing

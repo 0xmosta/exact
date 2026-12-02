@@ -731,7 +731,12 @@ fn check_response_fixture(case: &str) {
     .unwrap();
     let files = Files::new();
     std::fs::write(files.0.join("tmp/present"), b"upload").unwrap();
-    let (core, sent, woke) = recording(GRANTS);
+    let grants = if matches!(case, "destination" | "destination_denied") {
+        "net.fetch https://example.test\nfs.read app:/tmp\nfs.write app:/tmp"
+    } else {
+        GRANTS
+    };
+    let (core, sent, woke) = recording(grants);
     core.set_app_roots(files.roots());
     let prefix = "https://example.test/";
     {
@@ -758,6 +763,10 @@ fn check_response_fixture(case: &str) {
         }
         if case == "destination" {
             request.body_to = Some("app:/tmp/result".into());
+        }
+        if case == "destination_denied" {
+            request.body_to = Some("app:/tmp/result".into());
+            request.grants = Some("net.fetch https://example.test\nfs.read app:/tmp".into());
         }
         if case == "ceiling" {
             request = request.independent_http(1);
@@ -846,6 +855,18 @@ fn check_response_fixture(case: &str) {
                     matches!(outcome, Outcome::Response(ref r) if r.body == b"fixture"),
                     "{outcome:?}"
                 );
+            } else if case == "destination" {
+                assert!(
+                    matches!(
+                        outcome,
+                        Outcome::Response(ref r) if r.body.is_empty() && r.body_written() == Some(7)
+                    ),
+                    "{outcome:?}"
+                );
+                assert_eq!(
+                    std::fs::read(files.0.join("tmp/result")).unwrap(),
+                    b"fixture"
+                );
             } else {
                 let expected = match case {
                     "deadline" => FailureKind::Timeout,
@@ -858,15 +879,16 @@ fn check_response_fixture(case: &str) {
                 );
             }
         }
+        let answered = matches!(case, "valid" | "destination");
         let entries: serde_json::Value = serde_json::from_str(&runner.faults().json()).unwrap();
-        assert_eq!(entries[0]["hits"], u32::from(case == "valid"), "{case}");
+        assert_eq!(entries[0]["hits"], u32::from(answered), "{case}");
         runner.take_fault_logs();
         assert_eq!(
             runner
                 .journal()
                 .filter(|line| line.contains("fetch answered (driver fixture)"))
                 .count(),
-            usize::from(case == "valid"),
+            usize::from(answered),
             "{case}"
         );
     }
@@ -894,8 +916,12 @@ fn response_fixture_denied_file_is_refused() {
     check_response_fixture("denied");
 }
 #[test]
-fn response_fixture_destination_refusal_has_no_hit() {
+fn response_fixture_destination_writes_file_and_counts_hit() {
     check_response_fixture("destination");
+}
+#[test]
+fn response_fixture_denied_destination_has_no_hit() {
+    check_response_fixture("destination_denied");
 }
 #[test]
 fn response_fixture_ceiling_refusal_has_no_hit() {

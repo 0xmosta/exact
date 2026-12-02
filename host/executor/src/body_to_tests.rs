@@ -597,26 +597,51 @@ fn a_body_to_a_file_is_charged_a_bounded_allowance() {
     }
 }
 
-/// A native delegate must return promptly, so its disk destination is deferred
-/// to the Apple slice (LLP 1162 D8).
+/// A non-portable lane (DarwinLane on Apple) routes `exactBodyTo` through its
+/// lazy blocking file transport without contacting or stalling the async
+/// delegate queue (#2960).
 #[test]
-fn the_native_darwin_lane_refuses_a_body_to_a_file_before_contact() {
+fn a_non_portable_lane_writes_exact_body_to_off_the_async_delegate_queue() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let _turn = crate::tests::one_at_a_time();
     let files = Files::new();
-    let script = Arc::new(super::async_tests::Script::default());
-    let (core, woke) = super::async_tests::core(&script, GRANTS);
-    core.set_app_roots(files.roots());
-    core.run(job(1, download("/bytes/10", "app:/cache/a")), None)
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 2048];
+        let _ = stream.read(&mut buf);
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789"
+        )
         .unwrap();
+    });
+    let grants = format!("net.fetch {origin}\nfs.read app:/\nfs.write app:/");
+    let script = Arc::new(super::async_tests::Script::default());
+    let (core, woke) = super::async_tests::core(&script, &grants);
+    core.set_app_roots(files.roots());
+    let url = format!("{origin}/bytes/10");
+    let request = Request::get(&url).body_to("app:/cache/a");
+    core.run(job(1, request), None).unwrap();
     let outcomes = collect(&core, &woke, 1);
     assert!(
-        matches!(&outcomes[0].1,
-        Outcome::Failed { kind: FailureKind::Unsupported, message }
-        if message.contains("DarwinLane") && message.contains("URLSession")),
+        matches!(&outcomes[0].1, Outcome::Response(r) if r.body.is_empty() && r.body_written() == Some(10)),
         "{outcomes:?}"
     );
     physically_ended(&core);
-    assert_eq!(script.wait(0), 0);
-    assert!(files.cache().is_empty());
+    server.join().unwrap();
+    assert_eq!(
+        script.wait(0),
+        0,
+        "file download must bypass DarwinLane's serial delegate queue"
+    );
+    assert_eq!(files.cache(), ["a"]);
+    assert_eq!(
+        std::fs::read(files.0.join("cache/a")).unwrap(),
+        b"0123456789"
+    );
 }
 
 /// A plain reply on the independent lane is read into one buffer of its

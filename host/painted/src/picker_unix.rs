@@ -502,6 +502,30 @@ fn place_from_with(
     verify_held(&held, leaf_id).then_some(joined)
 }
 
+/// Descriptor-relative identity and modification stamp for an `app:/` regular
+/// file on Unix without following symbolic links or opening the leaf.
+pub(crate) fn stamp_from(path: &str, roots: [PathBuf; 3]) -> Option<crate::picker::AppFileStamp> {
+    let parsed = parse_app_path(path).ok()?;
+    let (leaf, parents) = parsed.components().split_last()?;
+    let root = &roots[parsed.root().index()];
+    let mut dir = open_root(root, false).ok()??;
+    for part in parents {
+        dir = openat_dir(&dir, part).ok()?;
+    }
+    let leaf_c = c_name(leaf).ok()?;
+    let info = fstatat_nofollow(dir.as_raw_fd(), &leaf_c).ok()?;
+    if (info.st_mode & libc::S_IFMT) != libc::S_IFREG {
+        return None;
+    }
+    Some(crate::picker::AppFileStamp::from_unix(
+        info.st_dev as u64,
+        info.st_ino as u64,
+        info.st_size as u64,
+        info.st_mtime as i64,
+        info.st_mtime_nsec as i64,
+    ))
+}
+
 /// Descriptor-relative `picker::file_from` on Unix: opens the regular file via `openat`
 /// and verifies every walked directory and the final file still match their pinned
 /// `(dev, ino)` without any symlink before returning the path.

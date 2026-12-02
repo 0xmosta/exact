@@ -337,6 +337,63 @@ pub fn resolve(path: &str) -> Option<PathBuf> {
     resolve_from(path, roots)
 }
 
+/// Snapshot of a regular `app:/` file's identity and modification metadata for
+/// invalidating decoded image caches on overwrite or removal (#2960).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AppFileStamp {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    size: u64,
+    #[cfg(unix)]
+    mtime_sec: i64,
+    #[cfg(unix)]
+    mtime_nsec: i64,
+    #[cfg(not(unix))]
+    modified: Option<std::time::SystemTime>,
+}
+
+impl AppFileStamp {
+    #[cfg(unix)]
+    pub(crate) fn from_unix(
+        dev: u64,
+        ino: u64,
+        size: u64,
+        mtime_sec: i64,
+        mtime_nsec: i64,
+    ) -> Self {
+        Self {
+            dev,
+            ino,
+            size,
+            mtime_sec,
+            mtime_nsec,
+        }
+    }
+}
+
+/// Identity and modification stamp of the regular `app:/` file `path` names,
+/// without following symbolic links; `None` if missing or not a regular file.
+pub(crate) fn stamp(path: &str) -> Option<AppFileStamp> {
+    #[cfg(unix)]
+    {
+        unix::stamp_from(path, roots())
+    }
+    #[cfg(not(unix))]
+    {
+        let resolved = resolve(path)?;
+        let meta = std::fs::symlink_metadata(resolved).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        Some(AppFileStamp {
+            size: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
 /// The regular file an `app:/` path names, opened as the data module's
 /// `readFile` opens it (ibex2's `AppDirectories`): below its root's handle,
 /// following no symbolic link at any part (on Windows, no reparse point).

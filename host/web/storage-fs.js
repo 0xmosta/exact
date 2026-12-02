@@ -255,7 +255,12 @@ export function createFileStore(appId, timers = ownTimers) {
         if (trash.size) void reclaim(db, [...trash]).then(() => resolve(result), () => resolve(result));
         else resolve(result);
       };
-      transaction.onabort = () => reject(error || failure(transaction.error?.message || 'transaction aborted'));
+      transaction.onabort = () => {
+        if (error) { reject(error); return; }
+        const aborted = failure(transaction.error?.message || 'transaction aborted');
+        if (transaction.error?.name) aborted.domName = transaction.error.name;
+        reject(aborted);
+      };
       transaction.onerror = () => {}; // onabort reports once, including quota failures.
       const requests = [...new Set(Array.isArray(path) ? path : [path])].map(key => store.get(key));
       if (subtree) requests.push(store.getAll(descendants(subtree)));
@@ -316,6 +321,7 @@ export function createFileStore(appId, timers = ownTimers) {
       const previous = records.get(path);
       if (previous) file(records, path);
       let contents = copied;
+      let type;
       if (append && previous?.pool) return previous;
       if (append && previous) {
         if (previous.contents instanceof Blob) {
@@ -325,9 +331,10 @@ export function createFileStore(appId, timers = ownTimers) {
           joined.set(new Uint8Array(previous.contents));
           joined.set(new Uint8Array(copied), previous.contents.byteLength);
           contents = joined.buffer;
+          type = previous.type;
         }
       }
-      changes.put({ path, kind: 'file', contents, modifiedMs: now() });
+      changes.put({ path, kind: 'file', contents, ...(type ? { type } : {}), modifiedMs: now() });
       if (!previous) changes.touch(parentOf(path));
     }, [path, parentOf(path)], undefined, undefined, database, database ? [] : [path]);
     if (base) {
@@ -335,23 +342,60 @@ export function createFileStore(appId, timers = ownTimers) {
       await putBlobs([{ path, blob }]);
     }
   }
-  function putBlobs(entries, refusal = () => undefined) {
+  // WebKit private/ephemeral browsing refuses storing Blob/File objects in
+  // IndexedDB; fall back to ArrayBuffer bytes while preserving MIME type (#2960).
+  let noBlobs = false;
+  async function putBlobs(entries, refusal = () => undefined) {
     entries = entries.map(({ path, blob }) => {
       path = normalizePath(path);
       requireBelowRoot(path);
       return { path, blob };
     });
-    if (!entries.length) return Promise.resolve();
-    return run(true, (records, changes) => {
-      const refused = refusal(); if (refused) throw refused;
-      for (const { path, blob } of entries) {
-        directory(records, parentOf(path));
-        const previous = records.get(path);
-        if (previous) file(records, path);
-        changes.put({ path, kind: 'file', contents: blob, modifiedMs: now() });
-        if (!previous) changes.touch(parentOf(path));
+    if (!entries.length) return;
+    const keys = entries.flatMap(({ path }) => [path, parentOf(path)]);
+    const discard = entries.map(entry => entry.path);
+    const writeItems = items => {
+      let refusedByCaller = false;
+      return run(true, (records, changes) => {
+        const refused = refusal();
+        if (refused) { refusedByCaller = true; throw refused; }
+        for (const { path, contents, type } of items) {
+          directory(records, parentOf(path));
+          const previous = records.get(path);
+          if (previous) file(records, path);
+          changes.put({ path, kind: 'file', contents, ...(type ? { type } : {}), modifiedMs: now() });
+          if (!previous) changes.touch(parentOf(path));
+        }
+      }, keys, undefined, undefined, false, discard).catch(error => {
+        if (refusedByCaller) error = Object.assign(error, { __exactRefused: true });
+        throw error;
+      });
+    };
+    const asBuffers = async () => Promise.all(entries.map(async ({ path, blob }) => ({
+      path,
+      contents: blob instanceof Blob ? await blob.arrayBuffer() : blob,
+      ...(blob instanceof Blob && blob.type ? { type: blob.type } : {}),
+    })));
+    if (noBlobs) {
+      const items = await asBuffers();
+      const why = refusal(); if (why) throw why;
+      await writeItems(items);
+      return;
+    }
+    try {
+      await writeItems(entries.map(({ path, blob }) => ({ path, contents: blob })));
+    } catch (error) {
+      if (closed || error?.__exactRefused || error?.code
+          || error?.domName === 'QuotaExceededError' || error?.name === 'QuotaExceededError'
+          || !entries.some(({ blob }) => blob instanceof Blob)) {
+        throw error;
       }
-    }, entries.flatMap(({ path }) => [path, parentOf(path)]), undefined, undefined, false, entries.map(entry => entry.path));
+      const why = refusal(); if (why) throw why;
+      const items = await asBuffers();
+      const after = refusal(); if (after) throw after;
+      await writeItems(items);
+      noBlobs = true;
+    }
   }
   return Object.freeze({
     directories: roots,
@@ -409,7 +453,7 @@ export function createFileStore(appId, timers = ownTimers) {
       const size = typeof data === 'number' ? data : data.byteLength ?? data.size;
       if (size > maxBytes && !(bytesOnly && data instanceof Blob)) throw failure(`${label}: too-large: ${size} bytes is over ${maxBytes}`, 'too-large');
       // A stored Blob with no type (an `exactBodyTo` reply's) takes the caller's, as bytes do.
-      const blob = !(data instanceof Blob) ? new Blob([data], { type })
+      const blob = !(data instanceof Blob) ? new Blob([data], { type: value.type || type })
         : data.type || !type ? data : data.slice(0, data.size, type);
       // The namespace version survives SQL commits. The header's change counter
       // distinguishes images even when two writes share a clock tick.
@@ -517,7 +561,7 @@ export function createFileStore(appId, timers = ownTimers) {
             if (source.pool && (locked !== source.pool || image?.pool !== source.pool || image.version !== source.version)) return source;
             const data = source.pool ? image.contents : source.contents;
             const contents = data instanceof Blob ? data.slice(0, data.size, data.type) : data;
-            changes.put({ path: to, kind: 'file', contents, modifiedMs: now() });
+            changes.put({ path: to, kind: 'file', contents, ...(source.type ? { type: source.type } : {}), modifiedMs: now() });
             changes.touch(parentOf(to));
           }, [from, to, parentOf(to)], undefined, undefined, false, [to]);
           if (!pending) return;
