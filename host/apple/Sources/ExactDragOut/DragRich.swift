@@ -340,7 +340,11 @@ private struct Builder {
                 wrapper.preferredFilename = (src as NSString).lastPathComponent
                 let attachment = NSTextAttachment()
                 attachment.fileWrapper = wrapper
-                text.append(NSAttributedString(attachment: attachment))
+                // Give the picture its run's attributes: with no font RTF writes its line in Helvetica 12, and Notes takes
+                // the smallest text it is given for a note's body and makes each larger paragraph a heading (D19)
+                let picture = NSMutableAttributedString(attachment: attachment)
+                picture.addAttributes(attributes(outer), range: NSRange(location: 0, length: picture.length))
+                text.append(picture)
             case .element(let tag, let attrs, let kids):
                 var run = outer, block = Block()
                 switch tag {

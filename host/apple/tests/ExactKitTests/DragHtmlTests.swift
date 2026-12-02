@@ -130,6 +130,18 @@ final class DragHtmlTests: XCTestCase {
         XCTAssertEqual(DragHtml.forms(DragHtml.parts("<p>Fuji</p>", files: [])[0], pictures: [:], look: .init()).map(\.0), [.rtf, .html], "no picture, no RTFD")
     }
 
+    /// A picture's line with no font is RTF's Helvetica 12, and Notes takes a paste's smallest text for its body, so
+    /// each paragraph of the body's size would land as a heading.
+    func testAPictureTakesItsRunsFont() {
+        let pictures = ["app:/data/fuji.jpg": Data("fuji".utf8), "app:/data/hood.jpg": Data("hood".utf8)]
+        let string = DragRich.attributed(DragHtml.parts(collection, files: [])[0].nodes, pictures: pictures, look: .init())
+        var sizes: Set<CGFloat> = []
+        string.enumerateAttribute(.font, in: NSRange(location: 0, length: string.length)) { value, _, _ in
+            sizes.insert((value as? DragFont)?.pointSize ?? 0)
+        }
+        XCTAssertEqual(sizes, [DragHtml.Look().body], "every line, each picture's included, is the body's size")
+    }
+
     /// D19's elements' table, Apple's column.
     func testEachElementCarriesAsTheElementsTableSays() throws {
         let body = DragHtml.Look().body
