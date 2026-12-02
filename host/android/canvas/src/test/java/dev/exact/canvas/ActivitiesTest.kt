@@ -141,8 +141,9 @@ class ActivitiesTest {
         val ended = posts(kept)
         assertEquals(2, ended.size)
         assertTrue(ended.none { it.ongoing() })
-        assertEquals(1, ended.map { it.notification.timeoutAfter }.toSet().size)
-        assertTrue(ended[0].notification.timeoutAfter > 0)
+        val childTimeout = ended.single { !it.summary() }.notification.timeoutAfter
+        val summaryTimeout = ended.single { it.summary() }.notification.timeoutAfter
+        assertTrue("summary must time out > 0 and no later than child ($summaryTimeout vs $childTimeout)", summaryTimeout in 1..childTimeout)
         send("endActivity", gone, state("Arrived", 1.0), "immediate")
         assertTrue(posts(gone).isEmpty())
         assertEquals(1, listed())
@@ -925,33 +926,43 @@ class ActivitiesTest {
             val endedTap = android.content.Intent(shadowOf(posts(id).single { !it.summary() }.notification.contentIntent).savedIntent)
             assertTrue("kept-ended notification tap must remain accepted before endedUntil", Activities.acceptTap(context, android.content.Intent(endedTap)))
 
+            // Expired kept-ended tap intent (e.g. process crashed before settle wrote meta) MUST be rejected via intent extra.
+            val expiredEndedTap = android.content.Intent(endedTap).putExtra("dev.exact.activity.ended", System.currentTimeMillis() - 1_000L)
+            assertFalse("expired kept-ended intent extra must be rejected even if meta had not settled", Activities.acceptTap(context, expiredEndedTap))
+
             // Sign-out revokes even kept-ended tap intents and persists dismissed instance across process restart.
             val endedDelete = android.content.Intent(shadowOf(posts(id).single { !it.summary() }.notification.deleteIntent).savedIntent)
             Activities.onSignOut(context)
             shadowOf(Looper.getMainLooper()).idle()
             assertFalse("signed-out kept-ended tap must be rejected", Activities.acceptTap(context, android.content.Intent(endedTap)))
 
-            // Persisted dismissed instance survives resetForTests() (simulating process restart).
+            // Persisted dismissed instance survives resetForTests() even if meta is still present (simulating process restart).
             val id2 = send(
                 "startActivity",
                 "remote",
                 JSONObject().put("title", "Account B").put("detail", "Live").put("url", "/orders/2").put("icon", "assets/a.png"),
             ).getJSONObject("body").getString("id")
             val tap2 = android.content.Intent(shadowOf(posts(id2).single { !it.summary() }.notification.contentIntent).savedIntent)
+            val savedMeta2 = context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id2, null)!!
             val del2 = android.content.Intent(shadowOf(posts(id2).single { !it.summary() }.notification.deleteIntent).savedIntent)
             Activities.DismissReceiver().onReceive(context, del2)
+            // Restore meta2 to prove rejection comes from persisted _dismissed_instances, not solely missing meta.
+            context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).edit().putString(id2, savedMeta2).commit()
             Activities.resetForTests()
             assertFalse("dismissed instance must stay rejected after process restart", Activities.acceptTap(context, android.content.Intent(tap2)))
             assertNotNull(endedDelete)
 
-            // Cold AssetRoot.resolveRoot with unset KEY_APP_ID and hyphenated exact/<app-id>/update/record.json (codec=2) fails closed.
+            // Cold AssetRoot.resolveRoot with unset KEY_APP_ID and hyphenated exact/<app-id>/update/record.json (codec=2)
+            // fails closed EVEN when exact/<packageName> already exists without an active OTA!
             val exactDir = File(context.noBackupFilesDir, "exact")
+            val pkgDir = File(exactDir, context.packageName).apply { mkdirs() }
             val hyphenRecord = File(exactDir, "my-hyphen-app/update/record.json").apply { parentFile!!.mkdirs() }
             try {
                 context.getSharedPreferences("exact.asset_root", Context.MODE_PRIVATE).edit().clear().commit()
                 hyphenRecord.writeText("""{"codec":2,"selected":"${"a".repeat(64)}","lastGood":null}""")
                 assertEquals(AssetRoot.ResolvedRoot.Unknown, AssetRoot.resolveRoot(context, presenterLive = false))
             } finally {
+                pkgDir.deleteRecursively()
                 File(exactDir, "my-hyphen-app").deleteRecursively()
             }
         } finally {

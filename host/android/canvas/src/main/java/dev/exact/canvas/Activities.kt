@@ -431,10 +431,15 @@ object Activities {
         val id = intent.getStringExtra(EXTRA_ID) ?: return true
         val inst = intent.getStringExtra(INSTANCE)
         val gen = intent.getLongExtra(ACCOUNT_GEN, -1L)
+        val intentEnded = intent.getLongExtra(ENDED, 0L)
         intent.removeExtra(EXTRA_ID)
         intent.removeExtra(INSTANCE)
         intent.removeExtra(ACCOUNT_GEN)
+        intent.removeExtra(ENDED)
         if (inst.isNullOrEmpty() || gen < 0L) return false
+        val now = System.currentTimeMillis()
+        // Reject expired kept-ended taps directly from the intent extra even if the process died before settle wrote meta.
+        if (intentEnded != 0L && now >= intentEnded) return false
         val app = context.applicationContext
         val currentGen = currentAccountGeneration(app)
         if (gen != currentGen) return false
@@ -443,8 +448,11 @@ object Activities {
         if (meta.accountGen != currentGen) return false
         if (meta.ended) {
             val until = meta.endedUntil ?: return false
-            if (System.currentTimeMillis() >= until) return false
+            if (now >= until) return false
         }
+        val liveExtras = active(app, id)?.notification?.extras?.takeIf { it.getString(INSTANCE) == inst }
+        val liveEnded = liveExtras?.getLong(ENDED, 0L) ?: 0L
+        if (liveEnded != 0L && now >= liveEnded) return false
         return true
     }
 
@@ -593,6 +601,7 @@ object Activities {
     private fun settle(context: Context, ticket: Long, id: String, op: Pending, tries: Int) {
         if (op.cancelledBySignOut) return
         val own = pending[id]?.takeIf { it === op }
+        if (own == null && op.accountGen < currentAccountGeneration(context)) return
         val posted = if (own?.extras == null) rawActive(context, id) else active(context, id)
         val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == op.mark
         if (!shown && tries > 0) {
@@ -968,7 +977,8 @@ object Activities {
 
     /** [id]'s row and its post's extras: this process's latest send to it, else the shade's. */
     private fun existing(context: Context, id: String): Pair<Row, Bundle> {
-        val sent = pending[id]
+        val currentGen = currentAccountGeneration(context)
+        val sent = pending[id]?.takeIf { !it.cancelledBySignOut && it.accountGen == currentGen }
         if (sent != null && sent.extras == null) throw Refused("activity $id has ended")
         val extras = sent?.extras ?: active(context, id)?.notification?.extras
             ?: throw Refused("no activity $id: it ended, or the person dismissed it")
@@ -1095,7 +1105,7 @@ object Activities {
     /**
      * Post [id]'s notification at [now]: ongoing and asking for promotion while it is live, an ordinary one that times
      * out once it has [ended]. Its first post alerts as its channel does, and an update only with an [alert], as
-     * ActivityKit's. Its group's [summary] follows its [first] post and precedes its end.
+     * ActivityKit's. Its group's [summary] follows its [first] post and updates for a kept end once settle confirms.
      */
     private fun post(
         context: Context,
@@ -1136,7 +1146,7 @@ object Activities {
         val builder = Notification.Builder(context, row.channel)
             .setSmallIcon(smallIcon)
             .setContentTitle(text(row.title))
-            .setContentIntent(tapIntent(context, id, text(row.url), instance, accountGen))
+            .setContentIntent(tapIntent(context, id, text(row.url), instance, accountGen, ended = ended))
             .setDeleteIntent(dismissBroadcast(context, id, ACTION_DISMISSED, "delete", instance))
             .setOngoing(ended == null)
             .setOnlyAlertOnce(alert == null)
@@ -1189,11 +1199,12 @@ object Activities {
         }
 
         if (hasProgress) {
+            val api36 = sdkInt() >= 36
             ActivityStyles.applyProgress(
                 sdkInt(), nativeStyles, builder, row.styledByProgress, progress, isIndeterminate, segments, points,
-                trackerIcon = row.trackerIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) },
-                startIcon = row.startIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) },
-                endIcon = row.endIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) },
+                trackerIcon = if (api36) row.trackerIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) } else null,
+                startIcon = if (api36) row.startIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) } else null,
+                endIcon = if (api36) row.endIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) } else null,
             )
         } else if (metrics.isNotEmpty()) {
             ActivityStyles.applyMetrics(sdkInt(), nativeStyles, builder, body, metrics)
@@ -1212,7 +1223,7 @@ object Activities {
             } else {
                 val targetUrl = action.url ?: text(action.urlField) ?: continue
                 if (!isSafeAppPath(targetUrl)) continue
-                tapIntent(context, id, targetUrl, instance, accountGen, "action/$index", requireUrl = true) ?: continue
+                tapIntent(context, id, targetUrl, instance, accountGen, "action/$index", requireUrl = true, ended = ended) ?: continue
             }
             val actionIcon = action.icon?.takeIf { it.startsWith("symbol:") }?.let {
                 iconFromSpec(context, it, maxPx = 48, assetRoot = assetRoot, allowAppStorage = false)
@@ -1225,7 +1236,10 @@ object Activities {
         val summaryTitle = text(row.title)
         val keptEndSummary: (() -> Unit)? = if (ended != null) {
             {
-                if (ended > System.currentTimeMillis()) summary(context, row.channel, id, group, visibility, smallIcon, summaryTitle, ended, now, instance, accountGen)
+                val settleNow = System.currentTimeMillis()
+                if (ended > settleNow) {
+                    summary(context, row.channel, id, group, visibility, smallIcon, summaryTitle, ended, settleNow, instance, accountGen)
+                }
             }
         } else null
         if (first) {
@@ -1246,6 +1260,7 @@ object Activities {
         accountGen: Long,
         suffix: String = "tap",
         requireUrl: Boolean = false,
+        ended: Long? = null,
     ): PendingIntent? {
         val intent = if (!url.isNullOrEmpty() && isSafeAppPath(url)) {
             Activations.intent(context, "activities", "navigate", JSONArray(), url)
@@ -1257,6 +1272,7 @@ object Activities {
         intent.putExtra(EXTRA_ID, id)
             .putExtra(INSTANCE, instance)
             .putExtra(ACCOUNT_GEN, accountGen)
+            .apply { if (ended != null) putExtra(ENDED, ended) }
             .setIdentifier("activity:$id/$suffix/$instance")
         val pendingIntent = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         tapIntents.getOrPut(id) { LinkedHashSet() }.add(accountGen to pendingIntent)
@@ -1320,7 +1336,7 @@ object Activities {
         val summary = Notification.Builder(context, channel)
             .setSmallIcon(smallIcon)
             .setContentTitle(title)
-            .setContentIntent(tapIntent(context, id, null, instance, accountGen, "summary"))
+            .setContentIntent(tapIntent(context, id, null, instance, accountGen, "summary", ended = ended))
             .setVisibility(visibility)
             .setGroup(group)
             .setGroupSummary(true)
@@ -1353,7 +1369,9 @@ object Activities {
                 val inst = posted.notification.extras.getString(INSTANCE)
                 if (!inst.isNullOrEmpty()) activeKeys.add("$tag:$inst")
                 if (posted.notification.extras.getLong(ACCOUNT_GEN, 0L) != currentGen) {
-                    cancel(context, tag)
+                    if (pending[tag]?.accountGen != currentGen) {
+                        cancel(context, tag, maxAccountGenExclusive = currentGen)
+                    }
                 }
             }
         }
@@ -1392,7 +1410,7 @@ object Activities {
             val head = active.firstOrNull { it.id == SUMMARY && it.tag == posted.tag }?.notification
             val inst = extras.getString(INSTANCE).orEmpty()
             val group = posted.notification.group ?: groupKey(posted.tag, inst)
-            if (ended > now && head != null && head.flags and Notification.FLAG_ONGOING_EVENT != 0) {
+            if (pending[posted.tag] == null && ended > now && head != null && head.flags and Notification.FLAG_ONGOING_EVENT != 0) {
                 summary(
                     context,
                     posted.notification.channelId,
@@ -1455,6 +1473,7 @@ object Activities {
                 it.notification.group?.startsWith(GROUP_PREFIX) == true &&
                 it.tag !in kept
         }.forEach { manager(context).cancel(it.tag, SUMMARY) }
+        tapIntents.keys.filter { it !in kept }.forEach { cancelTapIntents(it) }
         main.removeCallbacks(deadline)
         if (next != Long.MAX_VALUE) main.postDelayed(deadline, next - now + 1)
         val canPostPromoted = Build.VERSION.SDK_INT >= 36 && runCatching { manager(context).canPostPromotedNotifications() }.getOrDefault(false)

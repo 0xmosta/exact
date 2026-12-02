@@ -95,14 +95,18 @@ object AssetRoot {
             it.isNotEmpty() && it != "." && it != ".." && !it.contains('/') && !it.contains('\\')
         }
         val appId = recordedAppId ?: app.packageName
-        val appDir = File(exactDir, appId)
-        val appPath = appDir.toPath()
-        if (!java.nio.file.Files.exists(appPath, LinkOption.NOFOLLOW_LINKS)) {
-            // If KEY_APP_ID was never recorded (e.g. hyphenated manifest app.id != packageName in a cold process)
-            // and another child under exact/ has an active codec==2 OTA record, fail closed rather than falling back to Apk.
-            if (recordedAppId == null && hasAnyActiveOtaUnder(exactDir)) return ResolvedRoot.Unknown
-            return ResolvedRoot.Apk
+        val resolved = resolveForAppDir(app, prefs, File(exactDir, appId))
+        if (resolved === ResolvedRoot.Apk && recordedAppId == null && hasAnyActiveOtaUnder(exactDir, excludeName = appId)) {
+            // KEY_APP_ID was unset (e.g., hyphenated manifest app.id != packageName in a cold process) and a sibling
+            // directory under exact/ holds an active codec==2 OTA record: fail closed rather than falling back to Apk.
+            return ResolvedRoot.Unknown
         }
+        return resolved
+    }
+
+    private fun resolveForAppDir(app: Context, prefs: android.content.SharedPreferences, appDir: File): ResolvedRoot {
+        val appPath = appDir.toPath()
+        if (!java.nio.file.Files.exists(appPath, LinkOption.NOFOLLOW_LINKS)) return ResolvedRoot.Apk
         if (java.nio.file.Files.isSymbolicLink(appPath) || !java.nio.file.Files.isDirectory(appPath, LinkOption.NOFOLLOW_LINKS)) {
             return ResolvedRoot.Unknown
         }
@@ -458,9 +462,10 @@ object AssetRoot {
     }
 
     /** Whether any sibling app directory under [exactDir] holds an active `codec == STORE_CODEC` OTA record (or unreadable state). */
-    private fun hasAnyActiveOtaUnder(exactDir: File): Boolean {
+    private fun hasAnyActiveOtaUnder(exactDir: File, excludeName: String? = null): Boolean {
         val children = exactDir.listFiles() ?: return true
         for (child in children) {
+            if (excludeName != null && child.name == excludeName) continue
             val childPath = child.toPath()
             if (java.nio.file.Files.isSymbolicLink(childPath) || !java.nio.file.Files.isDirectory(childPath, LinkOption.NOFOLLOW_LINKS)) {
                 continue
