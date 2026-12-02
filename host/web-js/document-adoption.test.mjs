@@ -9,8 +9,9 @@ import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
 const chromeTest = need('chrome', chromium().unavailable);
 beforeAll(warmRustRenderer, 1_800_000);
 
-// What adoption would otherwise write: region and row anchors, a static class beside bound rows, a paint summary,
-// a bound `autofocus`, state looks and an authored `opacity`.
+// What adoption would otherwise write: region and row anchors, those of an arm that shows nothing among them, a
+// static class beside bound rows, a paint summary, a bound `autofocus` true and false, state looks and an authored
+// `opacity`.
 const SOURCE = `routes nav
   home "/" render=build activate=idle
 
@@ -20,6 +21,7 @@ component Page
   state rows = ["a", "b"]
   state focus = "input"
   state warm = false
+  state hidden = false
   action press
     warm = not warm
   view
@@ -31,6 +33,8 @@ component Page
           text \`picked \${p}\`
         case none
           text "nothing picked"
+      if hidden
+        text "hidden"
       for r in rows key=r
         text r
         text "after"
@@ -53,7 +57,8 @@ component Page
 `;
 
 // Installed before the page's scripts: watches the served document from the end of parsing, which is before the
-// runtime starts, and counts each write by its kind (an attribute's name, a node put in or taken out, a text).
+// runtime starts, and counts each write by its kind (an attribute's name, a node put in or taken out, a text). An
+// attribute set to the value it has is a write.
 // `#exact-root` itself is the shell's, and the runtime marks its boot there. A write of `<html>`'s pointer mark
 // restyles every element (input-glue.js), so those are counted too, and the mark the head gave is kept.
 function watch() {
@@ -67,14 +72,14 @@ function watch() {
     new MutationObserver(records => { __input.writes += records.length; }).observe(document.documentElement, { attributeFilter: ['data-exact-input'] });
     new MutationObserver(records => {
       for (const m of records) {
-        if (m.type === 'attributes') { if (m.target !== root && m.target.getAttribute(m.attributeName) !== m.oldValue) count(m.attributeName); }
+        if (m.type === 'attributes') { if (m.target !== root) count(m.attributeName); }
         else if (m.type === 'characterData') count('text');
         else {
           for (const n of m.addedNodes) count(`+${name(n)}`);
           for (const n of m.removedNodes) count(`-${name(n)}`);
         }
       }
-    }).observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
+    }).observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
   });
 }
 
@@ -109,7 +114,7 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
         expect([how, made, seen, await page.evaluate(focused)]).toEqual([how, made, { startedBefore: false, writes }, 'field']);
         return page;
       };
-      await (await adopted(10)).close();
+      await (await adopted(12)).close();
       const page = await adopted(0);
       // The pointer mark is on the page before its first element, and only a change between a finger and any other
       // pointer writes it: a finger's lift, which also shows the input piece has loaded, then a mouse, and no pen.

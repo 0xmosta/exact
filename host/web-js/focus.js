@@ -24,7 +24,7 @@ export function autofocusProp(el, on) {
   mayFocus();
   el.toggleAttribute('autofocus', on && !restarting);
   if (on && !restarting) el.removeAttribute('data-autofocus');
-  else el.setAttribute('data-autofocus', String(on));
+  else if (el.getAttribute('data-autofocus') !== String(on)) el.setAttribute('data-autofocus', String(on));
 }
 /** A Markdown editor's element replaces its textarea and copies its attributes: it keeps the field's offer. */
 export const replaced = (from, to) => offered.has(from) && offered.add(to);
