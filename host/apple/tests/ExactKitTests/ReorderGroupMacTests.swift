@@ -14,11 +14,13 @@ final class ReorderGroupMacTests: XCTestCase {
 
     /// Two grouped lists side by side: 1 (row wrapper 2, grip 3, text 4)
     /// and 5 (row wrapper 6, grip 7).
-    private func fixture(_ calls: ReorderGroupRecorder) -> (Presenter, NodeView) {
+    private func fixture(_ calls: ReorderGroupRecorder, gripLabel: String? = "Reorder") -> (Presenter, NodeView) {
         _ = NSApplication.shared
         let p = Presenter()
         p.viewport.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         p.reorderHost!.groupCalls = calls
+        var gripProps = ["reorderFor": "col-a", "testId": "grip"]
+        gripProps["accessibilityLabel"] = gripLabel
         let entry = { (list: Int, wrapper: Int, root: Int) -> [String: Any] in
             ["view": list, "revision": 1, "scrollSequence": 0, "count": 1, "totalExtent": 40,
              "rows": [["view": wrapper, "root": root, "epoch": 7]], "correction": NSNull()]
@@ -28,8 +30,8 @@ final class ReorderGroupMacTests: XCTestCase {
             ["op": "create", "id": 9, "kind": "view"],
             ["op": "create", "id": 1, "kind": "list", "props": ["id": "col-a", "reorderGroup": "cards"], "style": ["overflow_y": "scroll"]],
             ["op": "create", "id": 2, "kind": "view"],
-            ["op": "create", "id": 3, "kind": "view", "props": ["reorderFor": "col-a"]],
-            ["op": "create", "id": 4, "kind": "text", "props": ["text": "grip"]],
+            ["op": "create", "id": 3, "kind": "view", "props": gripProps],
+            ["op": "create", "id": 4, "kind": "text", "props": ["text": "≡"]],
             ["op": "create", "id": 5, "kind": "list", "props": ["id": "col-b", "reorderGroup": "cards"], "style": ["overflow_y": "scroll"]],
             ["op": "create", "id": 6, "kind": "view"],
             ["op": "create", "id": 7, "kind": "view", "props": ["reorderFor": "col-b"]],
@@ -203,12 +205,122 @@ final class ReorderGroupMacTests: XCTestCase {
         XCTAssertTrue(grip.reorderKey("Enter"))
         XCTAssertEqual(calls.log, ["begin 3", "step 4", "drop", "finish"], "no ghost: it finishes as the hold ends")
         XCTAssertNil(p.reorderHost!.group)
-        // A custom action is the same, in one turn.
-        calls.log = []
+    }
+
+    func testAGroupedBoxGripIsOneAccessibilityButton() throws {
+        let calls = ReorderGroupRecorder()
+        calls.hold = false
+        let (p, _) = fixture(calls)
+        let grip = try XCTUnwrap(p.views[3])
+        let elements = try XCTUnwrap(p.axElements(roots: [p.viewport])["elements"] as? [[String: Any]])
+        let matches = elements.filter { $0["testId"] as? String == "grip" }
+        XCTAssertEqual(matches.count, 1)
+        let element = try XCTUnwrap(matches.first)
+        XCTAssertEqual(element["role"] as? String, "button")
+        XCTAssertEqual(element["name"] as? String, "Reorder")
+        XCTAssertFalse(elements.contains { $0["name"] as? String == "≡" })
+        XCTAssertTrue(grip.isAccessibilityElement())
+        XCTAssertEqual(grip.accessibilityRole(), .button)
+        XCTAssertEqual(grip.accessibilityAttributeValue(.role) as? String, grip.accessibilityRole()?.rawValue)
+        XCTAssertEqual(grip.accessibilityAttributeValue(.roleDescription) as? String, grip.accessibilityRoleDescription())
+        XCTAssertEqual(grip.accessibilityLabel(), "Reorder")
+        XCTAssertTrue(grip.accessibilityChildren()?.isEmpty ?? true)
+
+        XCTAssertEqual(try servedAccessibilityValue(grip, "AXRole") as? String, "AXButton")
+        XCTAssertEqual(try servedAccessibilityValue(grip, "AXRoleDescription") as? String, NSAccessibility.Role.button.description(with: nil))
+        XCTAssertEqual(try servedAccessibilityValue(grip, "AXDescription") as? String, "Reorder")
+        XCTAssertNil(try servedAccessibilityValue(grip, "AXSubrole"))
+
         let actions = try XCTUnwrap(grip.accessibilityCustomActions())
-        XCTAssertEqual(actions.map(\.name), ["Move earlier", "Move later", "Move to previous list", "Move to next list"])
-        XCTAssertTrue(grip.reorderAction(.later))
+        let moves = ["Move earlier", "Move later", "Move to previous list", "Move to next list"]
+        XCTAssertEqual(actions.map(\.name), moves)
+        let names = try offered(grip)
+        for move in moves { XCTAssertTrue(names.contains { $0.contains(move) }, "\(move) is missing from \(names)") }
+        let later = try XCTUnwrap(actions.first { $0.name == "Move later" })
+        XCTAssertEqual(later.handler?(), true)
         XCTAssertEqual(calls.log, ["begin 3", "step 2", "drop", "finish"])
+
+        p.views[7]?.handlers = ["press"]
+        p.apply(wireBatch([
+            ["op": "props", "id": 7, "set": ["id": "reset", "accessibilityLabel": "Reset"]],
+            ["op": "props", "id": 4, "set": ["id": "caption", "text": "Reorder cards"]],
+            ["op": "props", "id": 3, "set": ["accessibilityLabelledBy": "caption", "accessibilityActions": "reset"]]
+        ]))
+        XCTAssertEqual(grip.accessibilityRole(), .button)
+        XCTAssertEqual(grip.accessibilityLabel(), "Reorder cards")
+        XCTAssertEqual(grip.accessibilityCustomActions()?.map(\.name), moves + ["Reset"])
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["text": "Move this card"]]]))
+        XCTAssertEqual(grip.accessibilityLabel(), "Move this card")
+        grip.handlers = ["press"]
+        XCTAssertTrue(grip.isAccessibilityElement())
+        XCTAssertEqual(grip.accessibilityRole(), .group)
+        XCTAssertEqual(grip.accessibilityLabel(), "Move this card")
+    }
+
+    func testAGroupedBoxGripFollowsItsHandlersAndListGroup() throws {
+        let (p, _) = fixture(ReorderGroupRecorder(), gripLabel: nil)
+        let grip = try XCTUnwrap(p.views[3])
+        XCTAssertEqual(grip.accessibilityRole(), .button)
+        XCTAssertEqual(grip.accessibilityLabel(), "≡")
+        grip.handlers = ["press"]
+        XCTAssertFalse(grip.isAccessibilityElement())
+        XCTAssertNotEqual(grip.accessibilityRole(), .button)
+        XCTAssertNotEqual(grip.accessibilityAttributeValue(.role) as? String, "AXButton")
+        grip.handlers = []
+        XCTAssertTrue(grip.isAccessibilityElement())
+        XCTAssertEqual(grip.accessibilityRole(), .button)
+
+        p.apply(wireBatch([["op": "props", "id": 1, "clear": ["reorderGroup"]]]))
+        XCTAssertFalse(grip.isAccessibilityElement())
+        XCTAssertNotEqual(grip.accessibilityRole(), .button)
+        XCTAssertNil(grip.accessibilityCustomActions())
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["reorderGroup": "cards"]]]))
+        XCTAssertTrue(grip.isAccessibilityElement())
+        XCTAssertEqual(grip.accessibilityRole(), .button)
+
+        XCTAssertEqual(grip.accessibilityLabel(), "≡")
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["accessibilityRole": "group"]]]))
+        XCTAssertEqual(grip.accessibilityRole(), .group)
+        XCTAssertNil(grip.accessibilityLabel())
+
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["accessibilityRole": "img", "accessibilityLabel": "Reorder"]]]))
+        XCTAssertTrue(grip.isAccessibilityElement())
+        XCTAssertEqual(grip.accessibilityRole(), .image)
+    }
+
+    func testADialogKeepsItsAccessibilityRoleWhenItIsAReorderGrip() throws {
+        let (p, _) = fixture(ReorderGroupRecorder(), gripLabel: nil)
+        let grip = try XCTUnwrap(p.views[3])
+        XCTAssertEqual(grip.accessibilityRole(), .button)
+        XCTAssertEqual(grip.accessibilityLabel(), "≡")
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["semanticTag": "dialog"]]]))
+        XCTAssertNil(grip.accessibilityLabel())
+        p.apply(wireBatch([["op": "props", "id": 3, "clear": ["reorderFor"]]]))
+        let description = try XCTUnwrap(grip.accessibilityRoleDescription())
+        let attributes: [NSAccessibility.Attribute] = [.role, .roleDescription, .subrole]
+        let before = attributes.map { grip.accessibilityAttributeValue($0) as? String }
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["reorderFor": "col-a"]]]))
+        XCTAssertTrue(grip.reorderKeys)
+        XCTAssertTrue(grip.isAccessibilityElement())
+        XCTAssertEqual(grip.accessibilityRole(), .group)
+        XCTAssertEqual(grip.accessibilitySubrole()?.rawValue, "AXApplicationDialog")
+        XCTAssertEqual(grip.accessibilityRoleDescription(), description)
+        XCTAssertEqual(attributes.map { grip.accessibilityAttributeValue($0) as? String }, before)
+    }
+
+    func testAPaintedListBoxGripIsAnAccessibilityButton() throws {
+        _ = NSApplication.shared
+        let plan = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_GROUPED_SETTINGS_PLAN"])
+        let session = ExactApp.shared.makeSession(label: "painted-reorder-actions")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: plan)), size: CGSize(width: 400, height: 600)).error)
+        let grip = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "move-Privacy" })
+        XCTAssertNotNil(grip.mountedReorderRow)
+        XCTAssertTrue(grip.isAccessibilityElement())
+        XCTAssertEqual(grip.accessibilityRole(), .button)
+        XCTAssertEqual(grip.accessibilityLabel(), "Move Privacy")
+        XCTAssertTrue(grip.accessibilityChildren()?.isEmpty ?? true)
+        XCTAssertEqual(grip.accessibilityCustomActions()?.map(\.name), ["Move earlier", "Move later"])
     }
 }
 #endif

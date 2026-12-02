@@ -28,6 +28,7 @@ final class GroupedAccessibilityIOSTests: GroupedListFixture {
         list.collection.layoutIfNeeded()
         let row = try XCTUnwrap(list.model.sections.first?.rows.first { $0.reorderKey == "Privacy" })
         let grip = try XCTUnwrap(row.reorderGrip)
+        XCTAssertFalse(try XCTUnwrap(p.views[grip]).isAccessibilityElement)
         let native = try XCTUnwrap(list.cell(row.view) as? GroupedCell)
         let control = try XCTUnwrap(native.reorderControl)
         let elements = try XCTUnwrap(p.axElements(roots: [p.viewport])["elements"] as? [[String: Any]])

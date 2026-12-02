@@ -148,7 +148,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// raster, symbol, surface).
     var layerPaintCache: Bool?
     /// What the host last wrote to AppKit accessibility (props and form state).
-    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var help: String?; var required = false; var formInitialized = false; var text: TextAccessibilityWrite? }
+    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var hasButtonName = false; var help: String?; var required = false; var formInitialized = false; var text: TextAccessibilityWrite? }
     var hadFormActionRefs = false
     var lastAccessibilityWrite = AccessibilityWrite()
     var boxGradient: CAGradientLayer?
@@ -408,7 +408,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func accessibilityChildren() -> [Any]? {
         if props["accessibilityElementsHidden"] == "true" || accessibilityHiddenWritten || held { return [] }
         if semanticTag == "table", let native = presenter?.dataTables.native(self) { return childNodes.filter { $0.semanticTag == "caption" } + [native as NSView] }
-        if actsAsButton { return withAtoms(controlAccessibilityChildren()) }
+        if actsAsButton || isReorderAccessibilityButton { return withAtoms(controlAccessibilityChildren()) }
         return props["accessibilityRole"] == "img" || rangeRole != nil ? nil : withAtoms(textAccessibilityChildren() ?? inDrawnOrder(exposed(super.accessibilityChildren())))
     }
     /// The viewport's projected children must point back to it. Otherwise
@@ -437,6 +437,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
     package override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         if attribute == .parent, let parent = dialogWebArea ?? modalAccessibilityParent { return parent }
+        if attribute == .role, let role = reorderAccessibilityRole { return role.rawValue }
         if attribute.rawValue == "AXLanguage" {
             let language = paragraphLanguage
             return language.isEmpty ? nil : language
@@ -446,8 +447,11 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// `aria-hidden` takes the node and its subtree off the tree, as the
     /// web's does (onboarding F16: a checkbox's visible label stayed exposed).
     package override func isAccessibilityElement() -> Bool {
-        accessibilityExposed && props["accessibilityElementsHidden"] != "true" && !held && (semanticTag != "table" || presenter?.dataTables.native(self) == nil) && super.isAccessibilityElement()
+        accessibilityExposed && props["accessibilityElementsHidden"] != "true" && !held && (semanticTag != "table" || presenter?.dataTables.native(self) == nil) && (super.isAccessibilityElement() || isReorderAccessibilityButton)
     }
+    /// A grouped grip's role, for AppKit's typed and legacy getters alike.
+    private var reorderAccessibilityRole: NSAccessibility.Role? { isReorderAccessibilityButton ? .button : nil }
+    package override func accessibilityRole() -> NSAccessibility.Role? { reorderAccessibilityRole ?? super.accessibilityRole() }
     /// Where an image source resolves, as a page resolves `src`: an `http(s)`
     /// URL as is; a relative path under the asset root (`EXACT_ASSETS`, else
     /// the current directory) and never outside it; anything else (`file:`,
@@ -855,15 +859,20 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // Each AppKit accessibility write posts a notification, changed or
         // not: write only what differs from the last write. The first form
         // sync establishes enabled/help/required (`Accessibility.swift`).
-        var ax = lastAccessibilityWrite
+        let last = lastAccessibilityWrite
+        var ax = last
         ax.enabled = !disabled && !ariaUnavailable
         ax.identifier = props["testId"]
         ax.label = props["accessibilityLabel"]
-        if ax != lastAccessibilityWrite {
-            let last = lastAccessibilityWrite
+        if ax.hasButtonName && !usesButtonName { ax.hasButtonName = false }
+        if ax != last {
             if ax.enabled != last.enabled { setAccessibilityEnabled(ax.enabled) }
             if ax.identifier != last.identifier { setAccessibilityIdentifier(ax.identifier) }
-            if ax.label != last.label { setAccessibilityLabel(ax.label); ax.text = nil }
+            if ax.label != last.label || ax.hasButtonName != last.hasButtonName {
+                if accessibilityLabel() != ax.label { setAccessibilityLabel(ax.label) }
+                ax.hasButtonName = false
+                ax.text = nil
+            }
             lastAccessibilityWrite = ax
         }
         updateTextAccessibility()

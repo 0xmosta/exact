@@ -17,7 +17,7 @@ extension NodeView {
         get {
             let said = super.accessibilityLabel
             if said?.isEmpty ?? true, isTableCellElement { return accessibleText }
-            guard said?.isEmpty ?? true, actsAsButton, !isNativeButton, authoredLabel == nil else { return said }
+            guard said?.isEmpty ?? true, actsAsButton || isReorderAccessibilityButton, !isNativeButton, authoredLabel == nil else { return said }
             return onlySymbol?.image?.accessibilityLabel ?? said
         }
         set { super.accessibilityLabel = newValue }
@@ -175,6 +175,12 @@ extension NodeView {
         let menuItem = false
         #endif
         return kind == "button" || (kind == "view" || kind == "native") && (["button", "link", "checkbox", "radio", "switch"].contains(props["accessibilityRole"] ?? "") || menuItem)
+    }
+    /// Named as a button is, by its label or else its content. A plain grip is
+    /// named whether or not its list takes its keys; a native button's control
+    /// is its accessibility element (LLP 1069.011 D4).
+    var usesButtonName: Bool {
+        (actsAsButton || props["accessibilityRole"] == "button" || isPlainReorderGrip) && !isNativeButton
     }
     /// ARIA's menu item roles, each AppKit's `AXMenuItem` (Core-AAM).
     static let menuItemRoles: Set<String> = ["menuitem", "menuitemcheckbox", "menuitemradio"]
@@ -579,7 +585,8 @@ extension NodeView {
                   declaresActions,
                   hasReferencedAction() || lastAccessibilityWrite.actionGroup {
             setAccessibilityElement(true)
-            if accessibilityRole() != .group { setAccessibilityRole(.group) }
+            // The stored role: both of this view's own getters answer button for a grip.
+            if super.accessibilityAttributeValue(.role) as? String != NSAccessibility.Role.group.rawValue { setAccessibilityRole(.group) }
             lastAccessibilityWrite.actionGroup = true
             let name = accessibleName
             if accessibilityLabel() != name { setAccessibilityLabel(name) }
@@ -843,7 +850,7 @@ extension Presenter {
     /// name is read from content.
     func prepareAccessibility(_ node: NodeView) -> Bool {
         guard node.livePoliteness == nil, node.props["autofocus"] != "true" else { return false }
-        guard !(node.actsAsButton || node.props["accessibilityRole"] == "button") || node.isNativeButton else { return false }
+        guard !node.usesButtonName else { return false }
         node.applyFormAccessibility()
         return true
     }
@@ -924,13 +931,14 @@ extension Presenter {
         }
         for node in nodes {
             node.applyFormAccessibility()
-            // A native button's control is its accessibility element (LLP 1069.011 D4).
-            if (node.actsAsButton || node.props["accessibilityRole"] == "button") && !node.isNativeButton {
+            if node.usesButtonName {
                 #if os(macOS)
                 let name = node.accessibleName
                 if node.accessibilityLabel() != name { node.setAccessibilityLabel(name) }
+                node.lastAccessibilityWrite.hasButtonName = true
                 #else
                 node.accessibilityLabel = node.accessibleName
+                node.a11yTouched = true
                 #endif
             }
             if let live = node.livePoliteness {

@@ -380,7 +380,7 @@ extension NodeView {
         func words(_ node: NodeView) -> Bool {
             node.childNodes.allSatisfy { child in
                 child.isParagraph ? (child.isAccessibilityElement || !child.accessibilityExposed) && child.headingLevel == nil
-                    : child.kind == "view" && !child.actsAsButton && child.props["accessibilityRole"] == nil && words(child)
+                    : child.kind == "view" && !child.actsAsButton && !child.isReorderAccessibilityButton && child.props["accessibilityRole"] == nil && words(child)
             }
         }
         return words(self)
@@ -390,9 +390,12 @@ extension NodeView {
         guard isTableCellElement else { return [] }
         return semanticTag == "th" ? [.staticText, .header] : .staticText
     }
+    private var derivedAccessibilityTraits: UIAccessibilityTraits {
+        tableCellTraits.union(isReorderAccessibilityButton ? .button : [])
+    }
     package override var accessibilityTraits: UIAccessibilityTraits {
-        get { super.accessibilityTraits.union(tableCellTraits) }
-        set { super.accessibilityTraits = newValue.subtracting(tableCellTraits) }
+        get { super.accessibilityTraits.union(derivedAccessibilityTraits) }
+        set { super.accessibilityTraits = newValue.subtracting(derivedAccessibilityTraits) }
     }
     /// A table's children as it draws them, when that is not as written:
     /// its `accessibilityElements`, so that VoiceOver and the containment

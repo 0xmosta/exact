@@ -80,6 +80,26 @@ package enum ReorderLink {
     package static var make: ((Presenter) -> any ReorderHosting)?
 }
 
+extension NodeView {
+    /// A box with a reorder target and neither an authored role nor a semantic tag.
+    var isPlainReorderGrip: Bool {
+        guard kind == "view", props["reorderFor"]?.isEmpty == false else { return false }
+        return props["accessibilityRole"] == nil && props["semanticTag"] == nil
+    }
+    /// A grouped grip that takes the keys is a button, as the web host gives it
+    /// `role="button"` (`group-glue.js`; LLP 1094 D9). Its handlers and its list
+    /// decide, which its own props do not say, so this is asked at each read.
+    /// A box with any semantic tag keeps that tag's semantics here even where
+    /// the web gives it a button role.
+    var isReorderAccessibilityButton: Bool {
+        guard isPlainReorderGrip, let presenter else { return false }
+        #if os(iOS)
+        if presenter.groupedLists?.reorderList(for: self) != nil { return false }
+        #endif
+        return presenter.reorders.takesKeys(self)
+    }
+}
+
 #if os(macOS)
 extension NodeView {
     /// A grouped grip's reorder actions (LLP 1094 D9).
