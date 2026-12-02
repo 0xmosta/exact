@@ -112,11 +112,13 @@ if (process.argv.includes('--stress-url')) {
 // since a row left over its ceiling or far under it attributes its growth to nobody. Three were raised that day for
 // what a plan with routes had linked in the week before, which D5.1 lists: the starter's entry by 11.6 KB, Caltrain's
 // by 15.8 KB and Caltrain's eager closure by 12.9 KB. Growth requires an explicit budget change, with its reason here.
+// The video player's two were raised by 47 B the same day: a root that says `resizes-content` links the fit to the
+// visual viewport, which scrolls the focused field into view above Safari's keys (`fitVisualViewport`).
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10621, eager: 10621 },
   starter: { target: 45 * 1024, entry: 56497, eager: 70343 },
   realworld: { target: 45 * 1024, entry: 68825, eager: 101235 },
-  'video-player': { target: 17 * 1024, entry: 34495, eager: 43314 },
+  'video-player': { target: 17 * 1024, entry: 34542, eager: 43361 },
   caltrain: { target: 25 * 1024, entry: 72386, eager: 110002 },
 };
 

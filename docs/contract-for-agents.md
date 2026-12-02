@@ -6649,7 +6649,9 @@ a root that says `resizes-content` takes the visual viewport's height while the
 page is unzoomed and the document does not scroll. While Safari's keys are up over
 such a root, its tab bar along the bottom is hidden, as the keys cover a tab bar on
 iOS, and the box above it ends at the keys; Chromium's resized page keeps the bar
-above them. `keyboardHeight` is 0 with no keyboard, and
+above them. When Safari's keys shorten such a root, the text field that has the
+focus is scrolled into view above them, unless it is there already.
+`keyboardHeight` is 0 with no keyboard, and
 on macOS, desktop Linux and Windows. On a native host it changes in
 the commit that shrinks the viewport, so `height + keyboardHeight` holds still
 while the keys move; on the web the sum moves with the keys.

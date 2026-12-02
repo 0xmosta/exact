@@ -516,6 +516,8 @@ const mediaChanged = (event) => {
   pageChanged();
   requestAnimationFrame(positionContexts);
 };
+// The root is fitted before the runner hears a resize, whose batch projects (`onVisualViewport`)
+onVisualViewport(syncViewportFit);
 addEventListener("resize", mediaChanged);
 onPreferences(mediaChanged);
 export const foldChanged = mediaChanged;
@@ -632,7 +634,6 @@ export function markScrollDocument() {
   host.pagePath = path;
   if (typeof syncDocumentScrollLock === "function") syncDocumentScrollLock(live);
 }
-onVisualViewport(syncViewportFit);
 host.sending = 0;
 // batches being applied: a dispatch run while another's applies (a focus it moved) is one deeper
 // LLP 1016: grants come from one whole-set parse; `unparsed` names why an

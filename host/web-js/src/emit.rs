@@ -323,6 +323,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     em.transforms = em.drag_targets(PropId::TransformDragFor);
     let top = Scope::default();
     let mut body = String::new();
+    viewport::fit(&mut em, sites.root as usize, &mut body);
     // The route table, and the router slot filled from the location before
     // any initializer (LLP 1038 D5).
     if let Some(slot) = plan.router {
@@ -506,7 +507,6 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         let owned = em.uses.rt("ownedTasks");
         let _ = write!(body, "{owned}();");
     }
-    viewport::fit(&mut em, sites.root as usize, &mut body);
     if document_scroll {
         body.push_str("$installDocumentScroll();");
     }

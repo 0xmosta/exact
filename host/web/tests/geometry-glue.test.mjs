@@ -4,6 +4,7 @@
 // of the window and the visual viewport: a rotation is one `exact_resize`
 // carrying the geometry, whichever event comes first, and the geometry alone
 // (the keys moving) is `exact_set_viewport_geometry` at the size already told.
+// The root is fitted before the runner hears either event (`onVisualViewport`).
 import { expect, test } from 'bun:test';
 import { hostFixtureFile as readFileSync, glueDeclarations } from './glue-fixture.mjs';
 import { parseSync } from 'rolldown/utils';
@@ -12,12 +13,12 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../glue.js', import.meta.url), 'utf8');
 const declarations = glueDeclarations(source, ['toldScreenReader', 'pageChanged', 'resizeRunner', 'mediaChanged']);
 const environment = readFileSync(new URL('../navigation/environment.js', import.meta.url), 'utf8');
-const orientation = glueDeclarations(environment, ['screenOrientation', 'orientationCode', 'onPreferences']);
+const orientation = glueDeclarations(environment, ['screenOrientation', 'orientationCode', 'onPreferences', 'onVisualViewport']);
 // Register the window, visual viewport and preference listeners as the page does.
 const registrations = parseSync('glue.js', source).program.body
   .filter(s => s.type === 'ExpressionStatement')
   .map(s => source.slice(s.start, s.end))
-  .filter(text => /addEventListener\("resize"|^onPreferences\(/.test(text));
+  .filter(text => /addEventListener\("resize"|^onPreferences\(|^onVisualViewport\(/.test(text));
 
 function page() {
   const calls = [], window = new EventTarget(), visualViewport = new EventTarget();
@@ -33,7 +34,7 @@ function page() {
       screenReaderCode: () => ['unknown', 'off', 'on'].indexOf(state.reader ?? 'unknown') },
     pageGeometry: () => JSON.stringify([[state.innerWidth > state.innerHeight ? 0 : 62, 0, 21, 0], [], 0]),
     writeIn: text => { calls.push(['write', text]); return text.length; },
-    incarnation: 1, syncViewportFit: () => {},
+    incarnation: 1, syncViewportFit: () => { calls.push(['fit']); },
     wasm: {
       exact_resize: (w, h, _now, _prefs, len) => { calls.push(['resize', w, h, len]); return state.refuse ? '{"ops":[],"error":"viewport: InvalidViewport"}' : '{}'; },
       exact_set_viewport_geometry: len => { calls.push(['geometry', state.innerWidth, state.innerHeight, len]); return '{}'; },
@@ -70,10 +71,20 @@ test('a screen-reader substitute reaches the viewport at the current size', () =
   }
 });
 
-const told = calls => calls.filter(c => c[0] !== 'write');
+const told = calls => calls.filter(c => c[0] !== 'write' && c[0] !== 'fit');
 
 test('the window glue registers its resize listeners', () => {
   expect(registrations.length).toBeGreaterThanOrEqual(2);
+});
+
+test('the root is fitted before the runner hears a resize of the window or of the visual viewport', () => {
+  const p = page();
+  for (const target of [p.window, p.visualViewport]) {
+    p.calls.length = 0;
+    p.rotate();
+    target.dispatchEvent(new Event('resize'));
+    expect(p.calls.map(c => c[0]).filter(op => op !== 'write').slice(0, 2)).toEqual(['fit', 'resize']);
+  }
 });
 
 test('a rotation is one exact_resize with its geometry, then nothing at the old size', () => {
