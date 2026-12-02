@@ -243,7 +243,7 @@ async function build(compiler, dir, file) {
 }
 
 // ---------------------------------------------------------------- one case
-async function drive(code, c, hostSources, css = '') {
+async function drive(script, c, hostSources, css = '') {
   const document = createDocument(css);
   const hiddenClasses = new Set();
   for (const rule of css.matchAll(/\.([\w-]+)\{([^}]+)\}/g)) {
@@ -298,7 +298,7 @@ async function drive(code, c, hostSources, css = '') {
     return Math[f](x);
   };
   ctx.__trig = { sin: x => answer('sin', x), cos: x => answer('cos', x) };
-  vm.runInContext(code, ctx, { filename: 'app.js' });
+  script.runInContext(ctx);
   const { app, names, types, data, journal, clock, advance, advanceBeforeInput, Hosts, Mutations, Sounds, Resources, sourceChanged, commit } = ctx.__drive;
   const notes = [];
   // The runner's transcript answers every call; one it never made is a divergence.
@@ -543,14 +543,14 @@ if (import.meta.main && process.argv[2] === '--prepare') {
   installDOM();
   const batch = JSON.parse(readFileSync(process.argv[2], 'utf8'));
   const programs = new Map(batch.programs.map(p => [p.file, p]));
-  // A program's bundle and sheet, read at its first case.
-  const loaded = p => p.loaded ??= { code: readFileSync(p.bundle, 'utf8'), css: readFileSync(p.css, 'utf8') };
+  // A program's bundle, compiled at its first case for every context that runs it, and its sheet.
+  const loaded = p => p.loaded ??= { script: new vm.Script(readFileSync(p.bundle, 'utf8'), { filename: 'app.js' }), css: readFileSync(p.css, 'utf8') };
   for (const c of batch.cases) {
     let result;
     try {
       const p = programs.get(c.file);
       if (p.bundle === undefined) result = p.outside !== undefined ? { outside: p.outside } : { error: p.error };
-      else result = await drive(loaded(p).code, c, c.hostSources, loaded(p).css);
+      else result = await drive(loaded(p).script, c, c.hostSources, loaded(p).css);
     } catch (e) { result = { error: String(e?.stack ?? e) }; }
     process.stdout.write(JSON.stringify(result) + '\n');
   }
