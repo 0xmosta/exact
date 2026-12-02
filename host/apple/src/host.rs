@@ -8,6 +8,8 @@
 //! then emits changed frames and scroll content sizes; other presentation
 //! values follow. The mirror remembers what the presenter has been told.
 
+#[path = "host_intrinsics.rs"]
+mod intrinsics;
 #[path = "host_replies.rs"]
 mod replies;
 use crate::{batch::Batch, style};
@@ -1240,42 +1242,6 @@ impl<D: DataSource> Host<D> {
         }
         let error = a.error.map(|e| format!("{e:?}"));
         self.in_inert_entry(|host| host.commit(&a.receipts, error))
-    }
-
-    /// An image loaded: its intrinsic size, in points (`None` when it failed
-    /// or was cleared). Lays out again; the batch carries the frames that
-    /// moved — the image's, and everything its size pushed.
-    pub fn set_intrinsic(&mut self, view: ViewId, size: Option<(f32, f32)>) -> String {
-        self.presence.unauthored = true;
-        self.height_targets_dirty = true;
-        let mut batch = Batch::new();
-        batch.controls = self.option_part(view);
-        let error = match self.runner.kernel_mut().set_intrinsic_size(view, size) {
-            Ok(()) => self.layout_resized(view, &mut batch).err(),
-            Err(e) => Some(format!("intrinsic: {e:?}")),
-        };
-        self.finish(batch, error)
-    }
-
-    /// Several images' intrinsic sizes at once — the symbols a batch just
-    /// created — under one layout. A refusal for one view (it is gone, or
-    /// not an image) leaves the others set and is the batch's error.
-    pub fn set_intrinsics(&mut self, sizes: &[(ViewId, Option<(f32, f32)>)]) -> String {
-        self.presence.unauthored = true;
-        self.height_targets_dirty = true;
-        let mut batch = Batch::new();
-        let mut error = None;
-        for &(view, size) in sizes {
-            batch.controls |= self.option_part(view);
-            if let Err(e) = self.runner.kernel_mut().set_intrinsic_size(view, size) {
-                error.get_or_insert(format!("intrinsic: {e:?}"));
-            }
-            self.inline_image_resized(view, &mut batch);
-        }
-        if let Err(e) = self.layout(&mut batch) {
-            error.get_or_insert(e);
-        }
-        self.finish(batch, error)
     }
 
     /// The viewport changed: lay out again; the batch carries the frames

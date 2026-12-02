@@ -44,11 +44,13 @@ impl Kernel {
     /// minimum (LLP 1059); a form control takes it as its size, with no ratio
     /// (LLP 1069.001 D3), as does a native module (LLP 1024 D4). A column header
     /// takes its native header cell’s dimensions as its automatic minimum.
+    /// Returns whether the next layout owes the report anything: not for a
+    /// size the view has already, nor for a symbol the kernel measures itself.
     pub fn set_intrinsic_size(
         &mut self,
         view: ViewId,
         size: Option<(f32, f32)>,
-    ) -> Result<(), KernelError> {
+    ) -> Result<bool, KernelError> {
         let slot = self
             .arena
             .slot_of(view)
@@ -64,9 +66,10 @@ impl Kernel {
                     if now.is_some() {
                         self.mark_reported(slot, size);
                     }
+                    return Ok(true);
                 }
             }
-            return Ok(());
+            return Ok(false);
         }
         let tablist = matches!(
             self.arena
@@ -94,7 +97,7 @@ impl Kernel {
             }
         }
         if self.measures_symbol(slot) {
-            return Ok(());
+            return Ok(false);
         }
         if size.is_none() {
             self.mark_withdrawn(slot);
@@ -102,11 +105,11 @@ impl Kernel {
         self.note_mark_report(slot, size);
         if size.is_some_and(|size| self.mark_reported(slot, size)) {
             self.arena.set_intrinsic(slot, size);
-            return Ok(());
+            return Ok(false);
         }
         self.arena.set_intrinsic(slot, size);
         self.intrinsic_changed(slot);
-        Ok(())
+        Ok(true)
     }
 
     /// A host reported `size` for `slot`. A mark with no size of its own yet

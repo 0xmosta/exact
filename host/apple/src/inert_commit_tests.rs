@@ -3,7 +3,7 @@
 //! benchmark six in ten such commits did a whole layout for nothing (LLP
 //! 1167). A commit that changed something, a layout owed, and every other
 //! entry (the viewport, the insets, the preferences, the text size, an
-//! intrinsic size) still lay out in full.
+//! intrinsic size that changed) still lay out in full.
 use super::*;
 use exact_kernel::MonospaceMeasurer;
 use exact_plan::Value;
@@ -224,7 +224,7 @@ fn the_scheme_never_lays_out() {
 }
 
 #[test]
-fn an_intrinsic_size_lays_out() {
+fn an_intrinsic_size_lays_out_and_the_same_size_again_does_not() {
     let mut host = boot();
     let k = host.runner.kernel();
     let id = k.node_by_key(k.find_by_test_id("image")[0]).unwrap().id;
@@ -232,6 +232,13 @@ fn an_intrinsic_size_lays_out() {
     let batch = host.set_intrinsic(id, Some((30.0, 20.0)));
     assert!(batch.contains("\"error\":null"), "{batch}");
     assert!(host.layout_calls > layouts);
+    // The same size again, alone or among others, lays nothing out
+    let layouts = host.layout_calls;
+    let batch = host.set_intrinsic(id, Some((30.0, 20.0)));
+    assert!(batch.contains("\"error\":null"), "{batch}");
+    let batch = host.set_intrinsics(&[(id, Some((30.0, 20.0)))]);
+    assert!(batch.contains("\"error\":null"), "{batch}");
+    assert_eq!(host.layout_calls, layouts, "{batch}");
 }
 
 #[test]

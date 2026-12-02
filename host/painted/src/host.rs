@@ -1041,13 +1041,8 @@ impl<D: DataSource> Host<D> {
         let mut error = None;
         let mut changed = false;
         for (view, size) in sizes {
-            let kernel = self.runner.kernel_mut();
-            let before = kernel
-                .arena()
-                .slot_of(view)
-                .map(|slot| kernel.arena().intrinsic(slot));
-            match kernel.set_intrinsic_size(view, size) {
-                Ok(()) => changed |= before != Some(size),
+            match self.runner.kernel_mut().set_intrinsic_size(view, size) {
+                Ok(owed) => changed |= owed,
                 Err(e) => error = error.or(Some(format!("intrinsic: {e:?}"))),
             }
         }

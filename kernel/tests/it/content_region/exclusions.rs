@@ -299,9 +299,10 @@ fn shell_exclusions_preserve_unrelated(change: usize) {
                     )
                     .unwrap();
                 }
-                1 => k
-                    .set_intrinsic_size(8, Some((if pending { 30. } else { 20. }, 20.)))
-                    .unwrap(),
+                1 => {
+                    k.set_intrinsic_size(8, Some((if pending { 30. } else { 20. }, 20.)))
+                        .unwrap();
+                }
                 _ => {
                     k.apply(
                         0,

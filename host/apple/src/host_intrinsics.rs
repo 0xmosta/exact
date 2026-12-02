@@ -1,0 +1,51 @@
+//! The natural sizes a host reports for the views it draws: a loaded image, a symbol, a native control.
+use super::*;
+
+impl<D: DataSource> Host<D> {
+    /// An image loaded: its intrinsic size, in points (`None` when it failed
+    /// or was cleared). Lays out again; the batch carries the frames that
+    /// moved — the image's, and everything its size pushed. A size the
+    /// kernel has already lays out only what is owed (`inert_layout`).
+    pub fn set_intrinsic(&mut self, view: ViewId, size: Option<(f32, f32)>) -> String {
+        self.presence.unauthored = true;
+        self.height_targets_dirty = true;
+        let mut batch = Batch::new();
+        batch.controls = self.option_part(view);
+        let error = match self.runner.kernel_mut().set_intrinsic_size(view, size) {
+            Ok(true) => self.layout_resized(view, &mut batch).err(),
+            Ok(false) => self.inert_layout(&mut batch, false).err(),
+            Err(e) => Some(format!("intrinsic: {e:?}")),
+        };
+        self.finish(batch, error)
+    }
+
+    /// Several images' intrinsic sizes at once — the symbols a batch just
+    /// created — under one layout. A refusal for one view (it is gone, or
+    /// not an image) leaves the others set and is the batch's error. Sizes
+    /// the kernel has already (a symbol it measured in the layout that placed
+    /// it) lay out only what is owed (`inert_layout`).
+    pub fn set_intrinsics(&mut self, sizes: &[(ViewId, Option<(f32, f32)>)]) -> String {
+        self.presence.unauthored = true;
+        self.height_targets_dirty = true;
+        let mut batch = Batch::new();
+        let mut error = None;
+        let mut owed = false;
+        for &(view, size) in sizes {
+            batch.controls |= self.option_part(view);
+            match self.runner.kernel_mut().set_intrinsic_size(view, size) {
+                Ok(changed) => owed |= changed,
+                Err(e) => drop(error.get_or_insert(format!("intrinsic: {e:?}"))),
+            }
+            self.inline_image_resized(view, &mut batch);
+        }
+        let laid = if owed {
+            self.layout(&mut batch)
+        } else {
+            self.inert_layout(&mut batch, false)
+        };
+        if let Err(e) = laid {
+            error.get_or_insert(e);
+        }
+        self.finish(batch, error)
+    }
+}

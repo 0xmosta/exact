@@ -203,8 +203,12 @@ fn a_host_that_cannot_measure_keeps_the_reported_size() {
         (0.0, 0.0),
         "nothing until the view reports"
     );
-    kernel.set_intrinsic_size(2, Some((18.0, 17.0))).unwrap();
+    assert!(kernel.set_intrinsic_size(2, Some((18.0, 17.0))).unwrap());
     assert_eq!(size(&mut kernel), (18.0, 17.0));
+    assert!(
+        !kernel.set_intrinsic_size(2, Some((18.0, 17.0))).unwrap(),
+        "the same size again owes the layout nothing"
+    );
     // The reference measurer measures no symbol
     let mut kernel = tree(
         Box::new(MonospaceMeasurer::default()),
@@ -221,6 +225,10 @@ fn a_measured_symbol_is_its_own_size_whatever_a_host_reported() {
     let (measurer, _) = symbols();
     let mut kernel = tree(measurer, "symbol:sf/gear", 20.0);
     kernel.set_intrinsic_size(2, Some((99.0, 99.0))).unwrap();
+    assert_eq!(size(&mut kernel), (24.0, 20.0));
+    // Once measured, a host's report of it owes the layout nothing, as a view reports its symbol's size after the batch
+    assert!(!kernel.set_intrinsic_size(2, Some((24.0, 20.0))).unwrap());
+    assert!(!kernel.set_intrinsic_size(2, Some((99.0, 99.0))).unwrap());
     assert_eq!(size(&mut kernel), (24.0, 20.0));
     // A picture is its host's to size: the last box until it reports
     kernel
