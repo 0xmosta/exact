@@ -165,6 +165,9 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
     Out.push(...(data.thrown?.() ?? []));
     throw e;
   }
+  // A ticket hears its answer only once its commit stands (request-send.js `send`); the rejection of one a refused
+  // commit let go is no page error.
+  a?.promise?.then(undefined, () => {});
   // (a reaped build's lazy chunk fails here: the page loads again, generation-reload.js)
   return a && a.then
     ? (a.then(undefined, e => globalThis.exact?.generationGone?.(e)), { promise: a, call: a.call, madeBy: a.call })
