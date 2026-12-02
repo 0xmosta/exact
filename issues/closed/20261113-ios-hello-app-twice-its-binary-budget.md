@@ -377,7 +377,7 @@ drag of the scroller's knob as a scroll that mounts the blocks it reaches.
 **The suites.** The gate passes (29.8 s). Production iOS, the all-linked development iOS build, tvOS and production
 macOS build. The reload tests, the runner (963), the Apple host (608), the kernel (662) and the production link
 test pass. The whole Mac and iOS XCTest suites ran, and every failure was rerun and compared with 02639b8ea,
-where the cuts began: none is one of these moves', and QUEUE.md names each with the commit it starts at.
+where the cuts began: none is one of these moves', and QUEUE.md named each with the commit it starts at.
 
 **The list engine's seam.** `bun scripts/metrics.mjs --scaling` at 3fd3821cb, before the seam, and at main, three
 runs each on an idle x86-64 Linux box: reorder, bump and topology at 300, 3,000 and 10,000 rows are within 3 % in

@@ -760,12 +760,12 @@ try {
     check(inside, `the aurora's title ${JSON.stringify(title)} is not inside the aurora ${JSON.stringify(aurora)}`);
   }
 
-  // 7. The journal: a boot, the presses, the change, the timers — no refusal,
-  // no host error.
+  // 7. The journal: a boot, the presses, the change, the timers — no refusal, no host error.
+  // The boot's line follows what the boot itself says: its asks, its kept answers.
   journal ??= await s.logs();
   const logs = await s.logs();
   const lines = [...journal.lines, ...logs.lines];
-  check(lines[0]?.includes('boot: '), 'no boot line in the journal');
+  check(lines.some((l) => /^t=\S+ boot: \d+ nodes, epoch \d+/.test(l)), `no boot line in the journal, which opens ${JSON.stringify(lines.slice(0, 3))}`);
   check(journal.dropped === 0 && logs.dropped === 0, 'the journal ring dropped lines in a short run');
   const bad = lines.filter((l) => /refused|poisoned/.test(l));
   check(bad.length === 0, 'refusals in the journal:\n    ' + bad.join('\n    '));
