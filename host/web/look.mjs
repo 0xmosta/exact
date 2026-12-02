@@ -44,7 +44,8 @@ export function withInterfaceStyle(shell, style) {
 /** The head's `<meta name="color-scheme">` for a fixed `style`; nothing for none. */
 export const colorSchemeMeta = (style) => (style ? `<meta name="color-scheme" content="${style}">\n` : '');
 
-/** Restore the app's stored scheme before the runtime or the first paint. */
+/** The head's inline script: it marks the page with its primary pointer (`data-exact-input`, which the hover looks
+ * read; input-glue.js) and restores the app's stored scheme, both before the document has an element to restyle. */
 export const schemeHead = (key, { development = false, wasm = false } = {}) => `${key ? `<meta name="exact-scheme" content="${key}"${development ? ' data-development' : ''}${wasm ? ' data-wasm' : ''}>\n` : ''}<script data-exact-scheme>${readFileSync(new URL('./scheme.js', import.meta.url), 'utf8').trimEnd()}</script>\n`;
 
 /** The manifest's launch colour in each scheme it names one for (`schemeColours`, LLP 1163 D2), until the app paints

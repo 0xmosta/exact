@@ -885,14 +885,15 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   };
   // In the page: under `root`, through any shadow root's host.
   const inPage = (el) => { while (el && !root.contains(el)) el = el.getRootNode?.().host; return !!el; };
-  // The pointer last used, as `data-exact-input` on the page, which every hover look reads (neutral.css, looks.rs): a
-  // finger's tap leaves the browser's `:hover` on what it touched, which no platform shows. Writing the mark restyles
-  // the whole page, so a finger's is written as it lifts, before the `:hover` its tap leaves, and not as it lands,
-  // where the restyle would hold up the scroll the finger may start. The page starts with its primary pointer's.
+  // Whether the pointer last used was a finger, as `data-exact-input` on the page, which every hover look reads
+  // (neutral.css, looks.rs): a tap leaves the browser's `:hover` on what it touched, which no platform shows. Any write
+  // of the mark restyles the whole page, so the head writes the primary pointer's before the document has an element
+  // (scheme.js), a pointer writes only a change of it, and a finger writes as it lifts, before the `:hover` its tap
+  // leaves, and not as it lands, where the restyle would hold up the scroll the finger may start.
   const canHover = STATE_LOOKS && matchMedia("(any-hover: hover)"), html = document.documentElement;
   html.dataset.exactInput ??= matchMedia("(pointer: coarse)").matches ? "touch" : "mouse";
   const touching = () => html.dataset.exactInput === "touch";
-  const used = e => { if (html.dataset.exactInput !== e.pointerType) html.dataset.exactInput = e.pointerType; };
+  const used = e => { if (touching() !== (e.pointerType === "touch")) html.dataset.exactInput = e.pointerType; };
   for (const type of ["pointerover", "pointerdown", "pointermove"]) addEventListener(type, e => { if (e.pointerType !== "touch") used(e); }, true);
   for (const type of ["pointerup", "pointercancel"]) addEventListener(type, e => { if (e.pointerType === "touch") used(e); }, true);
   // The focused node's `:focus-visible` as last seen: a focus look's edge is its flipping. (`:hover` can't be read

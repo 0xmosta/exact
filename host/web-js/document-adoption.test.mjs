@@ -54,7 +54,8 @@ component Page
 
 // Installed before the page's scripts: watches the served document from the end of parsing, which is before the
 // runtime starts, and counts each write by its kind (an attribute's name, a node put in or taken out, a text).
-// `#exact-root` itself is the shell's, and the runtime marks its boot there.
+// `#exact-root` itself is the shell's, and the runtime marks its boot there. A write of `<html>`'s pointer mark
+// restyles every element (input-glue.js), so those are counted too, and the mark the head gave is kept.
 function watch() {
   const name = n => n.nodeType === 8 ? '<!---->' : n.nodeType === 3 ? '#text' : `<${n.localName}>`;
   const writes = globalThis.__writes = {}, count = kind => { writes[kind] = (writes[kind] ?? 0) + 1; };
@@ -62,6 +63,8 @@ function watch() {
     if (document.readyState !== 'interactive') return;
     const root = document.getElementById('exact-root');
     globalThis.__startedBefore = !!globalThis.exact?.ready;
+    globalThis.__input = { served: document.documentElement.dataset.exactInput ?? null, writes: 0 };
+    new MutationObserver(records => { __input.writes += records.length; }).observe(document.documentElement, { attributeFilter: ['data-exact-input'] });
     new MutationObserver(records => {
       for (const m of records) {
         if (m.type === 'attributes') { if (m.target !== root && m.target.getAttribute(m.attributeName) !== m.oldValue) count(m.attributeName); }
@@ -104,6 +107,18 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       const seen = await page.evaluate(() => ({ startedBefore: __startedBefore, writes: __writes }));
       expect([how, seen, await page.evaluate(focused)]).toEqual([how, { startedBefore: false, writes: LEFT[how][1] }, 'field']);
+      // The pointer mark is on the page before its first element, and only a change between a finger and any other
+      // pointer writes it: a finger's lift, which also shows the input piece has loaded, then a mouse, and no pen.
+      const cdp = await page.context().newCDPSession(page), at = { x: 380, y: 590 };
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+      const mark = () => page.evaluate(() => document.documentElement.dataset.exactInput);
+      for (const until = Date.now() + 10000; await mark() !== 'touch' && Date.now() < until;) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      }
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, x: 370, pointerType: 'pen' });
+      expect([how, await page.evaluate(() => __input), await mark()]).toEqual([how, { served: 'mouse', writes: 2 }, 'mouse']);
     } finally { await browser.close(); server.stop(true); }
   }, {}, {}, how);
 }, 240000);
