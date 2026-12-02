@@ -57,11 +57,11 @@ import { guardFlags } from './help.mjs';
 import { holderOf } from './port-lock.mjs';
 import { selectBackendOrigin } from '../js/bake/src/typescript.mjs';
 import { contractVerify, semanticsSummary } from './verify-semantics.mjs';
+import { rustVerify } from './verify-rust.mjs';
 import { axGroup, byRule, FIRST, firstGrounds, groups, launchNotes, placesOf, RELAUNCH, ruleOf, largeRemedy, iosNavigationContent, iosTabBar } from './verify-findings.mjs';
 import { cargoDiagnosticFilter } from './cargo-check.mjs';
 import { duoLeg, resolveDuoChoice, startParallelDuo } from './verify-duo.mjs';
 export { byRule, groups, ruleOf, largeRemedy };
-
 import { serverModules } from './app-imports.mjs';
 import { appServer, answering, heldLine, serverRun, startServer, whenEnded } from './app-server.mjs';
 export { appServer, answering, driveServer, heldLine, onThisMachine, recordedServerAddress, serverChoice, serverRun, serverUrl, startServer, withAppServer } from './app-server.mjs';
@@ -1477,21 +1477,21 @@ async function main(argv) {
   if (backend >= 0) { selectBackendOrigin(args[backend + 1]); args.splice(backend, 2); }
   const { resolveApp } = await import('./app.mjs');
   const app = resolveApp(args.includes('--app') ? args[args.indexOf('--app') + 1] : undefined);
-  const semantics = contractVerify(app, json);
+  const semantics = contractVerify(app, json), rust = rustVerify(app, { strict: args.includes('--strict') });
   let device = null, code, refused = false, verdict = null;
   try { code = await deviceMain(args, result => { device = result; }, (exit) => { refused = true; return exit; }, line => { verdict = line; }); }
   catch (e) { code = 1; device = { error: e.message, exit: 1 }; if (!json) console.error(`verify: ${e.message}`); }
-  if (refused) { semantics.stop(); if (json && device) console.log(JSON.stringify(device)); return code; }
-  const done = await semantics.done;
-  const exit = code || done.exit;
-  if (json) { console.log(JSON.stringify({ ...device, semantics: { exit: done.exit, output: done.output }, exit })); return exit; }
+  if (refused) { semantics.stop(); rust.stop(); if (json && device) console.log(JSON.stringify(device)); return code; }
+  const [done, rustDone] = await Promise.all([semantics.done, rust.done]);
+  const exit = code || done.exit || (rustDone?.exit ?? 0);
+  if (json) { console.log(JSON.stringify({ ...device, semantics: { exit: done.exit, output: done.output }, ...(rustDone ? { rust: rustDone.json } : {}), exit })); return exit; }
   const kept = resolve(app.dir, '.exact', 'verify', 'properties.txt');
   mkdirSync(dirname(kept), { recursive: true });
   writeFileSync(kept, `${done.output}${done.errors}`);
-  const listed = relative(process.cwd(), kept);
-  const [summary, ...details] = semanticsSummary(done, listed.startsWith('..') ? kept : listed);
+  const listed = relative(process.cwd(), kept), [summary, ...details] = semanticsSummary(done, listed.startsWith('..') ? kept : listed);
+  if (rustDone?.lines?.length) console.log(rustDone.lines.join('\n'));
   if (details.length) console.log(details.join('\n'));
-  console.log(verdict ? `${verdict}; ${summary}` : summary);
+  console.log([verdict, summary, rustDone?.summary].filter(Boolean).join('; '));
   return exit;
 }
 

@@ -1,0 +1,207 @@
+// Formatting, clippy and unit tests for an app's own Rust crates (such as `data/` and `gpu/`),
+// run automatically by `verify` and strictly on demand by `bun exact.mjs test rust` (#2696).
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { basename, relative, resolve } from 'node:path';
+import process from 'node:process';
+import { HOST_CRATES, appCrates, cargoDiagnosticFilter, cargoEnvironment, cargoOnPath, gpuShellsDir, shellsDir } from './cargo-check.mjs';
+import { ensureGpuShells, ensureShells } from './app-shells.mjs';
+import { OFFLINE_MISSING } from './filesystem.mjs';
+
+/** The app's own authored Rust crates (such as `data/` or `gpu/`), excluding generated/host shell crates. */
+export function ownRustCrates(appDir) {
+  return appCrates(appDir).filter((crate) => crate.name && !HOST_CRATES.includes(basename(crate.dir)));
+}
+
+/** Group an app's own Rust crates by the Cargo workspace manifest that builds them, ensuring generated workspaces exist. */
+export function rustWorkspaces(app, crates = ownRustCrates(app.dir)) {
+  const groups = new Map();
+  let ensuredHost = false, ensuredGpu = false;
+  for (const crate of crates) {
+    let manifest;
+    if (crate.joins === 'host') {
+      if (!ensuredHost) { ensureShells(app.dir, app.manifest, app.name); ensuredHost = true; }
+      manifest = resolve(shellsDir(app.dir), 'Cargo.toml');
+    } else if (crate.joins === 'gpu') {
+      if (!ensuredGpu) { ensureGpuShells(app.dir, app.name); ensuredGpu = true; }
+      manifest = resolve(gpuShellsDir(app.dir), 'Cargo.toml');
+    } else if (app.workspace && existsSync(resolve(app.workspace, 'Cargo.toml'))) {
+      manifest = resolve(app.workspace, 'Cargo.toml');
+    } else {
+      manifest = crate.manifest;
+    }
+    const list = groups.get(manifest) ?? [];
+    list.push(crate);
+    groups.set(manifest, list);
+  }
+  return [...groups.entries()].map(([manifest, list]) => ({ manifest, cwd: resolve(manifest, '..'), crates: list }));
+}
+
+function cargoEnv() {
+  const env = cargoEnvironment(process.env);
+  cargoOnPath(env);
+  return env;
+}
+
+const pkgFlags = (crates) => crates.flatMap((c) => ['-p', c.name]);
+const clipLines = (text, max = 16) => {
+  const lines = String(text ?? '').trim().split(/\r?\n/).filter((l) => l.trim());
+  return lines.length > max ? [...lines.slice(0, max), `… (${lines.length - max} more lines)`] : lines;
+};
+
+function spawnAsync(command, args, { cwd, env, active }) {
+  return new Promise((done) => {
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    active.add(child);
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', (error) => { active.delete(child); done({ status: 1, stdout, stderr: error.message }); });
+    child.on('close', (code, signal) => { active.delete(child); done({ status: signal ? 1 : (code ?? 1), stdout, stderr }); });
+  });
+}
+
+async function runCargoAsync(args, { cwd, env, active, offline = true }) {
+  let result = await spawnAsync('cargo', args, { cwd, env, active });
+  if (offline && result.status !== 0 && OFFLINE_MISSING.test(result.stderr)) {
+    const fetched = await spawnAsync('cargo', ['fetch', '--locked'], { cwd, env, active });
+    if (fetched.status === 0) result = await spawnAsync('cargo', args, { cwd, env, active });
+  }
+  return result;
+}
+
+function missingComponent(name, output) {
+  if (/no such command:|not installed for the toolchain|component.*not installed/i.test(output)) {
+    return `${name} is not installed (run \`rustup component add ${name === 'fmt' ? 'rustfmt' : 'clippy'}\`)`;
+  }
+  return null;
+}
+
+/** Run `cargo fmt --check`, `cargo clippy`, and `cargo test` asynchronously for an app's own Rust crates during `verify`. */
+export function rustVerify(app, { strict = false } = {}) {
+  const crates = ownRustCrates(app.dir);
+  if (!crates.length) return { done: Promise.resolve(null), stop() {} };
+  const active = new Set();
+  let stopped = false;
+  const done = (async () => {
+    const env = cargoEnv();
+    const groups = rustWorkspaces(app, crates);
+    const names = crates.map((c) => c.name);
+    const fmt = { ok: true, output: '', fix: [] };
+    const clippy = { ok: true, output: '' };
+    const test = { ok: true, output: '' };
+    for (const group of groups) {
+      if (stopped) break;
+      const pkgs = pkgFlags(group.crates);
+      const rel = relative(app.dir, group.manifest);
+      const manifestArg = ['--manifest-path', group.manifest];
+      const f = await runCargoAsync(['fmt', ...manifestArg, ...pkgs, '--', '--check'], { cwd: group.cwd, env, active, offline: false });
+      if (f.status !== 0) {
+        fmt.ok = false;
+        const why = missingComponent('fmt', f.stderr) ?? `${f.stdout}${f.stderr}`.trim();
+        fmt.output += `${fmt.output ? '\n' : ''}${why}`;
+        if (!missingComponent('fmt', f.stderr)) fmt.fix.push(`cargo fmt --manifest-path ${rel} ${pkgs.join(' ')}`);
+      }
+      if (stopped) break;
+      const c = await runCargoAsync(['clippy', '--offline', '--locked', '--all-targets', ...manifestArg, ...pkgs, '--', '-D', 'warnings'], { cwd: group.cwd, env, active });
+      if (c.status !== 0) {
+        clippy.ok = false;
+        const err = filterCargo(c.stderr);
+        const why = missingComponent('clippy', err) ?? `${err}${c.stdout}`.trim();
+        clippy.output += `${clippy.output ? '\n' : ''}${why}`;
+      }
+      if (stopped) break;
+      const t = await runCargoAsync(['test', '--offline', '--locked', '--no-fail-fast', ...manifestArg, ...pkgs], { cwd: group.cwd, env, active });
+      if (t.status !== 0) {
+        test.ok = false;
+        test.output += `${test.output ? '\n' : ''}${t.stdout}${filterCargo(t.stderr)}`.trim();
+      }
+    }
+    const problems = Number(!fmt.ok) + Number(!clippy.ok) + Number(!test.ok);
+    const lines = [];
+    if (!test.ok) lines.push(`rust test (${names.join(', ')}): FAIL`, ...clipLines(test.output).map((l) => `  ${l}`));
+    if (!clippy.ok) lines.push(`rust clippy (${names.join(', ')}): warnings`, ...clipLines(clippy.output).map((l) => `  ${l}`));
+    if (!fmt.ok) {
+      lines.push(`rust fmt (${names.join(', ')}): unformatted${fmt.fix.length ? ` (fix: ${fmt.fix.join(' && ')})` : ''}`,
+        ...clipLines(fmt.output, 10).map((l) => `  ${l}`));
+    }
+    const bad = [!test.ok && 'tests failed', !clippy.ok && 'clippy warnings', !fmt.ok && 'unformatted'].filter(Boolean);
+    const summary = bad.length ? `rust (${names.join(', ')}): ${bad.join(', ')}` : `rust (${names.join(', ')}): clean`;
+    const exit = !test.ok || (strict && problems > 0) ? 1 : 0;
+    return {
+      crates: names, fmt, clippy, test, problems, exit, lines, summary,
+      json: { crates: names, fmt: { ok: fmt.ok, output: fmt.output }, clippy: { ok: clippy.ok, output: clippy.output }, test: { ok: test.ok, output: test.output }, problems, exit },
+    };
+  })();
+  return {
+    done,
+    stop() {
+      stopped = true;
+      for (const child of active) try { child.kill('SIGTERM'); } catch {}
+    },
+  };
+}
+
+function filterCargo(text) {
+  let out = '';
+  const filter = cargoDiagnosticFilter((chunk) => { out += chunk; });
+  filter.write(String(text ?? ''));
+  filter.end();
+  return out;
+}
+
+function runCargoSync(args, { cwd, env, offline = true }) {
+  let result = spawnSync('cargo', args, { cwd, env, stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8' });
+  const stderr = filterCargo(result.stderr);
+  if (stderr) process.stderr.write(stderr);
+  if (offline && result.status !== 0 && OFFLINE_MISSING.test(result.stderr ?? '')) {
+    console.error('test rust: fetching missing locked Cargo sources (cargo fetch --locked)');
+    const fetched = spawnSync('cargo', ['fetch', '--locked'], { cwd, env, stdio: ['ignore', 'inherit', 'inherit'] });
+    if (fetched.status === 0) {
+      result = spawnSync('cargo', args, { cwd, env, stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8' });
+      const retryErr = filterCargo(result.stderr);
+      if (retryErr) process.stderr.write(retryErr);
+    }
+  }
+  return result;
+}
+
+/** Strict CLI runner for `bun exact.mjs test rust [cargo-test-args…]`: fmt --check, clippy -D warnings, cargo test. */
+export async function runTestRust(appDir, extraArgs = []) {
+  const { resolveApp } = await import('./app.mjs');
+  const app = resolveApp(appDir);
+  const crates = ownRustCrates(app.dir);
+  if (!crates.length) {
+    console.error(`test rust: no authored Rust crates found under ${app.dir}`);
+    return 2;
+  }
+  const env = cargoEnv();
+  const groups = rustWorkspaces(app, crates);
+  let exit = 0;
+  for (const group of groups) {
+    const pkgs = pkgFlags(group.crates);
+    const names = group.crates.map((c) => c.name).join(', ');
+    const rel = relative(app.dir, group.manifest);
+    const manifestArg = ['--manifest-path', group.manifest];
+    console.error(`test rust (${names}): cargo fmt --check`);
+    const fmt = spawnSync('cargo', ['fmt', ...manifestArg, ...pkgs, '--', '--check'], { cwd: group.cwd, env, stdio: 'inherit' });
+    if (fmt.status !== 0) {
+      console.error(`test rust (${names}): formatting differs; run \`cargo fmt --manifest-path ${rel} ${pkgs.join(' ')}\``);
+      exit = 1;
+    }
+    console.error(`test rust (${names}): cargo clippy --all-targets -- -D warnings`);
+    const clippy = runCargoSync(['clippy', '--offline', '--locked', '--all-targets', ...manifestArg, ...pkgs, '--', '-D', 'warnings'], { cwd: group.cwd, env });
+    if (clippy.status !== 0) exit = 1;
+    console.error(`test rust (${names}): cargo test --no-fail-fast`);
+    const test = runCargoSync(['test', '--offline', '--locked', '--no-fail-fast', ...manifestArg, ...pkgs, ...extraArgs], { cwd: group.cwd, env });
+    if (test.status !== 0) exit = 1;
+  }
+  return exit;
+}
+
+if (import.meta.main) {
+  const code = await runTestRust(process.env.EXACT_APP_DIR ?? process.cwd(), process.argv.slice(2));
+  process.exit(code);
+}

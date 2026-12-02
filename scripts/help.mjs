@@ -166,9 +166,9 @@ Ports    one HTTP port, on 127.0.0.1 (--lan: every interface). Runs in the foreg
     example: 'bun exact.mjs serve dist --port 3000',
   },
   test: {
-    line: 'run *.test.contract (or the files named) on a host app.json ships',
-    usage: 'bun exact.mjs test [web|ios|macos|linux|windows|android] [<file.test.contract>|<glob>]… [flags]',
-    common: ['test [web|ios] [<file>…] [--size <w>x<h>] [--sim <name>]'],
+    line: 'run *.test.contract on a shipped host, or test rust',
+    usage: 'bun exact.mjs test [web|ios|macos|linux|windows|android|rust] [<file.test.contract>|<glob>]… [flags]',
+    common: ['test [web|ios|rust] [<file>…] [--size <w>x<h>] [--sim <name>]'],
     flags: DRIVE.filter(naming(['--size', '--sim'], true)),
     more: [
       ['--test <file> · --only <pattern>', 'a test file, as a bare path or glob is · run only tests whose name contains this substring'],
@@ -188,7 +188,7 @@ Backend  start snapback4 dev on app.ts’s selected origin’s port first; check
 Lines    tap, type, expect text|tree|state|disabled|refusal, clock data|settle|+<ms>|until state …, reload, back, fail|pass
          fetch, answer fetch "<prefix>" with <status> [json], request: docs/recipes/tests.md;
          all: docs/contract-grammar.md "Authored tests".`,
-    bodyAll: `A phone's build is ios --device's; on macOS with multiple Apple teams, set EXACT_IDENTITY=- or DEVELOPMENT_TEAM=<team-id>. macOS and iOS simulator tests reuse the startup build check on reload. The next run checks edits.
+    bodyAll: `test rust runs fmt --check, clippy (-D warnings) and cargo test on own Rust crates. A phone's build is ios --device's; on macOS with multiple Apple teams, set EXACT_IDENTITY=- or DEVELOPMENT_TEAM=<team-id>. macOS and iOS simulator tests reuse the startup build check on reload. The next run checks edits.
 Ports    --port <n> or EXACT_PORT chooses the page’s port; otherwise web: headless Chrome over a pipe; the page on 127.0.0.1, each test at a
          port fixed by its own store's name (20000-47999).
          ${NATIVE_PORTS}`,

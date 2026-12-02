@@ -431,6 +431,12 @@ async function verbRun({ dir, name, game = false, commit = null, exact2, args },
   if (verb === 'agent' && rest.includes('--attach')) return log(spawnSync(process.execPath, [resolve(exact2, verbs.agent[0]), ...verbs.agent.slice(1), ...rest], {
     stdio: 'inherit', env: childEnv(),
   }).status ?? 1);
+  // `test rust`: format, clippy (-D warnings), and unit-test the app's own Rust crates without requiring a UI host (#2696).
+  if (verb === 'test' && rest[0] === 'rust' && !helpFlag) {
+    return log(spawnSync(process.execPath, [resolve(exact2, 'scripts/verify-rust.mjs'), ...rest.slice(1)], {
+      stdio: 'inherit', env: childEnv(),
+    }).status ?? 1);
+  }
   // A verb that builds the app bundles app.ts with rolldown from this checkout's node_modules (the web's build and
   // every native bake); without it Bun's auto-install spins silently instead of failing. A web drive of a site
   // already built (`--web-dist`, or a `--url` that is not a path: a path is the app's own, built first, as
