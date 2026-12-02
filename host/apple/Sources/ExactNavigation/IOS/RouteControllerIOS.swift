@@ -514,8 +514,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         let extent = CGSize(width: max(node.bounds.width, node.style["overflow_x"]?.string == "visible" || node.style["overflow_x"] == nil ? node.content.width : 0),
                             height: max(node.bounds.height, node.style["overflow_y"]?.string == "visible" || node.style["overflow_y"] == nil ? node.content.height : 0))
         // An axis the root does not scroll keeps its extent: CSS `overflow: hidden` still
-        // scrolls programmatically (a fragment, `scrollIntoView`). The person's drag
-        // cannot move it (`scrollViewDidScroll`).
+        // scrolls programmatically (a fragment, `scrollIntoView`). A person's scroll
+        // leaves it (`ScrollView.admitsPan`).
         let size = CGSize(width: max(allocation.width, node.frame.minX + extent.width), height: max(allocation.height, node.frame.minY + extent.height))
         if scroll.contentSize != size { scroll.contentSize = size }
         // Keep drawing under the keyboard while the content clears its occupied area
@@ -528,16 +528,12 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         keyboardInset.apply(overlap, to: scroll)
         if oldSize != scroll.bounds.size || oldContent != size || oldInset != scroll.contentInset {
             let offset = PixelGrid.offset(scroll.contentOffset, in: scroll)
-            if offset != scroll.contentOffset { scroll.contentOffset = offset }
+            if offset != scroll.contentOffset { ScrollView.writingOffset { scroll.contentOffset = offset } }
         }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard let scroll = contentViewport, scrollView === scroll, let presenter = host?.presenter else { return }
-        if let origin = dragOrigin {
-            let held = CGPoint(x: scroll.scrollsX ? scroll.contentOffset.x : origin.x, y: scroll.scrollsY ? scroll.contentOffset.y : origin.y)
-            if held != scroll.contentOffset { scroll.contentOffset = held; return }
-        }
         presenter.owners.publish()
         presenter.stickies.scrolled(node.id)
         #if os(iOS)
@@ -551,22 +547,22 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         node.repaintThrough()
     }
 
-    /// Where the person's drag of the page viewport began, until it comes to rest.
-    private var dragOrigin: CGPoint?
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         host?.presenter.scrollPump.dragBegan(scrollView)
-        if scrollView === contentViewport { dragOrigin = scrollView.contentOffset }
         #if os(iOS)
         host?.presenter.textSelection.scrollWillBeginDragging(scrollView)
         #endif
         host?.presenter.elementScrolls.userScrolled(scrollView)
         if let session = host?.presenter.session { session.frameHealth.beginScroll(scrollView, session: session) }
     }
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard let scroll = contentViewport, scrollView === scroll else { return }
+        scroll.constrainDragEnd(&targetContentOffset.pointee, velocity: velocity)
+    }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { dragOrigin = nil; host?.presenter.session?.frameHealth.endScroll(scrollView); host?.presenter.scrollPump.scrollEnded() }
+        if !decelerate { host?.presenter.session?.frameHealth.endScroll(scrollView); host?.presenter.scrollPump.scrollEnded() }
     }
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        dragOrigin = nil
         host?.presenter.session?.frameHealth.endScroll(scrollView)
         host?.presenter.scrollPump.scrollEnded()
     }

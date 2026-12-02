@@ -46,8 +46,8 @@ final class SheetScrollPan: TimedPan, SheetScrollGesture {
            !canResize(target, expanding: direction.y < 0) { return false }
         if let snapshot = owner.presenter?.collections.snapshot(owner.id) { return !snapshot.horizontal }
         let inset = port.adjustedContentInset
-        let horizontal = port.contentSize.width + inset.left + inset.right > port.bounds.width + 0.5
-        let vertical = port.contentSize.height + inset.top + inset.bottom > port.bounds.height + 0.5
+        let horizontal = port.allowsHorizontalScroll && port.contentSize.width + inset.left + inset.right > port.bounds.width + 0.5
+        let vertical = port.allowsVerticalScroll && port.contentSize.height + inset.top + inset.bottom > port.bounds.height + 0.5
         return owner.kind != "list" || !horizontal || vertical
     }
 

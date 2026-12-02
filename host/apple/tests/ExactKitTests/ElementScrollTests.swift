@@ -7,6 +7,12 @@ import AppKit
 import UIKit
 #endif
 
+#if os(iOS)
+private final class DraggingElementScroll: ScrollView {
+    override var isDragging: Bool { true }
+}
+#endif
+
 final class ElementScrollTests: XCTestCase {
     #if os(iOS)
     /// A request to bring an element into view owns its scroller: a position Exact carries for it, still waiting for
@@ -75,6 +81,97 @@ final class ElementScrollTests: XCTestCase {
         XCTAssertEqual(offset(), CGPoint(x: 360, y: 360))
         p.scrollElementIntoView(["marker", "end", "end", "instant"])
         XCTAssertEqual(offset(), CGPoint(x: 216, y: 194))
+    }
+
+    /// CSS `overflow: hidden` on one axis still scrolls it from a script: a reveal and a `scrollLeft` write move it,
+    /// under a drag too, and the page hears the new offset, while a person's pan, the drag's own writes, VoiceOver's
+    /// scroll and a lift's coast do not.
+    func testAScriptScrollsAnAxisTheScrollerHides() throws {
+        #if os(macOS)
+        _ = NSApplication.shared
+        #endif
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "handlers": ["scrolldragend"], "style": ["overflow_x": "hidden", "overflow_y": "auto", "scroll_behavior": "smooth"]],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 3, "kind": "view", "props": ["id": "target"]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 200, "h": 200],
+            ["op": "frame", "id": 2, "x": 0, "y": 0, "w": 600, "h": 150],
+            ["op": "frame", "id": 3, "x": 500, "y": 0, "w": 50, "h": 50],
+            ["op": "content", "id": 1, "w": 600, "h": 150],
+        ]))
+        #if os(iOS)
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { throw missing("scene", "UIKit animates a scroll only in a scene's window") }
+        let prior = DisplayPreferences.agent
+        DisplayPreferences.agent = (false, false)
+        defer { DisplayPreferences.agent = prior }
+        let window = UIWindow(windowScene: scene)
+        window.frame = p.viewport.frame
+        window.addSubview(p.viewport)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let node = try XCTUnwrap(p.views[1]), sv = try XCTUnwrap(node.scroll)
+        sv.layoutIfNeeded()
+        XCTAssertFalse(sv.scrollsX)
+        XCTAssertEqual(sv.contentSize, CGSize(width: 600, height: 200))
+        let content = try XCTUnwrap(sv.content)
+        XCTAssertEqual(content.frame.width, 200)
+        sv.scrollsX = true
+        sv.layoutIfNeeded()
+        XCTAssertEqual(content.frame.width, 600)
+        sv.scrollsX = false
+        sv.layoutIfNeeded()
+        XCTAssertEqual(content.frame.width, 200)
+        XCTAssertFalse(sv.showsHorizontalScrollIndicator)
+        XCTAssertFalse(sv.alwaysBounceHorizontal)
+        XCTAssertTrue(sv.alwaysBounceVertical)
+        let start = CGPoint(x: 100, y: 100)
+        XCTAssertFalse(sv.admitsPan(velocity: .zero, translation: CGPoint(x: -150, y: -60), start: start))
+        XCTAssertTrue(sv.admitsPan(velocity: CGPoint(x: -60, y: -150), translation: .zero, start: start))
+        XCTAssertTrue(sv.admitsPan(velocity: .zero, translation: .zero, start: start))
+        var reportedLeft: Double?
+        p.onScrolled = { id, left, _ in if id == 1 { reportedLeft = left } }
+        // Under a finger's drag, which holds UIKit's own writes off the hidden axis (UIKit makes no touches for a unit test)
+        let originalClass: AnyClass = try XCTUnwrap(object_setClass(sv, DraggingElementScroll.self))
+        defer { object_setClass(sv, originalClass) }
+        // A reveal UIKit would animate lands at once: the drag would hold the animation's frames
+        let reveal = ["target", "nearest", "nearest"]
+        XCTAssertEqual(IntoView.animates(reveal), !ExactEnv.agentFreezes)
+        p.scrollElementIntoView(reveal)
+        XCTAssertEqual(sv.contentOffset, CGPoint(x: 350, y: 0))
+        XCTAssertNil(p.elementScrolls.revealing(sv))
+        XCTAssertEqual(reportedLeft, 350)
+        XCTAssertFalse(sv.accessibilityScroll(.right))
+        XCTAssertEqual(sv.contentOffset, CGPoint(x: 350, y: 0))
+        let pulledTop = -sv.adjustedContentInset.top - 24
+        sv.contentOffset.y = pulledTop
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["scrollLeft": "120"]]]))
+        XCTAssertEqual(sv.contentOffset, CGPoint(x: 120, y: pulledTop))
+        XCTAssertEqual(reportedLeft, 120)
+        sv.contentOffset.x = 200
+        XCTAssertEqual(sv.contentOffset.x, 120)
+
+        sv.contentSize.height = 500
+        var lift: (velocity: CGPoint, target: CGPoint?)?
+        p.onScrollDrag = { _, end in lift = end }
+        var target = CGPoint(x: 200, y: 90)
+        node.scrollViewWillEndDragging(sv, withVelocity: CGPoint(x: 1, y: 2), targetContentOffset: &target)
+        XCTAssertEqual(target, CGPoint(x: 120, y: 90))
+        XCTAssertEqual(lift?.velocity, CGPoint(x: 0, y: 2))
+        XCTAssertEqual(lift?.target, target)
+        #elseif os(macOS)
+        let window = NSWindow(contentRect: p.viewport.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = p.viewport
+        defer { withExtendedLifetime(window) {} }
+        let sv = try XCTUnwrap(p.views[1]?.scroll)
+        sv.scrollerStyle = .overlay
+        sv.tile()
+        p.scrollElementIntoView(["target", "nearest", "nearest", "instant"])
+        XCTAssertEqual(sv.contentView.bounds.origin, CGPoint(x: 350, y: 0))
+        #endif
     }
 
     func testPaddingAndMarginsAlignStartAndNearest() throws {

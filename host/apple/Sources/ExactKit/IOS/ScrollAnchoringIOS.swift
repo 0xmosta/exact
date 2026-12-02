@@ -44,7 +44,9 @@ extension NodeView {
         // While a finger or a fling moves it, move the offset by the shift
         // only, as UIKit's own content offset adjustment does; at rest, clamp.
         if sv.isTracking || sv.isDecelerating {
-            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: sv.contentOffset.y + shift), in: sv, clamped: false)
+            ScrollView.writingOffset {
+                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: sv.contentOffset.y + shift), in: sv, clamped: false)
+            }
             return
         }
         let i = sv.adjustedContentInset

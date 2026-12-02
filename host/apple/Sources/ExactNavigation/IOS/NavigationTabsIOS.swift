@@ -889,7 +889,7 @@ extension NavigationHost {
         // What the press left decides: it may have shown another tab or route, or answered the tap itself.
         let selected = tabController.map { tabs in sequence(first: c as UIViewController, next: \.parent).contains { $0 === tabs.selectedViewController } } ?? true
         guard selected, presentedNavigations.isEmpty, c.navigationController.map({ $0.topViewController === c }) ?? true,
-              let sv = contentScrollView(of: c) else { return }
+              let sv = contentScrollView(of: c), sv.allowsVerticalScroll else { return }
         let node = contentScroller(of: c)
         if let node, presenter.collections.owns(node.id), let requests, presenter.collections.lastRequest(node.id) != requests[node.id] ?? 0 { return }
         if let node, let asks, node.lastScrollAsk > asks { return }

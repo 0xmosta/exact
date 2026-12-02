@@ -24,6 +24,7 @@ extension NodeView {
         // millisecond and positive as the offset grows, as the web's
         // scrollLeft/scrollTop, and the rest decided below, in those coordinates.
         defer {
+            if let sv = scrollView as? ScrollView { listVelocity = sv.constrainDragEnd(&targetContentOffset.pointee, velocity: listVelocity) }
             if handlers.contains("scrolldragend"), listVelocity.x.isFinite, listVelocity.y.isFinite {
                 let rest = targetContentOffset.pointee
                 presenter?.scrollDrag(id, (listVelocity, CGPoint(x: rest.x + scrollLeftInset(scrollView), y: rest.y + scrollTopInset(scrollView))))
@@ -71,6 +72,7 @@ extension NodeView {
     func pagesByViewport(_ scrollView: UIScrollView) -> Bool {
         let inset = scrollView.adjustedContentInset
         guard let kind = ScrollSnap.Kind(style["scroll_snap_type"]?.string), kind.mandatory, kind.x != kind.y,
+              kind.y ? scrollView.allowsVerticalScroll : scrollView.allowsHorizontalScroll,
               inset.top == 0, inset.bottom == 0, kind.y || inset.left == 0 && inset.right == 0 else { return false }
         let vertical = kind.y, port = vertical ? scrollView.bounds.height : scrollView.bounds.width
         let sides = vertical ? ["top", "bottom"] : ["left", "right"]
@@ -108,9 +110,11 @@ extension NodeView {
         let suppressed = PinchLift.consume(for: scrollView)
         if suppressed { scrollView.setContentOffset(scrollView.contentOffset, animated: false) }
         let pan = suppressed ? .zero : scrollView.panGestureRecognizer.velocity(in: scrollView)
-        let velocity = CGPoint(x: -pan.x / 1000, y: -pan.y / 1000), reach = 0.99 / (1 - 0.99), at = scrollView.contentOffset
-        let rest = suppressed ? at : snappedOffset(CGPoint(x: at.x + velocity.x * reach, y: at.y + velocity.y * reach), in: scrollView, release: at,
+        var velocity = CGPoint(x: -pan.x / 1000, y: -pan.y / 1000)
+        let reach = 0.99 / (1 - 0.99), at = scrollView.contentOffset
+        var rest = suppressed ? at : snappedOffset(CGPoint(x: at.x + velocity.x * reach, y: at.y + velocity.y * reach), in: scrollView, release: at,
                                   drag: (dragStart(scrollView), velocity))
+        if let sv = scrollView as? ScrollView { velocity = sv.constrainDragEnd(&rest, velocity: velocity) }
         // The rule's rest is recorded either way, for a re-snap after layout (`resnap`).
         guard handlers.contains("scrolldragend") else { return }
         presenter?.scrollDrag(id, (velocity, CGPoint(x: rest.x + scrollLeftInset(scrollView), y: rest.y + scrollTopInset(scrollView))))
@@ -141,10 +145,12 @@ extension NodeView {
         guard let kind = ScrollSnap.Kind(style["scroll_snap_type"]?.string) else { return nil }
         var result = proposed, snapped = false
         let x = drag.map { ($0.start.x, ScrollSnap.way($0.velocity.x)) }, y = drag.map { ($0.start.y, ScrollSnap.way($0.velocity.y)) }
-        if kind.x, let r = rest(false, kind, proposed.x, in: scrollView, revealing: target, release: release?.x ?? proposed.x, flick: x, keeping: keeping) {
+        if kind.x, keeping || scrollView.allowsHorizontalScroll,
+           let r = rest(false, kind, proposed.x, in: scrollView, revealing: target, release: release?.x ?? proposed.x, flick: x, keeping: keeping) {
             result.x = r; snapped = true
         }
-        if kind.y, let r = rest(true, kind, proposed.y, in: scrollView, revealing: target, release: release?.y ?? proposed.y, flick: y, keeping: keeping) {
+        if kind.y, keeping || scrollView.allowsVerticalScroll,
+           let r = rest(true, kind, proposed.y, in: scrollView, revealing: target, release: release?.y ?? proposed.y, flick: y, keeping: keeping) {
             result.y = r; snapped = true
         }
         return snapped ? result : nil

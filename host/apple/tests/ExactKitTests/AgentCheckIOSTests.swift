@@ -92,6 +92,16 @@ final class AgentCheckIOSTests: XCTestCase {
         scroll.contentSize.height = 1600
         try XCTUnwrap(p.views[3]).style["position"] = .string("sticky")
         XCTAssertFalse(try row().passing, "no travel moves one that sticks")
+        p.apply(wireBatch([
+            ["op": "style", "id": 2, "style": ["overflow_x": "hidden", "overflow_y": "scroll"]],
+            ["op": "style", "id": 3, "style": [:]],
+            ["op": "content", "id": 2, "w": 600, "h": 1600],
+            ["op": "frame", "id": 3, "x": 350, "y": 700, "w": 100, "h": 60],
+        ]))
+        scroll.contentOffset.y = 60
+        XCTAssertEqual(scroll.contentSize.width, 600)
+        XCTAssertEqual(try row().reach, [[350, 640, 400, 700]])
+        XCTAssertFalse(try row().passing, "a hidden axis cannot bring the rest of the row into reach")
     }
 
     func testVerticalTapBandStopsAtItsOwnOrItsParentsClip() throws {

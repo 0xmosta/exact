@@ -93,14 +93,14 @@ final class SelectionDocument {
         surface.observePointers()
         geometry = fingerprint()
     }
-    /// Match the owner's container extent. A scroll container's `bounds` moves
-    /// with `contentOffset` and only covers the viewport, so size the surface
-    /// to cover the full scroll content where selection handles can live.
+    /// The extent of the owner's container: for a scroller its whole content, where selection handles can live, an
+    /// axis the style hides included (a script reveals text there, and its content view spans only the port on it,
+    /// `ScrollView.fitContent`).
     func syncFrame() {
         guard let owner else { return }
         let container = owner.container
         let size: CGSize
-        if let scroll = container as? UIScrollView {
+        if let scroll = container.scrollHolder {
             size = CGSize(width: max(scroll.bounds.width, scroll.contentSize.width),
                           height: max(scroll.bounds.height, scroll.contentSize.height))
         } else {

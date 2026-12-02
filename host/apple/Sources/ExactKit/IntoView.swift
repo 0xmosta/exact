@@ -267,10 +267,17 @@ package final class ElementScrolls {
         guard let destination = reveal.realigned() else { cutReveal(scroll); return true }
         let to = PixelGrid.offset(destination, in: scroll)
         guard to != reveal.to else { return false }
+        // Where a person's scroll would hold the animation's frames, it lands at once, as a new reveal does
+        if (scroll as? ScrollView)?.wouldHoldAnimation(to: to) == true {
+            cutReveal(scroll)
+            ScrollView.writingOffset { scroll.setContentOffset(to, animated: false) }
+            reveal.arrived()
+            return true
+        }
         revealBegan(scroll, to: to, target: reveal.target, realigned: reveal.realigned, arrived: reveal.arrived)
         cutting = scroll
         defer { cutting = nil }
-        scroll.setContentOffset(PixelGrid.offset(to, in: scroll), animated: true)
+        ScrollView.writingOffset { scroll.setContentOffset(PixelGrid.offset(to, in: scroll), animated: true) }
         return true
     }
     /// The scroller goes to another list (`NodePool`), its motion stopped.
@@ -355,6 +362,7 @@ extension Presenter {
             let inners = scrollers[..<index].map { inner in { [weak inner] in inner } }
             let projected = projection(target, through: inners.compactMap { $0() }, grouped: grouped, block: block, inline: inline)
             let to = PixelGrid.offset(elementDestination(target, in: sv, grouped: grouped, block: block, inline: inline, projected: projected).to, in: sv)
+            let animated = animates && (sv as? ScrollView)?.wouldHoldAnimation(to: to) != true
             let topInset = sv.adjustedContentInset.top
             // Where this port aligns the target now, the inner ports headed
             // where their reveals are going.
@@ -370,13 +378,15 @@ extension Presenter {
             let settle = { [weak sv] in
                 guard let sv, sv.adjustedContentInset.top != topInset else { return }
                 sv.layoutIfNeeded()
-                if let settled = realigned(), settled != sv.contentOffset { sv.setContentOffset(PixelGrid.offset(settled, in: sv), animated: false) }
+                if let settled = realigned(), settled != sv.contentOffset {
+                    ScrollView.writingOffset { sv.setContentOffset(PixelGrid.offset(settled, in: sv), animated: false) }
+                }
             }
             let key = (target.id, target.incarnation)
             // A reveal already headed there goes on: a held request carried
             // out again, or another target the same offset aligns, which
             // it now follows.
-            if animates, elementScrolls.revealing(sv) == to {
+            if animated, elementScrolls.revealing(sv) == to {
                 if elementScrolls.revealTarget(sv).map({ $0 != key }) ?? true {
                     elementScrolls.revealBegan(sv, to: to, target: key, realigned: realigned, arrived: settle)
                 }
@@ -385,10 +395,10 @@ extension Presenter {
             // A new request replaces a running reveal, even one needing no move.
             elementScrolls.cutReveal(sv)
             guard to != sv.contentOffset else { continue }
-            guard animates else { sv.setContentOffset(PixelGrid.offset(to, in: sv), animated: false); settle(); continue }
+            ScrollView.writingOffset { sv.setContentOffset(PixelGrid.offset(to, in: sv), animated: animated) }
+            guard animated else { settle(); continue }
             // UIKit's own scroll animation; its end ends the reveal and
             // releases the scroller's `scrollend` (`ScrollEndIOS.swift`).
-            sv.setContentOffset(PixelGrid.offset(to, in: sv), animated: true)
             elementScrolls.revealBegan(sv, to: to, target: key, realigned: realigned, arrived: settle)
         }
     }

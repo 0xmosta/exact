@@ -96,8 +96,10 @@ extension NavigationHost {
         if content != sv.contentInset { sv.contentInset = content }
         sv.verticalScrollIndicatorInsets.top += top
         sv.verticalScrollIndicatorInsets.bottom += bottom
-        if let pulled, sv.contentOffset.y != pulled { sv.contentOffset.y = pulled }
-        if atStart { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
+        ScrollView.writingOffset {
+            if let pulled, sv.contentOffset.y != pulled { sv.contentOffset.y = pulled }
+            if atStart { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
+        }
     }
 }
 #endif

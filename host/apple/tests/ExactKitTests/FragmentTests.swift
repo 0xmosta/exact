@@ -465,6 +465,12 @@ final class FragmentTests: XCTestCase {
         XCTAssertTrue(scroll.scrollsX)
         XCTAssertFalse(scroll.scrollsY)
         XCTAssertEqual(scroll.contentSize.height, 1600, accuracy: 0.5)
+        XCTAssertFalse(route.scrollViewShouldScrollToTop(scroll))
+        XCTAssertTrue(p.navigationHost.contentScrollView(of: route) === scroll)
+        p.navigationHost.scrollsToTopAnimated = false
+        scroll.contentOffset.y = 200
+        p.navigationHost.scrollToTop(route)
+        XCTAssertEqual(scroll.contentOffset.y, 200, accuracy: 0.5, "a tab re-tap leaves hidden y alone")
         p.apply(wireBatch([["op": "style", "id": 9, "style": ["overflow_x": "hidden", "overflow_y": "auto"]]]))
 
         // CSS `overflow: hidden` permits a programmatic scroll on that axis.
@@ -472,13 +478,12 @@ final class FragmentTests: XCTestCase {
         p.scrollToFragment([7, "east", 1])
         let east = try XCTUnwrap(p.views[4]).convert(try XCTUnwrap(p.views[4]).bounds, to: scroll)
         XCTAssertTrue(scroll.bounds.contains(east), "the fragment reveals a target past the hidden axis: \(east) in \(scroll.bounds)")
-        // The person's drag moves only the axis the root scrolls.
         let start = scroll.contentOffset
-        route.scrollViewWillBeginDragging(scroll)
-        scroll.contentOffset = CGPoint(x: start.x - 300, y: start.y - 200)
-        route.scrollViewDidEndDragging(scroll, willDecelerate: false)
-        XCTAssertEqual(scroll.contentOffset.x, start.x, accuracy: 0.5, "a drag cannot pan the hidden axis")
-        XCTAssertEqual(scroll.contentOffset.y, start.y - 200, accuracy: 0.5)
+        let velocity = CGPoint(x: -2, y: -1)
+        XCTAssertFalse(scroll.admitsPan(velocity: velocity, translation: .zero, start: scroll.bounds.origin))
+        var rest = CGPoint(x: start.x - 300, y: start.y - 200)
+        route.scrollViewWillEndDragging(scroll, withVelocity: velocity, targetContentOffset: &rest)
+        XCTAssertEqual(rest, CGPoint(x: start.x, y: start.y - 200))
 
         route.additionalSafeAreaInsets.top = 24
         route.view.layoutIfNeeded()

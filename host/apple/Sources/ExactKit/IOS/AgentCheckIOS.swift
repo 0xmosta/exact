@@ -114,7 +114,8 @@ extension Agent {
         func reachable(_ v: UIView, hit: UIView?, above: Bool, by: CGFloat = 0, across: Bool = false) -> Bool {
             var at = v.superview
             while let cur = at {
-                if let sv = cur as? UIScrollView, sv.isScrollEnabled, !sv.isHidden, !(hit.map { movesWith($0, sv) } ?? false) {
+                if let sv = cur as? UIScrollView, sv.isScrollEnabled, !sv.isHidden,
+                   across ? sv.allowsHorizontalScroll : sv.allowsVerticalScroll, !(hit.map { movesWith($0, sv) } ?? false) {
                     let i = sv.adjustedContentInset, now = across ? sv.contentOffset.x : sv.contentOffset.y, start = across ? -i.left : -i.top
                     let end = max(start, across ? sv.contentSize.width + i.right - sv.bounds.width : sv.contentSize.height + i.bottom - sv.bounds.height)
                     let room = max(0.5, by)
@@ -141,8 +142,12 @@ extension Agent {
                 if let sv = cur as? UIScrollView, sv.isScrollEnabled, !sv.isHidden, movesWith(n, sv) {
                     if !(sv is Viewport) { item["scrolls"] = true }
                     let i = sv.adjustedContentInset, o = sv.contentOffset
-                    for (edge, by) in [("top", o.y + i.top), ("bottom", sv.contentSize.height + i.bottom - sv.bounds.height - o.y),
-                                       ("left", o.x + i.left), ("right", sv.contentSize.width + i.right - sv.bounds.width - o.x)] where by > 0.5 {
+                    for (edge, by, allowed) in [
+                        ("top", o.y + i.top, sv.allowsVerticalScroll),
+                        ("bottom", sv.contentSize.height + i.bottom - sv.bounds.height - o.y, sv.allowsVerticalScroll),
+                        ("left", o.x + i.left, sv.allowsHorizontalScroll),
+                        ("right", sv.contentSize.width + i.right - sv.bounds.width - o.x, sv.allowsHorizontalScroll),
+                    ] where allowed && by > 0.5 {
                         room[edge] = max(room[edge] ?? 0, Double(r2(by)))
                     }
                 }
@@ -1002,13 +1007,15 @@ extension Agent {
                     return max(0, most - max(0, min(r, hi) - max(l, lo)))
                 }
                 if sx > 0 {
-                    let more = gain(revealable.minX, revealable.maxX, clip.minX, clip.maxX, sx * (offset.x + i.left),
-                                    sx * (sv.contentSize.width + i.right - sv.bounds.width - offset.x))
+                    let back = sv.allowsHorizontalScroll ? offset.x + i.left : 0
+                    let end = sv.allowsHorizontalScroll ? sv.contentSize.width + i.right - sv.bounds.width - offset.x : 0
+                    let more = gain(revealable.minX, revealable.maxX, clip.minX, clip.maxX, sx * back, sx * end)
                     if abs(seen.minX - clip.minX) < 0.01 || abs(seen.maxX - clip.maxX) < 0.01 { dx = max(dx, more) }
                 }
                 if sy > 0 {
-                    let more = gain(revealable.minY, revealable.maxY, clip.minY, clip.maxY, sy * (offset.y + i.top),
-                                    sy * (sv.contentSize.height + i.bottom - sv.bounds.height - offset.y))
+                    let back = sv.allowsVerticalScroll ? offset.y + i.top : 0
+                    let end = sv.allowsVerticalScroll ? sv.contentSize.height + i.bottom - sv.bounds.height - offset.y : 0
+                    let more = gain(revealable.minY, revealable.maxY, clip.minY, clip.maxY, sy * back, sy * end)
                     if abs(seen.minY - clip.minY) < 0.01 || abs(seen.maxY - clip.maxY) < 0.01 { dy = max(dy, more) }
                 }
             }

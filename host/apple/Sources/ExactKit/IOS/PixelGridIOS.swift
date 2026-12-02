@@ -272,7 +272,7 @@ extension Presenter {
             let i = sv.adjustedContentInset
             let offset = CGPoint(x: PixelGrid.clamp(sv.contentOffset.x, -i.left, sv.contentSize.width + i.right - sv.bounds.width, scale: s),
                                  y: PixelGrid.clamp(sv.contentOffset.y, -i.top, sv.contentSize.height + i.bottom - sv.bounds.height, scale: s))
-            if sv.contentOffset != offset { sv.contentOffset = offset }
+            if sv.contentOffset != offset { ScrollView.writingOffset { sv.contentOffset = offset } }
         }
         flats.flush()
         // Carry the rows into their cells again in the same work, as a

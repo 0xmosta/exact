@@ -184,7 +184,7 @@ extension Presenter {
             #else
             guard let sv = node.scrollView else { continue }
             let top = CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top)
-            if sv.contentOffset != top { sv.setContentOffset(top, animated: false) }
+            if sv.contentOffset != top { ScrollView.writingOffset { sv.setContentOffset(top, animated: false) } }
             #endif
         }
         // The scrollers that present the route, above it.

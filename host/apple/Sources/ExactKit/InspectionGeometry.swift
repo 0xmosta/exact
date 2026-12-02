@@ -70,8 +70,8 @@ extension UIScrollView {
     /// deceleration, or overscroll currently moves it.
     var scrollSample: (Double, String) {
         let inset = adjustedContentInset
-        let sideways = contentSize.width + inset.left + inset.right > bounds.width + 0.5
-            && contentSize.height + inset.top + inset.bottom <= bounds.height + 0.5
+        let sideways = allowsHorizontalScroll && contentSize.width + inset.left + inset.right > bounds.width + 0.5
+            && (!allowsVerticalScroll || contentSize.height + inset.top + inset.bottom <= bounds.height + 0.5)
         let at = sideways ? contentOffset.x : contentOffset.y
         let low = sideways ? -inset.left : -inset.top
         let high = max(low, sideways ? contentSize.width + inset.right - bounds.width : contentSize.height + inset.bottom - bounds.height)

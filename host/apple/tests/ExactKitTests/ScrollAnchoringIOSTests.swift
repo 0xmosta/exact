@@ -98,6 +98,12 @@ final class ScrollAnchoringIOSTests: XCTestCase {
         sv.contentOffset.x = 270
         node.keepScrollLeft()
         XCTAssertEqual(sv.contentOffset.x, 270, accuracy: 0.5, "the host's write after the clamp")
+
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["overflow_x": "hidden", "overflow_y": "auto"]],
+                           ["op": "props", "id": 1, "set": ["scrollLeft": "296"]]]))
+        XCTAssertEqual(sv.contentOffset.x, 296, accuracy: 0.5)
+        p.apply(wireBatch([frame(356), frame(300)]))
+        XCTAssertEqual(sv.contentOffset.x, 296, accuracy: 0.5, "the script's place survives the passed-through width on hidden x")
     }
 
     func testScrollLayoutBoxCachesUntilItsAncestryOrDisplayChanges() throws {

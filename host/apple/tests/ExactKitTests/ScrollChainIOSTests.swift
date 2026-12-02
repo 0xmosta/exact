@@ -3,6 +3,13 @@ import UIKit
 import XCTest
 @testable import ExactKit
 
+private final class DraggingScrollView: ScrollView {
+    override var isDragging: Bool { true }
+}
+private final class DeceleratingScrollView: ScrollView {
+    override var isDecelerating: Bool { true }
+}
+
 /// CSS scroll chaining at a touch's start (LLP 1070 G1; Q4, ruled
 /// provisionally pending a real-finger feel test): an inner scroller at its
 /// edge hands an outward drag to the scroller around it under
@@ -11,6 +18,30 @@ import XCTest
 /// velocity and the geometry, checked without a finger:
 ///   bun host/apple/build.mjs --test --ios
 final class ScrollChainIOSTests: XCTestCase {
+    /// CSS `overflow: hidden` scrolls from a script, never from a person: UIKit's writes through a drag and its
+    /// coast leave that axis, and the host's own (`ScrollView.writingOffset`) and a write at rest move it.
+    func testAPersonsScrollLeavesAnAxisTheStyleHides() {
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let resting = ScrollView(frame: frame), drag = DraggingScrollView(frame: frame), coast = DeceleratingScrollView(frame: frame)
+        for scroll in [resting, drag, coast] {
+            scroll.contentSize = CGSize(width: 600, height: 500)
+            scroll.contentOffset = CGPoint(x: 30, y: 40)
+            scroll.scrollsX = false
+            scroll.contentOffset = CGPoint(x: 120, y: 100)
+        }
+        XCTAssertEqual(drag.contentOffset, CGPoint(x: 30, y: 100))
+        XCTAssertEqual(coast.contentOffset, CGPoint(x: 30, y: 100))
+        XCTAssertEqual(resting.contentOffset, CGPoint(x: 120, y: 100))
+        ScrollView.writingOffset { drag.contentOffset.x = 120 }
+        XCTAssertEqual(drag.contentOffset, CGPoint(x: 120, y: 100))
+        // The range shrinks under the drag: UIKit's clamp brings the offset back inside it
+        drag.contentSize.width = 250
+        drag.contentOffset.x = 50
+        XCTAssertEqual(drag.contentOffset.x, 50)
+        drag.contentOffset.x = 20
+        XCTAssertEqual(drag.contentOffset.x, 50, "and inside it the drag holds it again")
+    }
+
     func testRemovingAScrollBackendRestoresItsZoomedChild() throws {
         for material in [false, true] {
             let p = Presenter()

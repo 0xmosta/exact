@@ -230,7 +230,7 @@ final class ScrollSnapIOSTests: XCTestCase {
                 var target = vertical ? CGPoint(x: 17, y: projection) : CGPoint(x: projection, y: 17)
                 node.scrollViewWillEndDragging(scroll, withVelocity: .zero, targetContentOffset: &target)
                 XCTAssertEqual(vertical ? target.y : target.x, expected, accuracy: 0.01)
-                XCTAssertEqual(vertical ? target.x : target.y, 17)
+                XCTAssertEqual(vertical ? target.x : target.y, vertical ? scroll.contentOffset.x : scroll.contentOffset.y)
             }
             Agent.scroll(from: scroll, dx: vertical ? 0 : 190, dy: vertical ? 190 : 0)
             XCTAssertEqual(vertical ? scroll.contentOffset.y : scroll.contentOffset.x, 225, accuracy: 0.01)
@@ -243,7 +243,7 @@ final class ScrollSnapIOSTests: XCTestCase {
             node.heightRecognizer = SheetAtScrollStart()
             var target = CGPoint(x: 275, y: 275)
             node.scrollViewWillEndDragging(scroll, withVelocity: CGPoint(x: 0, y: 1), targetContentOffset: &target)
-            XCTAssertEqual(target.x, vertical ? 275 : 300)
+            XCTAssertEqual(target.x, vertical ? scroll.contentOffset.x : 300)
             XCTAssertEqual(target.y, vertical ? 45 : 0)
         }
     }
@@ -480,6 +480,12 @@ final class ScrollSnapIOSTests: XCTestCase {
         for case let area as NodeView in (pagedScroll as? ScrollView)?.content?.subviews ?? [] { area.style["scroll_snap_stop"] = .string("normal") }
         paged.pageIfPager(pagedScroll)
         XCTAssertFalse(pagedScroll.isPagingEnabled, "off again once its pages may be passed over")
+        let (hidden, hiddenScroll) = try strip(pages, stop: "always")
+        let sv = try XCTUnwrap(hiddenScroll as? ScrollView)
+        sv.scrollsX = false; sv.scrollsY = true
+        XCTAssertFalse(hidden.pagesByViewport(sv), "a snap type on hidden x does not enable UIKit paging")
+        XCTAssertNil(hidden.snapTarget(CGPoint(x: 280, y: 0), in: sv))
+        XCTAssertEqual(hidden.scrollSnap?.rested[0] ?? .init(), .init(), "a person's scroll records no rest on hidden x")
         let (free, freeScroll) = try strip(pages)
         XCTAssertFalse(free.pagesByViewport(freeScroll), "`normal` may pass over pages")
         let (cards, cardScroll) = try strip((0..<6).map { ("start", Double($0) * 150, 150.0) }, stop: "always")

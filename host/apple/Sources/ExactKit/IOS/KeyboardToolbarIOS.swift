@@ -129,7 +129,7 @@ final class KeyboardToolbars {
         }
         sv.contentInset.bottom += delta
         sv.verticalScrollIndicatorInsets.bottom += delta
-        if atEnd { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: maximum()), in: sv) }
+        if atEnd { ScrollView.writingOffset { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: maximum()), in: sv) } }
     }
 }
 #endif

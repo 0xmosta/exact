@@ -717,6 +717,7 @@ extension NavigationHost: NavigationHosting {
 #if os(iOS)
 extension RouteController {
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard scrollView.allowsVerticalScroll else { return false }
         host?.presenter.elementScrolls.userScrolled(scrollView)
         return true
     }

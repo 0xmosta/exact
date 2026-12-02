@@ -98,10 +98,11 @@ package struct SafeIndicatorTerm {
 
 /// The view a node's scroller holds the node's children in (`NodeView.container`): UIKit lays a scroll view out in each
 /// frame it moves, and that pass does work for each of the scroll view's direct subviews, so the children go under this
-/// one view. It sits at the content's origin, as large as the content or the port where the content is smaller (what
-/// a scroll container's extent is to its other readers), and never moves; it draws nothing; a touch reaches its
-/// children as the scroll view's own walk does (`NodeView.hitChildren`), past its bounds too, as a row's hit slop may
-/// lie. UIKit's views a press or a lift puts beside its children are kept over the ranked ones (`keepPlatformViewsOver`).
+/// one view. It sits at the content's origin, as large as the content on an axis a person scrolls and as the port on
+/// one the style hides or where the content is smaller (`ScrollView.fitContent`), and never moves; it draws nothing; a
+/// touch reaches its children as the scroll view's own walk does (`NodeView.hitChildren`), past its bounds too, as a
+/// row's hit slop may lie. UIKit's views a press or a lift puts beside its children are kept over the ranked ones
+/// (`keepPlatformViewsOver`).
 /// A child's own UIKit safe area, where the scroller hands its insets on (its adjustment off), is its place against the
 /// content's edges, as in a UIKit scroll view whose content is one view, not against the port as it scrolls.
 package final class ScrollContent: UIView {
@@ -175,14 +176,18 @@ package class ScrollView: UIScrollView, SafeIndicators {
     /// How far `content`'s origin is shifted into positive UIKit content coordinates
     /// (`>= 0`) so reversed overflow (`column-reverse`, `row-reverse`, RTL) lies in `0..<contentSize`.
     package var contentShift = CGPoint.zero { didSet { if contentShift != oldValue { fitContent() } } }
-    private var lastFittedContent: (bounds: CGSize, content: CGSize, shift: CGPoint)?
-    /// `content` at the content's extent, the port's where the content is smaller
+    private var lastFittedContent: (CGSize, CGSize, CGPoint, Bool, Bool)?
+    /// `content` at the content's extent, the port's where the content is smaller or the style hides the axis: a
+    /// child's UIKit safe area is its place against these edges, and the kernel, carrying a side band to the content,
+    /// takes the content of an axis that only clips to end with the port (`scroll_ranges`, `kernel/src/scroll_extent.rs`).
     private func fitContent() {
         guard let content else { return }
         let bSize = bounds.size, cSize = contentSize
-        if let last = lastFittedContent, last.bounds == bSize, last.content == cSize, last.shift == contentShift { return }
-        lastFittedContent = (bSize, cSize, contentShift)
-        let extent = CGRect(x: 0, y: 0, width: max(bSize.width, cSize.width), height: max(bSize.height, cSize.height))
+        let fit = (bSize, cSize, contentShift, scrollsX, scrollsY)
+        if let lastFittedContent, lastFittedContent == fit { return }
+        lastFittedContent = fit
+        let extent = CGRect(x: 0, y: 0, width: scrollsX ? max(bSize.width, cSize.width) : bSize.width,
+                            height: scrollsY ? max(bSize.height, cSize.height) : bSize.height)
         let origin = CGPoint(x: -contentShift.x, y: -contentShift.y)
         if content.frame != extent { content.frame = extent }
         if content.bounds.origin != origin { content.bounds.origin = origin }
@@ -340,6 +345,11 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override var isScrollEnabled: Bool { didSet { if isScrollEnabled != oldValue { setNeedsLayout() } } }
     /// VoiceOver's scroll is the reader's, as a drag is, and supersedes a position Exact carries (`dropCarriedScroll`)
     package override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        switch direction {
+        case .left, .right: guard scrollsX else { return false }
+        case .up, .down: guard scrollsY else { return false }
+        default: break
+        }
         scrollingNode?.dropCarriedScroll()
         return super.accessibilityScroll(direction)
     }
@@ -352,6 +362,17 @@ package class ScrollView: UIScrollView, SafeIndicators {
         get { super.bounds }
         set {
             let old = super.bounds
+            var newValue = newValue
+            // A person's scroll leaves an axis the style hides where it is (CSS `overflow: hidden` scrolls from a
+            // script alone): UIKit's writes through a drag and its coast, a bounce off that axis's end among them,
+            // keep the offset there, and the host's own land (`writingOffset`). Only inside the axis's range: UIKit's
+            // clamp as the range shrinks, and its bounce back at the lift, bring an offset left outside it in.
+            if holdsHiddenAxes {
+                let i = adjustedContentInset
+                let inside = { (at: CGFloat, low: CGFloat, high: CGFloat) in at >= low - 0.5 && at <= max(low, high) + 0.5 }
+                if !scrollsX, inside(old.origin.x, -i.left, contentSize.width + i.right - newValue.width) { newValue.origin.x = old.origin.x }
+                if !scrollsY, inside(old.origin.y, -i.top, contentSize.height + i.bottom - newValue.height) { newValue.origin.y = old.origin.y }
+            }
             guard old != newValue else { return }
             if old.origin != newValue.origin { Presenter.scrollOriginEpoch &+= 1 }
             if old.origin.x != newValue.origin.x { noteClamp(from: old.origin.x, to: newValue.origin.x) }
@@ -543,6 +564,37 @@ package class ScrollView: UIScrollView, SafeIndicators {
 
     package var scrollsX = true { didSet { if scrollsX != oldValue { setNeedsLayout() } } }
     package var scrollsY = true { didSet { if scrollsY != oldValue { setNeedsLayout() } } }
+
+    /// How many of the host's own offset writes are under way (`writingOffset`).
+    private static var offsetWrites = 0
+    /// Runs the host's own write of a scroll view's offset: a script's scroll (a reveal, a `scrollLeft`) or the
+    /// correction that keeps CSS's position as an inset or the content's origin moves. A person's scroll under way
+    /// holds every other write off an axis the style hides (`bounds`), so a write that may land on one goes here.
+    package static func writingOffset(_ write: () -> Void) {
+        offsetWrites += 1
+        defer { offsetWrites -= 1 }
+        write()
+    }
+    /// Whether a write of the offset is a person's scroll's: UIKit's, through a drag and the coast after it.
+    private var holdsHiddenAxes: Bool { Self.offsetWrites == 0 && personIsScrolling }
+    /// UIKit keeps `isDragging` through the coast after a drag.
+    private var personIsScrolling: Bool { isDragging || isDecelerating }
+    /// Whether an animation of the offset to `offset` would stall. UIKit writes an animation's frames after
+    /// `writingOffset` returns, and during a person's scroll the hold keeps them off an axis the style hides: such a
+    /// scroll lands at once, as a list's does under a dragging finger (`CollectionHost`).
+    func wouldHoldAnimation(to offset: CGPoint) -> Bool {
+        personIsScrolling && ((!scrollsX && !PixelGrid.same(offset.x, contentOffset.x, in: self))
+            || (!scrollsY && !PixelGrid.same(offset.y, contentOffset.y, in: self)))
+    }
+    /// The rest and velocity of a lift, which UIKit projects along both axes: on an axis the style hides, the offset
+    /// it has and zero velocity, so the coast runs along the other alone.
+    @discardableResult
+    package func constrainDragEnd(_ target: inout CGPoint, velocity: CGPoint) -> CGPoint {
+        var velocity = velocity
+        if !scrollsX { velocity.x = 0; target.x = contentOffset.x }
+        if !scrollsY { velocity.y = 0; target.y = contentOffset.y }
+        return velocity
+    }
     #if os(tvOS)
     /// The offset the remote's last step scrolls to, and when it began
     /// (`RemoteTVOS.swift`): a step pressed during that animation goes on
@@ -570,13 +622,16 @@ package class ScrollView: UIScrollView, SafeIndicators {
         #endif
         return super.gestureRecognizerShouldBegin(gesture)
     }
-    /// The pan's own check, apart from UIKit's: `touch-action` intersected
+    /// The pan's own check, apart from UIKit's: along an axis the style
+    /// scrolls (UIKit begins none along an axis with no range, and a hidden
+    /// one keeps its range for scripts), `touch-action` intersected
     /// from the node hit at `start` through this container, then chaining.
     /// The direction is the velocity, or the movement that crossed the slop
     /// while UIKit has none yet, as a photo's yield reads it (LLP 1057.001
     /// rule 2), so the drag it steps aside from is taken here.
     package func admitsPan(velocity: CGPoint, translation: CGPoint, start: CGPoint, chain: Bool = true) -> Bool {
         let direction = velocity == .zero ? translation : velocity
+        if direction != .zero, !(abs(direction.x) > abs(direction.y) ? scrollsX : scrollsY) { return false }
         var view = hitTest(start, with: nil)
         if CanvasInputs.owns(view) { return false }
         // CSS intersects touch-action from the hit element through the
@@ -959,7 +1014,7 @@ extension NodeView {
     /// not show (`scrollsItself`).
     func keepScrollLeft() {
         guard let sv = scrollView as? ScrollView, let place = sv.clampedLeft else { return }
-        guard sv.isScrollEnabled, sv.scrollsX, !groupedOwner, !authoredScrollAnimating, !followingEndAnimated,
+        guard sv.isScrollEnabled, !groupedOwner, !authoredScrollAnimating, !followingEndAnimated,
               toTopBegan == nil, !zoomHeld(sv), !scrollUnderWay(sv) else { sv.clampedLeft = nil; return }
         if #available(iOS 17.4, tvOS 17.4, *), sv.isZoomAnimating { sv.clampedLeft = nil; return }
         let i = sv.adjustedContentInset, maximum = max(-i.left, sv.contentSize.width + i.right - sv.bounds.width)
@@ -1037,10 +1092,11 @@ extension NodeView {
         if sv.isTracking || sv.isDecelerating {
             if follows { followsEndAfterInteraction = true }
             else if top != prior.top {
-                if groupedOwner {
-                    if sv.contentOffset.y != top { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top), in: sv, clamped: false) }
+                ScrollView.writingOffset {
+                    if groupedOwner {
+                        if sv.contentOffset.y != top { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top), in: sv, clamped: false) }
+                    } else { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: sv.contentOffset.y + top - prior.top), in: sv, clamped: false) }
                 }
-                else { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: sv.contentOffset.y + top - prior.top), in: sv, clamped: false) }
             }
             anchoredScrollTop = sv.contentOffset.y
             return
@@ -1095,8 +1151,14 @@ extension NodeView {
         } else {
             target = CGPoint(x: before.x + newShift.x - oldShift.x, y: before.y + newShift.y - oldShift.y)
         }
-        let next = PixelGrid.offset(target, in: sv, clamped: !moving)
-        if sv.contentOffset != next { sv.contentOffset = next }
+        var next = PixelGrid.offset(target, in: sv, clamped: !moving)
+        // An axis the style hides has no rubber-band travel to keep, and the person's scroll would hold it out of range
+        if moving && (!sv.scrollsX || !sv.scrollsY) {
+            let clamped = PixelGrid.offset(target, in: sv)
+            if !sv.scrollsX { next.x = clamped.x }
+            if !sv.scrollsY { next.y = clamped.y }
+        }
+        if sv.contentOffset != next { ScrollView.writingOffset { sv.contentOffset = next } }
     }
 
     /// The size held back (`holdsSize`) is set once nothing holds it, and at
@@ -1176,13 +1238,14 @@ extension NodeView {
     /// same intent is applied again, at once for an instant write and when
     /// UIKit's animation lands for a smooth one, so a write to the end ends
     /// where the content does under the bar as it is then.
-    private func writeScrollPosition(in sv: UIScrollView, left: Double?, top: Double?, animated: Bool) {
+    private func writeScrollPosition(in sv: UIScrollView, left: Double?, top: Double?, animated wantsAnimation: Bool) {
         let initial = scrollTarget(in: sv, left: left, top: top)
         guard sv.contentOffset != initial else { return }
         let inset = sv.adjustedContentInset.top
+        let animated = wantsAnimation && (sv as? ScrollView)?.wouldHoldAnimation(to: initial) != true
         authoredScrollAnimating = animated
         afterScrollAnimation = nil
-        sv.setContentOffset(initial, animated: animated)
+        ScrollView.writingOffset { sv.setContentOffset(initial, animated: animated) }
         if animated {
             // The bar can change in flight, and the insets that follow it move the offset, which UIKit's animation
             // carries to its end (iOS 27.1): it goes on to the position asked for in the range as the bar has it then,
@@ -1198,11 +1261,12 @@ extension NodeView {
         if sv.adjustedContentInset.top != inset {
             sv.layoutIfNeeded()
             let settled = scrollTarget(in: sv, left: left, top: top)
-            if sv.contentOffset != settled { sv.setContentOffset(settled, animated: false) }
+            if sv.contentOffset != settled { ScrollView.writingOffset { sv.setContentOffset(settled, animated: false) } }
         }
     }
 
-    /// The offset a logical write of `left` and `top` asks of `sv` (nil: the axis stays), clamped to its range.
+    /// The offset a logical write of `left` and `top` asks of `sv`, each clamped to its range. An axis the write does
+    /// not name keeps its native coordinate as it is, past its range too: a pull under a finger stays pulled.
     private func scrollTarget(in sv: UIScrollView, left: Double?, top: Double?) -> CGPoint {
         let i = sv.adjustedContentInset, inset = scrollTopInset(sv)
         let y = top.map { CGFloat($0) - inset == sv.contentOffset.y ? sv.contentOffset.y : min(max(CGFloat($0) - inset, -i.top), max(-i.top, sv.contentSize.height + i.bottom - sv.bounds.height)) } ?? sv.contentOffset.y
@@ -1211,8 +1275,8 @@ extension NodeView {
         // On the pixel grid inside the range, so the content it scrolls
         // stays on it and UIKit does not clamp it off (`PixelGridIOS.swift`).
         let s = presenter?.gridScale ?? 1
-        return CGPoint(x: PixelGrid.clamp(x, -i.left, max(-i.left, sv.contentSize.width + i.right - sv.bounds.width), scale: s),
-                       y: PixelGrid.clamp(y, -i.top, max(-i.top, sv.contentSize.height + i.bottom - sv.bounds.height), scale: s))
+        return CGPoint(x: left == nil ? x : PixelGrid.clamp(x, -i.left, max(-i.left, sv.contentSize.width + i.right - sv.bounds.width), scale: s),
+                       y: top == nil ? y : PixelGrid.clamp(y, -i.top, max(-i.top, sv.contentSize.height + i.bottom - sv.bounds.height), scale: s))
     }
 
     /// Lays out the bar whose scroll edge `sv` is, which UIKit otherwise
@@ -1277,6 +1341,11 @@ extension NodeView {
 }
 
 extension UIScrollView {
+    /// Whether a person's scroll moves it along x, and along y, whatever its range there: a `ScrollView` keeps the
+    /// range of an axis its style hides, which only a script scrolls (`NodeView.fitScroll`).
+    package var allowsHorizontalScroll: Bool { (self as? ScrollView)?.scrollsX ?? true }
+    package var allowsVerticalScroll: Bool { (self as? ScrollView)?.scrollsY ?? true }
+
     /// Whether the scroll view is moving itself: the reader's drag and its deceleration, or a scroll it animates (a
     /// status-bar tap's, a hardware keyboard's, an animated `setContentOffset` or `scrollRectToVisible`, iOS 17.4's
     /// [`isScrollAnimating`](https://developer.apple.com/documentation/uikit/uiscrollview/isscrollanimating)). Such a

@@ -42,7 +42,7 @@ extension NavigationHost {
             let atStart = abs(sv.contentOffset.y + sv.adjustedContentInset.top) <= 0.5
             sv.contentInsetAdjustmentBehavior = wanted
             if atStart, sv.contentOffset.y != -sv.adjustedContentInset.top {
-                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)
+                ScrollView.writingOffset { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
             }
         }
         // tvOS has no bottom bar whose edge follows a scroller.

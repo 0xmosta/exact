@@ -1070,18 +1070,19 @@ final class TextSelectionIOSTests: XCTestCase {
         XCTAssertTrue(code.isParagraph)
         session?.destroy(); session = nil; window?.isHidden = true; window = nil
 
-        // 2. Scroll-container owner sizes SelectionSurface to its full contentSize, not only the viewport.
+        // 2. A scroll owner's surface covers the full extent, including the hidden axis.
         let scrolled = mounted([
-            box(1, style: ["user_select": "text", "overflow_y": "auto"]),
+            box(1, style: ["user_select": "text", "overflow_x": "hidden", "overflow_y": "auto"]),
             text(2, "Top paragraph"),
             text(3, "Far below paragraph"),
             ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
-            frame(1, 0, h: 200, w: 400), frame(2, 10, x: 20), frame(3, 900, x: 20),
-            ["op": "content", "id": 1, "w": 400.0, "h": 1200.0],
+            frame(1, 0, h: 200, w: 400), frame(2, 10, x: 20), frame(3, 900, x: 700),
+            ["op": "content", "id": 1, "w": 1000.0, "h": 1200.0],
         ])
         let top = try node(scrolled, 2)
         let scrolledInput = scrolled.selectionHost.install(top)
         let scrolledSurface = try XCTUnwrap(scrolledInput.document?.surface)
+        XCTAssertEqual(scrolledSurface.frame.width, 1000)
         XCTAssertGreaterThanOrEqual(scrolledSurface.frame.height, 1200, "surface covers full scroll content")
     }
 

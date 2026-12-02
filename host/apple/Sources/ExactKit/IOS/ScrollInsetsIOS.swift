@@ -90,7 +90,7 @@ package struct ScrollInsetsIOS: Equatable {
             }
             let now = scroll.adjustedContentInset
             let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: !free)
-            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { scroll.contentOffset = target }
+            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             (scroll as? ScrollView)?.kept(under: now)
             (scroll as? any SafeIndicators)?.written = Baseline(of: scroll)
         }
@@ -120,7 +120,7 @@ package struct ScrollInsetsIOS: Equatable {
             own.writtenWhole = false
             let now = scroll.adjustedContentInset
             let target = PixelGrid.offset(CGPoint(x: left - now.left, y: top - now.top), in: scroll, clamped: !scroll.scrollsItself)
-            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { scroll.contentOffset = target }
+            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             (scroll as? ScrollView)?.kept(under: now)
         }
     }

@@ -206,7 +206,7 @@ extension Presenter {
         guard abs(o.y - sv.contentOffset.y) > 0.5 || abs(o.x - sv.contentOffset.x) > 0.5 else { return false }
         o = PixelGrid.offset(o, in: sv)
         guard o != sv.contentOffset else { return false }
-        sv.contentOffset = o
+        ScrollView.writingOffset { sv.contentOffset = o }
         // The bar's large title collapsing as the list scrolls changes its
         // insets inside this assignment, and UIKit moves the offset on by the
         // title's height to keep the content still: past the least scroll,
@@ -214,7 +214,7 @@ extension Presenter {
         // asked for, within the new insets, is the least.
         if sv.adjustedContentInset != insets {
             let held = PixelGrid.offset(o, in: sv)
-            if held != sv.contentOffset { sv.contentOffset = held }
+            if held != sv.contentOffset { ScrollView.writingOffset { sv.contentOffset = held } }
         }
         return true
     }
@@ -293,7 +293,9 @@ final class PinnedRoom {
             #endif
             sv.contentInset.bottom -= room.added
             let high = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
-            if sv.contentOffset.y > high { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: high), in: sv) }
+            if sv.contentOffset.y > high {
+                ScrollView.writingOffset { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: high), in: sv) }
+            }
         }
         grown = [:]
     }

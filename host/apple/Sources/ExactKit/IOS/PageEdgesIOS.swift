@@ -332,7 +332,9 @@ extension NodeView {
         sv.frame = scrollFrame
         syncScrollCorner()
         fitScroll()
-        sv.contentOffset = PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
+        ScrollView.writingOffset {
+            sv.contentOffset = PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
+        }
     }
     private func bandScroll(_ band: UIEdgeInsets, inset own: UIEdgeInsets?) {
         guard let sv = scrollView else { return }
@@ -370,7 +372,9 @@ extension NodeView {
         fitScroll()
         if atEnd { sv.layoutIfNeeded() }
         let kept = atEnd ? (held?.heldEnd(under: sv.adjustedContentInset) ?? end()) : top - scrollTopInset(sv)
-        sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: kept), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
+        ScrollView.writingOffset {
+            sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: kept), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
+        }
         // Offsets a layout in flight saved to restore are native: they move with the inset.
         let moved = own.top - oldOwn.top
         if var saved = beforeLayoutScroll { saved.offset.y -= moved; saved.topInset += moved; beforeLayoutScroll = saved }

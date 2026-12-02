@@ -117,6 +117,8 @@ extension ScrollView {
     /// Scrolls most of a screenful toward `heading`, when there is more that
     /// way; false at the edge, where the move leaves.
     func remoteStep(_ heading: UIFocusHeading) -> Bool {
+        let vertical = heading.contains(.down) || heading.contains(.up)
+        guard vertical ? scrollsY : scrollsX else { return false }
         let inset = adjustedContentInset, end = maxOffset
         let now = CACurrentMediaTime()
         // One input is one step: the Simulator (and a keyboard) sends an
@@ -124,7 +126,9 @@ extension ScrollView {
         if let last = remoteStepTarget, now - last.at < 0.06 { return true }
         // A step's animation runs about 0.3 s; a press during it adds to its target.
         let pending = remoteStepTarget.flatMap { now - $0.at < 0.35 ? $0.offset : nil }
-        let start = pending ?? contentOffset
+        // Along the axes it steps, since a script may have moved one the style hides after the step began
+        let here = contentOffset
+        let start = CGPoint(x: scrollsX ? (pending?.x ?? here.x) : here.x, y: scrollsY ? (pending?.y ?? here.y) : here.y)
         var offset = start
         if heading.contains(.down) { offset.y = min(offset.y + bounds.height * 0.8, end.y - inset.top) }
         else if heading.contains(.up) { offset.y = max(offset.y - bounds.height * 0.8, -inset.top) }

@@ -71,7 +71,7 @@ extension ReorderHold {
     }
     /// Move the List's offset within its content; UIKit's delegate reports it.
     func scrollList(by delta: Double) -> Bool {
-        guard let scroll = presenter?.views[state.list]?.scroll, delta.isFinite else { return false }
+        guard let scroll = presenter?.views[state.list]?.scroll, scroll.scrollsY, delta.isFinite else { return false }
         let insets = scroll.adjustedContentInset
         let top = -insets.top, bottom = max(top, scroll.contentSize.height + insets.bottom - scroll.bounds.height)
         let y = min(bottom, max(top, scroll.contentOffset.y + CGFloat(delta)))
