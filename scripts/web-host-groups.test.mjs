@@ -3,7 +3,7 @@
 // group or base (or a group that always ships with it). documents-glue.js (base) importing storage-environment.js (then storage only) left an app with no
 // storage capability without its drops and pastes on the wasm page (the module 404'd; conform's synthetic-file-drag).
 import { expect, test } from 'bun:test';
-import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { webHostFiles } from './app.mjs';
@@ -49,6 +49,33 @@ test('the JS glue stages from a read-only checkout, and again over its own copie
     rmSync(tree, { recursive: true });
   } finally {
     chmodSync(web, 0o755);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a copied tree keeps its links as written and follows none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-web-links-')), tree = join(dir, 'tree'), copy = join(dir, 'copy');
+  mkdirSync(join(tree, 'sub'), { recursive: true });
+  try {
+    writeFileSync(join(dir, 'outside.txt'), 'outside the tree');
+    writeFileSync(join(tree, 'sub/own.js'), 'own');
+    // A link that names nothing, files outside the tree, and the directory above itself.
+    const links = { 'dangling.js': 'nothing-there.js', 'outside.txt': '../outside.txt', 'absolute.txt': join(dir, 'outside.txt'), 'sub/up': '..' };
+    for (const [name, target] of Object.entries(links)) symlinkSync(target, join(tree, name));
+    // Twice: the second copies over the first's links.
+    for (let run = 0; run < 2; run++) copyBytes(tree, copy);
+    expect(Object.keys(links).map(name => lstatSync(join(copy, name)).isSymbolicLink() && readlinkSync(join(copy, name)))).toEqual(Object.values(links));
+    expect(readFileSync(join(copy, 'sub/own.js'), 'utf8')).toBe('own');
+    // A directory replaces a link an earlier copy left in its place, and writes nothing through it.
+    rmSync(join(tree, 'sub/up'));
+    mkdirSync(join(tree, 'sub/up'));
+    writeFileSync(join(tree, 'sub/up/now.js'), 'now');
+    copyBytes(tree, copy);
+    expect([readdirSync(join(copy, 'sub/up')), existsSync(join(copy, 'now.js'))]).toEqual([['now.js'], false]);
+    // The path a caller names is read through a link: its copy is the build's own file.
+    copyBytes(join(tree, 'outside.txt'), join(dir, 'named.txt'));
+    expect([lstatSync(join(dir, 'named.txt')).isFile(), readFileSync(join(dir, 'named.txt'), 'utf8')]).toEqual([true, 'outside the tree']);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

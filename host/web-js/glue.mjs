@@ -4,7 +4,7 @@
 // the differential driver's headless runtime (semantics/difftest/js/drive.mjs),
 // which lost the bundle when it kept a list of its own (intersect-glue.js,
 // 2026-10-12). The async lane's `difftest-js` inputs read it too.
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 
 export const HOST_WEB_GLUE = [
@@ -36,12 +36,20 @@ export function writeFalse(code, file, names) {
 
 /** Copy the file or directory at `from` to `to` as files this build wrote: their bytes, never their mode. `cpSync`
  * keeps the mode, so from a checkout, an app or a bake that a build system holds read-only it leaves files the build
- * cannot rewrite or copy over, and directories its next run cannot clear. A directory merges into one already at `to`,
- * and a link is copied as what it names. */
-export function copyBytes(from, to) {
-  if (statSync(from).isDirectory()) {
+ * cannot rewrite or copy over, and directories its next run cannot clear. A directory merges into one already at `to`.
+ * `from` itself is read through a link, so the copy of a file a checkout holds as a link is the build's own to
+ * rewrite. A link inside a directory is copied as written and never followed: its target's bytes are not the tree's
+ * to publish, and it may name nothing or a directory above itself. */
+export function copyBytes(from, to, stat = statSync(from)) {
+  if (stat.isSymbolicLink()) {
+    mkdirSync(dirname(to), { recursive: true });
+    rmSync(to, { recursive: true, force: true });
+    symlinkSync(readlinkSync(from), to);
+  } else if (stat.isDirectory()) {
+    // A link left at `to` would take the directory's files to wherever it points.
+    if (lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink()) rmSync(to);
     mkdirSync(to, { recursive: true });
-    for (const name of readdirSync(from)) copyBytes(resolve(from, name), resolve(to, name));
+    for (const name of readdirSync(from)) copyBytes(resolve(from, name), resolve(to, name), lstatSync(resolve(from, name)));
   } else {
     const bytes = readFileSync(from);
     mkdirSync(dirname(to), { recursive: true });
