@@ -46,6 +46,7 @@ type Doc = { nav: NavPage; title: string; description: string; intro: Token[]; s
 type SitePage = { route: string; path: string; title: string; description: string; source: string; tokens: Token[]; part: boolean; hidden: boolean; landing: boolean };
 
 const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
+const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800' }, [THEMES.dark]: { '#6a737d': '#8b949e' } };
 const contractGrammar = JSON.parse(readFileSync(join(REPO, 'editors/vscode/syntaxes/exact-contract.tmLanguage.json'), 'utf8'));
 const highlighter = await createHighlighter({
   themes: [THEMES.light, THEMES.dark],
@@ -248,7 +249,7 @@ function render(page: SitePage): { blocks: Block[]; toc: TocItem[] } {
           }
           const shiki = LANG[lang];
           const raw = shiki
-            ? highlighter.codeToTokens(t.text, { lang: shiki, themes: THEMES, defaultColor: false }).tokens
+            ? highlighter.codeToTokens(t.text, { lang: shiki, themes: THEMES, defaultColor: false, colorReplacements: WCAG_AA_COLORS }).tokens
             : t.text.split('\n').map(line => [{ content: line, htmlStyle: {} as Record<string, string> }]);
           const color = (style: Record<string, string> | undefined) => (style?.['--shiki-light'] && style?.['--shiki-dark'] ? `light-dark(${style['--shiki-light']}, ${style['--shiki-dark']})` : '');
           const lines = raw.map(line => ({ id: next(), mark: '', tokens: line.map(tok => ({ id: next(), text: tok.content, color: color(tok.htmlStyle as Record<string, string>) })) }));
