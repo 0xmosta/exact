@@ -27,8 +27,11 @@ package struct BadgeFace: Equatable {
     private let textSize: CGFloat
     private let textWeight: Int
     /// The fill's and the ink's share of the tint where each is the tint (`AccentColor` 1,
-    /// `Highlight` 0.2), nil otherwise: the parts drawn in UIKit's grey while it dims tints.
+    /// `Highlight` 0.2), nil otherwise.
     private let shares: [Double?]
+    /// The fill's and the ink's own tint in a bar: where each is the tint, the `accent-color` written
+    /// at or above it below `barOwner`. Nil for a part that is the bar's tint, or no tint.
+    private let accents: [UIColor?]
     #endif
     package init?(_ button: NodeView) {
         // A child hidden as authored is no part of the face.
@@ -39,8 +42,10 @@ package struct BadgeFace: Equatable {
     /// The face of a filled box holding a text, a symbol or a picture (a title's
     /// avatar, §9.10, too). `authored`: draw it at the size the author gave
     /// the box (`faceBoxSize`, the authored points a replaced header has no frame for), between 20
-    /// and 44, as a title's avatar is; otherwise at a bar item's 36.
-    package init?(box: NodeView, authored: Bool = false) {
+    /// and 44, as a title's avatar is; otherwise at a bar item's 36. `barOwner`: for a face drawn in
+    /// its view's tint (`image(dimmed:in:)`), the node at and above which an `accent-color` is the
+    /// bar's own tint, not the face's (a title's route).
+    package init?(box: NodeView, authored: Bool = false, barOwner: NodeView? = nil) {
         guard box.channels("background_color") != nil else { return nil }
         var text = "", symbol: String?, ink: NodeView?, pictured: NodeView?
         // Shown parts only: a part hidden as authored, or one `visibility`
@@ -81,7 +86,11 @@ package struct BadgeFace: Equatable {
         }
         textSize = writtenNumber("font_size").map { CGFloat($0) } ?? size * 0.42
         textWeight = writtenNumber("font_weight").map(Int.init) ?? 500
-        shares = [box.style["background_color"]?.tintAlpha, ink?.style[key]?.tintAlpha]
+        let shares = [box.style["background_color"]?.tintAlpha, ink?.style[key]?.tintAlpha]
+        self.shares = shares
+        accents = barOwner.map { owner in
+            [shares[0] == nil ? nil : box.accent(below: owner), shares[1] == nil ? nil : ink?.accent(below: owner)]
+        } ?? [nil, nil]
         #endif
     }
     // Joined by hand: interpolating an array goes through reflection, and
@@ -91,6 +100,7 @@ package struct BadgeFace: Equatable {
         var source = "\(text)|\(symbol ?? "")|\(picture.map { "\(ObjectIdentifier($0))" } ?? "")|\(fit)|\(rgba(light))|\(rgba(dark))|\(corners.map { "\($0.width)x\($0.height)" }.joined(separator: ","))|\(size)"
         #if !os(macOS)
         source += "|\(darkScheme)|\(textSize)|\(textWeight)|\(shares.map { $0.map { String($0) } ?? "" }.joined(separator: ","))"
+        source += "|\(accents.map { $0.map { "\(ObjectIdentifier($0))" } ?? "" }.joined(separator: ","))"
         #endif
         return source
     }
@@ -127,19 +137,29 @@ package struct BadgeFace: Equatable {
     }
     #else
     package var image: UIImage { image(dimmed: false) }
-    /// The face drawn; `dimmed`, its tint parts in the grey UIKit dims a tint to, which an
-    /// original bitmap does not follow.
-    package func image(dimmed: Bool) -> UIImage {
-        draw(darkScheme ? dark : light, dimmed: dimmed).withRenderingMode(.alwaysOriginal)
+    /// The face drawn; `dimmed`, its tint parts in the grey UIKit dims a tint to, which an original
+    /// bitmap does not follow. `view`: the view that shows a face made with its `barOwner`, whose
+    /// tint parts are then drawn as UIKit resolves a tint in that view (a label's
+    /// `UIColor.tintColor` there): the view's own tint, or the part's accent, in the view's traits.
+    package func image(dimmed: Bool, in view: UIView? = nil) -> UIImage {
+        draw(darkScheme ? dark : light, dimmed: dimmed, in: view).withRenderingMode(.alwaysOriginal)
     }
-    /// The face drawn again once UIKit has dimmed the tint or returned it; nil for a face with no
-    /// tint part, which looks the same either way.
-    package func redrawn(dimmed: Bool) -> UIImage? {
-        shares.contains { $0 != nil } ? image(dimmed: dimmed) : nil
+    /// The face drawn again once its view's tint or traits have changed, or UIKit has dimmed the
+    /// tint or returned it; nil for a face with no tint part, which looks the same either way.
+    package func redrawn(dimmed: Bool, in view: UIView? = nil) -> UIImage? {
+        shares.contains { $0 != nil } ? image(dimmed: dimmed, in: view) : nil
     }
-    private func draw(_ c: [[Double]], dimmed: Bool) -> UIImage {
+    private func draw(_ c: [[Double]], dimmed: Bool, in view: UIView?) -> UIImage {
         let rect = CGRect(x: 0, y: 0, width: size, height: size)
         let colour = { (i: Int) -> UIColor in
+            if let view, let share = shares[i] {
+                // UIKit has already dimmed the tint the view reports, not an accent of the part's own.
+                guard let own = accents[i]?.resolvedColor(with: view.traitCollection) else {
+                    let tint = view.tintColor.resolvedColor(with: view.traitCollection)
+                    return share < 1 ? tint.withAlphaComponent(share) : tint
+                }
+                return dimmed ? own.dimmedTint(share: share) : share < 1 ? own.withAlphaComponent(share) : own
+            }
             let color = TextEngine.color(c[i])
             guard dimmed, let share = shares[i] else { return color }
             return color.dimmedTint(share: share)

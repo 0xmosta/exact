@@ -26,6 +26,9 @@ struct HeaderTitle: Equatable {
     /// again in its own traits when Dynamic Type changes.
     let font: UIFont?
     let family: Int?
+    /// The heading's own tint where its colour is the tint: the `accent-color` written at or above
+    /// it below its route. Nil where it draws the bar's.
+    let accent: UIColor?
     let avatar: BadgeFace?
     let subtitle: String
     /// The nodes the title shows besides the heading: the avatar's box and
@@ -72,6 +75,10 @@ struct HeaderTitle: Equatable {
         }
         let wrapper = tap ?? chain.last(where: { a in !apart.contains { inside($0, a) } })
         let group = wrapper ?? header
+        // An `accent-color` at or above the route is the bar's to take (`showNavigationBar`), which
+        // a hatch's tint replaces; one below it is the title's own. The header is the route's first
+        // child (`HeaderRule`).
+        let barOwner = header.authoredLine.first { $0 !== header } ?? header
         var avatar: BadgeFace?, subtitle = "", glyphs: [Glyph] = [], passed = false, spoken: String?, rtl = false
         var placed: [NodeView] = []
         // A hosted element the bar lifted is read at its place: the title may take it.
@@ -158,7 +165,8 @@ struct HeaderTitle: Equatable {
                     if !(passed && child.channels("background_color") != nil) { walk(child) }
                     continue
                 }
-                if wrapper != nil, !passed, avatar == nil, !heading.isDescendant(of: child), let face = BadgeFace(box: child, authored: true) {
+                if wrapper != nil, !passed, avatar == nil, !heading.isDescendant(of: child),
+                   let face = BadgeFace(box: child, authored: true, barOwner: barOwner) {
                     avatar = face; placed.append(child); continue
                 }
                 if passed, subtitle.isEmpty, let text = words(child) { subtitle = text; placed.append(child); continue }
@@ -178,6 +186,7 @@ struct HeaderTitle: Equatable {
         self.heading = heading
         authoredLabel = heading.authoredLabel
         font = heading.authoredTitleFont(over: .preferredFont(forTextStyle: .headline, compatibleWith: heading.traitCollection))
+        accent = heading.ownColor("text_color")?.tintAlpha == nil ? nil : heading.accent(below: barOwner)
         self.avatar = avatar
         self.subtitle = subtitle
         self.placed = placed
@@ -198,12 +207,14 @@ struct HeaderTitle: Equatable {
         return avatar != nil || tap != nil || !glyphs.isEmpty || !titleGlyphs.isEmpty || !subtitled
     }
 
-    /// Everything the title is drawn from.
+    /// Everything the title is drawn from but `accent`: what a route's projection compares.
     var source: String {
         let typography = font.map { "\($0.fontName)/\($0.pointSize)/\(TextEngine.controlWeight($0))" } ?? ""
         return "\(id):\(avatar?.source ?? ""):\(authoredLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography)"
     }
-    static func == (a: HeaderTitle, b: HeaderTitle) -> Bool { a.source == b.source && a.font == b.font && a.family == b.family }
+    static func == (a: HeaderTitle, b: HeaderTitle) -> Bool {
+        a.source == b.source && a.font == b.font && a.family == b.family && a.accent === b.accent
+    }
 
     static func holdsHeading(_ node: NodeView) -> Bool {
         node.container.subviews.contains { child in
@@ -323,6 +334,9 @@ final class HeaderTitleView: UIControl {
             view.subtitle.font = .preferredFont(forTextStyle: .footnote, compatibleWith: view.traitCollection)
             view.update(group, title: text, ink: view.shownInk ?? .label)
         }
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: HeaderTitleView, _: UITraitCollection) in
+            view.drawAvatar(tintChanged: true)
+        }
         isAccessibilityElement = true
     }
     required init?(coder: NSCoder) { nil }
@@ -332,11 +346,27 @@ final class HeaderTitleView: UIControl {
         return CGSize(width: fitted.width, height: max(44, fitted.height))
     }
     override var isHighlighted: Bool { didSet { stack.alpha = isHighlighted ? 0.5 : 1 } }
-    /// UIKit greys a tint behind a modal and leaves an original bitmap as it is: the avatar's
-    /// tint parts are drawn again in that grey, and again when the tint returns.
+    /// An original bitmap follows no tint: the avatar's tint parts are drawn again when the bar's
+    /// tint changes, when UIKit greys it behind a modal and when it returns.
     override func tintColorDidChange() {
         super.tintColorDidChange()
-        if let image = shown?.0.avatar?.redrawn(dimmed: tintAdjustmentMode == .dimmed) { avatar.image = image }
+        drawAvatar(tintChanged: true)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { drawAvatar(tintChanged: true) }
+    }
+
+    /// The avatar drawn in the tint the title has in its bar. `tintChanged`: only a face with a
+    /// tint part, which is all a change of tint or of colour appearance redraws.
+    private func drawAvatar(tintChanged: Bool = false) {
+        guard let face = shown?.0.avatar else { avatar.image = nil; return }
+        // Out of a window the title is in no bar: the face keeps the tint its nodes carry until
+        // one holds it.
+        let view = window == nil ? nil : self
+        let dimmed = tintAdjustmentMode == .dimmed
+        if let image = tintChanged ? face.redrawn(dimmed: dimmed, in: view) : face.image(dimmed: dimmed, in: view) { avatar.image = image }
     }
 
     /// The subtitle as drawn: its glyph line's symbols inline at the text's
@@ -415,11 +445,12 @@ final class HeaderTitleView: UIControl {
         if let shown, shown.0 == group, shown.0.testId == group.testId, shown.1 == text, shownInk?.isEqual(ink) == true { return }
         shown = (group, text)
         shownInk = ink
+        title.tintColor = group.accent
         title.textColor = ink
         #if EXACT_INSPECT
         groupId = group.id
         #endif
-        avatar.image = group.avatar?.image(dimmed: tintAdjustmentMode == .dimmed)
+        drawAvatar()
         avatar.isHidden = group.avatar == nil
         avatarWidth.constant = group.avatar?.size ?? 0
         avatarHeight.constant = group.avatar?.size ?? 0

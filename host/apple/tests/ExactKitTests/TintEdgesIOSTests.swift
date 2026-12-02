@@ -321,7 +321,7 @@ final class TintEdgesIOSTests: XCTestCase {
     func testATitlesAvatarDimsItsTintAndRecovers() throws {
         guard !UIApplication.shared.connectedScenes.isEmpty else { throw missing("scene", "an alert needs a scene window") }
         let p = mount()
-        p.viewport.tintColor = red
+        window.tintColor = red
         p.apply(wireBatch([
             ["op": "create", "id": 1, "kind": "view"],
             ["op": "create", "id": 2, "kind": "view", "props": ["semanticTag": "header"]],
@@ -336,14 +336,15 @@ final class TintEdgesIOSTests: XCTestCase {
         let route = RouteController(try XCTUnwrap(p.views[1]))
         let nav = p.navigationHost.makeNavigation(first: nil)
         nav.setViewControllers([route], animated: false)
+        window.rootViewController = nav
+        controller = route
+        nav.view.layoutIfNeeded()
         func group(fill: Any) throws -> HeaderTitle {
             p.apply(wireBatch([["op": "style", "id": 4, "style": ["background_color": fill]]]))
             return try XCTUnwrap(HeaderTitle(header: try XCTUnwrap(p.views[2]), heading: try XCTUnwrap(p.views[6]), tap: nil, apart: []))
         }
         // The same red, written as a colour: no part of it is the tint.
         let literal = try group(fill: [255, 0, 0, 255]), tinted = try group(fill: tint)
-        window.rootViewController = nav
-        controller = route
         func show() -> HeaderTitleView {
             let title = HeaderTitleView(host: p.navigationHost)
             title.update(tinted, title: "Chat")
@@ -372,6 +373,95 @@ final class TintEdgesIOSTests: XCTestCase {
             try check(dimmed: true)
         }
         try check(dimmed: false)
+    }
+
+    // The heading is a label and the avatar an original bitmap: both draw the tint of the bar they are in,
+    // or the accent written at or above them below their route.
+    func testATitlesHeadingAndAvatarFollowTheBarAndTheirAuthoredAccent() throws {
+        guard !UIApplication.shared.connectedScenes.isEmpty else { throw missing("scene", "an alert needs a scene window") }
+        let p = mount()
+        // The avatar's fill is `Highlight`, a fifth of the tint, and the symbol over it the tint.
+        let highlight: [String: Any] = ["sys": "@tint/0.2", "c": [0, 122, 255, 51]]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": ["semanticTag": "header"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 4, "kind": "view", "style": ["background_color": highlight]],
+            ["op": "create", "id": 5, "kind": "image", "props": ["imageSource": "symbol:sf/square.fill", "symbolName": "square.fill"],
+             "style": ["text_color": tint, "written": ["text_color"]]],
+            ["op": "create", "id": 6, "kind": "text", "props": ["accessibilityRole": "heading", "text": "Chat"],
+             "style": ["text_color": tint, "written": ["text_color"]]],
+            ["op": "children", "id": 4, "ids": [5]], ["op": "children", "id": 3, "ids": [4, 6]], ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        let route = RouteController(try XCTUnwrap(p.views[1]))
+        let nav = p.navigationHost.makeNavigation(first: nil)
+        nav.setViewControllers([route], animated: false)
+        window.rootViewController = nav
+        controller = route
+        let header = try XCTUnwrap(p.views[2]), heading = try XCTUnwrap(p.views[6])
+        let title = HeaderTitleView(host: p.navigationHost)
+        func update() throws {
+            let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+            title.update(group, title: "Chat", ink: try XCTUnwrap(heading.ownUIColor("text_color")))
+        }
+        func write(_ id: Int, _ style: [String: Any]) throws {
+            p.apply(wireBatch([["op": "style", "id": id, "style": style]]))
+            try update()
+        }
+        try update()
+        route.navigationItem.titleView = title
+        nav.view.layoutIfNeeded()
+        waitFor("the bar holds the title, laid out") { title.window != nil && title.avatar.bounds.width > 0 }
+
+        func check(_ avatar: UIColor, heading: UIColor? = nil, symbol: UIColor? = nil, file: StaticString = #filePath, line: UInt = #line) throws {
+            let avatar = avatar.resolvedColor(with: title.traitCollection), heading = heading ?? avatar, symbol = symbol ?? avatar
+            let ink = title.title.textColor.resolvedColor(with: title.title.traitCollection)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            XCTAssertTrue(ink.getRed(&r, green: &g, blue: &b, alpha: &a), file: file, line: line)
+            assertColor([r, g, b, a].map { Double($0) * 255 }, heading, alpha: Double(heading.cgColor.alpha) * 255, file: file, line: line)
+            // The fill takes its share as the tint's alpha, as `UIColor.tintColor.withAlphaComponent` does.
+            let alpha = Double(symbol.cgColor.alpha)
+            assertColor(try pixel(title.avatar, x: 0.1), avatar, alpha: 51, file: file, line: line)
+            assertColor(try pixel(title.avatar, x: 0.5), symbol, alpha: (alpha + 0.2 * (1 - alpha)) * 255, file: file, line: line)
+        }
+        try check(try XCTUnwrap(window.tintColor))
+        // A tint the bar is given, as a hatch gives one, in dark too: a bitmap follows no trait.
+        p.navigationHost.hatching(nav) { nav.navigationBar.tintColor = .systemIndigo }
+        try check(.systemIndigo)
+        window.overrideUserInterfaceStyle = .dark
+        waitFor("the title is in dark") { title.traitCollection.userInterfaceStyle == .dark }
+        try check(.systemIndigo)
+        window.overrideUserInterfaceStyle = .light
+        waitFor("the title is in light") { title.traitCollection.userInterfaceStyle == .light }
+        nav.navigationBar.tintColor = green
+        try check(green)
+        // The route's accent is the bar's to take, which the hatch's tint replaces: no accent of the title's own.
+        try write(1, ["accent_color": [255, 0, 255, 255], "written": ["accent_color"]])
+        try check(green)
+        // A row the group only carries, as a control carries what it inherits, is none either.
+        try write(3, ["accent_color": [255, 0, 0, 255]])
+        try check(green)
+        // Written on the heading alone, it is the heading's, and taken back with the row.
+        try write(6, ["text_color": tint, "accent_color": [255, 0, 0, 255], "written": ["text_color", "accent_color"]])
+        try check(green, heading: red)
+        try write(6, ["text_color": tint, "written": ["text_color"]])
+        try check(green)
+        // Written on the header, below the route, it is the heading's and the avatar's.
+        try write(2, ["accent_color": [[255, 0, 0, 255], [0, 0, 255, 128]], "written": ["accent_color"]])
+        try check(red)
+        try alert {
+            XCTAssertEqual(title.tintAdjustmentMode, .dimmed)
+            try check(dimmed(red))
+        }
+        try check(red)
+        // It is resolved where the title draws, in dark, not where its nodes are, out of the window in light.
+        window.overrideUserInterfaceStyle = .dark
+        waitFor("the title is in dark") { title.traitCollection.userInterfaceStyle == .dark }
+        try check(UIColor(red: 0, green: 0, blue: 1, alpha: 128 / 255))
+        // The symbol's own accent is the symbol's alone.
+        try write(5, ["text_color": tint, "accent_color": [0, 255, 0, 255], "written": ["text_color", "accent_color"]])
+        try check(UIColor(red: 0, green: 0, blue: 1, alpha: 128 / 255), symbol: green)
     }
 
     private func dimmed(_ color: UIColor) -> UIColor {
