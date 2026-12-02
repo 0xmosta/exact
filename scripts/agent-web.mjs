@@ -78,6 +78,16 @@ export async function assertWebDistApp(dist, app) {
       `web dist is not a complete build for selected app ${app.id}; stale receipt ${resolve(dist, '.exact-build.json')}; run ${ownWebBuild(app, dist) ?? `EXACT_APP_DIR=${shellQuote(app.dir)} EXACT_WEB_DIST=${shellQuote(resolve(dist))} bun host/web/build.mjs ${app.crate('web')}`}`,
     );
 }
+/** A page that has not booted, as it reads itself: its address without credentials, query or fragment (a drive's
+ * parameters, an auth fixture among them, stay out of an error), how far its document loaded and how far its runtime got. */
+export const unbootedPage = () => {
+  const at = new URL(location.href), root = document.getElementById('exact-root');
+  at.username = at.password = at.search = at.hash = '';
+  return `${at.href}, readyState ${document.readyState}, ${root ? `#exact-root ${root.dataset.bootMs == null ? 'without' : 'with'} its boot mark` : 'no #exact-root'}, exact.ready ${globalThis.exact?.ready ? 'set' : 'unset'}`;
+};
+/** The line of a boot failure that gives `read`'s page state, or why it could not be read. */
+export const pageStateLine = read => read.then(seen => `page: ${seen}`, error => `page state unreadable: ${String(error?.message ?? error).split('\n')[0]}`);
+
 /** Package substitutes belong only to the driven top-level document. */
 export function substitutesScript(values, origin, restore) {
   return `if (window === window.top && location.origin === ${JSON.stringify(origin)}) globalThis.__exactLaunchSubstitutes = JSON.parse(${JSON.stringify(JSON.stringify({ values, restore }))});`;
@@ -535,11 +545,13 @@ async function openWebUnlocked({
     // Reset before the history mirror records the new session's browser index.
     await call('Page.resetNavigationHistory');
     await evaluate(`location.replace(${JSON.stringify(page.href)})`);
+    // A page whose script never yields answers no evaluation, so the read of its state has a limit of its own.
+    const neverBooted = async what => new Error([what, await pageStateLine(evaluate(unbootedPage, 1000)), ...hostLines].join('\n'));
     // The first frame: the glue stamps the root when it is in the DOM. A fresh profile's first launch can be slow.
     const t = Date.now();
     let boot = null;
     while (boot == null) {
-      if (Date.now() - t > 30000) throw new Error('the page never booted; ' + hostLines.join('\n'));
+      if (Date.now() - t > 30000) throw await neverBooted('the page never booted');
       await sleep(15);
       boot = await evaluate("document.getElementById('exact-root')?.dataset.bootMs ?? null").catch(() => null);
     }
@@ -676,7 +688,7 @@ async function openWebUnlocked({
           (boot = await evaluate("document.getElementById('exact-root')?.dataset.bootMs ?? null").catch(() => null)) ==
             null
         ) {
-          if (Date.now() > deadline) throw new Error('the reused page never booted');
+          if (Date.now() > deadline) throw await neverBooted('the reused page never booted');
           await sleep(15);
         }
         await evaluate('exact.ready');

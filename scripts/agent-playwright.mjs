@@ -1,7 +1,7 @@
 // Firefox and WebKit carrier for scripts/agent.mjs. Chrome deliberately stays
 // in agent-web.mjs on its direct CDP pipe; importing Playwright is deferred until
 // one of these browsers is selected.
-import { storedScript, substitutesScript } from './agent-web.mjs';
+import { pageStateLine, storedScript, substitutesScript, unbootedPage } from './agent-web.mjs';
 import { MalformedOperation, keyArguments } from './agent-keys.mjs';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -129,9 +129,15 @@ const init = `
   });
 `;
 
-async function waitForBoot(page, why = 'the page never booted') {
-  try { await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null, null, { timeout: 30000 }); }
-  catch { throw new Error(typeof why === 'function' ? why() : why); }
+/** The page's boot time once its runtime is ready. A page that has not booted within `timeout` fails with `what`, the
+ * wait's own error (a timeout, a closed target), the page's state and the last of its `lines`. */
+export async function waitForBoot(page, what = 'the page never booted', { lines = [], timeout = 30000 } = {}) {
+  try { await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null, null, { timeout }); }
+  catch (cause) {
+    // `waitForFunction` has a limit where `evaluate` has none: a page whose script never yields cannot hold the error back.
+    const state = await pageStateLine(page.waitForFunction(unbootedPage, null, { timeout: 1000 }).then(seen => seen.jsonValue()));
+    throw new Error([what, `wait: ${String(cause?.message ?? cause).split('\n')[0]}`, state, ...lines.slice(-20)].join('\n'), { cause });
+  }
   await page.evaluate(() => globalThis.exact.ready);
   return Number(await page.locator('#exact-root').getAttribute('data-boot-ms'));
 }
@@ -251,8 +257,6 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
   let browserServer, browser, context, page, poolKey;
   // Only Chrome keeps a named store's profile between drives (agent-web.mjs `openWeb`); here it is this drive's own.
   const hostLines = [...pageURL ? [] : builtSettingLines(resolve(webDist ?? defaultWebDist(resolveApp(app)))), ...storage === undefined ? [] : [`${name}: --storage ${storage} is this drive's own profile, emptied when it ends; Chrome keeps a store between drives`]];
-  // Why a page never booted: its last 20 lines when the wait gave up, as a hangup's report (agent-wire.mjs).
-  const neverBooted = what => () => `${what}; ${hostLines.slice(-20).join('\n')}`;
   const closeFiles = () => {
     hosted.server.close();
     if (hosted.planBuild) rmSync(hosted.planBuild, { recursive: true, force: true });
@@ -327,7 +331,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
     const stored = storedScript(env, address.origin);
     const seedScript = stored && await page.addInitScript(stored);
     await page.goto(address.href, { waitUntil: 'commit' });
-    let boot = await waitForBoot(page, neverBooted('the page never booted'));
+    let boot = await waitForBoot(page, 'the page never booted', { lines: hostLines });
     if (seedScript) {
       await seedScript.dispose();
       if (await page.evaluate(() => !!globalThis.__exactSeedStored)) throw new Error('stored: the web build did not load the initial persisted state');
@@ -436,7 +440,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
         if (keep) await reloadPlaywrightPage(page, destination);
         // Firefox treats an unchanged fragment URL as same-document navigation.
         else if (await page.goto(destination, { waitUntil: 'commit' }) === null) await page.reload({ waitUntil: 'commit' });
-        this.boot = await waitForBoot(page, neverBooted('the reused page never booted'));
+        this.boot = await waitForBoot(page, 'the reused page never booted', { lines: hostLines });
       },
       ask,
       async reveal(id) { const r = await ask({ op: 'reveal', id }); if (r.scrolled) await frame(); return r; },
