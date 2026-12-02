@@ -21,12 +21,24 @@ internal object GlyphAdvances {
 
     private fun face(key: Face, path: String, bytes: ByteBuffer?): Resolved {
         faces.get(key)?.let { return it }
+        if (key.axes.isNotEmpty()) {
+            // A variation derives from the face without one. Building each from the font costs about a millisecond,
+            // and 'opsz' makes one per font size.
+            val plain = face(key.copy(axes = ""), path, bytes)
+            val paint = Paint().apply { typeface = plain.typeface }
+            val derived = when {
+                !paint.setFontVariationSettings(key.axes) -> plain
+                paint.typeface !== plain.typeface -> plain.copy(typeface = paint.typeface)
+                else -> null // A paint that keeps the variation itself: it is built below.
+            }
+            if (derived != null) { faces.put(key, derived); return derived }
+        }
         val disk = if (path.isEmpty()) null else try {
             Typeface.Builder(File(path)).setTtcIndex(key.index).setFontVariationSettings(key.axes).build()
         } catch (_: java.io.IOException) { null }
         val typeface = if (disk != null) Resolved(disk) else {
             requireNotNull(bytes)
-            val owned = ByteBuffer.allocateDirect(bytes.remaining()).apply { put(bytes); flip() }
+            val owned = ByteBuffer.allocateDirect(bytes.remaining()).apply { put(bytes.duplicate()); flip() }
             val font = Font.Builder(owned).setTtcIndex(key.index).setFontVariationSettings(key.axes).build()
             Resolved(Typeface.CustomFallbackBuilder(FontFamily.Builder(font).build()).setStyle(font.style).build(), font)
         }
