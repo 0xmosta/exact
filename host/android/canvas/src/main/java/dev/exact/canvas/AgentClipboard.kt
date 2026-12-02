@@ -22,8 +22,11 @@ object AgentClipboard {
 
     internal fun copy(context: Context, label: CharSequence?, value: String) {
         copies++
-        if (active) put(value, null, null)
+        val private = active
+        if (private) put(value, null, null)
         else context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, value))
+        // The copy replaced any image a package write left on that clipboard.
+        Files.dropClipboardImages(context, null, private)
     }
 
     /** What a package write leaves on the session's clipboard, in place of what was there. */

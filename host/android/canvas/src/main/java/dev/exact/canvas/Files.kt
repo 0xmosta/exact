@@ -193,22 +193,26 @@ class Files : ContentProvider() {
         }
 
         /** Where the images the app copied are: in the reader's cache, outside `app:/cache` and `app:/tmp`, as
-         * [captures] is. Android may empty it under storage pressure, and a paste then finds no image. */
-        fun clipboard(context: Context) = File(context.cacheDir, "exact.clipboard")
+         * [captures] is. Android may empty it under storage pressure, and a paste then finds no image. A [private]
+         * copy, an agent session's own clipboard, is kept apart, where no URI names it, so that neither kind of write
+         * removes the other's image. */
+        fun clipboard(context: Context, private: Boolean = false) =
+            File(context.cacheDir, if (private) "exact.clipboard.session" else "exact.clipboard")
 
         /** A new, empty file for an image the app copies, named at random, and the read-only URI its clip carries;
          * null where it cannot be made. */
-        fun clipboardImage(context: Context): Capture? {
+        fun clipboardImage(context: Context, private: Boolean = false): Capture? {
             val name = java.util.UUID.randomUUID().toString() + ".png"
-            val file = File(clipboard(context), name)
+            val file = File(clipboard(context, private), name)
             val made = try { (file.parentFile!!.isDirectory || file.parentFile!!.mkdirs()) && file.createNewFile() } catch (e: IOException) { false }
             if (!made) return null
             return Capture(file, Uri.Builder().scheme("content").authority(authority(context)).appendPath(CLIPBOARD).appendPath(name).build())
         }
 
-        /** Every copied image but [kept] removed: what the clipboard no longer holds since a later write landed. */
-        fun dropClipboardImages(context: Context, kept: File?) {
-            clipboard(context).listFiles()?.filter { it.name != kept?.name }?.forEach(::removeTree)
+        /** Every copied image of the device's clipboard, or of the agent's [private] one, but [kept] removed: what
+         * that clipboard no longer holds since a later write landed. */
+        fun dropClipboardImages(context: Context, kept: File?, private: Boolean = false) {
+            clipboard(context, private).listFiles()?.filter { it.name != kept?.name }?.forEach(::removeTree)
         }
 
         /** No app opens [capture]'s URI from now: Android's grants of it are taken back, while its file stays to be read. */

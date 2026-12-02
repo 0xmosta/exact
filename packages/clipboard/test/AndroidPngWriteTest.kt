@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import dev.exact.canvas.AgentClipboard
 import dev.exact.canvas.Cause
 import dev.exact.canvas.ExtensionContext
 import dev.exact.canvas.Extensions
@@ -52,8 +53,9 @@ class AndroidPngWriteTest {
     class AppFiles {
         companion object {
             var root: File? = null
+            var agent = false
             @JvmStatic @Implementation fun __staticInitializer__() {}
-            @JvmStatic @Implementation fun underAgent(name: String) = false
+            @JvmStatic @Implementation fun underAgent(name: String) = agent
             @JvmStatic @Implementation fun appRoot(index: Int) = File(root, listOf("data", "cache", "tmp")[index]).path
             @JvmStatic @Implementation fun openApp(path: String): ParcelFileDescriptor? {
                 val f = File(root, path.removePrefix("app:/"))
@@ -72,6 +74,8 @@ class AndroidPngWriteTest {
     @Implements(android.system.Os::class)
     class Opens {
         companion object {
+            var agent = false
+            @JvmStatic @Implementation fun getenv(name: String): String? = if (agent && name == "EXACT_AGENT") "1" else null
             val opened = HashMap<java.io.FileDescriptor, Pair<File, java.io.RandomAccessFile>>()
             @JvmStatic @Implementation fun open(path: String, flags: Int, mode: Int): java.io.FileDescriptor {
                 val f = File(path)
@@ -124,6 +128,8 @@ class AndroidPngWriteTest {
 
     @After fun leave() {
         Extensions.front = { null }
+        AppFiles.agent = false
+        Opens.agent = false
         Files.clipboard(activity).deleteRecursively()
         root.deleteRecursively()
     }
@@ -217,12 +223,35 @@ class AndroidPngWriteTest {
         assertEquals(emptyList<String>(), copies())
     }
 
+    @Test fun contractCopyTextRemovesAnImageItReplaced() {
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
+        AgentClipboard.copy(activity, "fixture", "replacement")
+        assertEquals("replacement", board.primaryClip!!.getItemAt(0).text)
+        assertEquals("clipboard file retained after replacement", emptyList<String>(), copies())
+    }
+
+    @Test fun privateClipboardWriteKeepsTheFileBehindTheRealClipboard() {
+        assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
+        val first = clipUri()!!
+        files.openFile(first, "r").close()
+        AppFiles.agent = true
+        Opens.agent = true
+        assertEquals("{}", call("write", JSONObject().put("text/plain", "private")).toString())
+        assertEquals("private", AgentClipboard.text)
+        assertEquals(first, clipUri())
+        files.openFile(first, "r").close()
+    }
+
     @Test fun aWriteCancelledOrSupersededWhileItWaitsToDecodeLeavesNothing() {
         call("write", JSONObject().put("text/plain", "kept"))
         val answers = mutableMapOf<Int, JSONObject>()
         decoder.acquire()
         try {
             send(9, JSONObject().put("image/png", bytes(RED)), answers)
+            // The worker has read the image and waits for the decoder when the call is let go.
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (!decoder.hasQueuedThreads() && System.nanoTime() < end) Thread.sleep(5)
+            assertTrue("the worker reached the decoder", decoder.hasQueuedThreads())
             module.cancel(9)
             assertEquals("AbortError: the call was let go", refusal(answers.getValue(9)))
             send(10, JSONObject().put("image/png", bytes(APNG)), answers)
@@ -235,6 +264,7 @@ class AndroidPngWriteTest {
         }
         writeWorker.submit {}.get(10, TimeUnit.SECONDS)
         shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("the worker left the decoder", !decoder.hasQueuedThreads())
         assertEquals("later", board.primaryClip!!.getItemAt(0).text.toString())
         assertEquals(emptyList<String>(), copies())
     }

@@ -109,6 +109,8 @@ internal class Writer(private val context: ExtensionContext) {
     private inner class Write(val number: Int, val request: Int?, val item: Item, val reply: (JSONObject) -> Unit) {
         /** `copyText` calls before this one: a copy made while it waited lands last, as it was made last. */
         val copies = AgentClipboard.copies
+        /** Whether it lands on the agent session's own clipboard, whose images are kept apart from the device's. */
+        val private = AgentClipboard.active
         val signal = CancellationSignal()
     }
 
@@ -190,23 +192,23 @@ internal class Writer(private val context: ExtensionContext) {
     private fun work() {
         val w = waiting.getAndSet(null) ?: return
         if (w.signal.isCanceled) return
-        val result = runCatching { prepare(w.item, w.signal) }
+        val result = runCatching { prepare(w.item, w.signal, w.private) }
         ui.post { finish(w, result) }
     }
 
-    private fun prepare(item: Item, signal: CancellationSignal): Prepared {
+    private fun prepare(item: Item, signal: CancellationSignal, private: Boolean): Prepared {
         val clean = item.html?.let { html ->
             val clean = try { sanitizeHtml(html) { signal.throwIfCanceled() } } catch (e: HtmlRefusal) { throw Refusal("NotAllowedError", "could not sanitize text/html: ${e.message}") }
             if (utf8Length(clean.html) > MAX_TEXT) throw Refusal("DataError", "sanitized text/html is over 1 MiB")
             clean
         }
         // An item's own plain text wins over the text read from its HTML.
-        return Prepared(item.text ?: clean?.text, clean?.html, item.image?.let { png(it, signal) })
+        return Prepared(item.text ?: clean?.text, clean?.html, item.image?.let { png(it, signal, private) })
     }
 
     /** [source] as a new PNG of its pixels (frame 0 of an animation) in a clipboard file, or why not, with Apple's
      * messages. */
-    private fun png(source: Source, signal: CancellationSignal): Png {
+    private fun png(source: Source, signal: CancellationSignal, private: Boolean): Png {
         val copy = File.createTempFile("clipboard-source-", null, app.cacheDir)
         try {
             when (source) {
@@ -231,14 +233,20 @@ internal class Writer(private val context: ExtensionContext) {
             }
             try {
                 signal.throwIfCanceled()
-                val clip = Files.clipboardImage(app) ?: throw Refusal("UnknownError", "could not store the clipboard image")
+                val clip = Files.clipboardImage(app, private) ?: throw Refusal("UnknownError", "could not store the clipboard image")
                 if (!png.renameTo(clip.file)) {
                     Files.removeTree(clip.file)
                     throw Refusal("UnknownError", "could not store the clipboard image")
                 }
-                val digest = MessageDigest.getInstance("SHA-256")
-                FileInputStream(clip.file).use { input -> val buffer = ByteArray(64 * 1024); while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) } }
-                return Png(clip, width, height, clip.file.length(), digest.digest().joinToString("") { "%02x".format(it) })
+                try {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    FileInputStream(clip.file).use { input -> val buffer = ByteArray(64 * 1024); while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) } }
+                    return Png(clip, width, height, clip.file.length(), digest.digest().joinToString("") { "%02x".format(it) })
+                } catch (e: Throwable) {
+                    // Renamed but not published: no clip names it.
+                    Files.removeTree(clip.file)
+                    throw e
+                }
             } finally {
                 png.delete()
             }
@@ -291,7 +299,7 @@ internal class Writer(private val context: ExtensionContext) {
         inFlight = null
         val answer = result.fold({
             if (AgentClipboard.copies != w.copies) { it.discard(); refusal("AbortError", "a later write superseded it") }
-            else land(w.item, it)
+            else land(w.item, it, w.private)
         }, { e ->
             when (e) {
                 is Refusal -> refusal(e.code, e.message)
@@ -306,7 +314,7 @@ internal class Writer(private val context: ExtensionContext) {
     private fun label(): CharSequence = app.applicationInfo.loadLabel(app.packageManager)
 
     /** The clipboard written now, and what state discloses of the write. */
-    private fun land(item: Item, ready: Prepared): JSONObject {
+    private fun land(item: Item, ready: Prepared, private: Boolean): JSONObject {
         val label = label()
         val (text, html, png) = Triple(ready.text, ready.html, ready.png)
         val uri = png?.copy?.uri
@@ -320,7 +328,7 @@ internal class Writer(private val context: ExtensionContext) {
             html != null -> ClipData.newHtmlText(label, text, html)
             else -> ClipData.newPlainText(label, text)
         }
-        val agent = AgentClipboard.active
+        val agent = private
         if (agent) AgentClipboard.put(text, html, png?.copy?.file)
         else try {
             app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
@@ -335,7 +343,7 @@ internal class Writer(private val context: ExtensionContext) {
             }
         }
         // The clipboard holds this item now, so an image an earlier write left is no longer pasted.
-        Files.dropClipboardImages(app, png?.copy?.file)
+        Files.dropClipboardImages(app, png?.copy?.file, agent)
         writes++
         val types = listOfNotNull(item.text?.let { "text/plain" }, item.html?.let { "text/html" }, png?.let { "image/png" })
         val description = clip.description
