@@ -253,13 +253,17 @@ pub(crate) fn param_values(
         };
         let message = |m: &str| app.shown(m);
         let at = |line: u32, col: u32, id: &str, m: &str| json!({"file": file, "line": line, "col": col, "id": id, "message": message(m)});
+        // The design the build folds, its packages' tokens joined (LLP 1121
+        // D11): `written_ranges` says nothing of a value whose probe does not
+        // fold, and a design naming a package's token folds only beside it.
+        let joined = contract::forma_params::joined(&design, app);
         // A line the build refuses (ambiguous, or a second for one param),
         // then each value written out of its range.
         let mut refused: Vec<Value> =
             contract_lower::params::entry_errors(&design, list, &app.identities)
                 .iter()
                 .chain(&contract_lower::params::written_ranges(
-                    &design,
+                    &joined,
                     list,
                     &app.identities,
                     vocab,
@@ -267,7 +271,7 @@ pub(crate) fn param_values(
                 ))
                 .map(|(line, col, e)| at(*line, *col, e.id, &e.message))
                 .collect();
-        let laid = contract::forma_params::laid(&design, app, Some(file));
+        let laid = contract::forma_params::laid_joined(&joined, app, Some(file));
         match exact_forma::check_design(laid, vocab) {
             Err(all) => refused.extend(all.iter().map(|d| {
                 let mut d = d.clone();

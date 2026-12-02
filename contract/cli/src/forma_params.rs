@@ -194,18 +194,31 @@ pub fn located(d: &exact_forma::Diagnostic, app: &AppParams, design: &Path) -> S
     }
 }
 
-/// `design` laid out with the app's params as the build lays it (D15): each
-/// a token, each of its `params` lines in its param's place; and its
-/// packages' tokens joined, as the build joins them (LLP 1121 D11).
+/// `design` with its packages' tokens joined, as the build joins them (LLP
+/// 1121 D11).
+pub fn joined(design: &exact_forma::Design, app: &AppParams) -> exact_forma::Design {
+    contract_lower::with_package_designs(Some(design.clone()), &app.packages)
+        .unwrap_or_else(|| design.clone())
+}
+
+/// `design` [`joined`] and laid out with the app's params as the build lays
+/// it (D15): each a token, each of its `params` lines in its param's place.
 /// `file` names the design being folded; only its own defaults are reread.
 pub fn laid(
     design: &exact_forma::Design,
     app: &AppParams,
     file: Option<&str>,
 ) -> exact_forma::Design {
-    let out = contract_lower::with_package_designs(Some(design.clone()), &app.packages)
-        .unwrap_or_else(|| design.clone());
-    exact_forma::params::laid(&out, &params::folds(&app.tokens, &app.identities, file))
+    laid_joined(&joined(design, app), app, file)
+}
+
+/// [`laid`], of a design already [`joined`].
+pub fn laid_joined(
+    joined: &exact_forma::Design,
+    app: &AppParams,
+    file: Option<&str>,
+) -> exact_forma::Design {
+    exact_forma::params::laid(joined, &params::folds(&app.tokens, &app.identities, file))
 }
 
 /// `text`, a design, folded with the app's params, its `params` lines in
@@ -220,14 +233,16 @@ pub fn fold_with(
 ) -> Result<(exact_forma::Folding, exact_forma::Design), Vec<exact_forma::Diagnostic>> {
     let design = exact_forma::parse(text)?;
     // What the build refuses of the packages' designs, as it refuses it.
-    let refused = contract_lower::join_package_designs(Some(design.clone()), &app.packages).1;
+    let (joined, refused) =
+        contract_lower::join_package_designs(Some(design.clone()), &app.packages);
     if !refused.is_empty() {
         return Err(refused.into_iter().map(|e| packaged(e, app)).collect());
     }
+    let joined = joined.unwrap_or_else(|| design.clone());
     // (an unchanged design answered from the last few checked: a client
     // asking again can't make the server fold it, dial influence and all,
     // each time; theme2's condition on the counts)
-    let folding = exact_forma::check_design_cached(laid(&design, app, file), vocab)?;
+    let folding = exact_forma::check_design_cached(laid_joined(&joined, app, file), vocab)?;
     let wrong =
         contract_lower::package_references(&folding, &app.packages, &app.tokens, &app.identities);
     if !wrong.is_empty() {
@@ -426,8 +441,11 @@ pub fn library(app: &AppParams, design: Option<&exact_forma::Design>) -> Value {
     // design and its packages' (what the server re-checks on a write).
     let folding =
         contract_lower::with_package_designs(design.cloned(), &app.packages).and_then(|d| {
-            exact_forma::check_design_cached(laid(&d, app, None), &contract_lower::forma_vocab())
-                .ok()
+            exact_forma::check_design_cached(
+                laid_joined(&d, app, None),
+                &contract_lower::forma_vocab(),
+            )
+            .ok()
         });
     let reaches = |value: &str| -> Vec<String> {
         let value = value.trim();

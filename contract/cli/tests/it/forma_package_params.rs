@@ -897,6 +897,55 @@ fn a_short_name_writes_a_library_params_line_in_full() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// In a design that names a package's token, `set-param` refuses a value
+/// outside its param's range as the build refuses it: the same line, column
+/// and words.
+#[test]
+fn a_param_set_out_of_range_is_refused_where_the_design_names_a_package_token() {
+    let dir = app(
+        "pkg-params-range",
+        "forma t\n\ntheme\n  ink = #111111\n  brand = reading.pin\n",
+    );
+    package(
+        &dir,
+        "reading",
+        &CARD.replace("\"reading.gap\"", "\"8px\"  range=\"0..24\""),
+        "forma reading\n\ntheme\n  reading.pin = #112233\n  reading.wide: length = 99px\n",
+    );
+    std::fs::write(
+        dir.join("app.contract"),
+        "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      Card()\n",
+    )
+    .unwrap();
+    let file = dir.join("app.forma");
+    let mut s = Serve::start(&dir, &[]);
+    let mut set = |value: &str| {
+        let op = json!({"op": "set-param", "name": "Card.inset", "value": value});
+        s.ask(json!({"method": "transaction", "client": "one", "files": {"app.forma": digest(&file)}, "ops": [op]})).0
+    };
+    let done = set("20px");
+    assert_eq!(done["ok"]["written"], json!(["app.forma"]), "{done}");
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("Card.inset = 20px\n"), "{written}");
+    // A literal, and a package's token.
+    let refused = ["99px", "reading.wide"].map(|value| (value, set(value)));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+    drop(s);
+    for (value, out) in refused {
+        std::fs::write(&file, written.replace("20px", value)).unwrap();
+        let e = contract::compile_path(&dir.join("app.contract")).unwrap_err();
+        assert!(
+            e.file.as_deref().is_some_and(|f| f.ends_with("app.forma")),
+            "{e:?}"
+        );
+        assert_eq!(
+            out["error"]["diagnostics"],
+            json!([{"file": "app.forma", "line": e.span.line, "col": e.span.col, "id": e.id, "message": e.message}]),
+            "{value}: {out} {e:?}"
+        );
+    }
+}
+
 /// A kept icon's path, read through `exact_runner::icon_of` (stage 14 C2:
 /// the one reader of an `icons` row, which strips an even-odd icon's marker).
 fn icon_path<'a>(plan: &'a exact_plan::Plan, row: &exact_plan::IconsRow) -> &'a str {
