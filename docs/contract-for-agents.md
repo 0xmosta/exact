@@ -7040,8 +7040,9 @@ alerts move to the trailing side when the phone is folded like a book and can mo
 the top when it is folded like a laptop, and that action sheets, menus and popovers move
 clear too, which was not measured.
 
-A route moved off a window edge is still padded as if it reached it: its top when the
-phone is folded like a laptop, and its right on segment 0 when it is folded like a book.
+A route moved off a window edge is padded there only for the part of the inset its box
+does not clear. Folded like a laptop, a route on the bottom segment still reads the whole
+top inset as `var(--exact-safe-area-inset-top)`.
 
 ## Inspection and testing
 

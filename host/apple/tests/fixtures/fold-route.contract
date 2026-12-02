@@ -1,0 +1,19 @@
+// FoldRouteIOSTests: a route that says it has no bar, moved to the lower segment of a laptop fold by the window's
+// segment facts, its header the column's first child and a box at its foot. The column has a height of its own
+// until `Pin` places it by `bottom` instead.
+routes nav
+  start "/"
+
+component FoldRoute
+  state pinned = false
+  action pin
+    pinned = not pinned
+  view
+    main navigationKey=`${top(nav).id}` testId="app" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationBar="none" testId="route" position="absolute" left=0 right=0 top="env(viewport-segment-top 0 1)" height=(pinned ? "auto" : "env(viewport-segment-height 0 1)") bottom=(pinned ? "0px" : "auto")
+          header testId="header"
+            text "Lower" role="heading" aria-level=1
+          button press=pin testId="pin"
+            text "Pin"
+          view testId="foot" position="absolute" left=0 right=0 bottom=0 height=1
