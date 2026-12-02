@@ -664,7 +664,8 @@ impl<D: DataSource> Host<D> {
     }
 
     /// Commits from an entry where only the commits move the tree
-    /// (`inert_entry`): a list's feedback, an event's action, an advance.
+    /// (`inert_entry`): a list's feedback, an event's action, an advance, a
+    /// pump of replies, a module's event.
     /// The flag ends with the commit, even when a panic unwinds through it
     /// to a caller that keeps the host.
     pub(super) fn in_inert_entry<T>(&mut self, commit: impl FnOnce(&mut Self) -> T) -> T {

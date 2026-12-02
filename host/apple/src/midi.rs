@@ -119,7 +119,8 @@ impl<D: DataSource> Host<D> {
             .into_iter()
             .map(|receipt| Timed { at_ms, receipt })
             .collect();
-        self.commit(&timed, error)
+        // Lay out only what the commits move: an event moves the tree through its commits alone
+        self.in_inert_entry(|host| host.commit(&timed, error))
     }
 
     /// The batch of a host that replaces `old` (a boot, a new generation):

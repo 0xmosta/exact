@@ -1,5 +1,5 @@
-//! A list's feedback or an action whose commit changes no node does no
-//! layout (`inert_layout`), as an unchanged advance does: on a chat
+//! A list's feedback, an action, a pump of replies or a module's event whose
+//! commit changes no node does no layout (`inert_layout`), as an unchanged advance does: on a chat
 //! benchmark six in ten such commits did a whole layout for nothing (LLP
 //! 1167). A commit that changed something, a layout owed, and every other
 //! entry (the viewport, the insets, the preferences, the text size, an
@@ -424,4 +424,91 @@ fn a_reused_finish_samples_the_deadline_after_writing() {
     let reply = host.finish_collection();
     assert!(reply.contains("\"timer_due_ms\":100"), "{reply}");
     assert_eq!(host.finish_passes, before);
+}
+
+/// `seen` and `unseen` each ask with a POST, whose reply is a row of 1.
+struct Posts;
+impl DataSource for Posts {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+    fn answer(
+        &mut self,
+        _: &mut exact_runner::Store,
+        source: &str,
+        _: &[Value],
+    ) -> Result<exact_runner::Answer, DataError> {
+        let url = format!("https://example.test/{source}");
+        Ok(exact_runner::Answer::Later(
+            exact_runner::Request::post_json(&url, "{}"),
+        ))
+    }
+    fn parse(
+        &mut self,
+        _: &mut exact_runner::Store,
+        _: &str,
+        _: &[Value],
+        _: exact_runner::Outcome,
+    ) -> Result<exact_runner::Answer, DataError> {
+        Ok(exact_runner::Answer::Now(Value::record(vec![
+            Value::Number(1.0),
+        ])))
+    }
+}
+
+#[test]
+fn a_pump_or_a_module_event_that_changes_nothing_lays_nothing_out() {
+    let plan = contract::compile(
+        r#"shape Row
+  n: number
+component A
+  resource seen = seen() as shape Row
+  resource unseen = unseen() as shape Row
+  view
+    column
+      text `${seen.n}` testId="seen"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let (mut host, _) = Host::boot(
+        &plan,
+        Posts,
+        Box::new(MonospaceMeasurer::default()),
+        390.0,
+        844.0,
+    )
+    .unwrap();
+    let requests = host.take_requests();
+    let ticket = |target: &str| requests.iter().find(|r| r.target == target).unwrap().ticket;
+    let ok = || {
+        exact_runner::Outcome::Response(exact_runner::Response {
+            status: 200,
+            headers: Vec::new(),
+            body: b"{}".to_vec(),
+        })
+    };
+    let layouts = host.layout_calls;
+    let batch = host.fulfill_all(vec![], 0.0);
+    assert!(batch.contains("\"error\":null"), "{batch}");
+    assert_eq!(host.layout_calls, layouts, "a pump with no reply: {batch}");
+    let batch = host.module_event("{}");
+    assert!(batch.contains("\"error\":null"), "{batch}");
+    assert_eq!(
+        host.layout_calls, layouts,
+        "a module event nothing raised: {batch}"
+    );
+    let batch = host.fulfill_all(vec![(ticket("unseen"), ok(), None)], 0.0);
+    assert!(batch.contains("\"error\":null"), "{batch}");
+    assert_eq!(host.layout_calls, layouts, "a reply no node shows: {batch}");
+    let batch = host.fulfill_all(vec![(ticket("seen"), ok(), None)], 0.0);
+    assert!(
+        host.layout_calls > layouts,
+        "the text shows the reply: {batch}"
+    );
+    // A layout owed runs at the next pump, though it brings no reply
+    host.layout_owed = true;
+    let layouts = host.layout_calls;
+    host.fulfill_all(vec![], 0.0);
+    assert!(host.layout_calls > layouts);
 }

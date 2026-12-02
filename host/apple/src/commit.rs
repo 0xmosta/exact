@@ -226,11 +226,12 @@ impl<D: DataSource> Host<D> {
             self.runner.kernel_mut().hold_in_place(&created, &touched);
             self.runner.kernel_mut().hold_presented(&created);
         }
-        // An advance, a list's feedback or an action whose commits changed no
-        // node (state nothing shows; a `sent` reader answered at each MIDI
-        // message's time, LLP 1125 D6, read by nothing on screen; a scroll
-        // that mounted no row) lays out only what such a commit can move
-        // (`inert_layout`), not a whole layout and paint order walk.
+        // An advance, a list's feedback, an action, a pump of replies or a
+        // module's event whose commits changed no node (state nothing shows;
+        // a `sent` reader answered at each MIDI message's time, LLP 1125 D6,
+        // read by nothing on screen; a scroll that mounted no row) lays out
+        // only what such a commit can move (`inert_layout`), not a whole
+        // layout and paint order walk.
         let inert = self.inert_entry && receipts.iter().all(|t| unchanged(&t.receipt));
         let layout_error = if height_target_error.is_some() {
             self.layout_owed = true;

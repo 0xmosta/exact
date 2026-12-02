@@ -57,6 +57,7 @@ impl<D: DataSource> Host<D> {
                 }
             }
         }
-        self.commit_into(&receipts, error.or(intersect_error), batch)
+        // Lay out only what the commits move: blocks and covers, which move the tree too, lay out as they arrive
+        self.in_inert_entry(|host| host.commit_into(&receipts, error.or(intersect_error), batch))
     }
 }
