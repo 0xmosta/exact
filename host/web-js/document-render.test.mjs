@@ -2,7 +2,7 @@ import { beforeAll, test, expect } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { webCompiler } from './module.mjs';
-import { analyze } from './page-style.mjs';
+import { analyze, rootOf } from './page-style.mjs';
 import { open } from '../../scripts/agent.mjs';
 import { drivable, engineTests, need } from '../../scripts/coverage.mjs';
 import { appDigest, chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
@@ -1102,6 +1102,8 @@ component Page
     const page = html(''), sheet = builtFile(dist, 'style.css'), full = readFileSync(resolve(dist, sheet), 'utf8');
     const own = /<style data-exact-page>([\s\S]*?)<\/style>/.exec(page)?.[1];
     expect([how, own?.length < full.length, page.match(/<style[ >]/g)?.length, own?.includes('select:not([multiple])')]).toEqual([how, true, 1, false]);
+    // `<html>`'s own `dir` meets a rule too, though no element of the root has one.
+    expect([how, /<html[^>]* dir="ltr"/.test(page), / dir=/.test(rootOf(page)), own?.includes('--exact-separator-dir:1')]).toEqual([how, true, false, true]);
     const rules = analyze(full), only = tag => rules.filter(([, , , within]) => within?.every(a => a.includes(`t:${tag}`))).length;
     expect([how, only('select') > 0, only('dialog'), only('progress')]).toEqual([how, true, 0, 0]);
     const browser = await suiteBrowser(engine);

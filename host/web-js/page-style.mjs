@@ -10,8 +10,9 @@
 // whose needs the page's tokens meet (`select`, and page.rs `page_style`),
 // in the sheet's order, so what a kept rule wins it still wins.
 
-// Present in every document whatever its markup: the parser makes them.
-const ALWAYS = new Set(['t:html', 't:head', 't:body', 't:tbody']);
+// Present in every document whatever its markup: the parser makes the elements, and a renderer gives `<html>` its
+// `lang` and `dir`, before the markup a page's tokens are read from.
+const ALWAYS = new Set(['t:html', 't:head', 't:body', 't:tbody', 'a:lang', 'a:dir']);
 // Set by the browser itself, without the runtime: `open` (a details or a
 // dialog an invoker opens), so it needs nothing.
 const NATIVE = new Set(['open']);

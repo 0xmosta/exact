@@ -47,6 +47,8 @@ for (const [name, manifest, files, lang, dir, text] of CASES) test(`a JavaScript
   await renderedPages(Object.keys(files).length ? SOURCE : SOURCE.replace('t("hello")', '"plain"'), files, manifest, async dist => {
     const built = readFileSync(resolve(dist, 'index.html'), 'utf8');
     expect([opening(built), said(built)]).toEqual([`<html lang="${lang}" dir="${dir}">`, text]);
+    // The page's own sheet holds the rule its direction meets (LLP 1048.007 D4).
+    expect(/<style data-exact-page>([\s\S]*?)<\/style>/.exec(built)?.[1]).toContain(`--exact-separator-dir:${dir === 'rtl' ? -1 : 1}`);
     // The page renderer composes its heads alike: a navigation's head, flushed before the render, and a whole page.
     const page = pageServer(dist, undefined, () => {});
     const streamed = await page('/', h => ({ 'sec-fetch-dest': 'document' })[h]);
