@@ -988,7 +988,7 @@ function popped({ j, state, url, ua }) {
   const routes = routesOf(nav), selected = routes.indexOf(selectedRoute(nav));
   // A completed pop presses the selected route's Back control; a route with none still goes back by the root's `navigate`
   // with the entry's URL. Unheard, a Back one entry down is the platform's own, as iOS's (NavigationBack.way): the route's
-  // control pressed (disabled, or closedby="none", refuses), else the runner's `back` from the visit the entry left (LLP 1115 D5), however routes are keyed. That `back` lands on the visit beneath the one shown in its stack, which is the entry's (`under`) until the app's own `go` drops the entry's visit: then the entry is an address. Any other entry unheard (that one, Forward, or more than one away) is the runner's own `go` there (LLP 1115.000 D4.3). An entry given to `navigate` at the URL already shown, which this page did not write or which holds the visit shown, is accepted though nothing changed: a `replace` can give the only entry a reload wrote the URL of the one beneath it, and refusing would hold Back there. An earlier visit at that URL is still refused: accepting it would leave the visits after it on the stack.
+  // control pressed (disabled, or closedby="none", refuses), else the runner's `back` from the visit the entry left (LLP 1115 D5), however routes are keyed. That `back` lands on the visit beneath the one shown in its stack, which is the entry's (`under`) until the app's own `go` drops the entry's visit: then the entry is an address. Any other entry unheard (that one, Forward, or more than one away) is the runner's own `go` there (LLP 1115.000 D4.3). An entry given to `navigate` at the URL already shown, which this page did not write or which holds the visit shown or one the router no longer holds, is accepted though nothing changed: a `replace` can give the only entry a reload wrote the URL of the one beneath it, and refusing would hold Back there. An earlier visit at that URL is still refused: accepting it would leave the visits after it on the stack.
   const step = owned && j === cursor - 1 && entry.id !== written[cursor]?.id, beneath = step && selected > 0 && routes[selected - 1].getAttribute("navigationKey") === String(entry.id), under = step && placeOf(last ?? {}).beneath?.split(",").at(-1) === String(entry.id);
   let back = beneath && !!backControl(nav), own = false, why = null;
   pop = { ua, entry: owned ? entry : stamped ? state : null };
@@ -1006,7 +1006,7 @@ function popped({ j, state, url, ua }) {
         hostGo?.(target);
       }
     }
-    const accepted = back ? last?.top === entry.id : (pop.op ?? (!owned || entry.id === last?.top ? last : null))?.url === target;
+    const accepted = back ? last?.top === entry.id : (pop.op ?? (!owned || entry.id === last?.top || !last?.visits?.some(([id]) => id === entry.id) ? last : null))?.url === target;
     if (accepted) {
       cursor = j ?? cursor;
       first = Math.min(first, cursor);

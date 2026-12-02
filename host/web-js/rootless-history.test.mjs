@@ -18,6 +18,10 @@ component App
     nav = go(nav, "/")
   action up
     nav = go(nav, "/list")
+  action renamed
+    nav = push(replace(nav, "/list?q=updated"), "/list/7")
+  action again
+    nav = push(go(nav, "/"), "/list/7")
   view
     column
       text \`\${top(nav).name} q=\${searchParam(top(nav), "q")}\` testId="title"
@@ -27,6 +31,8 @@ component App
         text "B"
       button "Home" press=home testId="home"
       button "Up" press=up testId="up"
+      button "Renamed" press=renamed testId="renamed"
+      button "Again" press=again testId="again"
 `;
 
 let dir, server;
@@ -97,5 +103,36 @@ test('Back to a visit the app left by its own go returns to its address', async 
     await p.evaluate(() => history.forward());
     await until('home q=', '/');
     expect([errors, await refusals()]).toEqual([[], []]);
+  } finally { await close(); }
+}, 60_000);
+
+test('Back to a visit replaced in the action that pushed over it shows the visit as it is', async () => {
+  const { p, errors, until, refusals, close } = await page('/list?q=a');
+  try {
+    await until('list q=a', '/list?q=a');
+    // `replace` keeps the list's visit and changes its address; its entry follows, as `replaceState` before a
+    // `pushState` leaves it.
+    await p.click('[data-testid=renamed]');
+    await until('item q=', '/list/7');
+    await p.evaluate(() => history.back());
+    await until('list q=updated', '/list?q=updated');
+    expect([errors, await refusals()]).toEqual([[], []]);
+  } finally { await close(); }
+}, 60_000);
+
+test('Back to an entry at the address shown, whose visit is gone, is followed', async () => {
+  const { p, errors, until, refusals, close } = await page('/list/7');
+  const entry = () => p.evaluate(() => history.state.exact);
+  try {
+    await until('item q=', '/list/7');
+    // `go` drops the item's visit and `push` makes another at its address: two entries, one address.
+    await p.click('[data-testid=again]');
+    await p.waitForFunction(() => history.state?.exact === 1);
+    await p.evaluate(() => history.back());
+    await p.waitForFunction(() => history.state?.exact === 0);
+    await p.evaluate(() => history.forward());
+    await p.waitForFunction(() => history.state?.exact === 1);
+    await until('item q=', '/list/7');
+    expect([await entry(), errors, await refusals()]).toEqual([1, [], []]);
   } finally { await close(); }
 }, 60_000);
