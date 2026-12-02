@@ -1122,7 +1122,9 @@ extension NavigationHost {
         var blocks: [(id: UInt32, block: HostBlock, placement: BlockPlacement?)] = []
         #if os(iOS)
         if let pane = sidebarFooterPane, let root = container, presenter.views[pane.node.id] === pane.node {
-            let rect = pane.window == nil ? CGRect.zero : pane.convert(pane.bounds, to: root.container)
+            // In the root's own box, as a route's block is (`OwnerBlocks.placement`): a root that scrolls holds the
+            // tab container in its content, which `root.container` names
+            let rect = pane.window == nil ? CGRect.zero : pane.convert(pane.bounds, to: root)
             blocks.append((pane.node.id, .size(pane.bounds.size), BlockPlacement(rect: rect, within: root.id)))
         }
         if let accessory = tabAccessoryBlock { blocks.append(accessory) }

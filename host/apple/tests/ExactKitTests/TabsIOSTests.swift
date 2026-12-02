@@ -7,9 +7,11 @@ import XCTest
 /// Exact's tab container built from `UITab`s (TabsIOS.swift) over
 /// `scripts/fixtures/search-tabs.contract`: the search tab a `UISearchTab`
 /// (LLP 1141.002 D1–D3) and, on an iPad, the unsaid root tab bar UIKit's
-/// sidebar-adaptable one (LLP 1116.004 D1.1). And over
+/// sidebar-adaptable one (LLP 1116.004 D1.1). Over
 /// `scripts/fixtures/beside-routes.contract`, a box beside the routes the
-/// native container does not cover (LLP 1083.000 D4).
+/// native container does not cover (LLP 1083.000 D4). And over
+/// `host/apple/tests/fixtures/sidebar-footer-scroll.contract`, the
+/// sidebar's footer under a root that scrolls.
 final class TabsIOSTests: XCTestCase {
     private var window: UIWindow?
     private var sessions: [ExactSession] = []
@@ -235,6 +237,44 @@ final class TabsIOSTests: XCTestCase {
         until("the app-drawn bar returns the footer to its parent") { tabs.sidebar.bottomBarView == nil && footer.superview === home }
         try tapNode(session, "account")
         until("Account selects Saved from the page") { self.topRoute(session) == "route-saved" }
+    }
+
+    /// A navigation root that scrolls moves the tab container with its content, the sidebar and its footer with it:
+    /// the runner's `frame` and `elementFromPoint` find the footer's button where UIKit shows it (LLP 1123 D2),
+    /// and a tap there presses it.
+    func testTheRunnerFindsTheSidebarFooterAfterItsRootScrolls() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab is iOS 18") }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the sidebar is an iPad's") }
+        guard UIApplication.shared.connectedScenes.contains(where: { $0 is UIWindowScene }) else {
+            throw missing("scene", "the iPad sidebar needs a window with the scene's regular width")
+        }
+        let session = try fixture("EXACT_SIDEBAR_FOOTER_SCROLL_PLAN"), p = session.presenter
+        let tabs = try XCTUnwrap(p.navigationHost.tabController)
+        XCTAssertEqual(tabs.mode, .tabSidebar)
+        tabs.sidebar.isHidden = false
+        let root = try node(session, "app"), footer = try node(session, "sidebar-footer"), account = try node(session, "account")
+        let placed = { p.owners.told[footer.id]?.placement?.rect }
+        waitFor("the runner is told where the sidebar shows the footer") { account.bounds.height > 0 && placed()?.isEmpty == false }
+        let scroll = try XCTUnwrap(root.scroll, "the root scrolls")
+        let shown = { p.viewportPoints(account.convert(account.bounds, to: p.viewport)) }
+        let rested = shown(), restedPlace = try XCTUnwrap(placed())
+        scroll.setContentOffset(CGPoint(x: 0, y: 120), animated: false)
+        XCTAssertEqual(shown().minY, rested.minY - 120, accuracy: 0.5, "the sidebar moves with the root's content")
+        waitFor("the footer's placement in the root follows the scroll", facts: { "rested \(restedPlace), now \(String(describing: placed()))" }) {
+            placed().map { abs($0.minY - (restedPlace.minY - 120)) < 0.5 } == true
+        }
+        // A pointer at the button's middle on screen, which the fixture's root reads
+        let at = shown(), sample = PointerSample(x: 0, y: 0, buttons: 0, pressure: 0, type: "mouse", id: 1, clientX: Double(at.midX), clientY: Double(at.midY))
+        session.apply(session.runtime.pointer(root.id, .move, sample, now: session.now()))
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(session.runtime.agent(#"{"op":"state"}"#).utf8)) as? [String: Any])
+        let slots = try XCTUnwrap(reply["slots"] as? [String: Any])
+        let frame = (slots["rect"] as? String ?? "").split(separator: ",").compactMap { Double($0) }
+        XCTAssertEqual(scroll.contentOffset.y, 120, "the root is still scrolled")
+        XCTAssertEqual(frame.count, 4, "\(slots)")
+        for (read, seen) in zip(frame, [at.minX, at.minY, at.width, at.height]) { XCTAssertEqual(read, Double(seen), accuracy: 0.5, "frame \(frame), shown \(at)") }
+        XCTAssertEqual(slots["hit"] as? String, "account", "elementFromPoint finds the button at its middle")
+        try tapNode(session, "account")
+        waitFor("Account selects Saved from the scrolled sidebar") { self.topRoute(session) == "route-saved" }
     }
 
     func testAnIndependentSafeAreaCanBeWiderThanTheIPadSidebar() throws {
