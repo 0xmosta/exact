@@ -605,13 +605,39 @@ class InflaterTest {
         // At (0, 20) the triangle edge is at x = 10; inscribed rect must start past x > 0 or y > 20 so (0, 20) is excluded.
         assertTrue("inscribed hit box excludes cut-away corner (left=$hitLeftDp, top=$hitTopDp)", hitLeftDp > 1f || hitTopDp > 21f)
 
-        // clamp(none, 100%, 10px) evaluates to 10dp at 50dp, .exact-staging is blocked, and 16384x1 respects 16 KiB budget.
+        // Hollow border-only sibling and clipped-away sibling must NOT falsely occlude a live Chronometer.
+        val hollowBorderTimer = """{"x":0,"y":0,"w":100,"h":40,"opacity":0.8,"background":{"m":7,"a":100},
+            "children":[
+                {"x":10,"y":10,"w":60,"h":16,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
+                {"x":0,"y":0,"w":100,"h":40,"border":{"width":2,"color":{"l":-16777216,"d":-1},"style":"solid"}}]}"""
+        val hollowBorderView = apply(root(hollowBorderTimer))
+        assertEquals(
+            "hollow border sibling must not occlude interior countdown Chronometer",
+            1,
+            all(hollowBorderView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+        )
+        val clippedAwaySibling = """{"x":0,"y":0,"w":100,"h":40,"opacity":0.8,"background":{"m":7,"a":100},
+            "children":[
+                {"x":50,"y":10,"w":40,"h":16,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
+                {"x":0,"y":0,"w":100,"h":40,"background":{"l":-65536,"d":-65536},
+                    "clipPath":{"evenOdd":false,"ops":[["M",0,0],["L",30,0],["L",30,40],["L",0,40],["Z"]]}}]}"""
+        val clippedAwayView = apply(root(clippedAwaySibling))
+        assertEquals(
+            "clipped-away sibling must not occlude countdown outside its clip region",
+            1,
+            all(clippedAwayView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+        )
+
+        // clamp(none, 100%, 10px) evaluates to 10dp at 50dp, .exact-staging is blocked everywhere, and 16384x1 respects tight budget.
         assertEquals(10f, WidgetAssets.evalLengthExpr("clamp(none, 100%, 10px)", 50f)!!, 0.01f)
         assertEquals(12f, WidgetAssets.evalLengthExpr("clamp(12px, 10%, none)", 50f)!!, 0.01f)
+        assertNull(".exact-staging must be refused in relative/APK asset paths", WidgetAssets.sanitizeRelativeAsset("assets/.exact-staging/a.png"))
         val tinyPainter = Painter(context, Inflater.ROLES, 1f, appId = "dev.exact.stage", budget = Painter.Budget(16 * 1024L))
         assertNull(".exact-staging must be refused in app:/ reads", tinyPainter.loadConfinedBytes("app:/data/.exact-staging/a.png"))
         val sample = tinyPainter.computeSampleSize(16_384, 1, 100f, 1f, "contain")
         assertTrue("16384x1 under 16 KiB must downsample (sample=$sample)", sample >= 16)
         assertTrue("sampled bytes fit within 16 KiB", (16_384 / sample).toLong() * 1L * 4L <= 16 * 1024L)
+        val (decW, decH) = tinyPainter.computeDecoderTargetSize(16_384, 1, 16_384f, 1f, "none", 1024L)
+        assertTrue("ImageDecoder target size must fit within 1024-byte remaining budget (${decW}x${decH})", decW.toLong() * decH.toLong() * 4L <= 1024L)
     }
 }

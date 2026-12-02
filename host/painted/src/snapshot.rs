@@ -452,14 +452,15 @@ fn unique_revision_token() -> String {
         .unwrap_or(0);
     let seq = WIDGET_REV_SEQ.fetch_add(1, Ordering::Relaxed);
     let mut rand_bytes = [0u8; 16];
-    let mut got_urandom = false;
     #[cfg(unix)]
-    {
+    let got_urandom = {
         use std::io::Read;
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            got_urandom = f.read_exact(&mut rand_bytes).is_ok();
-        }
-    }
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut rand_bytes))
+            .is_ok()
+    };
+    #[cfg(not(unix))]
+    let got_urandom = false;
     if !got_urandom {
         let mut h1 = std::collections::hash_map::RandomState::new().build_hasher();
         h1.write_u128(nanos);
@@ -482,8 +483,18 @@ fn unique_revision_token() -> String {
 
 fn write_widget_atomic(dir: &Path, name: &str, bytes: &[u8]) -> bool {
     use std::io::Write;
+    let target = dir.join(name);
+    let fail_closed = || {
+        // Truncate/create a 0-byte marker rather than deleting it: `:widgets` treats a missing file as `""`
+        // (which can match a cached `""` timeline), whereas a present 0-byte file parses as `null` (fail-closed).
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&target);
+    };
     if std::fs::create_dir_all(dir).is_err() {
-        let _ = std::fs::remove_file(dir.join(name));
+        fail_closed();
         return false;
     }
     let tmp = dir.join(format!(
@@ -496,7 +507,7 @@ fn write_widget_atomic(dir: &Path, name: &str, bytes: &[u8]) -> bool {
             f.write_all(bytes)?;
             f.sync_all()
         });
-        if wrote.is_ok() && std::fs::rename(&tmp, dir.join(name)).is_ok() {
+        if wrote.is_ok() && std::fs::rename(&tmp, &target).is_ok() {
             return true;
         }
         let _ = std::fs::remove_file(&tmp);
@@ -504,14 +515,14 @@ fn write_widget_atomic(dir: &Path, name: &str, bytes: &[u8]) -> bool {
             eprintln!("exact: failed to write widget state file {name}");
         }
     }
-    let _ = std::fs::remove_file(dir.join(name));
+    fail_closed();
     false
 }
 
 /// Record a store/storage/secret persistence event in `dir`: writes a fresh,
 /// globally unique non-repeating `app-revision` token so `:widgets` expires
 /// older cached timelines and never collides after marker loss or corruption.
-pub fn note_widget_store_write_in(dir: &Path) -> bool {
+pub(crate) fn note_widget_store_write_in(dir: &Path) -> bool {
     let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let token = unique_revision_token();
     write_widget_atomic(dir, "app-revision", token.as_bytes())
@@ -519,7 +530,7 @@ pub fn note_widget_store_write_in(dir: &Path) -> bool {
 
 /// Record that the app persisted a store, secret, or `storage.fs` mutation
 /// readable by widget refreshes. Returns `true` if updated or unconfigured.
-pub fn note_widget_store_write() -> bool {
+pub(crate) fn note_widget_store_write() -> bool {
     match widget_state_dir() {
         Some(dir) => note_widget_store_write_in(&dir),
         None => true,

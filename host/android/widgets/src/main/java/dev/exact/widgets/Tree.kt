@@ -89,6 +89,9 @@ internal data class Color(val role: Int?, val alpha: Int, val light: Int, val da
     /** Whether this colour can differ between light and dark schemes. */
     fun isSchemeAware(): Boolean = role != null || light != dark
 
+    /** Whether this colour paints non-zero alpha in either scheme. */
+    fun isVisible(): Boolean = if (role != null) alpha > 0 else (((light ushr 24) and 0xFF) > 0 || ((dark ushr 24) and 0xFF) > 0)
+
     companion object {
         fun parse(o: JSONObject): Color =
             if (o.has("m")) Color(o.getInt("m"), o.optInt("a", 100), 0, 0)
@@ -132,6 +135,12 @@ internal class GradientLayer(
         solid?.isSchemeAware() == true ||
             stops.any { it.color.isSchemeAware() } ||
             (lightStops.isNotEmpty() && lightStops != darkStops)
+
+    fun isVisible(): Boolean =
+        solid?.isVisible() == true ||
+            stops.any { it.color.isVisible() } ||
+            lightStops.any { ((it.argb ushr 24) and 0xFF) > 0 } ||
+            darkStops.any { ((it.argb ushr 24) and 0xFF) > 0 }
 
     companion object {
         fun parse(o: JSONObject): GradientLayer {

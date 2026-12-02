@@ -201,10 +201,25 @@ class WidgetsTest {
         assertNull(store.timeline("rev-3"))
         assertTrue(store.isRevisionStale("rev-3"))
 
-        // Timeline.isEmptyArray rejects oversized responses (>1 MiB) without JSON parsing.
+        // Separate store-drain-pending marker overrides app-revision and fails closed even after Rust writes app-revision.
+        val pendingFile = File(storeDir, "store-drain-pending")
+        val revFile = File(storeDir, "app-revision")
+        pendingFile.writeText("drain-token")
+        revFile.writeText("rev-4")
+        assertNull("store-drain-pending must keep currentRevision fail-closed", store.currentRevision())
+        pendingFile.delete()
+        assertEquals("rev-4", store.currentRevision())
+
+        // Truncated 0-byte app-revision fails closed as null (never matches absent "").
+        revFile.writeText("")
+        assertNull("0-byte truncated app-revision must fail closed as null", store.currentRevision())
+        revFile.writeText("rev-4")
+
+        // Timeline.isEmptyArray rejects oversized responses (>1 MiB) without JSON parsing or substring copy.
         val huge = "[" + " ".repeat((1 shl 20) + 16) + "]"
         assertTrue(!Timeline.isEmptyArray(huge))
         assertTrue(Timeline.isEmptyArray("  [ \n ] "))
+        assertTrue(!Timeline.isEmptyArray("""[{"date":1,"props":{}}]"""))
 
         // Overdue sibling deadline clamps to `now` instead of being discarded on partial resize.
         Store.saveInstant(context, 42, now - 5_000.0)

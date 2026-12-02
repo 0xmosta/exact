@@ -26,10 +26,6 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Paint the launcher's views cannot draw yet (LLP 1126.003 D2): the render fails, and the provider shows a fallback or
- * the last good entry rather than drawing the widget otherwise. */
-internal class Unsupported(what: String) : Exception("not drawn on Android yet: $what")
-
 /** Where a widget's taps go (LLP 1126.003 D6): a link's URL, else the app. */
 internal interface Links {
     fun open(): PendingIntent
@@ -105,8 +101,10 @@ internal class Inflater(
                 color(views, R.id.exact_widget_fill, "setImageTintList", bg, root.opacity, forceAlpha = true)
             }
         }
-        // On a locked keyguard, never attach a private root href; taps unlock and open the app.
-        val rootIntent = if (!keyguard || rootPublic) root.href?.let { links.link(it, linkIndex++) } ?: links.open()
+        // On a locked keyguard, never attach a private root href; if the root itself is clipped into a composited
+        // shape, compositeSubtree places the inscribed href inside the clip while outer taps open the app.
+        val rootClippedHref = rootComposites && root.href != null && (root.clipPath != null || (root.clip && root.isRounded()))
+        val rootIntent = if (!rootClippedHref && (!keyguard || rootPublic)) root.href?.let { links.link(it, linkIndex++) } ?: links.open()
         else links.open()
         views.setOnClickPendingIntent(android.R.id.background, rootIntent)
         // The launcher reapplies an update to the views it has, where `addView` appends: the content starts empty.
@@ -199,6 +197,12 @@ internal class Inflater(
         val order: Int,
     )
 
+    private class PaintedArea(
+        val order: Int,
+        val rect: FloatArray,
+        val clipPaths: List<Path>,
+    )
+
     private fun compositeSubtree(
         parent: RemoteViews,
         parentId: Int,
@@ -212,22 +216,22 @@ internal class Inflater(
     ) {
         val overlays = ArrayList<NativeOverlay>()
         val skipNodes = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
-        val painted = ArrayList<Pair<Int, FloatArray>>()
+        val painted = ArrayList<PaintedArea>()
         var order = 0
         collectNativeOverlays(
             node, x, y, alpha, hidden, isPublic,
             clipRect = null, clipPaths = emptyList(), isRoot = true,
             out = overlays, skipNodes = skipNodes, painted = painted, nextOrder = { order++ },
         )
-        // Drop any lifted overlay covered by a later-painted sibling/node so CSS z-order is preserved.
+        // Drop any lifted overlay whose box actually intersects a later-painted sibling/node's painted region.
         val keptOverlays = ArrayList<NativeOverlay>(overlays.size)
         for (ov in overlays) {
             val l = ov.x
             val t = ov.y
             val r = ov.x + ov.node.width
             val b = ov.y + ov.node.height
-            val occluded = painted.any { (ord, box) ->
-                ord > ov.order && l < box[2] && box[0] < r && t < box[3] && box[1] < b
+            val occluded = painted.any { area ->
+                area.order > ov.order && areaIntersectsBox(area, l, t, r, b)
             }
             if (occluded) {
                 skipNodes.remove(ov.node)
@@ -247,15 +251,16 @@ internal class Inflater(
         val activeHref = if (!keyguard || isPublic) node.href else null
         val clippedOwnHref = activeHref != null && (node.clipPath != null || (node.clip && node.isRounded()))
         val attachHrefToView = activeHref != null && !clippedOwnHref
+        val attachDescToView = desc != null && !clippedOwnHref
         val layout = when {
-            (desc != null || attachHrefToView) && node.heading != null -> R.layout.exact_widget_heading_image
-            desc != null || attachHrefToView -> R.layout.exact_widget_image
+            (attachDescToView || attachHrefToView) && node.heading != null -> R.layout.exact_widget_heading_image
+            attachDescToView || attachHrefToView -> R.layout.exact_widget_image
             else -> R.layout.exact_widget_image_silent
         }
         val view = RemoteViews(pkg, layout)
         place(view, R.id.exact_widget_view, x + rendered.offsetX, y + rendered.offsetY, rendered.width, rendered.height)
         setDualBitmap(view, R.id.exact_widget_view, rendered.bitmaps)
-        if (desc != null && !clippedOwnHref) view.setContentDescription(R.id.exact_widget_view, desc)
+        if (attachDescToView) view.setContentDescription(R.id.exact_widget_view, desc)
         if (attachHrefToView) view.setOnClickPendingIntent(R.id.exact_widget_view, links.link(activeHref, linkIndex++))
         parent.addView(parentId, view)
 
@@ -301,7 +306,7 @@ internal class Inflater(
         isRoot: Boolean,
         out: MutableList<NativeOverlay>,
         skipNodes: MutableSet<Node>,
-        painted: MutableList<Pair<Int, FloatArray>>,
+        painted: MutableList<PaintedArea>,
         nextOrder: () -> Int,
     ) {
         if (node.clipPath?.empty == true) return
@@ -323,10 +328,39 @@ internal class Inflater(
         )
         val contentPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         val myOrder = nextOrder()
-        val paintsOwn = node.background != null || node.gradients.isNotEmpty() || node.hasBorder() ||
-            node.image != null || node.progress != null || node.lines.isNotEmpty()
-        if (paintsOwn && node.width > 0f && node.height > 0f) {
-            painted.add(myOrder to floatArrayOf(x, y, x + node.width, y + node.height))
+        if (alpha > 0f && node.width > 0f && node.height > 0f) {
+            val paintsFill = node.background?.isVisible() == true || node.gradients.any { it.isVisible() } ||
+                node.image != null || node.progress != null || node.lines.isNotEmpty()
+            if (paintsFill) {
+                val rect = intersectRect(clipRect, floatArrayOf(x, y, x + node.width, y + node.height))
+                if (rect != null && rect[2] > rect[0] && rect[3] > rect[1]) {
+                    val fillPaths = if (node.isRounded()) {
+                        val p = painter.outerBoxPath(node)
+                        val m = Matrix()
+                        m.setTranslate(x, y)
+                        p.transform(m)
+                        nextPaths + p
+                    } else {
+                        nextPaths
+                    }
+                    painted.add(PaintedArea(myOrder, rect, fillPaths))
+                }
+            } else if (!redact && node.hasBorder() && node.border!!.color.isVisible()) {
+                // Hollow border-only sibling: only its four edge strips paint pixels; its interior stays unoccluded.
+                val borderW = node.border.width.coerceAtLeast(0f)
+                val edges = arrayOf(
+                    floatArrayOf(x, y, x + node.width, min(y + borderW, y + node.height)),
+                    floatArrayOf(x, maxOf(y, y + node.height - borderW), x + node.width, y + node.height),
+                    floatArrayOf(x, y + borderW, min(x + borderW, x + node.width), maxOf(y + borderW, y + node.height - borderW)),
+                    floatArrayOf(maxOf(x, x + node.width - borderW), y + borderW, x + node.width, maxOf(y + borderW, y + node.height - borderW)),
+                )
+                for (edge in edges) {
+                    val clippedEdge = intersectRect(clipRect, edge)
+                    if (clippedEdge != null && clippedEdge[2] > clippedEdge[0] && clippedEdge[3] > clippedEdge[1]) {
+                        painted.add(PaintedArea(myOrder, clippedEdge, nextPaths))
+                    }
+                }
+            }
         }
 
         if (!redact) {
@@ -423,6 +457,30 @@ internal class Inflater(
         if (a == null) return b
         if (b == null) return a
         return floatArrayOf(maxOf(a[0], b[0]), maxOf(a[1], b[1]), minOf(a[2], b[2]), minOf(a[3], b[3]))
+    }
+
+    /** Whether [area]'s actual painted pixels (rect intersected with its active clip paths) overlap box `[l, t, r, b]`. */
+    private fun areaIntersectsBox(area: PaintedArea, l: Float, t: Float, r: Float, b: Float): Boolean {
+        val box = area.rect
+        if (l >= box[2] || box[0] >= r || t >= box[3] || box[1] >= b) return false
+        if (area.clipPaths.isEmpty()) return true
+        val il = maxOf(l, box[0]); val it = maxOf(t, box[1])
+        val ir = minOf(r, box[2]); val ib = minOf(b, box[3])
+        var region = Region(
+            (il * HIT_SCALE).roundToInt(), (it * HIT_SCALE).roundToInt(),
+            (ir * HIT_SCALE).roundToInt(), (ib * HIT_SCALE).roundToInt(),
+        )
+        if (region.isEmpty) return false
+        val scaleMatrix = Matrix().apply { setScale(HIT_SCALE, HIT_SCALE) }
+        for (cp in area.clipPaths) {
+            val scaled = Path(cp)
+            scaled.transform(scaleMatrix)
+            val next = Region()
+            next.setPath(scaled, region)
+            region = next
+            if (region.isEmpty) return false
+        }
+        return !region.isEmpty
     }
 
     /** Intersect a link rect with rectangular overflow clip and every active `clipPath` via `Region`. */

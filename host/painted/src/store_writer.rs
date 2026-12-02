@@ -212,6 +212,19 @@ pub fn drain(timeout: Duration) -> bool {
     drain_retrying(timeout, &mut false)
 }
 
+/// Like [`drain`], returning `true` only when every queued commit has finished
+/// AND no failed store writes or widget revision updates remain pending after
+/// the retry pass. Used by Android `Native.storeDrain` so a failed write or
+/// failed revision-marker update stays fail-closed rather than reporting clean.
+pub fn drain_clean(timeout: Duration) -> bool {
+    if !drain(timeout) {
+        return false;
+    }
+    let writer = writer();
+    let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
+    queue.idle() && queue.pending.is_empty()
+}
+
 /// [`drain`], its one retry of what failed taken already when `retried`.
 fn drain_retrying(timeout: Duration, retried: &mut bool) -> bool {
     let writer = writer();

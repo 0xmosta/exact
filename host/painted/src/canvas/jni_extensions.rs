@@ -486,7 +486,7 @@ macro_rules! canvas_jni_extensions {
             _class: jclass,
             ms: jint,
         ) -> jboolean {
-            flag($crate::host::drain_store_writes(
+            flag($crate::host::drain_store_writes_clean(
                 std::time::Duration::from_millis(ms.max(0) as u64),
             ))
         }

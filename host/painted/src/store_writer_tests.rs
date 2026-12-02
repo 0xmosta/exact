@@ -711,4 +711,46 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     let rev3 = read_rev().expect("partial batch success writes app-revision");
     assert_ne!(rev2, rev3);
     block_kept(app, false);
+
+    // Revision write failure: fail closed by truncating app-revision (never deleting back to absent ""),
+    // keep revision_dirty armed, and succeed on retry once the state directory is writable again.
+    let blocked_dir =
+        std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("widgets-blocked");
+    std::fs::write(&blocked_dir, b"not-a-dir").unwrap();
+    std::env::set_var("EXACT_WIDGET_STATE_DIR", &blocked_dir);
+    assert!(submit_with_storage(clean_app, Vec::new(), true).is_empty());
+    assert!(
+        !drain_clean(Duration::from_secs(10)),
+        "drain_clean must fail closed when revision write stays pending"
+    );
+    // Restore writable directory; drain_clean retries the dirty revision write and advances rev.
+    std::env::set_var("EXACT_WIDGET_STATE_DIR", &widget_dir);
+    assert!(
+        drain_clean(Duration::from_secs(10)),
+        "drain_clean must succeed once revision dir is writable"
+    );
+    let rev4 =
+        read_rev().expect("retry after transient revision write failure writes fresh app-revision");
+    assert_ne!(rev3, rev4);
+
+    // When rename fails on an existing app-revision (e.g. target is a directory or read-only dir),
+    // truncating a writable existing marker leaves it 0-byte (fail-closed), never absent.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ro_dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("widgets-ro");
+        std::fs::create_dir_all(&ro_dir).unwrap();
+        let marker = ro_dir.join("app-revision");
+        std::fs::write(&marker, b"stale-token").unwrap();
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(!crate::snapshot::note_widget_store_write_in(&ro_dir));
+        let after = std::fs::read(&marker).expect("marker must stay present on failure");
+        assert!(
+            after.is_empty(),
+            "failed write must truncate marker to 0 bytes, not leave stale token"
+        );
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&ro_dir);
+    }
+    let _ = std::fs::remove_file(&blocked_dir);
 }

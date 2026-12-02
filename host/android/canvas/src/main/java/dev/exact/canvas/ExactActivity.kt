@@ -1000,16 +1000,21 @@ open class ExactActivity : Activity() {
         if (providers.isEmpty()) return
         val dir = java.io.File(noBackupFilesDir, "exact-widgets")
         val rev = java.io.File(dir, "app-revision")
-        fun writeRevision(token: String) {
-            runCatching {
-                dir.mkdirs()
-                val tmp = java.io.File(dir, ".app-revision.${java.util.UUID.randomUUID()}.tmp")
-                tmp.writeText(token)
-                if (!tmp.renameTo(rev)) {
-                    rev.writeText(token)
-                    tmp.delete()
-                }
+        val pendingFile = java.io.File(dir, "store-drain-pending")
+        fun writeTokenAtomic(target: java.io.File, token: String): Boolean = runCatching {
+            dir.mkdirs()
+            val tmp = java.io.File(dir, ".${target.name}.${java.util.UUID.randomUUID()}.tmp")
+            tmp.writeText(token)
+            if (!tmp.renameTo(target)) {
+                target.writeText(token)
+                tmp.delete()
             }
+            true
+        }.getOrDefault(false)
+        fun invalidateFailClosed() {
+            runCatching { dir.mkdirs() }
+            runCatching { pendingFile.createNewFile() }
+            runCatching { java.io.FileOutputStream(rev, false).close() }
         }
         fun broadcastAll() {
             for (info in providers) {
@@ -1020,25 +1025,55 @@ open class ExactActivity : Activity() {
             }
         }
         if (!drained) {
-            // Writes did not finish within the stop drain: mark revision as pending so `:widgets` immediately
-            // invalidates stale caches and shows the unavailable fallback without reading undrained disk state.
-            val pendingToken = "pending:${java.util.UUID.randomUUID()}"
-            writeRevision(pendingToken)
+            // Writes did not finish cleanly within the stop drain: create a dedicated `store-drain-pending`
+            // marker that Rust's `note_widget_store_write()` never touches, so intermediate commits cannot
+            // clear it mid-drain. `:widgets` sees it and immediately invalidates stale caches.
+            val pendingToken = java.util.UUID.randomUUID().toString()
+            synchronized(widgetStateLock) {
+                if (!writeTokenAtomic(pendingFile, pendingToken)) invalidateFailClosed()
+            }
             broadcastAll()
             Thread({
-                if (Exact.drainStore(10_000)) {
-                    val current = runCatching { rev.readText().trim() }.getOrNull()
-                    if (current == pendingToken) writeRevision(java.util.UUID.randomUUID().toString())
-                    broadcastAll()
+                // Call `Native.storeDrain` directly so we never block `Owner`'s exact thread on return.
+                var finished = false
+                for (attempt in 0 until 3) {
+                    val stillMine = synchronized(widgetStateLock) {
+                        pendingFile.exists() && runCatching { pendingFile.readText().trim() }.getOrNull().let { it == pendingToken || it.isNullOrEmpty() }
+                    }
+                    if (!stillMine) return@Thread
+                    if (runCatching { Native.storeDrain(10_000) }.getOrDefault(false)) {
+                        finished = true
+                        break
+                    }
+                }
+                if (finished) {
+                    var cleared = false
+                    synchronized(widgetStateLock) {
+                        val current = if (pendingFile.exists()) runCatching { pendingFile.readText().trim() }.getOrNull() else null
+                        if (pendingFile.exists() && (current == pendingToken || current.isNullOrEmpty())) {
+                            if (pendingFile.delete()) {
+                                if (!writeTokenAtomic(rev, java.util.UUID.randomUUID().toString())) invalidateFailClosed()
+                                cleared = true
+                            } else {
+                                invalidateFailClosed()
+                            }
+                        }
+                    }
+                    if (cleared) broadcastAll()
                 }
             }, "exact-widget-drain").apply { isDaemon = true }.start()
             return
         }
-        // Only clear an earlier timed-out pending marker; otherwise `store_writer` already advanced `app-revision`
-        // if and only if store/secret/storage state actually changed (preserving offline caches on unchanged stops).
-        val existing = runCatching { if (rev.exists()) rev.readText().trim() else null }.getOrNull()
-        if (existing != null && existing.startsWith("pending:")) {
-            writeRevision(java.util.UUID.randomUUID().toString())
+        // Only clear an earlier timed-out/failed drain marker; otherwise `store_writer` already advanced
+        // `app-revision` if and only if store/secret/storage state actually changed (preserving offline caches).
+        synchronized(widgetStateLock) {
+            if (pendingFile.exists()) {
+                if (pendingFile.delete()) {
+                    if (!writeTokenAtomic(rev, java.util.UUID.randomUUID().toString())) invalidateFailClosed()
+                } else {
+                    invalidateFailClosed()
+                }
+            }
         }
         broadcastAll()
     }
@@ -1211,6 +1246,7 @@ open class ExactActivity : Activity() {
     }
 
     private companion object {
+        val widgetStateLock = Any()
         var hatchesLooked = false
         var hatchReader: HatchReader? = null
     }

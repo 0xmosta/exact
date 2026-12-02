@@ -32,6 +32,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -210,6 +211,11 @@ internal class Painter(
         if (tl.rx > 0f || tl.ry > 0f) p.cubicTo(x, y + tl.ry * (1f - K), x + tl.rx * (1f - K), y, x + tl.rx, y)
         p.close()
         return p
+    }
+
+    fun outerBoxPath(node: Node): Path {
+        val outerR = reduced(node.cornerRadii(), node.width, node.height)
+        return roundedRectPath(0f, 0f, node.width, node.height, outerR)
     }
 
     fun innerClipPath(node: Node, redact: Boolean): Path {
@@ -726,18 +732,38 @@ internal class Painter(
             }
         }.getOrNull()
         if (bmp != null) {
+            val decodedBytes = max(bmp.allocationByteCount.toLong(), bmp.width.toLong() * bmp.height.toLong() * 4L)
+            if (decodedBytes > budget.remaining()) {
+                bmp.recycle()
+                budget.overflowed = true
+                return null
+            }
             return DecodedRaster(
                 bmp,
                 if (natW > 0) natW.toFloat() else bmp.width.toFloat(),
                 if (natH > 0) natH.toFloat() else bmp.height.toFloat(),
             )
         }
+        if (budget.overflowed) return null
         return runCatching { decodeBytesFallback(bytes, targetW, targetH, fit) }.getOrNull()
     }
 
     private fun configureDecoder(decoder: ImageDecoder, natW: Int, natH: Int, targetW: Float, targetH: Float, fit: String) {
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         if (natW <= 0 || natH <= 0) return
+        val remaining = budget.remaining()
+        val (outW, outH) = computeDecoderTargetSize(natW, natH, targetW, targetH, fit, remaining)
+        decoder.setTargetSize(outW, outH)
+    }
+
+    internal fun computeDecoderTargetSize(
+        natW: Int,
+        natH: Int,
+        targetW: Float,
+        targetH: Float,
+        fit: String,
+        remaining: Long,
+    ): Pair<Int, Int> {
         var w: Float
         var h: Float
         when (fit) {
@@ -761,13 +787,30 @@ internal class Painter(
             val shrink = min(maxSide / w, maxSide / h)
             w *= shrink; h *= shrink
         }
-        val remaining = budget.remaining()
+        val maxPixels = (remaining / 4L).coerceAtLeast(1L)
         val estBytes = w.toDouble() * h.toDouble() * 4.0
         if (estBytes > remaining && estBytes > 0.0) {
             val shrink = sqrt(remaining.toDouble() / estBytes).toFloat()
             w *= shrink; h *= shrink
         }
-        decoder.setTargetSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
+        var outW = w.roundToInt().coerceIn(1, MAX_DIM)
+        var outH = h.roundToInt().coerceIn(1, MAX_DIM)
+        if (outW.toLong() * outH.toLong() > maxPixels) {
+            val scale = sqrt(maxPixels.toDouble() / (outW.toDouble() * outH.toDouble()))
+            if (outW >= outH) {
+                outH = max(1, floor(outH * scale).toInt())
+                outW = min(outW, (maxPixels / outH.toLong()).toInt()).coerceAtLeast(1)
+            } else {
+                outW = max(1, floor(outW * scale).toInt())
+                outH = min(outH, (maxPixels / outW.toLong()).toInt()).coerceAtLeast(1)
+            }
+            while (outW.toLong() * outH.toLong() > maxPixels && (outW > 1 || outH > 1)) {
+                if (outW >= outH && outW > 1) outW = max(1, (maxPixels / outH.toLong()).toInt())
+                else if (outH > 1) outH = max(1, (maxPixels / outW.toLong()).toInt())
+                else break
+            }
+        }
+        return outW to outH
     }
 
     private fun decodeBytesFallback(bytes: ByteArray, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
@@ -783,6 +826,12 @@ internal class Painter(
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }) ?: return null
+        val decodedBytes = max(bmp.allocationByteCount.toLong(), bmp.width.toLong() * bmp.height.toLong() * 4L)
+        if (decodedBytes > budget.remaining()) {
+            bmp.recycle()
+            budget.overflowed = true
+            return null
+        }
         return DecodedRaster(bmp, bounds.outWidth.toFloat(), bounds.outHeight.toFloat())
     }
 

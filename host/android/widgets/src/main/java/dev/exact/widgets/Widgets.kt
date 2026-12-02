@@ -81,7 +81,7 @@ internal object Widgets {
         var instant = Double.POSITIVE_INFINITY
         try {
             val revisionAtStart = store.currentRevision()
-            val pendingOrCorrupt = revisionAtStart == null || revisionAtStart.startsWith("pending:")
+            val pendingOrCorrupt = revisionAtStart == null
             val invalidated = pendingOrCorrupt || store.isRevisionStale(revisionAtStart)
             if (invalidated) store.clear()
             timeline = if (pendingOrCorrupt) null else store.timeline(revisionAtStart)
@@ -236,20 +236,14 @@ internal object Widgets {
         val keyguard = isKeyguard(manager, id)
         val roots = List(rendered.length()) { i -> Node.parse(rendered.getJSONObject(i).getJSONObject("root")) }
         val next = roots.mapNotNull { changes(it, now) }.minOrNull()
-        val views = try {
-            inflateWithinBudget(
-                context, links, now, elapsed, appId, sizes, roots,
-                keyguard = keyguard,
-                allowAppStorage = !isPreview,
-                confinedReader = { base, parts ->
-                    Native.readConfined(base.absolutePath.toByteArray(), parts.joinToString("/").toByteArray())
-                },
-            )
-        } catch (e: Unsupported) {
-            Log.w(TAG, "widget $kind: ${e.message}")
-            if (mustReplace) publishUnavailable(context, manager, kind, id)
-            return null
-        } ?: run {
+        val views = inflateWithinBudget(
+            context, links, now, elapsed, appId, sizes, roots,
+            keyguard = keyguard,
+            allowAppStorage = !isPreview,
+            confinedReader = { base, parts ->
+                Native.readConfined(base.absolutePath.toByteArray(), parts.joinToString("/").toByteArray())
+            },
+        ) ?: run {
             Log.w(TAG, "widget $kind: views stayed past $MAX_BYTES bytes even at minimum bitmap scale")
             if (mustReplace) publishUnavailable(context, manager, kind, id)
             return null
@@ -332,8 +326,10 @@ internal object Widgets {
         Parcel.obtain().let { p -> views.writeToParcel(p, 0); p.dataSize().also { p.recycle() } }
 
     /** The earliest instant a countdown, relative time, or interval progress in [node] changes by itself (D6). */
-    internal fun changes(node: Node, now: Double, inComposite: Boolean = false): Double? {
-        val composite = inComposite || node.clipPath != null || (node.clip && !node.hasUniformRoundCorners()) || node.opacity < 1f
+    internal fun changes(node: Node, now: Double, inComposite: Boolean = false, depth: Int = 0): Double? {
+        val composite = inComposite || node.clipPath != null || (node.clip && !node.hasUniformRoundCorners()) ||
+            node.opacity < 1f || (depth >= Inflater.MAX_DEPTH && (node.clip || node.href != null))
+        val nextDepth = if (depth > 0 && (node.clip || node.href != null)) depth + 1 else if (depth == 0) 1 else depth
         val intervalNext = node.progress?.let { p ->
             val start = p.start
             val end = p.end
@@ -354,7 +350,7 @@ internal object Widgets {
         return listOfNotNull(
             timeNext,
             intervalNext,
-            node.children.mapNotNull { changes(it, now, composite) }.minOrNull(),
+            node.children.mapNotNull { changes(it, now, composite, nextDepth) }.minOrNull(),
         ).minOrNull()
     }
 
@@ -504,9 +500,11 @@ internal class Store(private val context: Context, private val kind: String) {
             return "${info.longVersionCode}-${info.lastUpdateTime}"
         }
 
-        /** Current app revision token: `""` when absent, non-blank token when present, `null` when corrupt/unreadable. */
+        /** Current app revision token: `null` when a store drain is pending or marker is corrupt/empty, `""` when absent, non-blank token when present. */
         private fun appRevision(context: Context): String? {
-            val f = File(root(context), "app-revision")
+            val dir = root(context)
+            if (File(dir, "store-drain-pending").exists()) return null
+            val f = File(dir, "app-revision")
             if (!f.exists()) return ""
             return runCatching { f.readText().trim().ifEmpty { null } }.getOrNull()
         }

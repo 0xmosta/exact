@@ -26,12 +26,18 @@ internal class Timeline(val entries: List<Entry>) {
         /** A failed refresh is tried again this much later (ms), as on iOS. */
         const val RETRY = 15 * 60_000.0
 
-        /** Whether a refresh explicitly answered an empty timeline `[]` (no entries to display), without parsing large JSON. */
+        /** Whether a refresh explicitly answered an empty timeline `[]` (no entries to display), without parsing or copying large JSON. */
         fun isEmptyArray(json: String): Boolean {
             if (json.length > 1 shl 20) return false
-            val trimmed = json.trim()
-            return trimmed.length >= 2 && trimmed.first() == '[' && trimmed.last() == ']' &&
-                trimmed.substring(1, trimmed.length - 1).isBlank()
+            var start = 0
+            var end = json.length - 1
+            while (start <= end && json[start].isWhitespace()) start++
+            while (end >= start && json[end].isWhitespace()) end--
+            if (start >= end || json[start] != '[' || json[end] != ']') return false
+            for (i in (start + 1) until end) {
+                if (!json[i].isWhitespace()) return false
+            }
+            return true
         }
 
         /** A refresh's answer, admitted as Apple admits it (`Timeline.swift`): 1 to 100 entries within 1 MiB, dates

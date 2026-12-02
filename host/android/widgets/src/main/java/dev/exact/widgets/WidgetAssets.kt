@@ -58,11 +58,12 @@ internal object WidgetAssets {
     }
 
     fun readApkAssetBytes(context: Context, assetPath: String): ByteArray? {
+        val clean = sanitizeRelativeAsset(assetPath) ?: return null
         // Only resolve inside the app's staged `app/` subtree so missing assets never hit unrelated APK root entries.
-        val candidates = if (assetPath.startsWith("assets/")) {
-            listOf("app/$assetPath")
+        val candidates = if (clean.startsWith("assets/")) {
+            listOf("app/$clean")
         } else {
-            listOf("app/assets/$assetPath", "app/$assetPath")
+            listOf("app/assets/$clean", "app/$clean")
         }
         for (candidate in candidates) {
             val bytes = runCatching {
@@ -77,7 +78,7 @@ internal object WidgetAssets {
         val cleaned = src.trimStart('/')
         if (cleaned.isEmpty() || cleaned.contains('\u0000') || cleaned.contains('\\')) return null
         val parts = cleaned.split('/')
-        if (parts.any { it.isEmpty() || it == "." || it == ".." }) return null
+        if (parts.any { it.isEmpty() || it == "." || it == ".." || it == ".exact-staging" }) return null
         return cleaned
     }
 

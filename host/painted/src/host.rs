@@ -72,6 +72,7 @@ mod value_watch;
 pub use error::{HostError, LET_GO_AFTER};
 pub(crate) use first_frame::PictureMotion;
 pub use store_writer::drain as drain_store_writes;
+pub use store_writer::drain_clean as drain_store_writes_clean;
 pub use store_writer::take_warnings as take_store_warnings;
 use system::{physical_memory, store_read};
 #[cfg(test)]
