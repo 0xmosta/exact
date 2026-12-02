@@ -262,11 +262,18 @@ fn a_sweep_leaves_a_folder_whose_entries_changed_since_it_aged_them() {
     assert!(remove(&folder, &found).is_none());
     assert!(cache.path().join("exact-drag-old/0/new.txt").exists());
 
-    let folder = open("exact-drag-used");
+    // Only its inode tells this replacement from the original, whose time
+    // is in the future, so the replacement is no newer. It is made while
+    // the original exists, since a file system may give a new file the
+    // inode number of one just removed. The folder surveyed is the file's
+    // own, so no folder's time, which the replacement may move, refuses
+    // before the file is compared.
+    let folder = open("exact-drag-used/0");
     let (_, _, found) = survey(&folder).unwrap();
     let notes = cache.path().join("exact-drag-used/0/notes.txt");
-    std::fs::remove_file(&notes).unwrap();
-    std::fs::write(&notes, "replaced").unwrap();
+    let replacement = cache.path().join("replacement.txt");
+    std::fs::write(&replacement, "replaced").unwrap();
+    std::fs::rename(&replacement, &notes).unwrap();
     assert!(remove(&folder, &found).is_none());
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "replaced");
 
