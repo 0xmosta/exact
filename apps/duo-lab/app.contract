@@ -74,10 +74,6 @@ style Screen
   bottom=0
   display="flex"
   flex-direction="column"
-// Add only the readable region beyond the list's existing native margins
-style ReadableList
-  margin-left="max(0px, calc(env(-exact-readable-content-corners-inset-left) - env(-exact-layout-margins-corners-inset-left)))"
-  margin-right="max(0px, calc(env(-exact-readable-content-corners-inset-right) - env(-exact-layout-margins-corners-inset-right)))"
 // Region insets clear obstructions; keep a text gutter inside them, even when they are zero.
 style ReadingBody
   width="100%"
@@ -298,7 +294,7 @@ component DuoLab
                     if entry.name == "keyboard-search"
                       input type="search" value=checkQuery input=checkWriteQuery change=checkCommit blur=checkSearchBlur autofocus=true placeholder="Type sample text" aria-label="Search" testId="keyboard-search-field"
                   if entry.name == "keyboard"
-                    list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 appearance="auto" listStyle="inset-grouped" class=ReadableList testId="keyboard-checks"
+                    list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 appearance="auto" listStyle="inset-grouped" testId="keyboard-checks"
                       section
                         header
                           text "A sheet through a fold"
@@ -358,7 +354,7 @@ component DuoLab
                           text "Dismiss keyboard and go Back"
                         text "If a blank band appears, tap Share immediately. The file keeps the recent geometry from before the share sheet."
                   if entry.name == "keyboard-form"
-                    list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 appearance="auto" listStyle="inset-grouped" class=ReadableList testId="keyboard-long-form"
+                    list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 appearance="auto" listStyle="inset-grouped" testId="keyboard-long-form"
                       section
                         row
                           input id="keyboard-first" hatch="keyboard-field" value=checkFirst input=checkWriteFirst placeholder="First field" aria-label="First field" testId="keyboard-first" flex=1
@@ -386,7 +382,7 @@ component DuoLab
                 column navigationKey=`${entry.id}` navigationScroll="scroll-cases" -exact-safe-area="left right" class=Screen testId="screen-scroll"
                   header class=Head testId="scroll-header"
                     text "Scroll" role="heading" aria-level=1 testId="scroll-title"
-                  list id="scroll-cases" appearance="auto" listStyle="inset-grouped" class=ReadableList flex=1 min-height=0 testId="scroll-cases"
+                  list id="scroll-cases" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="scroll-cases"
                     section
                       header
                         text "This display"
