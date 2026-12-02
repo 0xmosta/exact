@@ -135,6 +135,7 @@ shape Nav
   year: string
   shareImage: string
   siteName: string
+  homeTitle: string
   agentIntro: string
   startPrompt: string
   startLabel: string

@@ -496,6 +496,7 @@ const nav = {
   year: `${new Date().getUTCFullYear()}`,
   shareImage: ORIGIN ? ORIGIN + site.shareImage : '',
   siteName: site.name,
+  homeTitle: site.homeTitle,
   agentIntro: AGENT_INTRO,
   startPrompt: START_PROMPT,
   startLabel: 'docs/start-here.md',
