@@ -34,9 +34,10 @@ test('a build names its own files by their content, and no path names two conten
     const shared = Object.values(first.files).filter(name => Object.values(second.files).includes(name));
     expect([shared.length > 0, shared.filter(name => !readFileSync(resolve(first.out, name)).equals(readFileSync(resolve(second.out, name))))]).toEqual([true, []]);
     expect(['app.js', 'style.css'].filter(name => second.files[name] === first.files[name])).toEqual([]);
-    // The bundle names each renamed file by its new name, and none by its old one.
+    // The bundle names each renamed file it loads by its new name, and none by its old one. It loads no sheet: only the
+    // entry of a page whose plan renders a document swaps one in (build.mjs `documents`), and this plan has no route.
     const code = Object.values(first.files).filter(name => name.endsWith('.js')).map(name => readFileSync(resolve(first.out, name), 'utf8')).join('\n');
-    expect([['documents-glue.js', 'picker-glue.js', 'style.css'].filter(name => !code.includes(first.files[name])),
+    expect([['documents-glue.js', 'picker-glue.js'].filter(name => !code.includes(first.files[name])),
       /\b(?:new URL|import|fetch|load|__files)\(\s*[`'"](?:\.\/)?(?:documents-glue\.js|picker-glue\.js|style\.css)[`'"]/.exec(code)?.[0]]).toEqual([[], undefined]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 180_000);
