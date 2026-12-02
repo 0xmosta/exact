@@ -39,6 +39,8 @@ export function fixture(agentMode = true) {
     viewBox: element => element.getBoundingClientRect(),
     textBaseline: () => undefined, // The VM has no browser text layout.
     navigation: { observation: () => ({ location: '/' }), reset() {} },
+    // commit.js's record of the head it settled, and a page with no title and no address: a commit leaves the head alone.
+    headOp: null, headTitle: undefined, headAddress: undefined, pageSaid: () => [],
     presence: { live: null, pending: () => null, landed: async () => true },
     ask: req => req.op === 'state' ? state : req.op === 'logs' ? logs : req.op === 'node' ? { id: req.id, type: 'Text' }
       : req.op === 'tags' ? { epoch: 2, incarnation: 1, clock: 0 } : { error: 'unknown op' },
