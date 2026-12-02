@@ -3,7 +3,7 @@
 //! and a walk sample. The last output is the reproducing receipt.
 
 use crate::script::{Case, Event, Scripted};
-use crate::{check, compile, expectations_on, leanrun, oracle, work_dir, Verdict};
+use crate::{expectations_on, leanrun, oracle, work_dir, Verdict};
 use contract_syntax::Span;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -195,7 +195,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     }
     let tests = located.len();
     located.push(Located {
-        scripted: crate::explore(&show(&file), &source, Some(&file)),
+        scripted: crate::explore_with(&show(&file), &source, Some(&file), Some(&plan)),
         steps: Vec::new(),
     });
     delivery.mutation_events += located[tests].scripted.delivery.mutation_events;
@@ -365,7 +365,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
         let finding_start = selected.len();
         selected.extend(found.iter().map(|f| f.located.clone()));
         let cases = selected.iter().map(|l| l.scripted.case.clone()).collect();
-        let outcomes = check(cases, 16, "verify")?;
+        let outcomes = crate::check_with(cases, 16, "verify", Some(&plan))?;
         semantics.run = outcomes.len();
         for (i, (o, l)) in outcomes.iter().zip(&selected).enumerate() {
             if let Some((rust, lean)) = &o.observations {
@@ -393,6 +393,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
                         ok = false;
                         totals.counts[f.property][f.line].false_ += 1;
                         print_property(
+                            &plan,
                             &properties,
                             &property_files,
                             f,
@@ -423,14 +424,17 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
                     println!(
                         "DIVERGE {}\n{}",
                         o.case.name,
-                        locate(&o.case, &l.steps, &map, *at, rust, lean)
+                        locate(&plan, &o.case, &l.steps, &map, *at, rust, lean)
                     );
-                    let (case, cost) =
-                        crate::shrink::divergence(&o.case, "verify-shrink", |lines| {
-                            suggestions.observe(lines)
-                        })?;
+                    let (case, cost) = crate::shrink::divergence(
+                        &o.case,
+                        "verify-shrink",
+                        Some(&plan),
+                        |lines| suggestions.observe(lines),
+                    )?;
                     semantics.candidates += cost;
-                    let shrunk = check(vec![case], 1, "verify-shrunk")?.remove(0);
+                    let shrunk =
+                        crate::check_with(vec![case], 1, "verify-shrunk", Some(&plan))?.remove(0);
                     if let Some((rust, lean)) = &shrunk.observations {
                         suggestions.observe(rust);
                         save_case(&shrunk.case, rust, Some(lean), &format!("divergence-{i}"))?;
@@ -452,7 +456,8 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
         semantics.seconds = then.elapsed().as_secs_f64();
     }
     let js = if options.js {
-        let (passed, summary) = verify_js(&located, &found, &properties, &property_files, &map);
+        let (passed, summary) =
+            verify_js(&plan, &located, &found, &properties, &property_files, &map);
         ok &= passed;
         summary
     } else {
@@ -492,6 +497,7 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
 }
 
 fn verify_js(
+    plan: &exact_plan::Plan,
     located: &[Located],
     found: &[Found],
     properties: &[contract_syntax::PropertyDecl],
@@ -514,7 +520,7 @@ fn verify_js(
             .chain(found.iter().map(|f| &f.located))
             .collect();
         let cases: Vec<_> = selected.iter().map(|l| l.scripted.case.clone()).collect();
-        let verdicts = js::check(&compiler, &cases, 16, "verify")?;
+        let verdicts = js::check_with(&compiler, &cases, 16, "verify", Some(plan))?;
         let mut passed = js::report(&compiler, &cases, &verdicts, None, false, true, true)?;
         let always: Vec<_> = properties
             .iter()
@@ -665,6 +671,7 @@ fn print_finding(
                 .find(|v| v.property == *p && v.line == *l)
             {
                 print_property(
+                    plan,
                     properties,
                     files,
                     failure,
@@ -682,7 +689,15 @@ fn print_finding(
                 .iter()
                 .find(|v| v.class == *class && crate::finding::action_of(&v.line) == *action)
             {
-                let location = locate(case, &f.located.steps, map, refusal.at, &f.observation, &[]);
+                let location = locate(
+                    plan,
+                    case,
+                    &f.located.steps,
+                    map,
+                    refusal.at,
+                    &f.observation,
+                    &[],
+                );
                 let location = location.split("  runner:").next().unwrap_or(&location);
                 println!(
                     "REFUSED {} ({class}){}:\n{}  {}\n  # {}",
@@ -798,6 +813,7 @@ fn test_files(file: &Path) -> Vec<PathBuf> {
 /// Where a divergence is: the step (and the test line that wrote it), the
 /// element it reached, the line that differs and its declaration.
 fn locate(
+    plan: &exact_plan::Plan,
     case: &Case,
     steps: &[(PathBuf, Span)],
     map: &contract::SourceMap,
@@ -820,9 +836,8 @@ fn locate(
     let step = step.saturating_sub(1);
     let mut out = String::new();
     let site = |events: &[Event], id: &str| -> Option<String> {
-        let plan = compile(case).ok()?;
-        let oracle = oracle::Oracle::for_case(&plan, case);
-        let node = crate::observe::site(plan, oracle, events, id)?;
+        let oracle = oracle::Oracle::for_case(plan, case);
+        let node = crate::observe::site(plan.clone(), oracle, events, id)?;
         map.node(node).map(|(f, s)| at_span(f, s))
     };
     if step == 0 {
@@ -1061,6 +1076,7 @@ fn print_properties(
 
 #[allow(clippy::too_many_arguments)]
 fn print_property(
+    plan: &exact_plan::Plan,
     properties: &[contract_syntax::PropertyDecl],
     files: &[PathBuf],
     failure: &crate::property::Failure,
@@ -1144,6 +1160,7 @@ fn print_property(
         },
         at_span(&files[failure.property], span),
         locate(
+            plan,
             &located.scripted.case,
             &located.steps,
             map,
@@ -1257,6 +1274,28 @@ mod tests {
         let said: Vec<&str> = error.lines().collect();
         assert_eq!(said.len(), at.len(), "{error}");
         assert!(said.iter().zip(at).all(|(l, at)| l.contains(at)), "{error}");
+    }
+
+    /// `run` hands its own compile, which also makes the source map, to
+    /// phases that would each compile the case without one.
+    #[test]
+    fn the_plan_verify_shares_is_the_plan_a_case_compiles_to() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../corpus/persist/settings.contract");
+        let source = std::fs::read_to_string(&file).unwrap();
+        let (shared, _) = super::compiled(&file, &source).unwrap();
+        let case = crate::script::Case {
+            name: "settings".into(),
+            seed: None,
+            source,
+            events: Vec::new(),
+            path: Some(file),
+            stored: false,
+            prerendered: false,
+            launch: Default::default(),
+            answers: Vec::new(),
+        };
+        assert!(crate::compile(&case).unwrap() == shared);
     }
 
     #[test]

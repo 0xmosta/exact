@@ -9,9 +9,9 @@
 //! target makes that the runner did not is a divergence. A program
 //! `exact-web-js` refuses is outside the JS target, not a failure.
 
+use crate::observe;
 use crate::oracle::Oracle;
 use crate::script::{Case, Event};
-use crate::{compile, observe};
 use exact_plan::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -166,13 +166,18 @@ impl Ready {
 
 /// Run `case` on the runner and write its half of a batch; the program goes
 /// to `dir` unless it is its own file, unchanged (its `use`s resolve there).
-fn prepare(case: &Case, dir: &Path, index: usize) -> Result<Ready, JsVerdict> {
+fn prepare(
+    case: &Case,
+    dir: &Path,
+    index: usize,
+    plan: Option<&exact_plan::Plan>,
+) -> Result<Ready, JsVerdict> {
     if case.prerendered {
         return Err(JsVerdict::Outside(
             "a prerendered page: the driver boots the agent's way, every tab panel waiting".into(),
         ));
     }
-    let plan = compile(case).map_err(JsVerdict::Refused)?;
+    let plan = crate::plan_of(case, plan).map_err(JsVerdict::Refused)?;
     let events = &case.events;
     let (rust, data) = observe::run(plan.clone(), Oracle::for_case(&plan, case), events);
     let data = data.expect("the oracle comes back");
@@ -407,6 +412,18 @@ pub fn check(
     batch: usize,
     tag: &str,
 ) -> Result<Vec<JsVerdict>, String> {
+    check_with(compiler, cases, batch, tag, None)
+}
+
+/// [`check`] over `plan`, where every case is the one program it compiles
+/// to ([`crate::plan_of`]).
+pub fn check_with(
+    compiler: &Path,
+    cases: &[Case],
+    batch: usize,
+    tag: &str,
+    plan: Option<&exact_plan::Plan>,
+) -> Result<Vec<JsVerdict>, String> {
     let root = crate::work_dir()
         .join("js")
         .join(format!("{tag}-{}", std::process::id()));
@@ -426,7 +443,7 @@ pub fn check(
             scope.spawn(|| loop {
                 let b = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let Some(chunk) = chunks.get(b) else { break };
-                let r = run_chunk(compiler, chunk, &root.join(b.to_string()));
+                let r = run_chunk(compiler, chunk, &root.join(b.to_string()), plan);
                 *results[b].lock().expect("result slot") = Some(r);
             });
         }
@@ -442,12 +459,17 @@ pub fn check(
     Ok(out)
 }
 
-fn run_chunk(compiler: &Path, chunk: &[Case], dir: &Path) -> Result<Vec<JsVerdict>, String> {
+fn run_chunk(
+    compiler: &Path,
+    chunk: &[Case],
+    dir: &Path,
+    plan: Option<&exact_plan::Plan>,
+) -> Result<Vec<JsVerdict>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let prepared: Vec<Result<Ready, JsVerdict>> = chunk
         .iter()
         .enumerate()
-        .map(|(i, c)| prepare(c, dir, i))
+        .map(|(i, c)| prepare(c, dir, i, plan))
         .collect();
     let mut ready: Vec<Ready> = Vec::new();
     let mut slots: Vec<Result<usize, JsVerdict>> = Vec::new();

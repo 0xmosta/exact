@@ -61,11 +61,15 @@ pub(crate) fn runner(
     best
 }
 
+/// Every candidate is `case`'s program, compiled once (`plan`, else here).
 pub(crate) fn divergence(
     case: &Case,
     tag: &str,
+    plan: Option<&Plan>,
     mut seen: impl FnMut(&[String]),
 ) -> Result<(Case, usize), String> {
+    let plan = crate::plan_of(case, plan).ok();
+    let plan = plan.as_ref();
     let mut best = case.clone();
     let mut count = 0;
     let mut width = groups(&best.events).len().max(1);
@@ -77,10 +81,10 @@ pub(crate) fn divergence(
             let ranges = groups(&best.events);
             let range = ranges[start].start..ranges[(start + width).min(ranges.len()) - 1].end;
             candidate.events.drain(range);
-            if let Ok(plan) = crate::compile(&candidate) {
-                normalize(&plan, &mut candidate);
+            if let Some(plan) = plan {
+                normalize(plan, &mut candidate);
             }
-            let outcome = crate::check(vec![candidate], 1, tag)?.remove(0);
+            let outcome = crate::check_with(vec![candidate], 1, tag, plan)?.remove(0);
             count += 1;
             if let Some((rust, _)) = &outcome.observations {
                 seen(rust);

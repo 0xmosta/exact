@@ -122,7 +122,25 @@ pub fn compile(case: &Case) -> Result<exact_plan::Plan, String> {
 /// Compile a case, run it on the runner, and emit its Lean half as the
 /// `def` named `p<index>`.
 pub fn prepare(case: &Case, index: usize) -> Result<Prepared, Verdict> {
-    let plan = compile(case).map_err(Verdict::Refused)?;
+    prepare_with(case, index, None)
+}
+
+/// A case's plan: `plan`, which a caller compiled from the case's own
+/// source and path, else that compile.
+pub(crate) fn plan_of(
+    case: &Case,
+    plan: Option<&exact_plan::Plan>,
+) -> Result<exact_plan::Plan, String> {
+    plan.map_or_else(|| compile(case), |plan| Ok(plan.clone()))
+}
+
+/// [`prepare`] over `plan` ([`plan_of`]).
+pub fn prepare_with(
+    case: &Case,
+    index: usize,
+    plan: Option<&exact_plan::Plan>,
+) -> Result<Prepared, Verdict> {
+    let plan = plan_of(case, plan).map_err(Verdict::Refused)?;
     let name = format!("p{index}");
     let program = match &case.path {
         Some(p) => contract::lean::lean_path(p, &name),
@@ -155,6 +173,17 @@ pub fn work_dir() -> PathBuf {
 /// Run `cases` on both sides, `batch` cases per Lean process, the Lean
 /// processes side by side (`DIFFTEST_JOBS`, default half the cores).
 pub fn check(cases: Vec<Case>, batch: usize, tag: &str) -> Result<Vec<Outcome>, String> {
+    check_with(cases, batch, tag, None)
+}
+
+/// [`check`] over `plan`, where every case is the one program it compiles
+/// to ([`plan_of`]).
+pub fn check_with(
+    cases: Vec<Case>,
+    batch: usize,
+    tag: &str,
+    plan: Option<&exact_plan::Plan>,
+) -> Result<Vec<Outcome>, String> {
     struct Batch {
         done: Vec<Option<Verdict>>,
         ready: Vec<Prepared>,
@@ -181,7 +210,7 @@ pub fn check(cases: Vec<Case>, batch: usize, tag: &str) -> Result<Vec<Outcome>, 
                     ready: Vec::new(),
                 };
                 for (i, case) in chunk.iter().enumerate() {
-                    match prepare(case, i) {
+                    match prepare_with(case, i, plan) {
                         Ok(p) => {
                             b.ready.push(p);
                             b.done.push(None);
@@ -722,6 +751,16 @@ pub fn prerendered_variants(cases: Vec<Scripted>) -> Vec<Scripted> {
 /// A script for a program that has none: tap each `testId` the runner
 /// shows at boot, twice, in preorder, then advance the clock.
 pub fn explore(name: &str, source: &str, path: Option<&Path>) -> Scripted {
+    explore_with(name, source, path, None)
+}
+
+/// [`explore`] over `plan` ([`plan_of`]).
+pub fn explore_with(
+    name: &str,
+    source: &str,
+    path: Option<&Path>,
+    plan: Option<&exact_plan::Plan>,
+) -> Scripted {
     let mut events = Vec::new();
     let probe = Case {
         seed: None,
@@ -734,9 +773,10 @@ pub fn explore(name: &str, source: &str, path: Option<&Path>) -> Scripted {
         launch: Default::default(),
         answers: Vec::new(),
     };
-    if let Ok(plan) = compile(&probe) {
-        let oracle = oracle::Oracle::new(&plan, seed_of(name));
-        let (lines, _) = observe::run(plan, oracle, &[]);
+    let plan = plan_of(&probe, plan).ok();
+    if let Some(plan) = &plan {
+        let oracle = oracle::Oracle::new(plan, seed_of(name));
+        let (lines, _) = observe::run(plan.clone(), oracle, &[]);
         let ids: Vec<String> = lines
             .iter()
             .filter_map(|l| l.strip_prefix("view \""))
@@ -762,7 +802,7 @@ pub fn explore(name: &str, source: &str, path: Option<&Path>) -> Scripted {
         items: events.into_iter().map(Item::Event).collect(),
         delivery: Default::default(),
     };
-    if let Err(error) = crate::settle::expand(&mut script, None) {
+    if let Err(error) = crate::settle::expand(&mut script, plan.as_ref()) {
         eprintln!("explore delivery: {error}");
     }
     script
@@ -789,7 +829,7 @@ pub fn collect(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 
 /// Drop chunks of delivery groups, then individual groups, while both engines still diverge.
 pub fn shrink(case: &Case, tag: &str) -> Result<Case, String> {
-    crate::shrink::divergence(case, tag, |_| {}).map(|(case, _)| case)
+    crate::shrink::divergence(case, tag, None, |_| {}).map(|(case, _)| case)
 }
 
 #[cfg(test)]
