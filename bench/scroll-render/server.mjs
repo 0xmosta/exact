@@ -84,19 +84,27 @@ export const millions = (n) => `${(n / 1e6).toFixed(2)}M`;
 /** A System Trace (Instruments) of render server process `pid` in simulator `udid`, written to `out`, once it records.
  * `frames(from, to)` ends it and counts the frames the display threads drew between those times (milliseconds since
  * the epoch). The trace's own work inflates the threads' counts while it records. It ends itself after a minute, in
- * case the fling it records fails before `frames` ends it. */
-export async function startTrace(udid, pid, out) {
+ * case the fling it records fails before `frames` ends it, and is ended if it has not begun recording by `startLimit`
+ * milliseconds. */
+export async function startTrace(udid, pid, out, startLimit = 60_000) {
   const child = spawn('xcrun', ['xctrace', 'record', '--template', 'System Trace', '--device', udid, '--attach', String(pid), '--output', out, '--time-limit', '60s', '--no-prompt'], { stdio: ['ignore', 'pipe', 'pipe'] });
   const exited = new Promise((resolve) => child.on('exit', resolve));
   let said = '';
   const last = () => said.trim().split('\n').filter((l) => !l.includes('[Warning]')).at(-1);
-  await Promise.race([
-    new Promise((resolve) => {
-      child.stdout.on('data', (d) => { said += d; if (said.includes('Ctrl-C to stop')) resolve(); });
-      child.stderr.on('data', (d) => { said += d; });
-    }),
-    exited.then((code) => { throw new Error(`xctrace record ended with ${code} before it recorded: ${last()}`); }),
-  ]);
+  // One that has not begun in time is ended: its time limit counts only once it records
+  let waiting;
+  try {
+    await Promise.race([
+      new Promise((resolve) => {
+        child.stdout.on('data', (d) => { said += d; if (said.includes('Ctrl-C to stop')) resolve(); });
+        child.stderr.on('data', (d) => { said += d; });
+      }),
+      exited.then((code) => { throw new Error(`xctrace record ended with ${code} before it recorded: ${last()}`); }),
+      new Promise((_, reject) => { waiting = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`xctrace record had not begun recording after ${startLimit / 1000} s: ${last() || 'it said nothing'}`)); }, startLimit); }),
+    ]);
+  } finally {
+    clearTimeout(waiting);
+  }
   return {
     async frames(from, to) {
       child.kill('SIGINT');
