@@ -442,28 +442,51 @@ const rootLock = source => {
 // Root crates reach every shell by path, so a root commit that adds a registry
 // dependency to one (15856ff7: cssparser in kernel) moves every shell's graph
 // while updating only the root Cargo.lock. Those packages are as decided as the
-// SDK lock's: the root lock's registry packages whose names the SDK lock lacks
+// SDK lock's: the root lock's registry packages in a series the SDK lock lacks
 // seed a game's resolution and are admitted by version and checksum, so a new
 // game resolves offline before anyone refreshes the SDK lock. A new root crate
 // (00d37ef9f: exact-svg-filter under the kernel) is one too: the root lock's
 // path packages, which carry no source or checksum, seed it the same way.
 export function withRootPins(sdk, root = rootLock(gameRoot)) {
-  // A root's new major of a package the SDK lock holds is a pin too; a compatible one is not.
-  const packages = Bun.TOML.parse(sdk).package ?? [];
+  return seedLock(sdk, root);
+}
+
+/** `lock` with the registry and path packages of the lock `from` in a semver series `lock` lacks. Cargo prefers
+ * every version a lock holds, whether or not anything depends on it yet, so a package new to `lock` resolves at
+ * `from`'s version and `lock` keeps its own. A new major of a package `lock` holds is seeded too; a compatible
+ * version is not. A series is a name and its semver series whatever the source: a path or git package `lock`
+ * holds stands for a registry package of that name and series too, which Cargo then resolves unseeded. An edge
+ * `lock` did not have, a held crate's new dependency, is Cargo's to resolve among the versions the merged lock
+ * holds: a requirement that admits two of their series may take either. */
+export function seedLock(lock, from) {
+  // Cargo writes a lock with LF; a checkout may have converted the game's.
+  lock = lock.replaceAll('\r\n', '\n');
+  const packages = Bun.TOML.parse(lock).package ?? [];
   const held = new Set(packages.map(pkg => `${pkg.name} ${series(pkg.version)}`));
-  const pins = lockBlocks(root)
+  const pins = lockBlocks(from)
     .filter(block => (/^source = "registry\+/m.test(block) || !/^source = /m.test(block)) && !held.has(seriesId(block)));
-  if (!pins.length) return sdk;
+  if (!pins.length) return lock;
   // A lock names a dependency by its bare name while it holds one version. A
   // second version of that name makes the bare edge ambiguous, and Cargo then
   // resolves it afresh: codespan-reporting's `>=0.1, <0.3` took the root's
-  // unicode-width 0.1.14 over the SDK's 0.2.2. Naming the SDK's version keeps it.
-  let seeded = sdk;
-  for (const name of new Set(pins.map(block => /^name = "([^"]+)"/m.exec(block)[1]))) {
-    const versions = packages.filter(pkg => pkg.name === name).map(pkg => pkg.version);
-    if (versions.length === 1) seeded = seeded.replaceAll(`\n "${name}",\n`, `\n "${name} ${versions[0]}",\n`);
+  // unicode-width 0.1.14 over the SDK's 0.2.2. Cargo also resolves afresh an
+  // edge that names a version the merged lock lacks. Each edge therefore names
+  // its version where the merged lock holds two: `lock`'s own on its edges, and
+  // on an added package's edges the merged lock's version in the series `from` chose.
+  const versions = list => list.reduce((map, [name, version]) => map.set(name, (map.get(name) ?? new Set()).add(version)), new Map());
+  const mine = packages.map(pkg => [pkg.name, pkg.version]), theirs = versions((Bun.TOML.parse(from).package ?? []).map(pkg => [pkg.name, pkg.version]));
+  const added = pins.map(block => [/^name = "([^"]+)"/m.exec(block)[1], /^version = "([^"]+)"/m.exec(block)[1]]);
+  const named = (text, edge, to) => edge === to ? text : text.replaceAll(`\n "${edge}",\n`, `\n "${to}",\n`);
+  let seeded = lock, seeds = `\n${pins.join('\n\n')}\n`;
+  for (const [name, all] of versions([...mine, ...added])) {
+    const kept = mine.filter(([own]) => own === name), chose = theirs.get(name) ?? [];
+    if (all.size > 1 && kept.length === 1) seeded = named(seeded, name, `${name} ${kept[0][1]}`);
+    for (const seed of chose) {
+      const merged = [...all].filter(version => series(version) === series(seed));
+      if (merged.length === 1) seeds = named(seeds, chose.size === 1 ? name : `${name} ${seed}`, all.size > 1 ? `${name} ${merged[0]}` : name);
+    }
   }
-  return `${seeded.trimEnd()}\n\n${pins.join('\n\n')}\n`;
+  return `${seeded.trimEnd()}\n${seeds}`;
 }
 const cargoMetadata = (cwd, flags, env) => spawnSync('cargo', ['metadata', ...flags, '--format-version', '1'], {cwd, env, encoding:'utf8', maxBuffer:64 * 1024 * 1024});
 // A lock's versions by package name.
@@ -580,14 +603,14 @@ export function prepareGame(dir, game, source = gameRoot, {updateLock = false, f
   const name = gameShells(dir, game, source, {env, updateLock}), members = shellMembers(game, name);
   const metadata = locked => (locked ? lockedMetadata : cargoMetadata)(root, ['--offline', ...(locked ? ['--locked'] : []), ...(target ? ['--filter-platform', target] : [])], env);
   const refused = result => new Error(`game Cargo graph: ${result.stderr || result.error?.message || ''}${result.status === null ? ` (cargo metadata ended by ${result.signal})` : ''}\nCrates missing from Cargo's cache, the lock unchanged: cargo fetch --manifest-path ${JSON.stringify(resolve(root, 'Cargo.toml'))}\nA dependency change (or both): ${lockCommand(dir)} fetches, resolves again and captures this game's lock`);
-  if (fetch) {
-    // A captured lock is already copied into the shell. Seed from the SDK only
-    // without one, so Cargo keeps compatible versions when refreshing a lock.
-    const lockFile = sdkLockFile(source), sdk = lockFile && withRootPins(readFileSync(lockFile, 'utf8'));
-    if (sdk && !(updateLock && existsSync(shell))) writeFileSync(shell, sdk);
+  const pinned = () => {
+    const lockFile = sdkLockFile(source);
+    return lockFile ? withRootPins(readFileSync(lockFile, 'utf8')) : null;
+  };
+  const fetchCrates = () => {
     const fetched = spawnSync('cargo', ['fetch'], {cwd:root, env, stdio:['ignore', 'inherit', 'inherit']});
     if (fetched.error || fetched.status !== 0) throw new Error(`cargo fetch in ${root} failed${fetched.error ? `: ${fetched.error.message}` : ''}; it needs the network`);
-  }
+  };
   const checked = result => {
     const graph = JSON.parse(result.stdout);
     // Render isolation needs the inactive target edges too.
@@ -596,16 +619,40 @@ export function prepareGame(dir, game, source = gameRoot, {updateLock = false, f
     renderGraph(all === result ? graph : JSON.parse(all.stdout), game);
     return graph;
   };
-  if (updateLock || existsSync(own)) {
-    const result = metadata(!updateLock);
-    if (result.status !== 0) {
-      // Said first when exact2 moved under a captured lock (LLP 1046.011 D2).
-      const drift = updateLock ? null : ownDrift(dir, source, result.stderr);
-      throw drift ? new Error(`${drift}\n${refused(result).message}`) : refused(result);
+  if (updateLock) {
+    // A lock update starts Cargo from the captured lock with exact2's version of each
+    // package it lacks, or from exact2's lock when the game has captured none. Left to
+    // Cargo, a package new to a lock resolves at the newest version Cargo can see, which
+    // a cache holding only exact2's crates does not have. A held version stays unless the
+    // manifests require a change. An update Cargo refuses puts back the shell lock a build reads.
+    const built = existsSync(shell) ? readFileSync(shell, 'utf8') : null, sdk = pinned();
+    if (sdk) writeFileSync(shell, existsSync(own) ? seedLock(readFileSync(own, 'utf8'), sdk) : sdk);
+    let result;
+    try {
+      if (fetch) fetchCrates();
+      result = metadata(false);
+      if (result.status !== 0) throw refused(result);
+    } catch (error) {
+      if (built === null) rmSync(shell, {force:true}); else writeFileSync(shell, built);
+      throw error;
     }
     const graph = checked(result);
-    if (updateLock) writeChanged(own, readFileSync(shell, 'utf8'), existsSync(own));
+    writeChanged(own, readFileSync(shell, 'utf8'), existsSync(own));
     return graph;
+  }
+  if (fetch) {
+    const sdk = pinned();
+    if (sdk) writeFileSync(shell, sdk);
+    fetchCrates();
+  }
+  if (existsSync(own)) {
+    const result = metadata(true);
+    if (result.status !== 0) {
+      // Said first when exact2 moved under a captured lock (LLP 1046.011 D2).
+      const drift = ownDrift(dir, source, result.stderr);
+      throw drift ? new Error(`${drift}\n${refused(result).message}`) : refused(result);
+    }
+    return checked(result);
   }
   const lockFile = sdkLockFile(source);
   if (!lockFile) throw new Error(`${own}: no captured lock and no SDK lock (game/app/shells.lock)`);
@@ -628,9 +675,10 @@ A partial offline Cargo cache: cargo fetch --manifest-path ${JSON.stringify(reso
 }
 
 /** `bun exact.mjs lock` (LLP 1046.011 D2): fetch what the game's graph needs,
- * keep captured versions unless the manifests require a change, and say what moved. A
- * game that adds no packages keeps resolving against the SDK lock: it gains
- * no lock of its own. Never run by a build. */
+ * keep captured versions unless the manifests require a change, take exact2's
+ * version of a package the lock lacks, and say what moved. A game that adds no
+ * packages keeps resolving against the SDK lock: it gains no lock of its own.
+ * Never run by a build. */
 export function refreshLock(dir, {source = gameRoot, env = process.env} = {}) {
   const game = gameDefaults(dir)?.game;
   if (!game) throw new Error(`${dir}: no game here (logic/src/lib.rs implementing Game)`);

@@ -102,6 +102,7 @@ determinism lints (exact2's `game/README.md`, "Determinism — the contract").
 To depend on another crate, write `logic/Cargo.toml` (`package.workspace =
 "../.shells"`, SDK crates as `exact-game.workspace = true`; a game with `art/`
 also needs `[dev-dependencies]` `exact-game-bake.workspace = true` for
-`sim_with_art!`), then capture
-this game's own lock with `bun /path/to/exact2/game/app/shells.mjs . --update-lock`
-and commit `Cargo.lock`.
+`sim_with_art!`). SDK crates alone keep resolving against the SDK's lock. After adding any
+other crate, run `bun /path/to/exact2/game/app/shells.mjs . --lock`: when the graph
+needs a package the SDK's lock does not hold, it fetches it and captures this game's own
+`Cargo.lock`, to commit.

@@ -562,6 +562,16 @@ test('a root crate\'s new registry dependency or new path crate resolves before 
   const pinned=Bun.TOML.parse(withRootPins(width,lock(block('unicode-width','0.1.14','hh')))).package;
   assert.deepEqual(pinned.map(p=>`${p.name} ${p.version}`),['codespan-reporting 0.13.1','unicode-width 0.2.2','unicode-width 0.1.14']);
   assert.deepEqual(pinned[0].dependencies,['unicode-width 0.2.2']);
+  // A lock a checkout converted to CRLF is seeded the same.
+  assert.deepEqual(Bun.TOML.parse(withRootPins(width.replaceAll('\n','\r\n'),lock(block('unicode-width','0.1.14','hh')))).package[0].dependencies,['unicode-width 0.2.2']);
+  // A package the seed adds keeps its edge too, at the merged lock's version in the series the seed chose.
+  const reader=edge=>`${block('reader','1.0.0','ii')}dependencies = [\n "${edge}",\n]\n`, wide=(version,sum)=>block('wide',version,sum);
+  const edge=(held,seed)=>Bun.TOML.parse(withRootPins(lock(...held),lock(...seed))).package.find(p=>p.name==='reader').dependencies;
+  const one=[reader('wide'),wide('2.0.0','jj')], two=[reader('wide 2.0.0'),wide('1.0.0','kk'),wide('2.0.0','jj')];
+  assert.deepEqual(edge([wide('1.0.0','kk')],one),['wide 2.0.0']);
+  assert.deepEqual(edge([wide('1.0.0','kk'),wide('2.1.0','ll')],one),['wide 2.1.0']);
+  assert.deepEqual(edge([wide('2.1.0','ll')],one),['wide']);
+  assert.deepEqual(edge([wide('2.1.0','ll')],two),['wide 2.1.0']);
 });
 
 
@@ -620,34 +630,37 @@ test('lockDrift names what exact2 added and moved under a captured lock, never w
   assert.deepEqual(lockChanges(wired,wired),[]);
 });
 
-test('a captured lock exact2 moved past is named at a build, at generation and at update, and left alone', async () => {
-  const {prepareGame,gameDefaults,capturedLockDrift}=await import('./app/shells.mjs');
+test('a captured lock exact2 moved past is named at a build, at generation and at update, left alone, and refreshed at exact2\'s versions', async () => {
+  const {prepareGame,gameDefaults,capturedLockDrift,seedLock,withRootPins}=await import('./app/shells.mjs');
+  const {outsideSdkLock}=await import('../scripts/app-shells.mjs');
   const {createApp}=await import('./new.mjs');
-  const root=realpathSync(mkdtempSync(resolve(tmpdir(),'lock-drift-'))), dir=resolve(root,'drift-game');
+  const root=realpathSync(mkdtempSync(resolve(tmpdir(),'lock-drift-'))), name='drift-game', dir=resolve(root,name);
+  const lock=resolve(dir,'Cargo.lock');
   try {
     createGame(dir);
     prepareGame(dir,gameDefaults(dir).game,undefined,{updateLock:true});
+    const original=readFileSync(lock,'utf8');
     // A current lock and a crate missing from Cargo's cache is not drift: the refusal says fetch.
     const home=process.env.CARGO_HOME;
     try {
       process.env.CARGO_HOME=resolve(root,'empty-cargo-home');mkdirSync(process.env.CARGO_HOME);
       assert.throws(()=>prepareGame(dir,gameDefaults(dir).game),error=>/^game Cargo graph: /.test(error.message)&&/cargo fetch --manifest-path/.test(error.message));
     } finally {if(home===undefined) delete process.env.CARGO_HOME;else process.env.CARGO_HOME=home;}
-    const captured=Bun.TOML.parse(readFileSync(resolve(dir,'Cargo.lock'),'utf8')).package;
+    const captured=Bun.TOML.parse(original).package;
     // As if captured before exact2's move: exact-game's first registry dependency
     // (and its edge) absent, and another registry package an older version.
     const crate=captured.find(p=>p.name==='exact-game'), registry=n=>captured.filter(p=>p.name===n&&p.source).length===1;
     const [gone,older]=crate.dependencies.map(d=>d.split(' ')[0]).filter(registry);
     assert.ok(gone&&older,'exact-game has two registry dependencies to stand for the move');
-    const text=readFileSync(resolve(dir,'Cargo.lock'),'utf8').split(/\n(?=\[\[package\]\]\n)/).filter(b=>!b.startsWith(`[[package]]\nname = "${gone}"\n`))
+    const text=original.split(/\n(?=\[\[package\]\]\n)/).filter(b=>!b.startsWith(`[[package]]\nname = "${gone}"\n`))
       .map(b=>b.startsWith('[[package]]\nname = "exact-game"\n')?b.replace(new RegExp(`\\n "${gone}( [^"]*)?",`),''):b)
       .map(b=>b.startsWith(`[[package]]\nname = "${older}"\n`)?b.replace(/^version = "[^"]*"$/m,'version = "0.0.1"'):b).join('\n');
-    writeFileSync(resolve(dir,'Cargo.lock'),text);
+    writeFileSync(lock,text);
     rmSync(resolve(dir,'.shells'),{recursive:true,force:true});
     const named=message=>message.startsWith("exact2 moved since this game's Cargo.lock was captured (added: ")
       &&message.includes(gone)&&message.includes(`updated: ${older} 0.0.1 → `)&&message.includes(`\`bun exact.mjs lock\` in ${dir}`);
     assert.throws(()=>prepareGame(dir,gameDefaults(dir).game),error=>named(error.message)&&/cargo fetch --manifest-path/.test(error.message));
-    assert.equal(readFileSync(resolve(dir,'Cargo.lock'),'utf8'),text,'a build never changes a captured lock');
+    assert.equal(readFileSync(lock,'utf8'),text,'a build never changes a captured lock');
     assert.ok(named(capturedLockDrift(dir)));
     const generated=spawnSync(process.execPath,[resolve(import.meta.dir,'app/shells.mjs'),dir],{encoding:'utf8'});
     assert.equal(generated.status,0,generated.stderr);
@@ -659,7 +672,24 @@ test('a captured lock exact2 moved past is named at a build, at generation and a
     assert.match(createApp(dir,{update:true}),/exact2 moved since this game's Cargo.lock was captured/);
     assert.match(readFileSync(resolve(dir,'exact.mjs'),'utf8'),/scripts\/app-cli\.mjs[^]*game: true,/);
     assert.ok(capturedLockDrift(dir).includes(`\`bun exact.mjs lock\` in ${dir}`));
-    assert.equal(readFileSync(resolve(dir,'Cargo.lock'),'utf8'),text);
+    assert.equal(readFileSync(lock,'utf8'),text);
+    // A refresh starts Cargo from the captured lock seeded with exact2's, whatever Cargo's cache holds. One Cargo
+    // refuses leaves the captured lock and the shell's copy as they were.
+    const sdk=withRootPins(readFileSync(resolve(import.meta.dir,'app/shells.lock'),'utf8'));
+    const bin=resolve(root,'bin'), started=resolve(root,'started.lock'), shell=resolve(dir,'.shells/Cargo.lock');
+    mkdirSync(bin);
+    writeFileSync(resolve(bin,'cargo'),`#!${process.execPath}\nimport {copyFileSync} from 'node:fs';\ncopyFileSync('Cargo.lock',${JSON.stringify(started)});\nprocess.exit(1);\n`);
+    chmodSync(resolve(bin,'cargo'),0o755);
+    assert.equal(readFileSync(shell,'utf8'),text);
+    assert.throws(()=>prepareGame(dir,gameDefaults(dir).game,undefined,{updateLock:true,env:{...process.env,PATH:`${bin}:${process.env.PATH}`}}),error=>/^game Cargo graph: /.test(error.message));
+    assert.equal(readFileSync(started,'utf8'),seedLock(text,sdk));
+    assert.equal(readFileSync(lock,'utf8'),text);
+    assert.equal(readFileSync(shell,'utf8'),text);
+    prepareGame(dir,gameDefaults(dir).game,undefined,{updateLock:true});
+    const refreshed=readFileSync(lock,'utf8');
+    const members=new Set(['logic','bake','gpu','web','apple','linux','windows','android'].map(kind=>`${name}-${kind}`));
+    assert.deepEqual(outsideSdkLock(refreshed,sdk,members),[]);
+    assert.equal(refreshed,original);
   } finally {rmSync(root,{recursive:true,force:true});}
 }, 180000);
 
@@ -975,33 +1005,77 @@ if (args[0] === 'test') appendFileSync(process.env.TARGETS_CALLS, JSON.stringify
   } finally { rmSync(root, {recursive:true, force:true}); }
 });
 
-test('SDK graph drift is repaired by the async lock refresh before locked consumers', async () => {
-  const {sdkLock} = await import('./app/shells.mjs');
-  const root = mkdtempSync(resolve(tmpdir(), 'sdk-drift-')), sdk = resolve(root, 'sdk'), dep = resolve(root, 'dep');
-  mkdirSync(resolve(sdk, 'app'), {recursive:true}); mkdirSync(dep);
-  const manifest = (version, name = 'sdk-drift-dependency') => `[package]\nname = "${name}"\nversion = "${version}"\nedition = "2021"\n[lib]\npath = "lib.rs"\n`;
+// A Cargo home whose crates.io is a directory of the crates a test publishes, so a resolution needs no network
+// and sees only those versions.
+function directoryRegistry(root) {
+  const manifest = (name, version) => `[package]\nname = "${name}"\nversion = "${version}"\nedition = "2021"\n[lib]\npath = "lib.rs"\n`;
   const home = resolve(root, 'cargo-home'), vendor = resolve(root, 'registry');
   const env = {...process.env, CARGO_HOME:home, CARGO_NET_OFFLINE:'true'};
   const publish = (name, version, dependencies = '') => {
     const dir = resolve(vendor, name + '-' + version);
-    const toml = manifest(version, name) + '[dependencies]\n' + dependencies;
+    const toml = manifest(name, version) + '[dependencies]\n' + dependencies;
     mkdirSync(dir, {recursive:true});
     writeFileSync(resolve(dir, 'lib.rs'), '');
     writeFileSync(resolve(dir, 'Cargo.toml'), toml);
     writeFileSync(resolve(dir, '.cargo-checksum.json'), JSON.stringify({files:{}, package:createHash('sha256').update(toml).digest('hex')}));
   };
+  mkdirSync(home);
+  writeFileSync(resolve(home, 'config.toml'), `[source.crates-io]\nreplace-with = "fixture"\n[source.fixture]\ndirectory = ${JSON.stringify(vendor)}\n`);
+  cpSync(resolve(import.meta.dir, '../rust-toolchain.toml'), resolve(root, 'rust-toolchain.toml'));
+  return {env, manifest, publish};
+}
+
+test('a seeded lock keeps its versions and resolves a dependency new to it at the seed\'s version, not the newest', async () => {
+  const {seedLock} = await import('./app/shells.mjs');
+  const root = mkdtempSync(resolve(tmpdir(), 'seed-game-lock-'));
   try {
-    mkdirSync(home);
-    writeFileSync(resolve(home, 'config.toml'), `[source.crates-io]\nreplace-with = "fixture"\n[source.fixture]\ndirectory = ${JSON.stringify(vendor)}\n`);
+    const {env, manifest, publish} = directoryRegistry(root);
+    const workspace = (name, dependencies) => {
+      const dir = resolve(root, name);
+      mkdirSync(resolve(dir, 'member'), {recursive:true});
+      writeFileSync(resolve(dir, 'Cargo.toml'), '[workspace]\nresolver = "2"\nmembers = ["member"]\n');
+      writeFileSync(resolve(dir, 'member/lib.rs'), '');
+      writeFileSync(resolve(dir, 'member/Cargo.toml'), manifest(name, '0.1.0') + '[dependencies]\n' + dependencies);
+      return dir;
+    };
+    const resolveLock = dir => {
+      const result = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], {cwd:dir, env, encoding:'utf8'});
+      assert.equal(result.status, 0, result.stderr);
+      return readFileSync(resolve(dir, 'Cargo.lock'), 'utf8');
+    };
+    const versions = lock => Bun.TOML.parse(lock).package.filter(pkg => pkg.source).map(pkg => `${pkg.name} ${pkg.version}`).sort();
+    publish('kept', '1.0.0');
+    const game = workspace('fixture-game', 'kept = "1"\n');
+    const captured = resolveLock(game);
+    // The lock that seeds it holds `arrives`, which takes either major of `kept` and was resolved with the later.
+    publish('kept', '2.0.0');
+    publish('arrives', '1.0.0', 'kept = ">=1, <3"\n');
+    const sdk = resolveLock(workspace('fixture-sdk', 'arrives = "1"\n'));
+    publish('kept', '1.0.1');
+    publish('arrives', '1.0.1', 'kept = ">=1, <3"\n');
+    writeFileSync(resolve(game, 'member/Cargo.toml'), manifest('fixture-game', '0.1.0') + '[dependencies]\nkept = "1"\narrives = "1"\n');
+    // Left to Cargo, the dependency new to the captured lock takes the newest version.
+    assert.deepEqual(versions(resolveLock(game)), ['arrives 1.0.1', 'kept 1.0.0']);
+    writeFileSync(resolve(game, 'Cargo.lock'), seedLock(captured, sdk));
+    assert.deepEqual(versions(resolveLock(game)), ['arrives 1.0.0', 'kept 1.0.0', 'kept 2.0.0']);
+  } finally { rmSync(root, {recursive:true, force:true}); }
+}, 120000);
+
+test('SDK graph drift is repaired by the async lock refresh before locked consumers', async () => {
+  const {sdkLock} = await import('./app/shells.mjs');
+  const root = mkdtempSync(resolve(tmpdir(), 'sdk-drift-')), sdk = resolve(root, 'sdk'), dep = resolve(root, 'dep');
+  try {
+    mkdirSync(resolve(sdk, 'app'), {recursive:true}); mkdirSync(dep);
+    const {env, manifest, publish} = directoryRegistry(root);
     publish('shared', '0.12.5');
     publish('serde_json', '1.0.0', 'shared = "0.12"\n');
     for (const [path, name] of [['logic', 'exact-logic'], ['vendor/ibex/crates/ibex2-sqlite', 'ibex2-sqlite']]) {
       const dir = resolve(root, path);
       mkdirSync(dir, {recursive:true});
-      writeFileSync(resolve(dir, 'Cargo.toml'), manifest('0.1.0', name));
+      writeFileSync(resolve(dir, 'Cargo.toml'), manifest(name, '0.1.0'));
       writeFileSync(resolve(dir, 'lib.rs'), '');
     }
-    writeFileSync(resolve(dep, 'lib.rs'), ''); writeFileSync(resolve(dep, 'Cargo.toml'), manifest('0.1.0'));
+    writeFileSync(resolve(dep, 'lib.rs'), ''); writeFileSync(resolve(dep, 'Cargo.toml'), manifest('sdk-drift-dependency', '0.1.0'));
     writeFileSync(resolve(sdk, 'Cargo.toml'), `[workspace]\nresolver = "2"\n[workspace.package]\nedition = "2021"\n[workspace.dependencies]\nsdk-drift-dependency = { path = "../dep" }\n`);
     const lock = resolve(sdk, 'app/shells.lock');
     sdkLock(sdk, {update:true, env});
@@ -1011,7 +1085,7 @@ test('SDK graph drift is repaired by the async lock refresh before locked consum
 
     publish('shared', '0.12.7');
     publish('new-reader', '1.0.0', 'shared = "0.12.7"\n');
-    writeFileSync(resolve(dep, 'Cargo.toml'), manifest('0.2.0') + '[dependencies]\nnew-reader = "1"\n');
+    writeFileSync(resolve(dep, 'Cargo.toml'), manifest('sdk-drift-dependency', '0.2.0') + '[dependencies]\nnew-reader = "1"\n');
     // The checkout already resolved the new reader. The game SDK still holds the earlier patch.
     rmSync(lock);
     sdkLock(sdk, {update:true, env});
