@@ -5,6 +5,7 @@
 use super::nested_header::WRAPPERS;
 use super::width::{last, rows};
 use super::{computed, has, literal};
+use crate::prose::lowers_to_text;
 use crate::{routes::NavPlace, LowerError};
 use contract_syntax::{Attr, Expr, Node};
 use contract_types::Checked;
@@ -120,9 +121,10 @@ fn headings(nodes: &[Node]) -> Option<usize> {
         if literal(attrs, "display") == Some("none") || tag == "dialog" || has(attrs, "popover") {
             continue;
         }
-        let found = if tag == "text" && computed(attrs, "role") {
+        let text = lowers_to_text(tag);
+        let found = if text && computed(attrs, "role") {
             None
-        } else if tag == "text" && literal(attrs, "role") == Some("heading") {
+        } else if text && literal(attrs, "role") == Some("heading") {
             Some(1)
         } else if literal(attrs, "role") == Some("tablist") {
             Some(0)

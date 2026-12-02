@@ -39,7 +39,11 @@ fn a_routeless_header_names_the_navigation_root_and_screen_it_needs() {
         assert!(note.message.contains(phrase), "{note}");
     }
     assert_eq!(contract_lower::warning_rank::rank(ID, &note.message), 0);
-    for view in [HEADER.to_string(), screen(&screen(HEADER))] {
+    for view in [
+        HEADER.to_string(),
+        screen(&screen(HEADER)),
+        screen(&HEADER.replacen("text", "p", 1)),
+    ] {
         assert_eq!(warnings(&app(&view)).len(), 1, "{view}");
     }
     let component = format!(

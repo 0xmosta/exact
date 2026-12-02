@@ -4,7 +4,7 @@
 //! route, where no host would read it.
 
 use crate::source::{boxed, NoData};
-use exact_kernel::{Kernel, PropId};
+use exact_kernel::{Kernel, NodeType, PropId};
 use exact_runner::Runner;
 
 /// A stack of two routes; `root`, `route` and `inner` are attributes of the
@@ -499,7 +499,7 @@ fn a_header_element_a_targets_bar_has_no_place_for_is_named() {
     ));
 }
 
-fn compile_header(name: &str, targets: &str, header: &str) -> (Vec<String>, Vec<(String, String)>) {
+fn warned_header(name: &str, targets: &str, header: &str) -> contract::Warned {
     let dir = crate::scratch::Scratch::new(format!("exact2-header-{name}-{}", std::process::id()));
     std::fs::write(
         dir.join("app.json"),
@@ -512,7 +512,11 @@ fn compile_header(name: &str, targets: &str, header: &str) -> (Vec<String>, Vec<
         "style AvatarBox\n  width=32\n  height=32\n  border-radius=16\n  background-color=\"-exact-fill\"\nroutes nav\n  home \"/\"\ncomponent App\n  state on = true\n  state more = false\n  action go\n    more = !more\n  view\n    main navigationKey=`${{top(nav).id}}`\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n          header\n{header}          text \"Body\"\n"
     );
     std::fs::write(dir.join("app.contract"), source).unwrap();
-    let (plan, warnings) = contract::compile_path_all_warned(&dir.at("app.contract"), false);
+    contract::compile_path_all_warned(&dir.at("app.contract"), false)
+}
+
+fn compile_header(name: &str, targets: &str, header: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let (plan, warnings) = warned_header(name, targets, header);
     let errors = plan
         .err()
         .into_iter()
@@ -787,6 +791,246 @@ fn an_ios_badge_refuses_styles_its_face_does_not_draw() {
     }
 }
 
+#[test]
+fn ios_button_faces_read_through_plain_boxes_and_name_their_symbols() {
+    for (name, face, refusal) in [
+        ("plain", r#"row|  image "symbol:add"|  text "Add""#, ""),
+        (
+            "layout",
+            r#"row gap=6 align-items="center" box-sizing="border-box"|  image "symbol:add"|  text "Add""#,
+            "",
+        ),
+        (
+            "nested",
+            r#"row|  column|    image "symbol:add"|  text "Add""#,
+            "",
+        ),
+        (
+            "opacity",
+            r#"row opacity=0.5|  image "symbol:add"|  text "Add""#,
+            "holds a box that writes more",
+        ),
+        (
+            "opacity-with-choice",
+            r#"row opacity=0.5|  if on|    image "symbol:add"|  text "Add""#,
+            "holds a box that writes more",
+        ),
+        (
+            "press",
+            r#"row press=go|  image "symbol:add"|  text "Add""#,
+            "holds a box that writes more",
+        ),
+        (
+            "two-symbols",
+            r#"row|  image "symbol:add"|  column|    image "symbol:stop""#,
+            "holds more than one symbol and one text",
+        ),
+        (
+            "two-texts-with-choice",
+            r#"row|  p "Save"|  p "Draft"|  if on|    image "symbol:add""#,
+            "holds more than one text",
+        ),
+        (
+            "plain-choice-box-beside-opacity",
+            r#"row|  if on|    image "symbol:add"|row opacity=0.5|  text "Add""#,
+            "holds a box that writes more",
+        ),
+        (
+            "text-with-choice",
+            r#"if on|  image "symbol:add"|p "Save""#,
+            "",
+        ),
+        ("choice-alone", r#"row|  if on|    image "symbol:add""#, ""),
+        (
+            "badge-with-choice",
+            r#"column width=32 height=32 background-color="gray"|  p "AB"|if on|  image "symbol:add""#,
+            "",
+        ),
+        ("symbol-label", r#"image "symbol:add" aria-label="Add""#, ""),
+        ("symbol-alt", r#"image "symbol:add" alt="Add""#, ""),
+        (
+            "symbol-color",
+            r#"image "symbol:add" alt="Add" color="red""#,
+            "writes on its symbol",
+        ),
+        (
+            "empty-box",
+            r#"row|  p """#,
+            "holds a box with no symbol or words",
+        ),
+        ("blank-text", r#"p """#, "holds no symbol or words to draw"),
+        (
+            "symbol-with-blank-text",
+            r#"image "symbol:add"|text """#,
+            "",
+        ),
+        ("paragraph", r#"p "Save""#, ""),
+        ("live-time", r#"time datetime=0 format="relative""#, ""),
+        (
+            "strong",
+            r#"strong "Save""#,
+            "holds a text whose tag sets a font",
+        ),
+        ("em", r#"em "Save""#, "holds a text whose tag sets a font"),
+    ] {
+        let header = format!(
+            "            text \"Car\" role=\"heading\"\n            button press=go\n{}",
+            indent_header(face, 14)
+        );
+        check_ios_face(&format!("button-face-{name}"), &header, refusal);
+    }
+}
+
+#[test]
+fn ios_badges_draw_the_boxes_corners_and_choose_one_part() {
+    let photo = "image \"https://example.com/p.png\" alt=\"Profile\"";
+    let text = "p \"AB\"";
+    for (name, rows, parts, refusal) in [
+        ("box-sizing", " box-sizing=\"border-box\"", text.into(), ""),
+        ("gaps", " gap=4 row-gap=3 column-gap=2", text.into(), ""),
+        ("corners", " border-top-left-radius=8 border-top-right-radius=9 border-bottom-left-radius=10 border-bottom-right-radius=11", text.into(), ""),
+        ("live-badge", "", "time datetime=0 format=\"relative\"".into(), ""),
+        ("two-ifs", "", format!("if on|  {photo}|if more|  {text}"), ""),
+        ("if-else", "", format!("if on|  {photo}|else|  {text}"), ""),
+        ("match", "", format!("match [on].at(0)|  case some(show)|    {photo}|  case none|    {text}"), ""),
+        ("match-with-empty-arm", "", format!("match [on].at(0)|  case some(show)|    {photo}|  case none|    p \"\""), ""),
+        ("first-always", "", format!("{text}|if on|  {photo}"), "is a badge holding more than one"),
+        ("last-always", "", format!("if on|  {photo}|{text}"), "is a badge holding more than one"),
+        ("last-choice-always", "", format!("if on|  {photo}|if more|  {text}|else|  p \"CD\""), "is a badge holding more than one"),
+        ("two-in-arm", "", format!("if on|  {photo}|  {text}"), "is a badge holding more than one"),
+        ("blank-text", "", "p \"\"".into(), "is a badge with no text, symbol or picture"),
+        ("no-source", "", "image".into(), "is a badge with no text, symbol or picture"),
+        ("empty-source", "", "image \"\"".into(), "is a badge with no text, symbol or picture"),
+        ("blank-before-words", "", format!("p \"\"|{text}"), ""),
+        ("space-alone", "", "p \" \"".into(), ""),
+        ("space-before-words", "", format!("p \" \"|{text}"), "is a badge holding more than one"),
+        ("style-in-arm", "", format!("if on|  {photo} opacity=0.5|else|  {text}"), "is a badge whose part writes more"),
+        ("border", " border=\"1px solid red\"", text.into(), "is a badge whose box writes more"),
+        ("corner-shape", " corner-shape=\"squircle\"", text.into(), "is a badge whose box writes more"),
+        ("em-badge", "", "em \"AB\"".into(), "is a badge holding a text whose tag sets a font"),
+    ] {
+        let header = format!(
+            "            text \"Car\" role=\"heading\"\n            button press=go\n              column width=32 height=32 border-radius=16 background-color=\"gray\"{rows}\n{}",
+            indent_header(&parts, 16)
+        );
+        check_ios_face(&format!("badge-face-{name}"), &header, refusal);
+    }
+}
+
+fn indent_header(parts: &str, spaces: usize) -> String {
+    parts
+        .split('|')
+        .map(|line| format!("{:spaces$}{line}\n", ""))
+        .collect()
+}
+
+fn check_ios_face(name: &str, header: &str, refusal: &str) {
+    let (errors, warnings) = compile_header(name, "\"ios\": {}", header);
+    assert!(warnings.is_empty(), "{name}: {warnings:?}");
+    if refusal.is_empty() {
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+    } else {
+        assert_eq!(errors.len(), 1, "{name}: {errors:?}");
+        assert!(
+            errors[0].starts_with(&format!("this button, whose face {refusal}")),
+            "{name}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn ios_titles_and_readouts_take_the_words_of_each_text_tag() {
+    for (tag, authored) in [
+        ("p", "p \"On time\""),
+        ("strong", "strong \"On time\""),
+        ("em", "em \"On time\""),
+        ("time", "time datetime=0 format=\"relative\""),
+    ] {
+        let header = format!(
+            "            p \"Car\" role=\"heading\" testId=\"heading\"\n            {authored} testId=\"subtitle\"\n            row role=\"status\" aria-label=\"Updated\"\n              {authored} testId=\"readout-text\"\n"
+        );
+        let (result, warnings) =
+            warned_header(&format!("title-readout-{tag}"), "\"ios\": {}", &header);
+        let (plan, _) = result.unwrap_or_else(|errors| panic!("{tag}: {errors:?}"));
+        assert!(
+            warnings.iter().all(|w| !w.id.starts_with("lower-header")),
+            "{tag}: {warnings:?}"
+        );
+        let runner = Runner::boot(
+            plan,
+            boxed(NoData),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let kernel = runner.kernel();
+        for id in ["heading", "subtitle", "readout-text"] {
+            let node = kernel.node_by_key(kernel.find_by_test_id(id)[0]).unwrap();
+            assert_eq!(node.node_type, NodeType::Text, "{tag}: {id}");
+            assert!(
+                node.props.str(PropId::Text).is_some_and(|s| !s.is_empty()),
+                "{tag}: {id}"
+            );
+        }
+    }
+    let (errors, _) = compile_header(
+        "title-readout-picture",
+        "\"ios\": {}",
+        &indent_header("text \"Car\" role=\"heading\"|row role=\"status\" aria-label=\"Updated\"|  image \"https://example.com/p.png\"", 12),
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("this `image` in a readout"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn ios_blank_text_does_not_take_a_subtitle_place_or_need_one() {
+    for (name, parts, refusal) in [
+        (
+            "empty",
+            "text \"Car\" role=\"heading\"|text \"\"|text \"On time\"|text \" \"",
+            "",
+        ),
+        (
+            "grouped-empty",
+            "column|  text \"Car\" role=\"heading\"|  text \" \"|  text \"On time\"|  text \"\"",
+            "",
+        ),
+        (
+            "second-with-words",
+            "text \"Car\" role=\"heading\"|text \"\"|text \"On time\"|text \"Platform 2\"",
+            "this text",
+        ),
+        (
+            "blank-run",
+            r#"text "Car" role="heading"|p|  em " "|p "On time""#,
+            "",
+        ),
+        (
+            "filled-blank-after-subtitle",
+            r#"text "Car" role="heading"|text "On time"|text "" width=16 height=16 background-color="red""#,
+            "this text",
+        ),
+    ] {
+        let name = format!("blank-subtitle-{name}");
+        let header = indent_header(parts, 12);
+        let (errors, warnings) = compile_header(&name, "\"ios\": {}", &header);
+        assert!(warnings.is_empty(), "{name}: {warnings:?}");
+        assert_eq!(
+            errors.len(),
+            usize::from(!refusal.is_empty()),
+            "{name}: {errors:?}"
+        );
+        assert!(
+            errors.iter().all(|e| e.starts_with(refusal)),
+            "{name}: {errors:?}"
+        );
+    }
+}
+
 /// LLP 1141.004 D1: in an app that ships iOS, a route's header that is the
 /// navigation bar holds the bar's closed set, and the compiler refuses the
 /// rest (`lower-header-item`), naming the repair. An app that does not ship
@@ -843,7 +1087,7 @@ fn an_element_the_ios_bar_has_no_place_for_is_refused() {
         ("switch", format!("{heading}            input type=\"checkbox\" role=\"switch\" checked=true aria-label=\"Live\"\n"), "this `input`"),
         ("dot", format!("{heading}            button press=go aria-label=\"Live\"\n              column width=6 height=6 background-color=\"#0a0\"\n              text \"Live\"\n"), "this button, whose face holds more than one symbol and one text"),
         ("ink", format!("{heading}            button press=go\n              text \"Stop\" color=\"-exact-system-red\"\n"), "this button, whose face writes on its text more than where it sits"),
-        ("symbol ink", format!("{heading}            button press=go aria-label=\"Stop\"\n              image \"symbol:stop\" color=\"-exact-system-red\"\n"), "this button, whose face writes on its symbol more than where it sits, `font-size` and `font-weight` (write `color` on the button)"),
+        ("symbol ink", format!("{heading}            button press=go aria-label=\"Stop\"\n              image \"symbol:stop\" color=\"-exact-system-red\"\n"), "this button, whose face writes on its symbol more than where it sits, `font-size`, `font-weight` or its accessible name (write `color` on the button)"),
         ("bordered", format!("{heading}            button press=go aria-label=\"Me\"\n              column width=32 height=32 background-color=\"#e3e3fe\" border=\"1px solid #000\"\n                text \"AB\"\n"), "this button, whose face is a badge whose box writes more"),
         ("pressing", format!("{heading}            row role=\"status\" aria-label=\"Offline\"\n              text \"Offline\"\n              button press=go\n                text \"Retry\"\n"), "a button in a readout"),
         ("third", format!("{heading}            text \"On time\"\n            text \"Platform 2\"\n"), "this text"),
@@ -860,7 +1104,7 @@ fn an_element_the_ios_bar_has_no_place_for_is_refused() {
     let faded = format!("{heading}            button press=go aria-label=\"Stop\"\n              image \"symbol:stop\" opacity=0.5\n");
     let said = refused("faded symbol", ios, &faded);
     assert!(
-        said[0].starts_with("this button, whose face writes on its symbol more than where it sits")
+        said[0].starts_with("this button, whose face writes on its symbol more than where it sits, `font-size`, `font-weight` or its accessible name")
             && !said[0].contains("write `color`"),
         "{said:?}"
     );

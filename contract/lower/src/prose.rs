@@ -34,6 +34,13 @@ pub(crate) fn phrasing(tag: &str) -> bool {
     matches!(tag, "text" | "time" | "strong" | "em")
 }
 
+/// Whether the tag lowers to a text node (`tags::tag`), which is what a host
+/// and the kernel's bar rule read. `text_container` asks which tags hold
+/// inline runs.
+pub(crate) fn lowers_to_text(name: &str) -> bool {
+    crate::tags::tag(name).is_some_and(|tag| tag.node_type == NodeType::Text)
+}
+
 pub(crate) fn text_container(tag: &str) -> bool {
     tag == "p" || phrasing(tag)
 }

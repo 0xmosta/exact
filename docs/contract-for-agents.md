@@ -3203,7 +3203,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | `role="tablist"`: each tab a symbol over a label / one text or image | `UITabBar` / `UISegmentedControl`, the tablist at least its native height unless `min-height` says otherwise (LLP 1059) |
 | `role="radiogroup"` of `button role="radio" aria-checked=…`, each one text or image (a value chosen from a few) | `UISegmentedControl`, as a tablist's; never a tab bar (LLP 1116.004 D5.2). Android draws Material's segmented buttons (two or more radios: equal shares of the row, the checked one filled with a check), and the Linux desktop and Windows the web's track with the checked radio raised on it. Keys of your own design: a radio that paints itself (its own background, border or radius, LLP 1104 D2), or `appearance="none"` on the `radiogroup`, keeps its buttons as you paint them; on the web, iOS, the Mac and the painted hosts (Linux, Windows and Android’s reader), the group keeps one Tab stop (the checked eligible radio, else the first) and arrow keys that press the next or previous eligible radio (Left and Right swapped right to left); on tvOS the focus engine moves between them |
 | a route whose first child is a `header` holding one heading (`text role="heading"`; an `aria-level` alone is not one), a text after it and its buttons | the navigation bar; a level-1 heading (`aria-level=1`) is a large title, in a sheet too, and any other level an inline one; the text after it the subtitle |
-| a readout of that header, outside a box around the heading (`role="status"`: words, symbols, dots and one `progress`) | an item on its side of the heading: `UIBarButtonItem(customView:)` holding the element's own views, laid out as written and live (LLP 1141.004), in the bar's type and ink where it says none, with no glass (`backgroundMaterial` its own) and in UIKit's "⋯" menu its name, dimmed. Any other element there (a spinner or a picture alone, a second text, a switch) fails the build of an app that ships iOS (`lower-header-item`), naming the repair. Android's top app bar and tvOS's bar leave a readout out, and the Mac draws the header in the page for one holding a spinner (warning `header-item-left-out` for the targets an app ships); an automatic size at most a third of the bar wide and 44 points high; desktop Linux and the web draw the header as written |
+| a readout of that header, outside a box around the heading (`role="status"`: words, symbols, dots and one `progress`) | an item on its side of the heading: `UIBarButtonItem(customView:)` holding the element's own views, laid out as written and live (LLP 1141.004), in the bar's type and ink where it says none, with no glass (`backgroundMaterial` its own) and in UIKit's "⋯" menu its name, dimmed. Any other element there (a spinner or a picture alone, a second text with words, a switch) fails the build of an app that ships iOS (`lower-header-item`), naming the repair. Android's top app bar and tvOS's bar leave a readout out, and the Mac draws the header in the page for one holding a spinner (warning `header-item-left-out` for the targets an app ships); an automatic size at most a third of the bar wide and 44 points high; desktop Linux and the web draw the header as written |
 | a route whose first child is a `header` holding buttons and no heading (readouts, a search field, a tablist and plain boxes around them too, nothing else) | the navigation bar with no title, its buttons trailing and the root's `navigationBack` control leading; a text or an image in it keeps the whole header in the page (`lower-header-no-bar`) |
 | a pushed route with no such `header` | a bar holding the system Back button alone (LLP 1115.000 D5.2) |
 | a route with `navigationBar="none"` | no navigation bar: a full-bleed screen that draws its own way back; the edge swipe still goes back unless the route's control named by `navigationBack` is disabled; [disable that control during a run](recipes/navigation-stack.md) to refuse Back |
@@ -5056,17 +5056,20 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   later neighbouring bar items share one glass capsule, as UIKit groups them;
   `buttonStyle="glass"` on a header button gives that item a capsule of its own
   (`sharesBackground = false`).
-- A header `button` (or `link`) is UIKit's own bar item (LLP 1141.004 D1). Its own children
-  are one symbol, one text, or a symbol and a text, and they write only where they sit
-  (a size, `flex`, a margin or padding): the symbol is the item's image and the text its
-  title, in the bar's type, the platform's; with both, the symbol is the image and the
-  text its spoken name, as a hand-built bar's item has them. Write its colour on the
+- A header `button` (or `link`) is UIKit's own bar item (LLP 1141.004 D1). It holds one
+  symbol, one text or both, directly or inside plain boxes that write only size and
+  layout. The parts can write where they sit. The symbol is the item's image. Without
+  an image, the text is its title in the bar's type. With both, UIKit draws only the
+  image and the text supplies the spoken name. VoiceOver uses the button's own name or
+  names it from its content, including a symbol's `aria-label` or `alt` and a badge
+  picture's `alt`. Write its colour on the
   button (`color`, the item's tint), and on a native button its `font-size` or
   `font-weight` (`buttonStyle="glass" font-size=12` is a small "● Clock" chip, its glass
   fitting the words). The button's own fill, border and padding give way to the bar's
-  glass. A button whose one child is a filled box holding one text, one symbol or one
-  picture (an avatar, a badge) is UIKit's item too, drawn from the box without the
-  capsule. The box writes its fill, `border-radius`, size and layout. Text takes
+  glass. A button whose one child is a filled box holding a text with words, one symbol
+  or one picture (an avatar, a badge) is UIKit's item too, drawn from the box without the
+  capsule. The box writes its fill, corner radii, size and layout. If separate choices
+  show both a picture and initials, the loaded picture wins. Text takes
   `font-size` and `font-weight`, and text and symbols take `color`. On a button that says
   `backgroundMaterial="glass"` (or `"glass-clear"`) the
   badge sits in a glass capsule of its own. A picture (`image url`, an avatar's photo)
@@ -5083,17 +5086,18 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   a status.) A row after the heading that is a symbol and words is the subtitle; one
   that changes says `role="status"` to be a readout.
 - **The iOS bar holds a closed set, and the compiler refuses the rest.** In an app that
-  ships iOS, a route's `header` that is the bar holds its heading; the first text after
-  it as the subtitle (or the first text in a plain box after it, or a line of symbols and
-  words); an avatar before an inline heading (`aria-level=2`) in a wrapper box around the
-  heading (UIKit's public `UINavigationItem` API has no picture beside an expanded
-  `aria-level=1` large title — put a brand mark below the `header` in the scrollable page
+  ships iOS, a route's `header` that is the bar holds its heading and uses the first text
+  with words after it as the subtitle, in a plain box or not. A line of symbols and words
+  can also be the subtitle. The bar also holds an avatar before an inline heading
+  (`aria-level=2`) in a wrapper box around the heading (UIKit's public
+  `UINavigationItem` API has no picture beside an expanded `aria-level=1` large title —
+  put a brand mark below the `header` in the scrollable page
   head, or an account avatar in a trailing badge button); buttons, links and badges as above;
   readouts; one search field; and one tablist of titled tabs. Plain boxes around them,
   or empty between them, lay them out. Anything else (a spinner or a picture beside the
-  heading, a second text, a switch, a pressed row of more than words, a button with a
-  dot beside its label or a coloured text, a button inside a readout) fails the build
-  (`lower-header-item`), and the error names the repair: make it one of those, move it
+  heading, a second text with words, a switch, a pressed row of more than words, a
+  button with a dot beside its label or a coloured text, a button inside a readout)
+  fails the build (`lower-header-item`), and the error names the repair: make it one of those, move it
   below the `header` into the route's content, or say `navigationBar="none"` on the
   route's element and draw the header yourself. The compiler reads each arm of an `if`
   or a `match` as if taken, so a branch does not get past it. An app that does not ship

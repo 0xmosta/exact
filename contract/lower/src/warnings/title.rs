@@ -6,6 +6,7 @@
 //! put "Trivia Quiz" in both (round 5's said "Timed Trivia" under it).
 
 use super::{computed, has, literal};
+use crate::prose::lowers_to_text;
 use crate::LowerError;
 use contract_checking::Visit;
 use contract_syntax::{Expr, Span, TemplatePart, VisitSpans};
@@ -19,7 +20,7 @@ enum Says {
     Bound(Expr),
 }
 
-/// A `text` heading's words, from its first positional argument.
+/// A heading's words, from its first positional argument.
 fn says(node: Visit<'_>) -> Option<Says> {
     let (_, positional, _) = node.element()?;
     let words = |s: &str| Says::Words(s.split_whitespace().collect::<Vec<_>>().join(" "));
@@ -43,10 +44,10 @@ fn says(node: Visit<'_>) -> Option<Says> {
     }
 }
 
-/// A heading is a `text` whose role says so; an `aria-level` alone is not
+/// A heading is a text node whose role says so. An `aria-level` alone is not
 /// one (LLP 1115.000 D12.5, `lower-level-without-heading`).
 fn heading(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
-    tag == "text" && literal(attrs, "role") == Some("heading")
+    lowers_to_text(tag) && literal(attrs, "role") == Some("heading")
 }
 
 /// One walk of a route's content for headings that say its title.

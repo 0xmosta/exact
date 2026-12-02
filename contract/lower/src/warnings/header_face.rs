@@ -1,0 +1,289 @@
+//! Faces of iOS navigation bar items (LLP 1141.004 D1).
+use super::header_bar::{blank, empty, filled, has_face_source, part, symbol, Part, Place};
+use super::{has, BOXES};
+use crate::prose::lowers_to_text;
+use contract_checking::{Structure, Visit};
+use contract_syntax::{Attr, Expr, Span};
+use exact_kernel::{PropId, StyleId};
+
+/// Whether `node` or anything in it has a `class`. The refusal reads what an
+/// element writes, not its class's rows, so a face styled by one has the
+/// benefit.
+fn classed(node: Visit<'_>) -> bool {
+    let own = |k: Visit<'_>| k.element().is_some_and(|(_, _, a)| has(a, "class"));
+    own(node) || node.regions().into_iter().any(|r| r.walk().any(own))
+}
+
+/// A button shows one symbol, one text or both, directly or through plain
+/// layout boxes. A lone filled box is a badge. A choice can supply missing
+/// parts but does not excuse parts that always show.
+pub(super) fn face(button: Visit<'_>) -> Option<&'static str> {
+    let kids: Vec<_> = button
+        .children()
+        .filter(|k| !matches!(part(*k), Part::Hidden))
+        .collect();
+    if kids.iter().any(|k| classed(*k)) {
+        return None;
+    }
+    if let [only] = kids[..] {
+        if is_box(only) && filled(only) {
+            return badge(only);
+        }
+    }
+
+    let parts = button.regions()[0].walk_regions_with((), |k, _| {
+        let plain = matches!(part(k), Part::Box)
+            && !filled(k)
+            && k.element()
+                .is_some_and(|(_, _, attrs)| box_layout_only(attrs));
+        [plain.then_some(()), None]
+    });
+    let (mut symbols, mut texts) = (0, 0);
+    let (mut boxed, mut words) = (false, false);
+    let (mut doubt, mut other) = (false, false);
+    for (k, ()) in parts {
+        match part(k) {
+            Part::Hidden => continue,
+            Part::Doubt => {
+                doubt = true;
+                continue;
+            }
+            _ => {}
+        }
+        let (tag, _, attrs) = k.element().expect("a known button part");
+        match tag {
+            "image" if symbol(k) => {
+                symbols += 1;
+                let mut extra = attrs
+                    .iter()
+                    .filter(|a| !sits(&a.name) && !SYMBOL_ROWS.contains(&a.name.as_str()));
+                if extra.clone().any(|a| a.name == "color") {
+                    return Some("writes on its symbol more than where it sits, `font-size`, `font-weight` or its accessible name (write `color` on the button)");
+                }
+                if extra.next().is_some() {
+                    return Some("writes on its symbol more than where it sits, `font-size`, `font-weight` or its accessible name");
+                }
+            }
+            tag if lowers_to_text(tag) => {
+                texts += 1;
+                words |= !blank(k);
+                if !plain_part(k, attrs) {
+                    return Some("holds a text with runs, Markdown, a link or a press of its own");
+                }
+                if tag_writes_font(tag) {
+                    return Some("holds a text whose tag sets a font the bar does not draw");
+                }
+                if !attrs.iter().all(|a| sits(&a.name) || text_content(&a.name)) {
+                    return Some("writes on its text more than where it sits (write `color` and font on the button)");
+                }
+            }
+            "image" => return Some("holds a picture, which a button shows only as a badge's"),
+            _ if is_box(k) && !filled(k) => {
+                boxed = true;
+                if !box_layout_only(attrs) {
+                    return Some("holds a box that writes more than where it sits and how it lays out its contents");
+                }
+            }
+            _ => other = true,
+        }
+    }
+    if symbols > 1 || other && !doubt {
+        return Some("holds more than one symbol and one text");
+    }
+    if !doubt && symbols == 0 && !words {
+        if boxed {
+            return Some("holds a box with no symbol or words to draw");
+        }
+        if texts > 0 {
+            return Some("holds no symbol or words to draw");
+        }
+    }
+    (texts > 1).then_some("holds more than one text, but the bar shows only one")
+}
+
+fn is_box(node: Visit<'_>) -> bool {
+    node.element()
+        .is_some_and(|(tag, _, _)| BOXES.contains(&tag))
+}
+
+fn box_layout_only(attrs: &[Attr]) -> bool {
+    attrs
+        .iter()
+        .all(|a| sits(&a.name) || BOX_LAYOUT.contains(&a.name.as_str()))
+}
+
+fn plain_part(node: Visit<'_>, attrs: &[Attr]) -> bool {
+    node.children().next().is_none()
+        && !has(attrs, "markup")
+        && !has(attrs, "href")
+        && !has(attrs, "press")
+}
+
+/// Whether the tag sets a font, which the bar's type replaces: a fixed font
+/// row, or `strong`, whose weight the kernel adds by its semantic tag
+/// (`strong_text`).
+fn tag_writes_font(tag: &str) -> bool {
+    crate::tags::tag(tag).is_some_and(|tag| {
+        tag.fixed_styles.iter().any(|(style, _)| {
+            matches!(
+                style,
+                StyleId::FontStyle | StyleId::FontWeight | StyleId::FontSize | StyleId::FontFamily
+            )
+        }) || tag.fixed_props.contains(&(PropId::SemanticTag, "strong"))
+    })
+}
+
+/// A live `time`'s instant and format, which the runner turns into the node's words.
+fn text_content(name: &str) -> bool {
+    matches!(name, "datetime" | "format")
+}
+
+/// A badge's filled box supplies the outline. Its one part supplies the
+/// text's size, weight and colour, the symbol's colour or the picture's fit.
+fn badge(boxed: Visit<'_>) -> Option<&'static str> {
+    let (_, _, attrs) = boxed.element()?;
+    if !attrs.iter().all(|a| {
+        sits(&a.name)
+            || BOX_LAYOUT.contains(&a.name.as_str())
+            || BADGE_ROWS.contains(&a.name.as_str())
+    }) {
+        return Some("is a badge whose box writes more than its fill, corners, size and layout");
+    }
+    match badge_parts(boxed.regions()[0]) {
+        Ok(Place::Free) => Some("is a badge with no text, symbol or picture"),
+        Ok(_) => None,
+        Err(why) => Some(why),
+    }
+}
+
+fn badge_parts(region: Structure<'_>) -> Result<Place, &'static str> {
+    region.roots().try_fold(Place::Free, |place, node| {
+        match (place, badge_part(node)?) {
+            (Place::Free, x) | (x, Place::Free) => Ok(x),
+            // Separate choices may be exclusive.
+            (Place::Maybe, Place::Maybe) => Ok(Place::Maybe),
+            _ => Err(
+                "is a badge holding more than one part, but the bar shows only one text, symbol or picture",
+            ),
+        }
+    })
+}
+
+fn badge_part(node: Visit<'_>) -> Result<Place, &'static str> {
+    if node.is_choice() {
+        let [first, second] = node.regions();
+        return Ok(Place::join([badge_parts(first)?, badge_parts(second)?]));
+    }
+    match part(node) {
+        Part::Hidden => return Ok(Place::Free),
+        Part::Doubt => return Ok(Place::Maybe),
+        _ => {}
+    }
+    let (tag, positional, attrs) = node.element().expect("a known badge part");
+    let text = lowers_to_text(tag);
+    if text && empty(node) || tag == "image" && !has_face_source(positional) {
+        return Ok(Place::Free);
+    }
+    let rows: &[&str] = match (tag, positional.first()) {
+        _ if text => &["color", "font-size", "font-weight"],
+        ("image", Some(Expr::Str(_, _))) if symbol(node) => &["color"],
+        ("image", Some(Expr::Str(_, _))) => &["object-fit"],
+        ("image", _) => &["color", "object-fit"],
+        _ => return Err("is a badge that can show only a text, symbol or picture"),
+    };
+    if text && tag_writes_font(tag) {
+        return Err("is a badge holding a text whose tag sets a font the bar does not draw");
+    }
+    if !plain_part(node, attrs)
+        || !attrs.iter().all(|a| {
+            sits(&a.name)
+                || matches!(a.name.as_str(), "aria-label" | "alt")
+                || rows.contains(&a.name.as_str())
+                || text && text_content(&a.name)
+        })
+    {
+        return Err("is a badge whose part writes more than the text's size and weight, the text or symbol's colour, or the picture's fit");
+    }
+    Ok(Place::Taken)
+}
+
+/// Whether the attribute `name` says only where an element sits, which the
+/// bar's item replaces: its size, flex, margin and padding, and names.
+fn sits(name: &str) -> bool {
+    matches!(
+        name,
+        "width"
+            | "height"
+            | "min-width"
+            | "min-height"
+            | "max-width"
+            | "max-height"
+            | "flex"
+            | "flex-grow"
+            | "flex-shrink"
+            | "flex-basis"
+            | "align-self"
+            | "aria-hidden"
+            | "testId"
+            | "id"
+            | "key"
+    ) || name.starts_with("margin")
+        || name.starts_with("padding")
+}
+
+/// The symbol's type and the name it contributes to the button.
+const SYMBOL_ROWS: &[&str] = &["font-size", "font-weight", "aria-label", "alt"];
+/// Layout the bar replaces on a box around a button or badge face.
+const BOX_LAYOUT: &[&str] = &[
+    "display",
+    "flex-direction",
+    "align-items",
+    "justify-content",
+    "gap",
+    "row-gap",
+    "column-gap",
+    "box-sizing",
+];
+/// A badge box's fill, corners and remaining layout rows.
+const BADGE_ROWS: &[&str] = &[
+    "background-color",
+    "background",
+    "border-radius",
+    "border-top-left-radius",
+    "border-top-right-radius",
+    "border-bottom-left-radius",
+    "border-bottom-right-radius",
+    "overflow",
+    "aspect-ratio",
+];
+/// The first part of a readout that the bar does not draw, and why: it holds
+/// words, symbols, dots and boxes, and one `progress`; nothing that presses,
+/// no field, no picture.
+pub(super) fn readout_part(readout: Visit<'_>) -> Option<(Span, String)> {
+    fn walk(node: Visit<'_>, spinners: &mut usize) -> Option<(Span, String)> {
+        for k in node.children() {
+            let what = match (part(k), k.element()) {
+                (Part::Hidden | Part::Doubt, _) => continue,
+                (Part::Text, _) => continue,
+                (Part::Box, _) => match walk(k, spinners) {
+                    Some(found) => return Some(found),
+                    None => continue,
+                },
+                (Part::Other, Some(("image", _, _))) if symbol(k) => continue,
+                (Part::Other, Some(("progress", _, _))) => {
+                    *spinners += 1;
+                    if *spinners == 1 {
+                        continue;
+                    }
+                    "a second `progress`".to_string()
+                }
+                (Part::Pressable, _) => "a button".to_string(),
+                (_, Some((tag, _, _))) => format!("this `{tag}`"),
+                _ => "this node".to_string(),
+            };
+            return Some((k.span(), what));
+        }
+        None
+    }
+    walk(readout, &mut 0)
+}

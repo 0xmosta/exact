@@ -446,6 +446,94 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertEqual(second.trailing.map(\.id), [6])
     }
 
+    func testABoxedButtonKeepsItsSymbolWordsAndAccessibleName() throws {
+        let p = route([
+            ["op": "create", "id": 4, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 5, "kind": "view", "style": ["display": "flex", "column_gap": 6, "align_items": "center"]],
+            ["op": "create", "id": 6, "kind": "view"],
+            ["op": "create", "id": 7, "kind": "image", "props": ["imageSource": "symbol:add", "symbolName": "plus", "accessibilityLabel": "Plus"]],
+            text(8, "Add", ["semanticTag": "p"]),
+        ], kids: [4], more: [
+            ["op": "children", "id": 4, "ids": [5]], ["op": "children", "id": 5, "ids": [6]],
+            ["op": "children", "id": 6, "ids": [7, 8]],
+        ])
+        let shape = try XCTUnwrap(bar(p).trailing.first)
+        XCTAssertEqual(shape.title, "Add")
+        XCTAssertNotNil(shape.image(dimmed: false))
+        let controller = RouteController(try XCTUnwrap(p.views[1]))
+        func item() throws -> UIBarButtonItem {
+            try XCTUnwrap(p.navigationHost.barItems(bar(p).trailing, controller).first)
+        }
+        XCTAssertEqual(try item().accessibilityLabel, "Plus Add")
+        p.apply(wireBatch([["op": "children", "id": 6, "ids": [7]]]))
+        XCTAssertEqual(try item().accessibilityLabel, "Plus")
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["accessibilityLabel": "New"], "clear": []]]))
+        XCTAssertEqual(try item().accessibilityLabel, "New")
+        p.apply(wireBatch([
+            ["op": "props", "id": 4, "set": [:], "clear": ["accessibilityLabel"]],
+            ["op": "props", "id": 7, "set": [:], "clear": ["accessibilityLabel"]],
+        ]))
+        XCTAssertNil(try item().accessibilityLabel)
+    }
+
+    func testTextNodesSupplyWordsToAButtonBadgeAndReadoutRegardlessOfTag() throws {
+        let time = ["semanticTag": "time"]
+        let p = route([
+            ["op": "create", "id": 4, "kind": "button", "handlers": ["press"]],
+            text(5, "2 minutes ago", time),
+            ["op": "create", "id": 6, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 7, "kind": "view", "style": dot],
+            text(8, "0:42", time), status(9), text(10, "Updated", ["semanticTag": "p"]),
+            text(11, "at", ["semanticTag": "strong"]), text(12, "about", ["semanticTag": "em"]),
+            text(13, "3 PM", time),
+        ], kids: [4, 6, 9], more: [
+            ["op": "children", "id": 4, "ids": [5]], ["op": "children", "id": 6, "ids": [7]],
+            ["op": "children", "id": 7, "ids": [8]], ["op": "children", "id": 9, "ids": [10, 11, 12, 13]],
+        ])
+        let controller = RouteController(try XCTUnwrap(p.views[1]))
+        let shape = try bar(p)
+        let items = p.navigationHost.barItems(shape.trailing, controller)
+        XCTAssertEqual(items.first?.title, "2 minutes ago")
+        let badge = try XCTUnwrap(shape.trailing.first { $0.id == 6 }?.badge)
+        XCTAssertEqual(badge.text, "0:42")
+        XCTAssertNotNil(items.dropFirst().first?.image)
+        XCTAssertEqual(items.last?.customView?.accessibilityElements?.compactMap {
+            ($0 as? UIAccessibilityElement)?.accessibilityLabel
+        }, ["Updated at about 3 PM"])
+    }
+
+    func testABlankTextDoesNotTakeTheSubtitle() throws {
+        let p = route([
+            text(4, ""), text(5, " "), text(6, "2 minutes ago", ["semanticTag": "time"]),
+            text(7, " "), ["op": "create", "id": 8, "kind": "view"],
+        ], kids: [4, 5, 6, 7])
+        func check() throws {
+            let group = try XCTUnwrap(bar(p).group)
+            XCTAssertEqual(group.subtitle, "2 minutes ago")
+            XCTAssertEqual(group.placed.map(\.id), [6])
+        }
+        try check()
+        p.apply(wireBatch([
+            ["op": "children", "id": 2, "ids": [8]], ["op": "children", "id": 8, "ids": [3, 4, 5, 6, 7]],
+        ]))
+        try check()
+        p.apply(wireBatch([["op": "props", "id": 6, "set": ["text": "3 minutes ago"], "clear": []]]))
+        XCTAssertEqual(try bar(p).group?.subtitle, "3 minutes ago")
+    }
+
+    func testABlankTextDoesNotSupplyWordsToAGlyphLine() throws {
+        let p = route([
+            ["op": "create", "id": 4, "kind": "view", "style": ["display": "flex"]],
+            ["op": "create", "id": 5, "kind": "image", "props": ["imageSource": "symbol:sf/bell.slash", "symbolName": "bell.slash"]],
+            text(6, " "), text(7, "Muted"),
+        ], kids: [4], more: [["op": "children", "id": 4, "ids": [5, 6, 7]]])
+        let group = try XCTUnwrap(bar(p).group)
+        XCTAssertEqual(group.glyphs, [.init(symbol: "bell.slash", text: ""), .init(symbol: nil, text: "Muted")])
+        XCTAssertEqual(group.subtitle, "Muted")
+        p.apply(wireBatch([["op": "children", "id": 4, "ids": [5, 6]]]))
+        XCTAssertNil(try bar(p).group, "a symbol without words is not a glyph line")
+    }
+
     /// A second text after the subtitle is no item; once the first goes, it
     /// is the subtitle.
     func testASecondTextIsNoItemAndTheSubtitleOnceTheFirstGoes() throws {

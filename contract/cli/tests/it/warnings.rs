@@ -1120,7 +1120,6 @@ fn a_content_heading_that_says_the_bars_title_is_named_with_its_repair() {
             && m.contains("Drop this heading, or make it say something else"),
         "{m}"
     );
-    // The same bound value in both, and the same words spaced apart.
     let bound = titled(
         "  text q role=\"heading\"",
         "text q role=\"heading\" aria-level=2",
@@ -1134,13 +1133,14 @@ fn a_content_heading_that_says_the_bars_title_is_named_with_its_repair() {
                 .contains("on iOS once in the navigation bar"),
         "{warnings:?}"
     );
-    let spaced = titled(
-        "  text \"Trivia Quiz\" role=\"heading\" aria-level=1",
-        "text \" Trivia  Quiz\" role=\"heading\" aria-level=2",
-    );
-    assert_eq!(warned(&spaced), [(TITLE_TWICE.to_string(), 14)]);
-    // A level with no role is not a heading (LLP 1115.000 D12.5): it is
-    // named for that, and not as a second title.
+    for tag in ["text", "p"] {
+        let spaced = titled(
+            &format!("  {tag} \"Trivia Quiz\" role=\"heading\" aria-level=1"),
+            &format!("{tag} \" Trivia  Quiz\" role=\"heading\" aria-level=2"),
+        );
+        assert_eq!(warned(&spaced), [(TITLE_TWICE.to_string(), 14)]);
+    }
+    // A level with no role is not a heading (LLP 1115.000 D12.5).
     let bare = titled(
         "  text \"Trivia Quiz\" role=\"heading\" aria-level=1",
         "text \"Trivia Quiz\" aria-level=2",

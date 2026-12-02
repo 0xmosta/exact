@@ -49,6 +49,24 @@ final class BarFaceIOSTests: XCTestCase {
         XCTAssertLessThan(pixel.0, 15)
     }
 
+    func testABadgeDrawsTheBoxesIndividualCorner() throws {
+        let p = Presenter()
+        defer { p.reset() }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": [255, 0, 0, 255],
+             "border_radius_top_left": 8, "box_sizing": "border-box", "row_gap": 4, "column_gap": 6]],
+            ["op": "create", "id": 2, "kind": "text", "props": ["text": "AB", "semanticTag": "p"]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        let face = try XCTUnwrap(BadgeFace(box: try XCTUnwrap(p.views[1])))
+        XCTAssertEqual(face.text, "AB")
+        let rounded = CGSize(width: 8, height: 8)
+        XCTAssertEqual(face.corners, [rounded, .zero, .zero, .zero])
+        let image = try XCTUnwrap(face.image.cgImage)
+        XCTAssertEqual(try XCTUnwrap(SharePictureCase.rgba(image, x: 0, y: 0)).3, 0)
+        XCTAssertEqual(try XCTUnwrap(SharePictureCase.rgba(image, x: image.width - 1, y: 0)).3, 255)
+    }
+
     func testBadgeTextSizeAndWeightChangeItsImage() throws {
         let p = Presenter()
         defer { p.reset() }
@@ -137,7 +155,8 @@ final class BarFaceIOSTests: XCTestCase {
             ["op": "create", "id": 100, "kind": "view", "props": ["semanticTag": "header"]],
             ["op": "create", "id": 1, "kind": "button", "props": ["testId": "avatar"]],
             ["op": "create", "id": 2, "kind": "view", "style": round.merging(["background_color": [0, 0, 255, 255], "width": 36, "height": 36]) { $1 }],
-            ["op": "create", "id": 3, "kind": "image", "props": ["imageSource": source], "style": ["object_fit": "cover", "width": 36, "height": 36]],
+            ["op": "create", "id": 3, "kind": "image", "props": ["imageSource": source, "accessibilityLabel": "Profile photo"], "style": ["object_fit": "cover", "width": 36, "height": 36]],
+            ["op": "create", "id": 4, "kind": "text", "props": ["text": "AB"]],
             ["op": "children", "id": 2, "ids": [3]], ["op": "children", "id": 1, "ids": [2]],
             ["op": "children", "id": 100, "ids": [1]], ["op": "roots", "ids": [100]],
         ]))
@@ -147,6 +166,7 @@ final class BarFaceIOSTests: XCTestCase {
         let pending = try XCTUnwrap(BadgeFace(box: box), "a box holding only a picture is a badge before it loads")
         XCTAssertNil(pending.picture)
         XCTAssertEqual(pending.pictureNode, 3)
+        XCTAssertEqual(HeaderShape.Item(try XCTUnwrap(p.views[1])).label, "Profile photo")
         // As the bar marks it when it stands for the header (`project`).
         header.isHidden = true; image.drawnByBar = true
         let fill = try XCTUnwrap(pending.image.cgImage)
@@ -167,6 +187,14 @@ final class BarFaceIOSTests: XCTestCase {
         XCTAssertLessThan(centre.2, 15)
         let corner = try XCTUnwrap(SharePictureCase.rgba(drawn, x: 0, y: 0))
         XCTAssertEqual(corner.3, 0, "the box's corners clip the picture")
+
+        p.apply(wireBatch([["op": "children", "id": 2, "ids": [3, 4]]]))
+        let withText = try XCTUnwrap(BadgeFace(box: box))
+        XCTAssertEqual(withText.text, "AB")
+        let withTextImage = try XCTUnwrap(withText.image.cgImage)
+        let withTextCentre = try XCTUnwrap(SharePictureCase.rgba(withTextImage, x: withTextImage.width / 2, y: withTextImage.height / 2))
+        XCTAssertGreaterThan(withTextCentre.0, 240, "the loaded picture still wins when text is present")
+        XCTAssertLessThan(withTextCentre.2, 15)
     }
 
     /// A native button's title size and weight, written on it or on its

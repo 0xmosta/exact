@@ -2,14 +2,16 @@
 //! `header` read as the iOS navigation bar reads it (LLP 1075.003 §9.10,
 //! LLP 1116 D6).
 
+use super::header_face::{face, readout_part};
 use super::{computed, has, literal, nested_header, title, BOXES};
+use crate::prose::lowers_to_text;
 use crate::LowerError;
 use contract_checking::{Site, Structure, Visit};
 use contract_syntax::{Attr, Expr, Span};
 use std::rc::Rc;
 
 /// What the iOS bar makes of one node in a route's header.
-enum Part {
+pub(super) enum Part {
     /// An `if`, `for`, `match`, use or slot, or a computed role or type: the benefit of the doubt.
     Doubt,
     /// Not shown in the header on any host: `display="none"`, or a popover
@@ -18,7 +20,7 @@ enum Part {
     /// `text role="heading"`: the bar's title. An `aria-level` with no role
     /// is not one (LLP 1115.000 D12.5), there or to the bar.
     Heading,
-    /// Another `text`: the subtitle when it is the first after the heading.
+    /// Another text node: the subtitle when it is the first with words after the heading.
     Text,
     /// `input type="search"`: the bar's search field.
     Search,
@@ -35,7 +37,7 @@ enum Part {
     Other,
 }
 
-fn part(node: Visit<'_>) -> Part {
+pub(super) fn part(node: Visit<'_>) -> Part {
     let Some((tag, _, attrs)) = node.element() else {
         return Part::Doubt;
     };
@@ -52,7 +54,7 @@ fn part(node: Visit<'_>) -> Part {
     }
     // A heading that presses is still the heading, as the kernel's bar
     // takes it (`exact_kernel::bars`).
-    if tag == "text" && role == Some("heading") {
+    if role == Some("heading") && lowers_to_text(tag) {
         return Part::Heading;
     }
     // A link navigates, given the benefit as a pressed thing; a disabled button is a dimmed item.
@@ -70,7 +72,7 @@ fn part(node: Visit<'_>) -> Part {
         return Part::Status;
     }
     match tag {
-        "text" => Part::Text,
+        t if lowers_to_text(t) => Part::Text,
         "input" if computed(attrs, "type") => Part::Doubt,
         "input" if literal(attrs, "type") == Some("search") => Part::Search,
         t if BOXES.contains(&t) => Part::Box,
@@ -134,7 +136,7 @@ fn holds_heading(node: Visit<'_>) -> bool {
         .any(|(k, ())| matches!(part(k), Part::Heading))
 }
 
-fn filled(node: Visit<'_>) -> bool {
+pub(super) fn filled(node: Visit<'_>) -> bool {
     let Some((_, _, attrs)) = node.element() else {
         return false;
     };
@@ -156,8 +158,11 @@ fn badge_face(node: Visit<'_>, allow_class: bool) -> bool {
                 Some("hidden" | "collapse") => false,
                 _ => visible || computed(attrs, "visibility"),
             };
-            (visible && matches!(tag, "text" | "image") && has_face_source(positional))
-                || content(child, visible)
+            let shows = match tag {
+                "image" => has_face_source(positional),
+                _ => lowers_to_text(tag) && !empty(child),
+            };
+            (visible && shows) || content(child, visible)
         })
     }
     let visible = node.element().is_some_and(|(_, _, attrs)| {
@@ -170,7 +175,7 @@ fn badge_face(node: Visit<'_>, allow_class: bool) -> bool {
     (filled(node) || classed) && content(node, visible)
 }
 
-fn has_face_source(positional: &[Expr]) -> bool {
+pub(super) fn has_face_source(positional: &[Expr]) -> bool {
     match positional.first() {
         Some(Expr::Str(s, _)) => !s.is_empty(),
         Some(_) => true,
@@ -185,7 +190,7 @@ fn glyph_line(node: Visit<'_>) -> bool {
     let (mut symbols, mut text) = (false, false);
     for k in node.children() {
         match part(k) {
-            Part::Text => text = true,
+            Part::Text => text |= !blank(k),
             Part::Other if symbol(k) => symbols = true,
             Part::Hidden | Part::Status => {}
             _ => return false,
@@ -195,7 +200,7 @@ fn glyph_line(node: Visit<'_>) -> bool {
 }
 
 /// An image whose source is a symbol; a computed source may be one: the benefit.
-fn symbol(node: Visit<'_>) -> bool {
+pub(super) fn symbol(node: Visit<'_>) -> bool {
     let Some((tag, positional, _)) = node.element() else {
         return false;
     };
@@ -246,7 +251,7 @@ fn title_row(row: Visit<'_>) -> bool {
 /// after the subtitle) is said only when it holds in all: it holds whenever
 /// the element shows.
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Place {
+pub(super) enum Place {
     #[default]
     Free,
     Maybe,
@@ -255,7 +260,7 @@ enum Place {
 
 impl Place {
     /// After a choice: taken in every arm, free in every arm, or neither.
-    fn join(arms: impl IntoIterator<Item = Place>) -> Place {
+    pub(super) fn join(arms: impl IntoIterator<Item = Place>) -> Place {
         let arms: Vec<Place> = arms.into_iter().collect();
         if arms.iter().all(|p| *p == Place::Taken) {
             Place::Taken
@@ -314,17 +319,30 @@ pub(super) const NOT_THE_BAR: &str = "the header is drawn in the page as written
 /// author, content to the bar, which lays out a `view` between its items.
 const SPACER: &str = "this `text` with no words";
 
-/// Whether `node` is a `text` of no words written as a literal, or none.
-fn blank(node: Visit<'_>) -> bool {
-    let Some(("text", positional, _)) = node.element() else {
+/// Whether a text node and its runs contain only white space or no text:
+/// no words for a title, a subtitle or a bar item's title.
+pub(super) fn blank(node: Visit<'_>) -> bool {
+    blank_text(node, |s| s.trim().is_empty())
+}
+
+/// Whether a text node and its runs contain no text at all. `BadgeFace`
+/// draws nothing for such a text, and its box's fill for one of white space.
+pub(super) fn empty(node: Visit<'_>) -> bool {
+    blank_text(node, str::is_empty)
+}
+
+fn blank_text(node: Visit<'_>, is_blank: fn(&str) -> bool) -> bool {
+    let Some((tag, positional, attrs)) = node.element() else {
         return false;
     };
-    node.children().next().is_none()
+    lowers_to_text(tag)
+        && !has(attrs, "datetime")
         && match positional {
             [] => true,
-            [Expr::Str(s, _)] => s.trim().is_empty(),
+            [Expr::Str(s, _)] => is_blank(s),
             _ => false,
         }
+        && node.children().all(|child| blank_text(child, is_blank))
 }
 
 /// The other repairs `lower-header-no-bar` names: a site's header, and the route's own chrome.
@@ -370,15 +388,8 @@ pub(super) fn blank_heading(route: Structure<'_>) -> bool {
         return false;
     }
     match bar.title.filter(|_| bar.headings == (1, 1)) {
-        Some(heading) => heading.element().is_some_and(|(_, words, attrs)| {
-            !attrs
-                .iter()
-                .any(|a| matches!(a.name.as_str(), "text" | "class"))
-                && match words.first() {
-                    None => heading.children().next().is_none(),
-                    Some(Expr::Str(text, _)) => exact_kernel::bars::blank_history_label(text),
-                    _ => false,
-                }
+        Some(heading) => heading.element().is_some_and(|(_, _, attrs)| {
+            !has(attrs, "class") && blank_text(heading, exact_kernel::bars::blank_history_label)
         }),
         None => true,
     }
@@ -415,11 +426,10 @@ fn route_headers(children: Structure<'_>) -> Vec<(Visit<'_>, Rc<[Visit<'_>]>)> {
 /// an element in a route's `header` that the iOS navigation bar has no place
 /// for, where that header is the bar. The bar holds a closed set, each kind
 /// one the compiler can see: a button or link of one symbol, one text, or
-/// both, whose children write only where they sit; the one-part badge; a
+/// both, directly or in plain layout boxes; a badge drawn from a filled box; a
 /// readout (`role="status"`) of words, symbols, dots and one spinner; one
 /// search field; one tablist; and the title's own parts. What the compiler
-/// cannot see (an `if` it cannot settle, a computed source) is given the
-/// benefit, and the host keeps such an element out of the bar.
+/// cannot settle is given the benefit.
 /// `refusals`, in an app that ships iOS. Lowering has read its targets by
 /// the time this runs. A terminal entry is not checked: that host has no
 /// navigation bar, whatever else the app ships.
@@ -503,14 +513,6 @@ fn class_says_no_bar(header: Visit<'_>, styles: &[contract_syntax::StyleDecl]) -
         })
 }
 
-/// Whether `node` or anything in it has a `class`. The refusal reads what an
-/// element writes, not its class's rows, so a face styled by one has the
-/// benefit.
-fn classed(node: Visit<'_>) -> bool {
-    let own = |k: Visit<'_>| k.element().is_some_and(|(_, _, a)| has(a, "class"));
-    own(node) || node.regions().into_iter().any(|r| r.walk().any(own))
-}
-
 /// The parts of `header`, when it is the bar, that the bar has no place for.
 /// `back` is the `id` of the root's `navigationBack` control: on a pushed
 /// route UIKit's back button stands for it whatever its face (`exact_kernel::bars`).
@@ -554,176 +556,10 @@ fn refuse(header: Visit<'_>, back: Option<&str>, out: &mut Vec<LowerError>) {
             .trim_end_matches(", after the subtitle");
         out.push(LowerError {
             id: "lower-header-item",
-            message: format!("{what} has no place in the iOS navigation bar, which this route's `header` is. The bar holds a button or link of one symbol, one text, or a symbol and a text (its `color` and font written on the button), a badge (a button whose one child is a filled box holding one text, symbol or picture), a readout (`role=\"status\"`) of words, symbols, dots and one `progress`, one search field and one tablist, besides the title's heading, subtitle and avatar. Make it one of those; or move it below the `header`, into the route's content; or, to draw the header yourself, say `navigationBar=\"none\"` on the route's element (LLP 1141.004 D1; docs/contract-for-agents.md, \"Tabs and stacks\")"),
+            message: format!("{what} has no place in the iOS navigation bar, which this route's `header` is. The bar holds a button or link of one symbol, one text, or a symbol and a text, directly or in plain layout boxes (its `color` and font written on the button), a badge (a button whose one child is a box that writes its fill, corners, size and layout and shows one text, symbol or picture), a readout (`role=\"status\"`) of words, symbols, dots and one `progress`, one search field and one tablist, besides the title's heading, subtitle and avatar. Make it one of those; or move it below the `header`, into the route's content; or, to draw the header yourself, say `navigationBar=\"none\"` on the route's element (LLP 1141.004 D1; docs/contract-for-agents.md, \"Tabs and stacks\")"),
             span,
         });
     }
-}
-
-/// Why a header button's face is not one the bar draws: its own children are
-/// one symbol, one text, or both, writing only where they sit; or the
-/// one-part badge. None for a face the bar draws, or one the compiler cannot
-/// see.
-fn face(button: Visit<'_>) -> Option<&'static str> {
-    let kids: Vec<Visit<'_>> = button
-        .children()
-        .filter(|k| !matches!(part(*k), Part::Hidden))
-        .collect();
-    if kids
-        .iter()
-        .any(|k| matches!(part(*k), Part::Doubt) || classed(*k))
-    {
-        return None;
-    }
-    if let [only] = kids[..] {
-        if BOXES.contains(&only.element().map_or("", |e| e.0)) && filled(only) {
-            return badge(only);
-        }
-    }
-    let (mut symbols, mut texts) = (0, 0);
-    for k in &kids {
-        let (tag, _, attrs) = k.element()?;
-        match tag {
-            "image" if symbol(*k) => {
-                symbols += 1;
-                let mut extra = attrs
-                    .iter()
-                    .filter(|a| !sits(&a.name) && !SYMBOL_ROWS.contains(&a.name.as_str()));
-                if extra.clone().any(|a| a.name == "color") {
-                    return Some("writes on its symbol more than where it sits, `font-size` and `font-weight` (write `color` on the button)");
-                }
-                if extra.next().is_some() {
-                    return Some("writes on its symbol more than where it sits, `font-size` and `font-weight`");
-                }
-            }
-            "text" => {
-                texts += 1;
-                if k.children().next().is_some()
-                    || has(attrs, "markup")
-                    || has(attrs, "href")
-                    || has(attrs, "press")
-                {
-                    return Some("holds a text with runs, Markdown, a link or a press of its own");
-                }
-                if !attrs.iter().all(|a| sits(&a.name)) {
-                    return Some("writes on its text more than where it sits (write `color` and font on the button)");
-                }
-            }
-            "image" => return Some("holds a picture, which a button shows only as a badge's"),
-            _ => return Some("holds more than one symbol and one text"),
-        }
-    }
-    (symbols > 1 || texts > 1).then_some("holds more than one symbol and one text")
-}
-
-/// Why a badge (a filled box, a button's one child) is not one the bar draws:
-/// it holds one text, symbol or picture, and writes its fill, corners, size
-/// and layout. It draws text in its size, weight and colour, a symbol in
-/// its colour, and a picture in its fit.
-fn badge(boxed: Visit<'_>) -> Option<&'static str> {
-    let (_, _, attrs) = boxed.element()?;
-    let paint = |a: &&Attr| sits(&a.name) || BADGE_ROWS.contains(&a.name.as_str());
-    if !attrs.iter().all(|a| paint(&a)) {
-        return Some("is a badge whose box writes more than its fill, corners, size and layout");
-    }
-    let parts: Vec<Visit<'_>> = boxed
-        .children()
-        .filter(|k| !matches!(part(*k), Part::Hidden))
-        .collect();
-    match parts[..] {
-        [only] if matches!(only.element(), Some(("text" | "image", _, _))) => {
-            let (tag, positional, attrs) = only.element()?;
-            let rows: &[&str] = match (tag, positional.first()) {
-                ("text", _) => &["color", "font-size", "font-weight"],
-                (_, Some(Expr::Str(_, _))) if symbol(only) => &["color"],
-                (_, Some(Expr::Str(_, _))) => &["object-fit"],
-                _ => &["color", "object-fit"],
-            };
-            let ok = attrs.iter().all(|a| {
-                sits(&a.name)
-                    || matches!(a.name.as_str(), "aria-label" | "alt")
-                    || rows.contains(&a.name.as_str())
-            });
-            let plain = only.children().next().is_none()
-                && !has(attrs, "markup")
-                && !has(attrs, "href")
-                && !has(attrs, "press");
-            (!ok || !plain).then_some("is a badge whose part writes more than the text's size and weight, the text or symbol's colour, or the picture's fit")
-        }
-        [only] if matches!(part(only), Part::Doubt) => None,
-        _ => Some("is a badge holding more than one text, symbol or picture"),
-    }
-}
-
-/// Whether the attribute `name` says only where an element sits, which the
-/// bar's item replaces: its size, flex, margin and padding, and names.
-fn sits(name: &str) -> bool {
-    matches!(
-        name,
-        "width"
-            | "height"
-            | "min-width"
-            | "min-height"
-            | "max-width"
-            | "max-height"
-            | "flex"
-            | "flex-grow"
-            | "flex-shrink"
-            | "flex-basis"
-            | "align-self"
-            | "aria-hidden"
-            | "testId"
-            | "id"
-            | "key"
-    ) || name.starts_with("margin")
-        || name.starts_with("padding")
-}
-
-/// What a symbol in a button may write besides: its size, which the bar's
-/// image size replaces.
-const SYMBOL_ROWS: &[&str] = &["font-size", "font-weight"];
-/// What a badge's box may write besides where it sits.
-const BADGE_ROWS: &[&str] = &[
-    "background-color",
-    "background",
-    "border-radius",
-    "display",
-    "flex-direction",
-    "align-items",
-    "justify-content",
-    "overflow",
-    "aspect-ratio",
-];
-/// The first part of a readout that the bar does not draw, and why: it holds
-/// words, symbols, dots and boxes, and one `progress`; nothing that presses,
-/// no field, no picture.
-fn readout_part(readout: Visit<'_>) -> Option<(Span, String)> {
-    fn walk(node: Visit<'_>, spinners: &mut usize) -> Option<(Span, String)> {
-        for k in node.children() {
-            let what = match (part(k), k.element()) {
-                (Part::Hidden | Part::Doubt, _) => continue,
-                (Part::Text, _) => continue,
-                (Part::Box, _) => match walk(k, spinners) {
-                    Some(found) => return Some(found),
-                    None => continue,
-                },
-                (Part::Other, Some(("image", _, _))) if symbol(k) => continue,
-                (Part::Other, Some(("progress", _, _))) => {
-                    *spinners += 1;
-                    if *spinners == 1 {
-                        continue;
-                    }
-                    "a second `progress`".to_string()
-                }
-                (Part::Pressable, _) => "a button".to_string(),
-                (_, Some((tag, _, _))) => format!("this `{tag}`"),
-                _ => "this node".to_string(),
-            };
-            return Some((k.span(), what));
-        }
-        None
-    }
-    walk(readout, &mut 0)
 }
 
 impl Bar<'_> {
@@ -917,11 +753,19 @@ impl<'a> Bar<'a> {
                 bar.readouts.push((span, what));
                 bar.statuses.push(node);
             }
+            // A text of no words is a spacer before the heading. After it the
+            // title takes the first text with words (`HeaderTitle`,
+            // `Kernel::header_subtitle`), so it takes no place, unless it is
+            // filled: that one paints a box, read as any text.
+            Part::Text if blank(node) && (bar.passed == Place::Free || !filled(node)) => {
+                if bar.passed == Place::Free {
+                    hide(SPACER.into());
+                }
+            }
             // The first text after the heading is the subtitle; one whose
             // place depends on how a choice goes is given the benefit.
             Part::Text => match (bar.passed, bar.subtitle) {
                 (Place::Taken, Place::Taken) => hide("this text, after the subtitle,".into()),
-                (Place::Free, _) if blank(node) => hide(SPACER.into()),
                 (Place::Free, _) => hide("this text, before the heading,".into()),
                 (Place::Taken, _) => bar.subtitle = Place::Taken,
                 (Place::Maybe, _) => bar.subtitle = Place::join([bar.subtitle, Place::Taken]),
@@ -1026,7 +870,7 @@ fn has_press(node: Visit<'_>) -> bool {
 /// given the benefit.
 fn mac_draws(readout: Visit<'_>) -> bool {
     match readout.element() {
-        Some(("text", _, _)) => true,
+        Some((tag, _, _)) if lowers_to_text(tag) => true,
         Some(("image", _, _)) => symbol(readout),
         Some((tag, _, _)) if BOXES.contains(&tag) => readout.children().all(|k| match part(k) {
             Part::Text | Part::Hidden | Part::Doubt => true,
@@ -1042,13 +886,12 @@ fn mac_draws(readout: Visit<'_>) -> bool {
 /// `HeaderMac.showable` accepts a badge, a painted face or a toolbar item
 /// of text and at most one image.
 fn mac_button(button: Visit<'_>) -> bool {
-    // `HeaderMac`'s `textOnly` reads the node kind, and every prose tag
-    // that holds text lowers to a text node.
+    // `HeaderMac`'s `textOnly` reads the node kind that the tag lowers to.
     fn text_only(node: Visit<'_>) -> bool {
         matches!(part(node), Part::Doubt)
             || node
                 .element()
-                .is_some_and(|(tag, _, _)| crate::prose::text_container(tag))
+                .is_some_and(|(tag, _, _)| lowers_to_text(tag))
                 && node.children().all(text_only)
     }
 
@@ -1085,7 +928,9 @@ fn mac_painted(node: Visit<'_>, inherited_font: bool) -> Option<bool> {
             Part::Doubt => true,
             Part::Text => child.element().is_some_and(|(_, positional, attrs)| {
                 (font || writes_font(attrs))
-                    && (has_face_source(positional) || child.children().next().is_some())
+                    && (has_face_source(positional)
+                        || has(attrs, "datetime")
+                        || child.children().next().is_some())
             }),
             Part::Box if mac_dot(child) => true,
             Part::Box => mac_painted(child, font)?,
@@ -1153,7 +998,7 @@ fn mac_title(tab: Visit<'_>) -> bool {
         match (part(t), t.element()) {
             (Part::Hidden, _) => {}
             (Part::Doubt, _) => words = true,
-            (_, Some(("text", positional, _))) => {
+            (_, Some((tag, positional, _))) if lowers_to_text(tag) => {
                 words |= !matches!(positional.first(), Some(Expr::Str(s, _)) if s.is_empty());
             }
             _ => return false,

@@ -83,6 +83,11 @@ struct HeaderTitle: Equatable {
         func passive(_ node: NodeView) -> Bool {
             !node.isButton && !node.actsAsButton && !node.handlers.contains("press") && node.channels("background_color") == nil
         }
+        func words(_ node: NodeView) -> String? {
+            guard node.isParagraph else { return nil }
+            let text = node.accessibleText
+            return text.unicodeScalars.allSatisfy(\.properties.isWhitespace) ? nil : text
+        }
         var titleGlyphs: [TitleGlyph] = [], headingImages: [NodeView] = []
         if let row = heading.superview as? NodeView, row.style["display"]?.string == "flex",
            (row.style["flex_direction"]?.string ?? "row") == "row" {
@@ -118,7 +123,7 @@ struct HeaderTitle: Equatable {
                     symbols = true
                     if let name = child.faceSymbol { out.append(Glyph(symbol: name, text: "")) }
                 } else if child.isParagraph {
-                    if !child.accessibleText.isEmpty { out.append(Glyph(symbol: nil, text: child.accessibleText)) }
+                    if let text = words(child) { out.append(Glyph(symbol: nil, text: text)) }
                 } else { return nil }
             }
             return symbols && out.contains { $0.symbol == nil } ? (out, drawn) : nil
@@ -156,7 +161,7 @@ struct HeaderTitle: Equatable {
                 if wrapper != nil, !passed, avatar == nil, !heading.isDescendant(of: child), let face = BadgeFace(box: child, authored: true) {
                     avatar = face; placed.append(child); continue
                 }
-                if passed, subtitle.isEmpty, child.isParagraph, !child.accessibleText.isEmpty { subtitle = child.accessibleText; placed.append(child); continue }
+                if passed, subtitle.isEmpty, let text = words(child) { subtitle = text; placed.append(child); continue }
                 if passed, subtitle.isEmpty, let pieces = line(child) { take(child, pieces); continue }
                 // After the heading, a filled box (a pill, a badge) keeps its
                 // own look: nothing in it is the subtitle.

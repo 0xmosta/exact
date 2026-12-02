@@ -155,7 +155,8 @@ struct HeaderShape: Equatable {
             menuOrder = menu ? button.props["menuOrder"] ?? "" : ""
             self.symbol = symbol
             title = text
-            label = hosted ? nil : button.props["accessibilityLabel"] ?? face?.label
+            let contentName = hosted || face != nil ? "" : button.exposedContentName
+            label = hosted ? nil : button.authoredLabel ?? face?.label ?? (contentName.isEmpty ? nil : contentName)
             // An inert button is no enabled item, as in the page.
             disabled = button.disabled || button.inert
             accessibilityDisabled = button.ariaUnavailable

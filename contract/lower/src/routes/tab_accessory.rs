@@ -111,9 +111,7 @@ fn check_list(
             list: outer.list || visit.site() == list.site(),
             // A computed `popover` may be none, which leaves the box in the page
             top: outer.top || tag == "dialog" || matches!(literal(attrs, "popover"), Some(Some(_))),
-            inline: outer.inline
-                || crate::tags::tag(tag)
-                    .is_some_and(|t| t.node_type == exact_kernel::NodeType::Text),
+            inline: outer.inline || crate::prose::lowers_to_text(tag),
             rows: outer.rows
                 || crate::tags::tag(tag)
                     .is_some_and(|t| t.node_type == exact_kernel::NodeType::List),

@@ -25,6 +25,7 @@ mod counts;
 mod fixed_beside;
 mod geometry;
 pub(crate) mod header_bar;
+mod header_face;
 mod launch;
 pub(crate) mod line_height;
 mod miswiring;
