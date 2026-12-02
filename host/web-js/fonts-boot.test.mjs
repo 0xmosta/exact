@@ -11,19 +11,21 @@
 import { test, expect } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import { webCompiler } from './module.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.ttf': 'font/ttf', '.wasm': 'application/wasm' };
 
-async function built(contract, faces, picture) {
+async function built(contract, faces, picture, files = {}) {
   const dir = mkdtempSync(resolve(root, 'target/fonts-boot-test-'));
   writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Fonts Boot Test', app: { id: 'test.fontsboot', name: 'Fonts Boot Test' }, host: { web: {} } }));
   mkdirSync(resolve(dir, 'assets'));
   if (faces) cpSync(resolve(root, 'host/apple/tests/fonts/InterVariable.ttf'), resolve(dir, 'assets/InterVariable.ttf'));
   if (picture) writeFileSync(resolve(dir, 'assets/icon.png'), Buffer.from(picture, 'base64'));
   writeFileSync(resolve(dir, 'app.contract'), contract);
+  for (const [path, body] of Object.entries(files)) { mkdirSync(resolve(dir, path, '..'), { recursive: true }); writeFileSync(resolve(dir, path), body); }
   const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'fonts-boot-test', '--out', resolve(dir, 'dist')], {
     cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
   });
@@ -32,14 +34,14 @@ async function built(contract, faces, picture) {
   return dir;
 }
 
-// `hold`, when given, is a promise the font responses wait for.
-function serve(dir, hold) {
+// `hold`, when given, is a promise the responses of one kind wait for: the fonts', unless `held` names another.
+function serve(dir, hold, held = '.ttf') {
   return Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(req) {
     let path = new URL(req.url).pathname;
     if (path.endsWith('/')) path += 'index.html';
     const file = Bun.file(resolve(dir, 'dist', '.' + path));
     if (!(await file.exists())) return new Response('', { status: 404 });
-    if (extname(path) === '.ttf' && hold) await hold;
+    if (extname(path) === held && hold) await hold;
     return new Response(file, { headers: { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-store' } });
   } });
 }
@@ -197,6 +199,20 @@ const order = () => {
   Document.prototype.getElementById = function (id) { if (id === 'exact-root') log.push('mount'); return byId.call(this, id); };
 };
 
+// What ran before the first render's start, a run of one step as one, and the distinct steps after it. `early` runs in
+// the page before its own scripts.
+async function steps(browser, url, early = () => {}) {
+  const page = await browser.newPage();
+  await page.addInitScript(order);
+  await page.addInitScript(early);
+  await page.goto(url);
+  await page.waitForFunction(() => globalThis.exact?.views); // the entry's, once the first render stands
+  const log = await page.evaluate(() => __order);
+  await page.close();
+  const at = log.indexOf('mount'), runs = list => list.filter((step, i) => step !== list[i - 1]);
+  return { before: runs(log.slice(0, at)), after: [...new Set(log.slice(at + 1))].sort() };
+}
+
 test("a page's one-time work runs in a task before the first render's, and in the first render under the agent", async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const dir = await built(ONCE, false, PIXEL);
@@ -204,23 +220,32 @@ test("a page's one-time work runs in a task before the first render's, and in th
   try {
     browser = await suiteBrowser();
     server = serve(dir, null);
-    const load = async query => {
-      const page = await browser.newPage();
-      await page.addInitScript(order);
-      await page.goto(server.url.href + query);
-      await page.waitForFunction(() => globalThis.exact?.views); // the entry's, once the first render stands
-      const log = await page.evaluate(() => __order);
-      await page.close();
-      const at = log.indexOf('mount'), runs = list => list.filter((step, i) => step !== list[i - 1]);
-      return { before: runs(log.slice(0, at)), after: [...new Set(log.slice(at + 1))].sort() };
-    };
     // Each piece once and in order, then a task of its own for the first render, which scans no sheet again.
-    const reader = await load('');
+    const reader = await steps(browser, server.url.href);
     expect(reader.before).toEqual(['intl', 'scan', 'probe', 'post', 'task']);
     expect(reader.after).not.toContain('scan');
     // Under the agent the first render is the entry's own task, and does that work itself (the place is the drive's).
-    const agent = await load('?agent');
+    const agent = await steps(browser, server.url.href + '?agent');
     expect(agent.before).toEqual([]);
     expect(agent.after).toEqual(expect.arrayContaining(['probe', 'scan']));
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+// A page whose language tables are files stops waiting for its sheet at the language deadline, which an entry that
+// runs late finds already past (language-assets.js `launchLanguage`). The one-time work keeps its own task then.
+test("a page past its language deadline does its one-time work in a task before the first render's", async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  // Tables large enough that the build keeps them out of the plan (content-names.mjs `splitLanguages`).
+  const padding = createHash('shake256', { outputLength: 12000 }).update('padding').digest('hex');
+  const tables = Object.fromEntries(['en', 'de'].map(lang => [`strings/${lang}.json`, JSON.stringify({ hello: lang, padding })]));
+  const dir = await built(ONCE + '      text t("hello")\n      text t("padding")\n', false, PIXEL, tables);
+  let browser, server, release;
+  try {
+    browser = await suiteBrowser();
+    server = serve(dir, new Promise(r => { release = r; }), '.css');
+    const late = await steps(browser, server.url.href, () => { globalThis.exact = { get languageDeadline() { return 0; }, set languageDeadline(at) {} }; });
+    // The first render's task reads the place again for its language, which costs little after the first read.
+    expect(late.before).toEqual(['intl', 'scan', 'probe', 'post', 'task', 'intl']);
+    expect(late.after).not.toContain('scan');
+  } finally { release?.(); await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
