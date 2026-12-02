@@ -94,7 +94,7 @@ impl DataSource for Source {
                 "red"
             });
             ctx.fill_rect(0., 0., 40., 40.);
-            return Ok(true);
+            return Ok(!self.0.contains("stop") || self.2 < 2);
         }
         ctx.set_fill_style_str(if args[0] == exact_runner::Value::Number(40.) {
             "red"
@@ -564,5 +564,50 @@ fn a_rejected_capture_draw_preserves_the_file_and_stops_framing() {
         "a rejected capture must not keep scheduling frames"
     );
     assert_eq!(std::fs::read(path).unwrap(), b"keep");
+    cleanup(&mut p);
+}
+
+#[test]
+fn animated_canvas_repaints_on_display_ticks_without_focus_or_press() {
+    let mut p = boot("animated-stop");
+    let now = std::rc::Rc::new(std::cell::Cell::new(0.));
+    let clock = now.clone();
+    p.set_live_clock(Some(std::rc::Rc::new(move || clock.get())));
+
+    let first = p.display_frame().unwrap();
+    assert!(p.display_complete(&first));
+    assert!(p.host.canvas_wants_frame());
+    assert!(p.needs_animation_frame());
+    assert!(!p.dirty());
+    assert_eq!(p.host.runner().data_ref().2, 0);
+
+    // A non-display turn does not repaint for a 2D canvas frame request.
+    now.set(16.);
+    assert!(p.reader_clock(16., true, false).is_none());
+    assert!(!p.dirty());
+
+    // A display vsync turn (Android CanvasHost / reader_clock) marks dirty and runs `cause="frame"`.
+    assert!(p.reader_clock(16., true, true).is_none());
+    assert!(p.dirty());
+    let second = p.display_frame().unwrap();
+    assert!(p.display_complete(&second));
+    assert_eq!(p.host.runner().data_ref().2, 1);
+    assert!(p.host.canvas_wants_frame());
+    assert!(!p.dirty());
+
+    // `Presenter::tick` (Linux display loop) marks dirty too; once `draw` returns `false`, framing stops.
+    now.set(32.);
+    p.tick(32.);
+    assert!(p.dirty());
+    let third = p.display_frame().unwrap();
+    assert!(p.display_complete(&third));
+    assert_eq!(p.host.runner().data_ref().2, 2);
+    assert!(!p.host.canvas_wants_frame());
+    assert!(!p.needs_animation_frame());
+    assert!(!p.dirty());
+
+    now.set(48.);
+    assert!(p.reader_clock(48., true, true).is_none());
+    assert!(!p.dirty());
     cleanup(&mut p);
 }

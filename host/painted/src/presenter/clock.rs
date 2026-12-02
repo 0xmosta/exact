@@ -54,7 +54,7 @@ impl<D: DataSource> Presenter<D> {
         if let Some(error) = self.deliver_scroll_ends() {
             self.host.log(error);
         }
-        self.dirty |= paint || animating;
+        self.dirty |= paint || animating || (display && self.host.canvas_wants_frame());
     }
 
     /// Android's painted loop: defer an ordinary timer behind a waiting paint,
