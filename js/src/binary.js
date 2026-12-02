@@ -15,8 +15,11 @@
   var door = global.__exact_bytes; // natively; prelude.js takes it from the global
   var StreamBody = global.__exact_stream_body || global.Response;
   delete global.__exact_stream_body;
+  var ReadableStreamCtor = global.ReadableStream;
   var streamLocked =
-    global.ReadableStream && Object.getOwnPropertyDescriptor(global.ReadableStream.prototype, "locked").get;
+    ReadableStreamCtor && Object.getOwnPropertyDescriptor(ReadableStreamCtor.prototype, "locked").get;
+  var streamGetReader = ReadableStreamCtor && ReadableStreamCtor.prototype.getReader;
+  var streamCancel = ReadableStreamCtor && ReadableStreamCtor.prototype.cancel;
   function isReadableStream(value) {
     return value !== null && typeof value === "object" && streamLocked && holds(streamLocked, value);
   }
@@ -1023,6 +1026,41 @@
       get: function () {
         var s = state(this);
         return s.body !== null && used(s);
+      },
+      enumerable: true,
+      configurable: true,
+    });
+    Object.defineProperty(Response.prototype, "body", {
+      get: function () {
+        var s = state(this);
+        if (s.body === null) return null;
+        if (isStreamBody(s.body)) return slot(streamBody, s.body);
+        if (s.deadStream !== undefined) return s.deadStream;
+        if (!ReadableStreamCtor || !StreamBody) return null;
+        if (s.used) {
+          var dead = new ReadableStreamCtor({
+            start: function (controller) {
+              controller.close();
+            },
+          });
+          if (streamCancel) {
+            var settled = reflectApply(streamCancel, dead, []);
+            if (settled && settled.catch) settled.catch(function () {});
+          }
+          if (streamGetReader) reflectApply(streamGetReader, dead, []);
+          s.deadStream = dead;
+          return dead;
+        }
+        var source = s.body;
+        var stream = new ReadableStreamCtor({
+          pull: function (controller) {
+            var bytes = new Bytes(bodyBuffer(source, "Response.body"));
+            if (bytes.byteLength > 0) controller.enqueue(bytes);
+            controller.close();
+          },
+        });
+        s.body = new StreamBody(stream);
+        return slot(streamBody, s.body);
       },
       enumerable: true,
       configurable: true,

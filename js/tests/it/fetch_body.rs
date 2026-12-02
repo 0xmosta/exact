@@ -300,3 +300,73 @@ fn a_fetch_body_supplies_its_content_type_unless_headers_name_one() {
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+#[test]
+fn a_response_body_exposes_a_readable_stream_matching_fetch_semantics() {
+    use serde_json::{json, Value as Json};
+
+    let mut m = module();
+    m.bind(&contract::compile("component App\n  resource result = readResponseBody(\"GET\") as shape string\n  view\n    text result\n").unwrap());
+    let mut s = store();
+
+    for (method, status, body, expected_text, expected_chunks) in [
+        (
+            "GET",
+            200,
+            b"hello \xf0\x9f\x9a\x80".as_slice(),
+            "hello 🚀",
+            1,
+        ),
+        ("GET", 200, b"".as_slice(), "", 0),
+        ("HEAD", 200, b"ignored".as_slice(), "", 0),
+        ("GET", 204, b"ignored".as_slice(), "", 0),
+        ("GET", 205, b"ignored".as_slice(), "", 0),
+        ("GET", 304, b"ignored".as_slice(), "", 0),
+    ] {
+        let args = [Value::str(method)];
+        assert_eq!(
+            later(m.answer(&mut s, "readResponseBody", &args).unwrap()).method,
+            method
+        );
+        let outcome = Outcome::Response(Response {
+            status,
+            headers: vec![("content-type".into(), "text/plain;charset=utf-8".into())],
+            body: body.to_vec(),
+        });
+        let value = now(m.parse(&mut s, "readResponseBody", &args, outcome).unwrap());
+        let actual: Json = serde_json::from_str(value.as_str().unwrap()).unwrap();
+        let is_null = method == "HEAD" || matches!(status, 204 | 205 | 304);
+        if is_null {
+            assert_eq!(
+                actual,
+                json!({ "status": status, "isNull": true, "used": false }),
+                "{method} {status}",
+            );
+        } else {
+            assert_eq!(
+                actual,
+                json!({
+                    "status": status,
+                    "isNull": false,
+                    "same": true,
+                    "hasReader": true,
+                    "usedBefore": false,
+                    "lockedTextErr": "TypeError",
+                    "lockedCloneErr": "TypeError",
+                    "chunks": body,
+                    "chunkCount": expected_chunks,
+                    "usedAfter": true,
+                    "cloneText": expected_text,
+                    "preText": expected_text,
+                    "deadSame": true,
+                    "deadLocked": true,
+                    "deadUsed": true,
+                    "bufferedDeadOk": true,
+                    "customSame": true,
+                    "nullBody": true,
+                }),
+                "{method} {status} {body:?}",
+            );
+        }
+    }
+}
