@@ -21,7 +21,7 @@ function normalizedGrants(spec) {
   return JSON.parse(run.stdout);
 }
 
-const localNetGrants = normalizedGrants('net.fetch http://192.168.1.40');
+const fixtureGrants = normalizedGrants('net.fetch http://192.168.1.40\nsecret.keep provenance');
 
 function runtimeServer() {
   return Bun.serve({
@@ -34,15 +34,43 @@ function runtimeServer() {
       if (path === '/ts-source.js') {
         return new Response(
           `import { fetch } from '/host/web-js/ts-fetch.js';
-export const answer = (name, args) => {
+async function writeStore(store) {
+  const value = await new Promise(resolve => { globalThis.__resumeStoreWrite = resolve; });
+  store.set('provenance', value);
+  return value;
+}
+async function readStoreLater(store, read) {
+  await Promise.resolve();
+  const value = store.get('provenance') ?? '';
+  const write = await new Promise(read);
+  if (write !== undefined) store.set('provenance', write);
+  return value;
+}
+export const answer = (name, args, store) => {
   if (name === 'hold') return new Promise(resolve => { globalThis.__resolveHold = resolve; });
+  if (name === 'readStore') {
+    const read = globalThis.__storeRead;
+    if (!read) return store.get('provenance') ?? '';
+    delete globalThis.__storeRead;
+    return readStoreLater(store, read);
+  }
+  if (name === 'writeStore') return writeStore(store);
+  if (name === 'writeAfterAnswer') {
+    void writeStore(store);
+    return 'done';
+  }
   if (name === 'localFetch') return fetch('http://192.168.1.40/ping').then(() => 'sent', e => e.message);
   if (name === 'afterAwaitFetch') return new Promise(r => { globalThis.__resumeFetch = r; }).then(() => fetch('http://192.168.1.40/ping').then(() => 'sent', e => e.message));
   return 'ok';
 };
 export const tools = {
-  async waitTool() {
-    await new Promise(resolve => { globalThis.__resolveTool = resolve; });
+  async waitTool(args, store) {
+    if (args.late) {
+      void writeStore(store);
+      return 'done';
+    }
+    const value = await new Promise(resolve => { globalThis.__resolveTool = resolve; });
+    if (value !== undefined) store.set('provenance', value);
     return 'done';
   },
 };`,
@@ -62,7 +90,7 @@ export const tools = {
       }
       if (path === '/host/web-js/admission-data.js') {
         return new Response(
-          `import { createGrantSet } from '/host/web-js/admission.js'; export const tsGrantSet = createGrantSet(${JSON.stringify(localNetGrants)});`,
+          `import { createGrantSet } from '/host/web-js/admission.js'; export const tsGrantSet = createGrantSet(${JSON.stringify(fixtureGrants)});`,
           { headers: { 'content-type': 'text/javascript' } },
         );
       }
@@ -327,6 +355,181 @@ test('data-code fetches with prompt risk take the least privileged cause in flig
     uncaused: 'NotAllowedError: person-required',
     whileToolHeld: 'NotAllowedError: person-required',
     afterToolLetGo: 'sent',
+  });
+});
+
+test('a late store write has the cause of a data-code call made then, capped by the answer that wrote', async () => {
+  const result = await inPage(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    await import('/host/web-js/ts-link.js');
+    await import('/host/web-js/store.js');
+    const { install } = await import('/ts-data-fixture.js');
+    const { modules } = await import('/host/web-js/modules.js');
+    const { gated } = await import('/host/web-js/schedule.js');
+    const { dropTimers } = await import('/host/web-js/ts-fetch.js');
+    install(rt.data);
+    rt.data.grants = 'device.model';
+    let handleInvoke;
+    modules({
+      appOnly: ['lab.appOnly', true, { origin: 'app', default: { ok: true } }, { ok: 'b' }],
+      openSession: ['model.openSession', true, { handles: { id: 'session' }, handlers: 'tools[]', implementation: true }, { id: 's' }, '', { tools: '[s' }],
+    }, {
+      model: async () => ({ implementation: ctx => {
+        handleInvoke = ctx.invoke;
+        return { openSession: () => ({ id: 's1' }) };
+      } }),
+    });
+
+    const allowed = rt.sig(null), useWaitingReader = rt.sig(false);
+    const waitingArgs = Object.assign(() => [], { gate: useWaitingReader });
+    let reader, waitingReader, writer, held, probe, cause;
+    rt.mount(() => {
+      reader = rt.res('reader', 'readStore', () => [], undefined, undefined, 's', '');
+      waitingReader = rt.res('waitingReader', 'readStore', waitingArgs, undefined, undefined, 's', '');
+      writer = rt.mut('writer', rt.sig(''), [], 's');
+      held = rt.mut('held', rt.sig(''), [], 's');
+      probe = rt.mut('probe', allowed, [], { ok: 'b' });
+      reader();
+      waitingReader();
+    });
+    const shown = () => useWaitingReader() ? waitingReader() : reader();
+    gated(1, () => rt.commit(() => {
+      const { origin, none, input } = rt.Origin.cause();
+      cause = { origin, none, input };
+      rt.M(probe, 'appOnly', []);
+    }), true, false, () => shown() !== '', shown, 'probe');
+
+    const after = condition => new Promise(resolve => {
+      if (condition()) return resolve();
+      const check = () => {
+        if (!condition()) return;
+        rt.After.splice(rt.After.indexOf(check), 1);
+        resolve();
+      };
+      rt.After.push(check);
+    });
+    const checkWrite = async (value, publish) => {
+      cause = null;
+      const reread = after(() => shown() === value);
+      await publish(value);
+      await reread;
+      rt.advance(rt.clock.now + 1, false);
+      await after(() => !probe.p() && !writer.p());
+      return { ...cause, outcome: probe.e()?.[1] ?? allowed()?.[0] };
+    };
+    const send = (slot, source) => rt.commit(() => rt.M(slot, source, []));
+    const startWrite = (origin, slot = writer, input = false) => {
+      rt.Origin.run(origin, () => send(slot, 'writeStore'), input);
+      return globalThis.__resumeStoreWrite;
+    };
+    const resumeApp = startWrite('app', writer, true);
+    const sentWithInput = writer.ticket.call.input;
+    const app = await checkWrite('app', resumeApp);
+    const peer = await checkWrite('peer', value => rt.Store.peer('provenance', value));
+    const peerAsk = reader.r.askCause.origin;
+
+    const directWrite = value => rt.Store.set('provenance', value);
+    rt.Origin.asNone(() => send(held, 'hold'));
+    const noCauseTicket = await checkWrite('no-cause ticket', directWrite);
+    const noCauseAsk = reader.r.askCause.origin;
+    const appWithUnrelatedTicket = await checkWrite('app with a held ticket', startWrite('app'));
+    const appWithUnrelatedTicketAsk = reader.r.askCause.origin;
+    const finishHold = async () => {
+      globalThis.__resolveHold('done');
+      await after(() => !held.p());
+    };
+    await finishHold();
+    const uncaused = await checkWrite('direct', directWrite);
+
+    rt.Origin.run('app', () => send(writer, 'writeAfterAnswer'));
+    const settledFacade = await checkWrite('settled facade', globalThis.__resumeStoreWrite);
+
+    await rt.Origin.as(rt.Origin.modelTool(), () => exact.extensions.call({ extension: 'model', send: 'openSession', args: { tools: ['waitTool'] } }));
+    rt.Origin.run('app', () => send(held, 'hold'));
+    await handleInvoke('s1', 'waitTool', { late: true });
+    const toolHandler = await checkWrite('settled tool handler', globalThis.__resumeStoreWrite);
+    const noCause = await checkWrite('no-cause scope', value => rt.Origin.asNone(() => directWrite(value)));
+    const noCauseScopeAsk = reader.r.askCause.origin;
+    const untracedWithAppTicket = await checkWrite('untraced with app ticket', directWrite);
+
+    const batch = await checkWrite('batch', value => {
+      // Only the middle write adds a restriction. Its tool scope ends before the flush.
+      directWrite('before tool');
+      rt.Origin.as(rt.Origin.modelTool(), () => directWrite('after tool'));
+      directWrite(value);
+    });
+    await finishHold();
+
+    const resumeLetGo = startWrite('tool', held);
+    const letGoCall = held.ticket.call;
+    rt.Origin.run('app', () => send(held, 'hold'));
+    dropTimers(letGoCall, true);
+    const letGo = await checkWrite('let go', resumeLetGo);
+
+    const askWaitingReader = change => {
+      const storeRead = new Promise(resolve => { globalThis.__storeRead = resolve; });
+      rt.Origin.run('app', () => rt.commit(change));
+      return storeRead;
+    };
+    // The first ask reads after yielding, so only the ticket has seen the read when the tool writes.
+    const finishRead = await askWaitingReader(() => rt.W(useWaitingReader, true));
+    const readTicket = waitingReader.r.ticket;
+    rt.Origin.asNone(() => directWrite('no cause, reader in flight'));
+    await Promise.resolve();
+    const noCauseKept = readTicket.cause.origin;
+    const handler = handleInvoke('s1', 'waitTool', {});
+    let sameTicket, keptAsk, keptCall;
+    const inFlight = await checkWrite('in flight', async value => {
+      globalThis.__resolveTool(value);
+      await handler;
+      sameTicket = waitingReader.p() && waitingReader.r.ticket === readTicket;
+      keptAsk = waitingReader.r.askCause.origin;
+      keptCall = readTicket.cause.call;
+      finishRead();
+    });
+
+    const refreshReader = () => rt.R(waitingReader);
+    const resumeRetiredReader = await askWaitingReader(refreshReader);
+    startWrite('tool')('before refresh');
+    await after(() => !writer.p());
+    rt.Origin.run('app', () => rt.commit(refreshReader));
+    // The app ticket gives the retired reader's write an app floor. Its old ticket still carries the tool cause.
+    const retiredReader = await checkWrite('retired reader', resumeRetiredReader);
+    await finishHold();
+    return {
+      sentWithInput, app, peer, peerAsk, noCauseTicket, noCauseAsk, appWithUnrelatedTicket, appWithUnrelatedTicketAsk,
+      uncaused, settledFacade, toolHandler, noCause, noCauseScopeAsk, untracedWithAppTicket, batch, letGo,
+      noCauseKept, sameTicket, keptAsk, keptCall, inFlight, retiredReader,
+    };
+  });
+  const refused = 'lab.appOnly: NotAllowedError: person-required';
+  const app = { origin: 'app', none: false, input: false, outcome: true };
+  const tool = { origin: 'tool', none: false, input: false, outcome: refused };
+  const device = { origin: 'device', none: false, input: false, outcome: refused };
+  const none = { ...device, none: true };
+  expect(result).toEqual({
+    sentWithInput: true,
+    app,
+    peer: none,
+    peerAsk: 'app',
+    noCauseTicket: device,
+    noCauseAsk: 'device',
+    appWithUnrelatedTicket: device,
+    appWithUnrelatedTicketAsk: 'device',
+    uncaused: device,
+    settledFacade: device,
+    toolHandler: tool,
+    noCause: none,
+    noCauseScopeAsk: 'tool',
+    untracedWithAppTicket: app,
+    batch: tool,
+    letGo: tool,
+    noCauseKept: 'app',
+    sameTicket: true,
+    keptAsk: 'tool',
+    keptCall: false,
+    inFlight: tool,
+    retiredReader: tool,
   });
 });
 

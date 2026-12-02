@@ -114,12 +114,15 @@ if (process.argv.includes('--stress-url')) {
 // by 15.8 KB and Caltrain's eager closure by 12.9 KB. Growth requires an explicit budget change, with its reason here.
 // The video player's two were raised by 47 B the same day: a root that says `resizes-content` links the fit to the
 // visual viewport, which scrolls the focused field into view above Safari's keys (`fitVisualViewport`).
+// All ten were raised by 42 to 178 B the same day, the shared core by 129 B: the commit that follows a store write
+// outside one, and a reader in flight, take the writer's cause (rt.js `Store.set`, resources.js `lateReaders`). Every
+// entry links that path, and only a plan with a data module reaches it.
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10621, eager: 10621 },
-  starter: { target: 45 * 1024, entry: 56497, eager: 70343 },
-  realworld: { target: 45 * 1024, entry: 68825, eager: 101235 },
-  'video-player': { target: 17 * 1024, entry: 34542, eager: 43361 },
-  caltrain: { target: 25 * 1024, entry: 72386, eager: 110002 },
+  hello: { target: 14 * 1024, entry: 10750, eager: 10750 },
+  starter: { target: 45 * 1024, entry: 56629, eager: 70478 },
+  realworld: { target: 45 * 1024, entry: 69003, eager: 101404 },
+  'video-player': { target: 17 * 1024, entry: 34653, eager: 43472 },
+  caltrain: { target: 25 * 1024, entry: 72428, eager: 110054 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

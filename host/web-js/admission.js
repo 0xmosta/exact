@@ -310,7 +310,10 @@ const keeping = store => {
   return names;
 };
 const unsupported = name => Object.assign(new Error(`NotSupportedError: ${name} is kept locked, and the web keeps no locked secret`), { name: 'NotSupportedError', code: 'NotSupportedError' });
-export function createSecretFacade(store, admitted, keys) {
+/** `writeCause()`: the cause of the answer the facade is for as it stands at a write: the commit that asked it, with
+ * what its ticket was kept under since. What follows a write outside a commit has no more than it (rt.js
+ * `Store.set`). */
+export function createSecretFacade(store, admitted, keys, writeCause = null) {
   const refused = name => {
     const parse = grantError(admitted);
     return `secret ${name} is not granted${parse ? ': ' + parse : ''}`;
@@ -358,11 +361,11 @@ export function createSecretFacade(store, admitted, keys) {
       name = String(name); value = String(value);
       allowed(name);
       if (mustLock(admitted, name)) throw unsupported(name);
-      store.set(name, value); keeping(store).delete(name);
+      store.set(name, value, writeCause?.()); keeping(store).delete(name);
     },
     forget(name) {
       effect('store.forget()'); name = String(name); allowed(name);
-      store.set(name, null); keeping(store).delete(name);
+      store.set(name, null, writeCause?.()); keeping(store).delete(name);
     },
     // The name holds the new handle only once the key service has the pair, so a refused write leaves the key it
     // held; a later keepKey, set or forget of the name while the pair is written supersedes it.
@@ -380,7 +383,7 @@ export function createSecretFacade(store, admitted, keys) {
       }
       if (latest.get(key) !== handle) return;
       latest.delete(key);
-      store.set(name, handle);
+      store.set(name, handle, writeCause?.());
     },
     key(name) { if (overlaying.on) return Promise.reject(inOverlay('store.key()')); const handle = seen.get(name); return handle == null ? Promise.resolve(null) : keys().then(service => service.get(handle) ?? null); },
   };

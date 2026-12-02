@@ -669,20 +669,22 @@ export function install(data, rustSources = null, modules = null) {
   const ts = (name, args, store, target, mutation = false, forced, owner = null) => {
     if (!seeded) seed();
     const types = sourceTypes[name], [params, result] = types ?? [[], 'u'];
-    // The store as the module sees it (LLP 1018): a read marks the answer.
-    const seen = createSecretFacade(store, tsGrantSet, kept);
-    // A call that read the store and then threw read it too: its resource is a store reader (LLP 1146 §2.3).
-    threwRead = false; threwClock = false; threwWatches = null;
-    try { return answerWith(name, args, target, mutation, types, params, result, seen, forced, owner); } catch (e) { threwRead = !!seen.read; throw e; }
-  };
-  const answerWith = (name, args, target, mutation, types, params, result, seen, forced, owner) => {
-    // A kept key's work is counted on its answer as an ordinary fetch is (LLP 1016.000 D9).
-    for (const name of ['key', 'keepKey', 'exclusive']) { const op = seen[name]; seen[name] = (...a) => ordinary(() => op(...a)); }
-    asking = target ?? name; watching = name;
-    for (const sources of moduleWatched.values()) sources.delete(name);
     // The cause of the commit that asked it (LLP 1133.002 D12), which a fetch it makes carries (LLP 1133.036 D6).
     const cause = rt.Origin.cause?.() ?? null, origin = cause?.origin ?? rt.Origin.now();
-    const call = answering.call = { stream: null, mutation, forced, owner, name: target ?? name, turn: true, input: mutation && (cause ? cause.input : rt.Origin.input === true), cause, origin, invocation: cause?.owner ?? rt.Invocation?.id ?? 0, watches: new Set() }, target_ = target ?? name;
+    const call = { stream: null, mutation, forced, owner, name: target ?? name, turn: true, input: mutation && (cause ? cause.input : rt.Origin.input === true), cause, origin, invocation: cause?.owner ?? rt.Invocation?.id ?? 0, watches: new Set() };
+    // The store as the module sees it (LLP 1018): a read marks the answer.
+    const seen = createSecretFacade(store, tsGrantSet, kept, () => rt.Origin.join?.(call.ticket?.cause, cause) ?? cause);
+    // A call that read the store and then threw read it too: its resource is a store reader (LLP 1146 §2.3).
+    threwRead = false; threwClock = false; threwWatches = null;
+    try { return answerWith(name, args, types, params, result, seen, call); } catch (e) { threwRead = !!seen.read; throw e; }
+  };
+  const answerWith = (name, args, types, params, result, seen, call) => {
+    const { mutation, name: target_ } = call;
+    // A kept key's work is counted on its answer as an ordinary fetch is (LLP 1016.000 D9).
+    for (const name of ['key', 'keepKey', 'exclusive']) { const op = seen[name]; seen[name] = (...a) => ordinary(() => op(...a)); }
+    asking = target_; watching = name;
+    for (const sources of moduleWatched.values()) sources.delete(name);
+    answering.call = call;
     if (call.origin !== 'app') answering.untraced.add(call);
     // What the source sent goes once the commit that asked it stands: an answer in flight's (a resource's, or a mutation's that
     // answers with a promise) whatever it then answers, a refused commit saying so (LLP 1016.000 D7, amended 2026-10-18).
@@ -770,7 +772,7 @@ export function install(data, rustSources = null, modules = null) {
     const settle = () => { call.settled = true; dropTimers(call); answering.untraced.delete(call); if (entry) rt.Origin.toolCauses?.delete(entry); };
     asking = name;
     let r;
-    try { r = handler(args, createSecretFacade(store, tsGrantSet, kept), storage); }
+    try { r = handler(args, createSecretFacade(store, tsGrantSet, kept, () => cause), storage); }
     catch (error) { settle(); throw error; }
     finally { call.turn = false; asking = ''; answering.call = before; }
     return Promise.resolve(r).finally(settle);

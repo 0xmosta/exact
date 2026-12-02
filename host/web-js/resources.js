@@ -102,15 +102,31 @@ const again = t => {
   // A store write outside a commit asks every store reader again (one whose answer has read the store so far, landed
   // or not), a failed one too, as the runner's commit after a module turn does (LLP 1146 D2): one in flight once its
   // reply lands, marked before that commit's checkpoint so a refusal keeps the mark, and one whose request may never
-  // land (a stream, a long poll, a held fetch) now.
-  lateReaders = () => {
+  // land (a stream, a long poll, a held fetch) now. A reader in flight is kept under `wrote` too, the cause of the
+  // app's own write (null for one with no cause, as another tab's), since its next ask reads what was written (the
+  // runner's `note_kept`).
+  lateReaders = (wrote = null) => {
     for (const r of Resources) {
-      if (reads(r) && r.ticket && !openEnded(r.ticket)) r.ticket.again = { ...r.ticket.again, refresh: true };
-      if (reads(r) && r.landing) r.landing.refresh = true;
+      if (!reads(r)) continue;
+      const t = r.ticket;
+      if (t && !openEnded(t)) {
+        t.again = { ...t.again, refresh: true };
+        if (wrote) {
+          t.cause = Origin.ownedBy(Origin.join(t.cause, wrote), t.cause?.owner ?? 0);
+          if (Origin.has(t.cause, 'tool') || t.cause.backgroundAction) r.askCause = Origin.unowned(t.cause);
+          if (t.again.cause) t.again.cause = Origin.join(t.again.cause, wrote);
+        }
+      }
+      if (r.landing) {
+        r.landing.refresh = true;
+        if (wrote) r.landing.cause = Origin.join(r.landing.cause, wrote);
+      }
     }
   },
+  // An idle reader is asked under the commit's cause; a commit with none (another tab's write) asks it under its last
+  // ask's.
   lateIdle = () => {
-    for (const r of Resources) if (reads(r) && (!r.ticket || openEnded(r.ticket))) R(r, true);
+    for (const r of Resources) if (reads(r) && (!r.ticket || openEnded(r.ticket))) R(r);
   };
 export { lateReaders, lateIdle };
 function sameBytes(a, b) {

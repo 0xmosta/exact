@@ -98,8 +98,9 @@ export let Listener = null,
   FocusQueue = [],
   Flushing = false,
   Rev = 0,
-  // A store write outside a commit (module work, a let-go answer's code) owes a commit of its own (LLP 1146 D2).
-  LateStore = false;
+  // A store write outside a commit (an answer's after an `await`, a let-go answer's code) owes a commit of its own
+  // (LLP 1146 D2): the join of the causes of the writes that commit carries, null while none is owed.
+  LateStoreCause = null;
 const CLEAN = 0,
   CHECK = 1,
   DIRTY = 2;
@@ -1200,7 +1201,9 @@ export const Store = {
     return globalThis.__exactRender ? undefined : this.map.get(k);
   },
   // Outside a render, keeping what is already kept is no write, as the runner's `Store::set`.
-  set(k, v) {
+  // `wrote`: the cause of the answer that writes, from its store facade (admission.js `createSecretFacade`); null
+  // where no answer can be named.
+  set(k, v, wrote = null) {
     if (globalThis.__exactRender) throw new Error("a render's store is empty and refuses writes"); // LLP 1048.000 D9
     const same = v == null ? !this.map.has(k) : this.map.get(k) === v;
     if (v != null && same) return;
@@ -1210,15 +1213,23 @@ export const Store = {
     this.writes.push([k, v]);
     if (Writes) this.dirty = true;
     Rev++;
-    if (!Writes && !LateStore) {
-      LateStore = true;
-      queueMicrotask(() => {
-        LateStore = false;
-        Store.persist();
-        lateReaders();
-        Origin.asNone(() => recommit(lateIdle, 'a store write outside a commit'));
-      });
-    }
+    if (Writes) return;
+    // The runner asks the store's readers again under the cause of the answer that wrote, in its reply's commit or its
+    // let-go continuation's (`reply.rs`, `module_work.rs`). Here data code runs outside every commit and the answer
+    // that wrote is not known for certain, so the commit that follows has what a data-code call made at the write is
+    // admitted under (LLP 1133.023 D7a, "Data code"), joined with `wrote`: never more than the answer whose facade
+    // wrote, and no input. A write no answer made, from a commit with no cause, has none.
+    const cause = !wrote && Origin.current?.none ? Origin.current : Origin.noInput(Origin.join(Origin.dataCause(), wrote));
+    const owed = LateStoreCause;
+    LateStoreCause = Origin.join(owed, cause);
+    if (owed) return;
+    queueMicrotask(() => {
+      const cause = LateStoreCause;
+      LateStoreCause = null;
+      Store.persist();
+      lateReaders(cause.none ? null : cause);
+      Origin.as(cause, () => recommit(lateIdle, 'a store write outside a commit'));
+    });
   }, // kept now, whatever that commit's settlement does; the commit asks the store's readers again
   save() {
     return [new Map(this.map), this.writes.length];
