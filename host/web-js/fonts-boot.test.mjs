@@ -189,8 +189,10 @@ const order = () => {
   const log = (globalThis.__order = []);
   const options = Intl.DateTimeFormat.prototype.resolvedOptions;
   Intl.DateTimeFormat.prototype.resolvedOptions = function () { log.push('intl'); return options.call(this); };
-  const rules = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules');
-  Object.defineProperty(CSSStyleSheet.prototype, 'cssRules', { ...rules, get() { log.push('scan'); return rules.get.call(this); } });
+  // A scan reads each rule's selector (image-pass.js `collect`). A picture with a class asks each sheet only how many
+  // rules it holds, to learn whether the scan still stands.
+  const selector = Object.getOwnPropertyDescriptor(CSSStyleRule.prototype, 'selectorText');
+  Object.defineProperty(CSSStyleRule.prototype, 'selectorText', { ...selector, get() { log.push('scan'); return selector.get.call(this); } });
   const computed = globalThis.getComputedStyle;
   globalThis.getComputedStyle = (e, ...rest) => { if (e.style?.cssText.includes('safe-area')) log.push('probe'); return computed(e, ...rest); };
   const post = scheduler.postTask;
