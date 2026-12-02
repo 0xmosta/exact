@@ -68,7 +68,8 @@ async function withBody(page: Response, request: Request, status: number, type: 
   return new Response(request.method === 'HEAD' ? null : body, { status, headers });
 }
 
-async function answer(request: Request, env: Env, url: URL, canonical: boolean): Promise<Response> {
+async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<string>): Promise<Response> {
+  const canonical = paths.has(url.pathname);
   const asset = (pathname: string) => env.ASSETS.fetch(new Request(new URL(pathname, url), request));
   // 404.md is asked for without the request's headers: its conditions are about the path it named.
   const missing = async (headers: Record<string, string>) =>
@@ -78,7 +79,12 @@ async function answer(request: Request, env: Env, url: URL, canonical: boolean):
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
   if (url.pathname.endsWith('.md')) {
     const file = await env.ASSETS.fetch(request);
-    return file.status === 404 ? missing({}) : file;
+    if (file.status === 404) return missing({});
+    const page = url.pathname === '/index.md' ? '/' : url.pathname.slice(0, -'.md'.length);
+    if (!file.ok || !site.origin || !paths.has(page)) return file;
+    const copy = new Response(file.body, file);
+    copy.headers.append('Link', `<${site.origin}${page}>; rel="canonical"`);
+    return copy;
   }
   // A page's path has no extension; a file's answer does not depend on Accept.
   if (/\.[^/]+$/.test(url.pathname)) return env.ASSETS.fetch(request);
@@ -119,7 +125,7 @@ export default function createWorker(pagePaths: readonly string[]) {
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
       const url = new URL(request.url);
-      const response = await answer(request, env, url, paths.has(url.pathname));
+      const response = await answer(request, env, url, paths);
       // Preview deployments and the project's pages.dev address stay out of search indexes.
       return url.host === HOST ? response : withHeaders(response, response.status, { 'X-Robots-Tag': 'noindex' });
     },

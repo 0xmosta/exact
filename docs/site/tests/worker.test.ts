@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { prefersMarkdown as serverPrefersMarkdown } from '../../../scripts/origin.mjs';
+import { site as siteConfig } from '../constants/site.ts';
 import createWorker, { prefersMarkdown } from '../worker/index.ts';
 
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
@@ -203,6 +204,16 @@ test('files, Markdown URLs, other paths and missing pages ignore an Accept the s
   expect(await get('/.exact/install/', { Accept: 'image/png' })).toMatchObject({ status: 200, body: 'install page' });
   expect(await get('/nope', { Accept: 'image/png' })).toMatchObject({ status: 404, type: HTML['Content-Type'], body: 'not found page' });
   expect(await get('/nope', asksJson)).toMatchObject({ status: 404, type: JSON_TYPE });
+});
+
+test('a page\'s Markdown copy names the page as its canonical URL, and other Markdown files name none', async () => {
+  const link = async (path: string, method = 'GET') => (await worker.fetch(new Request(`https://docs.example.com${path}`, { method }), env)).headers.get('Link');
+  const canonical = (path: string) => (siteConfig.origin ? `<${siteConfig.origin}${path}>; rel="canonical"` : null);
+  for (const method of ['GET', 'HEAD']) {
+    expect(await link('/start.md', method)).toBe(canonical('/start'));
+    expect(await link('/index.md', method)).toBe(canonical('/'));
+  }
+  for (const path of ['/sitemap.md', '/404.md', '/nope.md']) expect([path, await link(path)]).toEqual([path, null]);
 });
 
 test('the worker and the server read Accept alike', () => {
