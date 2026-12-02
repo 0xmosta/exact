@@ -3,13 +3,13 @@
 // group or base (or a group that always ships with it). documents-glue.js (base) importing storage-environment.js (then storage only) left an app with no
 // storage capability without its drops and pastes on the wasm page (the module 404'd; conform's synthetic-file-drag).
 import { expect, test } from 'bun:test';
-import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { webHostFiles } from './app.mjs';
 import { suiteBrowser } from './agent-launch.mjs';
 import { engineTests } from './coverage.mjs';
-import { buildHostGlue, MODULE_PRELUDE, stageHostGlue } from '../host/web-js/glue.mjs';
+import { buildHostGlue, copyBytes, HOST_WEB_GLUE, MODULE_PRELUDE, stageHostGlue } from '../host/web-js/glue.mjs';
 import { glueDeclarations } from '../host/web/tests/glue-fixture.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +26,29 @@ test('staged JS motion glue links its contact policy without the source tree', a
     const { reorderPress } = await import(join(dir, 'motion-glue.js'));
     expect(reorderPress({ pointerType: 'mouse' }).move()).toBe(true);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the JS glue stages from a read-only checkout, and again over its own copies', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-web-read-only-')), web = join(dir, 'root/host/web'), stage = join(dir, 'stage'), tree = join(dir, 'tree');
+  mkdirSync(web, { recursive: true });
+  try {
+    for (const f of HOST_WEB_GLUE) {
+      copyFileSync(join(ROOT, 'host/web', f), join(web, f));
+      chmodSync(join(web, f), 0o444);
+    }
+    chmodSync(web, 0o555);
+    for (let run = 0; run < 2; run++) stageHostGlue(join(dir, 'root'), stage);
+    expect(readFileSync(join(stage, 'input-glue.js'), 'utf8')).toMatch(/\bWASM_HOST = false\b/);
+    // A read-only directory's copy is one a build can write into, copy over and clear.
+    copyBytes(web, tree);
+    writeFileSync(join(tree, 'added.js'), '');
+    copyBytes(web, tree);
+    expect(readdirSync(tree).sort()).toEqual([...HOST_WEB_GLUE, 'added.js'].sort());
+    rmSync(tree, { recursive: true });
+  } finally {
+    chmodSync(web, 0o755);
     rmSync(dir, { recursive: true, force: true });
   }
 });

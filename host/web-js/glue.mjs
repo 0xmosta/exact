@@ -4,7 +4,7 @@
 // the differential driver's headless runtime (semantics/difftest/js/drive.mjs),
 // which lost the bundle when it kept a list of its own (intersect-glue.js,
 // 2026-10-12). The async lane's `difftest-js` inputs read it too.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 
 export const HOST_WEB_GLUE = [
@@ -34,11 +34,27 @@ export function writeFalse(code, file, names) {
   return code;
 }
 
+/** Copy the file or directory at `from` to `to` as files this build wrote: their bytes, never their mode. `cpSync`
+ * keeps the mode, so from a checkout, an app or a bake that a build system holds read-only it leaves files the build
+ * cannot rewrite or copy over, and directories its next run cannot clear. A directory merges into one already at `to`,
+ * and a link is copied as what it names. */
+export function copyBytes(from, to) {
+  if (statSync(from).isDirectory()) {
+    mkdirSync(to, { recursive: true });
+    for (const name of readdirSync(from)) copyBytes(resolve(from, name), resolve(to, name));
+  } else {
+    const bytes = readFileSync(from);
+    mkdirSync(dirname(to), { recursive: true });
+    rmSync(to, { force: true });
+    writeFileSync(to, bytes);
+  }
+}
+
 /** Copy the host/web glue from the repository at `root` into `dir`, the input piece without the wasm host's paths
  * (input-glue.js `WASM_HOST`, LLP 1047.002 D4.1): this runtime hears its own pointers and routes its own links. Nor
  * has it the behaviours `unused` names (input.flag, LLP 1047.002 D4.2). */
 export function stageHostGlue(root, dir, unused = []) {
-  for (const f of HOST_WEB_GLUE) cpSync(resolve(root, 'host/web', f), resolve(dir, f));
+  for (const f of HOST_WEB_GLUE) copyBytes(resolve(root, 'host/web', f), resolve(dir, f));
   const piece = resolve(dir, 'input-glue.js');
   writeFileSync(piece, writeFalse(readFileSync(piece, 'utf8'), 'host/web/input-glue.js', ['WASM_HOST', ...unused]));
 }

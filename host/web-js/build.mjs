@@ -18,7 +18,7 @@ import { installedFileDependencies } from '../../scripts/file-dependencies.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { sourceProvenance } from '../../scripts/install-page.mjs';
 import { createHash } from 'node:crypto';
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync, constants } from 'node:zlib';
@@ -27,7 +27,7 @@ import { copyGpuCache } from './gpu-cache.mjs';
 import { absent, analyze, planRules, rootOf, tokens as pageTokens, written } from './page-style.mjs';
 import { writers } from './writers.mjs';
 import { namesStream } from './stream-names.mjs';
-import { bundleHostModule, localImports, stageHostGlue, writeFalse } from './glue.mjs';
+import { bundleHostModule, copyBytes, localImports, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, inlineScript, languageHead, noopAssetHasher, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
 import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSourceDirs, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, moduleGrants, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
@@ -322,7 +322,7 @@ if (ts && unregistered.length && !captured.facts.exported.includes('draw')) {
 }
 const plan = readFileSync(resolve(gen, 'app.js'), 'utf8'), contentFiles = {}, languages = splitLanguages(plan, contentFiles, out);
 if (!servedFrame) for (const tree of ['assets', 'deck']) copyStaticTreeIfPresent(resolve(appDir, tree), resolve(out, tree));
-if (ts) for (const { name, path, file } of (await import(resolve(root, 'js/bake/src/typescript.mjs'))).capturedAssets(tsStage)) { mkdirSync(dirname(resolve(out, 'assets', name, path)), { recursive: true }); cpSync(file, resolve(out, 'assets', name, path)); }
+if (ts) for (const { name, path, file } of (await import(resolve(root, 'js/bake/src/typescript.mjs'))).capturedAssets(tsStage)) copyBytes(file, resolve(out, 'assets', name, path));
 const assets = servedFrame ? noopAssetHasher() : createAssetHasher(out, contentFiles);
 writeFileSync(resolve(out, 'manifest.json'), JSON.stringify(rewriteManifestAssets(webManifest, assets, siteBase), null, 2) + '\n');
 const runtime = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'request-send.js', 'presence-bindings.js', 'rows.js', 'resource-inspection.js', 'rt-link.js', 'generation-reload.js', 'elements.js', 'editor.js', 'live-time.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'each.js', 'timer-waits.js', 'timer-observations.js', 'budget.js', 'shape.js', 'pointer.js', 'document.js', 'theme-color.js', 'media.js', 'links.js', 'commands.js', 'focus.js', 'backdrop.js', 'persist.js', 'chosen.js', 'modes.js', 'follow.js', 'zoom.js', 'portal.js', 'beat.js', 'regions.js', 'declarations.js', 'said.js', 'held.js', 'uploads.js', 'lower.js'];
@@ -376,9 +376,9 @@ if (!hasGpuArtifacts) {
 // host's own replayer) are drawn by the Rust data module, or by a
 // TypeScript source's `draw` in the page (ts-draw.js, in the same chunk).
 const canvas2d = existsSync(resolve(gen, 'canvas2d.flag'));
-cpSync(resolve(here, 'canvas2d.js'), resolve(gen, 'canvas2d.js'));
+copyBytes(resolve(here, 'canvas2d.js'), resolve(gen, 'canvas2d.js'));
 // An image's pictures in the browser's floating window, loaded on first use (commands.js, LLP 1042 §9).
-cpSync(resolve(here, 'picture-in-picture.js'), resolve(gen, 'picture-in-picture.js'));
+copyBytes(resolve(here, 'picture-in-picture.js'), resolve(gen, 'picture-in-picture.js'));
 // `exactTime`: the runner's reserved source (runner/src/time.rs), answered
 // before the app's, as the web host tells the wasm runner (navigation.js).
 // The whole map: its type strings hold braces, so a source sorted before it
@@ -440,7 +440,7 @@ async function typecheck(checking) {
   if (fixture) files.set(fixture, resolve(realpathSync(appDir), fixture));
   for (const [file, path] of files) {
     mkdirSync(dirname(resolve(stage, file)), { recursive: true });
-    cpSync(path, resolve(stage, file));
+    copyBytes(path, resolve(stage, file));
     if ((file === fixture || /\.(ts|[cm]?js)$/.test(file)) && !file.endsWith('.d.ts')) capturedSettings.set(file, readFileSync(path, 'utf8'));
   }
   writeFileSync(resolve(stage, 'app.contract.d.ts'), declarations);
@@ -558,7 +558,7 @@ let moduleStorage = false, rustGrants = '', rustGrantSet = normalizeGrants('Rust
 if (rustLinked) {
   mkdirSync(resolve(out, 'rust/wasm'), { recursive: true });
   const built = builtModule();
-  cpSync(built, resolve(out, 'rust/wasm/app.module.wasm'));
+  copyBytes(built, resolve(out, 'rust/wasm/app.module.wasm'));
   if (devReload) devLogic.push(['rust', createHash('sha256').update(readFileSync(resolve(out, 'rust/wasm/app.module.wasm'))).digest('hex')]);
   // The module's crates outside the app's directory (a path dependency) are inputs the dev loop watches, as the
   // app's own are (LLP 1153.003 D1.6); exact2's are its own build's.
@@ -818,9 +818,9 @@ const emptyGrantAdmission = () => {
 // entry: a module lives in one chunk, so what only the agent reads from
 // navigation.js (the environment and page observations) or names.js
 // (every slot's type) would otherwise ride in every page's entry module.
-cpSync(resolve(root, 'host/web/frame-messages.js'), resolve(gen, 'frame-messages.js'));
+copyBytes(resolve(root, 'host/web/frame-messages.js'), resolve(gen, 'frame-messages.js'));
 for (const f of ['navigation.js', 'names.js']) {
-  cpSync(resolve(gen, f), resolve(gen, 'agent-' + f));
+  copyBytes(resolve(gen, f), resolve(gen, 'agent-' + f));
   if (appFiles.has(f)) appFiles.add('agent-' + f);
 }
 writeFileSync(resolve(gen, 'agent.js'), localImports(readFileSync(resolve(gen, 'agent.js'), 'utf8').replace("from './names.js'", "from './agent-names.js'").replace("from './navigation.js'", "from './agent-navigation.js'")));
@@ -978,7 +978,7 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   '    wake: viewportMedia.map(([query, holds]) => [query, holds(viewportFacts())]) };',
   '};',
 ].join('\n'));
-cpSync(resolve(here, 'checkpoint.js'), resolve(gen, 'checkpoint.js'));
+copyBytes(resolve(here, 'checkpoint.js'), resolve(gen, 'checkpoint.js'));
 // A release admits no agent mode (LLP 1069.007 D2): every read of `?agent` is
 // guarded by an AGENT_ADMITTED its file declares, written false here, as
 // host/web/build.mjs gates the wasm host's. Lazy host modules pass through the
@@ -1339,7 +1339,7 @@ if (production && !opt('--plan')) {
   const bake = dirname(resolve(opt('--plan')));
   const links = readFileSync(resolve(bake, 'index.html'), 'utf8').match(/^<(?:link rel="(?:alternate|manifest)"|meta name="theme-color")[^>]*>$/gm) ?? [];
   writeFileSync(resolve(out, 'index.html'), readFileSync(resolve(out, 'index.html'), 'utf8').replace(/(<meta name="viewport"[^>]*>\n)/, `$1${links.map(l => l + '\n').join('')}`)); // its `<html lang>` is already the manifest's, as the bake's is
-  for (const f of ['exact.json', 'assets.json', 'manifest.json', 'robots.txt', 'sitemap.xml', '.well-known', '.exact', 'rust', 'plans', 'activities']) if (existsSync(resolve(bake, f))) cpSync(resolve(bake, f), resolve(out, f), { recursive: true });
+  for (const f of ['exact.json', 'assets.json', 'manifest.json', 'robots.txt', 'sitemap.xml', '.well-known', '.exact', 'rust', 'plans', 'activities']) if (existsSync(resolve(bake, f))) copyBytes(resolve(bake, f), resolve(out, f));
   if (existsSync(resolve(out, 'manifest.json'))) writeFileSync(resolve(out, 'manifest.json'), JSON.stringify(rewriteManifestAssets(JSON.parse(readFileSync(resolve(out, 'manifest.json'), 'utf8')), assets, siteBase), null, 2) + '\n');
   // What the envelope names beside the plan and assets, for a native client
   // following the page's link (LLP 1023 D1): the Rust module's files (above,
@@ -1350,7 +1350,7 @@ if (production && !opt('--plan')) {
     mkdirSync(resolve(out, 'module'), { recursive: true });
     for (const card of Object.values(envelope.module)) {
       const name = card.url.replace(/^\.\//, '');
-      cpSync(resolve(bake, name), resolve(out, 'module', name));
+      copyBytes(resolve(bake, name), resolve(out, 'module', name));
       card.url = `./module/${name}`;
     }
     writeFileSync(resolve(out, 'exact.json'), JSON.stringify(envelope) + '\n');
@@ -1359,7 +1359,7 @@ if (production && !opt('--plan')) {
 // The web's auth callback page (host/web/build.mjs does the same for the wasm target).
 if (auth) {
   mkdirSync(resolve(out, '.exact/auth'), { recursive: true });
-  cpSync(resolve(root, 'host/web/auth-callback.html'), resolve(out, '.exact/auth/callback'));
+  copyBytes(resolve(root, 'host/web/auth-callback.html'), resolve(out, '.exact/auth/callback'));
   writeFileSync(resolve(out, '.exact/auth/callback.js'), hostCopy('host/web/auth-callback.js'));
   const { authClientMetadata } = await import('../../scripts/app.mjs');
   const callbacks = tsGrantSet.entries.map(([, source]) => source).filter(l => l.startsWith('auth.callback ')).map(l => trimGrant(l.slice(14)));
@@ -1381,7 +1381,7 @@ if (!(production && opt('--plan'))) {
 if (gpuLazy) writeLazyModules(gpuLazy);
 if (pageModules) {
   const modules = resolve(out, 'modules');
-  cpSync(moduleDirectory(appDir, 'web'), modules, { recursive: true });
+  copyBytes(moduleDirectory(appDir, 'web'), modules);
   // The artifact may import helpers or load data at stable URLs. Hash the copied tree the page loads.
   if (devReload) {
     const files = [];
@@ -1400,12 +1400,12 @@ if (servedFrame) await recordFrameAssets(gen, appDir, manifest, rustLinked && bu
 if (devReload) writeFileSync(resolve(out, '.exact-dev-logic.json'), JSON.stringify({ version: 1, modules: devLogic.sort(([a], [b]) => a.localeCompare(b)) }) + '\n');
 if (storageLazy) writeLazyModules(storageLazy);
 // The plan beside the pages: a render server (either renderer) reads it.
-cpSync(opt('--plan') ? resolve(opt('--plan')) : resolve(gen, 'app.plan'), resolve(out, 'app.plan'));
+copyBytes(opt('--plan') ? resolve(opt('--plan')) : resolve(gen, 'app.plan'), resolve(out, 'app.plan'));
 writeFileSync(resolve(out, 'app.version.json'), JSON.stringify(version) + '\n');
 // A development build's source map for that plan, for the agent driver only
 // (LLP 1012.001.000 D6): never in a production build, never a stale one.
 rmSync(resolve(out, 'app.plan.map.json'), { force: true });
-if (!production && !opt('--plan') && existsSync(resolve(gen, 'app.plan.map.json'))) cpSync(resolve(gen, 'app.plan.map.json'), resolve(out, 'app.plan.map.json'));
+if (!production && !opt('--plan') && existsSync(resolve(gen, 'app.plan.map.json'))) copyBytes(resolve(gen, 'app.plan.map.json'), resolve(out, 'app.plan.map.json'));
 // The install pages and their data (LLP 1030.003 D6a), as the wasm build
 // writes them (a release over a bake carries its bake's, above). The build is
 // named by the program's bytes: the plan and the page's module.
@@ -1435,7 +1435,7 @@ const pages = JSON.parse(readFileSync(resolve(gen, 'pages.json'), 'utf8'));
 // serves for a route with no page of its own, and what a page is composed
 // over (a render server's, too). And the route table a host serves by
 // (LLP 1153 D3: host/web/serve.mjs `buildTreeFile` applies it).
-cpSync(resolve(out, 'index.html'), resolve(out, 'shell.html'));
+copyBytes(resolve(out, 'index.html'), resolve(out, 'shell.html'));
 const routes = planRoutes.map(({ name, pattern, render, notfound }) => ({ name, pattern, render, notfound }));
 // And the files named by their content, which a host may keep for good (LLP 1153.004 D4, D6).
 writeFileSync(resolve(out, 'routes.json'), JSON.stringify({ ...(siteBase === '/' ? {} : { base: siteBase }), origin: renderOrigin, routes, files: contentFiles, ...(mediaHashes ? { mediaAssets: mediaHashes } : {}) }, null, 2) + '\n');

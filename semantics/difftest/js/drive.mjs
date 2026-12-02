@@ -14,12 +14,12 @@
 // case: {lines} (the observation), {outside} (exact-web-js refused the
 // program: outside the JS target) or {error} (the driver failed).
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { createCSS, createDocument } from '../../../host/web-js/dom.js';
-import { bundleHostModule, driverRuntime, localImports } from '../../../host/web-js/glue.mjs';
+import { bundleHostModule, copyBytes, driverRuntime, localImports } from '../../../host/web-js/glue.mjs';
 import { stageHostHelpers } from '../../../host/web/tests/stand-ins.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -182,7 +182,7 @@ async function runtime(dir) {
   for (const f of driverRuntime(root)) {
     if (f.startsWith('host/web/navigation/') || ['host/web/navigation.js', 'host/web/grant-admission.js'].includes(f)) continue;
     if (f.startsWith('host/web-js/')) writeFileSync(resolve(dir, basename(f)), localImports(readFileSync(resolve(root, f), 'utf8')));
-    else cpSync(resolve(root, f), resolve(dir, basename(f)));
+    else copyBytes(resolve(root, f), resolve(dir, basename(f)));
   }
   stageHostHelpers(dir);
   writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true }));
