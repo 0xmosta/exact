@@ -254,7 +254,9 @@ final class NavigationBackIOSTests: XCTestCase {
         }
         let columns = try XCTUnwrap(navHost.split)
         let listRoot = try XCTUnwrap(columns.list.stackRoutes.first as? RouteController)
-        XCTAssertNil(listRoot.navigationItem.backButtonTitle, "empty detail stack leaves list root Back default")
+        // A vertical bar's Back is named only by `backButtonTitle`, so there the host fills it from the route's heading (`BackHistory`)
+        let unauthored: String? = columns.list.traitCollection.placesVerticalBar ? "Library" : nil
+        XCTAssertEqual(listRoot.navigationItem.backButtonTitle, unauthored, "empty detail stack leaves list root Back default")
 
         session.presenter.press(try XCTUnwrap(node("open-split-detail")).id)
         until("detail pushed in collapsed split") {
@@ -265,7 +267,7 @@ final class NavigationBackIOSTests: XCTestCase {
 
         let detail = try XCTUnwrap(columns.detailRoutes.first)
         XCTAssertEqual(listRoot.navigationItem.backButtonDisplayMode, .default)
-        XCTAssertEqual(listRoot.navigationItem.backButtonTitle, "Library")
+        XCTAssertEqual(listRoot.navigationItem.backButtonTitle, "Shelves")
         XCTAssertEqual(detail.navigationItem.backAction?.identifier, NavigationHost.exactBackActionID)
         XCTAssertEqual(detail.navigationItem.leftBarButtonItems?.count, 1, "detail leading item stays intact")
         XCTAssertEqual(detail.navigationItem.rightBarButtonItems?.count, 1, "detail trailing item stays intact")
@@ -284,7 +286,7 @@ final class NavigationBackIOSTests: XCTestCase {
         XCTAssertEqual(detail.navigationItem.leftBarButtonItems?.count, 1)
         XCTAssertEqual(detail.navigationItem.rightBarButtonItems?.count, 1)
 
-        // Confirming Leave pops detail cleanly and clears both the list root's projected Back and detail's backAction.
+        // Confirming Leave pops detail cleanly, takes the detail's Back title off the list root and clears detail's backAction.
         session.presenter.press(try XCTUnwrap(node("confirm-leave")).id)
         until("collapsed split detail popped and list root Back cleared") {
             columns.shown.count == 1 && !columns.nested && !columns.showsDetail && session.presenter.menus.confirmation == nil
@@ -293,7 +295,7 @@ final class NavigationBackIOSTests: XCTestCase {
         }
         XCTAssertEqual(stateInt(session, "leaves"), 1, "confirmed split leave must not double-invoke leaveSession")
         XCTAssertEqual(listRoot.navigationItem.backButtonDisplayMode, .default)
-        XCTAssertNil(listRoot.navigationItem.backButtonTitle, "clearing detail stack must reset list root Back title")
+        XCTAssertEqual(listRoot.navigationItem.backButtonTitle, unauthored, "clearing detail stack must reset list root Back title")
         XCTAssertNil(detail.navigationItem.backAction, "popped detail must clear Exact's backAction once unnested")
     }
 }

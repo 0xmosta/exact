@@ -253,10 +253,14 @@ final class AgentBarPointerIOSTests: XCTestCase {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "search and subtitle segments are placed by a scene's bar") }
         let session = try fixture("EXACT_SEARCH_SCOPE_PLAN")
         try node(session, "app").handlers.formUnion(["pointerdown", "pointerup"])
-        let inBar = UIDevice.current.userInterfaceIdiom == .phone
-        try assertVisibleSegmentPoint(session, "filter-mine", inBar: inBar)
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let route = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation?.topViewController as? RouteController)
+        // Under an iPhone Duo's vertical bar a search's filter stays the page's, with no scope bar (LLP 1134, amended)
+        try assertVisibleSegmentPoint(session, "filter-mine", inBar: phone && !route.traitCollection.placesVerticalBar)
         session.presenter.press(try node(session, "pick-plain").id)
-        try assertVisibleSegmentPoint(session, "filter-done", inBar: inBar)
+        // The scope bar, which has the same segments, goes with the search
+        until { route.search == nil }
+        try assertVisibleSegmentPoint(session, "filter-done", inBar: phone)
     }
 
     /// LLP 1141.004 D3: a hosted item is the element's own view in the bar, so

@@ -50,7 +50,7 @@ component SplitBackGuard
             header display="flex" align-items="center" padding="8px 16px" gap=8
               button id="back" press=leaveSession testId="split-back" aria-label="Back to Library"
                 if backTitled
-                  text "Library"
+                  text "Shelves"
                 else
                   image "symbol:back"
               button press=noop testId="split-lead"
