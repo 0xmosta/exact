@@ -328,6 +328,11 @@ test.skipIf(process.platform !== 'darwin')('a simulator build repacks onto a sim
     expect(granted['application-identifier']).toBe(`SIMULATORX.${id}.other`);
     expect(granted['keychain-access-groups']).toEqual([`SIMULATORX.${id}.other`, `${id}.other`]);
     expect(linked(otherBundle)).not.toContain(`>${id}<`);
+    // Nor its debug map: a base's names the objects under its own app's build directory, which a full build of this app
+    // does not, so the base is built without one and the repack is the full build's executable but for what it fits.
+    expect(readFileSync(resolve(otherBundle, executable)).includes(`/${id}/ios-simulator/`)).toBe(false);
+    const symbols = spawnSync('nm', ['-ap', resolve(otherBundle, executable)], { encoding: 'utf8', maxBuffer: 1 << 30 });
+    expect(symbols.status, symbols.stderr).toBe(0); expect(symbols.stdout).not.toMatch(/ OSO /);
     expect(spawnSync('codesign', ['--verify', '--strict', otherBundle]).status).toBe(0);
     // The sample host (build.mjs --host: ExactHostIOS.app, <id>.host) holds the app's plan, and is not the app.
     const hostStage = resolve(dir, 'host-stage'), host = resolve(dir, 'host.ipa');

@@ -1243,10 +1243,10 @@ async function main(args, lockHeld = false) {
       const executable = p === 'ExactClip' ? clipBin : resolve(binDir, p === product ? paths.executable : p);
       copyFileSync(resolve(swiftBinDir, p), executable);
       if (recordedMinimum) recordMinimumOS(executable, recordedMinimum);
-      // A development device archive ships no dSYM, and its debug map (the stabs naming each object it was linked
-      // from) holds paths under the app's build directory, which name the app. They go after the link: a per-app
-      // -oso_prefix in the link made SwiftPM compile the scratch again for every app (expo/exact-build#177).
-      const debugMap = device && args.includes('--development') ? read('strip', ['-S', executable]) : null;
+      // A development device archive, or a simulator repack base installed elsewhere, ships no debug map (the stabs naming
+      // each object it was linked from, under the app's build directory, which names the app): a repack keeps its base's.
+      // Stripped after the link: a per-app -oso_prefix in the link made SwiftPM compile the scratch again for every app.
+      const debugMap = (device ? args.includes('--development') : repackable && args.includes('--no-install')) ? read('strip', ['-S', executable]) : null;
       if (debugMap && debugMap.status !== 0) throw new Error(`host/apple: strip -S ${executable} failed: ${debugMap.stderr || debugMap.error?.message || debugMap.status}`);
       if (linkedPlan && !shared && reservesPlan()) fitReservedPlan(executable, linkedPlan.dir);
       if (entitled && reservesPlan()) fitEntitlements(executable, entitled); // sized as an unreserved link sizes it
