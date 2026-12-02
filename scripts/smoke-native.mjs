@@ -567,7 +567,7 @@ export async function nativeSmoke({ host, open, check: record, webDist, shots, d
       check(tap.delivery === 'platform' && (await d.state()).keyboard?.visible,
         `${host} native: a real header search tap focuses UIKit's search field: ${JSON.stringify(tap)}`);
       await d.type('header-search', 'fixture');
-      check(byTestId(await d.tree(), 'header-search')?.props.value === 'fixture', `${host} native: the projected search hears typing`);
+      check(byTestId(await d.tree(), 'header-search')?.props.value === 'fixture' && (await d.state()).slots?.query === 'fixture', `${host} native: the projected search hears typing`);
     } catch (error) { check(false, `${host} native: header search: ${error.message}`); }
     finally { await d.close(); }
   }

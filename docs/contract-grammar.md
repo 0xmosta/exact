@@ -1558,7 +1558,9 @@ without moving the clock); a timer fires when the clock reaches or passes its ti
 to a motion's end.
 `expect text` reads the node's text, else a control's value (a `select`'s chosen
 value, not its options), else its descendants' text in order (a button's label),
-else a field's value. `expect state name.field` reads a field of a record at any
+else a field's value: the text in its editor, which is not its bound `value`
+after an edit its `input` action did not assign.
+`expect state name.field` reads a field of a record at any
 depth, and `name.0` a list index (a whole number from 0); a missing field fails
 naming the fields there. The expected value uses the expression grammar's literals:
 numbers, including negatives (`== -3`), strings, bools, `none`, `some(literal)`,

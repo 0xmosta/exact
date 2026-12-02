@@ -653,14 +653,15 @@ extension NodeView {
         #endif
     }
 
-    /// The field's value as its editor holds it.
-    var fieldText: String {
+    /// The field's value as its editor holds it; nil where no editor stands for the node.
+    var editorText: String? {
         #if os(macOS)
-        textArea?.string ?? field?.stringValue ?? ""
+        textArea?.string ?? field?.stringValue
         #else
-        textArea?.text ?? selectionField?.text ?? ""
+        textArea?.text ?? selectionField?.text
         #endif
     }
+    var fieldText: String { editorText ?? "" }
 
     #if os(macOS)
     /// The text view whose selection is the field's: a textarea's own, an

@@ -291,6 +291,7 @@ extension Agent {
         guard let d = session.agent("{\"op\":\"node\",\"id\":\(id),\"plan\":\(includePlan)}").data(using: .utf8),
               var node = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return ["error": "node #\(id): unreadable"] }
         if let e = node["error"] { return ["error": e] }
+        node = editorValued(node)
         if let flat = flatLayout(node) { reply["node"] = flat; return reply }
         MainActor.assumeIsolated { if let held = HeldState.rows(for: UInt32(id), in: presenter) { node["held"] = held } } // what is held on it (LLP 1122 D8)
         if let leaf, let parent = presenter.flats.host(of: leaf.id), let frame = presenter.flats.frameInHost(leaf.id) {
@@ -1261,7 +1262,7 @@ extension Agent {
                     #endif
                 }
             }
-            return ["typed": Int(v.id), "key": key, "value": Agent.shownValue(v.textArea?.text ?? v.field?.text ?? "", of: v), "delivery": "recognized"]
+            return ["typed": Int(v.id), "key": key, "value": Agent.shownValue(v.fieldText, of: v), "delivery": "recognized"]
         }
         if let f = v.textArea {
             f.becomeFirstResponder()

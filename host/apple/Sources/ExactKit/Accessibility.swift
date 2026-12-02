@@ -1406,7 +1406,7 @@ extension Agent {
         let unshown = presenter.navigation.unshownByBar()
         #endif
         reply["nodes"] = (reply["nodes"] as? [[String: Any]] ?? []).map { row in
-            var row = row
+            var row = editorValued(row)
             if let id = row["id"] as? Int, let node = presenter.views[UInt32(id)] {
                 row["focused"] = focus == id
                 if row["type"] as? String == "NativeView" {

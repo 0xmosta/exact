@@ -811,7 +811,13 @@ enum AttachRead {
             return session.agent(json)
         }
         switch request {
-        case let .runner(object): return AttachRequest.splice(id, ask(object))
+        case let .runner(object):
+            let reply = ask(object)
+            // A tree's fields read their editors (`Agent.editorValued`), as an attached `layout` does.
+            guard object["op"] as? String == "tree", var tree = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any],
+                  let nodes = tree["nodes"] as? [[String: Any]] else { return AttachRequest.splice(id, reply) }
+            tree["nodes"] = nodes.map(Agent(session: session).editorValued)
+            return AttachRequest.raw(id, tree)
         case let .state(object):
             // The runner masks every value a live password field holds (`reveal` is never sent).
             var reply = ask(object)

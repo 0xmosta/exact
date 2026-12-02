@@ -647,9 +647,21 @@ public final class Agent {
 
     /// A field's value as a reply shows it: a password's, when not
     /// empty, is a fixed mark whatever its length — the runner's
-    /// `agent::MASKED`, which its tree already shows.
+    /// `agent::MASKED`, by its rule (`agent::shown_value`).
     static func shownValue(_ value: String, of v: NodeView) -> String {
-        v.props["type"] == "password" && !value.isEmpty ? "•••" : value
+        v.props["type"] == "password" && v.kind != "textarea" && !value.isEmpty ? "•••" : value
+    }
+
+    /// A field's or a text area's row with its editor's text as its `value`,
+    /// marked text included, as the web's tree reads `input.value` (LLP
+    /// 1069.001 D4). The runner's row has the bound value, which is not what
+    /// the field shows after an edit its `input` action did not assign.
+    func editorValued(_ row: [String: Any]) -> [String: Any] {
+        guard row["type"] as? String == "TextInput", let id = row["id"] as? Int, let v = presenter.views[UInt32(id)], let text = v.editorText else { return row }
+        var row = row, props = row["props"] as? [String: Any] ?? [:]
+        props["value"] = Agent.shownValue(text, of: v)
+        row["props"] = props
+        return row
     }
 
     /// The refusal of `op` where its platform path is private API, which only
