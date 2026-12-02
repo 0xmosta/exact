@@ -102,6 +102,9 @@ internal fun <T> removedOnFailure(file: File, body: () -> T): T = try {
     throw e
 }
 
+/** How a written image is hashed for `lastWrite`; a test makes it fail. */
+internal var imageHash: (File) -> String = ::sha256
+
 private fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     FileInputStream(file).use { input ->
@@ -255,7 +258,7 @@ internal class Writer(private val context: ExtensionContext) {
                     Files.removeTree(clip.file)
                     throw Refusal("UnknownError", "could not store the clipboard image")
                 }
-                return removedOnFailure(clip.file) { Png(clip, width, height, clip.file.length(), sha256(clip.file)) }
+                return removedOnFailure(clip.file) { Png(clip, width, height, clip.file.length(), imageHash(clip.file)) }
             } finally {
                 png.delete()
             }

@@ -246,13 +246,19 @@ class AndroidPngWriteTest {
     }
 
     @Test fun anImageRenamedIntoPlaceButNotPublishedIsRemoved() {
-        val file = File(activity.cacheDir, "renamed.png").also { it.writeBytes(byteArrayOf(1)) }
-        try { removedOnFailure(file) { throw java.io.IOException("the hash could not read it") }; throw AssertionError("no failure") }
-        catch (_: java.io.IOException) {}
-        assertFalse(file.exists())
-        val kept = File(activity.cacheDir, "kept.png").also { it.writeBytes(byteArrayOf(1)) }
-        assertEquals(1L, removedOnFailure(kept) { kept.length() })
-        assertTrue(kept.exists())
+        call("write", JSONObject().put("image/png", bytes(RED)))
+        val first = clipUri()!!
+        val hash = imageHash
+        imageHash = { throw java.io.IOException("the hash could not read it") }
+        try {
+            val answer = call("write", JSONObject().put("image/png", bytes(APNG)))
+            assertEquals("UnknownError", answer.getString("error"))
+        } finally {
+            imageHash = hash
+        }
+        // The renamed PNG is gone; the clip and its image are the earlier write's.
+        assertEquals(first, clipUri())
+        assertEquals(listOf(first.lastPathSegment), copies())
     }
 
     @Test fun contractCopyTextRemovesAnImageItReplaced() {
