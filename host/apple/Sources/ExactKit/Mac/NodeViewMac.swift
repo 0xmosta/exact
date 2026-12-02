@@ -732,9 +732,11 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     /// Whether any colour on this node is a pair — what says an appearance
-    /// change is something to this view rather than nothing.
+    /// change is something to this view rather than nothing. A paragraph
+    /// with no `text_color` row counts: its ink is the canvas text's (`paragraphSpec`).
     var hasSchemeColor: Bool {
         style.values.contains { $0.isSchemeColor || $0.isSchemeGradient || $0.containsSystemColor }
+            || (isParagraph && (style["text_color"] ?? .null) == .null)
     }
 
     /// Cached text and colours assigned outside a draw must be resolved again.
