@@ -79,6 +79,18 @@ test('announcements coalesce until the host drains and retired generations canno
   expect(heard).toEqual(['meter', 'connectivity', 'current']);
 });
 
+test('a session takes the connection a rendered page made before its runtime, and the topics announced since', async () => {
+  let connects = 0;
+  const heard = [];
+  const h = host({ connect() { connects++; } });
+  // What web-js/capture.js leaves once it has connected the module.
+  h.exact.nativeTopics = new Set(['meter']);
+  const page = await h.exact.pageNative(true, { changed: topic => heard.push(topic), ready: () => true, generation: () => 1 });
+  h.exact.nativeChanged('connectivity');
+  page.drain();
+  expect([connects, heard, h.exact.nativeTopics.size]).toEqual([0, ['meter', 'connectivity'], 0]);
+});
+
 test('the page loader clears its rejected cache and activation connects without a request', async () => {
   const glue = readFileSync(new URL('./glue.js', import.meta.url), 'utf8');
   const loaderSource = glueDeclarations(glue, ['loadPageNative']);

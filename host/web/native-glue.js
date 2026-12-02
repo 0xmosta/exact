@@ -188,12 +188,21 @@ globalThis.exact.pageNative = async (present, { changed, ready, generation, agen
     const pending = [...topics]; topics.clear();
     for (const [topic, owner] of pending) if (owner === generation()) changed(topic);
   }
-  module.connect?.({ agent, now, changed(topic) {
+  const announce = (topic) => {
     topics.set(String(topic), generation());
     // Like the native host's wake: enqueue during the producer's turn and
     // drain once on the host's next turn, one commit per distinct topic.
     if (scheduled === null) scheduled = setTimeout(drain, 0);
-  } });
+  };
+  // A rendered JavaScript page connects the module before its runtime loads
+  // (web-js/capture.js), so `connect` runs once for the page: the session
+  // takes that connection, and first the topics announced before it.
+  const early = globalThis.exact.nativeTopics;
+  if (early) {
+    globalThis.exact.nativeChanged = announce;
+    for (const topic of early) announce(topic);
+    early.clear();
+  } else module.connect?.({ agent, now, changed: announce });
   const decoder = new TextDecoder();
   return {
     drain,

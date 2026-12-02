@@ -209,7 +209,9 @@ fn disable_manifest_theme_colors(html: &str) -> String {
 /// press that comes first; and, in a development build, whose head says it
 /// admits agent mode (`<meta name="exact-agent">`, LLP 1069.007 D2), every
 /// page's once the document is parsed where the query asks for agent mode
-/// (`agent` alone or `agent=1`).
+/// (`agent` alone or `agent=1`). Once the browser is idle after first paint
+/// it also loads the page module the head names (`<meta name="exact-native">`,
+/// LLP 1067 D5) and calls its `connect`, on every page not under the agent.
 pub fn capture_js() -> &'static str {
     concat!(
         include_str!("../../web/scheme.js"),
