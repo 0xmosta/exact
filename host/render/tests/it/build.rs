@@ -191,3 +191,53 @@ component App
     );
     assert_eq!(format!("{status:?}"), format!("{:?}", ExitCode::FAILURE));
 }
+
+/// A page made at build is every reader's, whenever it was built, so its render's clock reads zero, as a launch's does:
+/// the document and checkpoint hold no build time, and two builds write the same bytes. A request's page is rendered at
+/// the server's date (LLP 1048.000 D5).
+#[test]
+fn a_build_page_holds_no_build_time() {
+    let plan = contract::compile(
+        r#"
+routes nav
+  home "/" render=build
+  live "/live" render=request
+
+component App
+  state at = performanceNow()
+  view
+    text `at ${at}`
+"#,
+    )
+    .unwrap()
+    .encode();
+    let lines = |args: &[&str]| {
+        let mut out = Vec::new();
+        let args = args.iter().map(|arg| (*arg).to_owned());
+        let status = exact_render::main_with(&plan, Notes::default, args, &mut out);
+        assert_eq!(format!("{status:?}"), format!("{:?}", ExitCode::SUCCESS));
+        String::from_utf8(out).unwrap()
+    };
+    let built = lines(&["--build"]);
+    let page: serde_json::Value = serde_json::from_str(built.trim_end()).unwrap();
+    assert_eq!(page["location"], "/");
+    let time = |page: &serde_json::Value| {
+        let checkpoint: serde_json::Value =
+            serde_json::from_str(page["checkpoint"].as_str().unwrap()).unwrap();
+        checkpoint["time"].as_f64().unwrap()
+    };
+    assert_eq!(time(&page), 0.0);
+    assert!(page["root"].as_str().unwrap().contains("at 0<"), "{page}");
+    assert_eq!(lines(&["--build"]), built);
+    // A build route's location named on the command line is the same page
+    assert_eq!(lines(&["/"]), built);
+    // Under `--build` every location named is a page the build keeps
+    let kept = lines(&["--build", "/live"]);
+    let kept: serde_json::Value = serde_json::from_str(kept.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        (kept["location"].as_str(), time(&kept)),
+        (Some("/live"), 0.0)
+    );
+    let live: serde_json::Value = serde_json::from_str(&lines(&["/live"])).unwrap();
+    assert!(time(&live) > 1.7e12, "{live}");
+}

@@ -22,7 +22,9 @@ use super::*;
 /// `--build` renders every location the plan declares `render=build`
 /// (`exact_web::document::build_locations`) and every page a build route's
 /// `pages=` source lists, and refuses a page whose render drew randomness:
-/// its line holds an `error` naming its route instead (LLP 1048.000 D7).
+/// its line holds an `error` naming its route instead (LLP 1048.000 D7). A
+/// build's pages, and a `render=build` route's wherever it is named, are
+/// rendered at clock zero: an unchanged page is the same bytes in every build.
 /// `baked` is the app's own plan; the web build passes the one it extracted
 /// from the shipped wasm instead. `data` makes the app's source: a fresh one
 /// for each render (two per render, D6), for each enumeration, and for the
@@ -278,6 +280,11 @@ pub fn main_with<D: DataSource + 'static>(
             continue;
         }
         let ids = if js { Ids::Any } else { Ids::Runtime };
+        // @ref LLP 1048.000 D5, D7 — a page the build keeps is every reader's, whenever it was built: its clock reads
+        // zero, as a launch's does, so its document and checkpoint hold no build time. Any other page is a request's,
+        // rendered at this machine's date.
+        let kept = build || route.is_some_and(|r| r.render == RenderPolicy::Build);
+        let now_ms = if kept { 0.0 } else { render_time() };
         let rendered = render_with_faults_at(
             &decoded,
             &data,
@@ -287,7 +294,7 @@ pub fn main_with<D: DataSource + 'static>(
             deadline,
             ids,
             Projection::Kernel,
-            render_time(),
+            now_ms,
             &delivery,
             None,
             active_tables,
