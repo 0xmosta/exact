@@ -54,16 +54,44 @@ export function exactBuildReason(env = process.env, os = process.platform, run =
   return `this machine has no iOS build of its own (${os === 'darwin' ? 'no Xcode' : os === 'linux' ? 'no Xcode or Apple cross SDK' : 'iOS builds need macOS or Linux'})`;
 }
 
-/** A request to the service; a 429 or 503 is retried after its Retry-After, for up to ten minutes. Redirects are
- *  refused, so the token goes nowhere else. Throws the service's error, with the status as `status`. */
+/** A request to the service; a 429 or 503 is retried after its Retry-After, for up to ten minutes. While the server
+ *  restarts (a deploy: about 10 s), the connection is refused, or its proxy answers 502, or 503 with no Retry-After.
+ *  Those are retried every 2 s for up to two minutes: a refused connection for any request, and for a GET a 502, a 503
+ *  with no Retry-After, a 504 or a connection that drops before the whole answer arrived. A POST is not sent again
+ *  after any of those: the server may have taken it before it failed, and a second POST /build is a second build.
+ *  Redirects are refused, so the token goes nowhere else. Throws the service's error, with the status as `status`. */
 async function call(base, path, { token, body, type, say, encoding } = {}) {
-  const giveUp = Date.now() + 600_000;
+  const giveUp = Date.now() + 600_000, read = body === undefined;
+  let restartEnds;
+  const restarting = async (why) => {
+    restartEnds ??= Math.min(Date.now() + 120_000, giveUp);
+    if (Date.now() + 2000 >= restartEnds) return false;
+    say?.(`share: endpoint is unreachable (${why}); retrying in 2 s`);
+    await Bun.sleep(2000);
+    return true;
+  };
   for (;;) {
-    const response = await fetch(base + path, {
-      method: body === undefined ? 'GET' : 'POST', body, redirect: 'error', signal: AbortSignal.timeout(60_000),
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(type ? { 'Content-Type': type } : {}), ...(encoding ? { 'Content-Encoding': encoding } : {}) },
-    });
+    let response;
+    try {
+      response = await fetch(base + path, {
+        method: read ? 'GET' : 'POST', body, redirect: 'error', signal: AbortSignal.timeout(60_000),
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(type ? { 'Content-Type': type } : {}), ...(encoding ? { 'Content-Encoding': encoding } : {}) },
+      });
+      // A GET's body is read here, so a connection that drops partway through it is retried as one that drops before the
+      // answer. A POST's answer is read by its caller and never retried.
+      if (read && response.ok) response = new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
+    } catch (error) {
+      // Bun puts the system error's code on the error, Node's fetch on its cause. Bun on macOS names a refused
+      // connection ConnectionRefused.
+      const raw = error.code ?? error.cause?.code, code = raw === 'ConnectionRefused' ? 'ECONNREFUSED' : raw;
+      if ((code === 'ECONNREFUSED' || (read && code === 'ECONNRESET')) && await restarting(code)) continue;
+      throw error;
+    }
     const wait = Number(response.headers.get('retry-after'));
+    if (read && (response.status === 502 || (response.status === 503 && !wait) || response.status === 504) && await restarting(response.status)) {
+      await response.body?.cancel();
+      continue;
+    }
     if ([429, 503].includes(response.status) && wait > 0 && Date.now() + wait * 1000 < giveUp) {
       const said = await response.json().catch(() => ({}));
       // A spent worker-time budget frees in hours: say when instead of waiting.

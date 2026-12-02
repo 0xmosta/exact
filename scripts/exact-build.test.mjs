@@ -2,6 +2,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -217,3 +218,103 @@ test('sdkSource rejects option-like or refspec upstream values and buildIpa reje
     expect(seen.every((line) => line.startsWith('GET /subpath/sdk?') || line.startsWith('POST /subpath/build?'))).toBe(true);
   } finally { server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 });
+
+// A deploy restarts the server: for a few seconds nothing listens, then the old process refuses new builds with
+// Retry-After and its proxy answers 502, or 503 with no Retry-After. A build started then goes through. A POST answered
+// 502, 503 with no Retry-After or 504, or whose connection dropped, may have reached the server: it is never sent twice.
+test('buildIpa rides out a server restart, and never sends a POST again unless it was refused or told when to retry', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-build-restart-'));
+  const git = (cwd, ...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-C', cwd, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+  const servers = [];
+  try {
+    const checkout = resolve(dir, 'checkout'), appDir = resolve(dir, 'app'), ipa = new Uint8Array([0x50, 0x4b, 3, 4, 7]);
+    mkdirSync(checkout); git(checkout, 'init', '-q');
+    writeFileSync(resolve(checkout, 'sdk.txt'), 'one\n');
+    git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'one');
+    mkdirSync(resolve(appDir, '.exact'), { recursive: true }); writeFileSync(resolve(appDir, 'app.contract'), 'component App\n  view\n    text "ok"\n');
+    const free = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+    const run = (port, said) => {
+      const base = `http://127.0.0.1:${port}`, env = { HOME: dir, EXACT_BUILD_URL: base };
+      writeFileSync(resolve(dir, `.exact-build-token-${new Bun.CryptoHasher('sha256').update(base).digest('hex').slice(0, 16)}`), 't'.repeat(40), { mode: 0o600 });
+      return buildIpa({ dir: appDir }, resolve(dir, 'out.ipa'), { checkout, env, say: (line) => said.push(line) });
+    };
+
+    // Nothing listens when the build starts; the server comes up once the client says it is retrying.
+    const port = await free(), said = [], seen = [];
+    const built = run(port, said);
+    for (const end = Date.now() + 10_000; !said.some((line) => line.includes('unreachable (ECONNREFUSED)')) && Date.now() < end;) await Bun.sleep(50);
+    servers.push(Bun.serve({
+      port, hostname: '127.0.0.1',
+      async fetch(request) {
+        const { pathname } = new URL(request.url), line = `${request.method} ${pathname}`, n = seen.filter((s) => s === line).length + 1;
+        seen.push(line);
+        if (line === 'POST /build') { await request.arrayBuffer(); return n === 1 ? Response.json({ error: 'shutting down' }, { status: 503, headers: { 'Retry-After': '1' } }) : Response.json({ id: 'b1', missing: [] }); }
+        if (line === 'GET /b1/') return n === 1 ? new Response('bad gateway', { status: 502 }) : n === 2 ? Response.json({ error: 'no instance' }, { status: 503 }) : Response.json({ status: 'succeeded', bytes: ipa.length });
+        if (line === 'GET /b1.ipa') return new Response(ipa);
+        return Response.json({ error: 'unexpected' }, { status: 500 });
+      },
+    }));
+    await built;
+    expect(new Uint8Array(readFileSync(resolve(dir, 'out.ipa')))).toEqual(ipa);
+    expect(seen).toEqual(['POST /build', 'POST /build', 'GET /b1/', 'GET /b1/', 'GET /b1/', 'GET /b1.ipa']);
+    expect(said.filter((line) => /unreachable|busy/.test(line)).map((line) => line.match(/(unreachable|busy) \((\w+)\)/).slice(1).join(' ')))
+      .toEqual(['unreachable ECONNREFUSED', 'busy 503', 'unreachable 502', 'unreachable 503']);
+
+    // A POST answered 502, 503 with no Retry-After or 504: one request, and the error.
+    for (const status of [502, 503, 504]) {
+      let posts = 0;
+      const proxy = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(request) { if (request.method === 'POST') posts++; await request.arrayBuffer(); return new Response('gateway', { status }); } });
+      servers.push(proxy);
+      await expect(run(proxy.port, [])).rejects.toThrow(`answered ${status} to /build`);
+      expect([status, posts]).toEqual([status, 1]);
+    }
+    // A connection that drops after the POST went out: one connection, and the error.
+    let connections = 0;
+    const dropper = createServer((socket) => { connections++; socket.once('data', () => socket.destroy()); }).listen(0, '127.0.0.1');
+    servers.push({ stop: () => dropper.close() });
+    await new Promise((done) => dropper.once('listening', done));
+    await expect(run(dropper.address().port, [])).rejects.toThrow();
+    expect(connections).toBe(1);
+
+    // An answer whose body stops partway (headers and a short part of the body, then the connection closes): a GET is
+    // sent again, a POST is not.
+    const raw = (answer) => {
+      const server = createServer((socket) => {
+        let data = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+          data = Buffer.concat([data, chunk]);
+          const end = data.indexOf('\r\n\r\n'); if (end < 0) return;
+          const head = data.subarray(0, end).toString(), length = Number(/content-length: *(\d+)/i.exec(head)?.[1] ?? 0);
+          if (data.length - end - 4 < length) return;
+          data = Buffer.alloc(0);
+          const [method, path] = head.split(' ');
+          answer(`${method} ${path}`, socket);
+        });
+        socket.on('error', () => {});
+      }).listen(0, '127.0.0.1');
+      servers.push({ stop: () => server.close() });
+      return new Promise((done) => server.once('listening', () => done(server.address().port)));
+    };
+    const whole = (socket, body) => socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
+    const cut = (socket, body) => { socket.write(`HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n${body.slice(0, 4)}`); setTimeout(() => socket.end(), 100); };
+    const status = JSON.stringify({ status: 'succeeded', bytes: ipa.length }), file = Buffer.from(ipa).toString('latin1');
+    const reads = [], readSaid = [];
+    const readPort = await raw((line, socket) => {
+      reads.push(line);
+      const n = reads.filter((s) => s === line).length;
+      if (line.startsWith('POST /build')) whole(socket, JSON.stringify({ id: 'b1', missing: [] }));
+      else if (line === 'GET /b1/') (n === 1 ? cut : whole)(socket, status);
+      else if (line === 'GET /b1.ipa') (n === 1 ? cut : whole)(socket, file);
+      else socket.end('HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+    });
+    rmSync(resolve(dir, 'out.ipa'), { force: true });
+    await run(readPort, readSaid);
+    expect(new Uint8Array(readFileSync(resolve(dir, 'out.ipa')))).toEqual(ipa);
+    expect(reads.map((line) => line.split('?')[0])).toEqual(['POST /build', 'GET /b1/', 'GET /b1/', 'GET /b1.ipa', 'GET /b1.ipa']);
+    expect(readSaid.filter((line) => line.includes('unreachable'))).toHaveLength(2);
+    let cutPosts = 0;
+    const cutPort = await raw((line, socket) => { cutPosts++; cut(socket, JSON.stringify({ id: 'b1', missing: [] })); });
+    await expect(run(cutPort, [])).rejects.toThrow();
+    expect(cutPosts).toBe(1);
+  } finally { for (const server of servers) server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);
