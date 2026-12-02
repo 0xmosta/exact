@@ -362,10 +362,12 @@ fn settle_is_a_reasks_time() {
 
 /// LLP 1141.004 D3: the rows a readout's bar type changes are sent before
 /// the layout that follows, so its frames go with them and no layout is owed.
+/// They carry no `color-scheme`, though the page writes one: sent none, a
+/// view takes the scheme around it, which is the bar's.
 #[test]
 fn a_readouts_bar_type_is_sent_with_its_layout() {
     let mut host = boot(
-        "component Page\n  view\n    column font-size=30\n      header testId=\"head\"\n        row role=\"status\" testId=\"readout\"\n          text \"Updating\" testId=\"word\"\n",
+        "component Page\n  view\n    column font-size=30 color-scheme=\"dark\"\n      header testId=\"head\"\n        row role=\"status\" testId=\"readout\"\n          text \"Updating\" testId=\"word\"\n",
     );
     let k = host.runner.kernel();
     let id = |test_id: &str| k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id;
@@ -397,11 +399,21 @@ fn a_readouts_bar_type_is_sent_with_its_layout() {
     let mut batch = Batch::new();
     host.layout(&mut batch).unwrap();
     let batch = host.finish(batch, None);
-    assert!(
+    let styled = |id| {
         batch
             .split("{\"op\"")
-            .any(|op| op.contains(&format!("\"id\":{word},")) && op.contains("\"font_size\":17")),
+            .find(|op| op.contains(&format!("\"id\":{id},")) && op.contains("\"style\""))
+            .unwrap_or_else(|| panic!("{id} is sent again: {batch}"))
+    };
+    assert!(
+        styled(word).contains("\"font_size\":17"),
         "the word in the bar's size: {batch}"
     );
+    for id in [readout, word] {
+        assert!(
+            !styled(id).contains("color_scheme"),
+            "no scheme, so the bar's: {batch}"
+        );
+    }
     assert!(host.pending_layout.is_empty(), "nothing waits for a layout");
 }

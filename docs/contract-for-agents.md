@@ -5143,11 +5143,11 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
     title's size and weight, the label colour, and UIKit's grey spinner. It grows with the
     text size only as far as the bar's own titles do; at the accessibility sizes a long
     press shows it larger. Write `color="-exact-secondary-label"` for a quiet label. What
-    you write on the readout or inside it wins as written; a `color`, font, spacing or
-    case on the `header` or the page does not reach it. A `rem` or a text style there
-    follows the root font size, so it grows with the person's text size or your
-    `setRootFontSize`; `min(-exact-footnote, 20px)` holds one near the bar's size if you
-    want that.
+    you write on the readout or inside it wins as written; a `color`, `color-scheme`,
+    font, spacing or case on the `header` or the page does not reach it. A `rem` or a
+    text style there follows the root font size, so it grows with the person's text size
+    or your `setRootFontSize`; `min(-exact-footnote, 20px)` holds one near the bar's size
+    if you want that.
 
   ```
   header display="flex" align-items="center"

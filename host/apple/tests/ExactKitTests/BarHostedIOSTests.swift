@@ -790,6 +790,10 @@ final class BarHostedIOSTests: XCTestCase {
     /// tap on the item; a readout is hosted, its entry in UIKit's overflow
     /// menu its name, dimmed. On History a native button's `color` is its
     /// item's tint, and a filled button of one compiled text is UIKit's item.
+    /// On About a readout's unsaid colour is the label's in the bar's traits:
+    /// in a light bar over a dark window, the words of a readout under a
+    /// `color-scheme="dark"` box are dark, and a readout that writes its own
+    /// scheme keeps it.
     func testALinkItemAndAReadoutDoWhatTheElementDoes() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "a link item follows through the app, which a hosted test has") }
         let session = try session(), p = session.presenter
@@ -816,6 +820,16 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertNil(try item("note-button", on: history).customView, "UIKit's own item")
         try XCTUnwrap(item("about-link", on: history).target as? BarPress).press()
         until("a tap on the item followed the link") { nav.viewControllers.count == 3 }
+        let unsaid = try node("unsaid-text"), dark = try node("dark-text")
+        // UIKit shows a readout before the kernel hears it is the bar's item; its rows come again once it has.
+        until("About's readouts are in its bar, in the bar's rows") {
+            unsaid.isDescendant(of: nav.navigationBar) && dark.isDescendant(of: nav.navigationBar) && unsaid.colorScheme == .unspecified
+        }
+        window.overrideUserInterfaceStyle = .dark
+        nav.navigationBar.overrideUserInterfaceStyle = .light
+        window.updateTraitsIfNeeded()
+        XCTAssertEqual(unsaid.textChannels("text_color"), [0, 0, 0, 255], "the bar's light label colour, not the box's or the window's")
+        XCTAssertEqual(dark.textChannels("text_color"), [255, 255, 255, 255], "a scheme written on the readout is kept")
     }
 
     /// LLP 1141.004 D3: at the accessibility text sizes a long press shows a readout in the Large Content

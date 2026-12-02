@@ -68,7 +68,9 @@ fn only_light_and_dark_are_written() {
 }
 
 /// A bound `normal` unsets the row, so the subtree follows the surrounding
-/// scheme (CSS's `normal` would mean the page's).
+/// scheme (CSS's `normal` would mean the page's). The row is left unwritten,
+/// as one never said: a readout the bar hosts then takes the bar's scheme
+/// (LLP 1141.004 D3), where a written `inherit` would keep the page's.
 #[test]
 fn a_bound_normal_follows_the_surrounding_scheme() {
     let src = "component App\n  state s = \"normal\"\n  view\n    column color-scheme=\"dark\"\n      column testId=\"bound\" color-scheme=s\n        text \"a\" testId=\"inner\"\n";
@@ -78,6 +80,8 @@ fn a_bound_normal_follows_the_surrounding_scheme() {
         let node = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
         assert_eq!(node.color_scheme_dark(), Some(true), "{id}");
     }
+    let bound = k.node_by_key(k.find_by_test_id("bound")[0]).unwrap();
+    assert!(!bound.style.written.has(exact_kernel::StyleId::ColorScheme));
 }
 
 /// An inline run and an SVG element take their scheme from above.

@@ -1097,6 +1097,11 @@ fn style_json_shown(
         ),
     );
     computed.mask.set(StyleId::TextColor);
+    // `normal` is the surrounding scheme, which a view has when it is sent
+    // none: a hosted readout's, the bar's (LLP 1141.004 D3).
+    if computed.color_scheme == exact_kernel::ColorScheme::Normal {
+        computed.mask.clear(StyleId::ColorScheme);
+    }
     paint_over(&mut computed, shown);
     if own && shown.get(Property::Color).is_some() && says_moving_color(node) {
         computed.written.set(StyleId::TextColor);

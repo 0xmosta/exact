@@ -116,10 +116,22 @@ impl NodeInst {
                 exact_kernel::StyleId::from_bit(binding.id as u32).expect("known to the bridge");
             let mut mask = exact_kernel::StyleMask::default();
             mask.set(style);
+            // A bound `normal` is `color-scheme` left off (LLP 1034 §8), not
+            // an `inherit`: unwritten, so a readout a bar hosts still takes
+            // the bar's scheme (LLP 1141.004 D3).
+            let left_off = match value {
+                Value::Option(None) => true,
+                _ => {
+                    style == exact_kernel::StyleId::ColorScheme
+                        && value
+                            .as_str()
+                            .is_some_and(|text| text.trim().eq_ignore_ascii_case("normal"))
+                }
+            };
             u.ops.push(Op::ClearStyle {
                 id: self.view,
                 mask,
-                written: binding.written && !matches!(value, Value::Option(None)),
+                written: binding.written && !left_off,
             });
             self.unthemed(u, i, style);
             return Ok(());

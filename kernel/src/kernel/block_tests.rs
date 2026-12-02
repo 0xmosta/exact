@@ -1115,6 +1115,51 @@ fn an_em_size_on_a_hosted_readout_reads_the_bars() {
     assert_eq!(computed(&k, 4).font_size, 15.0, "no item: the page's");
 }
 
+/// LLP 1141.004 D3: a hosted readout's unsaid colour is the label's in the
+/// bar's traits, so a `color-scheme` it would only inherit from the header or
+/// the page does not reach it, and a change to the page's stops at it. One
+/// written on it or inside it wins, an `inherit` on it included. A readout
+/// the bar gives back takes the page's again.
+#[test]
+fn a_hosted_readout_takes_no_color_scheme_from_the_page() {
+    let mut k = readout_page();
+    let dark = style(1, &[(StyleId::ColorScheme, t("dark"))]);
+    k.apply(0, 2, &[dark]).unwrap();
+    let scheme = |k: &Kernel, id| k.node(id).unwrap().color_scheme_dark();
+    assert_eq!(scheme(&k, 4), Some(true), "in the page, the page's");
+    bar_font(&mut k, 17.0, 500);
+    hosted(&mut k);
+    assert_eq!(scheme(&k, 2), Some(true), "the header keeps the page's");
+    assert_eq!(scheme(&k, 3), None, "the readout takes the bar's");
+    assert_eq!(scheme(&k, 4), None, "its text too");
+    k.set_bar_item(3, false).unwrap();
+    assert_eq!(scheme(&k, 4), Some(true), "no item: the page's again");
+    k.set_bar_item(3, true).unwrap();
+    let light = style(6, &[(StyleId::ColorScheme, t("light"))]);
+    k.apply(0, 3, &[light]).unwrap();
+    assert_eq!(scheme(&k, 6), Some(false), "one written inside it");
+    assert_eq!(scheme(&k, 4), None);
+    let light = style(3, &[(StyleId::ColorScheme, t("light"))]);
+    k.apply(0, 4, &[light]).unwrap();
+    assert_eq!(scheme(&k, 4), Some(false), "one written on the readout");
+    let unsaid = Op::ClearStyle {
+        id: 3,
+        mask: crate::StyleMask::of(StyleId::ColorScheme),
+        written: false,
+    };
+    let page = style(1, &[(StyleId::ColorScheme, t("light"))]);
+    k.apply(0, 5, &[unsaid, page]).unwrap();
+    assert_eq!(scheme(&k, 2), Some(false), "the page's new scheme");
+    assert_eq!(scheme(&k, 4), None, "which stops at the readout");
+    let inherit = Op::ClearStyle {
+        id: 3,
+        mask: crate::StyleMask::of(StyleId::ColorScheme),
+        written: true,
+    };
+    k.apply(0, 6, &[inherit]).unwrap();
+    assert_eq!(scheme(&k, 4), Some(false), "an `inherit` on the readout");
+}
+
 /// The root font size, display scale and Bold Text a host set wait for the
 /// next commit, whose receipt names what they changed (LLP 1069.000 D3).
 /// What the host changes first resolves only the lengths that read it, at
