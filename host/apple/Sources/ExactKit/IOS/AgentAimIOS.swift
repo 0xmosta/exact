@@ -183,6 +183,10 @@ extension Agent {
         }
     }
 
+    /// The view that shows `node`: its own, or the segmented control that draws it as a segment, which the host
+    /// hides the node's own behind.
+    func shownView(_ node: NodeView) -> UIView { presenter.segments.drawn(node)?.control ?? node }
+
     #if os(iOS)
     /// The views under `roots` that an accessibility client reads as
     /// elements, shown and with a box; the walk does not enter nodes.

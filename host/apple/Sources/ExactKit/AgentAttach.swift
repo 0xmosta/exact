@@ -727,12 +727,14 @@ enum AttachRequest {
     }
 
     /// The one view `target` names in `session` and shows in `window`: its id, or the one such view with that test
-    /// ID. A view hidden itself or under a hidden ancestor is not shown. Main thread.
-    static func view(_ target: Any, in session: ExactSession, window: AnyObject?) -> Result<NodeView, Refusal> {
+    /// ID. A node shows in the view `drawn` gives, its own unless the platform draws it in another: that view is in
+    /// the window, and neither it nor an ancestor is hidden. Main thread.
+    static func view(_ target: Any, in session: ExactSession, window: AnyObject?, drawn: (NodeView) -> PlatformView = { $0 }) -> Result<NodeView, Refusal> {
         func refuse(_ why: String) -> Result<NodeView, Refusal> { .failure(Refusal(reply: ["error": why, "refused": "target"])) }
         func shown(_ v: NodeView) -> Bool {
-            guard let window, v.window === window else { return false }
-            var at: PlatformView? = v
+            let place = drawn(v)
+            guard let window, v.window === window, place.window === window else { return false }
+            var at: PlatformView? = place
             while let u = at { if u.isHidden { return false }; at = u.superview }
             return true
         }

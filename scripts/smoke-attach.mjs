@@ -73,8 +73,10 @@ if (host === 'macos') {
     }
     throw new Error(`no ${label} on the simulator's screen`);
   });
+  // Four fingers on the navigation bar of an iPhone in portrait, where nothing takes a press: over the list, the tap
+  // also opens the book under it.
   const menuRow = async (row) => {
-    await hand((t, display) => t.ask({ op: 'springboard', action: 'tap', screen: [126, 176, 226, 276].map((x) => [x, 437]), display }));
+    await hand((t, display) => t.ask({ op: 'springboard', action: 'tap', screen: [126, 176, 226, 276].map((x) => [x, 87]), display }));
     await sleep(1500);
     await tapLabel(row);
     await sleep(1500);
@@ -134,18 +136,13 @@ try {
   const m2 = host === 'ios' ? attachTargetIOS({ id: app.id, name: 'Shelf', app: 'shelf', appDir: app.dir }) : attachTarget({ id: app.id, name: 'Shelf', app: 'shelf', pid: Number(process.env.SMOKE_ATTACH_PID) });
   const busy = await attachWire(connect({ path: m2.socket }), { nonce: m2.nonce }).catch((e) => e);
   check(/busy/.test(busy.message ?? ''), 'a second driver is refused busy');
-  // Which page is on top, as the app's own tree says, hidden nodes left out.
-  const shownTree = JSON.stringify(((await wire.ask({ op: 'tree' })).nodes ?? []).filter((n) => !n.hidden));
-  const wire2tree = async () => shownTree;
   wire.close();
   await sleep(1500);
 
   // Through the driver: a granted tap and its effect, a wait on the wall clock, and a clock control refused.
-  // Shelf restores the page it last showed. On the Mac a book row opens the book beside the library; the iPhone's
-  // library filters, as the Mac's toolbar does, and a book's page sets its status.
-  const library = (await wire2tree()).includes('"library-list"');
-  const [target, until] = host === 'macos' ? ['book-seed-2', 'current.name == "book"']
-    : library ? ['filter-done', 'filter == "done"'] : ['detail-status-reading', 'current.name == "book"'];
+  // On the Mac a book row opens the book beside the library; the iPhone's library filters, by a tab that UIKit
+  // draws as a segment of its control.
+  const [target, until] = host === 'macos' ? ['book-seed-2', 'current.name == "book"'] : ['filter-done', 'filter == "done"'];
   const tapped = await drive([`tap ${target}`, `clock until state ${until} within 3000`, 'clock replies 5s']);
   check(tapped.code === 0, `the driver tapped and waited (exit ${tapped.code})${tapped.code ? `: ${tapped.err.split('\n').filter((l) => /^op |error:/.test(l)).join(' ')}` : ''}`);
   check(tapped.replies.some((r) => r.delivery === 'platform'), 'the tap was a platform delivery');

@@ -235,10 +235,12 @@ final class AttachSurface {
         switch form {
         case let .log(after): return TouchLog.read(after: after)
         case let .aim(target):
-            switch AttachRequest.view(target, in: session, window: window) {
+            let agent = Agent(session: session)
+            // The host hides a tab behind the segmented control that draws it: the control is what must show.
+            switch AttachRequest.view(target, in: session, window: window, drawn: agent.shownView) {
             case let .failure(refusal): return refusal.reply
             case let .success(v):
-                var reply = Agent(session: session).aim(["op": "tap", "id": Int(v.id), "aim": ["press": true]])
+                var reply = agent.aim(["op": "tap", "id": Int(v.id), "aim": ["press": true]])
                 reply["id"] = Int(v.id)
                 return reply
             }
