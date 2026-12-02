@@ -939,7 +939,7 @@ public final class ExactSession {
     private(set) var preparationError: String? // why the last preparation refused the plan
     /// A replacement holds autofocus while it applies the new tree.
     var autofocusHeld = false
-    private var keptFocus: FocusPlace?
+    private var foundFocus = false, keptFocus: FocusPlace?
 
     func prepare(_ bytes: Data, resolver: AssetResolver, token: UInt64 = 0, module: ExactModule? = nil, size: CGSize? = nil, letGo: Bool = false) -> Prepared? {
         modulePending = false; requestsPending = false; preparationError = nil
@@ -965,7 +965,7 @@ public final class ExactSession {
             if !batch.requests { fputs("exact: prepare refused: \(error)\n", stderr); preparationError = error }
             return nil
         }
-        keptFocus = booted && !batch.replacesTree ? presenter.focusPlace(tree: runtime.ask(exact_tree, "{}")) : nil
+        foundFocus = booted && presenter.focusedNode != nil; keptFocus = foundFocus && !batch.replacesTree ? presenter.focusPlace(tree: runtime.ask(exact_tree, "{}")) : nil
         return Prepared(text: candidate, resolver: resolver, token: token, assetChanges: assets, displacedCompositions: displacedCompositions(batch))
     }
 
@@ -1005,8 +1005,8 @@ public final class ExactSession {
     func presentCommitted(_ batch: Batch, label: String, assetChanges: [UInt32: Set<String>] = [:]) {
         showBudgetWarning(nil)
         routerOp = nil; routerBeneath = nil; routerRevision = 0
-        let restart = booted, kept = keptFocus
-        keptFocus = nil
+        let restart = booted, found = foundFocus, kept = keptFocus
+        foundFocus = false; keptFocus = nil
         awaitingTree = true // the tint a reset gives back is reported with the new tree
         if batch.replacesTree { cancelStage(); runtime.held = false } else { resetHeld() }
         if restart { shareHost.reconcileAfterBoot(self) }
@@ -1025,7 +1025,7 @@ public final class ExactSession {
         ExactLaunch.shared.treeApplied(self, path: label)
         view?.rebooted()
         autofocusHeld = false
-        if restart && !batch.replacesTree { presenter.restoreFocus(kept, tree: runtime.ask(exact_tree, "{}")) }
+        if restart { presenter.restarted(foundFocus: found); if !batch.replacesTree, let kept { presenter.restoreFocus(kept, tree: runtime.ask(exact_tree, "{}")) } }
         state = .ready
         if restart { fputs("reloaded \(label)\n", stderr) } // a launch generation's first boot is no reload
     }

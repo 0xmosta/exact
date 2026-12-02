@@ -782,8 +782,8 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertTrue(w.firstResponder === late, "a later mount focuses at once")
         withExtendedLifetime(w) {}
     }
-    /// A carried restart before the release leaves the launch autofocus
-    /// pending. After the release, a restart restores the focus it found.
+    /// A carried restart before the release, with nothing focused, leaves the
+    /// launch autofocus pending. After the release, a restart keeps the focus it found.
     func testARestartBeforeTheReleaseKeepsTheLaunchAutofocus() throws {
         let (session, w) = try launchFixture()
         defer { session.destroy() }
@@ -794,11 +794,11 @@ final class AccessibilityTests: XCTestCase {
         spin { p.focusedNode != nil }
         XCTAssertEqual(p.focusedNode?.props["testId"], "edit")
         XCTAssertTrue(session.apply(plan))
-        XCTAssertEqual(p.focusedNode?.props["testId"], "edit", "restoreFocus puts it back")
+        XCTAssertEqual(p.focusedNode?.props["testId"], "edit", "the kept field holds it")
         withExtendedLifetime(w) {}
     }
-    /// A restart before the release that cannot restore the focus it found
-    /// consumes the launch autofocus, as any restart with a focus does.
+    /// A restart before the release that loses the focus it found with its
+    /// view consumes the launch autofocus, as any restart with a focus does.
     func testARestartThatLosesAChosenFocusConsumesTheLaunchAutofocus() throws {
         let (session, w) = try launchFixture(extra: "      input testId=\"other\" value=\"\"\n")
         defer { session.destroy() }
@@ -816,6 +816,24 @@ final class AccessibilityTests: XCTestCase {
         }
         XCTAssertNil(p.focusedNode)
         p.syncAccessibility() // a later batch's sync: the restarted tree's autofocus stays consumed
+        XCTAssertNil(p.focusedNode)
+        withExtendedLifetime(w) {}
+    }
+    /// `autofocus` does not run at a replacement (LLP 1029.000.002 D6): a field one adds takes no focus.
+    /// However much the replacement adds, its tree is in when it returns.
+    func testAReplacementRunsNoAutofocus() throws {
+        let minimum = StagePlan.minimumOps; StagePlan.minimumOps = 10 // any other batch adding these rows is staged (LLP 1072 T13)
+        defer { StagePlan.minimumOps = minimum }
+        let (session, w) = try launchFixture()
+        defer { session.destroy() }
+        let p = session.presenter
+        session.drawReceipt().drawn()
+        spin { p.focusedNode != nil }
+        XCTAssertTrue(w.makeFirstResponder(nil))
+        let rows = (0..<12).map { "        text \"row \($0)\"\n" }.joined()
+        XCTAssertTrue(session.apply(try compile(Self.launchSource + "      column\n" + rows + "      input testId=\"added\" value=\"\" autofocus=true\n")))
+        XCTAssertFalse(session.batchesWaiting, "a replacement's batch is not staged")
+        p.syncAccessibility() // a later batch's sync
         XCTAssertNil(p.focusedNode)
         withExtendedLifetime(w) {}
     }

@@ -436,9 +436,10 @@ extension ExactSession {
     /// Begins preparing a large batch (LLP 1072 T13): true when `batch` is
     /// staged, or was prepared and published here. Under the agent's clock
     /// and `EXACT_FILL_SYNC` the same preparation runs to its end at once
-    /// (T9, T12).
+    /// (T9, T12). A replacement's batch is never staged: `presentCommitted`
+    /// needs its tree in to replay held reports and end its autofocus.
     func stages(_ batch: Batch, landed: (() -> Void)? = nil, dropped: (() -> Void)? = nil) -> Bool {
-        guard stage == nil, !applying, !fillLanding, !presenter.revealsStage, let plan = presenter.stagePlan(batch) else { return false }
+        guard stage == nil, !applying, !fillLanding, !batch.replacesTree, !presenter.revealsStage, let plan = presenter.stagePlan(batch) else { return false }
         plan.epoch = viewsEpoch
         plan.onLanded = landed
         plan.onDropped = dropped

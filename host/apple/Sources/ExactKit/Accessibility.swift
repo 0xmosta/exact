@@ -1244,10 +1244,10 @@ extension Presenter {
     #endif
 }
 
-/// A restart with carried state (a dev reload, a delivered update) replaces
-/// every view. Focus follows the focused node's place in the runner's tree —
-/// its index among its siblings at each level, and its type — and the
-/// restarted tree autofocuses nothing; a node mounted later still may.
+/// A restart with carried state (a dev reload, a delivered update) that keeps
+/// its views, as on macOS, keeps the focus with them (LLP 1029.000.002 D6).
+/// One that replaces every view puts the focus back at the focused node's place
+/// in the runner's tree: its index among its siblings at each level, and its type.
 struct FocusPlace: Equatable {
     let path: [Int]
     let type: String
@@ -1322,11 +1322,16 @@ extension Presenter {
         }
     }
 
-    func restoreFocus(_ kept: FocusPlace?, tree json: String) {
-        // A restart that finds a focus ends the launch autofocus. One that finds none before the release leaves it pending.
-        if kept != nil { launchAutofocusReleased = true }
+    /// `autofocus` does not run at a restart, whether its views are new or kept (LLP 1029.000.002 D6); a node
+    /// mounted later still may. A restart that finds a focus ends a pending launch autofocus too, even when
+    /// that focus is lost with its view. One that finds none leaves it pending.
+    func restarted(foundFocus: Bool) {
+        if foundFocus { launchAutofocusReleased = true }
         if launchAutofocusReleased { for node in views.values where node.props["autofocus"] == "true" { autofocusProcessed.insert(ObjectIdentifier(node)) } }
-        guard let kept, let id = FocusTree(json)?.view(at: kept), let node = views[id], node.accessibilityVisible,
+    }
+
+    func restoreFocus(_ kept: FocusPlace, tree json: String) {
+        guard let id = FocusTree(json)?.view(at: kept), let node = views[id], node.accessibilityVisible,
               !node.disabled, node.bounds.width > 0, node.bounds.height > 0 else { return }
         #if os(macOS)
         let target = keyView(of: node)
