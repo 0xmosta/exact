@@ -63,7 +63,7 @@ mod trim;
 mod wide;
 
 pub(crate) use block::{apply as apply_block, publication_start, Blocks};
-pub use block::{BlockAxis, BlockMeasure, BlockShown, HostBlock};
+pub use block::{BlockAxis, BlockMeasure, BlockShown, BlockSpace, HostBlock};
 pub(crate) use cover::{
     apply as apply_cover, chain_changed as cover_chain_changed,
     children_changed as cover_children_changed, contributed_padding as cover_padding, is_room,

@@ -242,8 +242,10 @@ pub(super) struct Space {
     pub(super) band: Option<[f32; 4]>,
     /// The width and height of the space the band edges.
     pub(super) size: (f32, f32),
-    /// What places the box's frames in that space: a top-layer box's
-    /// translation into the viewport.
+    /// What places the box's published frames in that space: a top-layer
+    /// box's translation into the viewport, or, in a block its host shows in
+    /// the document's surface, minus the block's origin in its parent's
+    /// space.
     pub(super) origin: (f32, f32),
     /// How far past the space's edges reach goes on into the session's margins, top right bottom
     /// left (D13, "The session's margins"); 0 in an owner's block.
@@ -343,14 +345,17 @@ pub(super) fn band_at(kernel: &Kernel, slot: u32) -> Space {
             let f = arena.frame(s);
             session(Some(s), (x - f.x, y - f.y))
         }
-        Holder::Owner(s) => Space {
-            owner: Some(s),
-            root: Some(s),
-            band: arena.observations.band(s),
-            size: kernel.used_size(s),
-            origin: (0.0, 0.0),
-            margins: [0.0; 4],
-        },
+        Holder::Owner(s) => {
+            let (x, y) = arena.blocks.origin(s);
+            Space {
+                owner: Some(s),
+                root: Some(s),
+                band: arena.observations.band(s),
+                size: kernel.used_size(s),
+                origin: (0.0 - x, 0.0 - y),
+                margins: [0.0; 4],
+            }
+        }
         Holder::Session => session(None, (0.0, 0.0)),
     }
 }

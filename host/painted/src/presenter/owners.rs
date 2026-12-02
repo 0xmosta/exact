@@ -14,7 +14,8 @@ use super::Presenter;
 use crate::navigation::{sheet_of, Presented};
 use exact_kernel::style::env::SegmentGrid;
 use exact_kernel::{
-    BlockAxis, HostBlock, Keyboard, KeyboardReport, OwnerUpdate, PropId, Rect, ViewId, WindowMap,
+    BlockAxis, BlockSpace, HostBlock, Keyboard, KeyboardReport, OwnerUpdate, PropId, Rect, ViewId,
+    WindowMap,
 };
 use exact_runner::DataSource;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -131,10 +132,14 @@ impl<D: DataSource> Presenter<D> {
         let updates = self.owner_updates();
         let kernel = self.host.runner_mut().kernel_mut();
         let mut changed = false;
+        // The painted hosts draw one canvas: a route's block shows where the route lies in it
         for (id, block) in blocks {
             if kernel.host_block(id) != Some(block) {
                 changed |= kernel.set_host_block(id, Some(block)).is_ok();
             }
+            changed |= kernel
+                .set_block_space(id, BlockSpace::Document)
+                .unwrap_or(false);
         }
         for (id, update) in updates {
             changed |= kernel.update_owner(id, update).unwrap_or(false);

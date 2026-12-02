@@ -92,7 +92,7 @@ pub use id::{AxisOffer, Frame, NodeFlags, NodeKey, Offer, ViewId};
 pub use invocation::Invocation;
 pub use kernel::{
     credited_edges, decode_registration, encode_registration, BarEdgeEffect, BlockAxis,
-    BlockMeasure, BlockShown, HostBlock, HostCover, Kernel, Keyboard, KeyboardFacts,
+    BlockMeasure, BlockShown, BlockSpace, HostBlock, HostCover, Kernel, Keyboard, KeyboardFacts,
     KeyboardPolicy, KeyboardReport, NodeRef, Overscan, OwnerChrome, OwnerMargins, OwnerUpdate,
     PairedSearch, PresentedHeight, RegionKind, ReservedRegion, ScrollTerms, SessionUpdate,
     StickyConstraint, TablePlace, VerticalBarEdge, WindowMap,

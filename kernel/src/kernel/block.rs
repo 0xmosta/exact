@@ -43,6 +43,9 @@ use taffy::util::{MaybeResolve, ResolveOrZero};
 mod measure;
 #[path = "block_placement.rs"]
 mod placement;
+#[path = "block_space.rs"]
+mod space;
+pub use space::BlockSpace;
 #[path = "reservation.rs"]
 pub(crate) mod reservation;
 pub use measure::BlockMeasure;
@@ -350,6 +353,12 @@ pub(crate) struct Held {
     /// they were when it was last laid out: what container units below read
     /// (`owner::container_at`, LLP 1123 D16).
     content: [Option<f32>; 2],
+    /// Where its host shows it ([`BlockSpace`]).
+    space: BlockSpace,
+    /// Where its block lay in its parent's space when its root was last
+    /// published: its parent's border box's origin in the document's
+    /// surface, else (0, 0).
+    origin: (f32, f32),
     /// Whether a length was derived since its last layout against a content
     /// root other than `content`, which its next layout derives again.
     read_off: std::cell::Cell<bool>,
@@ -500,6 +509,13 @@ impl Blocks {
         self.list.iter().find(|b| b.slot == slot)
     }
 
+    /// Where `slot`'s block lay in its parent's space when its root was last published, which
+    /// places the block's frames there in the document's surface ([`BlockSpace::Document`]); (0,
+    /// 0) for any other box.
+    pub(crate) fn origin(&self, slot: u32) -> (f32, f32) {
+        self.held(slot).map_or((0.0, 0.0), |h| h.origin)
+    }
+
     fn held_mut(&mut self, slot: u32) -> Option<&mut Held> {
         self.list.iter_mut().find(|b| b.slot == slot)
     }
@@ -507,6 +523,10 @@ impl Blocks {
     fn put(&mut self, slot: u32, given: Option<HostBlock>, implied: Option<HostBlock>) {
         match (self.held_mut(slot), given.or(implied)) {
             (Some(held), Some(block)) => {
+                // A block given anew, or taken back, is its own until its host says where it shows
+                if held.given != given {
+                    held.space = BlockSpace::Own;
+                }
                 (held.block, held.given, held.implied) = (block, given, implied)
             }
             (Some(_), None) => self.list.retain(|b| b.slot != slot),
@@ -524,6 +544,8 @@ impl Blocks {
                 regions: [None; 4],
                 content: [None; 2],
                 read_off: Default::default(),
+                space: BlockSpace::Own,
+                origin: (0.0, 0.0),
             }),
             (None, None) => {}
         }
@@ -586,13 +608,20 @@ fn replaced_above(arena: &NodeArena, slot: u32) -> bool {
 
 /// What publication starts a block's root with: whether an ancestor hides
 /// it, whether its whole subtree is published (it took or lost a block, or
-/// what hides it or its content root's place changed), and where its
-/// content root is in the block's space. None of them for a root without a
-/// block.
+/// what hides it, its content root's place or, in the document's surface,
+/// the block's place changed), and where its content root starts: in the
+/// block's space, or for a block in the document's surface
+/// ([`BlockSpace::Document`]) in its parent's, which is published before
+/// it. None of them for a root without a block.
 pub(crate) fn publication_start(arena: &mut NodeArena, root: u32) -> (bool, bool, (f32, f32)) {
     let hidden =
         hidden_above(arena, root) || arena.cover(root).is_some_and(super::HostCover::replaces);
     let whole = arena.flags(root).has(NodeFlags::ATTACHED);
+    // A block in the document's surface lies at its parent's border box, published before it
+    let parent = arena.parent(root).map_or((0.0, 0.0), |p| {
+        let f = arena.frame(p);
+        (f.x, f.y)
+    });
     let Some(held) = arena.blocks.held_mut(root) else {
         // A root the window's aspect-fit guide places starts at the guide's origin (LLP 1123 D16)
         let key = arena.key(root);
@@ -600,8 +629,17 @@ pub(crate) fn publication_start(arena: &mut NodeArena, root: u32) -> (bool, bool
         return (false, moved, origin);
     };
     let was = std::mem::replace(&mut held.hidden, hidden);
+    let origin = match held.space {
+        BlockSpace::Own => (0.0, 0.0),
+        BlockSpace::Document => parent,
+    };
+    let moved = std::mem::replace(&mut held.origin, origin) != origin;
     let [top, _, _, left] = held.cleared;
-    (hidden, whole || was != hidden, (left, top))
+    (
+        hidden,
+        whole || was != hidden || moved,
+        (left + origin.0, top + origin.1),
+    )
 }
 
 /// A block's part of its root's engine style. A root holds the absolutely
@@ -1279,11 +1317,14 @@ impl Kernel {
     fn blocks_under(&mut self, root: u32) -> Vec<(u32, Offer)> {
         let arena = &self.arena;
         let under = |b: &&Held| b.slot != root && arena.is_ancestor(root, b.slot);
-        let clears: Vec<_> = (arena.blocks.list.iter().enumerate())
+        // Outer blocks first: a block in the document's surface lies where its parent was published
+        let depth = |slot: u32| std::iter::successors(Some(slot), |&s| arena.parent(s)).count();
+        let mut clears: Vec<_> = (arena.blocks.list.iter().enumerate())
             .filter(|(_, b)| under(b))
-            .map(|(i, b)| (i, cleared(arena, b)))
+            .map(|(i, b)| (depth(b.slot), i, cleared(arena, b)))
             .collect();
-        let clears = clears.into_iter();
+        clears.sort_by_key(|&(depth, i, _)| (depth, i));
+        let clears = clears.into_iter().map(|(_, i, clear)| (i, clear));
         clears
             .map(|(i, clear)| self.clear_block(i, clear))
             .collect()
