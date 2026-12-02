@@ -697,8 +697,11 @@ impl Painter {
                 return;
             }
         }
+        let prev_clip = self.svg_clip;
         if clips {
             self.backend.push_clip(&content, ts);
+            let box_bounds = island::bounds(ts, content.rect);
+            self.svg_clip = Some(prev_clip.map_or(box_bounds, |c| intersect(c, box_bounds)));
         }
         let origin = ts.pre_translate(content.rect.0, content.rect.1);
         let space = origin.pre_concat(affine(
@@ -707,6 +710,7 @@ impl Painter {
         for item in &scene.items {
             self.svg_item(item, space, origin);
         }
+        self.svg_clip = prev_clip;
         if clips {
             self.backend.pop_clip();
         }
@@ -905,15 +909,18 @@ impl Painter {
         if opacity < 1.0 {
             self.backend.push_opacity(opacity);
         }
-        let clips = item
-            .clip
-            .as_ref()
-            .map_or(0, |c| self.backend.push_svg_clip(c, own));
+        let prev_clip = self.svg_clip;
+        let clips = item.clip.as_ref().map_or(0, |c| {
+            let cb = island::clip_bounds(c, own);
+            self.svg_clip = Some(prev_clip.map_or(cb, |p| intersect(p, cb)));
+            self.backend.push_svg_clip(c, own)
+        });
         match &item.mask {
             // @ref LLP 1055.000 D10 — a mask is an island.
             Some(mask) => self.svg_masked(item, mask, own, origin),
             None => self.svg_effects(item, own, origin),
         }
+        self.svg_clip = prev_clip;
         for _ in 0..clips {
             self.backend.pop_clip();
         }
@@ -941,13 +948,17 @@ impl Painter {
                 children,
             } => {
                 if let Some(view) = view {
+                    let prev_clip = self.svg_clip;
                     if *clip {
                         self.backend.push_clip(&Shape::rect(*rect), own);
+                        let vb = island::bounds(own, *rect);
+                        self.svg_clip = Some(prev_clip.map_or(vb, |p| intersect(p, vb)));
                     }
                     let inner = own.pre_concat(affine(*view));
                     for child in children {
                         self.svg_item(child, inner, origin);
                     }
+                    self.svg_clip = prev_clip;
                     if *clip {
                         self.backend.pop_clip();
                     }

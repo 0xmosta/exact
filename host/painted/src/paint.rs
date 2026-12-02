@@ -459,6 +459,8 @@ pub struct Painter {
     rows: rows::Rows,
     /// The `svg` painting now: its elements the reader animates.
     svg_layers: Vec<(ViewId, Presented)>,
+    /// Active SVG clip bounds in the painter's coordinate space (points).
+    svg_clip: Option<Rect4>,
     /// How many boxes the last walk painted: the next one's room.
     boxes_hint: usize,
     /// Numeric text rolling (LLP 1077 D15), and the clock it rolls by.
@@ -583,6 +585,7 @@ impl Painter {
             rows: Default::default(),
             boxes_hint: 0,
             svg_layers: Vec::new(),
+            svg_clip: None,
             numerals: Default::default(),
             labels: Default::default(),
             stage: Default::default(),

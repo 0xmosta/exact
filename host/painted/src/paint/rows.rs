@@ -927,6 +927,11 @@ impl Painter {
         }
     }
 
+    /// Whether the painter is currently recording a retained row.
+    pub(super) fn row_recording(&self) -> bool {
+        self.rows.recording.is_some()
+    }
+
     /// What a recording row cannot keep (a caret, a canvas, a 3D island).
     pub(super) fn row_refuse(&mut self) {
         if let Some(c) = &mut self.rows.recording {
