@@ -99,12 +99,30 @@ test.each(['\u0085auth.session https://login.example\u0085', 'auth.google\tclien
   let browser, server;
   try {
     writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Grants', app: { id: 'test.grants', name: 'Grants' }, host: { web: {} } }));
-    writeFileSync(resolve(dir, 'app.contract'), 'shape Status\n  text: string\ncomponent App\n  resource status = status() as shape Status\n  view\n    text status.text testId="status"\n');
+    writeFileSync(resolve(dir, 'app.contract'), `shape Status
+  text: string
+component App
+  resource status = status() as shape Status
+  mutation signedIn as shape Status
+  action signIn
+    send signedIn = signIn()
+  view
+    column
+      text status.text testId="status"
+      button press=signIn testId="sign-in"
+        text "Sign in"
+      text match signedIn { case some(r) => r.text, case none => "" } testId="signed-in"
+`);
     const grants = `${auth}\nauth.callback https://app.example/cb\n\u0085fs.read app:/data\n# \ufeff`;
     expect(normalized(grants).error).toBeNull();
+    // `signIn` opens the session a sign-in package's implementation opens (`exact.authSession`), inside the mutation
+    // the button's press sends, so the call has the press's `app` origin. One made with no commit, request or tool
+    // handler in flight has no cause and is refused (403).
     writeFileSync(resolve(dir, 'app.ts'), `import type { Answer } from './app.contract.d.ts';
 export const grants = ${JSON.stringify(grants)};
-export const answer: Answer = () => ({ text: 'ready' });\n`);
+export const answer: Answer = source => source === 'status' ? { text: 'ready' }
+  : (globalThis as any).exact.authSession.open({ url: 'https://accounts.google.com/authorize?client_id=client-id', callback: authCallback(), state: 's' })
+    .then(() => ({ text: '200' }), (e: { status: unknown }) => ({ text: JSON.stringify(e.status) }));\n`);
     const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'grants', '--out', dist, '--render', 'none'], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });
     expect(built.status, built.stdout + built.stderr).toBe(0);
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
@@ -116,12 +134,18 @@ export const answer: Answer = () => ({ text: 'ready' });\n`);
     await page.goto(server.url.href + '?agent');
     await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'ready');
     expect(await page.evaluate(() => typeof openAuthSession)).toBe('function');
-    if (auth.startsWith('auth.google')) expect(await page.evaluate(async () => {
-      const pending = exact.authSession.open({ url: 'https://accounts.google.com/authorize?client_id=client-id', callback: authCallback(), state: 's' });
-      const holds = exact.auth.holds();
-      for (const hold of holds) exact.auth.answer({ ticket: hold.ticket, op: 'tap', choice: 'cancel' });
-      return { held: holds.length, status: await pending.then(() => 200, e => e.status) };
-    })).toEqual({ held: 1, status: 499 });
+    if (auth.startsWith('auth.google')) {
+      const signedIn = '[data-testid="signed-in"]';
+      await page.click('[data-testid="sign-in"]');
+      await page.waitForFunction(sel => exact.auth.holds().length > 0 || document.querySelector(sel).textContent, signedIn);
+      const held = await page.evaluate(() => {
+        const holds = exact.auth.holds();
+        for (const hold of holds) exact.auth.answer({ ticket: hold.ticket, op: 'tap', choice: 'cancel' });
+        return holds.length;
+      });
+      await page.waitForFunction(sel => document.querySelector(sel).textContent, signedIn);
+      expect({ held, status: JSON.parse(await page.textContent(signedIn)) }).toEqual({ held: 1, status: 499 });
+    }
     expect(readFileSync(resolve(dist, 'storage-fs.js'), 'utf8')).toContain('createFileSystem');
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 });
