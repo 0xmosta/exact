@@ -83,9 +83,21 @@ pub fn runtime_family_members(list: &str) -> Vec<RuntimeFamilyMember> {
     out.into_iter()
         .map(|part| {
             let part = part.trim();
+            // Quoted, a member is one whole string: its quote inside only escaped.
+            let whole = |inner: &str, quote: char| {
+                let mut escaped = false;
+                inner.chars().all(|c| {
+                    let closes = !escaped && c == quote;
+                    escaped = !escaped && c == '\\';
+                    !closes
+                })
+            };
             let quoted = part.len() >= 2
-                && ((part.starts_with('"') && part.ends_with('"'))
-                    || (part.starts_with('\'') && part.ends_with('\'')));
+                && ['"', '\''].iter().any(|&quote| {
+                    part.starts_with(quote)
+                        && part.ends_with(quote)
+                        && whole(&part[1..part.len() - 1], quote)
+                });
             let name = if quoted {
                 &part[1..part.len() - 1]
             } else if part.contains(['"', '\'']) {

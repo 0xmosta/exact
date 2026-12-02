@@ -826,8 +826,8 @@ impl TextEngine {
     }
 
     /// Whether stack `family` is the device's default family alone:
-    /// `system-ui` (stack 0), or a compiled `-apple-system` with no other
-    /// member, which a native host draws as `system-ui`.
+    /// `system-ui` (stack 0), or a list, compiled or set at run time, that
+    /// is `system-ui` or `-apple-system` and no other member.
     pub(crate) fn default_family(&self, family: u16) -> bool {
         family == 0 || self.catalog.borrow().system_alone.contains(&family)
     }

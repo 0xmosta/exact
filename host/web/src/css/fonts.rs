@@ -17,8 +17,9 @@ const GENERICS: [&str; 9] = [
 ];
 
 /// The words a family is named by only as a string: unquoted, each is a
-/// generic or a CSS-wide keyword.
-const KEYWORDS: [&str; 10] = [
+/// generic, a CSS-wide keyword, or WebKit's name for the system face.
+const KEYWORDS: [&str; 11] = [
+    "-apple-system",
     "ui-serif",
     "ui-sans-serif",
     "ui-monospace",
@@ -59,13 +60,15 @@ struct FamilyList {
 }
 
 impl FamilyList {
-    /// Add `name`, lower-case and unquoted, when it is a generic family.
-    fn generic(&mut self, name: &str) -> bool {
+    /// Add `name`, lower-case and unquoted, when it is a generic family or
+    /// `-apple-system`. That one is a family to a browser, which passes
+    /// over it where it does not know it, so it ends no list.
+    fn keyword(&mut self, name: &str) -> bool {
         if let Some(fallback) = ui_fallback(name) {
             self.fallback.get_or_insert(fallback);
         } else if GENERICS.contains(&name) {
             self.generic = true;
-        } else {
+        } else if name != "-apple-system" {
             return false;
         }
         self.members.push(name.into());
@@ -74,7 +77,7 @@ impl FamilyList {
 
     /// Add the family `name`: bare when it is one CSS identifier (ASCII or
     /// not, no escape, not beginning `--`) and no keyword, as authors write
-    /// `-apple-system` and `Arial`; else a string.
+    /// `BlinkMacSystemFont` and `Arial`; else a string.
     fn family(&mut self, name: &str) {
         let rest = name.strip_prefix('-').unwrap_or(name);
         let start = |c: char| c.is_ascii_alphabetic() || c == '_' || !c.is_ascii();
@@ -103,7 +106,7 @@ impl FamilyList {
 pub fn runtime_font_family(list: &str) -> String {
     let mut out = FamilyList::default();
     for member in exact_runner::bridge::runtime_family_members(list) {
-        if member.quoted || !out.generic(&member.name.to_ascii_lowercase()) {
+        if member.quoted || !out.keyword(&member.name.to_ascii_lowercase()) {
             out.family(&member.name);
         }
     }
@@ -141,13 +144,8 @@ pub fn font_family_names(plan: &exact_plan::Plan) -> Vec<String> {
                         out.family(plan.str(plan.familie(family).name))
                     }
                     Some(family) => out.members.push(css_string(&font_alias(plan, family))),
-                    // `-apple-system` is no generic to a browser: a family,
-                    // which one that does not know it passes over.
                     None => {
-                        let name = member.kind.name();
-                        if !out.generic(name) {
-                            out.family(name);
-                        }
+                        out.keyword(member.kind.name());
                     }
                 }
             }

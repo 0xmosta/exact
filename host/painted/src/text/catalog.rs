@@ -114,8 +114,9 @@ pub(super) struct Catalog {
     slots: HashMap<FaceKey, u32>,
     faces: Vec<(FontData, FaceKey)>,
     pub(super) families: Vec<Vec<FamilyChoice>>,
-    /// The compiled stacks that are `-apple-system` alone: the device's
-    /// default family, as stack 0 (`system-ui`) is.
+    /// The stacks besides stack 0 (`system-ui`) that are the device's
+    /// default family: a compiled `-apple-system` alone, and a run-time
+    /// list that is either name alone.
     pub(super) system_alone: Vec<u16>,
     pub(super) declared_faces: HashMap<(u16, u16, bool), FaceId>,
     pub(super) sans: String,
@@ -132,11 +133,14 @@ impl Catalog {
             .iter()
             .skip(self.families.len().saturating_sub(compiled))
         {
-            let chosen = self.installed_stack(
-                exact_runner::bridge::runtime_family_members(list)
-                    .into_iter()
-                    .map(|m| (m.quoted, m.name)),
-            );
+            let members = exact_runner::bridge::runtime_family_members(list);
+            if let [one] = members.as_slice() {
+                let kind = StackMemberKind::generic(&one.name).filter(|_| !one.quoted);
+                if kind.map(StackMemberKind::native) == Some(StackMemberKind::SystemUi) {
+                    self.system_alone.push(self.families.len() as u16);
+                }
+            }
+            let chosen = self.installed_stack(members.into_iter().map(|m| (m.quoted, m.name)));
             self.families.push(chosen);
         }
         let end = self.families.len() as u16;
