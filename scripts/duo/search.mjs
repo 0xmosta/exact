@@ -149,10 +149,11 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
   }
 }
 
-/** A search editing in the open Duo's detail column, sent to the background and back. While the app is in the
- *  background UIKit lays the screen out for the system's snapshots, at the folded width among others: no fold a person
- *  made, so the search comes back as a hand-built UIKit split's sidebar search does (iOS 27.1), with its query and
- *  results and its field not editing. */
+/** The open Duo sent to the background and back. While the app is in the background UIKit lays the window out for the
+ *  system's snapshots, at the cover display's size among others: no fold a person made and no layout anyone sees. So a
+ *  search editing in the detail column comes back as a hand-built UIKit split's sidebar search does (iOS 27.1), with its
+ *  query and results and its field not editing; its results scrolled to their end, and a plain page scrolled to its end,
+ *  come back with their last row or line where it was. */
 export async function searchBackgroundDuo({ root, compile, plans, open, pose, settle, check }) {
   compile('header-search', resolve(root, 'scripts/fixtures/search-levels.contract'));
   if (!plans['header-search']) return;
@@ -197,5 +198,32 @@ export async function searchBackgroundDuo({ root, compile, plans, open, pose, se
     check(false, `search-background: ${error.message}`);
   } finally {
     await session.close();
+  }
+
+  // A plain scroller scrolled to its end comes back from the background with its last line where it was on screen: in
+  // the background UIKit lays the window out at the cover display's size, where the page's range is shorter
+  const page = await open({ host: 'ios', app: 'duo-lab', plan: plans['header-search'], touch: 'platform', timing: 'platform' });
+  try {
+    await pose(page, 180);
+    await page.type('app', '/long-detail');
+    await settle(page);
+    check((await page.tap('row-a')).delivery === 'platform', 'search-background: UIKit receives the tap on the book');
+    await settle(page);
+    await page.reveal((await page.find('line-39')).id);
+    await settle(page);
+    // A drag past the end settles there, as a person's scroll to the last line leaves the page
+    await page.tap('line-39', { drag: { from: [60, 10], dx: 0, dy: -200, over: 300, hold: 300 } });
+    await settle(page);
+    const lastLine = async () => (await page.layout('line-39')).node.space.window;
+    const atEnd = await lastLine();
+    await page.background(2000);
+    await settle(page);
+    const backAtEnd = await lastLine();
+    check(Math.abs(backAtEnd.y - atEnd.y) <= 0.5,
+      `search-background: back from the background the page's last line is where it was: ${JSON.stringify({ before: atEnd, after: backAtEnd })}`);
+  } catch (error) {
+    check(false, `search-background: ${error.message}`);
+  } finally {
+    await page.close();
   }
 }

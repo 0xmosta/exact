@@ -153,12 +153,18 @@ public final class ExactView: UIView {
         // container for the other display (the iPhone Duo's inner one while
         // its cover shows), and nothing lays it out again on return:
         // `fitOwner` puts it back. An activation alone already does
-        // (`PageFacts`). An appearance held in the background is told on return.
-        sceneObservers = [UIScene.willEnterForegroundNotification, UIScene.didActivateNotification].map { name in
+        // (`PageFacts`). An appearance held in the background is told on return,
+        // and each scroller takes back the offset it had as the scene left
+        // (`holdScrollPlaces`).
+        sceneObservers = [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification, UIScene.didActivateNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated {
                     guard let self, let scene = note.object as? UIScene, scene === self.window?.windowScene else { return }
-                    if name == UIScene.willEnterForegroundNotification { self.session.presenter.navigation.fitOwner() }
+                    if name == UIScene.didEnterBackgroundNotification { return self.session.presenter.holdScrollPlaces() }
+                    if name == UIScene.willEnterForegroundNotification {
+                        self.session.presenter.navigation.fitOwner()
+                        self.session.presenter.putScrollPlacesBack()
+                    }
                     self.appearanceTraitsChanged()
                 }
             }

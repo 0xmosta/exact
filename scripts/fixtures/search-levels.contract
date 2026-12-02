@@ -30,6 +30,7 @@ component App
   state backMode = ""
   state widget = "resizes-content"
   state keysOverSidebar = false
+  state longDetail = false
   state longResults = false
   derive target = mode == "ordinary" ? "" : (mode == "alternate" ? "alternate" : "found")
   derive resultsShown = mode == "suggestions" or (query.trim() != "" and mode != "hidden")
@@ -68,6 +69,8 @@ component App
       widget = "resizes-visual"
     else if url == "/keys-over-sidebar"
       keysOverSidebar = true
+    else if url == "/long-detail"
+      longDetail = true
     else if url == "/long-results"
       longResults = true
     else if url == "/layout"
@@ -178,6 +181,10 @@ component App
                     text "Chapter"
                 box tabindex=0 testId="held-contact" min-height=52 pointerup=liftContact press=pressContact
                   text "Hold"
+                // `/long-detail`: a page longer than the window, to scroll to its end
+                if longDetail
+                  for i in range(40) key=i
+                    text `Line ${i}` min-height=52 testId=`line-${i}`
                 box tabindex=0 testId="contact-starts-route" min-height=52 pointerdown=startContact pointerup=liftContact press=pressContact
                   text "Open a book"
         if e.name == "inspector" or e.name == "sheet" or e.name == "tip"
