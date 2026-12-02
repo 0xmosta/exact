@@ -1,13 +1,21 @@
 // The Android manifest fragment's allow-list (LLP 1133.030 D9): what a package may add, and each refusal by name.
 import { test, expect } from 'bun:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fragmentPermissions, manifestFragment } from './android-manifest.mjs';
 import { androidImplementations, appleImplementations, webImplementations } from '../js/bake/src/typescript.mjs';
 import { composedModule } from '../host/apple/compose.mjs';
 import { packageConfig } from '../js/bake/src/package-config.mjs';
+import { need } from './coverage.mjs';
+import { EXE } from './paths.mjs';
+
+const built = (...tools) => {
+  const debug = resolve(import.meta.dir, '..', process.env.CARGO_TARGET_DIR || 'target', 'debug');
+  const absent = tools.filter(tool => !existsSync(resolve(debug, `${tool}${EXE}`)));
+  return absent.length ? `${absent.join(' and ')} not built: cargo build ${absent.map(tool => `-p ${tool}`).join(' ')}` : null;
+};
 
 test('package implementation filters use the supplied identities and ignore unused source text', () => {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-library-views-'));
@@ -809,3 +817,184 @@ test('host.android.removeProviders removes third-party AAR providers and refuses
     assert.throws(() => readManifest(dir, 'sentry'), /protected provider/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+need('fixture', built('contract', 'exact-bake'))('Android publication requires bound package manifest permissions even without a module receipt', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { generateKeyPairSync, sign } = await import('node:crypto');
+  const { chmodSync } = await import('node:fs');
+  const { classifyArtifacts } = await import('./app.mjs');
+  const { publishStream, streamCandidates } = await import('./publisher.mjs');
+  const { canonicalBytes, classify } = await import('./deploy.mjs');
+  const { DirectoryOrigin } = await import('./origin.mjs');
+
+  const targetDir = resolve(import.meta.dir, '..', process.env.CARGO_TARGET_DIR || 'target', 'debug');
+  const graphTool = resolve(targetDir, `exact-bake${EXE}`);
+  const contractBin = resolve(targetDir, `contract${EXE}`);
+
+  const root = mkdtempSync(resolve(tmpdir(), 'exact-android-pub-perms-'));
+  const env = { ...process.env, EXACT_UPDATE_TRUST: 'production', EXACT_GAME_PROOF_PROFILE: 'release' };
+  const target = 'aarch64-linux-android';
+  const network = 'android.permission.ACCESS_NETWORK_STATE';
+  const capture = 'android.permission.DETECT_SCREEN_CAPTURE';
+  const vibrate = 'android.permission.VIBRATE';
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const rawKey = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
+  const key = { id: 'test', public: rawKey };
+  const signer = { keyId: 'test', sign: head => ({ keyId: 'test', ed25519: sign(null, canonicalBytes(head), privateKey).toString('base64') }) };
+
+  try {
+    const device = resolve(root, 'node_modules/@exact/device');
+    mkdirSync(device, { recursive: true });
+    writeFileSync(resolve(device, 'package.json'), JSON.stringify({ name: '@exact/device', exports: { '.': './exact.json' } }));
+    writeFileSync(resolve(device, 'exact.json'), JSON.stringify({
+      kind: 'interface', name: '@exact/device', version: '1.0.0', grants: [],
+      shapes: { BatteryManager: { level: 'number' } },
+      names: [{ source: 'getBattery', live: true, answers: 'BatteryManager', substitute: { default: { level: 1 } } }],
+      views: [], hatches: [],
+    }));
+    const provider = resolve(root, 'node_modules/@fixture/provider/android');
+    mkdirSync(provider, { recursive: true });
+    writeFileSync(resolve(provider, '../package.json'), JSON.stringify({ name: '@fixture/provider', exports: { './android': './android/exact.json' } }));
+    symlinkSync(resolve(import.meta.dir, '../packages/gamepad'), resolve(root, 'node_modules/@exact/gamepad'), 'dir');
+    writeFileSync(resolve(root, 'package.json'), JSON.stringify({ dependencies: { '@exact/device': '1.0.0', '@exact/gamepad': '1.0.0' } }));
+
+    const compiledPlans = new Map();
+    const writeApp = ({ permissions = [], contractSource, providerManifest = {} }) => {
+      const manifest = {
+        app: { id: 'com.example.pubperms', name: 'PubPerms' },
+        deploy: { store: { android: 'A' }, signing: { key: 'test', keys: { test: rawKey } } },
+        implementations: { '@exact/device': { android: '@fixture/provider/android' } },
+        ...(permissions.length ? { host: { android: { permissions } } } : {}),
+      };
+      writeFileSync(resolve(root, 'app.json'), JSON.stringify(manifest));
+      writeFileSync(resolve(root, 'app.contract'), contractSource);
+      writeFileSync(resolve(provider, 'exact.json'), JSON.stringify({
+        kind: 'implementation', implements: '@exact/device@^1.0', platform: 'android', targets: ['android'],
+        sources: { kotlin: ['.'] }, class: 'capture.Module', manifest: providerManifest,
+      }));
+      const planPath = resolve(root, 'built.plan');
+      let plan = compiledPlans.get(contractSource);
+      if (!plan) {
+        const compiled = spawnSync(contractBin, ['build', resolve(root, 'app.contract'), '-o', planPath], { encoding: 'utf8' });
+        assert.equal(compiled.status, 0, compiled.stderr);
+        plan = readFileSync(planPath);
+        compiledPlans.set(contractSource, plan);
+      } else {
+        writeFileSync(planPath, plan);
+      }
+      return { manifest, plan };
+    };
+
+    const deviceContract = 'use getBattery, BatteryManager from "@exact/device"\ncomponent App\n  resource battery = getBattery() as shape BatteryManager else empty(level=-1)\n  view\n    text "battery"\n';
+    const makeCohort = (installedPermissions, contractSource) => {
+      const { plan } = writeApp({ contractSource, providerManifest: {} });
+      const compatRun = spawnSync(graphTool, ['compat', root, '--platform', 'android', '--target', target, '--json', '--grants', ''], {
+        env: { ...env, EXACT_ANDROID_MANIFEST_PERMISSIONS: JSON.stringify(installedPermissions) }, encoding: 'utf8',
+      });
+      assert.equal(compatRun.status, 0, compatRun.stderr);
+      const compat = JSON.parse(compatRun.stdout);
+      const compatFile = resolve(root, 'cohort-compat.json');
+      writeFileSync(compatFile, JSON.stringify(compat));
+      const planFile = resolve(root, 'cohort.plan');
+      writeFileSync(planFile, plan);
+      const graphRun = spawnSync(graphTool, ['graph', planFile, compatFile, target, root], { env, encoding: 'utf8' });
+      assert.equal(graphRun.status, 0, graphRun.stderr);
+      const graph = JSON.parse(graphRun.stdout);
+      return { version: 1, compat, binary: 'binary', sources: graph.sources };
+    };
+
+    let publishSeq = 0;
+    const evaluate = async (cohort, { manifest, plan }, tools) => {
+      const app = { id: 'com.example.pubperms', name: 'pubperms', displayName: 'PubPerms', dir: root, target: root, manifest };
+      const stream = { channel: 'prod', compatibilityId: cohort.compat.id };
+      const origin = new DirectoryOrigin(resolve(root, `origin-${++publishSeq}`));
+      const bundle = { plan: { bytes: plan, sha256: '0'.repeat(64), formatVersion: cohort.compat.inputs.formatVersion, kernelSchema: cohort.compat.inputs.kernelSchema }, assets: [] };
+      const [update] = await streamCandidates(app, origin, [{ stream, head: { assets: [] }, cohort, platform: 'android' }], env, {
+        tools,
+        snapshot: { bundle },
+      });
+      assert.equal(update.reason, undefined, update.reason);
+      const check = classifyArtifacts(update.build, cohort, key);
+      const table = await classify({
+        app, origin, opts: {}, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: `rel-${publishSeq}`,
+        bundle: update.bundle, compat: {}, builds: {}, platforms: ['android'], wantOrigin: false,
+        knownStreams: [{ stream, head: null, cohort, platform: 'android', build: { compat: cohort.compat, binary: { sha256: cohort.binary } } }],
+        candidates: new Map([[stream.compatibilityId, update]]),
+      });
+      const streamRow = table.rows.find(r => r.kind === 'stream' && r.platform === 'android');
+      const tryPublish = () => publishStream({
+        origin, row: { ...update.row, receipt: cohort }, bundle: update.bundle, compat: cohort.compat, app, signer,
+        release: `pub-${publishSeq}`, snapshot: { commit: '0'.repeat(40), dirty: true }, opts: {}, log() {}, build: update.build,
+      });
+      return { update, check, streamRow, tryPublish };
+    };
+
+    // 1. Pure-Contract app (no module receipt): adding ACCESS_NETWORK_STATE only to bound package exact.json refuses publication.
+    const withoutNetwork = makeCohort(['android.permission.INTERNET'], deviceContract);
+    const withNetwork = makeCohort([network, 'android.permission.INTERNET'], deviceContract);
+    const addedNetwork = writeApp({ contractSource: deviceContract, providerManifest: { permissions: [network] } });
+
+    const refusedPure = await evaluate(withoutNetwork, addedNetwork, { graph: graphTool });
+    assert.equal(refusedPure.check.bundle, false);
+    assert.ok(refusedPure.check.needsBinary.some(m => m.includes(`app.plan: androidPermissions.${network}`)), JSON.stringify(refusedPure.check));
+    assert.equal(refusedPure.streamRow.action, 'binary');
+    assert.ok(refusedPure.streamRow.reason.includes(network), refusedPure.streamRow.reason);
+    await assert.rejects(refusedPure.tryPublish, new RegExp(network));
+
+    const admittedPure = await evaluate(withNetwork, addedNetwork, { graph: graphTool });
+    assert.equal(admittedPure.check.bundle, true, JSON.stringify(admittedPure.check));
+    assert.equal(admittedPure.streamRow.action, 'bundle');
+    assert.equal((await admittedPure.tryPublish()).action, 'published');
+
+    // 2. TypeScript app whose module receipt omits the permission (`androidPermissions: []`) still refuses via app.plan.
+    writeFileSync(resolve(root, 'app.ts'), "export const grants = '';\n");
+    const tsWithoutNetwork = makeCohort(['android.permission.INTERNET'], deviceContract);
+    const tsWithNetwork = makeCohort([network, 'android.permission.INTERNET'], deviceContract);
+    const tsAddedNetwork = writeApp({ contractSource: deviceContract, providerManifest: { permissions: [network] } });
+    const stubTs = resolve(root, 'stub-ts-bake.mjs');
+    writeFileSync(stubTs, `#!/usr/bin/env bun
+import { mkdirSync, copyFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+const out = process.argv[process.argv.indexOf('--out') + 1];
+mkdirSync(out, { recursive: true });
+copyFileSync(${JSON.stringify(resolve(root, 'built.plan'))}, resolve(out, 'app.plan'));
+writeFileSync(resolve(out, 'app.hbc'), 'bytecode');
+writeFileSync(resolve(out, 'app.module.json'), JSON.stringify({ appId: 'com.example.pubperms', grants: '', typescriptRuntime: 0, androidPermissions: [] }));
+`);
+    chmodSync(stubTs, 0o755);
+    const refusedTs = await evaluate(tsWithoutNetwork, tsAddedNetwork, { graph: graphTool, typescript: stubTs });
+    assert.equal(refusedTs.check.bundle, false);
+    assert.ok(refusedTs.check.needsBinary.some(m => m.includes(`app.plan: androidPermissions.${network}`)), JSON.stringify(refusedTs.check));
+    assert.equal(refusedTs.streamRow.action, 'binary');
+    await assert.rejects(refusedTs.tryPublish, new RegExp(network));
+
+    const admittedTs = await evaluate(tsWithNetwork, tsAddedNetwork, { graph: graphTool, typescript: stubTs });
+    assert.equal(admittedTs.check.bundle, true, JSON.stringify(admittedTs.check));
+    assert.equal(admittedTs.streamRow.action, 'bundle');
+    assert.equal((await admittedTs.tryPublish()).action, 'published');
+    rmSync(resolve(root, 'app.ts'));
+
+    // 3. Adding DETECT_SCREEN_CAPTURE to app.json host.android.permissions refuses cohorts lacking it and admits cohorts holding it.
+    const addedCapture = writeApp({ contractSource: deviceContract, providerManifest: { permissions: [network] }, permissions: [capture] });
+    const refusedCapture = await evaluate(withNetwork, addedCapture, { graph: graphTool });
+    assert.equal(refusedCapture.check.bundle, false);
+    assert.ok(refusedCapture.check.needsBinary.some(m => m.includes(`app.plan: androidPermissions.${capture}`)), JSON.stringify(refusedCapture.check));
+    const withBoth = makeCohort([network, capture, 'android.permission.INTERNET'], deviceContract);
+    const admittedCapture = await evaluate(withBoth, addedCapture, { graph: graphTool });
+    assert.equal(admittedCapture.check.bundle, true, JSON.stringify(admittedCapture.check));
+
+    // 4. Pure-Contract app calling a name-derived permission (`playEffect` -> VIBRATE) refuses cohorts lacking VIBRATE.
+    const gamepadRead = 'use getGamepads, GamepadList from "@exact/gamepad"\ncomponent App\n  resource pads = getGamepads() as shape GamepadList else empty(available=false, gamepads=[], current=none)\n  view\n    text "pads"\n';
+    const gamepadVibrate = 'use getGamepads, playEffect, GamepadList, GamepadHapticsResult from "@exact/gamepad"\ncomponent App\n  resource pads = getGamepads() as shape GamepadList else empty(available=false, gamepads=[], current=none)\n  mutation rumble as shape GamepadHapticsResult\n  action buzz\n    send rumble = playEffect(index=0, type="dual-rumble", duration=100)\n  view\n    button press=buzz\n      text "buzz"\n';
+    const withoutVibrate = makeCohort(['android.permission.INTERNET'], gamepadRead);
+    const withVibrate = makeCohort(['android.permission.INTERNET', vibrate], gamepadRead);
+    const builtVibrate = writeApp({ contractSource: gamepadVibrate });
+    const refusedVibrate = await evaluate(withoutVibrate, builtVibrate, { graph: graphTool });
+    assert.equal(refusedVibrate.check.bundle, false);
+    assert.ok(refusedVibrate.check.needsBinary.some(m => m.includes(`app.plan: androidPermissions.${vibrate}`)), JSON.stringify(refusedVibrate.check));
+    const admittedVibrate = await evaluate(withVibrate, builtVibrate, { graph: graphTool });
+    assert.equal(admittedVibrate.check.bundle, true, JSON.stringify(admittedVibrate.check));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);

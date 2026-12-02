@@ -484,6 +484,25 @@ pub fn android_permissions(
     permissions
 }
 
+/// All Android permissions required by `plan` beyond `grantCeiling`:
+/// module-name-derived permissions (`android_permissions`) together with
+/// install-time permissions declared in bound Android packages'
+/// `manifest.permissions` and `app.json` `host.android.permissions`, plus the
+/// bound implementation `exact.json` paths read.
+pub fn android_required_permissions(
+    app_root: &Path,
+    plan: &exact_plan::Plan,
+    ceiling: Option<&str>,
+) -> Result<(Vec<String>, Vec<std::path::PathBuf>), String> {
+    let mut permissions: std::collections::BTreeSet<String> =
+        android_permissions(plan, ceiling, &app_text(app_root))
+            .into_iter()
+            .collect();
+    let manifest = packages::android_manifest_permissions(app_root, plan)?;
+    permissions.extend(manifest.permissions);
+    Ok((permissions.into_iter().collect(), manifest.files))
+}
+
 /// What the app's use of its module names declares to `target`'s platform
 /// beside its grant lines (`derives`, LLP 1133.026 D19 item 4: `ios` usage
 /// keys, `android` permissions), each with the grant line whose purpose a

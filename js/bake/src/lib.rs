@@ -1288,7 +1288,7 @@ fn bake_in(
             .map_or_else(|| e.to_string(), |map| map.bake_error(&e).to_string())
     })?;
     warnings.extend(deferred_warnings);
-    let android_permissions = android::module_permissions(&plan, &grants, &app);
+    let android_permissions = android::module_permissions(&plan, &grants, &app)?;
     let plan = plan.encode();
     let source_map = source_map.map(|map| map.json(&plan));
     let packages = package_code(stage)?.packages;

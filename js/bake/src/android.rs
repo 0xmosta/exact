@@ -51,10 +51,15 @@ pub fn build_android_with(
 }
 
 /// The Android permissions the app's use of module names derives (`saveEvent`:
-/// `WRITE_CALENDAR`), which an installed APK cannot see in its source: an
-/// update's module receipt carries them signed, to compare with the APK's
-/// (LLP 1030.006 D4a).
-pub(crate) fn module_permissions(plan: &exact_plan::Plan, grants: &str, app: &Path) -> Vec<String> {
-    let text = contract::native::app_text(app);
-    contract::native::android_permissions(plan, Some(grants), &text)
+/// `WRITE_CALENDAR`) together with bound Android packages' manifest permissions
+/// and `host.android.permissions`, which an installed APK cannot see in its
+/// source: an update's module receipt carries them signed, to compare with the
+/// APK's (LLP 1030.006 D4a).
+pub(crate) fn module_permissions(
+    plan: &exact_plan::Plan,
+    grants: &str,
+    app: &Path,
+) -> Result<Vec<String>, String> {
+    let (permissions, _) = contract::native::android_required_permissions(app, plan, Some(grants))?;
+    Ok(permissions)
 }

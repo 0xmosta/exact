@@ -449,11 +449,8 @@ pub(crate) fn compatibility_id_inner(
     // bake's marks the resources its module answers, which link the host's
     // I/O, and the `app.contract` plan alone does not.
     if let (true, Some(ships)) = (platform == "android", ships) {
-        compat.inputs["androidLinked"] = android_linked(
-            ships,
-            compat.inputs["grantCeiling"].as_str(),
-            &contract::native::app_text(app_dir),
-        );
+        compat.inputs["androidLinked"] =
+            android_linked(app_dir, ships, compat.inputs["grantCeiling"].as_str())?;
         if std::env::var_os("OUT_DIR").is_some() {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_MANIFEST_PERMISSIONS");
         }

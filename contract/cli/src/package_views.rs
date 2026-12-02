@@ -285,17 +285,26 @@ pub(crate) fn dependencies(app_root: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Nearest `node_modules/<name>` directory containing a `package.json`.
+pub(crate) fn package_dir(app_root: &Path, name: &str) -> Option<PathBuf> {
+    app_root
+        .ancestors()
+        .map(|a| a.join("node_modules").join(name))
+        .find(|candidate| candidate.join("package.json").is_file())
+}
+
+pub(crate) fn is_exact_json(path: &str) -> bool {
+    path == "exact.json" || path.ends_with("/exact.json")
+}
+
 /// Package `name` installed above `app_root`: its directory and the
 /// `exact.json` its `exports` `"."` names; `None` for a package that is not a
 /// module (a Contract library, a JavaScript one).
 pub(crate) fn located(app_root: &Path, name: &str) -> Option<(PathBuf, Value)> {
-    let root = app_root
-        .ancestors()
-        .map(|a| a.join("node_modules").join(name))
-        .find(|candidate| candidate.join("package.json").is_file())?;
+    let root = package_dir(app_root, name)?;
     let manifest = read(&root.join("package.json"))?;
     let main = export(&manifest["exports"], ".")?;
-    if !main.ends_with("exact.json") {
+    if !is_exact_json(main) {
         return None;
     }
     Some((root.clone(), read(&root.join(main))?))
@@ -311,9 +320,9 @@ fn carried(root: &Path) -> Vec<Value> {
         return Vec::new();
     };
     (exports.keys())
-        .filter(|k| k.as_str() != ".")
+        .filter(|k| k.starts_with("./"))
         .filter_map(|k| export(&manifest["exports"], k))
-        .filter(|at| at.ends_with("/exact.json"))
+        .filter(|at| is_exact_json(at))
         .filter_map(|at| read(&root.join(at)))
         .filter(|json| json["kind"] == "implementation")
         .collect()
@@ -322,7 +331,15 @@ fn carried(root: &Path) -> Vec<Value> {
 pub(crate) fn export<'a>(exports: &'a Value, key: &str) -> Option<&'a str> {
     let target = match exports {
         Value::String(s) if key == "." => return Some(s),
-        Value::Object(map) => map.get(key)?,
+        Value::Object(map) => {
+            if map.keys().any(|k| k.starts_with('.')) {
+                map.get(key)?
+            } else if key == "." {
+                exports
+            } else {
+                return None;
+            }
+        }
         _ => return None,
     };
     match target {

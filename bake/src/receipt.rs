@@ -142,6 +142,7 @@ pub(crate) fn emit(
     if let Some(required) = required {
         graph["artifacts"][0]["requires"]["appleUses"] = required;
     }
+    apply_android_permissions(&mut graph, app, &plan, &compat.inputs, true)?;
     // What the binary links for its plan and, on Apple, its entries' plans,
     // as `link::name_into` decides it.
     let entry_plans = entries.values().map(|entry| &entry.plan);
@@ -647,7 +648,38 @@ pub fn plan_graph(
     {
         requires["appleUses"] = required;
     }
+    apply_android_permissions(&mut graph, app, &plan, &inputs, false)?;
     Ok(graph)
+}
+
+/// Record the Android permissions `plan` requires beyond `grantCeiling` —
+/// module-name-derived permissions, bound Android packages' `manifest.permissions`
+/// and `app.json` `host.android.permissions` — on `app.plan` so publication
+/// checks them against `androidLinked.permissions` even without a module receipt
+/// (LLP 1030.006 D4a, LLP 1133.030 D9).
+fn apply_android_permissions(
+    graph: &mut Value,
+    app: &Path,
+    plan: &exact_plan::Plan,
+    inputs: &Value,
+    watch: bool,
+) -> Result<(), String> {
+    if !inputs.get("androidLinked").is_some_and(|v| !v.is_null()) {
+        return Ok(());
+    }
+    let (permissions, files) =
+        contract::native::android_required_permissions(app, plan, inputs["grantCeiling"].as_str())?;
+    if watch {
+        for path in [app.join("package.json")]
+            .into_iter()
+            .filter(|p| p.exists())
+            .chain(files)
+        {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
+    graph["artifacts"][0]["requires"]["androidPermissions"] = json!(permissions);
+    Ok(())
 }
 
 /// Sources answered by the runner rather than an app data module: their fields
@@ -865,7 +897,7 @@ fn artifact_graph(
     // What the APK was composed from (LLP 1030.006 D4a): a plan that uses a
     // capability or a package extension the installed APK did not link is a
     // new APK. The classifier compares these as subsets of `androidLinked`.
-    if inputs.get("androidLinked").is_some() {
+    if inputs.get("androidLinked").is_some_and(|v| !v.is_null()) {
         requires.insert(
             "androidUses".into(),
             json!(crate::compat::android_uses(plan)),

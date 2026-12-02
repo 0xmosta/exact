@@ -1,19 +1,23 @@
 //! What an APK is composed from, as its compatibility inputs record it
 //! (LLP 1030.006 D4a).
 
+use std::path::Path;
+
 /// What an APK is composed from beyond the compatibility inputs' other
 /// fields (LLP 1030.006 D4a): the capabilities it links, the plan's
 /// (`uses.txt`, which decides what the reader links) and those every APK
 /// ships (`Uses::ANDROID_CORE`), in the roster's order, so one set records
-/// one way; the Android permissions its grant lines
-/// and the source's use of module names derive (`permissions.txt`), and the
-/// package extensions it binds a Kotlin implementation for. A generation
-/// that needs more than this is a new APK; the hatch words are `hatches`.
+/// one way; the Android permissions its module names, bound package manifest
+/// fragments and `host.android.permissions` declare (replaced by Gradle's
+/// merged manifest inventory when `EXACT_ANDROID_MANIFEST_PERMISSIONS` is set);
+/// and the package extensions it binds a Kotlin implementation for. A
+/// generation that needs more than this is a new APK; the hatch words are
+/// `hatches`.
 pub(crate) fn android_linked(
+    app_dir: &Path,
     plan: &exact_plan::Plan,
     ceiling: Option<&str>,
-    source: &str,
-) -> serde_json::Value {
+) -> Result<serde_json::Value, String> {
     let mut uses = android_uses(plan);
     let core = exact_runner::Uses::ANDROID_CORE.beyond(exact_runner::uses(plan));
     uses.extend(core.iter().map(|c| c.name()));
@@ -22,11 +26,12 @@ pub(crate) fn android_linked(
             .iter()
             .position(|c| c.name() == *u)
     });
-    serde_json::json!({
+    let (permissions, _) = contract::native::android_required_permissions(app_dir, plan, ceiling)?;
+    Ok(serde_json::json!({
         "uses": uses,
-        "permissions": contract::native::android_permissions(plan, ceiling, source),
+        "permissions": permissions,
         "extensions": plan_extensions(plan),
-    })
+    }))
 }
 
 /// What the APK links for the plan, by name, as its build reads it
