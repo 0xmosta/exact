@@ -574,13 +574,31 @@ fn android_resolves_text_default_symbols_by_file_and_explicit_presentation() {
                     .unwrap();
             Arc::new(order).configure(&mut c.fonts.collection, locale);
         }
+        // Both fixture faces that cover bare `↔` draw it in colour, so with no
+        // order the first of them in the host's fallback list takes it: the
+        // emoji face on Linux, whose list names Noto Color Emoji.
+        let both = if locale.is_empty() {
+            let common =
+                fontique::FallbackKey::new(fontique::Script::from_str_unchecked("Zyyy"), None);
+            let listed: Vec<_> = c.fonts.collection.fallback_families(common).collect();
+            listed
+                .into_iter()
+                .find_map(|id| match c.fonts.collection.family_name(id)? {
+                    "Mixed Presentation" => Some(EARLY),
+                    "Noto Color Emoji" => Some(EMOJI),
+                    _ => None,
+                })
+                .unwrap()
+        } else {
+            arrow
+        };
         let mut engine = TextEngine::with_catalog(c);
         if locale == "en" {
             assert_face(&engine.paragraph(&spec(4, "✌"), None), 0, LATE);
         }
         for (text, face) in [
             ("↗", arrow),
-            ("↔", arrow),
+            ("↔", both),
             ("✌", hand),
             ("✌︎", LATE),
             ("✌️", EMOJI),
