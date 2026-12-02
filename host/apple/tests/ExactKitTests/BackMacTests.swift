@@ -1181,6 +1181,7 @@ final class BackSessionMacTests: XCTestCase {
         let p = session.presenter
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
                               styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.contentView = view
         let previous = DevMenu.session
         DevMenu.session = session

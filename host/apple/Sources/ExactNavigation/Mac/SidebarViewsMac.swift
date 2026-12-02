@@ -283,11 +283,8 @@ public final class ExactSidebarController: NSSplitViewController {
         inspectorRouteDriven = routeDriven
         if installing { addSplitViewItem(item) }
         guard let pane = inspectorPane else { return }
-        if routeDriven {
-            if item.isCollapsed { item.isCollapsed = false }
-        } else if installing || wasRouteDriven {
-            item.isCollapsed = inspectorHidden
-        }
+        let hidden = routeDriven ? false : installing || wasRouteDriven ? inspectorHidden : item.isCollapsed
+        if !hidden, item.isCollapsed { item.isCollapsed = false }
         if changed {
             inspectorNode = node
             if !item.isCollapsed, view.window != nil, let divider = inspectorDivider {
@@ -297,12 +294,16 @@ public final class ExactSidebarController: NSSplitViewController {
                                       ofDividerAt: divider)
                 splitView.layoutSubtreeIfNeeded()
             }
-            let size = CGSize(width: pane.bounds.width > 0 ? pane.bounds.width : shape.width,
-                              height: pane.bounds.height > 0 ? pane.bounds.height : view.bounds.height)
-            presenter.blocks.show(node, in: pane, block: HostBlock(width: .fill(size.width), height: .fill(size.height)),
-                                  placement: presenter.navigationHost.split.placement(of: node, in: pane))
-            presenter.keyViewLoopStale = true
         }
+        // Hidden only once the divider is placed: an item collapsed before that reopened at its minimum thickness,
+        // not the person's width (macOS 27.2.1).
+        if hidden, !item.isCollapsed { item.isCollapsed = true }
+        guard changed else { return }
+        let size = CGSize(width: pane.bounds.width > 0 ? pane.bounds.width : shape.width,
+                          height: pane.bounds.height > 0 ? pane.bounds.height : view.bounds.height)
+        presenter.blocks.show(node, in: pane, block: HostBlock(width: .fill(size.width), height: .fill(size.height)),
+                              placement: presenter.navigationHost.split.placement(of: node, in: pane))
+        presenter.keyViewLoopStale = true
     }
 
     private func pinInspector() {
