@@ -284,7 +284,8 @@ component DuoLab
               if t.name == "keyboard" and entry.name != "note"
                 column navigationKey=`${entry.id}` navigationSplit="none" navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" -exact-safe-area="left right" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" and returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" or entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`
                   header class=Head testId=`${entry.name}-header`
-                    text (entry.name == "keyboard" ? "Keyboard" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading" aria-level=2
+                    // Beside a button the title takes the room, so the button stands at the bar's end
+                    text (entry.name == "keyboard" ? "Keyboard" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading" aria-level=2 flex-grow=(entry.name == "keyboard-form" ? 1 : 0)
                     if entry.name == "keyboard-form"
                       button press=checkFocusFirst retainFocus=true testId="keyboard-focus-first"
                         text "First"

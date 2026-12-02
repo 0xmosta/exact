@@ -51,6 +51,14 @@ test('Duo panes retain state and avoid book and laptop hinges in both reading di
         const first = orientation === 'vertical' && direction === 'rtl' ? 1 : 0;
         expect(bounds[first][end]).toBeLessThanOrEqual(offset + 1);
         expect(bounds[1 - first][start]).toBeGreaterThanOrEqual(offset + 39);
+        // A drawn line runs along the panes in the middle of the band
+        const line = await page.evaluate(across => {
+          const line = document.querySelector('[data-testid="panes-hinge-line"]'), r = line.getBoundingClientRect(), style = getComputedStyle(line);
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, drawn: parseFloat(across ? style.borderLeftWidth : style.borderTopWidth) > 0 };
+        }, orientation === 'vertical');
+        const [along, alongEnd] = orientation === 'vertical' ? ['top', 'bottom'] : ['left', 'right'];
+        expect({ direction, offset, middle: line[start], along: [line[along], line[alongEnd]], drawn: line.drawn })
+          .toEqual({ direction, offset, middle: offset + 20, along: [bounds[0][along], bounds[0][alongEnd]], drawn: true });
         expect(await page.getByTestId('panes-workspace-echo').textContent()).toBe('Keep this draft');
         expect(await page.getByTestId('panes-activity-count').textContent()).toBe('1');
       }

@@ -58,10 +58,48 @@ test "folded in Authored mode, Pushed panes keeps a Back" on ios
   tap "pushed-css"
   fold 130
   clock settle
+  // The panes keep to their segments, and a line runs along them in the middle of the band
+  expect layout "pushed-workspace-pane" top == 0
+  expect layout "pushed-workspace-pane" bottom == 669
+  expect layout "pushed-workspace-pane" left == 0
+  expect layout "pushed-workspace-pane" right == 455.5 within 0.5
+  expect layout "pushed-activity-pane" top == 0
+  expect layout "pushed-activity-pane" bottom == 669
+  expect layout "pushed-activity-pane" left == 495.5 within 0.5
+  expect layout "pushed-activity-pane" right == 951
+  expect layout "pushed-hinge-line" left == 475.5 within 0.5
+  expect layout "pushed-hinge-line" top == layout "pushed-workspace-pane" top
+  expect layout "pushed-hinge-line" bottom == layout "pushed-workspace-pane" bottom
   tap "pushed-back"
   clock settle
   expect tree missing "screen-panes-next"
   expect tree has "screen-panes"
+  fold 180
+  clock settle
+
+// Folded like a laptop in Authored mode, a line runs across Panes' panes in the middle of the band
+test "folded like a laptop in Authored mode, Panes' panes meet at a line in the band" on ios
+  fold 180
+  clock settle
+  rotate portrait
+  clock settle
+  tap "tab-panes"
+  tap "panes-css"
+  fold 130
+  clock settle
+  expect layout "panes-workspace-pane" top == 0
+  expect layout "panes-workspace-pane" bottom == 455.5 within 0.5
+  expect layout "panes-workspace-pane" left == 0
+  expect layout "panes-workspace-pane" right == 669
+  expect layout "panes-activity-pane" top == 495.5 within 0.5
+  expect layout "panes-activity-pane" bottom == 951
+  expect layout "panes-activity-pane" left == 0
+  expect layout "panes-activity-pane" right == 669
+  // The first pane's chrome clears the Duo's buttons, which take the top 82 points in this pose
+  expect layout "panes-header" top >= 82
+  expect layout "panes-hinge-line" top == 475.5 within 0.5
+  expect layout "panes-hinge-line" left == layout "panes-activity-pane" left
+  expect layout "panes-hinge-line" right == layout "panes-activity-pane" right
   fold 180
   clock settle
 

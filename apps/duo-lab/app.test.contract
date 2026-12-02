@@ -88,6 +88,8 @@ test "every route's header is the same height" on web
   expect layout "fold-readout" top == 56
   tap "tab-panes"
   expect layout "panes-header" height == 56
+  // A bar's button stands at its end, inside its 16-point padding
+  expect layout "panes-next" right == 450
   tap "panes-next"
   clock settle
   expect layout "pushed-header" height == 56
@@ -125,6 +127,7 @@ test "every route's header is the same height" on web
   tap "keyboard-open-form"
   clock settle
   expect layout "keyboard-form-header" height == 56
+  expect layout "keyboard-focus-first" right == 450
 
 // The link under the sheet takes a tap again only once Done has closed it
 test "the sheet claim opens a sheet that Done closes"

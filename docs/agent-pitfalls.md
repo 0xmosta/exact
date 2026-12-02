@@ -325,6 +325,16 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   model every host shares. When a port must match its original to the pixel, compare
   glyph positions on both (a screenshot's rows of ink) and add the difference under the
   title, as the React Native entry below does with `-exact-hairline`.
+- **A line drawn as a filled box `-exact-hairline` thick can vanish.** In Duo Lab a box
+  `-exact-hairline` wide with a `background-color`, placed at 475.5 points on the iPhone
+  Duo (3x), drew nothing. Cause: a box is drawn between its two edges, each taken to 1/64
+  of a point and rounded to a device pixel on its own (`PixelGridIOS.swift`, as WebKit
+  does), and 475.5 and 475.83 both round to pixel 1427. Safari draws the same box at the
+  same place as nothing; Chromium draws any box that is not empty at least a pixel wide.
+  Elsewhere such a box can be two pixels thick. A border is drawn in whole device pixels,
+  at least one, wherever its box starts. Fix: draw a line as a border
+  (`border-left="-exact-hairline solid -exact-separator"`; a line standing alone is a box
+  `1px` wide with `box-sizing="border-box"` and that border) or an `hr`.
 
 ## Lists and scrolling
 
