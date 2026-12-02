@@ -45,6 +45,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// The theme's title ink each bar was last given (`titleInk`), held no
     /// longer than its bar.
     let titleInks = NSMapTable<UINavigationBar, UIColor>.weakToStrongObjects()
+    let titleOpacity = TitleOpacityTracker()
     var modalNavigation: UINavigationController? { presentedNavigations.last }
     var navigation: UINavigationController? { modalNavigation ?? split?.front ?? primaryNavigation }
     /// The route on top of the stack in front: the one the person sees.
@@ -544,7 +545,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     func rebooting() {
         bootCoverSeen = false; heardSplit = nil; heldSync = nil
         syncContinuation?.cancel(); syncContinuation = nil; syncYieldReported = false
-        reportedDiagnostics.removeAll(); refusedKey = nil
+        reportedDiagnostics.removeAll(); refusedKey = nil; titleOpacity.clear()
         #if os(iOS)
         dialogBars.removeAll()
         #endif
@@ -1441,7 +1442,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         unanimated = false
         presenter.modalHost.reset()
         for nav in presentedNavigations { retireNavigation(nav, preserving: false) }
-        for c in controllers.values { end(c) }
+        for c in controllers.values { end(c) }; titleOpacity.clear()
         #if os(iOS)
         barHosted.reset()
         #endif

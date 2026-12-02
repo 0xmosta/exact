@@ -999,7 +999,7 @@ export const classifications = [
     ["painted:host/painted/src/paint/shape.rs", "Shape::elliptical Shape::inset Shape::new Shape::rect Shape::rounded Shape::with_corners"],
     ["painted:host/painted/src/paint/svg.rs", "resolve_with"],
     ["painted:host/painted/src/presenter/bars/badge.rs", "Badge::read"],
-    ["painted:host/painted/src/presenter/bars/look.rs", "Layout::bottom Layout::paint Layout::target_at Layout::texts Layout::top nav_height top_content_height top_height"],
+    ["painted:host/painted/src/presenter/bars/look.rs", "Layout::bottom Layout::paint Layout::target_at Layout::texts Layout::top TitleOpacity::effective_subtitle TitleOpacity::effective_title TitleOpacity::resolve nav_height top_content_height top_height"],
     ["painted:host/painted/src/presenter/clock.rs", "wall_since"],
     ["painted:host/painted/src/presenter/display_frame.rs", "SubmittedFrame::pixels"],
     ["painted:host/painted/src/presenter/edit_menu.rs", "EditMenu::enabled"],
@@ -1236,7 +1236,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/arrange.rs", "Presenter::prepare_arrange_down Presenter::tick_arrange"],
     ["painted:host/painted/src/presenter/arrive.rs", "Presenter::arrive Presenter::autofocus Presenter::lands Presenter::note_press_from Presenter::presses Presenter::release_focus Presenter::route_title"],
     ["painted:host/painted/src/presenter/back.rs", "Presenter::back_key_down"],
-    ["painted:host/painted/src/presenter/bars.rs", "Presenter::bar_button Presenter::bar_colors Presenter::content_scroller Presenter::read_bars"],
+    ["painted:host/painted/src/presenter/bars.rs", "Presenter::bar_button Presenter::bar_colors Presenter::content_scroller Presenter::read_bars Presenter::route_title_opacity"],
     ["painted:host/painted/src/presenter/contact.rs",
       "Presenter::canvas_input_live Presenter::contact_down Presenter::feedback_contains Presenter::focus_on_down Presenter::input_allowed Presenter::input_live " +
       "Presenter::pointer_lift Presenter::pointer_moved Presenter::retire_acknowledged_pointer Presenter::retire_pointer"],

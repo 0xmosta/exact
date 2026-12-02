@@ -543,8 +543,11 @@ pub(crate) fn eligibility(
             || engine.timeline_bound(*node)
             || under_box_filter(kernel, engine, &n)
             // A glass group ignores the opacity Core Animation plays between
-            // it and its glass; the host isolates on what it is told.
-            || (props.contains(&Property::Opacity) && in_glass_group(kernel, &n))
+            // it and its glass, and a lifted header's title mirrors opacity
+            // onto the native title view (LLP 1075.003 §9.10); both need the
+            // engine's sample.
+            || (props.contains(&Property::Opacity)
+                && (in_glass_group(kernel, &n) || in_header(kernel, &n)))
             // What the host paints over the node's own (a press, a look: LLP
             // 1061 D7, LLP 1121 D8) composes on the engine's sample.
             || props.iter().any(|p| crate::looks::paints_over(&n, *p))
@@ -764,7 +767,7 @@ fn playable(
         return false;
     }
     match p {
-        Property::Opacity => !in_glass_group(kernel, &n),
+        Property::Opacity => !in_glass_group(kernel, &n) && !in_header(kernel, &n),
         Property::Translate | Property::Scale | Property::Rotate => {
             box_eligible(kernel, &n, &[p], interactive)
                 && (p != Property::Rotate
@@ -1075,6 +1078,22 @@ fn in_glass_group(kernel: &Kernel, n: &exact_kernel::NodeRef<'_>) -> bool {
     false
 }
 
+/// Whether an element is inside a `<header>` (LLP 1075.003 §9.10): a
+/// projected bar title mirrors its heading/wrapper/avatar opacity onto the
+/// native title view, so opacity transitions and keyframes inside `<header>`
+/// stay engine-sampled instead of lowering to Core Animation on the hidden
+/// node view.
+fn in_header(kernel: &Kernel, n: &exact_kernel::NodeRef<'_>) -> bool {
+    let mut up = n.parent;
+    while let Some(a) = up.and_then(|id| kernel.node(id)) {
+        if a.props.str(exact_kernel::PropId::SemanticTag) == Some("header") {
+            return true;
+        }
+        up = a.parent;
+    }
+    false
+}
+
 /// Recheck running animations even when their own rows did not change:
 /// ancestors can gain filters or glass groups (LLP 1053.000.000 D4), and
 /// boxes can gain interactive descendants or a different paint destination.
@@ -1103,7 +1122,8 @@ pub(crate) fn resample(
             .collect();
         if under_box_filter(kernel, engine, &n)
             || (svg && in_picture(kernel, engine, &n, live))
-            || (props.contains(&Property::Opacity) && in_glass_group(kernel, &n))
+            || (props.contains(&Property::Opacity)
+                && (in_glass_group(kernel, &n) || in_header(kernel, &n)))
             || (!svg && !box_eligible(kernel, &n, &props, interactive))
         {
             engine.set_node_sampled(node, true);

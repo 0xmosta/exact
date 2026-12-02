@@ -1128,7 +1128,7 @@ package final class Presenter {
                 case "layout": v.layoutOffset = CGPoint(x: x, y: CGFloat(op.y)); v.layoutResize = CGSize(width: CGFloat(op.w), height: CGFloat(op.h)); v.applyTransform(); v.applySurface()
                 case "scale": v.scale = CGPoint(x: x, y: CGFloat(op.y)); v.applyTransform()
                 case "rotate": v.rotate = x; v.rotationAxis = [op.y, op.w, op.h]; v.applyTransform()
-                case "opacity": v.presentOpacity(x)
+                case "opacity": v.presentOpacity(x); navigation.presentOpacity(id, x)
                 case "flight": flightHost.present(id, x)
                 default: break
                 }

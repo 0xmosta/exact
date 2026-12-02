@@ -241,5 +241,114 @@ extension NavigationBasicsIOSTests {
         titleView.layoutIfNeeded()
         XCTAssertGreaterThan(titleView.intrinsicContentSize.width, avatarSize + 8)
     }
+
+    /// #2508 Point 2 (LLP 1075.003 §9.10): a plain heading that writes `opacity`
+    /// promotes into `HeaderTitleView`, mirrors opacity onto `content` without
+    /// touching `titleView.alpha` or press highlight `stack.alpha`, preserves
+    /// `navigationItem.title`, and disables hit-testing and VoiceOver below 0.01.
+    func testPlainHeadingWithOpacityPromotesAndMirrorsPresentedOpacity() throws {
+        let p = Presenter()
+        let host = p.navigationHost
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["semanticTag": "header"], "style": ["written": ["opacity"]]],
+            ["op": "create", "id": 2, "kind": "text", "props": ["accessibilityRole": "heading", "accessibilityLevel": "2", "text": "Settings"], "style": ["written": ["opacity"]]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "present", "id": 1, "property": "opacity", "x": 0.2],
+            ["op": "present", "id": 2, "property": "opacity", "x": 0.0],
+        ]))
+        let header = try XCTUnwrap(p.views[1]), heading = try XCTUnwrap(p.views[2])
+        let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+        XCTAssertTrue(group.tracksOpacity)
+        XCTAssertTrue(group.drawn)
+
+        let route = RouteController(header)
+        route.navigationItem.title = "Settings"
+        let titleView = HeaderTitleView(host: host)
+        titleView.update(group, title: "Settings")
+        route.titleView = titleView
+        route.navigationItem.titleView = titleView
+        host.titleOpacity.bind(route: route, nodeIDs: group.opacityNodeIDs)
+
+        XCTAssertEqual(route.navigationItem.title, "Settings", "Back button title stays intact")
+        XCTAssertEqual(titleView.alpha, 1.0, accuracy: 0.001, "UIKit owns titleView.alpha")
+        XCTAssertEqual(titleView.content.alpha, 0.0, accuracy: 0.001)
+        XCTAssertEqual(titleView.visibleOpacity, 0.0, accuracy: 0.001)
+        XCTAssertFalse(titleView.isAccessibilityElement, "invisible title hidden from VoiceOver")
+        XCTAssertFalse(titleView.point(inside: CGPoint(x: 10, y: 10), with: nil), "invisible title does not swallow touches")
+
+        // Pure `.present` batch (scroll-timeline or transition tick) updates opacity
+        // live via `NavigationHost.presentOpacity` without replacing the view or touching `titleView.alpha`.
+        p.apply(wireBatch([["op": "present", "id": 2, "property": "opacity", "x": 0.5]]))
+        XCTAssertEqual(titleView.alpha, 1.0, accuracy: 0.001)
+        XCTAssertEqual(titleView.content.alpha, 0.5, accuracy: 0.001)
+        XCTAssertEqual(titleView.visibleOpacity, 0.5, accuracy: 0.001)
+        XCTAssertTrue(titleView.isAccessibilityElement)
+        XCTAssertTrue(titleView.point(inside: CGPoint(x: 10, y: 10), with: nil))
+
+        // Header's own opacity must never leak onto the title view.
+        p.apply(wireBatch([["op": "present", "id": 2, "property": "opacity", "x": 1.0]]))
+        XCTAssertEqual(titleView.content.alpha, 1.0, accuracy: 0.001, "header opacity (0.2) must not dim title")
+        // Press highlight (`stack.alpha`) stays independent of `content.alpha`.
+        p.apply(wireBatch([["op": "present", "id": 2, "property": "opacity", "x": 0.4]]))
+        titleView.isHighlighted = true
+        XCTAssertEqual(titleView.content.alpha, 0.4, accuracy: 0.001)
+        XCTAssertEqual(titleView.alpha, 1.0, accuracy: 0.001)
+        titleView.isHighlighted = false
+        XCTAssertEqual(titleView.content.alpha, 0.4, accuracy: 0.001)
+    }
+
+    /// #2508 Point 2: an avatar-only title group mirrors wrapper and avatar
+    /// opacity live across `0 -> 0.5 -> 1` `.present` ticks without relayout.
+    func testAvatarOnlyHeaderTitleMirrorsWrapperAndAvatarOpacityLive() throws {
+        let p = Presenter()
+        let host = p.navigationHost
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "props": ["semanticTag": "header"]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["written": ["animation"]]],
+            ["op": "create", "id": 3, "kind": "view", "style": ["background_color": [56, 56, 245, 255], "border_radius": 20, "width": 40, "height": 40]],
+            ["op": "create", "id": 4, "kind": "text", "props": ["text": "P"]],
+            ["op": "create", "id": 5, "kind": "text", "props": ["accessibilityRole": "heading", "accessibilityLevel": "2", "accessibilityLabel": "Plugin Name", "text": ""]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 2, "ids": [3, 5]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 390.0, "h": 44.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 80.0, "h": 44.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 2.0, "w": 40.0, "h": 40.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 40.0, "h": 40.0],
+            ["op": "frame", "id": 5, "x": 40.0, "y": 10.0, "w": 0.0, "h": 20.0],
+            ["op": "present", "id": 2, "property": "opacity", "x": 0.0],
+        ]))
+        let header = try XCTUnwrap(p.views[1]), heading = try XCTUnwrap(p.views[5])
+        let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+        let route = RouteController(header)
+        let titleView = HeaderTitleView(host: host)
+        titleView.update(group, title: "")
+        route.titleView = titleView
+        host.titleOpacity.bind(route: route, nodeIDs: group.opacityNodeIDs)
+
+        XCTAssertEqual(titleView.visibleOpacity, 0.0, accuracy: 0.001)
+        XCTAssertFalse(titleView.isAccessibilityElement)
+        XCTAssertFalse(titleView.point(inside: CGPoint(x: 20, y: 20), with: nil))
+
+        // Animate wrapper opacity 0 -> 0.5 -> 1 via pure `.present` ops.
+        p.apply(wireBatch([["op": "present", "id": 2, "property": "opacity", "x": 0.5]]))
+        XCTAssertEqual(titleView.content.alpha, 0.5, accuracy: 0.001)
+        XCTAssertEqual(titleView.visibleOpacity, 0.5, accuracy: 0.001)
+        XCTAssertTrue(titleView.isAccessibilityElement)
+        XCTAssertTrue(titleView.point(inside: CGPoint(x: 20, y: 20), with: nil))
+
+        p.apply(wireBatch([["op": "present", "id": 2, "property": "opacity", "x": 1.0]]))
+        XCTAssertEqual(titleView.visibleOpacity, 1.0, accuracy: 0.001)
+
+        // Avatar's own opacity also fades an avatar-only title to 0 cleanly.
+        p.apply(wireBatch([["op": "present", "id": 3, "property": "opacity", "x": 0.0]]))
+        XCTAssertEqual(titleView.content.alpha, 1.0, accuracy: 0.001)
+        XCTAssertEqual(titleView.avatar.alpha, 0.0, accuracy: 0.001)
+        XCTAssertEqual(titleView.visibleOpacity, 0.0, accuracy: 0.001)
+        XCTAssertFalse(titleView.isAccessibilityElement)
+        XCTAssertFalse(titleView.point(inside: CGPoint(x: 20, y: 20), with: nil))
+    }
 }
 #endif

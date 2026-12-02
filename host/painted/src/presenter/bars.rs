@@ -41,7 +41,7 @@ mod badge;
 pub(super) mod look;
 use crate::paint::ripple::Ripple;
 pub use look::{Badge, BadgePicture, Bottom, Button, Tab, Target, Top, What};
-use look::{BarColors, Inputs, Layout, Lit};
+use look::{BarColors, Inputs, Layout, Lit, TitleOpacity};
 
 /// The top app bar, as the shell names it.
 pub const TOP: i32 = 1;
@@ -94,6 +94,7 @@ pub(super) struct State {
     /// The scroller the top bar's "on scroll" colour follows.
     scroller: Option<ViewId>,
     top: Option<Shown<Top>>,
+    title_opacity: TitleOpacity,
     bottom: Option<Shown<Bottom>>,
     /// The top open modal sheet's projected bar, in window coordinates.
     sheet_top: Option<(ViewId, Shown<Top>)>,
@@ -119,6 +120,7 @@ impl State {
         self.read = None;
         self.pictures.clear();
         self.scroller = None;
+        self.title_opacity = TitleOpacity::OPAQUE;
         self.sheet_top = None;
         self.pressed = None;
         self.focused = None;
@@ -383,9 +385,25 @@ impl<D: DataSource> Presenter<D> {
 
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn bar_scroll_changed(&self) -> bool {
+        let staged = self.stage_draws_bars();
         self.bars.painter.is_some()
-            && self.bars.told.map(|(_, _, scrolled)| scrolled)
-                != Some(self.reader_bar_scrolled(self.stage_draws_bars()))
+            && (self.bars.told.map(|(_, _, scrolled)| scrolled)
+                != Some(self.reader_bar_scrolled(staged))
+                || (!staged && self.bars.title_opacity != self.current_top_title_opacity()))
+    }
+
+    fn route_title_opacity(&self, r: &crate::navigation::RouteBar) -> TitleOpacity {
+        TitleOpacity::resolve(
+            self.host.kernel(),
+            r,
+            |node, ancestor| self.is_inside(node, ancestor),
+            |id| self.host.presented(id).opacity,
+        )
+    }
+
+    pub(super) fn current_top_title_opacity(&self) -> TitleOpacity {
+        self.bar_header()
+            .map_or(TitleOpacity::OPAQUE, |r| self.route_title_opacity(r))
     }
 
     /// The nearest node at or above a bar item's node that hears `press`, as
@@ -698,6 +716,9 @@ impl<D: DataSource> Presenter<D> {
             colors,
         };
         let pictures = self.sync_bar_badge_images();
+        let title_opacity = self.current_top_title_opacity();
+        let title_opacity_changed = self.bars.title_opacity != title_opacity;
+        self.bars.title_opacity = title_opacity;
         let read = (epoch, self.bar_scrolled());
         // The same look as before: a bar that says the same is not
         // measured again, so a commit elsewhere in the tree shapes no text.
@@ -710,6 +731,9 @@ impl<D: DataSource> Presenter<D> {
             && self.bars.read == Some(read)
             && self.bars.pictures == pictures
         {
+            if title_opacity_changed {
+                self.bars.revision += 1;
+            }
             self.sync_sheet_bar();
             return;
         }
@@ -835,7 +859,7 @@ impl<D: DataSource> Presenter<D> {
         self.bars.authored = authored;
         self.bars.seed = seed;
         self.sync_sheet_bar();
-        if repaint_top || repaint_bottom {
+        if repaint_top || repaint_bottom || title_opacity_changed {
             self.bars.revision += 1;
         }
     }
@@ -863,8 +887,16 @@ impl<D: DataSource> Presenter<D> {
             })
             .flatten();
         let text = self.text.clone();
+        let title_opacity = self
+            .sheet_route_header(route)
+            .map_or(TitleOpacity::OPAQUE, |r| self.route_title_opacity(r));
         Some(crate::paint::stage::picture(|backend| {
-            shown.layout.paint(backend, &mut text.borrow_mut(), lit)
+            shown.layout.paint_with_title_opacity(
+                backend,
+                &mut text.borrow_mut(),
+                lit,
+                title_opacity,
+            )
         }))
     }
 
@@ -932,14 +964,24 @@ impl<D: DataSource> Presenter<D> {
     /// The active modal sheet's bar plan and geometry for accessibility.
     pub(super) fn sheet_bar_access(
         &mut self,
-    ) -> Option<(Top, [f32; 4], Vec<Target>, Vec<(ViewId, Rect4)>)> {
+    ) -> Option<(
+        Top,
+        [f32; 4],
+        Vec<Target>,
+        Vec<(ViewId, Rect4)>,
+        TitleOpacity,
+    )> {
         self.sync_bars();
-        let (_, shown) = self.bars.sheet_top.as_ref()?;
+        let (route, shown) = self.bars.sheet_top.as_ref()?;
+        let opacity = self
+            .sheet_route_header(*route)
+            .map_or(TitleOpacity::OPAQUE, |r| self.route_title_opacity(r));
         Some((
             shown.plan.clone(),
             shown.frame,
             shown.layout.targets.clone(),
             shown.layout.texts(),
+            opacity,
         ))
     }
 
@@ -964,15 +1006,23 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn bar_pictures(&mut self) -> (Option<BarPicture>, Option<BarPicture>) {
         self.sync_bars();
         let text = self.text.clone();
-        let picture = |layout: &Layout| {
+        let title_opacity = self.bars.title_opacity;
+        let picture = |layout: &Layout, opacity: TitleOpacity| {
             crate::paint::stage::picture(|backend| {
-                layout.paint(backend, &mut text.borrow_mut(), None)
+                layout.paint_with_title_opacity(backend, &mut text.borrow_mut(), None, opacity)
             })
         };
         let rect = |f: [f32; 4]| (f[0], f[1], f[2], f[3]);
         (
-            (self.bars.top.as_ref()).map(|s| (picture(&s.layout), rect(s.frame))),
-            (self.bars.bottom.as_ref()).map(|s| (picture(&s.layout), rect(s.frame))),
+            (self.bars.top.as_ref()).map(|s| (picture(&s.layout, title_opacity), rect(s.frame))),
+            (self.bars.bottom.as_ref()).map(|s| {
+                (
+                    crate::paint::stage::picture(|backend| {
+                        s.layout.paint(backend, &mut text.borrow_mut(), None)
+                    }),
+                    rect(s.frame),
+                )
+            }),
         )
     }
 
@@ -1033,6 +1083,7 @@ impl<D: DataSource> Presenter<D> {
             }
         };
         let px = |v: f32| (v * scale).round() as i32;
+        let title_opacity = self.bars.title_opacity;
         let painter = self.bars.painter.as_mut()?;
         let mut out = vec![0];
         let shown = [
@@ -1047,7 +1098,16 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             };
             let stream = painter.record(layout.size, scale, &mut |backend| {
-                layout.paint(backend, &mut text.borrow_mut(), lit(which))
+                if which == TOP {
+                    layout.paint_with_title_opacity(
+                        backend,
+                        &mut text.borrow_mut(),
+                        lit(which),
+                        title_opacity,
+                    )
+                } else {
+                    layout.paint(backend, &mut text.borrow_mut(), lit(which))
+                }
             });
             out[0] += 1;
             out.extend([

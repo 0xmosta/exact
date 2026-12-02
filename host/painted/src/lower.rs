@@ -828,6 +828,9 @@ fn playable(
     if exact_kernel::svg::in_blended_scene(kernel, n) {
         return false;
     }
+    if props.contains(&Property::Opacity) && in_header(kernel, n) {
+        return false;
+    }
     let s = n.style;
     let svg = n.node_type.is_svg_element();
     let served = |p: &Paint| matches!(p, Paint::Url(..));
@@ -883,6 +886,21 @@ fn playable(
         return true;
     }
     !props.contains(&Property::R)
+}
+
+/// Whether an element is inside a `<header>` (LLP 1075.003 §9.10): a projected
+/// top app bar paints its heading and subtitle at their sampled opacity, so
+/// transitions and keyframes inside `<header>` stay sampled rather than
+/// lowering to a page layer the bar hides.
+fn in_header(kernel: &exact_kernel::Kernel, n: &exact_kernel::NodeRef<'_>) -> bool {
+    let mut up = n.parent;
+    while let Some(a) = up.and_then(|id| kernel.node(id)) {
+        if a.props.str(exact_kernel::PropId::SemanticTag) == Some("header") {
+            return true;
+        }
+        up = a.parent;
+    }
+    false
 }
 
 #[cfg(test)]

@@ -405,6 +405,7 @@ package protocol NavigationHosting: AnyObject {
     func unmounted()
     func replayHatches()
     func presentationCleared()
+    func presentOpacity(_ id: UInt32, _ value: CGFloat)
 
     // Routes and containment.
     var container: NodeView? { get }
@@ -791,6 +792,7 @@ package final class NoNavigation: NavigationHosting {
     package func appearanceChanged() {}
     package func replayHatches() {}
     package func presentationCleared() {}
+    package func presentOpacity(_ id: UInt32, _ value: CGFloat) {}
 
     package var container: NodeView? { nil }
     package var routeSurfaces: [UInt32: any RouteSurface] { [:] }

@@ -638,6 +638,7 @@ impl<D: DataSource> Presenter<D> {
         frame: [f32; 4],
         targets: &[bars::Target],
         texts: &[(ViewId, Rect4)],
+        title_opacity: bars::look::TitleOpacity,
     ) {
         let target = |what: bars::What| targets.iter().find(|t| t.what == what).copied();
         let enabled = |on: bool| if on { flag::CLICK } else { flag::DISABLED };
@@ -659,26 +660,32 @@ impl<D: DataSource> Presenter<D> {
         for item in &plan.leading {
             button(self, b, item);
         }
-        if let Some((heading, rect)) = texts.iter().find(|(node, _)| Some(*node) == plan.heading) {
-            let place = (*rect, frame);
-            let title = plan.title.clone();
-            self.access_bar_node(b, *heading, 0, role::HEADING, 0, title, place);
-        }
-        if let Some((sub_node, rect)) = texts
-            .iter()
-            .find(|(node, _)| Some(*node) == plan.subtitle_node)
-        {
-            if !self.bar_node_aria_hidden(*sub_node, plan.heading)
-                && !self.host.authored_visibility(*sub_node).1
+        if title_opacity.effective_title() >= 0.01 {
+            if let Some((heading, rect)) =
+                texts.iter().find(|(node, _)| Some(*node) == plan.heading)
             {
-                let label = self
-                    .host
-                    .kernel()
-                    .node(*sub_node)
-                    .map(|n| self.access_name(&n))
-                    .unwrap_or_default();
-                if !label.trim().is_empty() {
-                    self.access_bar_node(b, *sub_node, 0, role::TEXT, 0, label, (*rect, frame));
+                let place = (*rect, frame);
+                let title = plan.title.clone();
+                self.access_bar_node(b, *heading, 0, role::HEADING, 0, title, place);
+            }
+        }
+        if title_opacity.effective_subtitle() >= 0.01 {
+            if let Some((sub_node, rect)) = texts
+                .iter()
+                .find(|(node, _)| Some(*node) == plan.subtitle_node)
+            {
+                if !self.bar_node_aria_hidden(*sub_node, plan.heading)
+                    && !self.host.authored_visibility(*sub_node).1
+                {
+                    let label = self
+                        .host
+                        .kernel()
+                        .node(*sub_node)
+                        .map(|n| self.access_name(&n))
+                        .unwrap_or_default();
+                    if !label.trim().is_empty() {
+                        self.access_bar_node(b, *sub_node, 0, role::TEXT, 0, label, (*rect, frame));
+                    }
                 }
             }
         }
@@ -695,8 +702,8 @@ impl<D: DataSource> Presenter<D> {
         // route has its own projected header bar (LLP 1156.008.001 B5), expose
         // its nodes here, else title the sheet pane by its first heading.
         if let Some((route, _)) = self.top_sheet() {
-            if let Some((plan, frame, targets, texts)) = self.sheet_bar_access() {
-                self.access_top_bar(b, &plan, frame, &targets, &texts);
+            if let Some((plan, frame, targets, texts, opacity)) = self.sheet_bar_access() {
+                self.access_top_bar(b, &plan, frame, &targets, &texts, opacity);
                 return (identity(self.host.kernel(), route), plan.title);
             }
             let kernel = self.host.kernel();
@@ -720,7 +727,8 @@ impl<D: DataSource> Presenter<D> {
             return (0, String::new());
         };
         let (frame, targets, texts) = (bar.frame, bar.targets.to_vec(), bar.texts);
-        self.access_top_bar(b, &plan, frame, &targets, &texts);
+        let opacity = self.current_top_title_opacity();
+        self.access_top_bar(b, &plan, frame, &targets, &texts, opacity);
         (identity(self.host.kernel(), plan.route), plan.title)
     }
 

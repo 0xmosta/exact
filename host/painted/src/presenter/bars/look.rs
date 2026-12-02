@@ -379,6 +379,111 @@ pub fn nav_height(font_scale: f32) -> f32 {
     content + 2.0 * padding
 }
 
+/// Authored and motion-presented opacity of a projected top app bar's heading
+/// and subtitle (LLP 1075.003 §9.10).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::presenter) struct TitleOpacity {
+    pub heading: Option<ViewId>,
+    pub subtitle_node: Option<ViewId>,
+    pub group: f32,
+    pub title: f32,
+    pub subtitle: f32,
+}
+
+impl TitleOpacity {
+    pub const OPAQUE: Self = Self {
+        heading: None,
+        subtitle_node: None,
+        group: 1.0,
+        title: 1.0,
+        subtitle: 1.0,
+    };
+
+    pub fn effective_title(self) -> f32 {
+        (self.group * self.title).clamp(0.0, 1.0)
+    }
+
+    pub fn effective_subtitle(self) -> f32 {
+        (self.group * self.subtitle).clamp(0.0, 1.0)
+    }
+
+    /// Resolve authored/motion-presented opacity for `r`'s heading and subtitle
+    /// strictly below `<header>` without crossing wrappers that hold bar items.
+    pub fn resolve(
+        kernel: &exact_kernel::Kernel,
+        r: &crate::navigation::RouteBar,
+        is_inside: impl Fn(ViewId, ViewId) -> bool,
+        opacity_of: impl Fn(ViewId) -> f32,
+    ) -> Self {
+        let Some(heading) = r.shape.heading else {
+            return Self::OPAQUE;
+        };
+        let chain = |start: ViewId| -> Vec<ViewId> {
+            let mut out = vec![start];
+            let mut cur = kernel.node(start).and_then(|n| n.parent);
+            while let Some(id) = cur {
+                if id == r.shape.header {
+                    break;
+                }
+                let holds_apart = r
+                    .shape
+                    .items
+                    .iter()
+                    .copied()
+                    .chain(r.shape.search)
+                    .chain(r.shape.segments)
+                    .any(|apart| apart == id || is_inside(apart, id));
+                if holds_apart {
+                    break;
+                }
+                out.push(id);
+                cur = kernel.node(id).and_then(|n| n.parent);
+            }
+            out
+        };
+        let h_chain = chain(heading);
+        let sub_node = r.subtitle;
+        let s_chain = sub_node.map(chain).unwrap_or_default();
+        let product = |ids: &[ViewId]| -> f32 {
+            ids.iter()
+                .fold(1.0_f32, |acc, &id| acc * opacity_of(id).clamp(0.0, 1.0))
+        };
+        let (group, title, subtitle) = if sub_node.is_some() {
+            let shared: Vec<ViewId> = h_chain
+                .iter()
+                .copied()
+                .filter(|id| s_chain.contains(id))
+                .collect();
+            let h_own: Vec<ViewId> = h_chain
+                .iter()
+                .copied()
+                .filter(|id| !shared.contains(id))
+                .collect();
+            let s_own: Vec<ViewId> = s_chain
+                .iter()
+                .copied()
+                .filter(|id| !shared.contains(id))
+                .collect();
+            (product(&shared), product(&h_own), product(&s_own))
+        } else {
+            (product(&h_chain), 1.0, 1.0)
+        };
+        Self {
+            heading: Some(heading),
+            subtitle_node: sub_node,
+            group,
+            title,
+            subtitle,
+        }
+    }
+}
+
+impl Default for TitleOpacity {
+    fn default() -> Self {
+        Self::OPAQUE
+    }
+}
+
 impl Layout {
     /// Each text it draws, by the node it stands for, with its box in the
     /// bar, points: what an accessibility service reads there.
@@ -405,6 +510,18 @@ impl Layout {
     /// moment of it, or a TV remote's focus, its state layer), then what it
     /// says.
     pub fn paint(&self, backend: &mut dyn Backend, engine: &mut TextEngine, lit: Option<Lit>) {
+        self.paint_with_title_opacity(backend, engine, lit, TitleOpacity::OPAQUE);
+    }
+
+    /// Paint the bar, wrapping its top-bar title and subtitle in opacity layers
+    /// matching their authored/motion-presented opacity (LLP 1075.003 §9.10).
+    pub(in crate::presenter) fn paint_with_title_opacity(
+        &self,
+        backend: &mut dyn Backend,
+        engine: &mut TextEngine,
+        lit: Option<Lit>,
+        title_opacity: TitleOpacity,
+    ) {
         let ts = Transform::identity();
         let all = Shape::rect((0.0, 0.0, self.size.0, self.size.1));
         backend.fill(&all, self.container, ts);
@@ -430,20 +547,34 @@ impl Layout {
                 }
             }
         }
+        let is_title_item = |source: ViewId| {
+            title_opacity.heading == Some(source) || title_opacity.subtitle_node == Some(source)
+        };
+        let draw_text = |backend: &mut dyn Backend,
+                         engine: &mut TextEngine,
+                         paragraph: &Paragraph,
+                         at: (f32, f32),
+                         color: [u8; 4],
+                         source: ViewId,
+                         clip: Option<Rect4>| {
+            let paint = [RunPaint { color, source }];
+            if let Some(c) = clip {
+                backend.push_clip(&Shape::rect(c), ts);
+            }
+            backend.text(engine, paragraph, &paint, at, ts);
+            if clip.is_some() {
+                backend.pop_clip();
+            }
+        };
+        let mut has_title_items = false;
         for item in &self.items {
             match item {
                 Item::Text(paragraph, at, color, source, clip) => {
-                    let paint = [RunPaint {
-                        color: *color,
-                        source: *source,
-                    }];
-                    if let Some(c) = clip {
-                        backend.push_clip(&Shape::rect(*c), ts);
+                    if is_title_item(*source) {
+                        has_title_items = true;
+                        continue;
                     }
-                    backend.text(engine, paragraph, &paint, *at, ts);
-                    if clip.is_some() {
-                        backend.pop_clip();
-                    }
+                    draw_text(backend, engine, paragraph, *at, *color, *source, *clip);
                 }
                 Item::Fill(..) | Item::Badge(..) => {}
                 // Material's shapes (D14): the Up arrow is its `back`.
@@ -456,6 +587,38 @@ impl Layout {
                     400,
                     *direction,
                 ),
+            }
+        }
+        if has_title_items && title_opacity.group > 0.0 {
+            let group_layer = title_opacity.group < 1.0;
+            if group_layer {
+                backend.push_opacity(title_opacity.group);
+            }
+            for item in &self.items {
+                let Item::Text(paragraph, at, color, source, clip) = item else {
+                    continue;
+                };
+                let own = if title_opacity.heading == Some(*source) {
+                    title_opacity.title
+                } else if title_opacity.subtitle_node == Some(*source) {
+                    title_opacity.subtitle
+                } else {
+                    continue;
+                };
+                if own <= 0.0 {
+                    continue;
+                }
+                let own_layer = own < 1.0;
+                if own_layer {
+                    backend.push_opacity(own);
+                }
+                draw_text(backend, engine, paragraph, *at, *color, *source, *clip);
+                if own_layer {
+                    backend.pop_opacity();
+                }
+            }
+            if group_layer {
+                backend.pop_opacity();
             }
         }
     }

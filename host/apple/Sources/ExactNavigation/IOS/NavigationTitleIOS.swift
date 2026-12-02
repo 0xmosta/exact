@@ -54,6 +54,14 @@ struct HeaderTitle: Equatable {
     /// The element a tap on the title presses.
     let tap: UInt32?
     let accessibilityDisabled: Bool
+    /// Nodes strictly below `header` whose presented opacity mirrors onto the
+    /// title view (`content`, `avatar`, `title`, `subtitle`; LLP 1075.003 §9.10).
+    let groupOpacityNodes: [NodeView]
+    let avatarOpacityNodes: [NodeView]
+    let headingOpacityNodes: [NodeView]
+    let subtitleOpacityNodes: [NodeView]
+    let opacityNodeIDs: [UInt32]
+    let tracksOpacity: Bool
 
     /// `apart`: the nodes the title never reads (the items, the readouts, the
     /// search field, the tablist); `kept`: the opted-out nodes, which stay in
@@ -79,7 +87,7 @@ struct HeaderTitle: Equatable {
         // a hatch's tint replaces; one below it is the title's own. The header is the route's first
         // child (`HeaderRule`).
         let barOwner = header.authoredLine.first { $0 !== header } ?? header
-        var avatar: BadgeFace?, subtitle = "", glyphs: [Glyph] = [], passed = false, spoken: String?, rtl = false
+        var avatar: BadgeFace?, avatarNode: NodeView?, subtitle = "", subtitleNode: NodeView?, glyphs: [Glyph] = [], passed = false, spoken: String?, rtl = false
         var placed: [NodeView] = []
         // A hosted element the bar lifted is read at its place: the title may take it.
         func shown(_ node: NodeView) -> [NodeView] {
@@ -143,6 +151,7 @@ struct HeaderTitle: Equatable {
         func take(_ child: NodeView, _ line: (glyphs: [Glyph], drawn: [NodeView])) {
             let pieces = line.glyphs
             glyphs = pieces
+            subtitleNode = child
             // The line, unless an opted-out node in it stays in the page: then
             // what the title draws of it, which the bar hides, and not the rest.
             if kept.contains(where: { inside($0, child) }) { placed += line.drawn } else { placed.append(child) }
@@ -167,9 +176,9 @@ struct HeaderTitle: Equatable {
                 }
                 if wrapper != nil, !passed, avatar == nil, !heading.isDescendant(of: child),
                    let face = BadgeFace(box: child, authored: true, barOwner: barOwner) {
-                    avatar = face; placed.append(child); continue
+                    avatar = face; avatarNode = child; placed.append(child); continue
                 }
-                if passed, subtitle.isEmpty, let text = words(child) { subtitle = text; placed.append(child); continue }
+                if passed, subtitle.isEmpty, let text = words(child) { subtitle = text; subtitleNode = child; placed.append(child); continue }
                 if passed, subtitle.isEmpty, let pieces = line(child) { take(child, pieces); continue }
                 // After the heading, a filled box (a pill, a badge) keeps its
                 // own look: nothing in it is the subtitle.
@@ -178,8 +187,36 @@ struct HeaderTitle: Equatable {
             }
         }
         walk(group)
-        // A wrapper around the heading alone adds nothing to the title.
-        guard tap != nil || avatar != nil || !subtitle.isEmpty || !titleGlyphs.isEmpty else { return nil }
+        func chainWithinTitle(from node: NodeView) -> [NodeView] {
+            guard let wrapper else { return [node] }
+            var out: [NodeView] = []
+            for n in node.authoredLine {
+                if n === header { break }
+                out.append(n)
+                if n === wrapper { break }
+            }
+            return out
+        }
+        let headingChain = chainWithinTitle(from: heading)
+        let avatarChain = avatarNode.map(chainWithinTitle) ?? []
+        let subtitleChain = subtitleNode.map(chainWithinTitle) ?? []
+        var partChains: [[NodeView]] = [headingChain]
+        if avatarNode != nil { partChains.append(avatarChain) }
+        if subtitleNode != nil { partChains.append(subtitleChain) }
+        let groupOpacityNodes = headingChain.filter { candidate in
+            partChains.allSatisfy { part in part.contains { $0 === candidate } }
+        }
+        let avatarOpacityNodes = avatarChain.filter { candidate in !groupOpacityNodes.contains { $0 === candidate } }
+        let headingOpacityNodes = headingChain.filter { candidate in !groupOpacityNodes.contains { $0 === candidate } }
+        let subtitleOpacityNodes = subtitleChain.filter { candidate in !groupOpacityNodes.contains { $0 === candidate } }
+        var seenOpacity = Set<UInt32>(), allOpacityNodes: [NodeView] = []
+        for node in groupOpacityNodes + avatarOpacityNodes + headingOpacityNodes + subtitleOpacityNodes where seenOpacity.insert(node.id).inserted {
+            allOpacityNodes.append(node)
+        }
+        let tracksOpacity = allOpacityNodes.contains { $0.wrote("opacity") || $0.wrote("animation") || $0.presentedOpacity < 0.999 }
+        // A wrapper around the heading alone adds nothing to the title unless
+        // it or its heading tracks opacity (LLP 1075.003 §9.10).
+        guard tap != nil || avatar != nil || !subtitle.isEmpty || !titleGlyphs.isEmpty || tracksOpacity else { return nil }
         id = group.id
         testId = group.props["testId"]
         self.family = family
@@ -196,21 +233,27 @@ struct HeaderTitle: Equatable {
         self.rtl = rtl
         self.tap = tap?.id
         accessibilityDisabled = tap?.ariaUnavailable == true
+        self.groupOpacityNodes = groupOpacityNodes
+        self.avatarOpacityNodes = avatarOpacityNodes
+        self.headingOpacityNodes = headingOpacityNodes
+        self.subtitleOpacityNodes = subtitleOpacityNodes
+        opacityNodeIDs = allOpacityNodes.map(\.id)
+        self.tracksOpacity = tracksOpacity
     }
 
     /// Whether the title is a drawn title view rather than UIKit's own
-    /// title and subtitle: an avatar, a press or a glyph line, or any
-    /// subtitle before iOS 26, which has no `navigationItem.subtitle`.
+    /// title and subtitle: an avatar, a press, a glyph line, tracked opacity,
+    /// or any subtitle before iOS 26, which has no `navigationItem.subtitle`.
     var drawn: Bool {
         var subtitled = false
         if #available(iOS 26.0, *) { subtitled = true }
-        return avatar != nil || tap != nil || !glyphs.isEmpty || !titleGlyphs.isEmpty || !subtitled
+        return avatar != nil || tap != nil || !glyphs.isEmpty || !titleGlyphs.isEmpty || tracksOpacity || !subtitled
     }
 
     /// Everything the title is drawn from but `accent`: what a route's projection compares.
     var source: String {
         let typography = font.map { "\($0.fontName)/\($0.pointSize)/\(TextEngine.controlWeight($0))" } ?? ""
-        return "\(id):\(avatar?.source ?? ""):\(authoredLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography)"
+        return "\(id):\(avatar?.source ?? ""):\(authoredLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography):\(tracksOpacity)"
     }
     static func == (a: HeaderTitle, b: HeaderTitle) -> Bool {
         a.source == b.source && a.font == b.font && a.family == b.family && a.accent === b.accent
@@ -286,6 +329,9 @@ final class HeaderTitleView: UIControl {
     private(set) var groupId: UInt32?
     #endif
     let avatar = UIImageView(), title = UILabel(), subtitle = UILabel()
+    /// Inner container that carries authored/presented group opacity so UIKit
+    /// keeps owning `self.alpha` and press highlight keeps owning `stack.alpha`.
+    let content = UIView()
     private let stack = UIStackView(), texts = UIStackView()
     /// The avatar's box, its face's size: the image's own size is not to be
     /// trusted, as its dark variant from the asset came back at 1x and drew
@@ -318,12 +364,17 @@ final class HeaderTitleView: UIControl {
         stack.addArrangedSubview(avatar)
         stack.addArrangedSubview(texts)
         NSLayoutConstraint.activate([avatarWidth, avatarHeight])
+        content.isUserInteractionEnabled = false
+        content.translatesAutoresizingMaskIntoConstraints = false
         stack.isUserInteractionEnabled = false
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        addSubview(content)
+        content.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor), stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor), stack.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor),
+            stack.centerXAnchor.constraint(equalTo: content.centerXAnchor), stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
         ])
         addTarget(self, action: #selector(pressed), for: .touchUpInside)
         // Symbols are sized from their line's font: rebuild them and resolve
@@ -346,6 +397,39 @@ final class HeaderTitleView: UIControl {
         return CGSize(width: fitted.width, height: max(44, fitted.height))
     }
     override var isHighlighted: Bool { didSet { stack.alpha = isHighlighted ? 0.5 : 1 } }
+    /// Effective opacity currently drawn by the title's visible parts,
+    /// independent of UIKit's `self.alpha` and press highlight's `stack.alpha`.
+    var visibleOpacity: CGFloat {
+        var part: CGFloat = 0
+        if !avatar.isHidden { part = max(part, avatar.alpha) }
+        if !texts.isHidden {
+            part = max(part, title.alpha)
+            if !subtitle.isHidden { part = max(part, subtitle.alpha) }
+        }
+        return content.alpha * part
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        visibleOpacity >= 0.01 && super.point(inside: point, with: event)
+    }
+
+    /// Mirrors tracked heading/wrapper/avatar/subtitle opacities without
+    /// invalidating layout or touching `self.alpha` or `stack.alpha` (LLP 1075.003 §9.10).
+    func refreshPresentedOpacity() {
+        func product(_ nodes: [NodeView]) -> CGFloat {
+            nodes.reduce(CGFloat(1)) { acc, node in acc * min(max(node.presentedOpacity, 0), 1) }
+        }
+        let groupAlpha = opacityGroup.map { product($0.groupOpacityNodes) } ?? 1
+        let avatarAlpha = opacityGroup.map { product($0.avatarOpacityNodes) } ?? 1
+        let titleAlpha = opacityGroup.map { product($0.headingOpacityNodes) } ?? 1
+        let subtitleAlpha = opacityGroup.map { product($0.subtitleOpacityNodes) } ?? 1
+        if content.alpha != groupAlpha { content.alpha = groupAlpha }
+        if avatar.alpha != avatarAlpha { avatar.alpha = avatarAlpha }
+        if title.alpha != titleAlpha { title.alpha = titleAlpha }
+        if subtitle.alpha != subtitleAlpha { subtitle.alpha = subtitleAlpha }
+        let accessible = visibleOpacity >= 0.01
+        if isAccessibilityElement != accessible { isAccessibilityElement = accessible }
+    }
     /// An original bitmap follows no tint: the avatar's tint parts are drawn again when the bar's
     /// tint changes, when UIKit greys it behind a modal and when it returns.
     override func tintColorDidChange() {
@@ -426,6 +510,7 @@ final class HeaderTitleView: UIControl {
     }
 
     private var shown: (HeaderTitle, String)?
+    private var opacityGroup: HeaderTitle?
     private var shownInk: UIColor?
 
     /// The title drawn from `group`, `text` in the heading's colour `ink`.
@@ -434,6 +519,7 @@ final class HeaderTitleView: UIControl {
     /// `UILabel.textColor`), so a coloured symbol in the line would take it.
     func update(_ group: HeaderTitle, title text: String, ink: UIColor = .label) {
         tap = group.tap
+        opacityGroup = group
         #if os(iOS)
         source = group.tap.flatMap { host?.presenter.views[$0] }
         // The group's menu can come or go without a change to the title's drawing
@@ -442,7 +528,10 @@ final class HeaderTitleView: UIControl {
         // Every batch projects the routes again: an unchanged title is left
         // alone, since invalidating its size relaid the whole navigation
         // bar out each time (~1 ms a batch, a fling's every frame).
-        if let shown, shown.0 == group, shown.0.testId == group.testId, shown.1 == text, shownInk?.isEqual(ink) == true { return }
+        if let shown, shown.0 == group, shown.0.testId == group.testId, shown.1 == text, shownInk?.isEqual(ink) == true {
+            refreshPresentedOpacity()
+            return
+        }
         shown = (group, text)
         shownInk = ink
         title.tintColor = group.accent
@@ -472,6 +561,7 @@ final class HeaderTitleView: UIControl {
         accessibilityValue = group.subtitle.isEmpty ? nil : group.spoken
         accessibilityTraits = group.tap == nil ? .header : group.accessibilityDisabled ? [.button, .notEnabled] : .button
         accessibilityIdentifier = group.testId
+        refreshPresentedOpacity()
         invalidateIntrinsicContentSize()
     }
 
@@ -525,7 +615,7 @@ extension NavigationHost {
     /// split column's own (`barShowing`).
     func projectedTitle(for node: NodeView) -> HeaderTitleView? {
         controllers.values.lazy.compactMap { c -> HeaderTitleView? in
-            guard let title = c.titleView, c.navigationItem.titleView === title, title.menuSource === node, title.window != nil, !title.isHidden, title.alpha > 0,
+            guard let title = c.titleView, c.navigationItem.titleView === title, title.menuSource === node, title.window != nil, !title.isHidden, title.alpha > 0, title.visibleOpacity >= 0.01,
                   let bar = Self.barShowing(title), bar.topItem === c.navigationItem, !bar.isHidden, bar.alpha > 0 else { return nil }
             return title
         }.first
@@ -706,16 +796,22 @@ extension NavigationHost {
         }
         #endif
         guard drawn, let group, let shape else {
+            titleOpacity.unbind(route: c)
             if let old = c.titleView, item.titleView === old { item.titleView = nil }
             c.titleView = nil
             return
         }
         let view = c.titleView ?? HeaderTitleView(host: self)
         view.update(group, title: shape.title, ink: shape.heading?.ownUIColor("text_color") ?? .label)
+        titleOpacity.bind(route: c, nodeIDs: group.opacityNodeIDs)
         if c.titleView !== view {
             c.titleView = view
             if item.titleView == nil { item.titleView = view }
         }
+    }
+
+    func presentOpacity(_ id: UInt32, _ value: CGFloat) {
+        titleOpacity.presentOpacity(id)
     }
 
     /// A route pushed while the root's authored tablist is hidden hides the
@@ -941,6 +1037,62 @@ extension NavigationHost {
               let list = adoptedTablist.flatMap({ presenter.views[$0] }) ?? container.flatMap({ NavigationTabs.of($0, presenter)?.tablist })
         else { return }
         followTablistAtRoot(root, hidden: list.style["display"]?.string == "none", in: stack)
+    }
+}
+
+/// Maps tracked header title node IDs to the routes whose `HeaderTitleView`
+/// mirrors their motion-presented opacity (LLP 1075.003 §9.10).
+final class TitleOpacityTracker {
+    private final class Entry {
+        weak var route: RouteController?
+        let nodeIDs: [UInt32]
+        init(route: RouteController, nodeIDs: [UInt32]) {
+            self.route = route
+            self.nodeIDs = nodeIDs
+        }
+    }
+    private var byRoute: [ObjectIdentifier: Entry] = [:]
+    private var byNode: [UInt32: [Entry]] = [:]
+
+    func bind(route: RouteController, nodeIDs: [UInt32]) {
+        let key = ObjectIdentifier(route)
+        if let existing = byRoute[key], existing.nodeIDs == nodeIDs { return }
+        unbind(route: route)
+        guard !nodeIDs.isEmpty else { return }
+        let entry = Entry(route: route, nodeIDs: nodeIDs)
+        byRoute[key] = entry
+        for id in nodeIDs { byNode[id, default: []].append(entry) }
+    }
+
+    func unbind(route: RouteController) {
+        let key = ObjectIdentifier(route)
+        guard let entry = byRoute.removeValue(forKey: key) else { return }
+        for id in entry.nodeIDs {
+            guard var list = byNode[id] else { continue }
+            list.removeAll { $0 === entry || $0.route == nil }
+            if list.isEmpty { byNode.removeValue(forKey: id) } else { byNode[id] = list }
+        }
+    }
+
+    func presentOpacity(_ id: UInt32) {
+        guard var list = byNode[id] else { return }
+        var pruned = false
+        for entry in list {
+            if let route = entry.route {
+                route.titleView?.refreshPresentedOpacity()
+            } else {
+                pruned = true
+            }
+        }
+        if pruned {
+            list.removeAll { $0.route == nil }
+            if list.isEmpty { byNode.removeValue(forKey: id) } else { byNode[id] = list }
+        }
+    }
+
+    func clear() {
+        byRoute.removeAll()
+        byNode.removeAll()
     }
 }
 #endif

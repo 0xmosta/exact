@@ -127,6 +127,9 @@ mod clip_motion_tests;
 #[cfg(test)]
 #[path = "filter_motion_tests.rs"]
 mod filter_motion_tests;
+#[cfg(test)]
+#[path = "header_opacity_tests.rs"]
+mod header_opacity_tests;
 #[path = "layout.rs"]
 pub(crate) mod layout;
 #[cfg(test)]

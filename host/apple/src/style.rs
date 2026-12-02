@@ -139,10 +139,11 @@ pub(crate) fn style_json_rows(
             "translate" | "translate_velocity" | "scale" | "rotate" | "opacity" | "animation"
         ) || !keep.has(id) && (presenter_ignores(name) || size)
         {
-            // A size is layout's and an animation the engine's; that its
-            // author wrote one is still said (a glass the author animates
-            // in does not also materialize).
-            if (size || name == "animation") && style.written.has(id) {
+            // A size is layout's and an animation or opacity is the engine's;
+            // that its author wrote one is still said (a glass the author
+            // animates in does not also materialize, and a projected bar title
+            // mirrors authored opacity, LLP 1075.003 §9.10).
+            if (size || name == "animation" || name == "opacity") && style.written.has(id) {
                 let comma = if written.is_empty() { "" } else { "," };
                 let _ = write!(written, "{comma}\"{name}\"");
             }

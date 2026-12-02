@@ -124,6 +124,10 @@ impl Painted {
             return None;
         }
         p.scroll_timelines();
+        #[cfg(any(target_os = "android", test))]
+        if p.bar_scroll_changed() {
+            return None;
+        }
         let still = p.still()?;
         let same =
             still == self.still || quiet.is_some_and(|epoch| self.still.same_at(&still, epoch));
