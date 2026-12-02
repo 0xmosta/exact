@@ -15,6 +15,21 @@ test('navigation waits for unknown status capability', async () => {
   expect(response.status).toBe(404);
 });
 
+// A phone's request and one that names no device differ only in the primary input (`viewportOf`'s `touch`).
+test('a kept page is shared across primary inputs unless the plan reads one', async () => {
+  const { pageServer } = await import('./render.mjs');
+  for (const readsInput of [false, true]) {
+    let renders = 0;
+    const page = pageServer('/unused', { begin: async location => ({
+      policy: 'cached', readsViewport: readsInput, readsInput, canSetStatus: false, head: '',
+      finish: async () => (renders++, { html: 'Page', rest: 'Page', status: 200, policy: 'cached', failed: [], refused: [], location }),
+    }) }, () => {});
+    await page('/', () => undefined);
+    await page('/', name => name === 'sec-ch-ua-mobile' ? '?1' : undefined);
+    expect(renders).toBe(readsInput ? 2 : 1);
+  }
+});
+
 test('an answered open stream settles its page, and the browser subscribes again and asks nothing else', async () => {
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/stream-document-test-'));
   const streams = new Map(), encoder = new TextEncoder(), connected = Promise.withResolvers();

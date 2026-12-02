@@ -341,11 +341,15 @@ pub fn viewport_media(plan: &Plan) -> String {
 pub fn activation(plan: &Plan) -> String {
     use exact_runner::activation::{runtime_kept, REPLAYED, WOKEN};
     let waits: Vec<&str> = REPLAYED.iter().chain(&WOKEN).map(|k| k.name()).collect();
+    // The primary input, which a request says only by its device class: a page is kept apart for a phone only when
+    // the plan reads it, in code or in a `media` block.
+    let reads = exact_runner::viewport_reads::Reads::of(plan);
     format!(
-        "{{waits:{},kept:{},viewport:{},tools:{}}}",
+        "{{waits:{},kept:{},viewport:{},input:{},tools:{}}}",
         serde_json::to_string(&waits).unwrap(),
         runtime_kept(plan) || exact_runner::activation::wake_code(plan).is_none(),
         exact_runner::viewport_reads::Reads::of_code(plan).any(),
+        reads.reads("pointer") || reads.reads("hover"),
         exact_runner::activation::offers_tools(plan)
     )
 }
@@ -436,4 +440,11 @@ component App
     assert!(media.contains("(width >= 640px)"), "{media}");
     assert!(!media.contains("900px"), "{media}");
     assert!(activation(&with_code).contains("viewport:true"));
+    assert!(activation(&with_code).contains("input:false"));
+
+    let with_pointer = contract::compile(
+        "shape Viewport\n  pointer: string\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text (viewport.pointer == \"coarse\" ? \"touch\" : \"mouse\")\n",
+    )
+    .unwrap();
+    assert!(activation(&with_pointer).contains("input:true"));
 }

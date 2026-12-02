@@ -603,7 +603,8 @@ const HINTS = 'Sec-CH-Viewport-Width, Sec-CH-Viewport-Height, Sec-CH-Prefers-Col
 export function pageServer(dist, render = renderer(dist), log = console.log) {
   const cache = new Map();
   // Whether the plan reads the viewport, from its first render: then a page asks for the hints and varies by them.
-  let reads = false;
+  // And whether it reads the primary input (`pointer`, `hover`): only then is a phone's page kept apart for it.
+  let reads = false, input = false;
   const brotli = header => /\bbr\b/.test(header('accept-encoding') ?? '');
   const varies = extra => ({ vary: `Accept-Encoding${reads ? `, ${HINTS}, Sec-CH-UA-Mobile, User-Agent` : ''}`, ...(reads ? { 'accept-ch': HINTS } : {}), ...extra });
   const send = (header, html, status, cacheControl) => {
@@ -615,7 +616,7 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   const shared = page => page.policy === 'cached' && !page.drew && !page.clocked;
   return async function page(location, header) {
     // Laid out for the reader's viewport (LLP 1048.006), and kept per viewport.
-    const viewport = viewportOf(header), key = `${location} ${JSON.stringify(viewport)}`;
+    const viewport = viewportOf(header), key = () => `${location} ${JSON.stringify({ ...viewport, touch: input && viewport.touch })}`;
     const query = new URL(location, 'http://render.invalid').searchParams;
     const driven = render.production === false && ['', '1'].includes(query.get('agent')) && query.get('failFetch') === '1';
     let faults;
@@ -627,18 +628,19 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
         parseFaults(faults);
       } catch { return send(header, 'Invalid fetch fixtures.\n', 400, 'no-store'); }
     }
-    const t = performance.now(), hit = !driven && cache.get(key);
+    const t = performance.now(), hit = !driven && cache.get(key());
     const asked = directives(header('cache-control')), revalidate = asked.has('no-cache') || asked.has('no-store') || Number(asked.get('max-age')) === 0;
     if (hit && hit.until > Date.now() && !revalidate) return send(header, hit.html, hit.status, hit.cacheControl);
     const begun = await render.begin(location, viewport, faults);
     reads = !!begun.readsViewport;
+    input = !!begun.readsInput;
     const keep = page => {
       // Keep a `cached` route's page 60 s and share it, unless its render drew randomness: a draw is the device's (LLP
       // 1069.005 D2), and a shared page gives every reader the same one. Keep a `request` route's page as long as what
       // it was made of (`keep`). Keep nothing for a request that asks no cache to store its response (RFC 9111
       // §5.2.1.5), as the render host does.
       const ms = driven || page.status !== 200 || asked.has('no-store') ? 0 : shared(page) ? 60000 : page.policy === 'request' ? page.keep : 0;
-      if (ms > 0) { if (cache.size >= 64) cache.delete(cache.keys().next().value); cache.set(key, { html: page.html, status: page.status, until: Date.now() + ms, cacheControl: shared(page) ? 'public, max-age=0, s-maxage=60' : 'no-store' }); }
+      if (ms > 0) { if (cache.size >= 64) cache.delete(cache.keys().next().value); cache.set(key(), { html: page.html, status: page.status, until: Date.now() + ms, cacheControl: shared(page) ? 'public, max-age=0, s-maxage=60' : 'no-store' }); }
       log(`render ${page.location} ${page.status} ${(performance.now() - t).toFixed(1)}ms bytes=${page.html.length}${page.flushed ? ' flushed' : ''}`);
       for (const failure of page.failed) log(`  ${page.location}: resource ${failure}`);
       for (const refused of page.refused) log(`  ${page.location}: ${refusedLine(refused)}`);
