@@ -257,8 +257,8 @@ test('checkpoint replay credits each captured press once', async () => {
   const modules = {
     '/page-checkpoint.js': checkpoint,
     '/web/faults.js': 'export const checkpointFaults = () => [];',
-    '/mount.js': 'export const documents = d => { globalThis.replay = () => d.early({ at: () => {} })(); };',
-    '/navigation.js': 'export const clickFromInput = (target, input) => credits.push(input), isInputClick = () => false;',
+    '/mount.js': 'export const documents = d => { globalThis.replay = () => d.early({ at: () => {}, done: () => {} })(); };',
+    '/navigation.js': 'export const clickFromInput = (target, input) => credits.push(input);',
     '/clock.js': 'export const clock = {}, agentMode = () => false;',
     '/route-pattern.js': 'export const canonical = s => s;',
     '/rt.js': 'export const say = () => {};',

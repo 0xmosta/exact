@@ -291,10 +291,7 @@ export function each(p, list, key, row, pure, _region, sh) {
       // shows its rendered values until then, and adopts at the current ones).
       // Another list's waiting rows keep their slices: no row's adoption reads
       // outside its own element.
-      if (b && waiting) {
-        for (const x of waiting) adoptLazy(x);
-        waiting = null;
-      }
+      if (b && waiting?.size) for (const x of [...waiting]) adoptLazy(x);
       // Keys that didn't move: new items to their rows, nothing else (LLP 1071.000 D2).
       if (pure && order && items.length === order.length) {
         let i = 0;
@@ -334,7 +331,7 @@ export function each(p, list, key, row, pure, _region, sh) {
             if (!e) throw new Mismatch(`adoption: expected a row, found nothing`);
             p.$n = e.nextSibling;
             r.start = r.end = e;
-            (waiting ??= []).push(lazy([p, r, row, own]));
+            lazy([p, r, row, own, (waiting ??= new Set())]);
           } else {
             const next = at(p),
               last = next ? next.previousSibling : p.lastChild;
@@ -469,16 +466,16 @@ export function each(p, list, key, row, pure, _region, sh) {
       Paint?.list(parent);
       b ??= mark(p);
     });
-  }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: !!waiting }); // for shared.js
+  }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: !!waiting?.size }); // for shared.js
 }
 // Adoption in slices (LLP 1048.001): a keyed list's rows adopt in the
 // adoption's own task until its budget runs out, then in tasks of a few
-// milliseconds after it, so no one task holds the page. A press, key or
-// edit on a row still waiting adopts that row before the event reaches it
-// (page-checkpoint.js `hear`); a list that changes adopts its own rows still
-// waiting first. A waiting row shows its rendered values, and its bindings
-// take the current ones when it adopts (a structure that no longer matches
-// builds that row afresh).
+// milliseconds after it, so no one task holds the page. A row still waiting
+// adopts as the reader's pointer or focus reaches it, before a press, key or
+// edit can (page-checkpoint.js `hear`); a list that changes adopts its own
+// rows still waiting first. A waiting row shows its rendered values, and its
+// bindings take the current ones when it adopts (a structure that no longer
+// matches builds that row afresh).
 const ADOPT_MS = 16,
   SLICE_MS = 8;
 let AdoptBy = Infinity;
@@ -486,44 +483,38 @@ const Lazy = [],
   LazyRows = new Map();
 let LazyAt = 0,
   LazyTask = null;
+// `x`: a waiting row's parent, row, builder, owner and its list's waiting rows.
 function lazy(x) {
   Paint?.wait(x[1].start);
   Lazy.push(x);
   LazyRows.set(x[1].start, x);
-  return x;
+  x[4].add(x);
 }
-/** Adopt a waiting row in place, or build it afresh where it is not the plan's projection: the answer is then the
- * element replaced and the new row's first and last nodes. With `keep`, such a row stays waiting as rendered, and the
- * answer is false. */
-function adoptLazy(x, keep) {
-  const [p, r, row, own] = x,
+/** Adopt a waiting row in place, or build it afresh where it is not the plan's projection. The focus the row holds
+ * and `nodes`, elements of it that an act is on, are found again in a row built afresh (page-checkpoint.js `keep`):
+ * the answer is then each one's element there, or null. */
+function adoptLazy(x, nodes = []) {
+  const [p, r, row, own, waiting] = x,
     old = r.start;
   LazyRows.delete(old);
+  waiting.delete(x);
   // A row whose list left (its region's arm ended) has nothing to adopt.
   if (r.s || own?.gone || !old.isConnected) return;
-  const save = p.$n,
+  const active = document.activeElement;
+  if (old.contains(active)) nodes = [active, ...nodes];
+  // Before adoption writes the plan's attributes over the rendered ones.
+  const kept = nodes.length ? Documents?.keep(old, nodes) : null,
+    save = p.$n,
     a = Adopt;
+  p.$n = old;
+  Adopt = true;
   try {
-    if (!x.stale) {
-      p.$n = old;
-      Adopt = true;
-      try {
-        r.s = scope(() => row(p, r.item, r.index, r.k), own);
-        return;
-      } catch (e) {
-        if (!(e instanceof Mismatch)) throw e;
-        x.stale = e.message;
-      }
-    }
-    if (keep) {
-      LazyRows.set(old, x);
-      return false;
-    }
-    say(`each: a row built afresh: ${x.stale}`);
+    r.s = scope(() => row(p, r.item, r.index, r.k), own);
+  } catch (e) {
+    if (!(e instanceof Mismatch)) throw e;
+    say(`each: a row built afresh: ${e.message}`);
     Adopt = false;
-    const frag = document.createDocumentFragment(),
-      active = document.activeElement,
-      focused = old.contains(active) && active;
+    const frag = document.createDocumentFragment();
     frag.$listOwner = listOwner(p);
     r.s = scope(() => row(frag, r.item, r.index, r.k), own);
     if (frag.childNodes.length === 1 && frag.firstChild.nodeType === 1) r.start = r.end = frag.firstChild;
@@ -534,9 +525,7 @@ function adoptLazy(x, keep) {
       frag.append(r.end);
     }
     old.replaceWith(frag);
-    const swap = [old, r.start, r.end];
-    if (focused) Documents?.refocus(swap, focused);
-    return swap;
+    return kept?.(r.start === r.end ? r.start : null) ?? new Map();
   } finally {
     markRow(r);
     Adopt = a;
@@ -550,13 +539,13 @@ function adoptAll() {
   lazyDone();
 }
 function lazyDone() {
-  if (LazyAt < Lazy.length || !Lazy.length || Documents?.held()) return;
+  if (LazyAt < Lazy.length || !Lazy.length) return;
   Lazy.length = LazyAt = 0;
   LazyRows.clear();
   inflight.n--;
   Documents?.hear(document.getElementById('exact-root'));
 }
-// What page-checkpoint.js adopts waiting rows with as the reader acts on them: the row a node is in, its adoption
+// What page-checkpoint.js adopts waiting rows with as the reader reaches them: the row a node is in, its adoption
 // outside a commit, and the check that none waits any more.
 const Waiting = {
   at(target) {
@@ -565,17 +554,17 @@ const Waiting = {
       if (x) return x;
     }
   },
-  adopt(x, keep) {
-    const swap = adoptLazy(x, keep);
+  adopt(x, nodes) {
+    const now = adoptLazy(x, nodes);
     Paint?.flush();
-    return swap;
+    return now;
   },
   done: lazyDone,
 };
 function slice() {
   LazyTask = null;
   const end = performance.now() + SLICE_MS;
-  for (let x; LazyAt < Lazy.length && performance.now() < end; ) adoptLazy((x = Lazy[LazyAt++]), Documents?.held(x));
+  while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
   Paint?.flush();
   if (LazyAt < Lazy.length) LazyTask = post(slice);
   else lazyDone();
