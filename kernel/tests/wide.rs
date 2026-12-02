@@ -97,7 +97,7 @@ fn the_wide_table_reclaims_what_no_holder_holds() {
     let RowValue::BoxShadow(shadows) = look_patch_live.get(StyleId::BoxShadow) else {
         panic!("look shadow missing")
     };
-    let ColorValue::Wide(look_shadow_id) = shadows.0[0].color else {
+    let Some(ColorValue::Wide(look_shadow_id)) = shadows.0[0].color else {
         panic!("look shadow not wide")
     };
     batch += 1;
