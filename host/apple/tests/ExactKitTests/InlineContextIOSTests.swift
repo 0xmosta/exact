@@ -220,7 +220,7 @@ final class InlineContextIOSTests: XCTestCase {
         let p = try presenter()
         defer { p.menus.reset(); window.isHidden = true }
         let node = try XCTUnwrap(p.views[2])
-        waitFor("the paragraph is drawn, as one a person presses is") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn, as one a person presses is") { node.textRasterSettled }
         let interaction = try XCTUnwrap(node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
         let rect = try XCTUnwrap(rects.first)
@@ -349,7 +349,7 @@ final class InlineContextIOSTests: XCTestCase {
         defer { p.menus.reset(); window.isHidden = true }
         let node = try XCTUnwrap(p.views[2])
         node.alpha = 0.5
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
         let preview = try lift(p, node, at: try XCTUnwrap(rects.first))
         XCTAssertLessThan(difference(preview, over: rects, of: node), 8, "its words at the paragraph's opacity, as the window shows them")
@@ -360,7 +360,7 @@ final class InlineContextIOSTests: XCTestCase {
         let p = try presenter()
         defer { p.menus.reset(); window.isHidden = true }
         let node = try XCTUnwrap(p.views[2])
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         // Scale about the paragraph's center, as `PressFeedback` does; translate far enough to keep the run in the window.
         node.transform = CGAffineTransform(translationX: 90, y: 40).scaledBy(x: 1.5, y: 1.5)
         let interaction = try XCTUnwrap(node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
@@ -394,7 +394,7 @@ final class InlineContextIOSTests: XCTestCase {
         let panel = UIView(frame: CGRect(x: node.frame.minX, y: node.frame.minY - 20, width: node.frame.width / 2, height: node.frame.height + 40))
         panel.backgroundColor = .systemYellow
         node.superview?.insertSubview(panel, belowSubview: node)
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         let interaction = try XCTUnwrap(node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
         XCTAssertGreaterThanOrEqual(rects.count, 2, "the run wraps")
@@ -430,7 +430,7 @@ final class InlineContextIOSTests: XCTestCase {
         cover.backgroundColor = UIColor(red: 0, green: 0.5, blue: 1, alpha: 1)
         node.superview?.insertSubview(picture, belowSubview: node)
         node.superview?.insertSubview(cover, belowSubview: node)
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         let interaction = try XCTUnwrap(node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
         let config = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: rect.midX, y: rect.midY)))
@@ -570,7 +570,7 @@ final class InlineContextIOSTests: XCTestCase {
         page.insertSubview(card, belowSubview: node)
         card.addSubview(node)
         node.frame.origin = CGPoint(x: margin, y: margin)
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         return (node, card)
     }
 
@@ -598,7 +598,7 @@ final class InlineContextIOSTests: XCTestCase {
         let badge = UIView(frame: CGRect(x: node.frame.minX + rect.maxX + 3, y: area.minY + 2, width: 6, height: 6))
         badge.backgroundColor = .red
         node.superview?.insertSubview(badge, aboveSubview: blur)
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         let config = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: rect.midX, y: rect.midY)))
         let preview = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configuration: config, highlightPreviewForItemWithIdentifier: config.identifier))
         let padding = try XCTUnwrap(preview.view.subviews.first)
@@ -638,7 +638,7 @@ final class InlineContextIOSTests: XCTestCase {
         let p = try presenter()
         defer { p.menus.reset(); window.isHidden = true }
         let node = try XCTUnwrap(p.views[2])
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         // Contents that are no bitmap, as a paragraph that draws its own text has: never shared, since only its fill is copied
         node.layer.contents = IOSurface(properties: [.width: 4, .height: 4, .bytesPerElement: 4, .pixelFormat: kCVPixelFormatType_32BGRA])
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
@@ -666,7 +666,9 @@ final class InlineContextIOSTests: XCTestCase {
         ]))
         p.menus.context.sync()
         let node = try XCTUnwrap(p.views[2]), card = try XCTUnwrap(p.views[5])
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
+        // The card drawn, as the screen shows it before a person presses: its fill on its corners' layer
+        window.layoutIfNeeded(); card.layer.displayIfNeeded()
         XCTAssertTrue(card.boxFill != nil && card.layer.backgroundColor == nil, "the fill on the corners' fill layer, not the card's")
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
         let preview = try lift(p, node, at: try XCTUnwrap(rects.first))
@@ -708,7 +710,7 @@ final class InlineContextIOSTests: XCTestCase {
         child.backgroundColor = .red
         parent.addSubview(child)
         page.insertSubview(parent, belowSubview: node)
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
         let preview = try lift(p, node, at: try XCTUnwrap(rects.first))
         XCTAssertLessThan(difference(preview, over: rects, of: node), 8, "the child's copy at its parent's opacity, as the window shows it")
@@ -725,7 +727,7 @@ final class InlineContextIOSTests: XCTestCase {
         blend.backgroundColor = UIColor.systemTeal.cgColor
         blend.compositingFilter = "multiplyBlendMode"
         node.superview?.layer.insertSublayer(blend, below: node.layer)
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         _ = capture(window)
         let interaction = try XCTUnwrap(node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
@@ -750,7 +752,7 @@ final class InlineContextIOSTests: XCTestCase {
         host.view.frame = window.bounds
         host.view.addSubview(p.viewport)
         let node = try XCTUnwrap(p.views[2])
-        waitFor("the paragraph is drawn") { node.textRasterReady && node.textRaster != nil }
+        waitFor("the paragraph is drawn") { node.textRasterSettled }
         let interaction = try XCTUnwrap(node.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
         let rect = try XCTUnwrap(node.inlineRects(try XCTUnwrap(p.inlineText(10))).first)
         let config = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: rect.midX, y: rect.midY)))
