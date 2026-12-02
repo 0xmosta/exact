@@ -1,0 +1,38 @@
+// SegmentedSizeIOSTests: a tablist iOS draws as its segmented control, its
+// tabs shorter than UIKit's control as UI Gallery's range control's are,
+// and, once `show-plain` is pressed, one whose tabs have no press handler,
+// which iOS keeps as authored though the kernel takes it for that control.
+style Segmented
+  flex-direction="row"
+style Segment
+  flex-grow=1
+  flex-basis=0
+  padding-top=6
+  padding-bottom=6
+style SegmentText
+  font-size=13
+  font-weight=600
+
+component App
+  state choice = "a"
+  state plain = false
+  action choose(value: string)
+    choice = value
+  action showPlain
+    plain = true
+  view
+    column testId="page"
+      column class=Segmented role="tablist" aria-label="Choice" testId="choices"
+        button class=Segment role="tab" aria-selected=(choice == "a") press=choose("a") testId="choice-a"
+          text "First" class=SegmentText
+        button class=Segment role="tab" aria-selected=(choice == "b") press=choose("b") testId="choice-b"
+          text "Second" class=SegmentText
+      text "Below the choices" testId="below"
+      button press=showPlain testId="show-plain"
+        text "Show"
+      if plain
+        column class=Segmented role="tablist" aria-label="Plain" testId="plain"
+          button class=Segment role="tab" aria-selected=true testId="plain-a"
+            text "One" class=SegmentText
+          button class=Segment role="tab" testId="plain-b"
+            text "Two" class=SegmentText

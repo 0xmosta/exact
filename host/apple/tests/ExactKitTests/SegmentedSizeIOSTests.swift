@@ -55,5 +55,66 @@ final class SegmentedSizeIOSTests: XCTestCase {
         window.layoutIfNeeded()
         XCTAssertEqual(control.frame.height, own, accuracy: 0.5, "medium, UIKit's own height again")
     }
+
+    /// The kernel gives a tablist iOS draws as its segmented control UIKit's height in the layout that places it
+    /// (`segment_size`): the boot's first batch has it, and the control's report of its size, a turn later, lays
+    /// nothing out.
+    func testASegmentedControlsTablistHasItsHeightInTheFirstLayout() throws {
+        let session = try boot()
+        let list = try node(session, "choices"), control = try XCTUnwrap(session.presenter.segments.control(of: list.id))
+        XCTAssertEqual(list.bounds.height, control.intrinsicContentSize.height, accuracy: 0.5, "UIKit's height in the first batch")
+        let booted = try kernelLayouts(session)
+        until("the control's size reported") { !session.presenter.controls.owesSizes && session.presenter.intrinsicSizes.isEmpty }
+        waitForMainQueue("the report applied")
+        XCTAssertEqual(try kernelLayouts(session), booted, "the report lays nothing out")
+        XCTAssertEqual(list.bounds.height, control.intrinsicContentSize.height, accuracy: 0.5)
+        XCTAssertEqual(try node(session, "below").frame.minY, list.frame.maxY, accuracy: 0.5, "what follows stays put")
+    }
+
+    /// A tablist whose tabs have no press handler is kept as authored, though the kernel takes it for a segmented
+    /// control: the host's report of no size withdraws the control's height.
+    func testATablistKeptAsAuthoredWithdrawsTheControlsHeight() throws {
+        let session = try boot()
+        session.presenter.press(try node(session, "show-plain").id)
+        until("the plain tablist") { session.presenter.views.values.contains { $0.props["testId"] == "plain" } }
+        let plain = try node(session, "plain")
+        XCTAssertNil(session.presenter.segments.control(of: plain.id), "kept as authored")
+        // Its tabs' words and padding are shorter than UIKit's control, which stretched them while its height stood
+        until("the plain tablist its tabs' own height") { plain.bounds.height < 30.5 }
+    }
+
+    /// `segmented-first-layout.contract` booted in a window, its first batch applied.
+    private func boot() throws -> ExactSession {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_SEGMENTED_FIRST_LAYOUT_PLAN"], "build.mjs --test --ios compiles the fixture's plan")
+        let session = ExactApp.shared.makeSession(label: "segmented-first-layout")
+        addTeardownBlock { session.destroy() }
+        let p = session.presenter
+        window = hostedWindowScene().map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: path)), size: window.bounds.size).error)
+        window.layoutIfNeeded()
+        return session
+    }
+
+    private func node(_ session: ExactSession, _ testId: String) throws -> NodeView {
+        try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == testId }, "no \(testId)")
+    }
+
+    private func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    /// The kernel layouts the session has run, which a development build counts from boot (`perf`).
+    private func kernelLayouts(_ session: ExactSession) throws -> Int {
+        let reply = session.agent("{\"op\":\"perf\"}")
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any], reply)
+        let counts = (object["work"] as? [String: Any])?["counts"] as? [String: Any]
+        return try XCTUnwrap(counts?["kernelLayouts"] as? Int, reply)
+    }
 }
 #endif

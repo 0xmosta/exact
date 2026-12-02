@@ -137,6 +137,9 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
     private weak var adoptedList: NodeView?
     /// The last projection decision journaled per tablist, so each is said once.
     private var decisions: [UInt32: String] = [:]
+    /// The tablists and radio groups told, once each, that they show neither a segmented control nor a tab bar: a
+    /// report of no size withdraws the control's height the kernel gives a group it takes for one (`segment_size`).
+    private var declined: Set<UInt32> = []
     /// LLP 1080.001 D3: the bar or control standing in for a tablist, the
     /// tabs hidden for it, and the tablist hidden for a tab container's bar.
     func inspectionOwns(_ view: UIView) -> Bool { bars.values.contains { $0 === view } || controls.values.contains { $0 === view } }
@@ -512,6 +515,22 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             UIView.performWithoutAnimation { segment(owner, tabs, choosing: !shown) }
             owner.moveOrPlace(new: new) { place(owner) }
             if shown, let control = controls[owner.id] { choose(control, tabs) }
+        }
+        decline()
+    }
+
+    /// Report no size, once, for each tablist and radio group that shows neither a segmented control nor a tab bar
+    /// (`declined`).
+    private func decline() {
+        let groups = presenter.carrying("role:tablist").filter { $0.props["accessibilityRole"] == "tablist" }
+            + presenter.carrying("role:radiogroup").filter { $0.props["accessibilityRole"] == "radiogroup" }
+        declined.formIntersection(groups.map(\.id))
+        for group in groups {
+            if controls[group.id] != nil || bars[group.id] != nil {
+                declined.remove(group.id)
+            } else if declined.insert(group.id).inserted {
+                presenter.queueIntrinsicSize(group, generation: group.loadGeneration, nil)
+            }
         }
     }
 

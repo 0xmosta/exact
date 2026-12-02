@@ -87,20 +87,7 @@ impl NodeArena {
             {
                 return None;
             }
-            // A navigation root's own list is its navigation bar. Local panel
-            // controls inside a route remain tabs of that route.
-            let mut ancestor = self.parent(slot);
-            let mut root = None;
-            while let Some(at) = ancestor {
-                if self.props(at).str(PropId::NavigationKey).is_some() {
-                    root = Some(at);
-                }
-                ancestor = self.parent(at);
-            }
-            if root
-                .and_then(|root| self.root_tabs(root))
-                .is_some_and(|tabs| tabs.tablist == self.local_id(slot))
-            {
+            if self.navigation_root_list(slot) {
                 return None;
             }
         }
@@ -118,6 +105,118 @@ impl NodeArena {
                 .iter()
                 .all(|r| self.segment_member(*r, column, if tablist { "tab" } else { "radio" })))
         .then_some(radios)
+    }
+
+    /// Whether `slot` is a navigation root's own list, which its navigation
+    /// bar shows. Local panel controls inside a route remain tabs of that
+    /// route.
+    fn navigation_root_list(&self, slot: u32) -> bool {
+        let mut ancestor = self.parent(slot);
+        let mut root = None;
+        while let Some(at) = ancestor {
+            if self.props(at).str(PropId::NavigationKey).is_some() {
+                root = Some(at);
+            }
+            ancestor = self.parent(at);
+        }
+        root.and_then(|root| self.root_tabs(root))
+            .is_some_and(|tabs| tabs.tablist == self.local_id(slot))
+    }
+
+    /// The size iOS draws `slot` at as its segmented control, for the layout
+    /// that places it, before its host reports it (`SegmentsIOS.measure`).
+    /// UIKit's control of words alone is one height whatever its words, the
+    /// text size or Bold Text (31 points on iOS 27.1, 48 at
+    /// `-exact-control-size: large`: the `segmented-control-height` rows),
+    /// and its narrowest is none. With it, the report owes no layout. `None`
+    /// under another column; for a group iOS keeps as authored or shows as a
+    /// tab bar; for one with an image segment, whose picture can make the
+    /// control taller; for one its host said it does not draw
+    /// (`segments_declined`); and for a border-box group with a border, or
+    /// with padding that is not a length.
+    pub(crate) fn segment_size(&self, slot: u32) -> Option<(f32, f32)> {
+        if metrics::column() != Column::Ios
+            || self.segments_declined.contains(slot)
+            || !self.text_segments(slot)
+        {
+            return None;
+        }
+        let style = self.style(slot);
+        let row = match style.control_size {
+            crate::generated::ControlSize::Large => {
+                crate::generated::metric::SEGMENTED_CONTROL_HEIGHT_LARGE
+            }
+            _ => crate::generated::metric::SEGMENTED_CONTROL_HEIGHT,
+        };
+        let mut height = metrics::length(row, style.font_size, style.font_size)?;
+        // A border-box minimum holds the padding around the control, as its host's report does
+        if style.box_sizing == crate::generated::BoxSizing::BorderBox {
+            let [top, _, bottom, _] = style.border_widths();
+            if top != 0.0 || bottom != 0.0 {
+                return None;
+            }
+            let points = |d: &crate::Dimension| match d {
+                crate::Dimension::Points(p) => Some(*p),
+                _ => None,
+            };
+            height += points(&style.padding_top)? + points(&style.padding_bottom)?;
+        }
+        Some((1.0, height))
+    }
+
+    /// Whether iOS draws `slot` as its segmented control of words alone
+    /// (`SegmentsIOS.sync`): a horizontal `tablist` or `radiogroup` with no
+    /// written `appearance: none`, not a navigation root's own list, whose
+    /// buttons of the member role are two or more, each a title. Its host
+    /// also asks each for a press handler, which the kernel does not hold;
+    /// where they disagree, the host's report of the group's size stands.
+    fn text_segments(&self, slot: u32) -> bool {
+        let props = self.props(slot);
+        let member = match props.str(PropId::AccessibilityRole) {
+            Some("tablist") => "tab",
+            Some("radiogroup") => "radio",
+            _ => return false,
+        };
+        let style = self.style(slot);
+        if props.str(PropId::AccessibilityOrientation) == Some("vertical")
+            || (style.written.has(StyleId::Appearance)
+                && style.appearance == crate::Appearance::None)
+            || (member == "tab" && self.navigation_root_list(slot))
+        {
+            return false;
+        }
+        let members: Vec<u32> = (self.children(slot).iter().copied())
+            .filter(|&c| {
+                self.is_live(c)
+                    && (self.is_native_button(c) || self.node_type(c) == crate::NodeType::Pressable)
+                    && self.props(c).str(PropId::AccessibilityRole) == Some(member)
+            })
+            .collect();
+        members.len() >= 2 && members.iter().all(|&m| self.title_segment(m))
+    }
+
+    /// Whether `slot`, a tab or a radio, shows as a segment's title
+    /// (`NodeView.segmentFace`): a native button whose face is words alone,
+    /// or a button whose children are paragraphs with words, none hidden.
+    fn title_segment(&self, slot: u32) -> bool {
+        if self.is_native_button(slot) {
+            return self.press_face(slot).is_some_and(|face| {
+                face.fits && face.title.is_some() && face.symbol.is_none() && !face.raster
+            });
+        }
+        let children = self.children(slot);
+        let words = |c: u32| {
+            self.props(c)
+                .str(PropId::Text)
+                .is_some_and(|t| !t.trim().is_empty())
+                || !self.children(c).is_empty()
+        };
+        !children.is_empty()
+            && children.iter().all(|&c| {
+                self.node_type(c) == crate::NodeType::Text
+                    && self.props(c).bool(PropId::AccessibilityElementsHidden) != Some(true)
+            })
+            && children.iter().any(|&c| words(c))
     }
 
     /// Whether `slot` is itself a grouped list's row: as the web's sheet has
@@ -321,7 +420,8 @@ fn changed(
     what: Change,
     touched: &mut Vec<crate::NodeKey>,
 ) -> bool {
-    if !matches!(metrics::column(), Column::Material | Column::Neutral) {
+    let column = metrics::column();
+    if !matches!(column, Column::Material | Column::Neutral | Column::Ios) {
         return false;
     }
     let group = |s: u32| {
@@ -392,6 +492,11 @@ fn changed(
     }
     groups.sort_unstable();
     groups.dedup();
+    if column == Column::Ios {
+        // iOS draws the control itself: of the group, only its size is the kernel's (`segment_size`)
+        restyle(arena, layout, &groups);
+        return !groups.is_empty();
+    }
     for group in &groups {
         let members: Vec<u32> = std::iter::once(*group)
             .chain(arena.children(*group).iter().copied())
@@ -415,7 +520,8 @@ pub(crate) fn children_changed(
     layout: &mut dyn crate::layout::LayoutMirror,
     parent: u32,
 ) {
-    if !matches!(metrics::column(), Column::Material | Column::Neutral) {
+    let column = metrics::column();
+    if !matches!(column, Column::Material | Column::Neutral | Column::Ios) {
         return;
     }
     let group = |slot: u32| {
@@ -431,12 +537,27 @@ pub(crate) fn children_changed(
         .chain(arena.children(parent).iter().copied().filter(|c| group(*c)))
         .chain(navigation_lists(arena, parent))
         .chain(behind_keyed_children(arena, parent));
-    for group in groups.collect::<Vec<_>>() {
+    let groups: Vec<u32> = groups.collect();
+    if column == Column::Ios {
+        restyle(arena, layout, &groups);
+        return;
+    }
+    for group in groups {
         for slot in std::iter::once(group).chain(arena.children(group).iter().copied()) {
             if let Some(node) = arena.taffy(slot) {
                 layout.restyle(arena, slot, node);
                 layout.mark_dirty(node);
             }
+        }
+    }
+}
+
+/// Restyle each of `groups` alone, whose size (`NodeArena::segment_size`) its segments decide.
+fn restyle(arena: &NodeArena, layout: &mut dyn crate::layout::LayoutMirror, groups: &[u32]) {
+    for &group in groups {
+        if let Some(node) = arena.taffy(group) {
+            layout.restyle(arena, group, node);
+            layout.mark_dirty(node);
         }
     }
 }

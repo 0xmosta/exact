@@ -3,7 +3,10 @@
 // picker takes `controlSize` and draws UIKit's control in a frame of that
 // size's height. The host draws UIKit's control as tall as SwiftUI's picker
 // of the same size. SwiftUI stays unlinked, as it would load at every launch,
-// so the heights are SwiftUI's as measured.
+// so the heights are SwiftUI's as measured. The kernel's
+// `segmented-control-height` rows hold the same two heights, which a tablist
+// of words takes in the layout that places its control, before the host
+// reports it (`NodeArena::segment_size`).
 #if os(iOS) || os(tvOS)
 import UIKit
 
