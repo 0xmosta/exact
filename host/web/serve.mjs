@@ -1341,8 +1341,8 @@ function settleBuild(dist) {
   const env = source ? rebuildEnvironment(source, dist, marker.release) : process.env;
   const changed = settingChanges(marker.env, env, app);
   if (!changed.length) return 0;
-  const said = (s) => (s ? `${JSON.stringify(s.value)} (${s.source})` : 'unset');
-  const what = changed.map(({ name, built, now }) => `import.meta.env.${name} was built as ${said(built)} and is ${said(now)} here`).join('; ');
+  const said = (s) => (s ? s.source : 'unset');
+  const what = changed.map(({ name, built, now }) => `import.meta.env.${name} was built from ${said(built)} and is ${said(now)} here`).join('; ');
   if (!app) {
     console.error(`${dist}: ${what}, and the app's sources are not beside this build to build it again: build it with these settings (bun exact.mjs web-build), or serve it with the ones it was built with`);
     return 2;

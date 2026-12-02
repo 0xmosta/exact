@@ -285,7 +285,7 @@ fn build_sources(
         mixed_grants(&meta, rust.map(|(rust, _)| rust), manifest.variant_base())?,
         Some(&baked.entries),
         Some(&meta),
-        &meta["env"],
+        &baked.env_values,
         // A native slot's `native.later()` is work the executor runs.
         native.slot.is_some() || rust.is_some_and(|(_, work)| work),
     )?;
@@ -603,6 +603,8 @@ pub struct Baked {
     pub declarations: String,
     /// App identity, grants, ABI and content hashes; not a signing receipt.
     pub receipt: String,
+    /// In-memory raw `import.meta.env` values for `{env:NAME}` preload expansion (LLP 1153 D4.5); never serialized to receipts.
+    pub env_values: serde_json::Value,
     /// Files loaded by the bundler and type checker, for build freshness.
     pub source_inputs: Vec<u8>,
     /// Development-only source locations, keyed by the final plan digest.
@@ -1107,6 +1109,7 @@ fn bake_in(
         "__exact_grants.json",
         "__exact_portable.mjs",
         "__exact_env.json",
+        "__exact_env_values.json",
         "__exact_paths.json",
         "__exact_declarations.json",
         "__exact_packages.json",
@@ -1217,15 +1220,17 @@ fn bake_in(
             .to_string()
             .as_bytes(),
     )?;
-    if let BakeMode::Development {
+    let compiled_js = if let BakeMode::Development {
         compiler: Some(compiler),
     } = mode
     {
-        compiler.compile(stage, &tools.hermesc)?;
+        compiler.compile(stage, &tools.hermesc)
     } else {
-        compile_once(stage, tools)?;
-        compile_bytecode(stage, &tools.hermesc)?;
-    }
+        compile_once(stage, tools).and_then(|()| compile_bytecode(stage, &tools.hermesc))
+    };
+    let env_values = launch::take_values(stage);
+    compiled_js?;
+    let env_values = env_values?;
     let backend: serde_json::Value = serde_json::from_slice(
         &std::fs::read(stage.join("__exact_backend.json")).map_err(|e| e.to_string())?,
     )
@@ -1337,6 +1342,7 @@ fn bake_in(
         bytecode,
         declarations,
         receipt,
+        env_values,
         source_inputs: std::fs::read(stage.join("__exact_inputs.json"))
             .map_err(|e| e.to_string())?,
         source_map,

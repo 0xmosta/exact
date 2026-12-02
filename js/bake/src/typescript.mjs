@@ -14,7 +14,7 @@ import { resolve, relative, dirname, basename, join, sep, isAbsolute, toNamespac
 // The bake writes the binding's generator beside this file in its stage (js/bake/src/resident.rs `BINDING`).
 import { moduleBinding, languageModelToolCheck, languageModelToolNote, languageModelTools, languageModelToolSources, TOOL_CHECK, unownedTools } from './__exact_binding.mjs';
 // And the settings' reader beside it (resident.rs `ENV`).
-import { checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineSettings, invalidatePackageOriginCache, moduleResolution, orderImportEdges, packageOrigin, productionManifest, recordSourceInputs, resolutionCandidates, settingSources, stagedSourceFiles } from './__exact_env.mjs';
+import { checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineSettings, invalidatePackageOriginCache, moduleResolution, orderImportEdges, packageOrigin, productionManifest, recordSourceInputs, redactSettings, resolutionCandidates, settingSources, stagedSourceFiles } from './__exact_env.mjs';
 import { grantsDeclaration, launchGrants as grantsWithLaunches, launchModule, launchSource } from './__exact_launch_setting.mjs';
 export { launchModule, launchSource };
 // And the check of what package code may use (resident.rs `PORTABLE`).
@@ -1023,7 +1023,8 @@ export async function configure(stage, incremental=false, parse, web=false, buil
     // `import.meta.env` first: a `const origin` it sets is a literal the backend selection may then override.
     const settings=inlineSettings(authored,app,parse,process.env,{launches:!web,modules,resolveImport,syntaxError});
     for (const [file,code] of modules) if (file!=='app.ts' && readFileSync(resolve(stage,file),'utf8')!==code) writeFileSync(resolve(stage,file),code);
-    writeFileSync(resolve(stage,'__exact_env.json'), JSON.stringify(settings.record));
+    writeFileSync(resolve(stage,'__exact_env.json'), JSON.stringify(redactSettings(settings.record)));
+    if (!web && Object.keys(settings.record).length) writeFileSync(resolve(stage,'__exact_env_values.json'), JSON.stringify(settings.record));
     // Grants fold the imported constants as inlined, over the graph the settings were read from; locations name the authored text.
     const staged=file=>{ try { return readFileSync(resolve(stage,file),'utf8'); } catch { return undefined; } };
     const load=recordedConstants(resolveImport,file=>modules.get(file) ?? staged(file),file=>authoredModules.get(file));

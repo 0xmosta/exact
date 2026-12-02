@@ -145,7 +145,7 @@ test('a marked setting is read at launch with the build\'s value behind it, an u
     // However app.ts spells it, and whether or not a name is marked: the grants as evaluated, a development line too.
     for (const names of [[],['API_BASE_URL']]) for (const grants of ["'env.' + 'launch HOME'","['net.fetch https:', 'development env.' + 'launch HOME'].join('\\n')"]) expect(() => launchGrants(`export const grants = ${grants};\n`,parseSync,names)).toThrow('an env.launch line is the bake\'s');
     expect(() => launchGrants("export const grants = 'net.fetch https:\\nenv.launch HOME';\n",parseSync,[])).toThrow('app.ts: grants `env.launch HOME`: an env.launch line is the bake\'s, written for each name app.json\'s "env" marks { "name": "NAME", "launch": true }; mark the setting there and remove the line');
-    expect(settingLines(set.record)).toEqual(['import.meta.env.API_BASE_URL = "http://127.0.0.1:9999" (.env; a launch that sets it replaces it, except on Android and the web)','import.meta.env.PICTURES = "https://pictures.example" (.env)']);
+    expect(settingLines(set.record)).toEqual(['import.meta.env.API_BASE_URL (.env; a launch that sets it replaces it, except on Android and the web)','import.meta.env.PICTURES (.env)']);
     // Unset at build, the default is the build's value.
     rmSync(resolve(dir,'.env'));
     declare({name:'API_BASE_URL',launch:true});
@@ -181,24 +181,24 @@ test('a marked setting is read at launch with the build\'s value behind it, an u
 });
 
 test('a marked name the environment the app is started with sets is the launch\'s, however it came there', async () => {
-  const {settingChanges,settingValues} = await import('../src/__exact_env.mjs');
+  const {redactSetting,settingChanges,settingValues} = await import('../src/__exact_env.mjs');
   const dir=mkdtempSync(resolve(tmpdir(),'exact-launch-bun-')), name='EXACT_TEST_SETTING';
   try {
     writeFileSync(resolve(dir,'.env'),`${name}=http://a.example\n`);
     // Built with B from the environment. A launch environment that sets the name, empty or not and whatever set it (a
     // launcher, or Bun from `.env`, whose names it notes for a build's sources, LLP 1153 D4.2), gives the launch's
     // value: no change (LLP 1153.002 D2, "A drive").
-    const built={[name]:{value:'http://b.example',source:'environment',launch:true}};
+    const built={[name]:redactSetting({value:'http://b.example',source:'environment',launch:true})};
     for (const launch of [{[name]:'http://c.example'},{[name]:'http://a.example',EXACT_BUN_LOADED:name},{[name]:''}]) expect(settingChanges(built,{},dir,{launch})).toEqual([]);
     // One that does not: the build's sources decide, and the `.env` beside the app now gives A.
-    expect(settingChanges(built,{},dir,{launch:{}}).map(c=>c.now)).toEqual([{value:'http://a.example',source:'.env'}]);
+    expect(settingChanges(built,{},dir,{launch:{}}).map(c=>c.now)).toEqual([redactSetting({value:'http://a.example',source:'.env'})]);
     // For a build, what Bun loaded is still the file it came from.
     expect(settingValues(dir,[name],{[name]:'http://a.example',EXACT_BUN_LOADED:name})).toEqual({[name]:{value:'http://a.example',source:'.env'}});
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
 test('an omitted launch value leaves the baked code and setting input digest unchanged', async () => {
-  const { inlineSettings, settingInputs } = await import('../src/__exact_env.mjs');
+  const { inlineSettings, redactSetting, settingInputs } = await import('../src/__exact_env.mjs');
   const { parseSync } = await import('rolldown/utils');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-launch-omit-'));
   const manifest = { env: [{ name: 'API_TOKEN', launch: true }] };
@@ -215,7 +215,8 @@ test('an omitted launch value leaves the baked code and setting input digest unc
       const baked = inlineSettings(source, dir, parseSync, launch);
       expect(baked.record.API_TOKEN).toEqual({ value: expected, source: file ?? 'default', launch: true });
       expect(baked.code).toContain(`?? ${JSON.stringify(expected)}`);
-      expect(inputs).toEqual({ 'import.meta.env.API_TOKEN': JSON.stringify(baked.record.API_TOKEN) });
+      expect(inputs).toEqual({ 'import.meta.env.API_TOKEN': JSON.stringify(redactSetting(baked.record.API_TOKEN)) });
+      expect(inputs['import.meta.env.API_TOKEN']).not.toContain(expected);
       if (!file) expect(() => inlineSettings('const API = import.meta.env.API_TOKEN;', dir, parseSync, launch)).toThrow('import.meta.env.API_TOKEN has no value');
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -411,8 +412,11 @@ test('captured app modules inline settings, share defaults and read launch value
       put(stage, 'src/package.json', '{"name":"app-client","type":"module"}');
       put(stage, 'src/stream.mjs', api.replace('API =', 'STREAM ='));
       put(stage, '__exact_backend_source.json', JSON.stringify(Object.fromEntries(settingSources(stage))));
+      const { redactSetting } = await import('../src/__exact_env.mjs');
       await configure(stage, false, parseSync, web);
-      expect(JSON.parse(readFileSync(resolve(stage, '__exact_env.json'), 'utf8'))).toEqual({ISSUE_859_API:{value:'https://built.example',source:'default',...(launch ? {launch:true} : {})}});
+      expect(JSON.parse(readFileSync(resolve(stage, '__exact_env.json'), 'utf8'))).toEqual({ISSUE_859_API:redactSetting({value:'https://built.example',source:'default',...(launch ? {launch:true} : {})})});
+      expect(readFileSync(resolve(stage, '__exact_env.json'), 'utf8')).not.toContain('https://built.example');
+      if (web) expect(existsSync(resolve(stage, '__exact_env_values.json'))).toBe(false);
       for (const file of ['src/api.ts', 'src/stream.mjs']) expect(readFileSync(resolve(stage, file), 'utf8')).not.toContain('import.meta.env');
       const bundle = await rolldown({input:resolve(stage,'__exact_entry.ts'),...dataBundle(stage),logLevel:'silent'});
       let code;
@@ -475,8 +479,9 @@ test('only transitive app imports supply settings and syntax errors reach the ty
     put('src/settings.ts', source);
     put('notes.ts', "export const debug = () => import.meta.env.DEBUG;\n");
     put('unimported.ts', source.replace('built.example', 'unused.example'));
+    const { redactSetting } = await import('../src/__exact_env.mjs');
     await configure(stage, false, parseSync);
-    expect(JSON.parse(readFileSync(resolve(stage, '__exact_env.json'), 'utf8')).ISSUE_859_API.value).toBe('https://built.example');
+    expect(JSON.parse(readFileSync(resolve(stage, '__exact_env.json'), 'utf8')).ISSUE_859_API).toEqual(redactSetting({value:'https://built.example',source:'default'}));
     expect(readFileSync(resolve(stage, 'unimported.ts'), 'utf8')).toContain('import.meta.env');
     put('src/settings.ts', source + 'export const broken = ;\n');
     await configure(stage, false, parseSync);
@@ -541,9 +546,10 @@ test('settings resolve the same browser entry and conditions as the bundle', asy
         for (const [file, code] of Object.entries(files)) put(dir, file, code);
       }
       put(stage, '__exact_paths.json', JSON.stringify({app,mounts:[]}));
+      const { redactSetting, redactSettings } = await import('../src/__exact_env.mjs');
       await configure(stage, false, parseSync);
       const record = JSON.parse(readFileSync(resolve(stage, '__exact_env.json'), 'utf8'));
-      expect(record.ISSUE_859_API.value).toBe('https://browser.example');
+      expect(record.ISSUE_859_API).toEqual(redactSetting({value:'https://browser.example',source:'default'}));
       const bundle = await rolldown({input:resolve(stage, 'app.ts'), ...dataBundle(stage), logLevel:'silent'});
       try {
         const code = (await bundle.generate({format:'iife',name:'exact'})).output[0].code;
@@ -553,7 +559,7 @@ test('settings resolve the same browser entry and conditions as the bundle', asy
       } finally { await bundle.close(); }
       const sourceInputs = JSON.parse(readFileSync(resolve(stage,'__exact_inputs.json'),'utf8'));
       put(app,'.exact/typescript-inputs.json',JSON.stringify(sourceInputs));
-      expect(appSettings(app, {}).record).toEqual(record);
+      expect(redactSettings(appSettings(app, {}).record)).toEqual(record);
       expect(webInputDigests({dir:app,manifest:{env:['ISSUE_859_API']}}, true, [])['import.meta.env.ISSUE_859_API']).toBe(JSON.stringify(record.ISSUE_859_API));
       expect(serverUrl(app, {ISSUE_859_API:'http://127.0.0.1:8080'})).toBe('http://127.0.0.1:8080');
     }
@@ -595,8 +601,9 @@ test('discovery and freshness use the bake across mounted imports and checker-on
     const bundle = await rolldown({input:resolve(stage,'__exact_entry.ts'), ...dataBundle(stage),logLevel:'silent'});
     try { await bundle.generate({format:'esm'}); } finally { await bundle.close(); }
     expect(serverUrl(dir, {})).toBe('http://127.0.0.1:8787');
+    const { redactSetting } = await import('../src/__exact_env.mjs');
     const inputs = webInputDigests(app,true,[]);
-    expect(inputs['import.meta.env.ISSUE_859_API']).toBe(JSON.stringify({value:'http://127.0.0.1:8787',source:'.env'}));
+    expect(inputs['import.meta.env.ISSUE_859_API']).toBe(JSON.stringify(redactSetting({value:'http://127.0.0.1:8787',source:'.env'})));
     for (const path of [resolve(shared,'api.ts'),resolve(dir,'model.d.ts'),resolve(dir,'reference.d.ts')]) expect(inputs[shown(path)]).toBeString();
     put(dist, '.exact-build.json', JSON.stringify({target:'js',inputs,inputRoots:[]}));
     expect(webChanges(dist,app).all).toEqual([]);
@@ -874,8 +881,9 @@ test('type-only edges neither supply settings nor conflict with runtime defaults
     }
     for (const edge of ["import './types';", "import { API, type Client } from './types'; export { API };", "export { API, type Client } from './types';"]) {
       put(stage, 'app.ts', edge);
+      const { redactSetting } = await import('../src/__exact_env.mjs');
       await configure(stage, false, parseSync);
-      expect(JSON.parse(readFileSync(resolve(stage, '__exact_env.json'), 'utf8')).ISSUE_859_API.value).toBe('https://types.example');
+      expect(JSON.parse(readFileSync(resolve(stage, '__exact_env.json'), 'utf8')).ISSUE_859_API).toEqual(redactSetting({value:'https://types.example',source:'default'}));
       put(stage, 'types.ts', source);
     }
   } finally { rmSync(root, {recursive:true,force:true}); }
@@ -964,7 +972,7 @@ test('web settings inline app-local consts, record input changes and refuse reta
 
 test('a setting is a web build input by value and source, and serve finds one changed since the build', async () => {
   const {webChanges,webInputDigests}=await import('../../../scripts/agent-launch.mjs');
-  const {changedSettings}=await import('../src/__exact_env.mjs');
+  const {changedSettings,redactSetting}=await import('../src/__exact_env.mjs');
   const dir=mkdtempSync(resolve(tmpdir(),'exact-settings-')), dist=resolve(dir,'dist'), name='EXACT_TEST_SETTING', key=`import.meta.env.${name}`;
   const app={dir,manifest:{env:[name]}};
   const bake=env=>writeFileSync(resolve(dist,'.exact-build.json'),JSON.stringify({target:'js',inputs:webInputDigests(app,true,[]),inputRoots:[],env}));
@@ -975,11 +983,11 @@ test('a setting is a web build input by value and source, and serve finds one ch
     mkdirSync(resolve(dir,'.exact'),{recursive:true});
     writeFileSync(resolve(dir,'.exact/typescript-inputs.json'),JSON.stringify({modules:[['app.ts',resolve(dir,'app.ts')]],types:[]}));
     writeFileSync(resolve(dir,'.env'),`${name}=http://a.example\n`);
-    bake({[name]:{value:'http://a.example',source:'.env'}});
+    bake({[name]:redactSetting({value:'http://a.example',source:'.env'})});
     expect(webChanges(dist,app).all).toEqual([]);
     writeFileSync(resolve(dir,'.env'),`${name}=http://b.example\n`);
     expect(webChanges(dist,app).app).toEqual([key]);
-    expect(changedSettings(dist,{},dir)).toEqual([{name,built:{value:'http://a.example',source:'.env'},now:{value:'http://b.example',source:'.env'}}]);
+    expect(changedSettings(dist,{},dir)).toEqual([{name,built:redactSetting({value:'http://a.example',source:'.env'}),now:redactSetting({value:'http://b.example',source:'.env'})}]);
     // The same value from another source is another build input, and the same build for serve.
     writeFileSync(resolve(dir,'.env'),`${name}=http://a.example\n`);
     expect(webChanges(dist,app).all).toEqual([]);
@@ -991,7 +999,7 @@ test('a setting is a web build input by value and source, and serve finds one ch
     try { expect(webChanges(dist,app).app).toEqual([key]); } finally { delete process.env[name]; }
     // A build copied away from its sources: only the environment changes a value, and an unset name keeps the build's.
     expect(changedSettings(dist,{})).toEqual([]);
-    expect(changedSettings(dist,{[name]:'http://c.example'})).toEqual([{name,built:{value:'http://a.example',source:'.env'},now:{value:'http://c.example',source:'environment'}}]);
+    expect(changedSettings(dist,{[name]:'http://c.example'})).toEqual([{name,built:redactSetting({value:'http://a.example',source:'.env'}),now:redactSetting({value:'http://c.example',source:'environment'})}]);
     // A default stands until a source sets a value, and the digest records it as the bake inlines it.
     rmSync(resolve(dir,'.env'));
     writeFileSync(resolve(dir,'app.json'),JSON.stringify({env:[name]}));
@@ -999,11 +1007,11 @@ test('a setting is a web build input by value and source, and serve finds one ch
     writeFileSync(resolve(dir,'app.ts'),"export { API } from './src/api';\n");
     writeFileSync(resolve(dir,'src/api.ts'),`export const API = import.meta.env.${name} ?? 'http://default.example';\n`);
     writeFileSync(resolve(dir,'.exact/typescript-inputs.json'),JSON.stringify({modules:['app.ts','src/api.ts'].map(file=>[file,resolve(dir,file)]),types:[]}));
-    expect(webInputDigests(app,true)[key]).toBe(JSON.stringify({value:'http://default.example',source:'default'}));
-    bake({[name]:{value:'http://default.example',source:'default'}});
+    expect(webInputDigests(app,true)[key]).toBe(JSON.stringify(redactSetting({value:'http://default.example',source:'default'})));
+    bake({[name]:redactSetting({value:'http://default.example',source:'default'})});
     expect(webChanges(dist,app).all).toEqual([]);
     expect(changedSettings(dist,{},dir)).toEqual([]);
-    expect(changedSettings(dist,{[name]:'http://d.example'},dir).map(c=>c.now)).toEqual([{value:'http://d.example',source:'environment'}]);
+    expect(changedSettings(dist,{[name]:'http://d.example'},dir).map(c=>c.now)).toEqual([redactSetting({value:'http://d.example',source:'environment'})]);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
@@ -1025,7 +1033,8 @@ test('setting freshness follows current imports, including added and removed mod
     put('unused.ts', source('https://unused.example'));
     mkdirSync(resolve(dir,'.exact'),{recursive:true});
     put('.exact/typescript-inputs.json',JSON.stringify({modules:['app.ts','settings.ts','seed.json'].map(file=>[file,resolve(dir,file)]),types:[]}));
-    expect(digest()[key]).toBe(JSON.stringify({value:'https://old.example',source:'default'}));
+    const { redactSetting } = await import('../src/__exact_env.mjs');
+    expect(digest()[key]).toBe(JSON.stringify(redactSetting({value:'https://old.example',source:'default'})));
     expect(webInputs(app, true, -Infinity, []).app).not.toContain(shown(resolve(dir, 'unused.ts')));
     expect(digest()[shown(resolve(dir, 'seed.json'))]).not.toBeNull();
     bake();

@@ -33,6 +33,19 @@ pub(crate) fn settings(stage: &std::path::Path, grants: &str) -> Result<serde_js
     Ok(settings)
 }
 
+/// Read and immediately unlink the ephemeral in-memory-only setting values written by
+/// `typescript.mjs` for `{env:NAME}` preload expansion (LLP 1153 D4.5, #2723).
+pub(crate) fn take_values(stage: &std::path::Path) -> Result<serde_json::Value, String> {
+    let path = stage.join("__exact_env_values.json");
+    let result = match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
+        Err(err) => Err(err.to_string()),
+    };
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
 /// Each resolved grant line and its source location (LLP 1016 D6).
 pub(crate) fn grant_sources(
     stage: &std::path::Path,

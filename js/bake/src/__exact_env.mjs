@@ -152,8 +152,23 @@ export function settingValues(app, names, env = process.env, { windows = process
   }));
 }
 
+const valueDigest = (value) => createHash('sha256').update(String(value)).digest('hex');
+
+/** Redact a setting record entry to `{ sha256, length, source, launch? }` so receipts and logs never carry raw values (LLP 1153 D4.5, #2723). */
+export function redactSetting(entry) {
+  if (!entry || typeof entry !== 'object') return entry;
+  const sha256 = typeof entry.sha256 === 'string' ? entry.sha256 : typeof entry.value === 'string' ? valueDigest(entry.value) : undefined;
+  const length = typeof entry.length === 'number' ? entry.length : typeof entry.value === 'string' ? Buffer.byteLength(entry.value, 'utf8') : undefined;
+  return { ...(sha256 !== undefined ? { sha256 } : {}), ...(length !== undefined ? { length } : {}), source: entry.source, ...(entry.launch ? { launch: true } : {}) };
+}
+
+/** Redact every entry in a setting record (`redactSetting`). */
+export const redactSettings = (record) => Object.fromEntries(Object.entries(record ?? {}).map(([name, entry]) => [name, redactSetting(entry)]));
+
+const settingDigest = (entry) => entry == null ? null : typeof entry.sha256 === 'string' ? entry.sha256 : typeof entry.value === 'string' ? valueDigest(entry.value) : null;
+
 /** The web build's input digest entries for the app `app` (its directory and manifest): each declared name, keyed
- * `import.meta.env.NAME`, with what the bake inlines for it (its value and source, a default included) as JSON, or
+ * `import.meta.env.NAME`, with its redacted digest and source (`redactSetting`) as JSON, or
  * null where it would refuse. Defaults come from the build's recorded modules without running them. */
 export function settingInputs(app, env = process.env, { modules = new Map(), resolveImport } = {}) {
   const names = settingNames(app.manifest?.env);
@@ -164,7 +179,7 @@ export function settingInputs(app, env = process.env, { modules = new Map(), res
       record = inlineSettings(modules.get('app.ts') ?? '', app.dir, parse, env, {modules,resolveImport}).record;
     }
   } catch { /* A refused graph has no inlined values. */ }
-  return Object.fromEntries(names.map(name => [`import.meta.env.${name}`, record[name] ? JSON.stringify(record[name]) : null]));
+  return Object.fromEntries(names.map(name => [`import.meta.env.${name}`, record[name] ? JSON.stringify(redactSetting(record[name])) : null]));
 }
 
 const capturedStageMaps = new Map();
@@ -584,10 +599,10 @@ export function settingChanges(record, env = process.env, app = null, { launch =
   const shell = app ? null : settingEnvironment(env, windows);
   return Object.entries(record).flatMap(([name, was]) => {
     if (launch && was?.launch && childValue(launch, name, windows) !== undefined) return [];
-    const value = shell?.(name);
-    const now = read ? read[name] ?? (was?.source === 'default' ? was : null)
-      : value !== undefined ? { value, source: 'environment' } : was;
-    return now?.value === was?.value ? [] : [{ name, built: was, now }];
+    const built = redactSetting(was), value = shell?.(name);
+    const now = read ? (read[name] ? redactSetting(read[name]) : (was?.source === 'default' ? built : null))
+      : value !== undefined ? redactSetting({ value, source: 'environment' }) : built;
+    return settingDigest(now) === settingDigest(built) ? [] : [{ name, built, now }];
   });
 }
 
@@ -616,7 +631,7 @@ export function bakedSettings(baked, app) {
   let typescriptSources;
   try { typescriptSources = JSON.parse(readFileSync(resolve(baked,'app.sources.json'),'utf8')); } catch { /* no TypeScript module */ }
   writeSourceInputs(app, typescriptSources);
-  return { ...(record.env ? {settings:{dir:app,env:record.env}} : {}), ...(typescriptSources ? {typescriptSources} : {}) };
+  return { ...(record.env ? {settings:{dir:app,env:redactSettings(record.env)}} : {}), ...(typescriptSources ? {typescriptSources} : {}) };
 }
 
 // A native build's settings (a Linux or Android executable, the Canvas reader's APK) are bound to the executable a
@@ -661,12 +676,12 @@ export function builtSettings(out) {
       sourceInputs = JSON.parse(readFileSync(resolve(out,'app.sources.json'),'utf8'));
     } catch { /* no data module */ }
   }
-  return { ...(Object.keys(record).length ? { env: record } : {}), ...(sourceInputs ? {sourceInputs} : {}) };
+  return { ...(Object.keys(record).length ? { env: redactSettings(record) } : {}), ...(sourceInputs ? {sourceInputs} : {}) };
 }
 
-/** What the agent's `logs` and the build say of each setting a build inlined: `import.meta.env.NAME = "value" (source)`,
- * and of one a launch may give, that a launch's value replaces it natively. */
-export const settingLines = (record) => Object.entries(record ?? {}).map(([name, { value, source, launch }]) => `import.meta.env.${name} = ${JSON.stringify(value)} (${source}${launch ? '; a launch that sets it replaces it, except on Android and the web' : ''})`);
+/** What the agent's `logs` and the build say of each setting a build inlined: `import.meta.env.NAME (source)`,
+ * never its value (LLP 1153 D4.7, #2723), and of one a launch may give, that a launch's value replaces it natively. */
+export const settingLines = (record) => Object.entries(record ?? {}).map(([name, { source, launch }]) => `import.meta.env.${name} (${source}${launch ? '; a launch that sets it replaces it, except on Android and the web' : ''})`);
 
 /** The values in a web build's marker, as a drive reports them. */
 export const builtSettingLines = dist => { try { return settingLines(JSON.parse(readFileSync(resolve(dist, '.exact-build.json'), 'utf8')).env); } catch { return []; } };

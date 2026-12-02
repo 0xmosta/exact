@@ -135,10 +135,15 @@ fn a_setting_a_launch_gives_is_read_as_the_module_loads_else_the_builds() {
     // it; the grants carry the name, the bake's line; the bundle asks for it
     // before any module's code, with a prelude an older binary lacks.
     let receipt: Json = serde_json::from_str(&baked.receipt).unwrap();
-    assert_eq!(
-        receipt["env"],
-        serde_json::json!({NAME: {"value": BUILT, "source": "default", "launch": true}})
-    );
+    assert_eq!(receipt["env"][NAME]["source"], "default");
+    assert_eq!(receipt["env"][NAME]["launch"], true);
+    assert_eq!(receipt["env"][NAME]["length"], BUILT.len());
+    assert!(receipt["env"][NAME]["sha256"]
+        .as_str()
+        .is_some_and(|h| h.len() == 64));
+    assert!(receipt["env"][NAME].get("value").is_none());
+    assert!(!baked.receipt.contains(BUILT));
+    assert_eq!(baked.env_values[NAME]["value"], BUILT);
     assert_eq!(receipt["grants"], GRANTS);
     assert_eq!(receipt["typescriptRuntime"], 14);
     let inputs: Json = serde_json::from_slice(&baked.source_inputs).unwrap();
