@@ -127,6 +127,7 @@ recipe when one exists.
 | [`@exact/app-icon`](recipes/alternate-app-icons.md) | The app's icon, chosen from the alternate icons the app ships. |
 | `@exact/quick-actions` | The menu on the app's icon. |
 | `@exact/search-index` | The app's content in the system's search. |
+| `@exact/widgets` | The configurations of the widgets that the person placed, on iOS and macOS. |
 
 ## Desktop
 
