@@ -116,14 +116,16 @@ function adopt(p, tag, cls, attrs) {
     e.style.removeProperty('isolation');
   if (cls !== 0 && e.getAttribute('class') !== 'c' + cls) e.setAttribute('class', 'c' + cls);
   if (attrs) {
-    const rendered = Links && tag === 'a' ? e.getAttribute('rel') : null;
+    // A served link's `rel` and `target` are links.js's to write, once its bound props have their first values: after
+    // this construction, which is synchronous.
+    const link = Links && tag === 'a';
     for (const k in attrs) {
       const v = assetUrl(tag, k, rel(k, attrs[k]), e);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
-      else if (e.getAttribute(k) !== String(v)) e.setAttribute(k, v);
+      else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target'))) e.setAttribute(k, v);
     }
-    if (tag === 'a') Links?.made(e, attrs, rendered);
+    if (link) Links.made(e, attrs, queueMicrotask);
     if ('data-scrolldocument' in attrs) trackDoc(e);
     if (tag === 'img') Hooks.image?.(e);
   }
@@ -243,6 +245,8 @@ export function P(e, name, f) {
       e.$srcGen = (e.$srcGen ?? 0) + 1;
     }
     if (PropHooks[name]?.(e, v)) return;
+    // links.js writes a link's `href`, and its `rel` and `target` with what the three need.
+    if (Links && e.localName === 'a' && /^(href|rel|target)$/.test(name)) return Links.prop(e, name, v);
     if (NOT_DOM.test(name)) return void (e['$' + name] = v);
     // media.js: `paused`, `volume`, `currentTime` … are the glue's; an `app:/` source its own
     if (e.$media && Media.mediaProp(e, name, v)) return;
@@ -287,7 +291,6 @@ export function P(e, name, f) {
     }
     if (name === 'role') Hooks.listRoles?.(e);
     else if (name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
-    if (e.localName === 'a' && (name === 'rel' || name === 'target' || name === 'href')) Links?.prop(e, name, v);
   });
   if (name === 'data-shared-element') fx.$sharedProp = [e, f];
   else if (name === 'scrollTop' || name === 'scrollLeft') fx.$scroll = e;

@@ -324,6 +324,48 @@ fn a_textfield_appearance_is_native_and_marked_for_the_page() {
         .contains("input[data-exact-textfield]::-webkit-inner-spin-button"));
 }
 
+/// Every case of link_cases.tsv, which links.js reads too: the two write one
+/// `target` and `rel` for the same authored props.
+#[test]
+fn a_link_writes_the_shared_cases() {
+    let field = |f: &str| match f {
+        "-" => None,
+        "\"\"" => Some(String::new()),
+        f => Some(f.to_owned()),
+    };
+    let mut wrong = Vec::new();
+    for line in include_str!("link_cases.tsv").lines() {
+        if line.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&str> = line.split('\t').collect();
+        let style = StyleProps::default();
+        let mut props = PropList::new();
+        props.set(PropId::Href, PropValue::Str(f[0].into()));
+        if let Some(t) = field(f[1]) {
+            props.set(PropId::Target, PropValue::Str(t.into()));
+        }
+        if let Some(r) = field(f[2]) {
+            props.set(PropId::Rel, PropValue::Str(r.into()));
+        }
+        let out = super::props_of(&NodeFacts {
+            id: 1,
+            node_type: NodeType::Pressable,
+            style: &style,
+            props: &props,
+            is_root: false,
+            inline_run: false,
+            symbol_color: false,
+            has_looks: false,
+        });
+        let wrote = (out.get("target").cloned(), out.get("rel").cloned());
+        if wrote != (field(f[3]), field(f[4])) {
+            wrong.push(format!("{line}: wrote {wrote:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A link to an absolute URL opens outside the app, as natively, unless
 /// its `target` is authored; a path stays (chat F11, hn-reader F3).
 #[test]

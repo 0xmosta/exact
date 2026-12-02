@@ -1,0 +1,35 @@
+# A link's `target` and `rel` on the web: what element.rs `props_of` writes for an authored `href`, `target` and
+# `rel`, and what links.js writes as any of them is bound (LLP 1141.002 D1). Read by element_tests.rs and
+# host/web-js/links.test.mjs. Tab-separated: href, target, rel, then the written target and rel. `-` is absent
+# and `""` empty.
+/c/42	-	-	-	-
+/c/42	-	help	-	help
+/c/42	-	help  NoFollow	-	help  NoFollow
+/c/42	-	external noopener	-	external noopener
+/c/42	_blank	-	_blank	noopener
+/c/42	_BLANK	-	_BLANK	noopener
+/c/42	_blank	NoOpener help	_blank	NoOpener help
+/c/42	_blank	help  me	_blank	help me noopener
+/c/42	_self	noopener	_self	noopener
+/c/42	compose	-	compose	-
+/c/42	compose	help	compose	help
+mailto:ada@example.com	-	-	-	-
+https://example.com/	-	-	_blank	external noopener
+HTTPS://example.com/	-	-	_blank	external noopener
+//example.com/a	-	-	_blank	external noopener
+https://example.com/	-	noreferrer	_blank	noreferrer external noopener
+https://example.com/	-	noopener noreferrer	_blank	noopener noreferrer external
+https://example.com/	-	external	_blank	external noopener
+https://example.com/	-	EXTERNAL noopener	_blank	EXTERNAL noopener
+https://example.com/	-	noopener external	_blank	noopener external
+https://example.com/	-	""	_blank	external noopener
+https://example.com/	_self	-	_self	-
+https://example.com/	_self	noopener	_self	noopener
+https://example.com/	_self	external noopener	_self	external noopener
+https://example.com/	_blank	-	_blank	noopener
+https://example.com/	_blank	noreferrer	_blank	noreferrer noopener
+https://example.com/	_blank	external	_blank	external noopener
+https://example.com/	help	noreferrer	help	noreferrer
+https://example.com/	""	-	""	-
+/c/42	""	help	""	help
+/c/42	-	""	-	""

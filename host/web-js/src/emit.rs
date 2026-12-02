@@ -21,7 +21,7 @@ mod actions;
 #[path = "answers.rs"]
 mod answers;
 #[path = "commands.rs"]
-mod commands;
+pub(crate) mod commands;
 #[path = "each.rs"]
 mod each;
 #[path = "input.rs"]

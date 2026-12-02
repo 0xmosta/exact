@@ -439,8 +439,8 @@ pub(super) fn in_button(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
 }
 
 /// A link's `rel`: the author's tokens, then each of `need` it lacks,
-/// compared ASCII case-insensitively as HTML's link types are (rt.js
-/// `linkRel` writes the same as a bound `href`, `target` or `rel` changes).
+/// compared ASCII case-insensitively as HTML's link types are (links.js
+/// `written` writes the same as a bound `href`, `target` or `rel` changes).
 pub(super) fn link_rel(authored: Option<&str>, need: &[&str]) -> String {
     let mut tokens: Vec<&str> = authored
         .unwrap_or_default()
@@ -1334,7 +1334,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     // A link to an absolute URL leaves the app, as natively (the system
     // browser): a new browsing context, unless the author named a `target`
     // (chat F11, hn-reader F3). `external` marks the default, which the JS
-    // target's runtime recomputes as a bound `href` changes (rt.js `P`).
+    // target's runtime recomputes as a bound `href` changes (links.js).
     // The tokens a new browsing context needs join the author's `rel`
     // (`noreferrer`, say), which keeps its own (LLP 1141.002 D1).
     if element(node) == "a" {

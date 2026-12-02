@@ -13,15 +13,41 @@ use std::collections::BTreeSet;
 /// then follow them (links.js). A static link's the template wrote whole
 /// (element.rs `props_of`).
 pub(super) fn links(plan: &Plan, parts: &[Option<Parts>]) -> bool {
-    parts.iter().zip(plan.nodes.iter()).any(|(p, n)| {
-        p.as_ref().is_some_and(|p| p.tag == "a")
-            && n.bindings.iter().map(|b| plan.binding(b)).any(|b| {
-                b.kind == BindingKind::Prop
-                    && [PropId::Href, PropId::Rel, PropId::Target]
-                        .iter()
-                        .any(|id| b.id == *id as u16)
-                    && style::literal(plan, plan.code(b.expr)).is_none()
-            })
+    parts
+        .iter()
+        .zip(plan.nodes.iter())
+        .any(|(p, n)| p.as_ref().is_some_and(|p| p.tag == "a") && binds_link(plan, &n))
+}
+
+/// A link that binds its `href`, `rel` or `target` carries its author's own
+/// `rel` and `target`, in place of what element.rs `props_of` wrote for the
+/// static ones alone: links.js writes what the three need as the bound ones
+/// arrive.
+pub(crate) fn authored_link(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    authored: Option<exact_kernel::NodeRef<'_>>,
+    parts: &mut Parts,
+) {
+    if parts.tag != "a" || !binds_link(plan, node) {
+        return;
+    }
+    for (name, id) in [("rel", PropId::Rel), ("target", PropId::Target)] {
+        match authored.as_ref().and_then(|n| n.props.str(id)) {
+            Some(v) => parts.props.insert(name.into(), v.into()),
+            None => parts.props.remove(name),
+        };
+    }
+}
+
+/// Whether the node binds `href`, `rel` or `target` to other than a literal.
+fn binds_link(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+        b.kind == BindingKind::Prop
+            && [PropId::Href, PropId::Rel, PropId::Target]
+                .iter()
+                .any(|id| b.id == *id as u16)
+            && style::literal(plan, plan.code(b.expr)).is_none()
     })
 }
 
