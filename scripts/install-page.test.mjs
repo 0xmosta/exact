@@ -985,6 +985,16 @@ test('the production server sends warm bodies compressed, with validators', asyn
       assert.deepEqual([part.status, part.headers['content-encoding'], part.headers['content-range'], part.headers.vary], [206, undefined, `bytes 1024-2047/${text.length}`, 'Accept-Encoding']);
       assert.deepEqual(part.body, text.subarray(1024, 2048));
     }
+    // So does a page rendered for its request, which is compressed as it goes.
+    const rendered = mkdtempSync(join(tmpdir(), 'exact-serve-page-')), html = '<!doctype html>' + '<p>rendered</p>'.repeat(600);
+    for (const [file, body] of [['shell.html', '<p>shell</p>'], ['routes.json', JSON.stringify({ routes: [{ name: 'home', pattern: '/', render: 'request' }] })], ['.exact-build.json', JSON.stringify({ exactBuild: 1, target: 'js', files: [] })]]) writeFileSync(join(rendered, file), body);
+    const rendering = await listen((req, res) => serveBuildTree(rendered, req, res, { compression: compressionCache(), pages: async () => ({ html, status: 200, cacheControl: 'no-store' }) }));
+    try {
+      const whole = await get(rendering, '/', { accept: 'text/html', 'accept-encoding': 'br' });
+      assert.deepEqual([whole.status, whole.headers['content-encoding'], brotliDecompressSync(whole.body).toString()], [200, 'br', html]);
+      const part = await get(rendering, '/', { accept: 'text/html', 'accept-encoding': 'br', range: 'bytes=1024-2047' });
+      assert.deepEqual([part.status, part.headers['content-encoding'], part.headers['content-range'], part.body.toString()], [206, undefined, `bytes 1024-2047/${html.length}`, html.slice(1024, 2048)]);
+    } finally { rendering.close(); rmSync(rendered, { recursive: true, force: true }); }
     const gz = await get(production, '/glue.js', { 'accept-encoding': 'gzip, br;q=0' });
     assert.equal(gz.headers['content-encoding'], 'gzip'); assert.deepEqual(gunzipSync(gz.body), glue);
     const identity = await get(production, '/glue.js', { 'accept-encoding': 'identity' });

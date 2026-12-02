@@ -1000,9 +1000,9 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
     if (page) {
       const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': page.cacheControl, ...(page.acceptCH ? { 'accept-ch': page.acceptCH } : {}), ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}) };
       // A page made for this request is compressed as it goes: brotli at quality 5 takes a few milliseconds for a
-      // page and is a tenth of its size, which the reader's first paint waits on (LLP 1048.007 D6).
+      // page and is a tenth of its size, which the reader's first paint waits on (LLP 1048.007 D6). A range counts the page's own bytes, as a file's.
       const accepted = compression ? acceptedEncodings(req.headers['accept-encoding']) : new Set();
-      const encoding = ['br', 'gzip'].find(name => accepted.has(name));
+      const encoding = !page.stream && page.status === 200 && byteRange(req) ? undefined : ['br', 'gzip'].find(name => accepted.has(name));
       const vary = [compression && 'Accept-Encoding', negotiated && 'Accept', ...(page.vary ?? '').split(', ').filter(v => v && v !== 'Accept-Encoding' && v !== 'Accept')].filter(Boolean).join(', ');
       if (page.stream) {
         // A navigation's head, sent before the render settles (LLP 1048.005), each part flushed through the encoder.
