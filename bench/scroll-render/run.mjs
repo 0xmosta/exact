@@ -3,6 +3,7 @@
 //   bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]
 //   bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--check] [--walk]
 //   bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]
+//   bun bench/scroll-render/run.mjs server [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--launches 3] [--trace] [--against <server.json>]
 // Without --sim it makes a simulator on the pinned device and runtime and deletes it after.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,12 +16,13 @@ import { openTouches } from '../../host/apple/touches.mjs';
 import { hingeHelper } from '../../scripts/duo/hinge.mjs';
 import { admitted, CHURN, checkLines, churnRow, compare, fields, LAUNCHES, merged, mismatch, outcome, qualified, ratios, reflung, remeasured, serialize } from './baseline.mjs';
 import { cases, HOURLY, inks, MIN_FLING_TRAVEL, REPLACE_AT, spec, WALK_CASE } from './cases.mjs';
-import { millions, serverCount, STILL_MS, threadCounts } from './server.mjs';
+import { millions, serverCount, startTrace, STILL_MS, summary, THREAD_NAMES, THREADS, threadCounts } from './server.mjs';
 
 const HERE = import.meta.dirname, ROOT = resolve(HERE, '../..');
 const USAGE = 'usage: bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]\n'
   + '       bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--check] [--walk]\n'
   + '       bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]\n'
+  + '       bun bench/scroll-render/run.mjs server [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--launches 3] [--trace] [--against <server.json>]\n'
   + '       bun bench/scroll-render/run.mjs images [--sim <udid>] [--bundle <Duo Lab.app>]';
 /** The device and runtime the baselines are for */
 export const PINNED = { device: 'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-1' };
@@ -307,20 +309,24 @@ export function changedRows(rows, versions) {
 
 /** One scripted fling from the top, up the screen, marked for churn from once the app has settled until it settles
  * again: qualified by its travel and deceleration short of the content's end, and on the changing screen by every
- * replacement made and shown as a screen at rest is; retried once when it does not qualify */
-async function overGesture(bench, app, c) {
+ * replacement made and shown as a screen at rest is; retried once when it does not qualify. The render server's
+ * threads are counted over it, and with `trace` the frames it drew (LLP 1144 D8). */
+async function overGesture(bench, app, c, { trace = false } = {}) {
   const tries = [];
   for (let attempt = 1; attempt <= 2; attempt++) {
     const recorder = await launch(bench, app, c, 'churn', `${c.name}-churn-${attempt}`);
-    const server = serverReader(bench);
+    const server = renderServer(bench);
     const idle = await recorder.ask({ op: 'idle' }, 'idle');
     const screen = await bench.touches.ask({ op: 'screen' });
     const [w, h] = screen.displays?.[0] ?? bench.screen;
     const from = [Math.round(w / 2), Math.round(h * 0.8)], to = [Math.round(w / 2), Math.round(h * 0.3)];
     // The render server's threads are read a still second before the fling, as it is marked and as its mark ends
-    const readings = [server()];
+    const readings = [serverReading(server)];
     await new Promise((resolve) => setTimeout(resolve, STILL_MS));
-    readings.push(server());
+    readings.push(serverReading(server));
+    // A traced launch counts the frames drawn over its fling, and its counts are not used
+    const tracing = trace && !server.error ? await startTrace(bench.udid, server.pid, join(bench.out, `${app}-${c.name}-${attempt}.trace`)) : null;
+    const markedAt = Date.now();
     await recorder.mark(true);
     const drag = await bench.touches.ask({ op: 'drag', point: from, to, press: 0.05, hold: 0, velocity: FLING_SPEED, screen: from, screenTo: to, display: [w, h] }, 30_000);
     if (drag.error) throw new Error(`the fling: ${drag.error}`);
@@ -329,7 +335,9 @@ async function overGesture(bench, app, c) {
     // The mark ends once the app has done what the fling started: a raster or picture set late is the fling's churn
     const after = await recorder.ask({ op: 'idle' }, 'idle');
     const churn = await recorder.mark(false);
-    readings.push(server());
+    readings.push(serverReading(server));
+    const traced = !trace ? undefined : server.error ? { unmeasured: server.error }
+      : await tracing.frames(markedAt, Date.now()).then((frames) => ({ frames }), (e) => ({ unmeasured: e.message }));
     const motion = recorder.lines('m');
     const travel = motion.length ? Math.abs(motion.at(-1).y - motion[0].y) : 0;
     // A fling that does not qualify could not be measured; a changing screen that shows the wrong rows is wrong
@@ -358,30 +366,32 @@ async function overGesture(bench, app, c) {
         problems.push(...qualify(changedRows(bench.rows(c), REPLACE_AT.length), inv, tree, bench.pictures));
       }
     }
-    tries.push({ attempt, travel: Math.round(travel), updates: churn.updates, replaced, problems, unmeasured, churn: structuralChurn(churn), server: serverCount(readings, churn.updates) });
+    tries.push({ attempt, travel: Math.round(travel), updates: churn.updates, replaced, problems, unmeasured, churn: structuralChurn(churn), server: serverCount(readings, churn.updates), traced });
     if (!problems.length && !unmeasured.length) break;
   }
   const last = tries.at(-1);
   return { qualified: !last.problems.length && !last.unmeasured.length, ...last, attempts: tries.length, earlier: tries.slice(0, -1) };
 }
-/** A reader of the threads of the render server in `bench`'s simulator (LLP 1144 D8): each call returns
- * `{ threads }`, or `{ error }` saying why they could not be read. Its process is found once, so that a reading takes
- * no longer than the read. */
-function serverReader(bench) {
-  let pid, why = 'the simulator lists no running backboardd, the render server\'s process';
+/** The render server's process in `bench`'s simulator (LLP 1144 D8), `{ pid }`, or `{ error }` saying why it was not
+ * found. It is found once a launch, so that a reading of its threads takes no longer than the read. */
+function renderServer(bench) {
   try {
-    pid = Number(simctl(['spawn', bench.udid, 'launchctl', 'list']).split('\n').find((l) => l.endsWith('\tcom.apple.backboardd'))?.split('\t')[0]);
+    const pid = Number(simctl(['spawn', bench.udid, 'launchctl', 'list']).split('\n').find((l) => l.endsWith('\tcom.apple.backboardd'))?.split('\t')[0]);
+    return pid ? { pid } : { error: 'the simulator lists no running backboardd, the render server\'s process' };
   } catch (e) {
-    why = `the simulator's processes could not be listed: ${e.message}`;
+    return { error: `the simulator's processes could not be listed: ${e.message}` };
   }
-  if (!pid) return () => ({ error: why });
-  return () => {
-    try {
-      return { threads: threadCounts(pid) };
-    } catch (e) {
-      return { error: `the render server's threads could not be read: ${e.message}` };
-    }
-  };
+}
+
+/** The threads of render server `server` (`renderServer`'s), `{ threads }`, or `{ error }` saying why they could not
+ * be read */
+function serverReading(server) {
+  if (server.error) return server;
+  try {
+    return { threads: threadCounts(server.pid) };
+  } catch (e) {
+    return { error: `the render server's threads could not be read: ${e.message}` };
+  }
 }
 
 /** Whether the walk at rest moves a reported count (LLP 1144 D6, "Cost"), on `WALK_CASE` in the Exact app with the
@@ -440,6 +450,8 @@ async function walkCost(bench) {
 
 /** The fling's speed at the lift, in points a second: fast enough to travel `MIN_FLING_TRAVEL` on the pinned device */
 const FLING_SPEED = 4000;
+/** How many times `server` launches each case's fling in each app: about what comparing two builds takes (LLP 1144 D8) */
+const DIG_LAUNCHES = 3;
 const structuralChurn = ({ k, t, ...held }) => held;
 
 // ---- colours ---------------------------------------------------------------------------------------------------------
@@ -567,6 +579,56 @@ async function measure(bench, names) {
   }
   for (const [name, differences] of Object.entries(report.layout ?? {})) console.log(`layout · ${name}: ${differences.join('; ')}`);
   return report;
+}
+
+/** Each case's fling launched `launches` times in each app, without the walk at rest, with the render server's counts
+ * an update summarized and Exact's medians over UIKit's (LLP 1144 D8, "Digging in"); with `trace`, one launch more in
+ * each app that counts the frames drawn; beside `against`, another such run's `server.json`. It writes `server.json`,
+ * and fails where a case measured nothing in an app. */
+async function dig(bench, names, launches, trace, against) {
+  const other = against ? JSON.parse(readFileSync(against, 'utf8')) : null;
+  const report = { device: { ...bench.device, udid: bench.udid }, launches, cases: {} };
+  const flung = names.filter((n) => n !== 'controls' && !n.startsWith('calibration'));
+  for (const app of Object.keys(bench.apps)) {
+    bench.touches = await openTouches({ udid: bench.udid, appId: bench.apps[app].id });
+    try {
+      for (const name of flung) {
+        const c = cases().find((x) => x.name === name), flings = [];
+        let traced;
+        for (let launch = 1; launch <= launches + (trace ? 1 : 0); launch++) {
+          // Each launch in a folder of its own, since a case's attempts name its files
+          bench.out = join(bench.root, `${name}-${app}-${launch}`);
+          mkdirSync(bench.out, { recursive: true });
+          const g = await overGesture(bench, app, c, { trace: launch > launches }).catch((e) => ({ error: e.message }));
+          const why = g.error ?? [...g.problems, ...g.unmeasured].join('; ');
+          if (launch > launches) traced = g.error ? { unmeasured: g.error } : { ...g.traced, updates: g.updates };
+          else flings.push({ travel: g.travel, updates: g.updates, ...(why ? { unmeasured: `its fling did not qualify: ${why}` } : g.server) });
+        }
+        const result = (report.cases[name] ??= {})[app] = { flings, summary: summary(flings), ...(traced ? { traced } : {}) };
+        console.log(digLine(name, app, result, other?.cases[name]?.[app]?.summary));
+      }
+    } finally { await bench.touches.close(); }
+  }
+  writeFileSync(join(bench.root, 'server.json'), JSON.stringify(report, null, 1));
+  for (const [name, { exact, uikit }] of Object.entries(report.cases)) {
+    if (!exact?.summary.launches || !uikit?.summary.launches) continue;
+    console.log(`server · ${name}: Exact over UIKit ${THREADS.map((k) => `${THREAD_NAMES[k]} ${(exact.summary[k].median / uikit.summary[k].median).toFixed(2)}`).join(', ')}`);
+  }
+  return Object.values(report.cases).every((apps) => Object.values(apps).every((r) => r.summary.launches)) ? 0 : 1;
+}
+
+/** A case's line in `dig`: each kind of thread's median count an update and range, the frames drawn in a traced launch,
+ * and beside them the medians of `against`, another build's */
+function digLine(name, app, { summary: s, traced }, against) {
+  const head = `server · ${name} · ${APPS[app].label}`;
+  if (!s.launches) return `${head}: not measured: ${[...new Set(s.unmeasured)].join('; ')}`;
+  const counts = THREADS.map((k) => {
+    const was = against?.[k]?.median, now = s[k].median;
+    return `${THREAD_NAMES[k]} ${millions(now)} (${millions(s[k].low)} to ${millions(s[k].high)})${was ? `, from ${millions(was)}, ${now >= was ? '+' : ''}${((now / was - 1) * 100).toFixed(1)}%` : ''}`;
+  });
+  const frames = !traced ? '' : traced.unmeasured ? `; frames not counted: ${traced.unmeasured}` : `; a traced launch drew ${traced.frames} frames over ${traced.updates} updates`;
+  const left = s.unmeasured.length ? `; ${s.unmeasured.length} not measured: ${[...new Set(s.unmeasured)].join('; ')}` : '';
+  return `${head}: an update over ${s.launches} launch${s.launches === 1 ? '' : 'es'}, ${counts.join('; ')}${frames}${left}`;
 }
 
 /** Whether `report` measured everything it holds: every case qualified in each app, the controls shown and read in
@@ -980,7 +1042,7 @@ async function until(what, ms, read) {
 async function main(args) {
   const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const job = args[0];
-  if (!['known', 'run', 'admit', 'images'].includes(job) || args.includes('--help')) {
+  if (!['known', 'run', 'admit', 'images', 'server'].includes(job) || args.includes('--help')) {
     console.log(USAGE);
     return args.includes('--help') ? 0 : 2;
   }
@@ -989,7 +1051,7 @@ async function main(args) {
   const names = asked.some((n) => n.startsWith('calibration')) ? [...new Set([...asked, 'calibration-base', 'calibration'])] : asked;
   const unknown = names.filter((n) => !cases().some((c) => c.name === n));
   if (unknown.length) { console.error(`scroll-render: no case ${unknown.join(', ')}; the cases are ${cases().map((c) => c.name).join(', ')}`); return 2; }
-  const launches = Number(flag('--launches') ?? LAUNCHES);
+  const launches = Number(flag('--launches') ?? (job === 'server' ? DIG_LAUNCHES : LAUNCHES));
   if (job === 'admit') {
     // Admission builds both apps from this checkout and makes its own simulators
     const other = ['--apps', '--bundle', '--sim'].filter((f) => args.includes(f));
@@ -1013,7 +1075,8 @@ async function main(args) {
   const bench = { root: out, out, apps, pictures: listed, rows: (c) => rows(spec(c)), fixtures, host: host(), daily };
   const on = (udid, work) => onSimulator(udid, apps, (u, device) => { Object.assign(bench, { udid: u, device, appearance: undefined }); return work(); });
   const code = job === 'admit' ? await admit(bench, names, launches, (work) => on(undefined, work))
-    : await on(flag('--sim'), () => (job === 'known' ? known(bench) : job === 'images' ? images(bench) : run(bench, names, args.includes('--check'))));
+    : await on(flag('--sim'), () => (job === 'known' ? known(bench) : job === 'images' ? images(bench)
+      : job === 'server' ? dig(bench, names, launches, args.includes('--trace'), flag('--against')) : run(bench, names, args.includes('--check'))));
   console.log(out);
   return code;
 }

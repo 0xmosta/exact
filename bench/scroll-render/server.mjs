@@ -1,6 +1,7 @@
 // The simulator's render server, counted by thread (LLP 1144 D8, "The simulator's render server, counted"). It runs in
 // the booted simulator's `backboardd`, a process of the bench's own user, whose threads' instruction counts
 // `proc_pidinfo` reads without root.
+import { execFileSync, spawn } from 'node:child_process';
 
 /** More than this many instructions on the display threads, about a frame's worth, in the still second before a
  * fling means something drew while the screen should have been still */
@@ -11,15 +12,14 @@ export const STILL_MS = 1000;
  * commits, by name */
 const DISPLAY = 'com.apple.coreanimation.display.', COMMIT = 'com.apple.coreanimation.render-server';
 
-/** What the display threads and the commit thread counted between readings `a` and `b` of one process's threads,
- * each `[id, name, instructions since the thread began]`. A thread that began between them counts from zero. */
+/** What the display threads, the commit thread and the rest of the process's live threads (its dispatch workers,
+ * which submit Metal's command buffers and take touches, and its main thread) counted between readings `a` and `b` of
+ * one process's threads, each `[id, name, instructions since the thread began]`. A thread that began between them
+ * counts from zero. */
 export function spent(a, b) {
   const before = new Map(a.map(([id, , n]) => [id, n]));
-  const out = { display: 0, commit: 0 };
-  for (const [id, name, n] of b) {
-    const key = name.startsWith(DISPLAY) ? 'display' : name === COMMIT ? 'commit' : null;
-    if (key) out[key] += n - (before.get(id) ?? 0);
-  }
+  const out = { display: 0, commit: 0, rest: 0 };
+  for (const [id, name, n] of b) out[name.startsWith(DISPLAY) ? 'display' : name === COMMIT ? 'commit' : 'rest'] += n - (before.get(id) ?? 0);
   return out;
 }
 
@@ -35,11 +35,80 @@ export function serverCount([still, before, after], updates) {
   }
   const fling = spent(before.threads, after.threads);
   if (!fling.display || !updates) return { unmeasured: `its display threads counted ${fling.display} instructions over ${updates} updates` };
-  return { display: Math.round(fling.display / updates), commit: Math.round(fling.commit / updates) };
+  return Object.fromEntries(Object.entries(fling).map(([key, n]) => [key, Math.round(n / updates)]));
+}
+
+/** The threads' counts an update over launches `flings` (`serverCount`'s): for each kind of thread its median and
+ * range, over the launches that measured them, and why the others did not */
+export function summary(flings) {
+  const measured = flings.filter((f) => !f.unmeasured);
+  const out = { launches: measured.length, unmeasured: flings.filter((f) => f.unmeasured).map((f) => f.unmeasured) };
+  if (!measured.length) return out;
+  for (const key of THREADS) {
+    const sorted = measured.map((f) => f[key]).sort((x, y) => x - y), middle = sorted.length >> 1;
+    out[key] = { median: sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2), low: sorted[0], high: sorted.at(-1) };
+  }
+  return out;
+}
+/** The kinds of thread `spent` counts, as the run names them */
+export const THREADS = ['display', 'commit', 'rest'];
+export const THREAD_NAMES = { display: 'display threads', commit: 'commit thread', rest: 'the rest' };
+
+/** How many frames the render server's display threads drew between `from` and `to` (milliseconds since the epoch),
+ * in `xml`, the export of a System Trace's Core Animation events (class 0x31, subclass 0xca) begun at `start`: one
+ * start of code 0x3 a frame, which pairs with the frame's code 0x97. An exported value is written once with an `id`
+ * and referred to after by `ref`. */
+export function traceFrames(xml, start, from, to) {
+  const seen = new Map();
+  const value = (row, tag) => {
+    const m = new RegExp(`<${tag} (?:id="(\\d+)" fmt="([^"]*)"[^>]*?(?:/>|>([^<]*)<)|ref="(\\d+)")`).exec(row);
+    if (!m) return null;
+    if (m[4]) return seen.get(m[4]);
+    const v = { fmt: m[2], text: m[3] };
+    seen.set(m[1], v);
+    return v;
+  };
+  let frames = 0;
+  for (const row of xml.split('<row>').slice(1)) {
+    // Every row's values are read, so that each written once is known when a later row refers to it
+    const [time, thread, code, func] = ['event-time', 'thread', 'kdebug-code', 'kdebug-func'].map((tag) => value(row, tag));
+    const at = start + Number(time?.text) / 1e6;
+    if (thread?.fmt.startsWith(DISPLAY) && code?.fmt === '0x3' && func?.fmt === 'START' && at >= from && at <= to) frames++;
+  }
+  return frames;
 }
 
 /** `n` instructions in millions, as the run prints them */
 export const millions = (n) => `${(n / 1e6).toFixed(2)}M`;
+
+/** A System Trace (Instruments) of render server process `pid` in simulator `udid`, written to `out`, once it records.
+ * `frames(from, to)` ends it and counts the frames the display threads drew between those times (milliseconds since
+ * the epoch). The trace's own work inflates the threads' counts while it records. It ends itself after a minute, in
+ * case the fling it records fails before `frames` ends it. */
+export async function startTrace(udid, pid, out) {
+  const child = spawn('xcrun', ['xctrace', 'record', '--template', 'System Trace', '--device', udid, '--attach', String(pid), '--output', out, '--time-limit', '60s', '--no-prompt'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const exited = new Promise((resolve) => child.on('exit', resolve));
+  let said = '';
+  const last = () => said.trim().split('\n').filter((l) => !l.includes('[Warning]')).at(-1);
+  await Promise.race([
+    new Promise((resolve) => {
+      child.stdout.on('data', (d) => { said += d; if (said.includes('Ctrl-C to stop')) resolve(); });
+      child.stderr.on('data', (d) => { said += d; });
+    }),
+    exited.then((code) => { throw new Error(`xctrace record ended with ${code} before it recorded: ${last()}`); }),
+  ]);
+  return {
+    async frames(from, to) {
+      child.kill('SIGINT');
+      const code = await exited;
+      if (code !== 0) throw new Error(`xctrace record ended with ${code}: ${last()}`);
+      const exported = (args) => execFileSync('xcrun', ['xctrace', 'export', '--input', out, ...args], { encoding: 'utf8', maxBuffer: 1 << 30 });
+      const start = Date.parse(/<start-date>([^<]+)</.exec(exported(['--toc']))?.[1]);
+      if (Number.isNaN(start)) throw new Error(`the trace ${out} names no start date`);
+      return traceFrames(exported(['--xpath', '/trace-toc/run[@number="1"]/data/table[@schema="kdebug" and @codes=\'"0x31,0xca"\']']), start, from, to);
+    },
+  };
+}
 
 const PROC_PIDTHREADID64INFO = 15, PROC_PIDLISTTHREADIDS = 28, PROC_PIDTHREADCOUNTS = 34;
 let libc, levels;

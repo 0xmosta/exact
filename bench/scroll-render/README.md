@@ -9,6 +9,7 @@ instructions"); how long the render server takes is a phone's to measure (LLP 11
 ```sh
 bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--check] [--walk]
 bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]
+bun bench/scroll-render/run.mjs server [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--launches 3] [--trace] [--against <server.json>]
 bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]
 bun bench/scroll-render/run.mjs images [--sim <udid>] [--bundle <Duo Lab.app>]
 ```
@@ -89,6 +90,14 @@ counts, and the ratio line Exact's over UIKit's. They are not held in the baseli
 7% to 30% off its case's others, so comparing two builds takes about three runs of each. A count is the render
 server's CPU work, not its time, and leaves out the Mac's GPU, which fills, blends and tone-maps the simulator's
 frames.
+
+`server` is for digging in (LLP 1144 D8, "Digging in"): it launches each case's fling `--launches` times in each app
+(three by default), without the walk at rest, and prints each case's display threads, commit thread and the rest of
+`backboardd` (its dispatch workers, which submit Metal's command buffers and take touches, and its main thread) an
+update, as a median and range, and Exact's medians over UIKit's. It writes `server.json`, which a run on another build
+takes with `--against` to print its medians beside these, as a change. `--trace` adds one launch in each app under a
+System Trace (Instruments), which counts the frames the display threads drew over the fling, by Core Animation's own
+trace events, beside the recorder's updates; the trace's work inflates that launch's counts, so they are not used.
 
 ## Qualifying a case
 
