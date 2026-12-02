@@ -103,11 +103,9 @@ fn tree<D: DataSource>(host: &Host<D>) -> String {
         }
         let r = host.cells_of(id).expect("a node");
         let test_id = n.props.str(exact_kernel::PropId::TestId).unwrap_or("");
-        let text = n
-            .text_runs()
-            .iter()
-            .map(|r| r.text.to_string())
-            .collect::<String>();
+        // Its words as they are read: an image in the text is its label
+        // (LLP 1011.002 D4).
+        let text = n.read_runs().concat();
         out.push_str(&format!(
             "{}{:?}{} @{},{} {}x{}{}\n",
             "  ".repeat(depth),
@@ -146,7 +144,10 @@ fn tree<D: DataSource>(host: &Host<D>) -> String {
         let kernel = host.kernel();
         let Some(n) = kernel.node(id) else { return };
         for c in n.children() {
-            let Some(run) = kernel.node(c) else { continue };
+            // An image in the text draws no cell, so it is no run to list.
+            let Some(run) = kernel.node(c).filter(|run| run.is_inline_run()) else {
+                continue;
+            };
             if let Some(test_id) = run.props.str(exact_kernel::PropId::TestId) {
                 let text: String = run.text_runs().iter().map(|r| r.text.to_string()).collect();
                 let shown = if host.is_presented_run(c) {

@@ -658,8 +658,17 @@ fn run_paints(
             out.push(RunPaint { id: node.id, style });
             return;
         }
-        let children = node.child_nodes();
-        for child in children.filter(|n| n.node_type == NodeType::Text && n.is_shown_run()) {
+        for child in node.child_nodes() {
+            // An image in the text is a run that draws no cell (LLP 1011.002).
+            // Its paint is its paragraph's, so an ellipsis that falls to its
+            // run reaches the paragraph.
+            if child.inline_box().is_some() {
+                out.push(RunPaint { id: node.id, style });
+                continue;
+            }
+            if child.node_type != NodeType::Text || !child.is_shown_run() {
+                continue;
+            }
             let mut next = style;
             if child.style.mask.has(exact_kernel::StyleId::TextColor) {
                 next.fg = rgb(child.style.text_color.resolve(scene.dark));
@@ -693,7 +702,8 @@ fn run_paints(
         &mut out,
     );
     // Text and its inline Text descendants have one canonical run per
-    // text prop, including empty text. Both walks stop at an own text prop.
+    // text prop, including empty text, and one per image the paragraph
+    // displays. Both walks stop at an own text prop.
     debug_assert_eq!(out.len(), runs.len());
     for (paint, run) in out.iter_mut().zip(runs) {
         paint.style.bold = run.style.font_weight >= 600;

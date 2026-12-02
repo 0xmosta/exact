@@ -752,6 +752,79 @@ fn inline_paint_carries_colours_decorations_and_links_without_crossing_siblings(
     }
 }
 
+/// An image in a paragraph's text is one of its runs (LLP 1011.002). The
+/// terminal draws no cell for it and its frame is empty: the runs after it
+/// keep their own paint and their own cells, wrapped and preserved alike, a
+/// line breaks where it stands, an ellipsis that falls to its run reaches the
+/// paragraph, and the tree reads its label (D4) and lists it as no run.
+#[test]
+fn an_image_in_text_takes_no_cell_and_leaves_the_runs_after_it_their_paint() {
+    use exact_terminal::host::{Host, Mode};
+    let source = |width: &str, white_space: &str| {
+        format!(
+            "component App\n  view\n    column width=\"{width}\" align-items=\"start\"\n      text white-space=\"{white_space}\" testId=\"words\"\n        text \"ab\" font-weight=700\n        image \"symbol:send\" width=\"2ch\" height=\"1lh\" aria-label=\"pic\" testId=\"image\"\n        text \"cd\" text-decoration-line=\"underline\" testId=\"after\"\n      text width=\"1ch\" white-space=\"nowrap\" text-overflow=\"ellipsis\"\n        image \"symbol:send\" width=\"2ch\" height=\"1lh\" testId=\"lead\"\n        text \"xy\"\n"
+        )
+    };
+    for white_space in ["normal", "pre"] {
+        let plan = contract::compile_terminal(&source("100%", white_space)).unwrap();
+        let host = Host::boot(plan, (), Mode::Fullscreen, 20, 4).unwrap();
+        let painted = host.render(0, 4);
+        let grid = &painted.grid;
+        assert!(
+            grid.text().starts_with("abcd\n…\n"),
+            "{white_space}: {grid:?}"
+        );
+        for x in 0..4 {
+            let style = grid.cell(x, 0).style;
+            assert_eq!(
+                (style.bold, style.underline),
+                (x < 2, x >= 2),
+                "{white_space}: cell {x}"
+            );
+        }
+        let words = host.cells_of(host.by_test_id("words").unwrap()).unwrap();
+        assert_eq!((words.w, words.h), (4, 1), "{white_space}");
+        let image = host.cells_of(host.by_test_id("image").unwrap()).unwrap();
+        assert_eq!((image.w, image.h), (0, 0), "{white_space}");
+        let reached: Vec<_> = painted.runs.iter().map(|(at, r)| (*at, r.x, r.w)).collect();
+        let after = host.by_test_id("after").unwrap();
+        assert!(
+            reached.contains(&(after, 2, 2)),
+            "{white_space}: {reached:?}"
+        );
+        let lead = host.by_test_id("lead").unwrap();
+        assert!(
+            reached.iter().all(|(at, ..)| *at != lead),
+            "{white_space}: {reached:?}"
+        );
+    }
+    let plan = contract::compile_terminal(&source("2ch", "normal")).unwrap();
+    let host = Host::boot(plan, (), Mode::Fullscreen, 20, 4).unwrap();
+    let screen = host.render(0, 4).grid.text();
+    assert!(screen.starts_with("ab\ncd\n"), "{screen:?}");
+
+    let path = crate::Temp::entry(
+        format!("exact-terminal-cli-{}-image-in-text", std::process::id()),
+        &source("100%", "normal"),
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_exact-terminal"))
+        .arg(&*path)
+        .args(["--size", "20x4", "--drive", "tree"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tree = String::from_utf8_lossy(&out.stdout);
+    assert!(tree.contains("Text #words @0,0 4x1 \"abpiccd\""), "{tree}");
+    assert!(
+        !tree.contains("#image") && !tree.contains("#lead"),
+        "{tree}"
+    );
+}
+
 #[test]
 fn typing_a_disabled_field_never_falls_back_to_previous_focus() {
     let (ok, out, err) = run(
