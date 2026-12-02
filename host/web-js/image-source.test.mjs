@@ -120,43 +120,37 @@ test('symbols.js that does not load is said each time, its pictures show nothing
   expect(rt.journal.length).toBe(2);
 });
 
-test('a first render that names a symbol is hidden until symbols.js and its roles are here, unless its document was served', async () => {
+test('the wait a first render began is symbols.js, and every role its sources asked for', async () => {
   const was = [globalThis.document, globalThis.window];
-  const root = served => ({ firstElementChild: served ? {} : null, style: { removeProperty(name) { delete this[name]; } } });
-  const hidden = e => Object.keys(e.style).filter(name => name !== 'removeProperty');
   try {
-    // A document served nothing: the wait is none until a source names a symbol, then lasts until every role is here.
-    const shell = root(false), rt = runtime();
-    globalThis.document = { getElementById: () => shell };
+    // None until a source names a symbol.
+    const rt = runtime();
     const { first, sources } = await staged(rt, SYMBOLS);
     sources(null, {});
-    expect([first(), rt.write(picture('file'), 'assets/a.png'), first(), hidden(shell)]).toEqual([null, false, null, []]);
+    expect([first(), rt.write(picture('file'), 'assets/a.png'), first()]).toEqual([null, false, null]);
     let role;
     rt.roles = new Promise(r => { role = r; });
     rt.write(picture('pic'), 'symbol:share');
     let ended = false;
     const waited = first().then(() => { ended = true; });
-    expect([shell.style.opacity, rt.inflight.n]).toEqual([0, 1]);
     rt.arrive();
     while (!rt.drawn.length) await Bun.sleep(1);
     await Bun.sleep(1);
-    expect([rt.drawn, ended, shell.style.opacity]).toEqual([[['pic', 'symbol:share', 'under pic']], false, 0]);
+    expect([ended, rt.inflight.n]).toEqual([false, 1]);
     role();
     await waited;
-    expect(hidden(shell)).toEqual([]);
+    expect(rt.inflight.n).toBe(0);
 
-    // A served document that shows a symbol asks for symbols.js as the module starts. Its reader has seen it, so
-    // nothing is hidden, and the wait is that load.
-    const page = root(true), shown = runtime();
+    // A served document that shows a symbol asks for symbols.js as the module starts, and one that shows none does not.
+    const shown = runtime();
     globalThis.window = {};
-    globalThis.document = { getElementById: () => page, querySelector: () => ({}) };
+    globalThis.document = { querySelector: () => ({}) };
     const served = await staged(shown, SYMBOLS);
-    expect([shown.inflight.n, typeof served.first()?.then, hidden(page)]).toEqual([1, 'function', []]);
+    expect([shown.inflight.n, typeof served.first()?.then]).toEqual([1, 'function']);
     shown.arrive();
     await settled(shown);
-    // One that shows none asks for nothing.
     const plain = runtime();
-    globalThis.document = { getElementById: () => page, querySelector: () => null };
+    globalThis.document = { querySelector: () => null };
     expect([(await staged(plain, SYMBOLS)).first(), plain.inflight.n]).toEqual([null, 0]);
   } finally { [globalThis.document, globalThis.window] = was; }
 });
@@ -196,30 +190,29 @@ function build(name, contract, render) {
   return dist;
 }
 /** `dist` served, each request's path in `requests`. A path that matches one of `late` answers after 300 ms, or once
- * that one's `release()` is called where it has one. symbols.js says that it ran: a preload fetches it and runs none
- * of it. */
-function serve(dist, requests = [], late = []) {
+ * that one's `release()` is called where it has one; one that matches `gone` is not found. symbols.js says that it
+ * ran: a preload fetches it and runs none of it. */
+function serve(dist, requests = [], late = [], gone = null) {
   const lates = [late].flat().map(test => [test, test.release && new Promise(release => { test.release = release; })]);
   return Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
     const path = decodeURIComponent(new URL(request.url).pathname);
     requests.push(path);
     for (const [test, held] of lates) if (test.test(path)) await (held ?? Bun.sleep(300));
     const file = path.startsWith('/shared/') ? resolve(ROOT, 'host/web', path.slice(8)) : resolve(dist, path === '/' ? 'index.html' : path.slice(1));
-    if (!existsSync(file)) return new Response('Not found', { status: 404 });
+    if (gone?.test(path) || !existsSync(file)) return new Response('Not found', { status: 404 });
     return /^\/symbols-/.test(path) ? new Response(`${await Bun.file(file).text()}\nglobalThis.symbolsRan = true;`, { headers: { 'content-type': 'text/javascript' } }) : new Response(Bun.file(file));
   } });
 }
 /** A file whose name starts with `name`, held until the test lets it go: symbols.js's chunk, unless another is named. */
 const heldChunk = (name = 'symbols-') => Object.assign(new RegExp(`^/${name}`), { release: true });
 const chunkOf = dist => Object.values(JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')).files).find(name => /^symbols-.*\.js$/.test(name));
-/** Before the page's scripts: `frames` takes, at each frame that shows the picture, whether it shows something (a
- * symbol's path as a mask over its box, or a file that has loaded) and whether that is a symbol. A root that is
- * transparent shows none of its pictures. */
+/** Before the page's scripts: `frames` takes, at each frame the picture is in, whether it shows something (a symbol's
+ * path as a mask over its box, or a file that has loaded) and whether that is a symbol. */
 const watchFrames = page => page.addInitScript(() => {
   globalThis.frames = [];
   const sample = () => {
     const e = document.querySelector('[data-testid="pic"]');
-    if (e && getComputedStyle(document.getElementById('exact-root')).opacity !== '0') {
+    if (e) {
       const path = e.getAttribute('data-symbol-path'), symbol = path != null && getComputedStyle(e).maskImage.startsWith('url(');
       frames.push([symbol ? !!path && e.offsetWidth > 0 : !!e.getAttribute('src') && e.naturalWidth > 0, symbol].join());
     }
@@ -240,7 +233,7 @@ const file = { src: 'assets/a', source: null, drawn: false }, symbol = { src: 'd
 let onUse;
 const onUseBuild = () => (onUse ??= build('on-use', app(), 'none'));
 
-for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: symbols.js is a chunk the entry prepares, and runs when the picture's source first is a symbol`, async () => {
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: symbols.js is a chunk the page fetches as it starts, and runs when the picture's source first is a symbol`, async () => {
   const dist = onUseBuild(), requests = [], server = serve(dist, requests), browser = await suiteBrowser(engine);
   try {
     const chunk = chunkOf(dist);
@@ -266,7 +259,7 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: symb
   } finally { await browser.close(); server.stop(true); }
 }, 60000);
 
-let namedPage, namedShell, reportShell, secondShell;
+let namedPage, firstShell, reportShell, secondShell, secondOnUse;
 const ROUTES = 'routes nav\n  home "/" render=build\n\n';
 const namedPageBuild = () => (namedPage ??= build('named-page', app({ named: true, routes: ROUTES }), 'js'));
 
@@ -331,23 +324,19 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a sh
   } finally { await browser.close(); server.stop(true); }
 }, 90000);
 
-// The same plan where the symbol is its first source: nothing of the first render shows until symbols.js draws it,
-// and `exact.ready` is that wait.
-for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a shell whose first render names a symbol shows the picture first with its symbol`, async () => {
-  const dist = (namedShell ??= build('named-shell', app({ n: 2, named: true }), 'none')), late = heldChunk(), server = serve(dist, [], late), browser = await suiteBrowser(engine);
+// A first render may name a symbol its plan's strings do not: `exact.ready` is the wait for symbols.js that render
+// began, and for the roles it asked for.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a shell whose first render names a symbol is ready once the symbol is drawn`, async () => {
+  const dist = (firstShell ??= build('first-shell', app({ n: 2 }), 'none')), late = heldChunk(), server = serve(dist, [], late), browser = await suiteBrowser(engine);
   try {
     const page = await browser.newPage();
-    await watchFrames(page);
     await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
     await booted(page);
     await twoFrames(page);
-    // The app has started and its picture is in the tree, unseen.
-    expect(await page.evaluate(() => [!!document.querySelector('[data-testid="pic"]'), getComputedStyle(document.getElementById('exact-root')).opacity, exact.ready === true, exact.inflight.n, globalThis.symbolsRan ?? false, frames]))
-      .toEqual([true, '0', false, 1, false, []]);
+    expect([engine, ...await page.evaluate(() => [!!document.querySelector('[data-testid="pic"]'), exact.ready === true, exact.inflight.n, globalThis.symbolsRan ?? false])]).toEqual([engine, true, false, 1, false]);
     late.release();
     await page.waitForFunction(() => globalThis.exact?.ready === true);
-    await twoFrames(page);
-    expect([engine, await shown(page), await framesOf(page), await page.evaluate(() => document.getElementById('exact-root').style.opacity)]).toEqual([engine, { ...symbol, loads: '0', symbols: 'function' }, ['true,true'], '']);
+    expect(await shown(page)).toEqual({ ...symbol, loads: '0', symbols: 'function' });
   } finally { late.release(); await browser.close(); server.stop(true); }
 }, 90000);
 
@@ -396,6 +385,45 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a pi
     await twoFrames(page);
     expect([await shown(page), await framesOf(page)]).toEqual([{ ...symbol, loads: '1', symbols: 'function' }, ['true,false', 'true,true']]);
   } finally { late.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
+// The same once symbols.js is here, where the role waits for every role: the file's `load` is held back while the
+// source is the role, and said when the file is the source again.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a file that loads while its picture waits for a role says its load when it is the source again`, async () => {
+  const dist = (secondOnUse ??= build('second-on-use', app({ second: true }), 'none')), table = heldChunk('symbol-roles-'), raster = heldChunk('assets/b'), server = serve(dist, [], [table, raster]), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    const loads = text => page.waitForFunction(text => document.querySelector('[data-testid="loads"]')?.textContent === text, text, { timeout: 10000 });
+    await loads('1');
+    await page.click('[data-testid="next"]');
+    await page.click('[data-testid="next"]');
+    await page.waitForFunction(() => typeof exact.refreshSymbols === 'function');
+    raster.release();
+    await page.waitForFunction(() => document.querySelector('[data-testid="pic"]').naturalWidth > 0 && document.querySelector('[data-testid="pic"]').getAttribute('src').startsWith('assets/b'));
+    await twoFrames(page);
+    expect([engine, (await shown(page)).loads]).toEqual([engine, '1']);
+    await page.click('[data-testid="back"]');
+    await loads('2');
+    expect(await shown(page)).toEqual({ ...file, src: expect.stringMatching(/^assets\/b/), loads: '2', symbols: 'function' });
+  } finally { table.release(); raster.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
+// Every role that does not load leaves a role the table has not got unknown: its picture is the role's empty box, as
+// one that showed nothing is, and no longer the file it kept.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a picture that waits for a role is the role's empty box once every role fails to load`, async () => {
+  const server = serve(onUseBuild(), [], [], /^\/symbol-roles-/), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelector('[data-testid="loads"]')?.textContent === '1');
+    await page.click('[data-testid="next"]');
+    await page.click('[data-testid="next"]');
+    await page.waitForFunction(() => exact.journal.some(line => line.includes('symbol roles: unavailable')) && exact.inflight.n === 0);
+    await twoFrames(page);
+    expect([engine, ...await page.evaluate(() => { const e = document.querySelector('[data-testid="pic"]'); return [e.getAttribute('data-symbol-source'), e.getAttribute('data-symbol-path'), (e.getAttribute('src') ?? '').slice(0, 18), e.$appPending]; })])
+      .toEqual([engine, 'symbol:share', '', 'data:image/svg+xml', 0]);
+  } finally { await browser.close(); server.stop(true); }
 }, 90000);
 
 test('the agent\'s settle waits for symbols.js, so a drive reads the symbol and never the wait for it', async () => {

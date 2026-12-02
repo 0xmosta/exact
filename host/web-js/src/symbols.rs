@@ -144,17 +144,17 @@ impl Use {
     /// A plan with an image whose written source is a symbol or an `app:/`
     /// file links symbols.js. One that only binds sources links
     /// image-source.js, which runs symbols.js as a chunk when a source first
-    /// names a symbol or a file. Where the plan can name one itself, the
-    /// module exports `first`, the wait its first render began, and a
-    /// document served nothing asks for symbols.js beside its entry
-    /// (build.mjs): a bound source's code starts one, the plan has an icon
-    /// token, or a string anywhere is a whole one, which a source may read. A
-    /// string that only starts one elsewhere is the tint's own test of its
-    /// source (contract/lower/src/symbols/ink.rs). A tinted raster's
-    /// template is image-pass.js's, alone or handed to image-source.js for
-    /// the files a bound source names.
+    /// names a symbol or a file. The app exports that module's `first`, the
+    /// wait a first render began, which the entry makes `exact.ready`
+    /// (build.mjs). The module's table holds the plan's own roles where the
+    /// plan can name a symbol itself: a bound source's code starts one, the
+    /// plan has an icon token, or a string anywhere is a whole one, which a
+    /// source may read. A string that only starts one elsewhere is the
+    /// tint's own test of its source (contract/lower/src/symbols/ink.rs). A
+    /// tinted raster's template is image-pass.js's, alone or handed to
+    /// image-source.js for the files a bound source names.
     pub(crate) fn link(&self, plan: &Plan) -> Option<(String, String)> {
-        const SOURCE: &str = "import{sources as $sources}from\"./image-source.js\";";
+        const SOURCE: &str = "import{sources as $sources}from\"./image-source.js\";export{first}from\"./image-source.js\";";
         const PASS: &str = "import{rasters as $rasters}from\"./image-pass.js\";";
         let whole = |s: &str| named(s) && s != "symbol:" && s != "app:/";
         let named =
@@ -168,18 +168,13 @@ impl Use {
             )),
             (true, false, true) => {
                 let table = table(plan, named);
-                let first = if named {
-                    "export{first}from\"./image-source.js\";"
-                } else {
-                    ""
-                };
                 let arguments = match (rasters, table.as_str()) {
                     (_, "{}") => rasters.to_string(),
                     ("", _) => format!("null,{table}"),
                     _ => format!("{rasters},{table}"),
                 };
                 Some((
-                    format!("{SOURCE}{first}{}", if self.tinted { PASS } else { "" }),
+                    format!("{SOURCE}{}", if self.tinted { PASS } else { "" }),
                     format!("$sources({arguments});"),
                 ))
             }
@@ -277,21 +272,21 @@ mod tests {
         let table = format!("{{\"share\":[{share:?},0]}}");
         for (node, modules, call, first) in [
             ("image \"assets/a.png\" width=16 height=16".to_string(), "", String::new(), false),
-            (format!("image {SOURCE} width=16 height=16"), "image-source", "$sources()".into(), false),
-            // The plan names a symbol or a file, which the source may be at the first render.
+            (format!("image {SOURCE} width=16 height=16"), "image-source", "$sources()".into(), true),
+            // The plan names a symbol or a file, whose role is in the table.
             ("image (on ? \"symbol:share\" : \"assets/a.png\") width=16 height=16".into(), "image-source", format!("$sources(null,{table})"), true),
             (format!("image {SOURCE} width=16 height=16 alt=(on ? \"app:/data/a.png\" : \"\")"), "image-source", "$sources()".into(), true),
             ("image `symbol:${s}` width=16 height=16".into(), "image-source", "$sources()".into(), true),
             // A bound source on a picture with a tint is a template from its first raster.
-            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=\"#FF0000\""), "image-source image-pass", "$sources($rasters())".into(), false),
-            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=(on ? \"#FF0000\" : \"#00FF00\")"), "image-source image-pass", "$sources($rasters())".into(), false),
+            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=\"#FF0000\""), "image-source image-pass", "$sources($rasters())".into(), true),
+            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=(on ? \"#FF0000\" : \"#00FF00\")"), "image-source image-pass", "$sources($rasters())".into(), true),
             ("image (on ? \"symbol:share\" : \"assets/a.png\") width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "image-source image-pass", format!("$sources($rasters(),{table})"), true),
             ("image \"assets/a.png\" width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "image-pass", "$rasters()".into(), false),
             ("image \"symbol:share\" width=16 height=16".into(), "symbols", "$symbols({})".into(), false),
         ] {
             assert_eq!(linked(&node), (modules.to_string(), call, first), "{node}");
         }
-        // An icon token is a symbol a bound source may name at the first render.
+        // An icon token is a symbol a bound source may name: the table holds it.
         let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
         b.icon("icon.sq", "", "0 0 24 24", "M2 2H22V22H2Z", "icons/sq.svg");
         let mut images = super::Use::default();
@@ -302,10 +297,7 @@ mod tests {
             names: false,
         }));
         let (imports, call) = images.link(&b.finish().unwrap()).unwrap();
-        assert!(
-            imports.contains("export{first}from\"./image-source.js\";"),
-            "{imports}"
-        );
+        assert!(imports.contains("./image-source.js"), "{imports}");
         assert!(call.starts_with("$sources(null,{\"icon.sq\":"), "{call}");
     }
 

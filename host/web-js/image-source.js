@@ -1,7 +1,9 @@
 // Bound image sources in a plan where no image's written source is a symbol or an `app:/` file (symbols.rs
 // `Use::link`): a picture's source is its element's own attribute, and symbols.js, which draws a symbol and shows an
 // app's file, is a chunk that runs when a source first names one. Until it has, a picture keeps what it shows, so the
-// change is one step. The wait is counted in flight, so `clock settle` and a render wait for it, and `exact.ready` is
+// change is one step. A first render that names a symbol in a document served nothing may paint a frame before the
+// symbol is drawn: with the chunk fetched and each script answered after 100 ms, 2 of 10 loads in Chromium and none
+// of 10 in WebKit. The wait is counted in flight, so `clock settle` and a render wait for it, and `exact.ready` is
 // the wait a first render began (`first`).
 import { PropHooks, inflight, journal, clock, owner, scope, onEnd } from './rt.js';
 
@@ -42,18 +44,11 @@ const load = () => {
 
 // A served page's symbol or app's file is drawn by symbols.js alone, so a document that shows one asks for it as the
 // entry starts. Its first render does not wait: the picture keeps the marks a renderer gave it.
-const served = typeof window !== 'undefined' && !globalThis.__exactRender && !!document.getElementById('exact-root')?.firstElementChild;
-if (served && document.querySelector('[data-symbol-source],[data-app-src]')) load();
+if (typeof window !== 'undefined' && !globalThis.__exactRender && document.querySelector('[data-symbol-source],[data-app-src]')) load();
 
-/** The wait the first render began, which `exact.ready` is then (build.mjs), where the plan names a symbol or an
- * `app:/` file in a bound source. A document served nothing shows none of that render until the wait ends, so no
- * frame holds a picture without its symbol: its root is transparent, which keeps its layout and its focus. */
-export const first = () => {
-  if (served || !loading) return loading;
-  const { style } = document.getElementById('exact-root');
-  style.opacity = 0;
-  return loading.then(() => style.removeProperty('opacity'));
-};
+/** The wait for symbols.js that the first render began, or a served symbol did: `exact.ready` is that wait
+ * (build.mjs). */
+export const first = () => loading;
 
 /** `template`: image-pass.js's, where a picture can be tinted, for a source that is a file; `table`: the plan's own
  * roles and icon tokens, as symbols.js takes them. */

@@ -46,7 +46,7 @@ const iconForm = name => {
 };
 const draw = (e, name) => {
   image(e);
-  if (e.$appPending < 0) e.$appPending = 0;
+  if (e.$kept) e.$kept = e.$appPending = 0;
   // A form that is no icon draws nothing: no path, viewBox or rule.
   const form = name.startsWith("icon|") ? iconForm(name) : undefined;
   const [path, flags = 0, box, file, evenOdd] = form === undefined ? (Object.hasOwn(Table, name) ? Table[name] : [""]) : form ?? ["", 0, "", "", 0];
@@ -67,13 +67,14 @@ const draw = (e, name) => {
   if (!box) e.removeAttribute("data-symbol-viewbox"); else if (e.getAttribute("data-symbol-viewbox") !== box) e.setAttribute("data-symbol-viewbox", box);
 };
 function everyRole() {
+  // With every role, each symbol; with none, each picture that kept another for its role, as the role's empty box.
+  const drawn = every => { for (const e of Images) if (e.hasAttribute("data-symbol-source") && (every || e.$kept)) { template(e, null); draw(e, e.getAttribute("data-symbol-source").slice(7)); } runFullRefresh(); };
   inflight.n++;
   loadOnce(loads, "All", () => import("./symbol-roles.js").then(m => {
     Table = { ...m.default, ...Table };
-    for (const e of Images) if (e.hasAttribute("data-symbol-source")) { template(e, null); draw(e, e.getAttribute("data-symbol-source").slice(7)); }
     rolesReady = true;
-    runFullRefresh();
-  }), error => journal.push(`t=${clock.now} symbol roles: unavailable: ${error.message}`)).finally(() => inflight.n--);
+    drawn(true);
+  }), error => { journal.push(`t=${clock.now} symbol roles: unavailable: ${error.message}`); drawn(false); }).finally(() => inflight.n--);
 }
 // In forced colours the mask takes the parent's used foreground. Explicit inheritance
 // lets preserve-parent-color use that foreground while keeping the mask's background paint.
@@ -113,9 +114,10 @@ export function symbols(table) {
     // Until every role is here, a role the table has not got keeps what its picture shows: the marks a renderer gave
     // this source, drawn from every role, or the picture before it, a file or another symbol, which `everyRole`
     // draws over in one step. That file is its source no longer, so its `load` and `error` are unsaid (elements.js
-    // `settle`). A picture that showed nothing is the role's empty box.
+    // `settle`, by `$appPending`) until it is the source again (`unsymbol`). A picture that showed nothing is the
+    // role's empty box.
     const src = e.getAttribute("src"), same = e.getAttribute("data-symbol-source") === v;
-    if (!known && !rolesReady && (same || e.getAttribute("data-symbol-path") || (src && src !== e.symbolPlaceholder))) { if (!same) e.setAttribute("data-symbol-source", v); e.$appPending = -1; image(e); }
+    if (!known && !rolesReady && (same || e.getAttribute("data-symbol-path") || (src && src !== e.symbolPlaceholder))) { if (!same) { e.setAttribute("data-symbol-source", v); e.$kept = 1; } image(e); if (e.$kept) e.$appPending = -1; }
     else { template(e, null); e.setAttribute("data-symbol-source", v); draw(e, v.slice(7)); }
     // Decorative unless its author named it (`alt`, `aria-label`), as the template writes it.
     if (!e.getAttribute("alt")) e.alt = "";
@@ -127,7 +129,9 @@ function unsymbol(e) {
   if (!e.hasAttribute?.("data-symbol-source") && !e.hasAttribute?.("data-symbol-path")) return;
   for (const a of ["data-symbol-path", "data-symbol-fill", "data-symbol-mirror", "data-symbol-source", "data-symbol-viewbox", "data-symbol-nonzero", "data-symbol-evenodd", "data-symbol-file"]) e.removeAttribute(a);
   e.style.removeProperty("--exact-symbol-mask"); e.style.removeProperty("--exact-symbol-fit"); e.style.removeProperty("--exact-symbol-position");
-  if (e.$appPending < 0) e.$appPending = 0;
+  // A file kept while a role waited for every role may be the source again, loaded meanwhile with its `load` unsaid
+  // (elements.js `ready`). `$kept` and not `$appPending`, which the end of the source's effect has cleared.
+  if (e.$kept) { e.$kept = e.$appPending = 0; queueMicrotask(() => e.$appReady?.forEach(ready => ready())); }
   if (e.getAttribute("src") === e.symbolPlaceholder) e.removeAttribute("src");
   e.symbolKey = e.symbolMask = e.symbolPlaceholder = e.symbolRefusal = null;
 }
