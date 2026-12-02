@@ -1234,7 +1234,8 @@ component Pages
   }, {}, {}, how);
 }, 180000);
 
-// A render's realm made ahead, while the server was idle, renders the page a fresh one does (LLP 1048.000 D10).
+// A render's realm made ahead, while the server was idle, renders the page a fresh one does, byte for byte: a render's
+// clock is its driver's and stays at zero, so the checkpoint's time is the same in both (LLP 1048.000 D5, D10).
 test('a realm made ahead renders the page a fresh one does', async () => {
   await renderedPages(`routes nav
   home "/" render=request
@@ -1250,12 +1251,13 @@ component App
     const { renderer } = await import('./render.mjs');
     const fresh = renderer(dist), ahead = renderer(dist);
     fresh.ahead = false;
-    const page = async (r, at) => (await r(at)).html.replace(/"time":[\d.]+/, '"time":0');
+    const page = async (r, at) => (await r(at)).html;
     await page(ahead, '/');
     // Leave the realm made ahead idle 1.5 s, as it may wait between requests (LLP 1048.007 D7), so that a timer its
     // bundle's loading set for up to that long has fired before it renders
     await new Promise(r => setTimeout(r, 1500));
     for (const at of ['/items/b', '/']) expect([at, await page(ahead, at)]).toEqual([at, await page(fresh, at)]);
+    expect(await page(fresh, '/')).toContain('"time":0,');
   });
 }, 60000);
 
