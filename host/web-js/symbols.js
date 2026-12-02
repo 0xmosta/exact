@@ -1,4 +1,4 @@
-import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFit, tintFits } from "../web/symbol-geometry.js";
+import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits } from "../web/symbol-geometry.js";
 // Symbol images on the JS target (`image "symbol:<role>"`, LLP 1011): the
 // web host's rendering (`glue.js` `refreshSymbols`) — the role's path as a
 // mask in the node's `color` (LLP 1081 stage 2, as the Apple hosts draw a
@@ -362,7 +362,9 @@ function template(e, v, literal) {
   // The mask's fetch is a CORS one, and so is the picture's, for one response to answer both (element_symbol.rs
   // `image_marks`). The source is written after this, so its fetch starts in that mode.
   if (!e.hasAttribute("crossorigin")) { e.setAttribute("crossorigin", ""); e.$cors = true; }
-  if (!globalThis.__exactRender) tintFit(e);
+  // Its fit is read with the rest's once the tree is whole (`refresh`): read here, between one picture's writes and
+  // the next's, it would bring style up to date for each. A source that arrives outside a commit asks for that pass.
+  schedule();
 }
 function refresh(targets) {
   if (typeof window === "undefined" || globalThis.__exactRender) return; // the render host's document answers no query and computes no style; the page's glue sizes its symbols

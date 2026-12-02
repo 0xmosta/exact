@@ -365,6 +365,55 @@ test('tinted rasters fit and position like images through static and bound sourc
 }, 60000);
 
 
+// #2647: the fit of each tinted picture a commit templates is read once the commit's tree is whole (symbols.js
+// `refresh`), not picture by picture between its writes, each of which would bring style up to date.
+test('a commit that templates tinted pictures reads their fit after its last write', async () => {
+  const dir = mkdtempSync(resolve(root, 'target/tint-reads-web-'));
+  let browser, server;
+  try {
+    mkdirSync(resolve(dir, 'assets'));
+    const data = new Uint8Array(40 * 10 * 4).fill(255);
+    writeFileSync(resolve(dir, 'assets/bar.png'), encodePng({ width: 40, height: 10, data }));
+    const picture = id => `      image (changed ? "assets/bar.png#changed" : "assets/bar.png") width=40 height=10 -exact-tint-color="#ff0000" testId="${id}"`;
+    writeFileSync(resolve(dir, 'app.contract'), `component App
+  state changed = false
+  action change
+    changed = not changed
+  view
+    column
+      button "Change" press=change testId="change"
+${['a', 'b', 'c'].map(picture).join('\n')}
+`);
+    const built = spawnSync(resolve(root, 'target/debug/exact-web-js'), ['js', resolve(dir, 'app.contract'), '-o', dir], { encoding: 'utf8' });
+    expect(built.status, built.stderr).toBe(0);
+    const style = withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname.slice(1);
+      if (!path) return new Response(`<style>${style}</style><link rel="stylesheet" href="/app.css"><div id="exact-root"></div>
+        <script type="module">import app from '/app.js';app();window.ready=true;</script>`, { headers: { 'content-type': 'text/html' } });
+      const bases = path.startsWith('web/') ? [resolve(root, 'host')] : [dir, import.meta.dir, resolve(root, 'host/web')];
+      const file = bases.map(base => resolve(base, path)).find(existsSync);
+      return file ? new Response(Bun.file(file)) : new Response('Missing', { status: 404 });
+    } });
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => window.ready && document.images.length === 3 && [...document.images].every(i => i.complete && i.naturalWidth));
+    // Each read of a picture's computed style and each write of its mask, in order.
+    await page.evaluate(() => {
+      globalThis.order = '';
+      const read = window.getComputedStyle, write = CSSStyleDeclaration.prototype.setProperty;
+      window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') order += 'r'; return read.call(this, el, ...rest); };
+      CSSStyleDeclaration.prototype.setProperty = function (name, ...rest) { if (name === 'mask-image') order += 'w'; return write.call(this, name, ...rest); };
+    });
+    await page.click('[data-testid="change"]');
+    await page.waitForFunction(() => [...document.images].every(i => i.getAttribute('src').endsWith('#changed') && i.complete));
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => [order, [...document.images].map(i => [i.style.maskImage, getComputedStyle(i).maskSize])])).toEqual(
+      ['wwwrrr', Array(3).fill(['url("assets/bar.png#changed")', '100% 100%'])]);
+  } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 60000);
+
 test('videos share the UA fit default and authored clears through static and bound rows', async () => {
   const dir = mkdtempSync(resolve(root, 'target/video-fit-web-'));
   let browser, server;
