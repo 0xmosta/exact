@@ -808,7 +808,7 @@ test('web-build --out writes a site that serve.mjs serves by the hosting rule, r
     // path when Markdown is preferred, not for the `.md` path asked for first.
     writeFileSync(resolve(out, 'live.md'), '# Live\n');
     const md = await fetch(`http://127.0.0.1:${serve.port}/live`, { headers: { accept: 'text/markdown' } });
-    expect([md.headers.get('content-type'), md.headers.get('vary'), await md.text()]).toEqual(['text/markdown; charset=utf-8', 'Accept', '# Live\n']);
+    expect([md.headers.get('content-type'), md.headers.get('vary'), await md.text()]).toEqual(['text/markdown; charset=utf-8', 'Accept, Accept-Encoding', '# Live\n']);
     const docAsked = await fetch(`http://127.0.0.1:${serve.port}/doc/7`, { headers: { accept: 'text/markdown, text/html;q=0.9' } });
     const docBody = await docAsked.text();
     expect([docAsked.status, docBody.includes('>/doc/7<'), docBody.includes('>/doc/7.md<')]).toEqual([200, true, false]);

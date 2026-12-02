@@ -9,9 +9,14 @@ import { createHash } from 'node:crypto';
 // the request path — the server warms its tree at startup — and a request that
 // arrives first gets the identity bytes. A variant no smaller is not kept.
 
-export const COMPRESSIBLE = new Set(['application/wasm', 'text/javascript', 'text/css', 'text/html', 'application/json',
-  'application/manifest+json', 'application/vnd.exact.envelope+json', 'image/svg+xml', 'text/wgsl',
-  'application/vnd.exact.model', 'application/vnd.exact.texture']);
+// The media types worth compressing. TrueType and OpenType fonts store their tables uncompressed; WOFF and WOFF2
+// compress their own (WOFF 2.0 §5), as raster image, audio and video formats compress their data, and stay out.
+// The render host holds the same list (`COMPRESSIBLE`, host/render/src/encode.rs).
+export const COMPRESSIBLE = new Set(['application/wasm', 'text/javascript', 'text/css', 'text/html', 'text/plain', 'text/markdown',
+  'application/json', 'application/manifest+json', 'application/vnd.exact.envelope+json', 'application/xml', 'image/svg+xml',
+  'text/wgsl', 'font/ttf', 'font/otf', 'application/vnd.exact.model', 'application/vnd.exact.texture']);
+/** Whether a body of this `Content-Type` is worth compressing: its media type, whatever its parameters. */
+export const compressible = type => COMPRESSIBLE.has(type.split(';')[0].trim());
 export function compressionCache(limit = 256 * 1024 * 1024) {
   const variants = new Map(), pending = new Map();
   let held = 0;

@@ -90,20 +90,33 @@ impl Encoding {
     }
 }
 
-/// Whether a body of this `Content-Type` is worth compressing.
+/// The media types worth compressing. TrueType and OpenType fonts store their
+/// tables uncompressed; WOFF and WOFF2 compress their own (WOFF 2.0 §5), as
+/// raster image formats compress their data, and stay out. Bun's server
+/// holds the same list (`COMPRESSIBLE`, host/web/compression.mjs).
+const COMPRESSIBLE: &[&str] = &[
+    "application/wasm",
+    "text/javascript",
+    "text/css",
+    "text/html",
+    "text/plain",
+    "text/markdown",
+    "application/json",
+    "application/manifest+json",
+    "application/vnd.exact.envelope+json",
+    "application/xml",
+    "image/svg+xml",
+    "text/wgsl",
+    "font/ttf",
+    "font/otf",
+    "application/vnd.exact.model",
+    "application/vnd.exact.texture",
+];
+
+/// Whether a body of this `Content-Type` is worth compressing: its media
+/// type, whatever its parameters.
 pub(crate) fn compressible(content_type: &str) -> bool {
-    matches!(
-        content_type.split(';').next().unwrap_or("").trim(),
-        "text/html"
-            | "text/javascript"
-            | "text/css"
-            | "text/plain"
-            | "application/json"
-            | "application/manifest+json"
-            | "application/wasm"
-            | "application/xml"
-            | "image/svg+xml"
-    )
+    COMPRESSIBLE.contains(&content_type.split(';').next().unwrap_or("").trim())
 }
 
 /// `body` as the client accepts it, now: the encoding and the bytes, or
@@ -476,6 +489,31 @@ mod tests {
         assert_eq!(decoded, body);
         // A dictionary the window can't hold makes no variant.
         assert_eq!(against(&body, &vec![b'x'; 4 << 20], &hash), None);
+    }
+
+    #[test]
+    fn text_and_uncompressed_fonts_are_compressible_and_compressed_formats_are_not() {
+        for kind in [
+            "text/plain; charset=utf-8",
+            "text/markdown; charset=utf-8",
+            "application/xml; charset=utf-8",
+        ] {
+            assert!(compressible(kind), "{kind}");
+        }
+        for (extension, expected) in [
+            ("txt", true),
+            ("xml", true),
+            ("ttf", true),
+            ("otf", true),
+            ("woff", false),
+            ("woff2", false),
+            ("png", false),
+            ("jpg", false),
+            ("webp", false),
+        ] {
+            let kind = crate::files::content_type(extension);
+            assert_eq!(compressible(kind), expected, "{extension}: {kind}");
+        }
     }
 
     #[test]

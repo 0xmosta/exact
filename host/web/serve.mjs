@@ -24,7 +24,7 @@ import { guardFlags } from '../../scripts/help.mjs';
 import { slashRelative, within } from '../../scripts/paths.mjs';
 
 import { INSTALL_FILES, INSTALL_PUBLIC, INSTALL_ROOT, installRoute, installNetworkPage } from '../../scripts/install-page.mjs';
-import { COMPRESSIBLE, acceptedEncodings, bodyDigest, compressionCache, matchesETag } from './compression.mjs';
+import { compressible, acceptedEncodings, bodyDigest, compressionCache, matchesETag } from './compression.mjs';
 import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile } from './generations.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
 
@@ -1031,13 +1031,13 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
   if (!compression || r.status !== 200) { sendStaticBody(req, res, r.body, { 'content-type': type, 'cache-control': 'no-store', ...(negotiated ? { vary: 'Accept' } : {}) }, r.status); return; }
   const body = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body), digest = bodyDigest(body);
   let encoding = null;
-  if (COMPRESSIBLE.has(type)) {
+  if (compressible(type)) {
     const accepted = acceptedEncodings(req.headers['accept-encoding']);
     encoding = ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
     void compression.warm(digest, body);
   }
   const headers = { 'content-type': type, 'cache-control': r.immutable ? 'public, max-age=31536000, immutable' : 'no-cache', etag: `"${digest}${encoding ? `-${encoding}` : ''}"`,
-    ...(COMPRESSIBLE.has(type) || negotiated ? { vary: [negotiated && 'Accept', COMPRESSIBLE.has(type) && 'Accept-Encoding'].filter(Boolean).join(', ') } : {}), ...(encoding ? { 'content-encoding': encoding } : {}) };
+    ...(compressible(type) || negotiated ? { vary: [negotiated && 'Accept', compressible(type) && 'Accept-Encoding'].filter(Boolean).join(', ') } : {}), ...(encoding ? { 'content-encoding': encoding } : {}) };
   if (matchesETag(req.headers['if-none-match'], headers.etag)) {
     const { 'content-type': _, 'content-encoding': __, ...validators } = headers;
     res.writeHead(304, validators); res.end(); return;
@@ -1125,7 +1125,7 @@ export function webContentType(route) {
     '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.xml': 'application/xml', '.wasm': 'application/wasm', '.plan': 'application/vnd.exact.plan',
     '.mp4': 'video/mp4', '.webm': 'video/webm', '.vtt': 'text/vtt', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.pdf': 'application/pdf',
-    '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.wgsl': 'text/wgsl',
+    '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wgsl': 'text/wgsl',
     // A game's baked assets (game/README "Assets"): binary, and compressible.
     // Warming brotli-11 variants of every family (rivals: 43 MiB) takes CPU
     // time at server start, off the request path; a request before its
@@ -1155,7 +1155,7 @@ export async function warmCompression(dist, compression, js = false) {
     try { names = parseWebRoot(readFileSync(resolve(dist, webRootPath))).files.map(card => card.name); } catch { return 0; }
   }
   let warmed = 0;
-  await Promise.all(names.filter(name => COMPRESSIBLE.has(webContentType('/' + name))).map(async name => {
+  await Promise.all(names.filter(name => compressible(webContentType('/' + name))).map(async name => {
     const found = await readStaticFileAsync(dist, '/' + name);
     if (found) { await compression.warm(bodyDigest(found.body), found.body); warmed++; }
   }));
@@ -1241,7 +1241,7 @@ export async function serveStatic(dist, req, res, listener, compression = null) 
   if (!found.immutable && !found.published && INSTALL_FILES.includes(found.route)) body = installNetworkPage(body, listener ?? {host:req.socket.localAddress,port:req.socket.localPort});
   body = Buffer.isBuffer(body) ? body : Buffer.from(body);
   const type = webContentType(found.route), digest = bodyDigest(body);
-  const compressed = compression && COMPRESSIBLE.has(type);
+  const compressed = compression && compressible(type);
   let encoding = null;
   if (compressed) {
     const accepted = acceptedEncodings(req.headers['accept-encoding']);
