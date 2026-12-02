@@ -470,12 +470,11 @@ component App
 }
 
 /// A virtualized list's mounted rows and the fixed children before and after them carry their regions' anchors
-/// too. The two anchors the runtime keeps around the list's window (list.js) are not written: the reader's page
-/// makes them.
+/// too, and the window of rows between fixed children has the two the runtime keeps around it (list.js): around
+/// no row as well.
 #[test]
 fn a_javascript_document_carries_the_anchors_inside_a_virtualized_list() {
-    let root = javascript_root(
-        r#"
+    const LIST: &str = r#"
 component App
   state shown = true
   state items = ["a"]
@@ -489,13 +488,20 @@ component App
             text item
       if shown
         text "after"
-"#,
-    );
+"#;
+    let root = javascript_root(LIST);
     assert_eq!(
         shape(&root),
-        // The `if` before the rows; the row's wrapper, its one element, and the `if` in that; the `if` after.
-        "e( ce()c e(e(ce()c)) ce()c )".replace(' ', ""),
+        // The `if` before the rows; the window, its row's wrapper, the row's one element and the `if` in that;
+        // the `if` after.
+        "e( ce()c c e(e(ce()c)) c ce()c )".replace(' ', ""),
         "{root}"
+    );
+    let empty = javascript_root(&LIST.replace("items = [\"a\"]", "items: string[] = []"));
+    assert_eq!(
+        shape(&empty),
+        "e( ce()c c c ce()c )".replace(' ', ""),
+        "{empty}"
     );
 }
 

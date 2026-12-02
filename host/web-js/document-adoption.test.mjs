@@ -145,28 +145,37 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
   }, {}, {}, how);
 }, 240000);
 
-// A virtualized list's fixed children and its rows carry their regions' anchors as any element's do. The two
-// anchors the runtime keeps around the list's window are in Bun's page; the render host leaves them to the reader's,
-// which makes the window's rows its own and writes their attributes whichever renderer served them.
+// A virtualized list's fixed children and its rows carry their regions' anchors as any element's do, and with fixed
+// children the list keeps an anchor at each end of its window of rows (list.js), where the page serves both: also
+// around a window with no row. The reader's page makes the window's rows its own, and writes their attributes.
 const LIST = `routes nav
   home "/" render=build activate=idle
 
 component Page
   state shown = true
   state items = ["a", "b"]
+  state gone: string[] = []
   view
-    list virtualized=true height=300 appearance="none"
-      if shown
-        text "before"
-      for item in items key=item
-        column
-          if shown
-            text item
-      if shown
-        text "after"
+    column
+      list virtualized=true height=200 appearance="none" testId="rows"
+        if shown
+          text "before"
+        for item in items key=item
+          column
+            if shown
+              text item
+        if shown
+          text "after"
+      list virtualized=true height=200 appearance="none" testId="empty"
+        if shown
+          text "before"
+        for item in gone key=item
+          text item
+        if shown
+          text "after"
 `;
 
-for (const how of ['js', 'rust']) chromeTest(`adopting a virtualized list ${how === 'js' ? "Bun's renderer" : 'the render host'} served makes no region's anchors`, async () => {
+for (const how of ['js', 'rust']) chromeTest(`adopting a virtualized list ${how === 'js' ? "Bun's renderer" : 'the render host'} served makes no anchor`, async () => {
   await renderedPages(LIST, async (_, html, dist) => {
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
       const path = new URL(req.url).pathname;
@@ -179,8 +188,14 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a virtualized list ${how 
       await page.goto(server.url.href);
       await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      const writes = await page.evaluate(() => __writes);
-      expect([how, writes['+<!---->'] ?? 0]).toEqual([how, how === 'rust' ? 2 : 0]);
+      // Each list's children: `c` a region's anchor, `A` and `B` the window's own two, `r` a row, `s` a spacer and
+      // `f` a fixed child.
+      const lists = await page.evaluate(() => ['rows', 'empty'].map(id => {
+        const list = document.querySelector(`[data-testid="${id}"]`), { a, b } = list.$list.fixed;
+        return [...list.childNodes].map(n => n === a ? 'A' : n === b ? 'B' : n.nodeType === 8 ? 'c'
+          : n.getAttribute('role') === 'listitem' ? 'r' : n.hasAttribute('data-exact-list-spacer') ? 's' : 'f').join('').replaceAll('s', '');
+      }));
+      expect([how, (await page.evaluate(() => __writes))['+<!---->'] ?? 0, lists]).toEqual([how, 0, ['cfcArrBcfc', 'cfcABcfc']]);
     } finally { await browser.close(); server.stop(true); }
   }, {}, {}, how);
 }, 240000);

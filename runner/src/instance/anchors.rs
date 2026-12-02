@@ -1,8 +1,10 @@
 //! Where the JavaScript runtime keeps a region's anchors among its parent's
 //! children (`host/web-js/mount.js` `range`, `each`): an empty comment before
-//! and after the nodes of an `if`, `match` or `for`, and around each `for`
-//! row that is anything but one element. A document written for that runtime
-//! carries them, so adopting it makes none (LLP 1048.000 D6).
+//! and after the nodes of an `if`, `match` or `for`, around each `for`
+//! row that is anything but one element, and around the window of a
+//! virtualized list that has fixed children (`list.js` `vl`). A document
+//! written for that runtime carries them, so adopting it makes none (LLP
+//! 1048.000 D6).
 
 use super::*;
 use std::collections::HashMap;
@@ -65,16 +67,18 @@ impl Anchors {
             return;
         };
         // A virtualized list's children are its fixed ones, before and after a window of spacers and row
-        // wrappers. A mounted row is one element in its wrapper. The two anchors list.js keeps around the
-        // window are not counted: the page's reader makes them.
+        // wrappers. A mounted row is one element in its wrapper. With fixed children the list keeps an anchor
+        // at each end of the window (list.js `vl`).
         list.visit_rows(&mut |_, row| self.below(&row.roots));
-        let (lead, trail) = n.children.split_at(list.fixed_split().unwrap_or(0));
-        let mut pending = self.list(lead, 0);
+        let fixed = list.fixed_split();
+        let (lead, trail) = n.children.split_at(fixed.unwrap_or(0));
+        let end = u32::from(fixed.is_some());
+        let mut pending = self.list(lead, 0) + end;
         if let Some(first) = list.window_first().filter(|_| pending > 0) {
             self.before.insert(first, pending);
             pending = 0;
         }
-        pending = self.list(trail, pending);
+        pending = self.list(trail, pending + end);
         if pending > 0 {
             self.after.insert(n.view, pending);
         }
