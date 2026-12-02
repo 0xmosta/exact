@@ -8,16 +8,20 @@
 //!
 //!  (a) runs the Lean expander (`Contract.Expand`, a transcription of
 //!      inline.rs) on the component-level embedding and compares its output
-//!      with Rust's, declaration by declaration and node by node (types
-//!      apart: a child's declarations carry the types the checker gave the
-//!      child standalone, which may be less precise than the expansion's);
+//!      with Rust's, declaration by declaration and node by node, Lean's
+//!      lifted names read as Rust's (`ExpandCheck.structDiff`: Rust names a
+//!      lifted member by the hash of its use's place, Lean by the expansion
+//!      counter), types apart: a child's declarations carry the types the
+//!      checker gave the child standalone, which may be less precise than
+//!      the expansion's;
 //!  (b) runs the component-level semantics (`Contract.CompSem`) on the
 //!      unexpanded file and the flat semantics on Rust's expansion over the
 //!      case's events, the oracle the runner's transcript, and compares the
 //!      observations, omitting commit traces (`ran …`), which the component
 //!      semantics does not emit, and the slots and resources the expansion
-//!      lifted out of children (`slot name#n …`, `resource name#n …`), which
-//!      it keeps per instance, not as the root's.
+//!      lifted out of children (`slot name#<digest> …`,
+//!      `resource name#<digest> …`), which it keeps per instance, not as
+//!      the root's.
 //!
 //! A structural difference is a disagreement between the two expanders; an
 //! observational one is a disagreement between the expansion and the
@@ -133,16 +137,24 @@ fn comparable(lines: &[String], flat: bool) -> Vec<String> {
                 l.strip_prefix(prefix)
                     .and_then(|r: &str| r.split(' ').next())
             };
-            // A lifted resource is `name#n`; the root's placeholder row
-            // `name#else` is the root's own.
-            let lifted_resource = |n: &str| {
-                n.split('#')
-                    .skip(1)
-                    .any(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            // A lifted member's name holds its use's namespace, a SHA-256 in
+            // hexadecimal: `name#h`, and `name#h#else` for a lifted resource's
+            // placeholder row. The root's placeholder row `name#else` is the
+            // root's own.
+            let lifted = |n: &str, row: &str| {
+                n.strip_suffix(row)
+                    .and_then(|n| n.split_once('#'))
+                    .is_some_and(|(base, digest)| {
+                        !base.is_empty()
+                            && digest.len() == 64
+                            && digest
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    })
             };
             !flat
-                || !(name("slot ").is_some_and(|n| n.contains('#'))
-                    || name("resource ").is_some_and(lifted_resource))
+                || !(name("slot ").is_some_and(|n| lifted(n, ""))
+                    || name("resource ").is_some_and(|n| lifted(n, "") || lifted(n, "#else")))
         })
         .collect()
 }
@@ -393,7 +405,7 @@ mod tests {
             "ran then finished ok",
             "ran handler go ok",
             "slot count n3ff0000000000000",
-            "slot local#0 n4000000000000000",
+            "slot local#4cd4f46b8db074e40790b91996ac043b958e1ed527bfa7dbd14cbdb4e62e5335 n4000000000000000",
             "#comp",
             "== tap \"go\"",
             "outcome ok",
@@ -404,18 +416,48 @@ mod tests {
     }
 
     #[test]
-    fn lifted_resources_are_omitted_and_placeholder_rows_kept() {
+    fn lifted_slots_and_resources_are_omitted_and_other_names_kept() {
+        let digest = "4cd4f46b8db074e40790b91996ac043b958e1ed527bfa7dbd14cbdb4e62e5335";
+        let owned = format!("resource got#{digest} \"a\"");
+        let owned_placeholder = format!("resource got#{digest}#else u");
+        let root_placeholder = "resource data#else n0000000000000000";
+        let digits = "resource data#12 u";
+        let upper = format!("resource data#{} u", digest.to_ascii_uppercase());
+        let short = format!("resource data#{} u", &digest[..63]);
+        let long = format!("resource data#{digest}0 u");
+        let unexpected = format!("resource data#{digest}#unexpected u");
+        let twice = format!("resource data#{digest}#else#else u");
+        let unnamed = format!("resource #{digest} u");
+        let slot_placeholder = format!("slot local#{digest}#else u");
+        let kept = [
+            root_placeholder,
+            digits,
+            &upper,
+            &short,
+            &long,
+            &unexpected,
+            &twice,
+            &unnamed,
+            "slot local#1 u",
+            &slot_placeholder,
+        ];
         let agree = [
             "#flat",
-            "resource got#1 \"a\"",
-            "resource data#else n0000000000000000",
+            &owned,
+            &owned_placeholder,
+            root_placeholder,
             "#comp",
-            "resource data#else n0000000000000000",
+            root_placeholder,
         ]
         .map(str::to_string);
         assert!(matches!(verdict(&agree).0, Verdict::Agree));
-        let differ = ["#flat", "resource data#else u", "#comp"].map(str::to_string);
-        assert!(matches!(verdict(&differ).0, Verdict::Diverge { .. }));
+        for line in kept {
+            let differ = ["#flat", line, "#comp"].map(str::to_string);
+            assert!(
+                matches!(verdict(&differ).0, Verdict::Diverge { .. }),
+                "{line}"
+            );
+        }
     }
 
     #[test]

@@ -1,10 +1,13 @@
 /-
 Component expansion in Lean, mirroring `contract_syntax::inline`
 (contract/syntax/src/inline.rs, inline/subst.rs, inline/derives.rs,
-inline/calls.rs) step for step, names and numbering included, so that
-`difftest expansion` can compare its output with the Rust expander's
-structurally and `Contract.ExpandProof` can relate it to the
-component-level semantics (`Contract.CompSem`).
+inline/calls.rs) step for step, names and numbering included except a use's
+namespace, so that `difftest expansion` can compare its output with the
+Rust expander's structurally and `Contract.ExpandProof` can relate it to the
+component-level semantics (`Contract.CompSem`). A use's lifted members
+carry the expansion counter (`lifted`), where Rust writes the hash of the
+use's place; `difftest expansion` reads the one as the other
+(`ExpandCheck.structDiff`).
 
   * `Subst`: capture-avoiding substitution (subst.rs): a binder whose name
     a replacement mentions is renamed `x@k`.

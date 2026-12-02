@@ -826,16 +826,19 @@ def cdispatch (p : CProgram) (o : Oracle) (c : CConfig) (target : String) (event
         (c, .refused (.unsupported s!"a payload for a `{n.control.getD ""}` control")) else
       callHandler p o c h payload.toList
 
+/-- The timer `isDue` holds for that fires first (`Timer.precedes`), with its index. -/
+private def cdueTimer (timers : List Timer) (isDue : Timer → Bool) : Option (Timer × Nat) :=
+  timers.zipIdx.foldl (fun best (tm, i) =>
+    if isDue tm then
+      match best with
+      | .none => some (tm, i)
+      | .some (b, _) => if tm.precedes b then some (tm, i) else best
+    else best) none
+
 /-- `Contract.advance`, with the root's actions run as above. -/
 def cadvance (p : CProgram) (o : Oracle) (c : CConfig) (t : F64)
     (applyChanges : Bool := false) : CConfig × Outcome :=
-  let due (c : CConfig) : Option (Timer × Nat) :=
-    (c.timers.zipIdx).foldl (fun best (tm, i) =>
-      if tm.next ≤ t then
-        match best with
-        | .none => Option.some (tm, i)
-        | .some (b, j) => if tm.precedes b then Option.some (tm, i) else Option.some (b, j)
-      else best) Option.none
+  let due (c : CConfig) := cdueTimer c.timers (·.next ≤ t)
   let pick (c : CConfig) : Option (String × F64 × String) :=
     match dueThen (rootProgram p) c.armed t, due c with
     | .some (m, w, a), .some (tm, _) => if w ≤ tm.next then Option.some (m, w, a) else Option.none
@@ -871,6 +874,37 @@ def cadvance (p : CProgram) (o : Oracle) (c : CConfig) (t : F64)
         | (c, .refused e) => resumeRefused applyChanges c e (go n)
         | (c, out@(.poisoned _)) => (c, out)
   if t < c.now then (c, .ok) else go timerFireLimit c
+
+/-- `Observe.land`, with the root's actions run as above: the root's armed
+`then`s at the current clock, each its own commit, and a change task due by
+now only as the landing's one commit. -/
+def cland (p : CProgram) (o : Oracle) (c : CConfig) : CConfig × Outcome :=
+  let rp := rootProgram p
+  let pending (c : CConfig) :=
+    let timer := cdueTimer c.timers (fun tm => tm.change && tm.next ≤ c.now)
+    let continuation := (dueThen rp c.armed c.now).filter fun (_, w, _) =>
+      timer.all fun (tm, _) => w ≤ tm.next
+    (continuation, timer)
+  let rec go : Nat → CConfig → CConfig × Outcome
+    | 0, c =>
+      if (pending c).1.isNone then (c, .ok)
+      else (c, .refused (.refused "too many timer fires"))
+    | n + 1, c =>
+      if c.poisoned then (c, .refused (.refused "poisoned")) else
+      let (continuation, timer) := pending c
+      match continuation, timer with
+      | .some (m, _, a), _ =>
+        let c := { c with armed := c.armed.filter (·.1 != m) }
+        match crunAction p o c .root a [] with
+        | (c, .ok) => go n c
+        | (c, out) => (c, out)
+      | .none, .some (tm, i) =>
+        if n + 1 < timerFireLimit then (c, .ok) else
+        let c := { c with timers := c.timers.set i tm.fired,
+                          now := if tm.next < c.now then c.now else tm.next }
+        crunAction p o c .root tm.action []
+      | .none, .none => (c, .ok)
+  go timerFireLimit c
 
 /-! ## Observation -/
 
@@ -974,7 +1008,7 @@ def crun (p : CProgram) (o : Oracle) (events : List Observe.ScriptEvent) : List 
       | .keyPress target key _ down up, _ => ckeyPress p o c target key down up
       | .answerSource source _ _, _ => csourceChanged p o c source
       | _, some event => cstep p o c event
-      | _, none => (c, Outcome.ok)
+      | _, none => cland p o c
     acc := acc ++ Observe.lines rp e.label c'.toConfig out before
     c := c'
     match out with

@@ -5,7 +5,8 @@ embedding `contract lean` emits), structurally; and the component-level
 semantics against the flat semantics, by observation.
 
 Structure is compared declaration by declaration and node by node, through
-`repr`. Types are compared apart: a child's states and parameters carry
+`repr`, with Lean's lifted names read as Rust's (`structDiff`). Types are
+compared apart: a child's states and parameters carry
 the types the checker gave the child standalone, the flat embedding the
 types it inferred in the expansion, which may be more precise. A lifted
 type that differs is a difference, except a curried argument's hidden
@@ -44,19 +45,221 @@ def firstDiffBy {α} [Repr α] (same : α → α → Bool) (what : String) (xs y
 def firstDiff {α} [Repr α] (what : String) (xs ys : List α) : Option String :=
   firstDiffBy (fun x y => reprStr x == reprStr y) what xs ys
 
+/-- A lifted member's name `x#ns` as its member and its use's namespace. -/
+private def lifted? (name : String) : Option (String × String) :=
+  match name.splitOn "#" with
+  | [x, ns] => if x.isEmpty || ns.isEmpty then none else some (x, ns)
+  | _ => none
+
+/-- Each use's number in Lean's expansion with its digest in Rust's, read
+from the declarations the two hold at the same index: where Lean's is a
+lifted member's, `x#n`, Rust's must be one too, `y#h`, `h` 64 lowercase hex
+digits. A number paired with two digests, or a digest with two numbers, is
+an error. -/
+private def namespaceRenaming (l r : Program) : Except String (List (String × String)) := do
+  let pairs {α} (name : α → String) (ls rs : List α) : List (String × String) :=
+    (ls.zip rs).map fun (a, b) => (name a, name b)
+  let names := pairs StateDecl.name l.states r.states ++ pairs ActionDecl.name l.actions r.actions ++
+    pairs ResourceDecl.name l.resources r.resources ++ pairs MutationDecl.name l.mutations r.mutations ++
+    pairs TaskDecl.name l.tasks r.tasks
+  let mut namespaces : List (String × String) := []
+  for (leanName, rustName) in names do
+    let some (_, n) := (lifted? leanName).filter (·.2.toList.all Char.isDigit) | continue
+    let digest (h : String) := h.length == 64 && h.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
+    let some (_, h) := (lifted? rustName).filter (digest ·.2)
+      | throw s!"lifted names: lean {leanName}, rust {rustName} carries no use's digest"
+    if let some (number, digest) := namespaces.find? fun (number, digest) => number == n || digest == h then
+      if digest != h || number != n then
+        throw s!"namespace conflict at lean {leanName}, rust {rustName}: rust #{digest} is paired with lean #{number}"
+    else
+      namespaces := (n, h) :: namespaces
+  return namespaces
+
+/-- `x#n` as `x#h` where `n` is paired with `h`; any other name unchanged. -/
+private def renameNamespace (namespaces : List (String × String)) (name : String) : String :=
+  match lifted? name with
+  | some (x, n) => ((namespaces.lookup n).map (x ++ "#" ++ ·)).getD name
+  | none => name
+
+/-- `e` with `name` applied wherever a declaration is named: a string
+literal is data. -/
+private partial def renameExpr (name : String → String) : Expr → Expr
+  | e@(.num _) | e@(.str _) | e@(.bool _) | e@.none => e
+  | .list items => .list (items.map (renameExpr name))
+  | .some e => .some (renameExpr name e)
+  | .template parts => .template (parts.map (renameExpr name))
+  | .var n => .var (name n)
+  | .member e field => .member (renameExpr name e) field
+  | .call head args => .call (name head) (args.map (renameExpr name))
+  | .record shape base fields =>
+    .record shape (base.map (renameExpr name)) (fields.map fun (field, e) => (field, renameExpr name e))
+  | .unary op e => .unary op (renameExpr name e)
+  | .binary op a b => .binary op (renameExpr name a) (renameExpr name b)
+  | .ternary c a b => .ternary (renameExpr name c) (renameExpr name a) (renameExpr name b)
+  | .matchOpt subject x a b => .matchOpt (renameExpr name subject) x (renameExpr name a) (renameExpr name b)
+  | .arrow params body => .arrow params (renameExpr name body)
+  | .letE x value body => .letE x (renameExpr name value) (renameExpr name body)
+  | .named n e => .named n (renameExpr name e)
+  | .typed e ty => .typed (renameExpr name e) ty
+
+private partial def renameStmt (name : String → String) : Stmt → Stmt
+  | .letS x e => .letS x (renameExpr name e)
+  | .assign target e => .assign (name target) (renameExpr name e)
+  | .command command args => .command command (args.map (renameExpr name))
+  | .send target source args => .send (name target) source (args.map (renameExpr name))
+  | .refresh target => .refresh (name target)
+  | .ifS c a b => .ifS (renameExpr name c) (a.map (renameStmt name)) (b.map (renameStmt name))
+  | .matchS subject x a b =>
+    .matchS (renameExpr name subject) x (a.map (renameStmt name)) (b.map (renameStmt name))
+  | .call action args => .call (name action) (args.map (renameExpr name))
+
+private partial def renameNode (name : String → String) : Node → Node
+  | .element tag pos props handlers children =>
+    .element tag (pos.map (renameExpr name)) (props.map fun (prop, e) => (prop, renameExpr name e))
+      (handlers.map fun (event, action, args) => (event, name action, args.map (renameExpr name)))
+      (children.map (renameNode name))
+  | .when tag c a b => .when tag (renameExpr name c) (a.map (renameNode name)) (b.map (renameNode name))
+  | .each tag x index list key body =>
+    .each tag x index (renameExpr name list) (renameExpr name key) (body.map (renameNode name))
+  | .matchN tag subject x a b =>
+    .matchN tag (renameExpr name subject) x (a.map (renameNode name)) (b.map (renameNode name))
+
 /-- The first structural difference between the Lean expansion `l` and the
-Rust one `r`, types aside. -/
+Rust one `r`, types aside. Rust names a use's lifted members `x#h`, `h`
+the SHA-256 of the use's place in hexadecimal (inline/use_node.rs), which
+keeps a slot with its owner across a plan replacement; the semantics models
+no replacement, and `Expand.lifted` writes the expansion counter, `x#n`. So
+each of Lean's names and references `x#n` is read as `x#h` (`namespaceRenaming`)
+before the `repr`s are compared, and Rust's side is compared as written: a
+lifted name agrees only where both expansions name the same member of
+paired uses. The report shows each expander's own spelling. -/
 def structDiff (l r : Program) : Option String :=
-  firstDiff "states" (l.states.map StateDecl.untyped) (r.states.map StateDecl.untyped) <|>
-  firstDiff "derives" l.derives r.derives <|>
-  firstDiff "resources" l.resources r.resources <|>
-  firstDiff "mutations" l.mutations r.mutations <|>
-  firstDiff "actions" (l.actions.map ActionDecl.untyped) (r.actions.map ActionDecl.untyped) <|>
-  firstDiff "tasks" l.tasks r.tasks <|>
-  firstDiff "view" l.view r.view <|>
-  firstDiff "fns" l.fns r.fns <|>
-  firstDiff "routes" l.routes r.routes <|>
-  (if reprStr l.router == reprStr r.router then .none else .some "router")
+  match namespaceRenaming l r with
+  | .error e => some e
+  | .ok namespaces =>
+    let name := renameNamespace namespaces
+    let expr := renameExpr name
+    let diff {α} [Repr α] (rename : α → α) :=
+      firstDiffBy (fun x y => reprStr (rename x) == reprStr y)
+    diff (fun (s : StateDecl) => { s with name := name s.name, init := expr s.init })
+      "states" (l.states.map StateDecl.untyped) (r.states.map StateDecl.untyped) <|>
+    firstDiff "derives" l.derives r.derives <|>
+    diff (fun (r : ResourceDecl) => { r with
+      name := name r.name
+      args := r.args.map expr
+      gate := r.gate.map expr
+      each := r.each.map fun e => { e with list := expr e.list, key := e.key.map expr } })
+      "resources" l.resources r.resources <|>
+    diff (fun (m : MutationDecl) => { m with
+      name := name m.name
+      refreshes := m.refreshes.map name
+      andThen := m.andThen.map name
+      thenArgs := m.thenArgs.map expr }) "mutations" l.mutations r.mutations <|>
+    diff (fun (a : ActionDecl) => { a with name := name a.name, body := a.body.map (renameStmt name) })
+      "actions" (l.actions.map ActionDecl.untyped) (r.actions.map ActionDecl.untyped) <|>
+    diff (fun (t : TaskDecl) => { t with
+      name := name t.name
+      action := name t.action
+      ms := expr t.ms
+      args := t.args.map expr
+      gate := t.gate.map expr
+      key := t.key.map expr }) "tasks" l.tasks r.tasks <|>
+    diff (renameNode name) "view" l.view r.view <|>
+    firstDiff "fns" l.fns r.fns <|>
+    firstDiff "routes" l.routes r.routes <|>
+    (if reprStr l.router == reprStr r.router then .none else .some "router")
+
+private def digestA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+private def digestB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+private def liftedView (state resource color : String) : List Node :=
+  [.element "text" [.var ("count#" ++ state), .var ("data#" ++ resource)]
+    [("color", .str color)] [] []]
+
+private def liftedNames (a b : String) : Program :=
+  { states := [{ name := "count#" ++ a, ty := .number, init := .num 0 }],
+    resources := [{ name := "data#" ++ b, ty := .number, source := "fetch", args := [] }],
+    view := liftedView a b "#ff0000" }
+
+#guard (structDiff (liftedNames "1" "12") (liftedNames digestA digestB)).isNone
+
+#guard ((structDiff (liftedNames "1" "12") (liftedNames digestA digestA)).getD "").startsWith
+  ("namespace conflict at lean data#12, rust data#" ++ digestA)
+#guard ((structDiff (liftedNames "1" "1") (liftedNames digestA digestB)).getD "").startsWith
+  ("namespace conflict at lean data#1, rust data#" ++ digestB)
+
+#guard
+  let r := liftedNames digestA digestB
+  let view := liftedView digestB digestB "#ff0000"
+  ((structDiff (liftedNames "1" "12") { r with view }).getD "").startsWith "view[0]"
+
+#guard
+  let r := liftedNames digestA digestB
+  let states := r.states.map fun s => { s with name := "total#" ++ digestA }
+  ((structDiff (liftedNames "1" "12") { r with states }).getD "").startsWith "states[0]"
+
+#guard
+  let r := liftedNames digestA digestB
+  let view := liftedView digestA digestB "#00ff00"
+  ((structDiff (liftedNames "1" "12") { r with view }).getD "").startsWith "view[0]"
+
+#guard
+  let r := liftedNames digestA digestB
+  let view := liftedView "1" digestB "#ff0000"
+  ((structDiff (liftedNames "1" "12") { r with view }).getD "").startsWith "view[0]"
+
+#guard ((structDiff (liftedNames "1" "12") (liftedNames "1" "12")).getD "").startsWith
+  "lifted names: lean count#1, rust count#1 "
+
+private def receipt (suffix literal : String) : Program :=
+  { states := [{ name := "count#" ++ suffix, ty := .number, init := .num 0 }],
+    view := [.element "text" [.str literal] [] [] []] }
+
+#guard ((structDiff (receipt "1" "receipt#1")
+  (receipt digestA ("receipt#" ++ digestA))).getD "").startsWith "view[0]"
+
+#guard
+  let literal := "receipt#" ++ digestA
+  (structDiff (receipt "1" literal) (receipt digestA literal)).isNone
+
+#guard
+  let l := liftedNames "1" "12"
+  let r := liftedNames digestA digestB
+  let l := { l with view := liftedView "12" "12" "#ff0000" }
+  let r := { r with view := liftedView (digestA ++ "2") digestB "#ff0000" }
+  ((structDiff l r).getD "").startsWith "view[0]"
+
+-- Every place a lifted name stands, beside a view binder and a hidden
+-- parameter of the same use, which keep their spelling.
+private def liftedMembers (ns : String) : Program :=
+  let x := fun (member : String) => member ++ "#" ++ ns
+  { states := [{ name := x "count", ty := .number, init := .var (x "count") }],
+    resources := [{ name := x "data", ty := .number, source := "fetch", args := [.var (x "count")],
+                    gate := some (.var (x "count")) }],
+    mutations := [{ name := x "save", ty := .bool, refreshes := [x "data"], andThen := some (x "bump"),
+                    thenArgs := [.var (x "count")] }],
+    actions := [
+      { name := x "bump", params := [("@capture:1:0", .unknown)],
+        body := [.assign (x "count") (.call (x "data") []), .send (x "save") "write" [.var (x "count")],
+                 .refresh (x "data")] },
+      { name := "run", params := [], body := [.call (x "bump") [.var "row#view1"]] }],
+    tasks := [{ name := x "tick", kind := .every, ms := .var (x "count"), action := x "bump",
+                args := [.var (x "count")] }],
+    view := [.element "button" [.var "row#view1"] [] [("press", x "bump", [.var (x "count")])] []] }
+
+#guard (structDiff (liftedMembers "1") (liftedMembers digestA)).isNone
+
+-- The spelling the Lean expander gives a child's source-backed placeholder
+-- row is not Rust's, and stays a difference.
+private def answerResources (answer placeholder : String) : Program :=
+  { resources := [
+      { name := answer, ty := .string, source := "fetchValue", args := [] },
+      { name := placeholder, ty := .string, source := "fallback", args := [] }] }
+
+#guard
+  let l := answerResources "answer#1" "answer#else#1"
+  let r := answerResources ("answer#" ++ digestA) ("answer#" ++ digestA ++ "#else")
+  ((structDiff l r).getD "").startsWith "resources[1]"
 
 /-- A curried argument's hidden parameter, `@capture:n:aI:J` (a prop's or an
 inject's is `@capture:n:i`). -/
@@ -157,6 +360,44 @@ private def typingProgram (events : List String) : CProgram :=
   | (c, .ok) => (lookup "text" c.slots).any (Value.same (.str "changed"))
   | _ => false
 
+private def rootContinuation : CProgram :=
+  { root := {
+      name := "App",
+      states := [{ name := "landed", ty := .bool, init := .bool false }],
+      mutations := [{ name := "ack", ty := .bool, andThen := some "finish" }],
+      actions := [
+        { name := "send", params := [], body := [.send "ack" "ping" []] },
+        { name := "finish", params := [], body := [.assign "landed" (.bool true)] }],
+      view := [.element "button" [.str "Send"] [("testId", .str "send")] [("press", "send", [])] []] } }
+
+#guard
+  let o : Oracle := { answers := [("ping", [], .bool true)] }
+  let lines := CompSem.crun rootContinuation o [.tap "send", .land]
+  (lines.filter fun line => line.startsWith "== " || line.startsWith "slot landed ") ==
+    ["== boot", "slot landed false", "== tap \"send\"", "slot landed false", "== land", "slot landed true"]
+
+-- A `then` and a change task both due now: one landing runs the `then` and
+-- leaves the change task to the next.
+#guard
+  let root := rootContinuation.root
+  let p : CProgram := { root := { root with
+    states := root.states ++ [{ name := "followed", ty := .bool, init := .bool false }],
+    actions := root.actions ++ [{ name := "follow", params := [], body := [.assign "followed" (.bool true)] }],
+    tasks := [{ name := "follow", kind := .change, ms := .num 0, action := "follow" }] } }
+  let o : Oracle := { answers := [("ping", [], .bool true)] }
+  let read (c : CompSem.CConfig) name := (lookup name c.slots).any (Value.same (.bool true))
+  let (c, _) := CompSem.cboot p o
+  match CompSem.crunAction p o c .root "send" [] with
+  | (c, .ok) =>
+    match CompSem.cland p o c with
+    | (c, .ok) =>
+      read c "landed" && !read c "followed" &&
+      match CompSem.cland p o c with
+      | (c, .ok) => read c "followed"
+      | _ => false
+    | _ => false
+  | _ => false
+
 -- A clock step past a change task and a later timer stops after the change,
 -- at its time, as `advance` and the runner do; the next step fires the
 -- timer. The compiler gives every change task a key, which `cboot` refuses,
@@ -184,6 +425,29 @@ private def changeThenTimer : CProgram :=
     match CompSem.cadvance p {} c 100 with
     | (c, .ok) => read c "fired" && c.now == 100
     | _ => false
+  | _ => false
+
+#guard
+  let p := changeThenTimer
+  let (c, _) := CompSem.cboot p {}
+  match CompSem.cland p {} c with
+  | (c, .ok) =>
+    (lookup "followed" c.slots).any (Value.same (.bool true)) &&
+    (lookup "fired" c.slots).any (Value.same (.bool false)) && c.now == 0
+  | _ => false
+
+#guard
+  let root := changeThenTimer.root
+  let tasks := root.tasks.filterMap fun t =>
+    if t.kind == .after then some { t with ms := .num 0 } else none
+  let p := { changeThenTimer with root := { root with tasks } }
+  match CompSem.cboot p {} with
+  | (c, .ok) =>
+    match CompSem.cland p {} c, CompSem.cadvance p {} c c.now with
+    | (landed, .ok), (advanced, .ok) =>
+      (lookup "fired" landed.slots).any (Value.same (.bool false)) &&
+      (lookup "fired" advanced.slots).any (Value.same (.bool true))
+    | _, _ => false
   | _ => false
 
 -- Two timers due at once, the `wait=idle` one declared first: the other

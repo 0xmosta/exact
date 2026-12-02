@@ -151,15 +151,18 @@ without any successful `ran` line gets the same diagnostic. An extra receipt alo
 is counted; a differing configuration is a divergence named with the marker.
 
 `land` drains armed `then`s and queued sends at the current clock, without firing
-a timer, even one due exactly now. It is `Runner::land_then` on the runner and
-`Observe.land` in Lean. An authored `clock data` emits it; an authored `tap` or
+a timer, even one due exactly now; a change task due by now runs as the
+landing's only commit when no `then` or queued send is due by its time. It is
+`Runner::land_then` on the runner, `Observe.land` in Lean and `CompSem.cland`
+in the component-level semantics. An authored `clock data` emits it; an authored `tap` or
 `type`, and each explore tap, emits its input followed by `land`. Expectations
 read the observation after that pair and its automatic clock advances. `after
 "a"` reads the landing with `old` from before the input and commands from both
 steps; `old` is the configuration the handler met, after any `due` step. A refused
 handler, another commit beside it, or an untraced commit makes the pair counted
-only. Its landing is not an `after clock` step. A timer due exactly now
-stands after `land` and fires at the next dispatch, in that dispatch's `due` step.
+only. Its landing is not an `after clock` step. A timer due exactly now, other
+than that change task, stands after `land` and fires at the next dispatch, in
+that dispatch's `due` step.
 A primitive `clock +0` still fires due timers as well as continuations.
 
 The device runner (`scripts/agent-test.mjs`, `testMutationClock`) advances one
@@ -768,7 +771,8 @@ requests (`csettleOwned`, as the flat `settleOwned` below), held in the
 instance's store beside its states.
 
 **The expander** (`Contract.Expand`) transcribes inline.rs and its
-submodules step for step, numbering and spelling included: capture-avoiding
+submodules step for step, numbering and spelling included except a use's
+namespace (below): capture-avoiding
 substitution renaming a binder `x@k` when a replacement mentions it, view
 binders `x#viewN` (0 for the root), derive resolution (freshened binders
 `x@bk`, a dependency read twice on every path bound once by a `let`), lifted
@@ -784,6 +788,10 @@ Their value reads and refresh targets are renamed; same-named function calls
 keep their heads. Style names, surface names and positional syntax words stay
 unchanged; only a conditional `class`'s condition and a surface's arguments
 are substituted.
+The `n` of a lifted member is the expansion counter, where Rust writes the
+SHA-256 of the use's place (`x#<digest>`, inline/use_node.rs), which keeps a
+slot with its owner across a plan replacement. The semantics models no
+replacement.
 
 **`difftest expansion`** checks the real expander on each program:
 
@@ -797,16 +805,21 @@ cargo run -p contract-difftest -- expansion --seed 1 --count 500     # generated
 Rust's expansion (the flat embedding of the expansion the plan compiler
 makes, `contract::lean::lean_plain`: its uses' arguments not ascribed as
 `contract lean`'s are for the checker), declaration by declaration and node
-by node, types apart (a lifted type that differs is reported, not failed:
+by node, with Lean's lifted names read as Rust's, types apart (a lifted type
+that differs is reported, not failed:
 a child's declarations carry the standalone checker's types; a curried
 argument's hidden parameter, `?` in both expansions until the checker types
-it from its handler, need only be at least the expansion's, `Ty.le`); (b) the
-component-level semantics of the unexpanded file against the flat
+it from its handler, need only be at least the expansion's, `Ty.le`). The
+declarations at the same index pair each of Lean's use numbers with one of
+Rust's digests: a lifted declaration of Lean's that meets no digest, a
+number paired with two digests and a digest paired with two numbers are
+differences. Only names are renamed, so a string literal is compared as
+written. (b) The component-level semantics of the unexpanded file against the flat
 semantics of Rust's expansion over the case's script, the oracle the
 runner's transcript. It compares outcomes and configurations, omitting commit
 traces (`ran …`), which the component-level semantics does not emit, and the
-slots and resources the expansion lifts out of children (`slot name#n …`,
-`resource name#n …`), which it keeps per instance. A disagreement is kept under
+slots and resources the expansion lifts out of children (`slot name#<digest> …`,
+`resource name#<digest> …`), which it keeps per instance. A disagreement is kept under
 `target/difftest/expansion/`, its script shrunk.
 
 **What is proved** (no `sorry`, no axioms beyond Lean's own):
