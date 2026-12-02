@@ -572,12 +572,17 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
   if (hostedOnly.length || hingeOnly.length) {
     const ax = ['com.apple.Accessibility', 'ApplicationAccessibilityEnabled'];
     const { markHostedAccessibility, withAccessibilityLock } = await import('./touches.mjs');
+    // What `defaults` says of a key or a domain that is not there
+    const unset = /Could not find key|does not exist|Domain \S+ not found/;
+    const said = result => result.stderr?.trim() || result.error?.message || result.signal || `exit ${result.status}`;
     let before, unmark;
     try {
       run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
       await withAccessibilityLock(udid, () => {
         before = read('xcrun', ['simctl', 'spawn', udid, 'defaults', 'read', ...ax]);
         if (before.status === 0 && before.stdout.trim() === '1') return;
+        // Any other failure is not an unset key: the restore would delete a setting nobody read
+        if (before.status !== 0 && !unset.test(before.stderr)) throw new Error(`simulator ${udid}'s ${ax[1]} could not be read: ${said(before)}`);
         unmark = markHostedAccessibility(udid, before.status === 0 ? '0' : undefined);
         run('xcrun', ['simctl', 'spawn', udid, 'defaults', 'write', ...ax, '-bool', 'true']);
       });
@@ -606,9 +611,17 @@ export async function iosTestRuns({ pkg, derived, destination, udid, deviceType,
         const restore = () => {
           const release = unmark;
           unmark = null;
-          try { read('xcrun', ['simctl', 'spawn', udid, 'defaults', ...(before.status === 0 ? ['write', ...ax, '-bool', 'false'] : ['delete', ...ax])]); }
-          catch (error) { failures.push(error); }
-          finally { release(); }
+          const put = before.status === 0 ? ['write', ...ax, '-bool', 'false'] : ['delete', ...ax];
+          try {
+            // A parallel run's xcodebuild shuts the simulator down, and `defaults` runs only in a booted one.
+            // build.mjs shuts down a simulator it booted once the runs end
+            run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
+            const restored = read('xcrun', ['simctl', 'spawn', udid, 'defaults', ...put]);
+            // A key deleted during the runs is already as wanted
+            if (restored.status !== 0 && !(put[0] === 'delete' && unset.test(restored.stderr))) throw new Error(said(restored));
+          } catch (error) {
+            failures.push(new Error(`simulator ${udid}'s ${ax[1]} could not be restored (${error.message}); while it is on, every app launched there loads UIKit's accessibility runtime. Boot the simulator and run \`xcrun simctl spawn ${udid} defaults ${put.join(' ')}\``, { cause: error }));
+          } finally { release(); }
         };
         try { await withAccessibilityLock(udid, restore); }
         catch (error) {

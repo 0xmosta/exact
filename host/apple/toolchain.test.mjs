@@ -536,24 +536,40 @@ async function iosRunsFixture(body) {
   }
 }
 
-for (const [prior, bootFails, busy] of [['1', false], ['0', false], [null, false], ['1', true], [null, false, true]]) test(`hosted accessibility preserves ${prior ?? 'an absent setting'} when ${busy ? 'the display is busy during cleanup' : bootFails ? 'simulator boot fails' : 'simulator boot succeeds'}`, () => iosRunsFixture(async ({ root, options }) => {
+// The hosted run's xcodebuild shuts the simulator down, as a parallel run does to test on clones, and `defaults`
+// answers as simctl does: only in a booted simulator, and with an error for a key that is not there.
+for (const [prior, fault, name] of [
+  ['1', null, 'stays on when it was on'],
+  ['0', null, 'is turned off again in the simulator the run shut down'],
+  [null, null, 'is deleted again in the simulator the run shut down'],
+  [null, 'busy', 'is deleted again while the display is busy'],
+  [null, 'gone', 'deleted during the run is no failure'],
+  ['1', 'boot', 'is not read when the simulator does not boot'],
+  ['0', 'read', 'is not changed when it cannot be read'],
+  [null, 'restore boot', 'not restored is reported when the simulator does not boot for it'],
+  ['0', 'restore', 'not restored is reported when defaults fails'],
+]) test(`hosted accessibility ${name}`, () => iosRunsFixture(async ({ root, options }) => {
   writeFileSync(resolve(options.pkg, 'tests/ExactKitTests/FixtureTests.swift'), `class FixtureTests: XCTestCase {
     func testHosted() { throw missing("accessibility", "UIKit") }
   }`);
-  const setting = resolve(root, 'setting'), eventsFile = resolve(root, 'events');
+  const setting = resolve(root, 'setting'), eventsFile = resolve(root, 'events'), booted = resolve(root, 'booted');
   if (prior !== null) writeFileSync(setting, `${prior}\n`);
   writeFileSync(eventsFile, '');
   writeFileSync(resolve(root, 'xcrun'), [
     '#!/bin/sh',
     'fixture=${0%/*}',
+    '[ "$4" = defaults ] || exit 0',
+    'if [ ! -f "$fixture/booted" ]; then echo "Process spawn via launchd failed because device is not booted." >&2; exit 149; fi',
     'printf "%s\\n" "$5" >> "$fixture/events"',
+    'if [ "$5" != read ] && [ -f "$fixture/refused" ]; then echo "defaults refused" >&2; exit 1; fi',
     'case "$5" in',
-    '  read) [ -f "$fixture/booted" ] && cat "$fixture/setting" ;;',
     '  write) if [ "$9" = "true" ]; then echo 1; else echo 0; fi > "$fixture/setting" ;;',
-    '  delete) rm -f "$fixture/setting" ;;',
+    '  *) if [ ! -f "$fixture/setting" ]; then echo "Error: Could not find key \'ApplicationAccessibilityEnabled\' in domain \'com.apple.Accessibility\'." >&2; exit 1; fi',
+    '    if [ "$5" = read ]; then cat "$fixture/setting"; else rm "$fixture/setting"; fi ;;',
     'esac',
   ].join('\n'));
   const bootFailure = new Error('simulator boot failed'), ran = [];
+  const bootFails = fault === 'boot', busy = fault === 'busy', unread = bootFails || fault === 'read', unrestored = fault === 'restore boot' || fault === 'restore';
   let reported, lock;
   if (busy) {
     const touches = await import('./touches.mjs'), acquire = touches.withAccessibilityLock;
@@ -565,8 +581,8 @@ for (const [prior, bootFails, busy] of [['1', false], ['0', false], [null, false
   try {
     await iosTestRuns({ ...options, run: (command, args) => {
       if (args[1] === 'bootstatus') {
-        if (bootFails) throw bootFailure;
-        writeFileSync(resolve(root, 'booted'), '');
+        if (bootFails || (fault === 'restore boot' && ran.includes('hosted'))) throw bootFailure;
+        if (fault !== 'read') writeFileSync(booted, '');
       } else if (args[3] === 'defaults') {
         const result = spawnSync(command, args, { encoding: 'utf8' });
         expect(result.status, result.stderr).toBe(0);
@@ -576,26 +592,34 @@ for (const [prior, bootFails, busy] of [['1', false], ['0', false], [null, false
       if (args.includes('-only-testing:ExactKitTests/FixtureTests/testHosted')) {
         ran.push('hosted');
         expect(readFileSync(setting, 'utf8').trim()).toBe('1');
+        rmSync(booted);
+        if (fault === 'restore') writeFileSync(resolve(root, 'refused'), '');
+        if (fault === 'gone') rmSync(setting);
       } else if (args.includes('-only-testing:ExactKitTests/Canvas2DGpuStressTests')) ran.push('gpu');
     } });
   } catch (error) { reported = error; }
   finally { lock?.mockRestore(); }
-  expect(ran).toEqual(bootFails ? ['gpu'] : ['hosted', 'gpu']);
-  expect(reported).toBe(bootFails ? bootFailure : undefined);
+  expect(ran).toEqual(unread ? ['gpu'] : ['hosted', 'gpu']);
+  if (bootFails) expect(reported).toBe(bootFailure);
+  else if (fault === 'read') expect(reported.message).toBe(`simulator ${options.udid}'s ApplicationAccessibilityEnabled could not be read: Process spawn via launchd failed because device is not booted.`);
+  else if (unrestored) {
+    expect(reported.message).toBe(`simulator ${options.udid}'s ApplicationAccessibilityEnabled could not be restored (${fault === 'restore' ? 'defaults refused' : 'simulator boot failed'}); while it is on, every app launched there loads UIKit's accessibility runtime. `
+      + `Boot the simulator and run \`xcrun simctl spawn ${options.udid} defaults ${prior === null ? 'delete com.apple.Accessibility ApplicationAccessibilityEnabled' : 'write com.apple.Accessibility ApplicationAccessibilityEnabled -bool false'}\``);
+  } else expect(reported).toBeUndefined();
   expect(readFileSync(eventsFile, 'utf8').trim().split('\n').filter(Boolean))
-    .toEqual(bootFails ? [] : prior === '1' ? ['read'] : ['read', 'write', prior === null ? 'delete' : 'write']);
-  expect(existsSync(setting) ? readFileSync(setting, 'utf8').trim() : null).toBe(prior);
+    .toEqual(unread ? [] : prior === '1' ? ['read'] : fault === 'restore boot' ? ['read', 'write'] : ['read', 'write', prior === null ? 'delete' : 'write']);
+  expect(existsSync(setting) ? readFileSync(setting, 'utf8').trim() : null).toBe(unrestored ? '1' : prior);
 }));
 
 for (const [name, deviceType, only, failure, expected] of [
-  ['opens and closes around the serial run', 'iPhone-Duo', null, null, ['bare', 'boot', 'accessibility', 'hosted', 'boot', 180, 'hinge', 0, 'boot', 'touch', 'gpu']],
-  ['closes after a failed test and reports a failed close', 'iPhone-Duo', null, 'test and close', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 180, 'hinge', 0, 'boot', 'touch', 'gpu']],
-  ['reports a failed open', 'iPhone-Duo', null, 'open', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 180, 0, 'boot', 'touch', 'gpu']],
-  ['leaves the hinge as it is while the display is busy', 'iPhone-Duo', null, 'busy', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'boot', 'touch', 'gpu']],
-  ['folds nothing when the simulator does not boot again', 'iPhone-Duo', null, 'boot', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'boot', 'touch', 'gpu']],
-  ['keeps hinge tests hosted on an iPhone without a hinge', 'iPhone-18-Pro', null, null, ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'touch', 'gpu']],
-  ['skips the hinge run when --only selects other tests', 'iPhone-Duo', ['FixtureTests'], null, ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'touch']],
-  ['enables accessibility when --only selects hinge tests alone', 'iPhone-Duo', ['HingeTests'], null, ['bare', 'boot', 'accessibility', 180, 'hinge', 0]],
+  ['opens and closes around the serial run', 'iPhone-Duo', null, null, ['bare', 'boot', 'accessibility', 'hosted', 'boot', 180, 'hinge', 0, 'boot', 'boot', 'touch', 'gpu']],
+  ['closes after a failed test and reports a failed close', 'iPhone-Duo', null, 'test and close', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 180, 'hinge', 0, 'boot', 'boot', 'touch', 'gpu']],
+  ['reports a failed open', 'iPhone-Duo', null, 'open', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 180, 0, 'boot', 'boot', 'touch', 'gpu']],
+  ['leaves the hinge as it is while the display is busy', 'iPhone-Duo', null, 'busy', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'boot', 'boot', 'touch', 'gpu']],
+  ['folds nothing when the simulator does not boot again', 'iPhone-Duo', null, 'boot', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'boot', 'boot', 'touch', 'gpu']],
+  ['keeps hinge tests hosted on an iPhone without a hinge', 'iPhone-18-Pro', null, null, ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'boot', 'touch', 'gpu']],
+  ['skips the hinge run when --only selects other tests', 'iPhone-Duo', ['FixtureTests'], null, ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'boot', 'touch']],
+  ['enables accessibility when --only selects hinge tests alone', 'iPhone-Duo', ['HingeTests'], null, ['bare', 'boot', 'accessibility', 180, 'hinge', 0, 'boot']],
 ]) test(`the hinge run ${name}`, () => iosRunsFixture(async ({ root, opening, options }) => {
   // The accessibility setting's read and its restore go to this xcrun, which notes each with the value it writes
   const defaults = resolve(root, 'defaults');
