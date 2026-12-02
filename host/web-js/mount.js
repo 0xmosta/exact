@@ -474,10 +474,11 @@ export function each(p, list, key, row, pure, _region, sh) {
 // Adoption in slices (LLP 1048.001): a keyed list's rows adopt in the
 // adoption's own task until its budget runs out, then in tasks of a few
 // milliseconds after it, so no one task holds the page. A press, key or
-// edit on a row still waiting adopts that row before the event reaches it;
-// a list that changes adopts its own rows still waiting first. A waiting row
-// shows its rendered values, and its bindings take the current ones when it
-// adopts (a structure that no longer matches builds that row afresh).
+// edit on a row still waiting adopts that row before the event reaches it
+// (page-checkpoint.js `hear`); a list that changes adopts its own rows still
+// waiting first. A waiting row shows its rendered values, and its bindings
+// take the current ones when it adopts (a structure that no longer matches
+// builds that row afresh).
 const ADOPT_MS = 16,
   SLICE_MS = 8;
 let AdoptBy = Infinity;
@@ -485,42 +486,44 @@ const Lazy = [],
   LazyRows = new Map();
 let LazyAt = 0,
   LazyTask = null;
-const LAZY_EVENTS = [
-  'pointerdown',
-  'mousedown',
-  'touchstart',
-  'click',
-  'keydown',
-  'beforeinput',
-  'input',
-  'change',
-  'focusin',
-];
-// Passive: a waiting row must never make the page's touches wait for script.
-const LAZY_OPTS = { capture: true, passive: true };
 function lazy(x) {
   Paint?.wait(x[1].start);
   Lazy.push(x);
   LazyRows.set(x[1].start, x);
   return x;
 }
-function adoptLazy(x) {
-  const [p, r, row, own] = x;
-  LazyRows.delete(r.start);
+/** Adopt a waiting row in place, or build it afresh where it is not the plan's projection: the answer is then the
+ * element replaced and the new row's first and last nodes. With `keep`, such a row stays waiting as rendered, and the
+ * answer is false. */
+function adoptLazy(x, keep) {
+  const [p, r, row, own] = x,
+    old = r.start;
+  LazyRows.delete(old);
   // A row whose list left (its region's arm ended) has nothing to adopt.
-  if (r.s || own?.gone || !r.start.isConnected) return;
+  if (r.s || own?.gone || !old.isConnected) return;
   const save = p.$n,
     a = Adopt;
-  p.$n = r.start;
-  Adopt = true;
   try {
-    r.s = scope(() => row(p, r.item, r.index, r.k), own);
-  } catch (e) {
-    if (!(e instanceof Mismatch)) throw e;
-    say(`each: a row built afresh: ${e.message}`);
+    if (!x.stale) {
+      p.$n = old;
+      Adopt = true;
+      try {
+        r.s = scope(() => row(p, r.item, r.index, r.k), own);
+        return;
+      } catch (e) {
+        if (!(e instanceof Mismatch)) throw e;
+        x.stale = e.message;
+      }
+    }
+    if (keep) {
+      LazyRows.set(old, x);
+      return false;
+    }
+    say(`each: a row built afresh: ${x.stale}`);
     Adopt = false;
     const frag = document.createDocumentFragment(),
-      old = r.start;
+      active = document.activeElement,
+      focused = old.contains(active) && active;
     frag.$listOwner = listOwner(p);
     r.s = scope(() => row(frag, r.item, r.index, r.k), own);
     if (frag.childNodes.length === 1 && frag.firstChild.nodeType === 1) r.start = r.end = frag.firstChild;
@@ -531,6 +534,9 @@ function adoptLazy(x) {
       frag.append(r.end);
     }
     old.replaceWith(frag);
+    const swap = [old, r.start, r.end];
+    if (focused) Documents?.refocus(swap, focused);
+    return swap;
   } finally {
     markRow(r);
     Adopt = a;
@@ -544,28 +550,32 @@ function adoptAll() {
   lazyDone();
 }
 function lazyDone() {
-  if (LazyAt < Lazy.length || !Lazy.length) return;
+  if (LazyAt < Lazy.length || !Lazy.length || Documents?.held()) return;
   Lazy.length = LazyAt = 0;
   LazyRows.clear();
   inflight.n--;
-  const root = document.getElementById('exact-root');
-  for (const t of LAZY_EVENTS) root?.removeEventListener(t, onLazy, LAZY_OPTS);
+  Documents?.hear(document.getElementById('exact-root'));
 }
-function adoptAt(target) {
-  for (let n = target; n && n.nodeType === 1; n = n.parentNode) {
-    const x = LazyRows.get(n);
-    if (x) {
-      adoptLazy(x);
-      Paint?.flush();
-      break;
+// What page-checkpoint.js adopts waiting rows with as the reader acts on them: the row a node is in, its adoption
+// outside a commit, and the check that none waits any more.
+const Waiting = {
+  at(target) {
+    for (let n = target; n && n.nodeType === 1; n = n.parentNode) {
+      const x = LazyRows.get(n);
+      if (x) return x;
     }
-  }
-}
-const onLazy = ev => adoptAt(ev.target);
+  },
+  adopt(x, keep) {
+    const swap = adoptLazy(x, keep);
+    Paint?.flush();
+    return swap;
+  },
+  done: lazyDone,
+};
 function slice() {
   LazyTask = null;
   const end = performance.now() + SLICE_MS;
-  while (LazyAt < Lazy.length && performance.now() < end) adoptLazy(Lazy[LazyAt++]);
+  for (let x; LazyAt < Lazy.length && performance.now() < end; ) adoptLazy((x = Lazy[LazyAt++]), Documents?.held(x));
   Paint?.flush();
   if (LazyAt < Lazy.length) LazyTask = post(slice);
   else lazyDone();
@@ -609,7 +619,7 @@ export function mount(f) {
   // Elapsed time continues from where a render's clock stopped.
   start = clock.start = performance.now() - clock.now;
   const adopting = Adopt;
-  const replay = Documents?.early(adoptAt);
+  const replay = Documents?.early(Waiting);
   AdoptBy = performance.now() + ADOPT_MS;
   Booting = true;
   const bootCause = Origin.current ?? Origin.cause();
@@ -662,7 +672,7 @@ export function mount(f) {
   // Rows waiting are in flight, for the agent's `clock settle`.
   if (Lazy.length) {
     inflight.n++;
-    for (const t of LAZY_EVENTS) root.addEventListener(t, onLazy, LAZY_OPTS);
+    Documents?.hear(root, Waiting);
     LazyTask = post(slice);
   }
   root.dataset.bootMs = String(Math.round(performance.now()));

@@ -2,11 +2,12 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { engineTests } from '../../scripts/coverage.mjs';
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 
 // The runtime's modules in Chrome, over an empty `#exact-root`.
 const root = resolve(import.meta.dir, '../..');
-async function fixture(run) {
+async function fixture(run, engine = 'chromium') {
   let browser, server;
   try {
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
@@ -20,7 +21,7 @@ async function fixture(run) {
       const actual = existsSync(file) ? file : resolve(root, 'host/web', path.split('/').pop());
       return new Response(hostFixtureFile(actual), { headers: { 'content-type': path.endsWith('.css') ? 'text/css' : 'text/javascript' } });
     } });
-    browser = await suiteBrowser('chromium');
+    browser = await suiteBrowser(engine);
     const page = await browser.newPage();
     await page.goto(server.url.href);
     await run(page);
@@ -127,6 +128,7 @@ test('autofocus candidates follow DOM order after a move and are offered only on
 
 test.each([false, true])('deferred adoption preserves autofocus suppression (carried reload: %s)', carried => fixture(async page => {
   const result = await page.evaluate(async carried => {
+    await import('/host/web-js/page-checkpoint.js'); // hears the reader's acts on waiting rows
     const rt = await import('/host/web-js/rt.js');
     const { prepareDev } = await import('/host/web-js/checkpoint.js');
     const root = document.getElementById('exact-root');
@@ -164,6 +166,7 @@ test.each([false, true])('deferred adoption preserves autofocus suppression (car
 // A row waiting for its adoption slice has run no `h()`: its rendered field is a candidate from the mount's offer on.
 test.each(['earlier', 'parsed'])('a rendered field awaiting adoption is a candidate at mount (%s)', mode => fixture(async page => {
   const result = await page.evaluate(async mode => {
+    await import('/host/web-js/page-checkpoint.js'); // hears the reader's acts on waiting rows
     const rt = await import('/host/web-js/rt.js');
     const root = document.getElementById('exact-root');
     root.innerHTML = '<div>' + '<div></div>'.repeat(5) + '<div><input autofocus></div>' + '<div></div>'.repeat(4) + '</div><input autofocus>';
@@ -199,6 +202,7 @@ test.each(['earlier', 'parsed'])('a rendered field awaiting adoption is a candid
 // Rows wait under two lists and under a list inside the first list's rows, with every slice held.
 test('a list that changes adopts its own waiting rows and leaves the other lists\' to their slices', () => fixture(async page => {
   const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js'); // hears the reader's acts on waiting rows
     const rt = await import('/host/web-js/rt.js');
     const root = document.getElementById('exact-root');
     const group = '<section>' + '<b></b>'.repeat(3) + '</section>';
@@ -247,6 +251,119 @@ test('a list that changes adopts its own waiting rows and leaves the other lists
   expect(result).toMatchObject({ kept: 27, adopted: true, settled: 0, afresh: [],
     shape: [[2, 3, 3, 3, 3, 3], [0, 0, 0, 0, 0]] });
 }));
+
+// LLP 1048.001 D5. Rows 1 to 11 wait for their slices, which never run. Each from the third on is rendered otherwise
+// than the plan builds it, so adopting it builds it afresh. A real press ends in a click only while the pressed
+// element is still in the document, so the browser's own input is what these drive.
+const engineTest = await engineTests(['chromium', 'webkit']);
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a press, an edit or a focus on a waiting row built afresh reaches the same control on ${engine}`, () => fixture(async page => {
+  await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    const root = document.getElementById('exact-root');
+    const pick = (i, text = `Pick ${i}`) => `<button data-exact-on="press" data-testid="pick-${i}">${text}</button>`;
+    const field = i => `<input data-exact-on="input" data-testid="field-${i}">`;
+    root.innerHTML = '<div>' + [
+      `<div>${pick(0)}${field(0)}</div>`,
+      `<div>${pick(1)}${field(1)}</div>`,
+      `<p>${pick(2)}${field(2)}</p>`,
+      `<div>${pick(3)}<i></i>${field(3)}</div>`,
+      `<p>${pick(4, 'Remove 4')}${field(4)}</p>`,
+      `<p>${pick(5)}${field(5)}</p>`,
+      `<p>${field(6)}${pick(6)}</p>`,
+      `<a href="#seven" data-exact-on="press" data-testid="row-7"><i>rendered</i></a>`,
+      `<p>${pick(8)}${field(8)}</p>`,
+      `<p>${pick(9)}${field(9)}</p>`,
+      `<p>${pick(10)}${field(10)}</p>`,
+      `<p><a href="#eleven" data-testid="link-11">Eleven</a></p>`,
+    ].join('') + '</div>';
+    for (const e of root.firstChild.children) e.dataset.rendered = '';
+    const rendered = i => root.firstChild.children[i];
+    rendered(9).lastChild.value = 'early';
+    // What the reader did before the runtime ran (capture.js), and the field they left the focus in.
+    globalThis.exact = { taps: () => [{ type: 'click', target: rendered(9).firstChild }, { type: 'input', target: rendered(9).lastChild }] };
+    rendered(10).lastChild.focus();
+    rt.checkpoint().kept = new Map();
+    const heard = [];
+    // As the router takes a link's click (router.js).
+    document.addEventListener('click', ev => {
+      if (!ev.target.closest('a[href]:not([data-exact-on])')) return;
+      ev.preventDefault();
+      heard.push(`routed ${ev.target.dataset.testid}`);
+    }, true);
+    globalThis.state = () => ({
+      heard: heard.splice(0),
+      afresh: [...root.firstChild.children].flatMap((e, i) => 'rendered' in e.dataset ? [] : [i]),
+      dropped: rt.journal.filter(line => line.includes(' dropped ')).map(line => line.slice(line.indexOf(' ') + 1)),
+      focus: document.activeElement.dataset.testid ?? null,
+    });
+    const now = performance.now.bind(performance), scheduler = globalThis.scheduler;
+    let elapsed = now();
+    // The adoption's budget ends with the first row, and no slice runs.
+    performance.now = () => elapsed += 100;
+    Object.defineProperty(globalThis, 'scheduler', { value: { postTask: () => new Promise(() => {}) }, configurable: true });
+    try {
+      rt.mount(() => rt.each(rt.h(root, 'div', 0, 0, 0), () => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], item => item(), (p, item) => {
+        const i = item();
+        if (i === 11) return rt.h(rt.h(p, 'div', 0, 0, 0), 'a', 0, { href: '#eleven', 'data-testid': 'link-11' }, 'Eleven');
+        if (i === 7) {
+          const row = rt.h(p, 'a', 0, { href: '#seven', 'data-exact-on': 'press', 'data-testid': 'row-7' }, 0);
+          rt.on(row, 'press', () => heard.push('row 7'), rt.onPress);
+          return rt.h(row, 'span', 0, 0, 'built');
+        }
+        const row = rt.h(p, 'div', 0, 0, 0);
+        const button = () => rt.on(rt.h(row, 'button', 0, { 'data-exact-on': 'press', 'data-testid': `pick-${i}` }, `Pick ${i}`), 'press', () => heard.push(`pick ${i}`), rt.onPress);
+        if (i !== 6) button();
+        rt.on(rt.h(row, 'input', 0, { 'data-exact-on': 'input', 'data-testid': `field-${i}` }, 0), 'input', value => heard.push(`field ${i} ${value}`), rt.onValue);
+        if (i === 6) button();
+      }, 1));
+    } finally {
+      performance.now = now;
+      Object.defineProperty(globalThis, 'scheduler', { value: scheduler, configurable: true });
+    }
+  });
+  const state = () => page.evaluate(() => state());
+  // The early press and edit went to the row built afresh for them, whose field shows what the reader left in it.
+  expect(await state()).toEqual({ heard: ['pick 9', 'field 9 early'], afresh: [9], dropped: [], focus: 'field-10' });
+  expect(await page.getByTestId('field-9').inputValue()).toBe('early');
+  // A key in the focused field of a waiting row types into the new field, which hears the edit.
+  await page.keyboard.type('k');
+  expect(await state()).toEqual({ heard: ['field 10 k'], afresh: [9, 10], dropped: [], focus: 'field-10' });
+  // A row that is the plan's projection is adopted in place.
+  await page.getByTestId('pick-1').click();
+  expect(await state()).toMatchObject({ heard: ['pick 1'], afresh: [9, 10] });
+  // A press reaches its button once, whether the row differs at its root or after the button, where adopting had
+  // bound the rendered button before it found the difference.
+  await page.getByTestId('pick-2').click();
+  await page.getByTestId('pick-3').click();
+  expect(await state()).toMatchObject({ heard: ['pick 2', 'pick 3'], afresh: [2, 3, 9, 10], dropped: [] });
+  // A button that the new row names otherwise is not the one pressed.
+  await page.getByTestId('pick-4').click();
+  expect(await state()).toMatchObject({ heard: [], afresh: [2, 3, 4, 9, 10], dropped: ['document: a click was dropped (its row was built afresh without its control)'] });
+  // A press on a field focuses it, and what is typed next is the new field's.
+  await page.getByTestId('field-5').click();
+  await page.keyboard.type('ab');
+  expect(await state()).toMatchObject({ heard: ['field 5 a', 'field 5 ab'], afresh: [2, 3, 4, 5, 9, 10], focus: 'field-5' });
+  // Tab moves the focus into the next row, built afresh around it.
+  await page.keyboard.press('Tab');
+  expect(await state()).toMatchObject({ heard: [], afresh: [2, 3, 4, 5, 6, 9, 10], focus: 'field-6' });
+  // The row's own press is its root's, whatever the row holds now, and its link goes nowhere by itself.
+  await page.getByTestId('row-7').click();
+  expect(await state()).toMatchObject({ heard: ['row 7'], afresh: [2, 3, 4, 5, 6, 7, 9, 10] });
+  // A link that no control of its row hears is the router's, once.
+  await page.getByTestId('link-11').click();
+  expect(await state()).toMatchObject({ heard: ['routed link-11'], afresh: [2, 3, 4, 5, 6, 7, 9, 10, 11] });
+  expect(new URL(page.url()).hash).toBe('');
+  // A press that ends off its button is no click: the row is built afresh once the press has ended.
+  const from = await page.getByTestId('pick-8').boundingBox(), to = await page.getByTestId('pick-0').boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  expect(await state()).toMatchObject({ heard: [], afresh: [2, 3, 4, 5, 6, 7, 9, 10, 11] });
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2);
+  await page.mouse.up();
+  await page.waitForFunction(() => state().afresh.includes(8));
+  expect(await state()).toMatchObject({ heard: [], dropped: ['document: a click was dropped (its row was built afresh without its control)'] });
+}, engine), 30000);
 
 // expo/exact#543: a box whose transform changes frame after frame is its own compositor layer while it changes, and
 // is not once the transform has held for 200 ms; one change, or another property's, promotes nothing.
