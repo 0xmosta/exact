@@ -159,10 +159,14 @@ final class FlightScaleIOSTests: XCTestCase {
         XCTAssertEqual(source.radius, 26, accuracy: 0.01)
     }
 
-    /// Its place gone before it lands: it stands at its clip's top left,
-    /// unscaled, at its own size, and the clip goes.
+    /// Its place gone before it lands: it goes back to the parent it flew
+    /// from, at its layout's place, unscaled, and the clip goes (LLP
+    /// 1156.008.001 A2), so it takes touches there again.
     func testALandingWithoutItsPlaceDropsTheClipAndTheScale() throws {
         let scene = Scene()
+        var placed = BatchOp(op: .frame, nodeID: 2)
+        placed.x = 0; placed.y = 62; placed.w = 402; placed.h = 714
+        scene.p.applyGeometry(placed)
         scene.fly(0.5)
         let flight = try XCTUnwrap(scene.p.flights[2]), clip = try XCTUnwrap(flight.clip)
         flight.slot?.removeFromSuperview()
@@ -170,8 +174,8 @@ final class FlightScaleIOSTests: XCTestCase {
         XCTAssertNil(clip.superview)
         XCTAssertEqual(scene.card.transform, .identity)
         XCTAssertNil(scene.card.flightLook)
-        XCTAssertNotNil(scene.card.superview)
-        XCTAssertEqual(scene.card.convert(scene.card.bounds, to: nil), CGRect(x: 150, y: 331, width: 402, height: 714))
+        XCTAssertTrue(scene.card.superview === scene.screen)
+        XCTAssertEqual(scene.card.convert(scene.card.bounds, to: nil), CGRect(x: 0, y: 62, width: 402, height: 714))
     }
 
     private static func radii(_ tl: Double, _ tr: Double, _ br: Double, _ bl: Double) -> NodeStyle {

@@ -908,7 +908,8 @@ final class BoxLayerIOSTests: XCTestCase {
         for offset: CGFloat in [0, 40] {
             scroll.contentOffset.y = offset
             scroll.layoutIfNeeded()
-            XCTAssertTrue(node.hitTest(CGPoint(x: 60, y: 90), with: nil) === scroll, "contracted surface rejects hits outside shrunk padding edge, offset \(offset)")
+            XCTAssertTrue(node.hitTest(CGPoint(x: 60, y: 76), with: nil) === scroll, "contracted surface rejects hits outside shrunk padding edge, offset \(offset)")
+            XCTAssertNil(node.hitTest(CGPoint(x: 60, y: 90), with: nil), "and past the shown box, offset \(offset)")
             XCTAssertTrue(node.hitTest(CGPoint(x: 60, y: 40), with: nil) === child, "contracted surface admits hits inside shrunk padding edge, offset \(offset)")
         }
         scroll.contentOffset.y = 0
@@ -925,14 +926,6 @@ final class BoxLayerIOSTests: XCTestCase {
         XCTAssertEqual(at(10, 60), red, "child shows inside square padding edge")
         XCTAssertTrue(node.hitTest(CGPoint(x: 4, y: 60), with: nil) === scroll, "under square border is scroll view's")
         XCTAssertTrue(node.hitTest(CGPoint(x: 10, y: 60), with: nil) === child, "inside square padding edge hits child")
-
-        // One hidden axis (`clipsItself`) with a border still clips scrolled content to its padding edge.
-        p.apply(wireBatch([look(["border_radius": 24.0, "border_width": 8.0, "border_color_top": [0, 255, 0, 128]], x: "hidden")]))
-        at = try shot()
-        XCTAssertTrue(node.clipsToBounds)
-        XCTAssertNotNil(scroll.layer.mask, "self-clipping border box still clips scrolled content to its padding edge")
-        borderOverGround(at(4, 60), "hidden/auto border keeps child out from under border")
-        XCTAssertTrue(node.hitTest(CGPoint(x: 4, y: 60), with: nil) === scroll)
 
         // Borders of two widths make the padding edge's corner an ellipse, 8 by 20 round (24, 24).
         p.apply(wireBatch([look(["border_radius": 24.0, "border_width": 4.0, "border_width_left": 16.0, "border_color_top": [0, 0, 0, 0]])]))
@@ -958,6 +951,15 @@ final class BoxLayerIOSTests: XCTestCase {
         XCTAssertEqual(scroll.layer.cornerRadius, 8, "a new radius")
         XCTAssertEqual(scroll.layer.cornerCurve, .continuous)
         XCTAssertEqual(scroll.zoomScale, 2, "the zoom is kept")
+
+        // One hidden axis (`clipsItself`) with a border still clips scrolled content to its padding edge.
+        p.apply(wireBatch([look(["border_radius": 24.0, "border_width": 8.0, "border_color_top": [0, 255, 0, 128]], x: "hidden")]))
+        at = try shot()
+        XCTAssertTrue(node.clipsToBounds)
+        XCTAssertNotNil(scroll.layer.mask, "self-clipping border box still clips scrolled content to its padding edge")
+        borderOverGround(at(4, 60), "hidden/auto border keeps child out from under border")
+        XCTAssertTrue(node.hitTest(CGPoint(x: 4, y: 60), with: nil) === scroll)
+        XCTAssertEqual(scroll.zoomScale, 1, "a scroller that scrolls one axis has no zoom")
 
         p.apply(wireBatch([look(["border_radius_top_left": 24.0, "border_radius_top_right": 24.0])]))
         _ = try shot()
@@ -1026,6 +1028,7 @@ final class BoxLayerIOSTests: XCTestCase {
             ["op": "props", "id": 2, "set": ["defaultSurface": "true", "popover": "auto", "defaultSurfaceRadius": "16"]],
             look(["border_radius": 24.0, "corner_shape": [0.0, 0.0, 0.0, 0.0]]),
         ]))
+        node.isHidden = false // as open: a closed popover shows nothing
         at = try shot()
         XCTAssertNil(node.materialView, "non-Apple corner-shape declines the default glass surface")
         XCTAssertNotNil(scroll.layer.mask, "and clips the scroller with the bevel path")
