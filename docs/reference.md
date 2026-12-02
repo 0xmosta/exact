@@ -3578,7 +3578,10 @@ not independent by default: ordinary resource reads already overlap and settle
 on arrival, while still respecting earlier sends and mutations. Use
 `exactIndependentHttp` when a read must bypass send barriers or use the
 independent lane's budget. Leave writes in the ordered sequence. Storage steps
-and native continuations cannot opt out of it.
+cannot opt out of it; native `Request::continuation` work is linked-native only
+and is refused across the Rust Wasm module seam (see
+`docs/recipes/web-rust-data.md` for portable `answer`/`parse` chains, streams,
+and `Store` invalidation on the web).
 
 A Hermes data module has a 64 MiB heap limit by default. Terminal heap exhaustion
 fails its outstanding requests and tool invocations with

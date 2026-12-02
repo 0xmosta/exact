@@ -2766,3 +2766,11 @@ and `setAspectRatio(ratio)` (LLP 1178 D1). AppKit saves the resulting frame.
 window, pass clicks through it, fade it over a duration and drag it from
 a page region (LLP 1178 D1, 1069.010 and 1039 D8). Hiding the traffic
 lights and choosing the window backdrop stay in app Swift.
+
+**Async Rust future executor over Exact host transport (panel 5–0, 2026-12-02, expo/exact#2838, expo/exact#2841):**
+Running Rust futures that await Exact's grant-checked host transport (either inside
+a browser Wasm data module / Web Worker or as an in-process native async bridge)
+stays deferred in `exact2` (belonging to `exact3`'s stateful data actor model,
+LLP 1192). On the web, Rust data sources chain host requests across `answer`/`parse`
+and `Store` writes (`docs/recipes/web-rust-data.md`); on linked native hosts,
+blocking/long-lived work uses `Work::Later` independent continuations (LLP 1162 D1).

@@ -544,7 +544,7 @@ fn request_outcome_and_continuation_refusal_cross_the_seam() {
         .dispatch(&call_request(None, &store, "continuation", &[], None).unwrap())
         .unwrap();
     assert!(
-        matches!(call_reply(module.output(),&mut store),Err(DataError::Unavailable(s)) if s.contains("continuations"))
+        matches!(call_reply(module.output(),&mut store),Err(DataError::Unavailable(s)) if s.contains("continuations") && s.contains("docs/recipes/web-rust-data.md"))
     );
 }
 
