@@ -602,9 +602,9 @@ fn region_fact(r: &ReservedRegion, frame: Fact) -> Fact {
 }
 
 /// D6's `chrome`: what the box's owner's host reported of it, `none` where it reported none, as
-/// outside every owner. A quantity the host does not have is `none`, as the tvOS overscan is until
-/// tvOS reports it; an auxiliary area is placed in the request's space by `place`, `none` where it
-/// cannot be placed there.
+/// outside every owner. A quantity the host does not have is `none`, as the overscan is off tvOS;
+/// an auxiliary area is placed in the request's space by `place`, `none` where it cannot be placed
+/// there.
 fn chrome_fact(chrome: Option<OwnerChrome>, place: impl Fn([f64; 4]) -> Option<[f64; 4]>) -> Fact {
     let Some(c) = chrome else {
         return Fact::Absent;
@@ -620,7 +620,11 @@ fn chrome_fact(chrome: Option<OwnerChrome>, place: impl Fn([f64; 4]) -> Option<[
             "sidebarAvailable",
             c.sidebar_available.map_or(Fact::Absent, Fact::Bool),
         ),
-        ("overscan", Fact::Absent),
+        (
+            "overscan",
+            c.overscan
+                .map_or(Fact::Absent, |o| Fact::Str(o.name().to_string())),
+        ),
         ("auxiliaryTopLeftArea", area(c.auxiliary_top_left)),
         ("auxiliaryTopRightArea", area(c.auxiliary_top_right)),
     ])

@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import ObjectiveC
 import UIKit
 
@@ -78,14 +78,17 @@ package struct OwnerUpdateIOS: Equatable {
         /// or the owner is out of a window.
         case unreported
         case dismissed
+        #if os(iOS)
         /// The keyboard in the owner's view, from its origin, and whether it is docked: its window's
-        /// sample (`KeyboardSampleIOS`) converted into the view as it is now.
+        /// sample (`KeyboardSampleIOS`) converted into the view as it is now. tvOS's keyboard is a
+        /// screen of its own, which no owner's view holds.
         case shown(KeyboardSampleIOS.Sample)
 
         package var shown: KeyboardSampleIOS.Sample? {
             if case .shown(let sample) = self { return sample }
             return nil
         }
+        #endif
     }
     /// The owner's segments (D16): its active division regions split as the document's
     /// are (`Segments.split`); `nil` where it lies on one.
@@ -122,6 +125,8 @@ package struct OwnerUpdateIOS: Equatable {
     package struct Chrome: Equatable {
         package var verticalBarEdge: Int?
         package var sidebarAvailable: Bool?
+        /// On tvOS the overscan compensation in effect on the owner's screen, as the kernel's `Overscan` takes it (D16).
+        package var overscan: Int? = nil
     }
 
     /// A bar layout region on one edge: how far in from that edge it begins, and how far in from
@@ -178,6 +183,7 @@ package struct OwnerUpdateIOS: Equatable {
             readableWidth: ReadableWidthIOS.of(in: session.flatMap { $0.window === view.window ? $0 : nil } ?? view))
         // The regions are in the view's bounds; the segments and the keyboard are reported from its origin
         let origin = view.bounds.origin
+        #if os(iOS)
         if let window = view.window, let sampler = KeyboardSampleIOS.existing(in: window) {
             update.keyboard = .dismissed
             if var keys = sampler.sample {
@@ -185,13 +191,19 @@ package struct OwnerUpdateIOS: Equatable {
                 update.keyboard = .shown(keys)
             }
         }
+        #endif
         let active = (ReservedRegions.divisions(of: view) ?? []).filter(\.active).map { $0.frame.offsetBy(dx: -origin.x, dy: -origin.y) }
         let fold = Segments.split(viewport: view.bounds.size, dividers: active)
         update.segments = fold.cols * fold.rows > 1 ? fold : nil
+        #if os(iOS)
         if #available(iOS 27.1, *) { update.barRegions = barRegions(of: view) }
         var sidebar: Bool?
         if #available(iOS 27.0, *), let tabs { sidebar = tabs.sidebar.isAvailable }
         update.chrome = Chrome(verticalBarEdge: view.traitCollection.verticalBarEdgeRaw, sidebarAvailable: sidebar)
+        #else
+        let overscan = view.window?.windowScene?.screen.overscanCompensation.rawValue
+        update.chrome = Chrome(verticalBarEdge: nil, sidebarAvailable: nil, overscan: overscan.flatMap { (0...2).contains($0) ? $0 : nil })
+        #endif
         let at = view.convert(origin, to: nil)
         let right = view.convert(CGPoint(x: origin.x + 1, y: origin.y), to: nil)
         let below = view.convert(CGPoint(x: origin.x, y: origin.y + 1), to: nil)
@@ -226,7 +238,7 @@ package struct OwnerUpdateIOS: Equatable {
             (Relation.window, view.window),
         ]
         var relations = related.compactMap { r, v in v.map { Related(relation: r, target: target($0)) } }
-        if #available(iOS 26.0, *), let tabs = ancestors.lazy.compactMap({ $0 as? UITabBarController }).first {
+        if #available(iOS 26.0, tvOS 26.0, *), let tabs = ancestors.lazy.compactMap({ $0 as? UITabBarController }).first {
             relations.append(Related(relation: Relation.tabContent, target: target(tabs.contentLayoutGuide)))
         }
         return (chain, relations)
@@ -240,21 +252,26 @@ package struct OwnerUpdateIOS: Equatable {
         let navigation = controller as? UINavigationController ?? controller.navigationController
         let item = ((controller as? UINavigationController)?.topViewController ?? controller).navigationItem
         hasher.combine(navigation?.isNavigationBarHidden)
+        #if os(iOS)
         hasher.combine(navigation?.isToolbarHidden)
         hasher.combine(navigation?.navigationBar.prefersLargeTitles)
         hasher.combine(item.largeTitleDisplayMode.rawValue)
+        #endif
         hasher.combine(tabs?.tabBar.isHidden)
         // iPadOS's floating tab bar hides through `isTabBarHidden` and leaves `tabBar.isHidden` as it was
         if #available(iOS 18, tvOS 18, *) { hasher.combine(tabs?.isTabBarHidden) }
         let traits = view.traitCollection
         hasher.combine(traits.horizontalSizeClass.rawValue)
         hasher.combine(traits.verticalSizeClass.rawValue)
+        #if os(iOS)
         hasher.combine(window.windowScene?.effectiveGeometry.interfaceOrientation.rawValue)
+        #endif
         hasher.combine(window.bounds.width)
         hasher.combine(window.bounds.height)
         return UInt64(bitPattern: Int64(hasher.finalize()))
     }
 
+    #if os(iOS)
     /// `view`'s bar layout regions, read after the ledger's writes, so each lies past the owner's own
     /// additional insets and safe-area padding as UIKit places it on the safe area they make (measured
     /// on an iPhone Duo, iOS 27.1). The extent changes only the region's depth, which a bar's slot does
@@ -272,6 +289,7 @@ package struct OwnerUpdateIOS: Equatable {
             }
         }
     }
+    #endif
 
     /// `guide` as a target (D9's `tab-content`): its edges' distances from its owning view's
     /// bounds, in that view's coordinates, with that view's frame in its window; unavailable while
@@ -306,11 +324,13 @@ package struct OwnerUpdateIOS: Equatable {
         switch keyboard {
         case .unreported: w.keyboard = .unreported
         case .dismissed: w.keyboard = .dismissed
+        #if os(iOS)
         case .shown(let k): w.keyboard = .shown(frame: k.frame, docked: k.docked)
+        #endif
         }
         w.segments = segments.map { .init(cols: UInt8($0.cols), rows: UInt8($0.rows), rects: $0.rects) }
         w.barRegions = barRegions.map { $0.map { .init(distance: $0.distance, start: $0.sides.0, end: $0.sides.1) } }
-        w.chrome = chrome.map { .init(verticalBarEdge: $0.verticalBarEdge, sidebarAvailable: $0.sidebarAvailable) }
+        w.chrome = chrome.map { .init(verticalBarEdge: $0.verticalBarEdge, sidebarAvailable: $0.sidebarAvailable, overscan: $0.overscan) }
         w.windowMap = windowMap
         w.configuration = configuration
         w.regions = regions?.map { .init(id: $0.id, kind: $0.kind, frame: $0.frame, margins: Self.edges($0.margins), active: $0.active) }

@@ -53,13 +53,15 @@ package struct OwnerUpdateWire: Equatable {
         package init(distance: CGFloat, start: CGFloat, end: CGFloat) { (self.distance, self.start, self.end) = (distance, start, end) }
     }
 
-    /// The owner's chrome (D6): UIKit's vertical bar edge and sidebar availability, and AppKit's auxiliary areas beside
-    /// the screen's camera housing in the owner's space, each `nil` where the toolkit has none.
+    /// The owner's chrome (D6): UIKit's vertical bar edge and sidebar availability, AppKit's auxiliary areas beside the
+    /// screen's camera housing in the owner's space, and tvOS's overscan compensation by its raw value, each `nil` where
+    /// the toolkit has none.
     package struct Chrome: Equatable {
         package var verticalBarEdge: Int?, sidebarAvailable: Bool?, auxiliaryTopLeft: CGRect?, auxiliaryTopRight: CGRect?
-        package init(verticalBarEdge: Int?, sidebarAvailable: Bool?, auxiliaryTopLeft: CGRect? = nil, auxiliaryTopRight: CGRect? = nil) {
+        package var overscan: Int?
+        package init(verticalBarEdge: Int?, sidebarAvailable: Bool?, auxiliaryTopLeft: CGRect? = nil, auxiliaryTopRight: CGRect? = nil, overscan: Int? = nil) {
             (self.verticalBarEdge, self.sidebarAvailable) = (verticalBarEdge, sidebarAvailable)
-            (self.auxiliaryTopLeft, self.auxiliaryTopRight) = (auxiliaryTopLeft, auxiliaryTopRight)
+            (self.auxiliaryTopLeft, self.auxiliaryTopRight, self.overscan) = (auxiliaryTopLeft, auxiliaryTopRight, overscan)
         }
     }
 
@@ -141,6 +143,7 @@ package struct OwnerUpdateWire: Equatable {
             w.optional(c.sidebarAvailable) { $0.u8($1 ? 1 : 0) }
             w.optional(c.auxiliaryTopLeft) { $0.rect($1) }
             w.optional(c.auxiliaryTopRight) { $0.rect($1) }
+            w.optional(c.overscan) { $0.u8(UInt8($1)) }
         }
         w.windowMap(windowMap)
         w.optional(configuration) { $0.u64($1) }

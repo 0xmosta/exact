@@ -75,6 +75,9 @@ pub struct OwnerChrome {
     /// (`NSScreen.auxiliaryTopRightArea`), x y width height in the owner's space: an empty
     /// rectangle where the screen has none there, `None` where the host has no such quantity.
     pub auxiliary_top_right: Option<[f32; 4]>,
+    /// The overscan compensation in effect on the owner's screen (`UIScreen.overscanCompensation`,
+    /// tvOS), `None` where the host has no such quantity (D16).
+    pub overscan: Option<Overscan>,
 }
 
 impl OwnerChrome {
@@ -110,6 +113,31 @@ impl VerticalBarEdge {
             Self::Unspecified => "unspecified",
             Self::Leading => "leading",
             Self::Trailing => "trailing",
+        }
+    }
+}
+
+/// UIKit's `UIScreen.OverscanCompensation`, by its raw value (D16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overscan {
+    /// The screen scales the content into the overscan-safe area.
+    Scale,
+    /// The screen's bounds are inset by the overscan zone.
+    InsetBounds,
+    /// No compensation: the content fills the screen, and the safe area holds the zone.
+    None,
+}
+
+impl Overscan {
+    /// Every mode, by its raw value.
+    pub const ALL: [Overscan; 3] = [Self::Scale, Self::InsetBounds, Self::None];
+
+    /// Its name in D6's `chrome.overscan`, the word of the `overscan` attribute that asks for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Scale => "scale",
+            Self::InsetBounds => "inset-bounds",
+            Self::None => "none",
         }
     }
 }
@@ -306,6 +334,7 @@ impl OwnerUpdate {
             optional(w, c.sidebar_available.as_ref(), |w, a| w.u8(u8::from(*a)));
             optional(w, c.auxiliary_top_left.as_ref(), |w, r| floats(w, r));
             optional(w, c.auxiliary_top_right.as_ref(), |w, r| floats(w, r));
+            optional(w, c.overscan.as_ref(), |w, o| w.u8(*o as u8));
         });
         window_map_out(&mut w, self.window_map.as_ref());
         optional(&mut w, self.configuration.as_ref(), |w, c| w.u64(*c));
@@ -415,6 +444,11 @@ fn read(r: &mut Reader<'_>) -> Option<OwnerUpdate> {
             },
             auxiliary_top_left: optional_four(r)?,
             auxiliary_top_right: optional_four(r)?,
+            // A raw value past UIKit's three is a mode this kernel does not know: none
+            overscan: match present(r)? {
+                true => Overscan::ALL.get(usize::from(r.u8().ok()?)).copied(),
+                false => None,
+            },
         }),
         false => None,
     };

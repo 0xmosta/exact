@@ -552,7 +552,7 @@ fn an_owners_chrome_reaches_its_boxes_geometry() {
     // The chrome an owner's host reports reaches a box in the owner at the next layout, an
     // auxiliary area placed in the box's space and each quantity the host does not have `none`;
     // outside every owner there is none
-    use exact_kernel::{BlockAxis, HostBlock, OwnerChrome, OwnerUpdate, VerticalBarEdge};
+    use exact_kernel::{BlockAxis, HostBlock, Overscan, OwnerChrome, OwnerUpdate, VerticalBarEdge};
     let mut r = boot(
         "shape Chrome
   verticalBarEdge: option<string>
@@ -591,6 +591,7 @@ component App
             sidebar_available: None,
             auxiliary_top_left: Some([0.0, 0.0, 30.0, 20.0]),
             auxiliary_top_right: None,
+            overscan: Some(Overscan::None),
         }),
         ..OwnerUpdate::default()
     };
@@ -599,13 +600,18 @@ component App
     r.refresh_geometry().unwrap();
     let chrome = some(&fields(&r, "g")[1]);
     assert_eq!(chrome[0], Value::some(Value::str("trailing")));
+    assert_eq!(
+        chrome[2],
+        Value::some(Value::str("none")),
+        "the overscan mode in effect"
+    );
     let area = some(&chrome[3]);
     assert_eq!(
         (number(&area[2]), number(&area[3])),
         (30.0, 20.0),
         "the top left's area"
     );
-    for none in [1, 2, 4] {
+    for none in [1, 4] {
         assert_eq!(chrome[none], Value::Option(None), "field {none}");
     }
     assert_eq!(fields(&r, "o")[1], Value::Option(None));

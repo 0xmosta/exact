@@ -1,6 +1,6 @@
 // The session's update on iOS (LLP 1123 D2): what the session view reports in the document's space, which the boxes
 // outside every owner read, sampled from the same UIKit values as an owner's update.
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import UIKit
 
 extension Presenter {
@@ -38,9 +38,12 @@ extension Presenter {
         }
         update.keyboardPolicy = policy
         guard let window = view.window else { return update }
+        // tvOS's keyboard is a screen of its own, which the document never lies under
+        #if os(iOS)
         if let sampler = KeyboardSampleIOS.existing(in: window) {
             update.keyboard = sampler.sample.map { .shown(frame: documentRect($0.frame, from: window), docked: $0.docked) } ?? .dismissed
         }
+        #endif
         if let controller {
             let tabs = sequence(first: controller, next: \.parent).lazy.compactMap { $0 as? UITabBarController }.first
             update.configuration = OwnerUpdateIOS.configuration(of: controller, view: view, tabs: tabs)

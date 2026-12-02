@@ -2,8 +2,9 @@
 //! the hosts' shared wire form.
 use super::*;
 use crate::kernel::{
-    BarRegion, Contribution, Keyboard, KeyboardReport, Operation, OwnerChrome, OwnerMargins,
-    OwnerUpdate, PairedSearch, RegionKind, ReservedRegion, VerticalBarEdge, WindowMap,
+    BarRegion, Contribution, Keyboard, KeyboardReport, Operation, Overscan, OwnerChrome,
+    OwnerMargins, OwnerUpdate, PairedSearch, RegionKind, ReservedRegion, VerticalBarEdge,
+    WindowMap,
 };
 use crate::style::env::{Rect, SegmentGrid};
 
@@ -18,8 +19,9 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
 
 /// An update with every field: a 47-point top band holding a 10-point contribution, a
 /// navigation controller (20) above the owner's own (10) and its window (44, with its frame), margins, a
-/// docked keyboard, two columns, a bottom bar region, chrome with a trailing vertical bar and no
-/// sidebar, and a window map scaled and sheared 62 points down its window, its terms each another.
+/// docked keyboard, two columns, a bottom bar region, chrome with a trailing vertical bar, no
+/// sidebar and the screen's bounds inset for overscan, and a window map scaled and sheared 62
+/// points down its window, its terms each another.
 fn full() -> OwnerUpdate {
     let mut targets = controller(1, 10.0);
     targets.chain.push(entry(2, 20.0, Some(Kind::Navigation)));
@@ -65,6 +67,7 @@ fn full() -> OwnerUpdate {
             sidebar_available: Some(false),
             auxiliary_top_left: Some([0.0, 0.0, 120.0, 32.0]),
             auxiliary_top_right: None,
+            overscan: Some(Overscan::InsetBounds),
         }),
         window_map: Some(WindowMap([0.9, 0.1, 0.2, 0.8, 5.0, 62.0])),
         configuration: Some(7),
@@ -105,13 +108,18 @@ fn an_owner_update_round_trips_and_a_malformed_one_is_refused() {
     assert!(OwnerUpdate::decode(&presence).is_err());
     // An operation past the six, at the contribution's byte 25, a relation past the seven, at the
     // first relation's byte 120, a vertical bar edge past the three, before the sidebar's two
-    // bytes, the auxiliary areas' 18, the window map's 25, the configuration's 9, the regions' 47,
-    // the paired search's 18 and the editor's 1, a region's kind past the two, 53 bytes from the
-    // end, and an editor byte past 1
+    // bytes, the auxiliary areas' 18, the overscan's 2, the window map's 25, the configuration's 9,
+    // the regions' 47, the paired search's 18 and the editor's 1, a region's kind past the two, 53
+    // bytes from the end, and an editor byte past 1
+    assert_eq!(
+        bytes[bytes.len() - 123],
+        2,
+        "the trailing vertical bar edge"
+    );
     for (at, unknown) in [
         (25, 6),
         (120, 7),
-        (bytes.len() - 121, 3),
+        (bytes.len() - 123, 3),
         (bytes.len() - 53, 2),
         (bytes.len() - 1, 2),
     ] {
@@ -119,6 +127,14 @@ fn an_owner_update_round_trips_and_a_malformed_one_is_refused() {
         bad[at] = unknown;
         assert!(OwnerUpdate::decode(&bad).is_err(), "byte {at}");
     }
+    // An overscan mode past UIKit's three, before the window map's 25 bytes and those after it,
+    // is one this kernel does not know: none, the rest of the update standing
+    let overscan = |b: &[u8]| OwnerUpdate::decode(b).map(|u| u.chrome.and_then(|c| c.overscan));
+    let at = bytes.len() - 101;
+    assert_eq!(overscan(&bytes), Ok(Some(Overscan::InsetBounds)));
+    let mut later = bytes.clone();
+    later[at] = 3;
+    assert_eq!(overscan(&later), Ok(None));
     // The keyboard's state, at an empty update's byte 14: unreported, dismissed, and none past
     // shown
     let mut empty = OwnerUpdate::default().encode();
@@ -206,10 +222,12 @@ fn an_owner_updates_wire_form_is_the_one_hosts_write() {
     f(&mut w, &[24.0, 16.0, 8.67]);
     w.push(0);
     // The chrome: a trailing vertical bar, its raw value 2, a sidebar that is not available, an
-    // auxiliary area at the top left and none reported at the top right; then the window map
+    // auxiliary area at the top left, none reported at the top right, and the screen's bounds
+    // inset for overscan, its raw value 1; then the window map
     w.extend([1, 1, 2, 1, 0, 1]);
     f(&mut w, &[0.0, 0.0, 120.0, 32.0]);
     w.push(0);
+    w.extend([1, 1]);
     w.push(1);
     f(&mut w, &[0.9, 0.1, 0.2, 0.8, 5.0, 62.0]);
     // and the configuration's identity, then the one region
