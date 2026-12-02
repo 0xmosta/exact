@@ -45,7 +45,7 @@ import java.util.concurrent.TimeUnit
  * the host's, the clip's read-only URI, and each refusal. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], manifest = Config.NONE,
+@Config(sdk = [29, 34], manifest = Config.NONE,
     shadows = [AndroidPngWriteTest.AppFiles::class, AndroidPngWriteTest.Descriptors::class, AndroidPngWriteTest.Opens::class, AndroidWriteTest.Board::class])
 class AndroidPngWriteTest {
     /** The reader's `app:/` files, below a directory of the test's. */
