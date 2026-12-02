@@ -296,8 +296,8 @@ fn a_grouped_list_is_accepted_and_each_refusal_is_whole() {
         ("lower-reorder-group".into(), group.into())
     );
     let (id, message) = refused("key=card.id", "key=card.id.length");
-    assert_eq!(id, "lower-reorder-group");
-    assert_eq!(message, "a grouped list's rows move between lists by their keys, so its `for` is keyed by a string, not a number: key it by the item's string id");
+    assert_eq!(id, "lower-reorder-key");
+    assert_eq!(message, "`reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `number`");
     // A row list keeps its own reorder refusal (LLP 1094 §7).
     let (id, _) = refused(
         "height=100 width=100",

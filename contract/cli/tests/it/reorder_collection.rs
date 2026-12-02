@@ -499,7 +499,32 @@ fn admission_requires_real_ancestor_handler_string_keys_and_unambiguous_enabled_
 }
 
 #[test]
-fn numeric_keys_remain_valid_collections_but_cannot_admit_physical_reorder() {
+fn reorderdrop_refuses_a_numeric_index_as_the_row_key() {
+    let source = r#"component App
+  state rows = ["a", "b", "c", "d", "e", "f", "g", "h"]
+  state dropped = ""
+  action receive(item: string, before: option<string>)
+    dropped = item
+  view
+    list id="arrange" testId="list" virtualized=true height=100 reorderdrop=receive
+      for name in rows key=rows.indexOf(name)
+        column reorderFor="arrange" testId=`grip-${name}` height=20
+          text name
+"#;
+    let e = contract::compile(source).unwrap_err();
+    assert_eq!(
+        (e.id.as_str(), e.message.as_str(), e.span.line, e.span.col),
+        (
+            "lower-reorder-key",
+            "`reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `number`",
+            8,
+            33,
+        )
+    );
+}
+
+#[test]
+fn numeric_keys_remain_valid_for_collections_without_reorderdrop() {
     struct Numbers;
     impl DataSource for Numbers {
         fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -511,17 +536,22 @@ fn numeric_keys_remain_valid_collections_but_cannot_admit_physical_reorder() {
     let source = SOURCE
         .replace("shape string[]", "shape number[]")
         .replace("text x", "text `${x}`");
-    let mut r = Runner::boot(
-        contract::compile(&source).unwrap(),
+    assert_eq!(
+        contract::compile(&source).unwrap_err().id,
+        "lower-reorder-key"
+    );
+    let plain = source.replace(" reorderdrop=receive", "");
+    let r = Runner::boot(
+        contract::compile(&plain).unwrap(),
         boxed(Numbers),
         Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
-    let h = ready(&mut r);
-    assert!(r.reorder_binding(h).is_none());
     assert_eq!(r.collections()[0].count, 8);
+
+    contract::compile(&SOURCE.replace("shape string[]", r#"shape enum<"0", "1">[]"#)).unwrap();
 }
 
 #[test]
@@ -896,6 +926,61 @@ fn reorder_wrappers_contain_absolute_descendants_before_and_after_preview() {
             exact_kernel::PositionType::Static
         );
     }
+}
+
+#[test]
+fn grouped_settings_reorder_checks_only_keys_of_rows_with_grips() {
+    let fixture = include_str!("../../../../host/web-js/conformance/grouped-settings.contract");
+    let numeric = fixture.replace("key=name", "key=rows.indexOf(name)");
+    let e = contract::compile(&numeric).unwrap_err();
+    assert_eq!(
+        (e.id.as_str(), e.span.line, e.span.col),
+        ("lower-reorder-key", 16, 37)
+    );
+    // A numeric key is refused only where a row's grip can name this list
+    for (grip, refused) in [
+        ("", false),
+        (" reorderFor=\"\"", false),
+        (" reorderFor=`other`", false),
+        (" reorderFor=\"settings\"", true),
+        (" reorderFor=(version > 1 ? \"settings\" : \"\")", true),
+    ] {
+        let mixed = fixture.replace(
+            "          row\n            text \"Version\"",
+            &format!("          for version in [1, 2] key=version\n            row\n              text `Version ${{version}}`{grip}"),
+        );
+        assert_eq!(
+            contract::compile(&mixed).err().map(|e| e.id).as_deref(),
+            refused.then_some("lower-reorder-key"),
+            "{grip}"
+        );
+    }
+
+    let (list, _) = fixture.split_once("        section\n").unwrap();
+    let nested = format!(
+        "{list}        for group in [1, 2] key=group
+          section
+            match first([group])
+              case some(n)
+                for label in [\"Rows\"] key=n
+                  if n > 0
+                    for name in rows key=name
+                      row
+                        for marker in [1] key=marker
+                          box reorderFor=\"settings\"
+                            text name
+              case none
+                row
+                  text \"Empty\"
+"
+    );
+    contract::compile(&nested).unwrap();
+    let numeric = nested.replace("key=name", "key=group + n");
+    let e = contract::compile(&numeric).unwrap_err();
+    assert_eq!(
+        (e.id.as_str(), e.span.line, e.span.col),
+        ("lower-reorder-key", 19, 42)
+    );
 }
 
 #[test]

@@ -1683,7 +1683,7 @@ For direct manipulation, `pan`, `panrelease`, `heightrelease`,
 The transform pair must be declared together. The height, transform and reorder
 drags start only from a handle that names its target's `id` with `heightDragFor`,
 `transformDragFor` or `reorderFor`, and `reorderdrop` belongs to a vertical
-`list virtualized=true`, whose rows are the only ones a host can drag. The platform owns gesture
+`list virtualized=true` or a grouped settings list, whose reorder rows are keyed by strings. The platform owns gesture
 recognition and competition with scrolling; Contract does not define a general
 gesture arena. A `heightDragFor` handle names its unique strict ancestor by `id`.
 The target needs `box-sizing="border-box"` and a finite nonnegative point height

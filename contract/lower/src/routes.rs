@@ -467,7 +467,7 @@ pub(crate) fn split_text(e: &Expr) -> Option<String> {
 
 /// A string literal's text, or a template's whose every part is literal, as
 /// a component's prop can leave one: what the attribute says, whatever the app does.
-fn constant_text(e: &Expr) -> Option<String> {
+pub(crate) fn constant_text(e: &Expr) -> Option<String> {
     match e {
         // A literal a component's typed prop passed keeps its type's wrapper (`use_node.rs`)
         Expr::Typed(inner, ..) => constant_text(inner),

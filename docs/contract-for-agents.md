@@ -2942,14 +2942,16 @@ has no bounce: `contract vocab -exact-max-zoom` says what each host lacks.
 
 A vertical `list virtualized=true` takes `reorderdrop`. A grouped settings list
 (`appearance="auto"` or `listStyle="inset-grouped"`) also takes it when all
-its rows are mounted. Each handle names the list with `reorderFor`. A settings
-row moves within its own section. Its action gets the next keyed row in that
-section, or `none` at the end. Both event IDs name the settings list.
-Virtualized lists that share a `reorderGroup`
-(each with a `reorderdrop`, an `id` and string keys) exchange rows: the drop
-fires once, on the list the row lands in, with the dragged row's key, then the
-key it lands before (`none` at the end) and, for an action taking one more
-parameter, `ReorderEvent { from, to }`. The action decides where the row goes: a board whose cards join the bottom
+its rows are mounted. Key the rows by strings: the action receives their keys
+as strings, and the compiler refuses a reorder row's `for` keyed by another
+type. Each handle names the list with `reorderFor`. A settings row moves within
+its own section. Its action gets the next keyed row in that section, or `none`
+at the end. Both event IDs name the settings list.
+Virtualized lists that share a `reorderGroup` (each with a `reorderdrop` and an
+`id`) exchange rows. The drop fires once on the list the row lands in, with
+the dragged row's key, then the key it lands before (`none` at the end) and,
+for an action taking one more parameter, `ReorderEvent { from, to }`.
+The action decides where the row goes: a board whose cards join the bottom
 of the column they are dropped on ignores that key when `from != to`. A board
 has columns in a horizontal `scroll`, each with a header, a grouped list and
 a quick-add. Give the list `flex=1 min-height=…` so its scroll box fills the
