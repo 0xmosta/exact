@@ -366,8 +366,9 @@ test('tinted rasters fit and position like images through static and bound sourc
 
 
 // #2647: the fit of each tinted picture a commit templates is read once the commit's tree is whole (symbols.js
-// `refresh`), not picture by picture between its writes, each of which would bring style up to date.
-test('a commit that templates tinted pictures reads their fit after its last write', async () => {
+// `refresh`), not picture by picture between its writes, each of which would bring style up to date; and a press's
+// commit reads it in the frame (the first press learns whether a frame can size a placeholder, and reads in its task).
+test('a press that templates tinted pictures reads their fit after its last write, in the frame', async () => {
   const dir = mkdtempSync(resolve(root, 'target/tint-reads-web-'));
   let browser, server;
   try {
@@ -399,18 +400,23 @@ ${['a', 'b', 'c'].map(picture).join('\n')}
     const page = await browser.newPage();
     await page.goto(server.url.href);
     await page.waitForFunction(() => window.ready && document.images.length === 3 && [...document.images].every(i => i.complete && i.naturalWidth));
-    // Each read of a picture's computed style and each write of its mask, in order.
+    // Each read of a picture's computed style and each write of its mask, in order, and where the frame after the
+    // press calls its callbacks (asked for before the press's commit, so before any the commit asks for).
     await page.evaluate(() => {
       globalThis.order = '';
       const read = window.getComputedStyle, write = CSSStyleDeclaration.prototype.setProperty;
       window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') order += 'r'; return read.call(this, el, ...rest); };
       CSSStyleDeclaration.prototype.setProperty = function (name, ...rest) { if (name === 'mask-image') order += 'w'; return write.call(this, name, ...rest); };
+      addEventListener('click', () => requestAnimationFrame(() => { order += '|'; }), true);
     });
-    await page.click('[data-testid="change"]');
-    await page.waitForFunction(() => [...document.images].every(i => i.getAttribute('src').endsWith('#changed') && i.complete));
-    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-    expect(await page.evaluate(() => [order, [...document.images].map(i => [i.style.maskImage, getComputedStyle(i).maskSize])])).toEqual(
-      ['wwwrrr', Array(3).fill(['url("assets/bar.png#changed")', '100% 100%'])]);
+    const press = async changed => {
+      await page.click('[data-testid="change"]');
+      await page.waitForFunction(changed => [...document.images].every(i => i.getAttribute('src').endsWith('#changed') === changed && i.complete), changed);
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      return page.evaluate(() => { const seen = [order, [...document.images].map(i => [i.style.maskImage, getComputedStyle(i).maskSize])]; order = ''; return seen; });
+    };
+    expect(await press(true)).toEqual(['wwwrrr|', Array(3).fill(['url("assets/bar.png#changed")', '100% 100%'])]);
+    expect(await press(false)).toEqual(['www|rrr', Array(3).fill(['url("assets/bar.png")', '100% 100%'])]);
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
 

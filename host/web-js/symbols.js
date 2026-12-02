@@ -145,8 +145,31 @@ function flush() {
     refresh(targets);
   }
 }
+// Whether the pass waits for the next frame's callbacks, where its read of computed style is the frame's own style
+// pass and the commits before it share one (GitHub #2647). Those callbacks must run before the paint that shows the
+// commit, which is known in two cases: the pass already waits for a frame, or a reader's input is being dispatched,
+// which a browser does in a task of its own or at a frame's start, ahead of its callbacks. Nothing tells a timer's
+// or an answer's task from a frame callback or an observer, whose frame has called its callbacks, and script moves
+// focus from those too: every other commit, a focus event's included, is read in its own task. So is one under the
+// agent's clock, whose jump expects the pass within it, and one in a hidden document, which gets no frame. The pass
+// writes a symbol's placeholder, which sizes the symbol in that frame only where an image has a `data:` source's
+// size by the next microtask checkpoint, as Chromium's has; WebKit loads it in a later task, so there no pass waits.
+let Framed = 0, Sized;
+function framed() {
+  if (!Images.size || clock.agent || document.visibilityState !== "visible") return false;
+  if (Framed) return true;
+  const e = globalThis.event;
+  if (!e?.isTrusted || !(e instanceof UIEvent) || e instanceof FocusEvent) return false;
+  if (Sized === undefined) {
+    const probe = new Image();
+    Sized = false; probe.src = symbolPlaceholder(1, 1);
+    queueMicrotask(() => { Sized = probe.naturalWidth > 0; });
+  }
+  return Sized;
+}
 function schedule() {
   if (typeof window === "undefined" || globalThis.__exactRender) return refresh();
+  if (framed()) { Framed ||= requestAnimationFrame(() => { Framed = 0; flush(); }); return; }
   if (Pending) return;
   Pending = true;
   // After runs before navigation projection and queued root-font commands.

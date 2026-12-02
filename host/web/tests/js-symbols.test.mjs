@@ -5,9 +5,11 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
+import { engineTests } from '../../../scripts/coverage.mjs';
 import { withLook } from '../look.mjs';
 import { localImports } from '../../web-js/glue.mjs';
 
+const engineTest = await engineTests(['chromium', 'webkit']);
 // symbols.js beside stand-ins for the runtime and the picker glue it loads.
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-symbols-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -78,10 +80,10 @@ function symbolServer(content, boot) {
   } });
 }
 
-async function symbolReady(page, url, report = () => {}) {
+async function symbolReady(page, url, report = () => {}, timeout = 5000) {
   const errors = [];
   const error = (kind, value) => { errors.push([kind, value]); report(kind, value); };
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(timeout);
   page.on('pageerror', value => error('pageerror', String(value)));
   page.on('requestfailed', request => error('requestfailed', [request.url(), request.failure()]));
   page.on('response', response => { if (response.status() >= 400) error('http', [response.url(), response.status()]); });
@@ -199,8 +201,9 @@ test('symbol axes follow the current projected title and root font without anoth
     const observed = [], expected = [];
     stage = 'navigation'; report('stage', stage);
     const errors = await symbolReady(page, server.url.href, report);
+    // Read in a frame's callbacks, where a press's symbols are redrawn (symbols.js `framed`).
     async function sample(name, titleSize, titleWeight, sidebar) {
-      const value = await page.evaluate(() => ({
+      const value = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done({
         sidebar: document.getElementById('nav').hasAttribute('data-exact-sidebar'),
         images: ['auto', 'fixed', 'size', 'weight'].map(id => {
           const e = document.getElementById(id), title = document.getElementById('title-' + id);
@@ -208,7 +211,7 @@ test('symbol axes follow the current projected title and root font without anoth
           const svg = new DOMParser().parseFromString(decodeURIComponent(e.getAttribute('src').split(',')[1]), 'image/svg+xml').documentElement;
           return [id, parseFloat(css.fontSize), Number(css.fontWeight), Number(svg.getAttribute('width')), parseFloat(text.fontSize), Number(text.fontWeight)];
         }),
-      }));
+      }))));
       observed.push({ name, ...value });
       report('sample', observed.at(-1));
       expected.push({ name, sidebar, images: Object.keys(axes).map(id => [id,
@@ -278,6 +281,54 @@ test('a symbol under a bound colour follows whether it has a value', async () =>
     try { await browser?.close(); } finally { server.stop(true); }
   }
 }, 30000);
+
+// GitHub #2647: where a commit's symbols are read and redrawn (symbols.js `framed`). A reader's input waits for the
+// frame's callbacks in Chromium, so its task reads no symbol's computed style; a commit made in a frame callback, and
+// one in a hidden document, are redrawn before their task ends, and every commit is in WebKit, where a placeholder
+// written in a frame callback sizes its symbol a frame late.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a symbol is redrawn in the frame after a press, and in the task of a commit no frame is sure to follow (${engine})`, async () => {
+  const content = `<div id="box"><img id="symbol" data-symbol-source="symbol:book" data-symbol-path="M0 0L24 24"></div>
+    <button id="grow">Grow</button>`;
+  const boot = `import { symbols } from '/symbols.js';
+    import { commit, sig, W, S } from '/rt.js';
+    const size = sig(16);
+    S(document.getElementById('box'), 'font-size', '', () => size() + 'px');
+    symbols({ book: ['M0 0L24 24', false] });
+    commit(() => {});
+    globalThis.grow = () => commit(() => W(size, size() + 4));
+    document.getElementById('grow').onclick = () => { reads = 0; grow(); seen.push([reads, drawn()]); };
+    // The font size the symbol is drawn for (its placeholder is 1.2 em wide), and the reads of an image's computed style.
+    globalThis.drawn = () => Math.round(/width="([\\d.]+)"/.exec(decodeURIComponent(document.getElementById('symbol').getAttribute('src')))[1] / 1.2);
+    globalThis.reads = 0; globalThis.seen = [];
+    const read = window.getComputedStyle;
+    window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') reads++; return read.call(this, el, ...rest); };
+    globalThis.ready = true;`;
+  const server = symbolServer(content, boot);
+  let browser;
+  try {
+    browser = await suiteBrowser(engine);
+    const page = await browser.newPage();
+    const errors = await symbolReady(page, server.url.href, undefined, 20000);
+    const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => done(drawn()))));
+    // What a press's handler saw once its commit returned, its microtasks not yet run, and then the task's end.
+    const press = async () => {
+      await page.evaluate(() => { seen.length = 0; document.getElementById('grow').addEventListener('click', () => seen.push([reads, drawn()]), { once: true }); });
+      await page.locator('#grow').click();
+      return page.evaluate(() => seen.map(([n, size]) => [n > 0, size]));
+    };
+    expect(await frame()).toBe(16);
+    // The first press learns whether a frame can size a placeholder, and is redrawn in its task.
+    expect(await press()).toEqual([[false, 16], [true, 20]]);
+    expect(await press()).toEqual(engine === 'chromium' ? [[false, 20], [false, 20]] : [[false, 20], [true, 24]]);
+    expect(await frame()).toBe(24);
+    expect(await page.evaluate(() => new Promise(done => requestAnimationFrame(() => { grow(); queueMicrotask(() => done(drawn())); })))).toBe(28);
+    await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true }));
+    expect(await press()).toEqual([[false, 28], [true, 32]]);
+    expect(errors).toEqual([]);
+  } finally {
+    try { await browser?.close(); } finally { server.stop(true); }
+  }
+}, 60000);
 
 // A symbol on a button's face draws in its title's colour, which the colour
 // scheme changes without a commit: it follows, as on the web host (glue.js
