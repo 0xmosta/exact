@@ -65,6 +65,8 @@ component App
     browser = await suiteBrowser();
     const page = await browser.newPage();
     await page.goto(site.url.href);
+    // The served text shows before the runtime hears a key.
+    await page.waitForFunction(() => !!globalThis.exact?.ready);
     await page.getByText('Words', { exact: true }).click();
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
     // The root hears the key all the same, and Tab's own

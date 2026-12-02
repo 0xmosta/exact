@@ -3367,17 +3367,18 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   `keycapture`, `key` and `keyup` handlers hear the key after the
   `aria-keyshortcuts` buttons, as the DOM's `window` listeners hear a key
   whose target is `<body>`, and a `preventDefault()` there cancels the key's
-  default (Tab's move to the first stop; the terminal's scroll). The root
-  takes no focus by it: no `focus` event, no ring, no Tab stop. So on the
-  web, macOS, iOS, Linux and Windows. On the web the first root is no Tab
-  stop for what it hears this way: a `key`, `keyup`, `copy`, `cut` or `paste`
-  handler alone gives it no `tabindex`, so a click on the page's text leaves
-  the focus on `<body>` and Tab moves on from the click. A `press`, `focus`
-  or `blur` handler, or a `tabindex`, makes the root a stop as it makes any
-  element one. On the other hosts a root with a `key` handler takes the
-  focus as any element with one does. The terminal's root hears `key` alone,
-  and first, as its focused node's handler does: before the shortcuts and a
-  dialog's Escape. Android hands keys only to a focused field.
+  default (Tab's move to the first stop; the terminal's scroll). Hearing a
+  key this way does not focus the root: it gets no `focus` event and no
+  ring. So on the web, macOS, iOS, Linux and Windows. Whether the root is
+  itself a Tab stop differs by host. On the web the first root is none for
+  what it hears this way: a `key`, `keyup`, `copy`, `cut` or `paste` handler
+  alone gives it no `tabindex`, so a click on the page's text leaves the
+  focus on `<body>` and Tab moves on from the click; a `press`, `focus` or
+  `blur` handler, or a `tabindex`, makes it a stop as it makes any element
+  one. On the other hosts a root with a `key` handler is a Tab stop and
+  takes the focus as any element with one does. The terminal's root hears
+  `key` alone, and first, as its focused node's handler does: before the
+  shortcuts and a dialog's Escape. Android hands keys only to a focused field.
   On the Mac a click on a `button`, or on a box that is only pressable, leaves
   the focus where it is, as a click on an AppKit button does: a field beside
   it keeps its caret, and its pending `change` is committed before the `press`
