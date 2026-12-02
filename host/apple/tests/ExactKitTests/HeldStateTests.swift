@@ -797,9 +797,10 @@ final class HeldStateTests: XCTestCase {
     #endif
 
     #if EXACT_INSPECT
-    /// The real path (`ExactApp.applyTogether`): under the same plan the hold
-    /// is taken again, one `held` at the same revision, nothing gone; under
-    /// another nothing is said (the server's replay corresponds it).
+    /// The real path (`ExactApp.applyTogether`): under the same plan the swap
+    /// keeps the card's view (LLP 1029.000.002 D3) and the hold is taken again
+    /// on it, one `held` at the same revision, nothing gone; under another
+    /// nothing is said (the server's replay corresponds it).
     @MainActor func testANewGenerationTakesTheHoldAgainUnderTheSamePlanAndSaysNothingUnderAnother() throws {
         _ = NSApplication.shared
         let app = ExactApp.shared, session = app.makeSession(label: "held-state")
@@ -835,17 +836,17 @@ final class HeldStateTests: XCTestCase {
         XCTAssertEqual(heard.last?["state"] as? String, "active")
         XCTAssertEqual(heard.last?["revision"] as? Int, 7)
         XCTAssertNil(heard.last?["reason"])
-        let again = try XCTUnwrap(HeldState.view)
-        XCTAssertFalse(again === card, "the new generation's card")
-        XCTAssertEqual(again.props["testId"], "card")
+        XCTAssertTrue(p.views[card.id] === card, "the swap keeps the card")
+        XCTAssertTrue(card.holds("active"))
+        XCTAssertEqual(card.style["background_color"], ink([0, 0, 255, 255]), "the press paint shows")
         XCTAssertEqual(app.apply(try plan("Another")), .applied)
         XCTAssertEqual(heard.count, 2, "\(heard)")
         XCTAssertNil(HeldState.view)
     }
 
-    /// A hover held under the pointer through a same-plan swap: the new
-    /// card's hover is taken from a live hit test, so a move within it after
-    /// says nothing.
+    /// A hover held under the pointer through a same-plan swap, which keeps
+    /// the card: taken again, the hold reads whether the pointer is over it
+    /// from a live hit test, so a move within it after says nothing.
     @MainActor func testAHeldHoverKeepsThroughASamePlanSwapWhileThePointerMovesWithin() throws {
         _ = NSApplication.shared
         let app = ExactApp.shared, session = app.makeSession(label: "held-hover-swap")
@@ -864,15 +865,16 @@ final class HeldStateTests: XCTestCase {
         app.holdCommand(["kind": "hold", "revision": 8, "hold": ["site": node["site"]!, "instance": node["instance"] ?? [], "state": "hover"]])
         XCTAssertTrue(card.holds("hover"), "\(heard)")
         XCTAssertEqual(app.apply(first), .applied)
-        let again = try XCTUnwrap(HeldState.view)
-        XCTAssertFalse(again === card)
+        XCTAssertTrue(p.views[card.id] === card, "the swap keeps the card")
+        XCTAssertTrue(card.holds("hover"), "\(heard)")
         var path: [NodeView] = []
-        var at: NSView? = again.subviews.compactMap { $0 as? NodeView }.first ?? again
+        var at: NSView? = card.subviews.compactMap { $0 as? NodeView }.first ?? card
         while let v = at { if let n = v as? NodeView { path.append(n) }; at = v.superview }
         p.setHoverPath(path)
-        p.setHoverPath(Array(path.drop { $0 !== again }))
-        XCTAssertTrue(again.holds("hover"), "a move within: \(heard)")
-        XCTAssertEqual(heard.map { $0["reason"] as? String }, [nil, nil], "\(heard)")
+        p.setHoverPath(Array(path.drop { $0 !== card }))
+        XCTAssertTrue(card.holds("hover"), "a move within: \(heard)")
+        XCTAssertEqual(heard.map { $0["state"] as? String }, ["hover", "hover"], "the hold and its taking again, no letting go: \(heard)")
+        XCTAssertEqual(heard.map { $0["revision"] as? Int }, [8, 8])
     }
     #endif
     #else

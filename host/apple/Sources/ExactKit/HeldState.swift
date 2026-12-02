@@ -83,7 +83,9 @@ enum HeldState {
     }
 
     /// A dev loop's new generation is about to replace the tree: the hold
-    /// let go unsaid, its frame kept for `rehold`.
+    /// let go unsaid, its frame kept for `rehold`. A node whose view the swap
+    /// keeps (LLP 1029.000.002 D3) is let go and held again as any other:
+    /// under the same plan the server hears one `held` at the frame's revision.
     static func swap() {
         swapping = true
         letGo(nil)
