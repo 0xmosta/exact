@@ -423,14 +423,15 @@
   /* A raster with a `-exact-tint-color` is a template (LLP 1011 §3): its alpha masks the tint, fitted and placed in the
      content box as `object-fit` fits the picture, which moves out of the box, where the replaced element's own clip
      hides it. The hosts mark one `data-exact-tinted` and write its file as its `mask-image`; `tintFit`
-     (symbol-geometry.js) writes the size and position of a fit these do not give. The doubled id outranks the build's
-     `#exact-root .cN`, and the fill and the offset are `!important` so that a `background-color` or `object-position`
-     of the picture's own applies again once it is no template. */
-  #exact-root#exact-root img[data-exact-tinted] { background-color: var(--exact-tint) !important; mask-size: var(--exact-tint-size, 100% 100%); mask-repeat: no-repeat; mask-position: var(--exact-object-position, 50% 50%); mask-origin: content-box; mask-clip: content-box; object-position: -100000px 0 !important; }
+     (symbol-geometry.js) writes the size and position of a fit these do not give, on the picture, so those two yield
+     to its style; no build's class holds either. The rest is `!important`, over the build's `#exact-root#exact-root
+     .cN`: a `background-color` or `object-position` of the picture's own applies again once it is no template. One id
+     keeps the rule's other rows under a build's classes, as every default of this sheet is (sheet-ids.test.mjs). */
+  #exact-root img[data-exact-tinted] { background-color: var(--exact-tint) !important; mask-size: var(--exact-tint-size, 100% 100%); mask-repeat: no-repeat !important; mask-position: var(--exact-object-position, 50% 50%); mask-origin: content-box !important; mask-clip: content-box !important; object-position: -100000px 0 !important; }
   /* Forced colours take a background's colour, the ink here. It is the used colour of the text around the picture:
      `preserve-parent-color` keeps the parent's forced `color` (https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop),
      as for a symbol (symbols.js `STYLE`). */
-  @media (forced-colors: active) { #exact-root#exact-root img[data-exact-tinted] { color: inherit !important; forced-color-adjust: preserve-parent-color; background-color: currentColor !important; } }
+  @media (forced-colors: active) { #exact-root img[data-exact-tinted] { color: inherit !important; forced-color-adjust: preserve-parent-color; background-color: currentColor !important; } }
   @property --exact-symbol-mask { syntax: "*"; inherits: false; }
   @property --exact-symbol-fit { syntax: "*"; inherits: false; }
   @property --exact-symbol-position { syntax: "*"; inherits: false; }

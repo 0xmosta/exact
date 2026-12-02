@@ -16,12 +16,13 @@ const ROOT = resolve(import.meta.dir, '../../..');
 const engineTest = await engineTests();
 const sheet = withLook(readFileSync(new URL('../index.html', import.meta.url), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
 const mark = `data:image/png;base64,${Buffer.from(encodePng({ width: 4, height: 4, data: new Uint8Array(64).fill(255) })).toString('base64')}`;
-// `.c1` is a build's class for the picture, nested under the root as the build nests it: its size, its tint, its file,
-// and a fill and a position its author wrote. No build writes a `mask-repeat`: it shows the rule outranks the class.
+// `.c1` is a build's class for the picture, nested under the root as the JS target nests it (emit.rs): its size, its
+// tint, its file, and a fill and a position its author wrote. No build writes a `mask-repeat`: it shows the rule
+// outranks the class.
 const picture = id => `<img id="${id}" class="c1" data-exact-tinted alt="" src="${mark}">`;
 const reference = id => `<svg id="ref-${id}" width="16" height="16"><rect width="16" height="16" fill="currentColor"/></svg>`;
 const page = `<!doctype html><style>${sheet}
-  #exact-root { .c1 { display: block; width: 16px; height: 16px; --exact-tint: rgb(255, 0, 0); background-color: rgb(0, 0, 255); object-position: 0% 0%; mask-image: url("${mark}"); mask-repeat: repeat-x; } }
+  #exact-root#exact-root { .c1 { display: block; width: 16px; height: 16px; --exact-tint: rgb(255, 0, 0); background-color: rgb(0, 0, 255); object-position: 0% 0%; mask-image: url("${mark}"); mask-repeat: repeat-x; } }
   #exact-root svg { display: block; }</style>
   <div id="exact-root" style="display: flex; gap: 8px; width: max-content">
     <div>${picture('plain')}${reference('plain')}</div>
