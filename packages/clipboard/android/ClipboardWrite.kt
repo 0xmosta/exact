@@ -94,6 +94,23 @@ private class Prepared(val text: String?, val html: String?, val png: Png?) {
 
 private class Refusal(val code: String, override val message: String) : Exception(message)
 
+/** [body]'s answer; where it throws, [file], renamed into place but named by no clip yet, is removed first. */
+internal fun <T> removedOnFailure(file: File, body: () -> T): T = try {
+    body()
+} catch (e: Throwable) {
+    Files.removeTree(file)
+    throw e
+}
+
+private fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    FileInputStream(file).use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
 /** The writes of one module, in call order (LLP 1133.006 D2): a later write supersedes one not yet landed, which fails
  * AbortError, and only the latest waits its turn at the worker. Answered on the main thread. */
 internal class Writer(private val context: ExtensionContext) {
@@ -238,15 +255,7 @@ internal class Writer(private val context: ExtensionContext) {
                     Files.removeTree(clip.file)
                     throw Refusal("UnknownError", "could not store the clipboard image")
                 }
-                try {
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    FileInputStream(clip.file).use { input -> val buffer = ByteArray(64 * 1024); while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) } }
-                    return Png(clip, width, height, clip.file.length(), digest.digest().joinToString("") { "%02x".format(it) })
-                } catch (e: Throwable) {
-                    // Renamed but not published: no clip names it.
-                    Files.removeTree(clip.file)
-                    throw e
-                }
+                return removedOnFailure(clip.file) { Png(clip, width, height, clip.file.length(), sha256(clip.file)) }
             } finally {
                 png.delete()
             }

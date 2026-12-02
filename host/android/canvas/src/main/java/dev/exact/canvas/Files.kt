@@ -99,7 +99,8 @@ class Files : ContentProvider() {
                 SHIPPED -> if (parts[1] == "assets") shipped(context, parts.drop(2))?.let {
                     try { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) } catch (e: FileNotFoundException) { null }
                 } else null
-                CLIPBOARD -> if (parts.size == 2 && COPIED.matches(parts[1])) copied(File(clipboard(context), parts[1])) else null
+                CLIPBOARD -> if (parts.size == 2 && COPIED.matches(parts[1])) clipboardDirectory(context, private = false, create = false)
+                    ?.let { copied(File(it, parts[1])) } else null
                 else -> null
             }
         }
@@ -203,8 +204,8 @@ class Files : ContentProvider() {
          * null where it cannot be made. */
         fun clipboardImage(context: Context, private: Boolean = false): Capture? {
             val name = java.util.UUID.randomUUID().toString() + ".png"
-            val file = File(clipboard(context, private), name)
-            val made = try { (file.parentFile!!.isDirectory || file.parentFile!!.mkdirs()) && file.createNewFile() } catch (e: IOException) { false }
+            val file = File(clipboardDirectory(context, private, create = true) ?: return null, name)
+            val made = try { file.createNewFile() } catch (e: IOException) { false }
             if (!made) return null
             return Capture(file, Uri.Builder().scheme("content").authority(authority(context)).appendPath(CLIPBOARD).appendPath(name).build())
         }
@@ -212,7 +213,18 @@ class Files : ContentProvider() {
         /** Every copied image of the device's clipboard, or of the agent's [private] one, but [kept] removed: what
          * that clipboard no longer holds since a later write landed. */
         fun dropClipboardImages(context: Context, kept: File?, private: Boolean = false) {
-            clipboard(context, private).listFiles()?.filter { it.name != kept?.name }?.forEach(::removeTree)
+            clipboardDirectory(context, private, create = false)?.listFiles()?.filter { it.name != kept?.name }?.forEach(::removeTree)
+        }
+
+        /** [clipboard]'s directory where it is a directory itself, never through a symbolic link: anything else at its
+         * name (a link, a file) is removed, not followed, and with [create] a directory made in its place; null where
+         * none is there. */
+        private fun clipboardDirectory(context: Context, private: Boolean, create: Boolean): File? {
+            val dir = clipboard(context, private)
+            val path = dir.toPath()
+            if (java.nio.file.Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !java.nio.file.Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) removeTree(dir)
+            if (create) try { java.nio.file.Files.createDirectory(path) } catch (e: IOException) { /* there already, or not made */ }
+            return dir.takeIf { java.nio.file.Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) }
         }
 
         /** No app opens [capture]'s URI from now: Android's grants of it are taken back, while its file stays to be read. */

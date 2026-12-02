@@ -130,7 +130,10 @@ class AndroidPngWriteTest {
         Extensions.front = { null }
         AppFiles.agent = false
         Opens.agent = false
-        Files.clipboard(activity).deleteRecursively()
+        // removeTree, which never follows a link a test left at either directory's name.
+        Files.removeTree(Files.clipboard(activity))
+        Files.removeTree(Files.clipboard(activity, private = true))
+        Files.removeTree(File(activity.cacheDir, "outside"))
         root.deleteRecursively()
     }
 
@@ -221,6 +224,35 @@ class AndroidPngWriteTest {
         try { files.openFile(first, "r"); throw AssertionError("the replaced image still opens") } catch (_: FileNotFoundException) {}
         assertEquals("{}", call("write", JSONObject().put("text/plain", "words")).toString())
         assertEquals(emptyList<String>(), copies())
+    }
+
+    @Test fun aLinkAtEitherClipboardDirectoryIsReplacedNotFollowed() {
+        for (private in listOf(false, true)) {
+            AppFiles.agent = private
+            Opens.agent = private
+            val outside = File(activity.cacheDir, "outside").also { Files.removeTree(it); it.mkdirs() }
+            val victim = File(outside, "victim.png").also { it.writeBytes(byteArrayOf(1)) }
+            val dir = Files.clipboard(activity, private)
+            Files.removeTree(dir)
+            java.nio.file.Files.createSymbolicLink(dir.toPath(), outside.toPath())
+            assertEquals("{}", call("write", JSONObject().put("text/plain", "words")).toString())
+            assertTrue("$private: the victim stays", victim.exists())
+            assertEquals("{}", call("write", JSONObject().put("image/png", bytes(RED))).toString())
+            assertTrue("$private: a directory of its own", java.nio.file.Files.isDirectory(dir.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            assertEquals("$private: nothing written through the link", listOf("victim.png"), outside.list()!!.toList())
+            assertEquals(1, dir.list()!!.size)
+            if (!private) files.openFile(clipUri()!!, "r").close()
+        }
+    }
+
+    @Test fun anImageRenamedIntoPlaceButNotPublishedIsRemoved() {
+        val file = File(activity.cacheDir, "renamed.png").also { it.writeBytes(byteArrayOf(1)) }
+        try { removedOnFailure(file) { throw java.io.IOException("the hash could not read it") }; throw AssertionError("no failure") }
+        catch (_: java.io.IOException) {}
+        assertFalse(file.exists())
+        val kept = File(activity.cacheDir, "kept.png").also { it.writeBytes(byteArrayOf(1)) }
+        assertEquals(1L, removedOnFailure(kept) { kept.length() })
+        assertTrue(kept.exists())
     }
 
     @Test fun contractCopyTextRemovesAnImageItReplaced() {
