@@ -1200,7 +1200,7 @@ if (languages) {
 // 25.8 → 23.6 KB, the feed bench's 30.9 → 27.9, the grid's 19.3 → 18.1),
 // bytes a page downloads before its runtime is up.
 const preloadModules = [];
-let seamChunk = null;
+let seamChunk = null, storeKeyChunk = null;
 // What a page preloads from its head: the entry and the chunks it imports statically, which run as it starts.
 const eagerChunks = (entry, imports) => {
   const eager = [];
@@ -1263,8 +1263,8 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   const entry = built.output.find(file => file.type === 'chunk' && file.isEntry);
   preloadModules.push(...eagerChunks(entry.fileName, name => chunks.get(name)?.imports));
   // The shell, which cannot paint before the seam answers, preloads it too, marked so a page made from the shell does
-  // not (LLP 1047.003 D6, page.rs `ASKS`).
-  seamChunk = built.output.find(file => file.type === 'chunk' && !file.isEntry && file.moduleIds.includes(resolve(gen, 'ts-data.js')))?.fileName ?? null;
+  // not (LLP 1047.003 D6, page.rs `ASKS`). The store's key is in a chunk of its own, which a file grant's head names.
+  [seamChunk, storeKeyChunk] = ['ts-data.js', 'storage-environment.js'].map(f => built.output.find(file => file.type === 'chunk' && !file.isEntry && file.moduleIds.includes(resolve(gen, f)))?.fileName ?? null);
   // The entry under the name it had, and each chunk, which had no other, under its own.
   for (const name of chunks.keys()) contentFiles[name === entry.fileName ? 'app.js' : name] = name;
   // The entry's bytes by source module, as Rolldown rendered them before minification (shares, not a ledger), for
@@ -1299,10 +1299,10 @@ const icon = rewriteHtmlHrefAssets(webIconLinks(manifest, appDir, shell.match(/<
 const viewport = existsSync(resolve(gen, 'viewport.txt')) ? readFileSync(resolve(gen, 'viewport.txt'), 'utf8') : 'width=device-width, initial-scale=1';
 // Declared fonts: a preload each, from the head (LLP 1019; the faces are in app.css).
 const fonts = existsSync(resolve(gen, 'preloads.html')) ? rewriteHtmlHrefAssets(readFileSync(resolve(gen, 'preloads.html'), 'utf8'), assets) : '';
-// modulepreload fills the document's module map without evaluating the pieces
-// that import() activates later, even when HTTP caching is disabled.
-const preloads = fonts + preloadModules.filter(f => !args.includes('--inline') || f !== contentFiles['app.js'])
-  .map(f => `<link rel="modulepreload" href="./${f}">\n`).join('') + (seamChunk ? `<link rel="modulepreload" href="./${seamChunk}" data-exact-asks>\n` : '');
+// modulepreload fills the document's module map without evaluating the pieces that import() activates later, even when
+// HTTP caching is disabled. A page with a file grant preloads what its first read loads (ts-data.js `files`).
+const storagePreloads = tsGrantSet.entries.some(([, , grant]) => ['fs-read', 'fs-write'].includes(grant?.[0])) ? [storeKeyChunk, ...['storage-fs.js', 'storage-environment.js', 'grant-admission.js'].map(f => contentFiles[f] ?? f)].filter(f => f && f !== seamChunk && !preloadModules.includes(f)) : [];
+const preloads = fonts + [...preloadModules.filter(f => !args.includes('--inline') || f !== contentFiles['app.js']), ...storagePreloads].map(f => `<link rel="modulepreload" href="./${f}">\n`).join('') + (seamChunk ? `<link rel="modulepreload" href="./${seamChunk}" data-exact-asks>\n` : '');
 // A rendered page carries only the rules its document can match (page-style.mjs, LLP 1048.007 D4); the runtime adds
 // the sheet before its first render (main.js). A renderer reads each rule's first three fields (page.rs); the cut's
 // tokens are for the checks that no element inside the root has one (conform.mjs, document-checkpoints.test.mjs).

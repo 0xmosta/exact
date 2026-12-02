@@ -488,7 +488,10 @@ function storageOf(grants) {
   const refused = e => (e?.code === 'agent' ? tell() : Promise.resolve()).then(() => coded(e));
   // A refused read answers as an empty store would (storage-environment.js `emptyRead`).
   const orEmpty = (m, path) => e => e?.code === 'agent' ? tell().then(env => { if (!env.agentReads.includes(m)) throw e; return env.emptyRead(m, path); }) : Promise.reject(e);
-  const files = () => loadOnce(storageLoads, "fs", () => key().then(k => import(new URL('./storage-fs.js', import.meta.url).href).then(m => m.createFileSystem(k, grants))));
+  // The key's module, the adapter and the adapter's own imports are asked for together: an import is otherwise found
+  // only as its importer arrives, a round trip each. A build's head names the same files (build.mjs `storagePreloads`).
+  const files = () => loadOnce(storageLoads, "fs", () => Promise.all([key(), import(new URL('./storage-fs.js', import.meta.url).href),
+    import(new URL('./storage-environment.js', import.meta.url).href), import(new URL('./grant-admission.js', import.meta.url).href)]).then(([k, m]) => m.createFileSystem(k, grants)));
   // A document the person chose (`doc:/`, LLP 1069.010 D1) is the page's
   // handle, not app storage: no store key, so a drive without a scratch
   // store reaches it too, as a Rust source's storage request does.

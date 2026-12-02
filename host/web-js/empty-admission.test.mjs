@@ -309,6 +309,29 @@ export const answer = async (name: string, args: unknown[], store: unknown, stor
     app('fs.read app:/data');
     const granted = build(resolve(dir, 'granted'), ['--production']);
     for (const text of GRANTED) expect(granted).toContain(text);
+    // A file grant's head names what the first read loads: the chunk with the store's key, the adapter and the
+    // adapter's own imports. A page with no file grant names none of them.
+    const modules = [readdirSync(resolve(dir, 'granted')).find(f => /^storage-environment-.+\.js$/.test(f)), 'storage-fs.js', 'storage-environment.js', 'grant-admission.js'].sort();
+    const preload = /<link rel="modulepreload" href="\.\/((?:storage|grant)-[^"]+)">\n/g, head = build => [...readFileSync(resolve(dir, build, 'shell.html'), 'utf8').matchAll(preload)].map(m => m[1]).sort();
+    expect(head('granted')).toEqual(modules);
+    expect(head('production')).toEqual([]);
+    // The read itself asks for all four at once: here the head names none, and no module is answered until every one
+    // has been asked for, so a read that asked for one after another would never report.
+    const asked = new Set(), all = Promise.withResolvers();
+    const held = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+      const path = new URL(req.url).pathname.slice(1) || 'index.html';
+      if (path === 'index.html') return new Response(readFileSync(resolve(dir, 'granted', path), 'utf8').replace(preload, ''), { headers: { 'content-type': 'text/html' } });
+      if (modules.includes(path)) {
+        if (asked.add(path).size === modules.length) all.resolve();
+        await all.promise;
+      }
+      return new Response(Bun.file(resolve(dir, 'granted', path)));
+    } });
+    servers.push(held);
+    const page = await browser.newPage();
+    await page.goto(held.url.href);
+    await page.waitForFunction(() => document.querySelector('[data-testid=report]')?.textContent.includes('\n'), null, { timeout: 30000 });
+    expect([...asked].sort()).toEqual(modules);
   } finally {
     await browser?.close();
     for (const server of servers) server.stop(true);
