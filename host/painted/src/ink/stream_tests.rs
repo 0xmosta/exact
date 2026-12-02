@@ -509,6 +509,10 @@ fn files(
 
 #[test]
 fn the_recorded_device_calls_redraw_each_scene() {
+    // Caltrain's boots make its directories the process's `app:/`.
+    if !crate::own_process() {
+        return;
+    }
     let scenes: [(&str, Scene); 9] = [
         ("geometry", |mut ink, frame| {
             tests::geometry(&mut Raster::new(), &mut ink, frame)

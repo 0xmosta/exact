@@ -98,11 +98,11 @@ fn read(bus: &mut Bus) -> WindowSettings {
 
 pub(crate) fn watch_settings<T: Copy + Default + PartialEq + Send + 'static>(
     address: &str,
+    startup: Duration,
     select: fn(WindowSettings) -> T,
     changed: impl Fn(T) + Send + 'static,
 ) -> Option<SettingsWatch<T>> {
-    const STARTUP: Duration = Duration::from_millis(30);
-    let mut bus = Bus::connect(address, STARTUP).ok()?;
+    let mut bus = Bus::connect(address, startup).ok()?;
     let socket = bus.stream.try_clone().ok()?;
     let (send, receive) = std::sync::mpsc::channel();
     let monitor = move || {
@@ -137,6 +137,6 @@ pub(crate) fn watch_settings<T: Copy + Default + PartialEq + Send + 'static>(
         .name("exact-desktop-settings".into())
         .spawn(monitor)
         .ok()?;
-    let initial = receive.recv_timeout(STARTUP).unwrap_or_default();
+    let initial = receive.recv_timeout(startup).unwrap_or_default();
     Some(SettingsWatch { initial, socket })
 }

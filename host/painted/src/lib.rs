@@ -249,3 +249,38 @@ impl std::ops::Deref for TestDir {
         &self.0
     }
 }
+
+/// Whether this is the child process the calling test runs alone in. The parent starts
+/// that child with a home of its own and returns false once it has passed. For a test
+/// that changes what the process shares (its `app:/` directories, its pad registry),
+/// which the tests beside it read.
+#[cfg(test)]
+pub(crate) fn own_process() -> bool {
+    const CHILD: &str = "EXACT_PAINTED_OWN_PROCESS_TEST";
+    let name = std::thread::current().name().unwrap().to_owned();
+    if std::env::var(CHILD).is_ok_and(|test| test == name) {
+        return true;
+    }
+    let home = TestDir::new(&format!("exact-painted-{}", name.replace("::", "-")));
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--nocapture"])
+        .env(CHILD, &name)
+        .env("HOME", &*home)
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("EXACT_AGENT")
+        .env_remove("EXACT_AGENT_STORAGE")
+        .env_remove("EXACT_AGENT_STORAGE_FRESH")
+        .env_remove("EXACT_AGENT_PADS")
+        .env_remove("EXACT_STORE")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    // A name that matches no test exits 0 too.
+    assert!(
+        output.status.success() && said.contains("1 passed"),
+        "{said}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}

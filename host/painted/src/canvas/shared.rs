@@ -425,7 +425,8 @@ mod tests {
             )
             .unwrap();
             assert!(error.is_none(), "{error:?}");
-            assert!(p.wait_images(std::time::Duration::from_secs(30)));
+            p.wait_images(std::time::Duration::from_secs(30));
+            assert_eq!(p.images().bitmaps.len(), 1, "the picture is decoded");
             p.frame();
             let ops = take();
             let defs = sets(&ops);
@@ -458,7 +459,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(error, None);
-        assert!(p.wait_images(std::time::Duration::from_secs(30)));
+        p.wait_images(std::time::Duration::from_secs(30));
+        assert_eq!(p.images().bitmaps.len(), 1, "the picture is decoded");
         p.frame();
         let ops = take();
         let defs = sets(&ops);
@@ -527,7 +529,8 @@ mod tests {
             assert!(error.is_none(), "{error:?}");
             p.host_mut().lowering = true;
             p.host_mut().engine.set_lowered_properties(&[lowered]);
-            assert!(p.wait_images(std::time::Duration::from_secs(30)));
+            p.wait_images(std::time::Duration::from_secs(30));
+            assert_eq!(p.images().bitmaps.len(), 1, "the picture is decoded");
             p.frame();
             take();
             let spin = p.host().kernel().find_by_test_id("spin")[0];
@@ -616,7 +619,8 @@ mod tests {
             )
             .unwrap();
             assert!(error.is_none(), "{error:?}");
-            assert!(p.wait_images(std::time::Duration::from_secs(30)));
+            p.wait_images(std::time::Duration::from_secs(30));
+            assert_eq!(p.images().bitmaps.len(), 1, "the picture is decoded");
             p.frame();
             take();
             let k = p.host().kernel();

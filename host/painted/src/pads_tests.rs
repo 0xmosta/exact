@@ -2,17 +2,12 @@
 //! span; a second on the same device preempts the first, whichever client
 //! made it; a disconnect ends every claim on the device; a client's end
 //! ends only its own; `current` follows a press, not a stick.
+//!
+//! The registry is the process's, and every presenter's turn moves it to that
+//! presenter's clock (`Presenter::package_turn`), so each test that uses it runs
+//! in a process of its own.
 use super::*;
 use std::sync::mpsc;
-
-/// The registry is the process's: these tests take turns with it.
-static TURN: Mutex<()> = Mutex::new(());
-
-fn fresh() -> std::sync::MutexGuard<'static, ()> {
-    let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    *registry().lock().unwrap() = Registry::default();
-    turn
-}
 
 struct Motors(Arc<Mutex<Vec<String>>>);
 impl Output for Motors {
@@ -46,7 +41,9 @@ fn ended() -> (Done, mpsc::Receiver<&'static str>) {
 
 #[test]
 fn an_effect_completes_after_its_span_and_a_second_preempts_it() {
-    let _turn = fresh();
+    if !crate::own_process() {
+        return;
+    }
     tick(1000.);
     let motors = pad(0, 0x054c);
     let (a, b) = (client(), client());
@@ -65,12 +62,14 @@ fn an_effect_completes_after_its_span_and_a_second_preempts_it() {
     tick(1150.);
     assert_eq!(motors.lock().unwrap().last().unwrap(), "rumble 1 1 100");
     tick(1250.);
-    assert_eq!(second.recv(), Ok("complete"));
+    assert_eq!(second.try_recv(), Ok("complete"));
 }
 
 #[test]
 fn a_disconnect_ends_the_devices_claims_and_a_return_is_a_new_device() {
-    let _turn = fresh();
+    if !crate::own_process() {
+        return;
+    }
     pad(1, 0x045e);
     let a = client();
     let (done, heard) = ended();
@@ -99,7 +98,9 @@ fn a_disconnect_ends_the_devices_claims_and_a_return_is_a_new_device() {
 
 #[test]
 fn a_clients_end_ends_only_its_own_claims() {
-    let _turn = fresh();
+    if !crate::own_process() {
+        return;
+    }
     pad(0, 0);
     pad(1, 0);
     let (a, b) = (client(), client());
@@ -116,7 +117,9 @@ fn a_clients_end_ends_only_its_own_claims() {
 
 #[test]
 fn the_pad_in_use_follows_a_press_and_its_change_is_told() {
-    let _turn = fresh();
+    if !crate::own_process() {
+        return;
+    }
     pad(0, 0x054c);
     pad(2, 0x057e);
     let (tx, told) = mpsc::channel();
@@ -146,7 +149,6 @@ fn the_pad_in_use_follows_a_press_and_its_change_is_told() {
 
 #[test]
 fn a_test_builds_pads_connect_from_the_environment() {
-    let _turn = fresh();
     let r = Mutex::new(Registry::default());
     inject_into(
         &r,

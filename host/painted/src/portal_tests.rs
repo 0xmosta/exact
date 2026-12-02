@@ -701,6 +701,7 @@ fn desktop_appearance_follows_the_settings_portal() {
         let (send, updates) = std::sync::mpsc::channel();
         let watch = watch_settings(
             &address,
+            Duration::from_secs(5),
             |s| s,
             move |s| {
                 let _ = send.send(s);

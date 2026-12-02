@@ -723,7 +723,8 @@ fn a_poster_paints_until_the_first_frame_and_sizes_nothing() {
     .unwrap();
     assert!(error.is_none(), "{error:?}");
     p.frame();
-    assert!(p.wait_images(Duration::from_secs(30)));
+    p.wait_images(Duration::from_secs(30));
+    assert!(!p.images.pending(), "the images settle");
     let pixels = p.frame();
     assert_eq!(pixels.pixel(150, 75).unwrap().blue(), 200, "the poster");
     let key = p.host.kernel().find_by_test_id("video")[0];
@@ -763,7 +764,8 @@ fn svg_posters_use_the_video_fit_when_decoded_and_painted() {
     .unwrap();
     assert!(error.is_none(), "{error:?}");
     p.frame();
-    assert!(p.wait_images(Duration::from_secs(30)));
+    p.wait_images(Duration::from_secs(30));
+    assert!(!p.images.pending(), "the images settle");
     let decoded = ["default", "contain", "clear"].map(|name| {
         let k = p.host().kernel();
         let id = k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id;

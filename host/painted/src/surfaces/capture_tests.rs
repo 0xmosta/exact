@@ -1,4 +1,7 @@
 //! The capture invariant in `exact_runner::canvas_capture`, through carrier turns.
+//! A boot with an app id makes that app's directories the process's `app:/` (`picker::know_roots`), which a
+//! package's context and the tests of `screen_capture` and the picker read, so each test here runs in a process
+//! of its own.
 use super::*;
 use exact_runner::{Answer, DataError, Event, Request, Store};
 
@@ -147,6 +150,7 @@ fn press(p: &mut Presenter<Source>, name: &str) {
     assert!(p.host.dispatch_at(id, Event::Press, 0.).is_none());
     assert!(p.after_commit().is_none());
 }
+/// Windows keeps an app's directories outside the home `own_process` removes.
 fn cleanup(p: &mut Presenter<Source>) {
     for root in p.host.app_roots().unwrap() {
         let _ = std::fs::remove_dir_all(root);
@@ -154,6 +158,9 @@ fn cleanup(p: &mut Presenter<Source>) {
 }
 #[test]
 fn surface_sync_reuses_the_painted_bitmap_until_a_reader_holds_it() {
+    if !crate::own_process() {
+        return;
+    }
     use std::sync::Arc;
     let app = APP
         .replace("width=width", "width=40")
@@ -188,6 +195,9 @@ fn surface_sync_reuses_the_painted_bitmap_until_a_reader_holds_it() {
 
 #[test]
 fn a_display_turn_delivers_a_capture_after_drawing() {
+    if !crate::own_process() {
+        return;
+    }
     let mut p = boot("display");
     press(&mut p, "capture");
     assert_eq!(p.surfaces.captures.len(), 1);
@@ -209,6 +219,9 @@ fn a_display_turn_delivers_a_capture_after_drawing() {
 }
 #[test]
 fn a_cancelled_capture_preserves_the_destination() {
+    if !crate::own_process() {
+        return;
+    }
     let mut p = boot("mutation");
     let root = p.host.app_roots().unwrap()[2].clone();
     std::fs::create_dir_all(&root).unwrap();
@@ -224,6 +237,9 @@ fn a_cancelled_capture_preserves_the_destination() {
 }
 #[test]
 fn a_replaced_runner_forgets_queued_captures() {
+    if !crate::own_process() {
+        return;
+    }
     let mut p = boot("reload");
     press(&mut p, "capture");
     assert_eq!(p.surfaces.captures.len(), 1);
@@ -234,6 +250,9 @@ fn a_replaced_runner_forgets_queued_captures() {
 
 #[test]
 fn a_capture_waits_through_later_commits_and_resize() {
+    if !crate::own_process() {
+        return;
+    }
     for (timer, resize) in [(false, true), (true, true), (false, false), (true, false)] {
         let app = APP.replace(
             "  view",
@@ -276,6 +295,9 @@ fn a_capture_waits_through_later_commits_and_resize() {
 
 #[test]
 fn chained_captures_finish_without_another_frame() {
+    if !crate::own_process() {
+        return;
+    }
     let mut p = boot("chain");
     p.dirty = false;
     press(&mut p, "capture");
@@ -294,6 +316,9 @@ fn chained_captures_finish_without_another_frame() {
 // The same-advance row of runner's captures_wait_for_a_completed_drawing.
 #[test]
 fn a_capture_uses_the_last_commit_of_its_advance() {
+    if !crate::own_process() {
+        return;
+    }
     let app = APP.replace("  view", "  task save mount\n    after(1, capture)\n  task change mount\n    after(1, resize)\n  view");
     let mut p = boot_source("same-advance", &app);
     p.sync_surfaces();
@@ -309,6 +334,9 @@ fn a_capture_uses_the_last_commit_of_its_advance() {
 
 #[test]
 fn animation_captures_follow_the_frame_draw_on_both_carriers() {
+    if !crate::own_process() {
+        return;
+    }
     for display in [false, true] {
         let mut p = boot(if display {
             "animated-display"
@@ -340,6 +368,9 @@ fn animation_captures_follow_the_frame_draw_on_both_carriers() {
 
 #[test]
 fn an_unmounted_canvas_preserves_the_destination() {
+    if !crate::own_process() {
+        return;
+    }
     let app = APP.replace("  state width", "  state shown = true\n  action hide\n    shown = false\n  state width")
         .replace("      canvas surface", "      button press=hide testId=\"hide\"\n        text \"Hide\"\n      if shown\n        canvas surface");
     let mut p = boot_source("unmount", &app);
@@ -357,6 +388,9 @@ fn an_unmounted_canvas_preserves_the_destination() {
 
 #[test]
 fn several_completed_frames_can_supply_a_pending_capture() {
+    if !crate::own_process() {
+        return;
+    }
     let mut p = boot("animated-delayed");
     p.frame();
     press(&mut p, "capture");
@@ -373,6 +407,9 @@ fn several_completed_frames_can_supply_a_pending_capture() {
 
 #[test]
 fn a_display_frame_ticks_canvas_once_even_when_the_caret_repaints() {
+    if !crate::own_process() {
+        return;
+    }
     let app = APP.replace("      canvas", &format!(
         "      input testId=\"editor\" value=\"{}\" width=80 height=40 appearance=\"none\"\n      canvas",
         "abcdefghij ".repeat(12)
@@ -406,6 +443,9 @@ fn a_display_frame_ticks_canvas_once_even_when_the_caret_repaints() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_pending_panel_never_spends_a_canvas_frame_on_a_refused_ahead_picture() {
+    if !crate::own_process() {
+        return;
+    }
     let app = APP
         .replace(
             "  view",
@@ -468,6 +508,9 @@ fn a_pending_panel_never_spends_a_canvas_frame_on_a_refused_ahead_picture() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_static_canvas_keeps_the_direct_panels_ahead_slot() {
+    if !crate::own_process() {
+        return;
+    }
     let mut p = boot("static-ahead");
     let a = p.panel_frame_ahead(true).unwrap();
     assert!(p.panel_complete(&a));
@@ -497,6 +540,9 @@ fn a_static_canvas_keeps_the_direct_panels_ahead_slot() {
 
 #[test]
 fn a_rejected_capture_draw_preserves_the_file_and_stops_framing() {
+    if !crate::own_process() {
+        return;
+    }
     let mut p = boot("rejected");
     p.frame();
     let path = p.host.app_roots().unwrap()[2].join("shot.png");
