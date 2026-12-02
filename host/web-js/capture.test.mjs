@@ -83,6 +83,7 @@ export const answer: Answer = (_source, _args, _store, _storage, native) => {
 `,
   'modules/web/index.js': `globalThis.loaded = performance.now();
 export function connect({ changed, agent, now }) {
+  if (globalThis.refuse) { globalThis.refuse = 0; globalThis.refused = (globalThis.refused ?? 0) + 1; throw new Error('refused'); }
   globalThis.connected = (globalThis.connected ?? 0) + 1;
   globalThis.agent = agent;
   globalThis.announce = changed;
@@ -190,6 +191,16 @@ test('a rendered page connects its page module once after first paint, and its r
           await page.getByText('Read 1').waitFor({ timeout: 5000 });
           await page.evaluate(() => globalThis.announce('reading'));
           await page.getByText('Read 2').waitFor({ timeout: 5000 });
+          // A module whose `connect` threw is the runtime's to load afresh, as one that did not load is: the instance
+          // that refused is not connected a second time.
+          asked.length = 0;
+          await page.addInitScript(() => { globalThis.refuse = 1; });
+          await page.goto(server.url.href);
+          await page.waitForFunction(() => self.exact.nativeAttempt === 1, null, { timeout: 5000 });
+          await press(page);
+          await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
+          expect([engine, await page.evaluate(() => globalThis.refused), asked.filter(p => p.startsWith('/modules/'))])
+            .toEqual([engine, 1, ['/modules/index.js', '/modules/index.js?exact-native-retry=1']]);
         } finally { await browser.close(); }
       }
     } finally { server.stop(true); }
