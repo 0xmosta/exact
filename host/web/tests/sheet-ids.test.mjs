@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { withLook } from '../look.mjs';
-import { symbolSheet, wasmSource } from './glue-fixture.mjs';
+import { symbolRules, wasmSource } from './glue-fixture.mjs';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 
 const WEB = resolve(import.meta.dir, '..'), WEB_JS = resolve(WEB, '../web-js');
@@ -15,7 +15,7 @@ const injected = [
   [resolve(WEB, 'input-glue.js'), /textContent: "(\[data-exact-snap\][^"]*)"/],
   [resolve(WEB_JS, 'modes.js'), /sheet\.textContent = "([^"]*)"/],
 ].map(([file, at]) => { const m = at.exec(readFileSync(file, 'utf8')); if (!m) throw new Error(`${file}: its sheet's text moved`); return m[1]; });
-injected.push(symbolSheet(wasmSource));
+injected.push(symbolRules(wasmSource), symbolRules(readFileSync(resolve(WEB_JS, 'symbols.js'), 'utf8')));
 
 // Only the ID column matters here. :is(), :not(), :has() and nesting take the maximum
 // of their alternatives; :where() contributes zero (Selectors 4 §17, CSS Nesting §4).
@@ -116,6 +116,23 @@ test('no non-important shell rule has ID specificity above one', async () => {
     const found = await page.evaluate(sheetIds);
     expect(found.rules).toBeGreaterThan(300);
     expect(found.twoIds).toEqual([]);
+  } finally { await suite.close(); }
+});
+
+// A sheet added to a live document that holds an `@property` rule restyles every element, in Chromium and in WebKit,
+// even for a property registered the same way: on a long page a key typed as it starts waits for that.
+test('a sheet the glue adds registers no property: the shell registers what it reads', async () => {
+  const suite = await suiteBrowser();
+  try {
+    const page = await (await suite.newContext()).newPage();
+    await page.setContent(`<style>${shell}</style>${injected.map(t => `<style>${t}</style>`).join('')}`);
+    const [registered, ...added] = await page.evaluate(() => [...document.styleSheets].map(s => {
+      const names = [], walk = rules => { for (const r of rules) { if (r instanceof CSSPropertyRule) names.push(r.name); if (r.cssRules) walk(r.cssRules); } };
+      walk(s.cssRules);
+      return names;
+    }));
+    expect(added).toEqual(injected.map(() => []));
+    expect(registered).toContain('--exact-tint');
   } finally { await suite.close(); }
 });
 

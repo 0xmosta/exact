@@ -148,7 +148,8 @@ export function glueCase(source, name) {
   return found;
 }
 
-export function symbolSheet(source) {
+// The sheet a runtime adds for its symbols, as its module holds the text (symbols.js `STYLE`, glue.js).
+export function symbolRules(source) {
   const parsed = parseSync('symbols.js', source);
   function literal(node) {
     if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
@@ -167,7 +168,7 @@ export function symbolSheet(source) {
       return;
     }
     const sheet = literal(node);
-    if (sheet?.startsWith('@property --exact-tint')) return sheet;
+    if (sheet?.startsWith(':where(img[data-symbol-path])')) return sheet;
     for (const value of Object.values(node)) {
       const found = visit(value);
       if (found) return found;
@@ -176,6 +177,14 @@ export function symbolSheet(source) {
   const sheet = visit(parsed.program);
   if (!sheet) throw new Error('symbol fixture: missing stylesheet');
   return sheet;
+}
+
+// That sheet after the shell's registration of the ink it reads (index.html), so that a fixture without the shell's
+// sheet styles a symbol as a page does.
+export function symbolSheet(source) {
+  const registered = /@property --exact-tint \{[^}]*\}/.exec(readFileSync(resolve(root, 'host/web/index.html'), 'utf8'));
+  if (!registered) throw new Error('symbol fixture: the shell registers no --exact-tint');
+  return registered[0] + symbolRules(source);
 }
 
 // Select a nested expression or statement without depending on the printer's layout.

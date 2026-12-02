@@ -6,7 +6,7 @@ import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
 import { encodePng, decodePng } from '../../scripts/png.mjs';
 import { withLook } from '../web/look.mjs';
-import { glueDeclarations, glueNode, symbolSheet } from '../web/tests/glue-fixture.mjs';
+import { glueDeclarations, glueNode, symbolRules } from '../web/tests/glue-fixture.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const { chromium: test } = await engineTests(['chromium']);
@@ -74,10 +74,10 @@ test('template icons follow their controls in forced colours in both web rendere
     const wasm = JSON.parse(rendered.stdout);
     expect(wasm.error).toBeUndefined();
     const wasmGlue = readFileSync(resolve(root, 'host/web/glue.js'), 'utf8');
-    const wasmStyle = symbolSheet(wasmGlue);
+    const wasmStyle = symbolRules(wasmGlue);
     const wasmPaletteListener = glueNode(wasmGlue, node => node.type === 'ExpressionStatement'
       && node.expression.callee?.object?.arguments?.[0]?.value === '(forced-colors: active)' && node);
-    const jsStyle = symbolSheet(readFileSync(resolve(root, 'host/web-js/symbols.js'), 'utf8'));
+    const jsStyle = symbolRules(readFileSync(resolve(root, 'host/web-js/symbols.js'), 'utf8'));
     const wasmPainter = glueDeclarations(readFileSync(resolve(root, 'host/web/wasm/views.js'), 'utf8'), ['refreshSymbols']);
     const shell = withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8'));
     const style = shell.match(/<style>([\s\S]*?)<\/style>/)[1];

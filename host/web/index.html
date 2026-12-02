@@ -413,6 +413,9 @@
   @property --exact-glass-tint { syntax: "*"; inherits: false; }
   /* These mirror non-inherited replaced-element properties, including on bound-source images. */
   @property --exact-object-position { syntax: "*"; inherits: false; initial-value: 50% 50%; }
+  /* A symbol's and a template's ink. Registered here, not in the sheet a runtime adds for its symbols (symbols.js
+     `STYLE`, glue.js): adding a sheet that holds an `@property` rule restyles the whole document. */
+  @property --exact-tint { syntax: "<color>"; inherits: false; initial-value: #000; }
   @property --exact-tint-size { syntax: "*"; inherits: false; initial-value: 100% 100%; }
   @property --exact-tint-fit { syntax: "*"; inherits: false; }
   /* A raster with a `-exact-tint-color` is a template (LLP 1011 §3): its alpha masks the tint, fitted and placed in the
