@@ -1,6 +1,6 @@
 import { pop, liveById, root } from "./routes.js";
 import { syncDocumentScrollLock } from "./scroll.js";
-/** A context menu's popover, opened for the `contextmenu` event `e` (LLP 1021 §5.1): `find` answers `[popover, source]` when there is still one to open. It opens once the press that asked is over: a Mac's `contextmenu` comes with the button still down, and Firefox and WebKit take the release that follows, outside a popover just opened, for its light dismiss, so the menu never showed there. And it opens at the pointer (LLP 1115.000 D4.7): where the press was is left on the popover (`--exact-context-x`, `-y`) until it closes, for the page's sheet to place it by (neutral.css; the shell's own reads neither). A menu key has no point, and its menu opens at its row. */
+/** A context menu's popover, opened for the `contextmenu` event `e` (LLP 1021 §5.1): `find` answers `[popover, source]` when there is still one to open. It opens once the press that asked is over: a Mac's `contextmenu` comes with the button still down, and Firefox and WebKit take the release that follows, outside a popover just opened, for its light dismiss, so the menu never showed there. And it opens at the pointer (LLP 1115.000 D4.7): where the press was is left on the popover (`--exact-context-x`, `-y`) until it closes, for the page's sheet to place it by (neutral.css; the shell's own reads neither), and `data-exact-context-point` with it, which that sheet finds the popover by: a selector on `style` text is matched again at every inline style change. A menu key has no point, and its menu opens at its row. */
 export function contextAt(e, find) {
   const open = () => {
     const [p, source] = find() ?? [];
@@ -10,12 +10,14 @@ export function contextAt(e, find) {
     if (e.clientX || e.clientY) {
       p.style.setProperty("--exact-context-x", `${e.clientX}px`);
       p.style.setProperty("--exact-context-y", `${e.clientY}px`);
+      p.setAttribute("data-exact-context-point", "");
       p.toggleAttribute("data-exact-popover-lower", e.clientY > innerHeight / 2);
       p.exactAt ??= (p.addEventListener("toggle", (t) => {
         if (t.newState === "closed") {
           for (const axis of "xy") {
             p.style.removeProperty(`--exact-context-${axis}`);
           }
+          p.removeAttribute("data-exact-context-point");
           p.removeAttribute("data-exact-popover-lower");
         }
       }), true);
@@ -152,13 +154,14 @@ export function popoverCommand(method, id, source, say) {
     say(`${method} "${id}" refused: ${e.name}`);
   }
 }
-/** LLP 1021 D2: a popover whose author wrote `left` or `top`, and no `position-area` (which CSS lets win, the insets then offsetting it in its cell), opens at that point, not at its invoker. Its insets are left on it as `--exact-inset-x`, `-y` while it is open (`auto` for an axis with none), and again as they change; written away while it is open, or overruled by a `position-area`, `right` or `bottom`, they go, and its invoker places it again. They are for the page's sheet to place it by and to flip it the other way from the point where it does not fit, as a context menu at the pointer (neutral.css). Only where that sheet's `inset: auto` holds its other sides is a `left` or `top` the author's: the user agent's `inset: 0` writes all four, as does an author's `right` or `bottom`. */
+/** LLP 1021 D2: a popover whose author wrote `left` or `top`, and no `position-area` (which CSS lets win, the insets then offsetting it in its cell), opens at that point, not at its invoker. Its insets are left on it as `--exact-inset-x`, `-y` while it is open (`auto` for an axis with none), marked `data-exact-inset-point` for the sheet to find, and again as they change; written away while it is open, or overruled by a `position-area`, `right` or `bottom`, they go, and its invoker places it again. They are for the page's sheet to place it by and to flip it the other way from the point where it does not fit, as a context menu at the pointer (neutral.css). Only where that sheet's `inset: auto` holds its other sides is a `left` or `top` the author's: the user agent's `inset: 0` writes all four, as does an author's `right` or `bottom`. */
 function insetAt(p, open) {
   if (!open && p.style.getPropertyValue("--exact-context-x")) return;
   const set = (axis, v) => {
     if (p.style.getPropertyValue(`--exact-inset-${axis}`) !== v) {
       v ? p.style.setProperty(`--exact-inset-${axis}`, v) : p.style.removeProperty(`--exact-inset-${axis}`);
     }
+    if (axis === "x") p.toggleAttribute("data-exact-inset-point", !!v);
   }, has = (v) => !!v && v !== "auto", area = p.style.getPropertyValue("position-area"), hasArea = !!area && area !== "none";
   /* open, an anchored box's computed insets are where it was placed, so its author's are read from its own style; closed, the computed ones are what was written, the sheet's `inset: auto` among them, unless its sheet lays it out before it opens: CSSOM resolves a positioned box's insets to used values (https://drafts.csswg.org/cssom/#resolved-values), so those too are read from its own style */
   if (open) {

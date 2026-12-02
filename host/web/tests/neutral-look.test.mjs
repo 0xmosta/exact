@@ -728,7 +728,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
       // one placed at an inset point takes no inline margin. Each is what it measured, or why it could not.
       const edge = await page.evaluate(() => {
         if (!CSS.supports('position-area', 'block-end')) return 'no anchor positioning';
-        document.getElementById('exact-root').insertAdjacentHTML('beforeend', '<button id="wide-invoker" style="display: block; width: 100%">Open</button>' + ['ltr', 'rtl'].map(dir => `<div popover id="long-${dir}" dir="${dir}">` + 'A popover long enough to fill the line. '.repeat(6) + '</div>').join('') + '<div popover id="inset-popover" style="--exact-inset-x: 40px; --exact-inset-y: 40px">Inset</div>');
+        document.getElementById('exact-root').insertAdjacentHTML('beforeend', '<button id="wide-invoker" style="display: block; width: 100%">Open</button>' + ['ltr', 'rtl'].map(dir => `<div popover id="long-${dir}" dir="${dir}">` + 'A popover long enough to fill the line. '.repeat(6) + '</div>').join('') + '<div popover id="inset-popover" data-exact-inset-point style="--exact-inset-x: 40px; --exact-inset-y: 40px">Inset</div>');
         const invoker = document.getElementById('wide-invoker').getBoundingClientRect();
         const placed = ['ltr', 'rtl'].map(dir => {
           const pop = document.getElementById(`long-${dir}`);
@@ -1461,7 +1461,8 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
         el('primary').removeAttribute('data-pressed');
         const restored = [shadow('cell'), shadow('previous')];
         el('native').setAttribute('data-pressed', ''); const native = background('native-cell'); el('native').removeAttribute('data-pressed');
-        el('authored').setAttribute('data-pressed', ''); const authored = background('authored-cell'); el('authored').removeAttribute('data-pressed');
+        for (const mark of ['data-pressed', 'data-exact-press-own']) el('authored').setAttribute(mark, '');
+        const authored = [background('authored-cell'), background('authored')].join(); el('authored').removeAttribute('data-pressed');
         el('nested').setAttribute('data-pressed', ''); const nested = [background('nested'), background('outer-cell')]; el('nested').removeAttribute('data-pressed');
         const own = shadow('shadow'); el('after-shadow').setAttribute('data-pressed', '');
         const kept = shadow('shadow'); el('after-shadow').removeAttribute('data-pressed');
@@ -1478,7 +1479,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
       expect([seen.cell.fill, seen.cell.separator, seen.cell.above]).toEqual(['none', 'none', 'none']);
       expect(seen.cell.below).not.toBe('none');
       expect(seen.restored.every(value => value !== 'none')).toBe(true);
-      expect([seen.native, seen.authored, seen.nested[1]]).toEqual(['none', 'none', 'none']);
+      expect([seen.native, seen.authored, seen.nested[1]]).toEqual(['none', 'none,none', 'none']);
       expect(seen.nested[0]).toStartWith('linear-gradient(');
       expect(seen.kept).toBe(seen.own);
       for (const control of [seen.accessory, seen.card]) {

@@ -623,13 +623,15 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     if (property === "button") el.setAttribute("data-exact-button-press", "");
     if (ms + wait <= 0) animation.finish();
   };
+  // `data-exact-press-own`: the pressed node writes its own press, which the look's row wash yields to (neutral.css). The sheet reads this mark, since a selector on `style` text is matched again at every inline style change.
+  const markPressed = (el, down) => { el.toggleAttribute("data-pressed", down); el.toggleAttribute("data-exact-press-own", down && el.matches('[style*="--exact-press:"], [style*="--exact-press-translate:"], [style*="--exact-press-opacity:"], [style*="--exact-press-background-color:"], [style*="--exact-press-color:"]')); };
   const endPress = (el, state) => {
     presses.delete(el);
     if (!presses.size) { sheets.disconnect(); gone.disconnect(); }
     state.observer.disconnect();
     cancelAnimationFrame(state.frame);
     for (const property of state.tracks.keys()) dropTrack(el, state, property);
-    el.removeAttribute("data-pressed");
+    markPressed(el, false);
     if (PRESS_PAINT && state.rule) {
       el.removeAttribute("data-exact-painting");
       drop(state);
@@ -638,6 +640,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   const repaint = (el, state, stale = false) => {
     state.stale ||= stale;
     if (lostLive(el)) return endPress(el, state);
+    if (state.down) markPressed(el, true);
     let current = targets(el, state);
     for (const property of state.tracks.keys()) {
       if (!current.includes(property)) dropTrack(el, state, property);
@@ -688,7 +691,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     state.frame = 0;
     state.deferred = false;
     state.down = down;
-    el.toggleAttribute("data-pressed", down);
+    markPressed(el, down);
     const current = targets(el, state);
     refreshPaint(el, state);
     const timings = parsePressTiming(ownPress(el, "--exact-press-timing"));

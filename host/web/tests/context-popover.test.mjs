@@ -72,13 +72,13 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
     if (await tab.evaluate(() => navigator.platform.startsWith('Mac'))) expect([engine, await open()]).toEqual([engine, false]);
     await tab.mouse.up({ button: 'right' });
     await tab.waitForFunction(() => document.getElementById('menu').matches(':popover-open'));
-    // Open once, after the release, which therefore dismissed nothing. The press's point is on the popover.
-    expect([engine, await open(), await tab.evaluate(() => [toggles.splice(0), document.getElementById('menu').style.getPropertyValue('--exact-context-x'), document.getElementById('menu').style.getPropertyValue('--exact-context-y')])])
-      .toEqual([engine, true, [['open'], '120px', '30px']]);
-    // Closed, the point is gone, so a button that opens the same popover finds none.
+    // Open once, after the release, which therefore dismissed nothing. The press's point is on the popover, with its mark.
+    expect([engine, await open(), await tab.evaluate(() => [toggles.splice(0), document.getElementById('menu').style.getPropertyValue('--exact-context-x'), document.getElementById('menu').style.getPropertyValue('--exact-context-y'), document.getElementById('menu').hasAttribute('data-exact-context-point')])])
+      .toEqual([engine, true, [['open'], '120px', '30px', true]]);
+    // Closed, the point and its mark are gone, so a button that opens the same popover finds none.
     await tab.keyboard.press('Escape');
     await tab.waitForFunction(() => toggles.includes('closed'));
-    expect([engine, await tab.evaluate(() => document.getElementById('menu').getAttribute('style') ?? '')]).toEqual([engine, '']);
+    expect([engine, await tab.evaluate(() => [document.getElementById('menu').getAttribute('style') ?? '', document.getElementById('menu').hasAttribute('data-exact-context-point')])]).toEqual([engine, ['', false]]);
     // Nothing to open: nothing opens, and nothing is left listening for a release.
     await tab.mouse.click(120, 90, { button: 'right' });
     await tab.evaluate(() => new Promise((done) => setTimeout(done))); // a task after the one the release queued

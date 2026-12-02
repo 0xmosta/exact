@@ -44,11 +44,14 @@ test('chromium: a popover whose author wrote left and top opens at that point, a
     };
     const invoker = await tab.locator('#open').boundingBox();
     await tab.mouse.click(invoker.x + 30, invoker.y + 8);
+    const marked = () => tab.evaluate(() => document.getElementById('menu').hasAttribute('data-exact-inset-point'));
+    await tab.waitForFunction(() => document.getElementById('menu').matches(':popover-open'));
+    expect(await marked()).toBe(true);
     const [left, top] = await box();
     expect([left, top]).toEqual([invoker.x + 30, invoker.y + 8]);
-    // Closed (its toggle event a task later), the point it was placed by is gone; the author's insets stay.
+    // Closed (its toggle event a task later), the point it was placed by and its mark are gone; the author's insets stay.
     await tab.waitForFunction(() => document.getElementById('menu').style.getPropertyValue('--exact-inset-x') === '');
-    expect(await tab.evaluate(() => document.getElementById('menu').style.left)).toBe(`${invoker.x + 30}px`);
+    expect([await marked(), await tab.evaluate(() => document.getElementById('menu').style.left)]).toEqual([false, `${invoker.x + 30}px`]);
     // Pressed from the keyboard: at the invoker, under it from its start, as one with no inset is.
     await tab.evaluate(() => { const m = document.getElementById('menu'); m.style.left = m.style.top = ''; });
     await tab.focus('#open');
@@ -73,7 +76,7 @@ test('chromium: a popover whose author wrote left and top opens at that point, a
     await opened();
     await tab.evaluate(() => { const m = document.getElementById('menu'); m.style.left = m.style.top = ''; });
     await tab.waitForFunction(() => document.getElementById('menu').style.getPropertyValue('--exact-inset-x') === '');
-    expect(await area()).not.toBe('none');
+    expect([await marked(), await area()]).toEqual([false, expect.not.stringMatching(/^none$/)]);
     await box();
     // An area its author adds while it is open overrules the point too.
     await opened();
