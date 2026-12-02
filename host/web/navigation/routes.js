@@ -589,11 +589,11 @@ const titleOf = (route) => {
   return "";
 };
 let saidTitle = null, appName = null, title = null;
+// The first navigation root is found by a selector, which the server renderer's DOM answers too (web-js/dom.js): the
+// page's title is settled after every commit, and a walk in script is a millisecond for each 2,500 elements on a phone.
 export function routeTitle(root) {
-  for (const nav of root?.getElementsByTagName("*") ?? []) {
-    if (nav.hasAttribute("navigationBack")) return titleOf(selectedRoute(nav)) || null;
-  }
-  return null;
+  const nav = root?.querySelector("[navigationBack]");
+  return nav ? titleOf(selectedRoute(nav)) || null : null;
 }
 export function pageTitle(said = saidTitle) {
   saidTitle = said;

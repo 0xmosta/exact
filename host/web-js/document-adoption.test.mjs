@@ -119,6 +119,16 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, x: 370, pointerType: 'pen' });
       expect([how, await page.evaluate(() => __input), await mark()]).toEqual([how, { served: 'mouse', writes: 2 }, 'mouse']);
+      // A commit collects no whole tree in script, which on a long page costs each commit its length: this page
+      // has no navigation root, so a walk for one (navigation.js `routeTitle`) would visit every element.
+      await page.evaluate(() => {
+        const collect = Element.prototype.getElementsByTagName;
+        globalThis.__scans = 0;
+        Element.prototype.getElementsByTagName = function (tag) { if (tag === '*') __scans++; return collect.call(this, tag); };
+      });
+      await page.getByText('look').click();
+      await page.waitForFunction(() => getComputedStyle(document.evaluate('//*[text()="bound"]/..', document).iterateNext()).color === 'rgb(170, 0, 0)', null, { timeout: 10000 });
+      expect([how, await page.evaluate(() => __scans)]).toEqual([how, 0]);
     } finally { await browser.close(); server.stop(true); }
   }, {}, {}, how);
 }, 240000);

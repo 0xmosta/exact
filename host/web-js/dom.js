@@ -199,6 +199,8 @@ class Element extends Node {
   getElementsByTagName(tag) { return this.childNodes.flatMap(c => c.nodeType === 1 ? [...(tag === '*' || c.localName === tag ? [c] : []), ...c.getElementsByTagName(tag)] : []); }
   querySelectorAll() { return []; }
   querySelector(sel) {
+    const has = /^\[([\w-]+)\]$/.exec(sel); // navigation.js `routeTitle`: the first navigation root
+    if (has) return this.getElementsByTagName('*').find(el => el.hasAttribute(has[1])) ?? null;
     const m = /^\[data-exact-id="((?:\\.|[^"\\])*)"\]$/.exec(sel);
     if (!m) return null;
     const target = unescapeCssAttr(m[1]);
