@@ -370,6 +370,10 @@ const STRINGS: &[&str] = &[
     "", "a", "b", "ab", "Hello", " padded ", "x y", "ü", "日本", "😀", "a,b", "\"q\"", "0", "-",
 ];
 
+/// A value of `ty`. `depth` counts the lists and options around it; inside
+/// four of them a list is empty and an option none, and a shape recurs only
+/// through one, so every value is finite. A record's fields are at its own
+/// depth: counted, a list three records deep would always be empty.
 fn generate(plan: &Plan, ty: TypesId, rng: &mut Rng, depth: u32) -> Value {
     let row = plan.type_(ty);
     match row.kind {
@@ -408,7 +412,7 @@ fn generate(plan: &Plan, ty: TypesId, rng: &mut Rng, depth: u32) -> Value {
         TypeKind::Record => Value::record(
             row.fields
                 .iter()
-                .map(|f| generate(plan, plan.field(f).ty, rng, depth + 1))
+                .map(|f| generate(plan, plan.field(f).ty, rng, depth))
                 .collect(),
         ),
     }
@@ -533,7 +537,7 @@ fn over(
                                 .map_err(|e| format!("{}: {e}", plan.str(field.name))),
                             None => Ok(kept(i)
                                 .cloned()
-                                .unwrap_or_else(|| generate(plan, field.ty, rng, 1))),
+                                .unwrap_or_else(|| generate(plan, field.ty, rng, 0))),
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?,
@@ -613,5 +617,26 @@ mod tests {
             let v = generate(plan, record, &mut Rng::new(seed), 0);
             assert!(v.conforms(plan, record), "{v:?}");
         }
+    }
+
+    #[test]
+    fn some_seed_draws_an_item_of_a_list_three_records_deep() {
+        let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+        let string = b.primitive(TypeKind::String);
+        let entry = b.record("Entry", &[("text", string)]);
+        let entries = b.list(entry);
+        let part = b.record("Part", &[("entries", entries)]);
+        let parts = b.list(part);
+        let section = b.record("Section", &[("parts", parts)]);
+        let sections = b.list(section);
+        let page = b.record("Page", &[("sections", sections)]);
+        let plan = b.plan();
+        let mut drew_an_entry = false;
+        for seed in 0..64 {
+            let v = generate(plan, page, &mut Rng::new(seed), 0);
+            assert!(v.conforms(plan, page), "{v:?}");
+            drew_an_entry |= text_value(plan, page, &v).contains("Entry");
+        }
+        assert!(drew_an_entry);
     }
 }
