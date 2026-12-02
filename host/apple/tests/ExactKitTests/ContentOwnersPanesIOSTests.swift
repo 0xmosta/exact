@@ -43,6 +43,32 @@ extension ContentOwnersIOSTests {
         holders[1].additionalSafeAreaInsets.right -= 84
     }
 
+    /// Side by side, both panes hold their route's bottom edge or neither does: while one does not scroll the route pads
+    /// its bottom again and both end above the band, and they run to its foot once it scrolls again.
+    func testAPaneThatStopsScrollingGivesTheRouteItsBottomClearanceBack() throws {
+        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "arranged panes take their route's edges in a window") }
+        guard let (session, _, first, second, route, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
+        let p = session.presenter, navigation = try XCTUnwrap(route.navigationController)
+        let band = route.view.safeAreaInsets.bottom
+        XCTAssertGreaterThan(band, 0, "the route has a bar at its foot")
+        func end(_ foot: CGFloat, _ what: String) {
+            until(what) {
+                self.window?.layoutIfNeeded()
+                p.arrangements.sync()
+                p.navigationHost.prepareRoutes([route], in: navigation)
+                p.navigationHost.reportCovers()
+                return [first, second].allSatisfy { abs($0.convert($0.bounds, to: route.view).maxY - foot) < 1 }
+            }
+        }
+        end(route.view.bounds.maxY, "the panes run to the route's foot")
+        let scrolling = second.style
+        second.applyStyle(scrolling.merging(["overflow_y": .string("hidden")]) { _, hidden in hidden })
+        end(route.view.bounds.maxY - band, "the route keeps both panes above the band")
+        second.applyStyle(scrolling)
+        end(route.view.bounds.maxY, "the panes take the route's foot again")
+    }
+
     /// Shown panes reach their route's edges on the first split and through axis changes. Each
     /// clears its own band once, with no inset at a seam (LLP 1123 D2, "Nested owners clear once", D13, D14).
     func testUnderTheOwnerLayoutArrangedPanesReachTheirRouteEdgesAndClearTheirOwnBands() throws {

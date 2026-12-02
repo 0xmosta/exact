@@ -353,6 +353,17 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
 fn scroller_insets_bottom(arena: &NodeArena, slot: u32) -> bool {
     let mut at = slot;
     loop {
+        let children = arena.children(at);
+        // A box its host gave a block is laid out there, out of its parent's layout (`block.rs`),
+        // and where it lies is the host's. A search's results lie in a view of their own and have
+        // no place in this walk. The panes a platform arranges lie in this box, in its children's
+        // order, and keep their places: such a box is known by the inset the platform gives one
+        // of its panes (`Inset`). Under the owner layout an owner's inset is its own band's, and
+        // no owner's root has a place
+        let arranges = !arena.observations.owner_layout
+            && children.iter().any(|&c| {
+                super::block::owns(arena, c) && matches!(arena.cover(c), Some(HostCover::Inset(_)))
+            });
         let flowing = |&&c: &&u32| {
             let s = arena.style(c);
             s.display != crate::Display::None
@@ -361,10 +372,9 @@ fn scroller_insets_bottom(arena: &NodeArena, slot: u32) -> bool {
                 // A popover or fixed box is out of flow (`style::top_layer`, LLP 1083.001).
                 && !crate::style::top_layer::layout_position(arena, c).is_out_of_flow()
                 && !arena.cover(c).is_some_and(HostCover::replaces)
-                // A box its host gave a block is laid out there, out of its parent's layout (`block.rs`)
-                && !super::block::owns(arena, c)
+                && (arranges || !super::block::owns(arena, c))
         };
-        let Some(&last) = arena.children(at).iter().rev().find(flowing) else {
+        let Some(&last) = children.iter().rev().find(flowing) else {
             return false;
         };
         match arena.cover(last) {

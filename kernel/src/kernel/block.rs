@@ -898,9 +898,8 @@ impl Kernel {
             }
         }
         self.block_changed(slot, before);
-        // A box its host gave a block is skipped in the walk for the scroller at a covered box's
-        // bottom (`cover.rs`), being out of its parent's layout, so the covered box above lays its
-        // bottom out again when this box gains such a block or gives it back
+        // Gaining a host block or giving it back can change which child ends a covered box
+        // (`cover.rs`), so the covered box above lays its bottom out again
         if was_owner != owns(&self.arena, slot) {
             if let Some(layout) = self.layout.as_deref_mut() {
                 super::cover::chain_changed(&self.arena, layout, slot);

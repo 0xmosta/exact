@@ -266,6 +266,54 @@ fn a_box_in_its_own_block_beside_a_scroller_leaves_it_the_covered_boxs_bottom() 
 }
 
 #[test]
+fn the_last_pane_arranged_in_a_covered_box_takes_its_bottom_where_the_platform_insets_it() {
+    // 2, covered, holds 3, whose scrollers 4 and 5 their host arranges in 3's box, each in a
+    // block of its own. With the owner layout off, while the platform insets either pane the
+    // last one shown ends 3, as the last child in flow would: inset at the bottom it takes 2's
+    // bottom clearance, and inset at the top alone or not at all it leaves 2 the clearance. 2
+    // keeps it too while neither pane is inset, and under the owner layout, where an owner's
+    // inset is its own band's, turned on or off live
+    let mut k = Kernel::with_monospace();
+    let mut ops = create(1..=5);
+    ops.push(style(1, &[(StyleId::Height, "844")]));
+    let scroll = [(StyleId::OverflowY, "scroll")];
+    ops.extend([style(4, &scroll), style(5, &scroll)]);
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4, 5])]);
+    ops.push(Op::AttachRoot { id: 1 });
+    k.apply(0, 1, &ops).unwrap();
+    k.set_host_cover(2, Some(HostCover::Edges(BAND))).unwrap();
+    for pane in [4, 5] {
+        k.set_host_block(pane, Some(block())).unwrap();
+    }
+    let inset = |bottom| Some(HostCover::Inset([47.0, bottom]));
+    let mut inset_last = false;
+    for on in [false, true, false] {
+        k.set_owner_layout(on);
+        let taken = if on { BAND[2] } else { 0.0 };
+        // With the covers as they were before the turn
+        y(&mut k, 3);
+        let kept = if inset_last { taken } else { BAND[2] };
+        assert_eq!(laid_padding(&k, 2)[2], kept, "owner layout turned {on}");
+        for (first, second, kept) in [
+            (inset(34.0), inset(34.0), taken),
+            (inset(0.0), inset(34.0), taken),
+            (inset(34.0), inset(0.0), BAND[2]),
+            (inset(34.0), None, BAND[2]),
+            (inset(34.0), Some(HostCover::Whole), taken),
+            (None, None, BAND[2]),
+            (None, inset(34.0), taken),
+        ] {
+            k.set_host_cover(4, first).unwrap();
+            k.set_host_cover(5, second).unwrap();
+            y(&mut k, 3);
+            let facts = format!("owner layout {on}, covers {first:?} and {second:?}");
+            assert_eq!(laid_padding(&k, 2)[2], kept, "{facts}");
+        }
+        inset_last = true;
+    }
+}
+
+#[test]
 fn turning_it_on_or_off_lays_out_as_a_kernel_made_so() {
     // An owner's root under a cover and a band, holding a covered box over an inset scroller
     let frames = |k: &mut Kernel| [2, 3, 4].map(|id| (y(k, id), laid_padding(k, id)));
