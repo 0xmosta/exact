@@ -157,13 +157,14 @@ function apply(batch) {
           root.style.setProperty("--exact-large-title-size", `${op.size}px`);
           break;
         // LLP 1055 D7: the page's @keyframes; LLP 1121 D8: a view's state looks (src/host/looks.rs); LLP 1095 D4: the theme's :root rule
-        case "language":
-          if (op.lang) {
-            document.documentElement.lang = op.lang;
-          }
-          document.documentElement.dir = op.dir;
+        // A plan with no strings table names no language: the page keeps the manifest's (LLP 1115.000 D4.6). A rendered
+        // page already carries both attributes (host/render/src/page.rs), and assigning an equal value is still a DOM write.
+        case "language": {
+          const html = document.documentElement;
+          if (op.lang && html.lang !== op.lang) html.lang = op.lang;
+          if (html.dir !== op.dir) html.dir = op.dir;
           break;
-        // a plan with no strings table names no language: the page keeps the manifest's (LLP 1115.000 D4.6) // a plan with no strings table names no language: the page keeps the manifest's (LLP 1115.000 D4.6)
+        }
         case "head":
           pageTitle(op.title ?? null);
           (loadOnce(host, "headGlue", () => loadAfterPaint("./document-glue.js", "documentHead"))).then((head) => head(op));

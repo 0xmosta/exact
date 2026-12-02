@@ -108,3 +108,28 @@ test('a chosen language commits atomically, persists, and initializes the next l
     if (page === undefined) delete globalThis.document; else globalThis.document = page;
   }
 });
+
+test('the wasm host\'s language op writes only the attribute that differs', async () => {
+  const { glueDeclarations, wasmSource } = await import('./glue-fixture.mjs');
+  const attributes = { lang: 'pt-BR', dir: 'ltr' }, writes = [];
+  const html = {
+    get lang() { return attributes.lang; }, set lang(value) { writes.push(['lang', value]); attributes.lang = value; },
+    get dir() { return attributes.dir; }, set dir(value) { writes.push(['dir', value]); attributes.dir = value; },
+  };
+  const apply = new Function('document', `
+    // What a batch reads around its ops (surface.mjs has the same stand-ins).
+    const views = new Map(), retiredViews = new WeakSet(), followedScrolls = new Map(), pendingScrolls = new Map(), host = {}, root = {}, log = () => {};
+    const navigation = { project() {} }, presence = { live: null }, collections = { commit() {}, restyled() {} }, motion = {}, arrange = {}, listSelection = null, inputHandlers = null;
+    const prepareContexts = () => {}, runFocusCommands = () => {}, refreshSymbols = () => {}, focusAutofocus = () => {}, positionContexts = () => {}, markScrollDocument = () => {}, syncLists = () => {};
+    const inertAncestor = () => false, noteFit = () => {}, noteSymbolEffect = () => {}, inputReady = false, agentKeepsStore = false;
+    ${glueDeclarations(wasmSource, ['apply'])}
+    return apply;
+  `)({ documentElement: html });
+  const language = (lang, dir) => { apply({ ops: [{ op: 'language', lang, dir }] }); return writes.splice(0); };
+  // A rendered page already carries both (host/render/src/page.rs).
+  expect(language('pt-BR', 'ltr')).toEqual([]);
+  expect(language('ar', 'rtl')).toEqual([['lang', 'ar'], ['dir', 'rtl']]);
+  // A plan with no strings table names no language, and the page keeps the one it has.
+  expect(language('', 'ltr')).toEqual([['dir', 'ltr']]);
+  expect(attributes).toEqual({ lang: 'ar', dir: 'ltr' });
+});
