@@ -48,9 +48,12 @@ final class ScrollSnapIOSTests: XCTestCase {
 
     func testWindowEdgeTieKeepsTheEarlierUnmountedRow() throws {
         let session = ExactApp.shared.makeSession(label: "tie-snap")
-        defer { session.destroy() }
-        XCTAssertNil(session.boot(plan: try fixturePlan("SCROLL_SNAP"), size: CGSize(width: 300, height: 500)).error)
         let p = session.presenter
+        // In a window: a list that has been in none reports nothing, and the runner keeps the rows it opened with (`CollectionHost.flush`)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
+        defer { session.destroy(); window.isHidden = true }
+        window.addSubview(p.viewport); p.viewport.frame = window.bounds; window.makeKeyAndVisible()
+        XCTAssertNil(session.boot(plan: try fixturePlan("SCROLL_SNAP"), size: window.bounds.size).error)
         let node = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "strip" })
         let scroll = try XCTUnwrap(node.scroll)
         scroll.contentOffset.x = 3000

@@ -88,9 +88,9 @@ final class ScrollContentIOSTests: XCTestCase {
     /// With UIKit's adjustment off, a scroller hands its safe area to what it holds by place. Through the content view a
     /// child's place is against the content's edges, not the port's, as in a UIKit scroll view whose content is one view:
     /// the first rows and the last keep their insets at every offset, and a row from the middle of the content passing
-    /// under a bar takes none.
+    /// under a bar takes none of the bar's.
     func testAChildsSafeAreaIsItsPlaceAgainstTheContentsEdges() throws {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let window = UIWindow(frame: UIScreen.main.bounds)
         let host = UIViewController()
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -100,22 +100,37 @@ final class ScrollContentIOSTests: XCTestCase {
         host.view.addSubview(p.viewport)
         p.viewport.frame = host.view.bounds
         defer { p.reset() }
-        let ids = (0..<30).map { 10 + $0 }
+        let width = Double(host.view.bounds.width), height = Double(host.view.bounds.height), rows = 60
+        let ids = (0..<rows).map { 10 + $0 }
         p.apply(wireBatch([["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "auto"]]]
             + ids.map { ["op": "create", "id": $0, "kind": "view"] }
             + [["op": "children", "id": 1, "ids": ids], ["op": "roots", "ids": [1]],
-               ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 400]]
-            + ids.map { ["op": "frame", "id": $0, "x": 0, "y": Double($0 - 10) * 40, "w": 300, "h": 40] }
-            + [["op": "content", "id": 1, "w": 300, "h": 1200]]))
+               ["op": "frame", "id": 1, "x": 0, "y": 0, "w": width, "h": height]]
+            + ids.map { ["op": "frame", "id": $0, "x": 0, "y": Double($0 - 10) * 40, "w": width, "h": 40] }
+            + [["op": "content", "id": 1, "w": width, "h": Double(rows) * 40]]))
         let scroll = try XCTUnwrap(p.views[1]?.scroll)
         XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .never)
-        for offset in [0.0, 300.0, 800.0] {
+        window.layoutIfNeeded()
+        // The controller adds its 50 and 30 to the insets its window has from the screen
+        let safe = host.view.safeAreaInsets
+        XCTAssertGreaterThanOrEqual(safe.top, 50)
+        XCTAssertGreaterThanOrEqual(safe.bottom, 30)
+        var expected: [Int: UIEdgeInsets] = [:]
+        for row in 0..<rows {
+            let inset = UIEdgeInsets(top: max(0, safe.top - CGFloat(row) * 40), left: safe.left,
+                                     bottom: max(0, safe.bottom - CGFloat(rows - 1 - row) * 40), right: safe.right)
+            if inset != .zero { expected[row] = inset }
+        }
+        for offset in [0, 300, scroll.contentSize.height - scroll.bounds.height] {
             scroll.contentOffset.y = offset
             window.layoutIfNeeded()
+            XCTAssertEqual(scroll.contentOffset.y, offset)
             var insets: [Int: UIEdgeInsets] = [:]
-            for id in ids { if let inset = p.views[UInt32(id)]?.safeAreaInsets, inset != .zero { insets[id - 10] = inset } }
-            XCTAssertEqual(insets, [0: UIEdgeInsets(top: 50, left: 0, bottom: 0, right: 0), 1: UIEdgeInsets(top: 10, left: 0, bottom: 0, right: 0),
-                                    29: UIEdgeInsets(top: 0, left: 0, bottom: 30, right: 0)], "at \(offset)")
+            for id in ids {
+                let inset = try XCTUnwrap(p.views[UInt32(id)]).safeAreaInsets
+                if inset != .zero { insets[id - 10] = inset }
+            }
+            XCTAssertEqual(insets, expected, "at \(offset)")
         }
     }
 

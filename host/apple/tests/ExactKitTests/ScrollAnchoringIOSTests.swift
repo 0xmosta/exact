@@ -228,7 +228,7 @@ final class ScrollAnchoringIOSTests: XCTestCase {
     }
 
     func testPresentedTransformsDoNotMoveTheScrollOffset() {
-        for (property, x, y) in [("translate", 0.0, 20.0), ("scale", 1.5, 0.0), ("rotate", 10.0, 0.0)] {
+        for (property, x, y) in [("translate", 0.0, 20.0), ("scale", 1.0, 1.5), ("rotate", 10.0, 0.0)] {
             let (p, sv) = fixture(top: 200)
             p.apply(wireBatch([["op": "present", "id": 15, "property": property, "x": x, "y": y]]))
             XCTAssertEqual(sv.contentOffset.y, 200, "changing the anchor's \(property) suppresses anchoring")
@@ -236,10 +236,10 @@ final class ScrollAnchoringIOSTests: XCTestCase {
     }
 
     func testUnchangedAndUnrelatedPresentationDoesNotSuppressAnchoring() {
-        for (id, property, x) in [(15, "translate", 0.0), (15, "scale", 1.0), (15, "rotate", 0.0),
-                                  (15, "opacity", 0.5), (17, "translate", 20.0)] {
+        for (id, property, x, y) in [(15, "translate", 0.0, 0.0), (15, "scale", 1.0, 1.0), (15, "rotate", 0.0, 0.0),
+                                     (15, "opacity", 0.5, 0.0), (17, "translate", 20.0, 0.0)] {
             let (p, sv) = fixture(top: 200)
-            p.apply(wireBatch([["op": "present", "id": id, "property": property, "x": x],
+            p.apply(wireBatch([["op": "present", "id": id, "property": property, "x": x, "y": y],
                                ["op": "style", "id": 2, "style": ["height": 0.0]]] + rows(header: 0)))
             XCTAssertEqual(sv.contentOffset.y, 152, "\(property) on \(id) leaves the fold above anchored")
         }
