@@ -882,6 +882,7 @@ fn snapshot_json_preserves_u64_metadata_as_decimal_strings() {
             offset: 16.5,
             from: None,
             smooth: false,
+            to_end: false,
         }),
         pending: true,
     };

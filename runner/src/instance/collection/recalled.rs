@@ -138,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn recalled_heights_survive_empty_list_and_gap_resize_but_clear_on_estimate_or_width() {
+    fn recalled_heights_survive_empty_list_and_estimate_or_gap_resize_but_clear_on_width() {
         let mut index = SizeIndex::new(32.0).unwrap();
         index.resize(40.0, 8.0, &[]).unwrap();
         index.replace_keys(keys(0..3)).unwrap();
@@ -152,11 +152,12 @@ mod tests {
         index.replace_keys(keys(0..3)).unwrap();
         assert_eq!(index.height(0), Some(112.0)); // body 100 + new gap 12
         assert_eq!(index.height(1), Some(44.0)); // gap-only row was never cached
-                                                 // Authored estimate change clears recalled heights.
+                                                 // Authored estimate change preserves recalled heights and updates unmeasured rows.
         index.replace_keys(Vec::new()).unwrap();
         index.resize(62.0, 12.0, &[]).unwrap();
-        index.replace_keys(keys(0..1)).unwrap();
-        assert_eq!(index.height(0), Some(62.0));
+        index.replace_keys(keys(0..2)).unwrap();
+        assert_eq!(index.height(0), Some(112.0));
+        assert_eq!(index.height(1), Some(62.0));
         // Width/typography clear_recalled drops recalled entries.
         let t0 = index.measurement_token("k0").unwrap();
         assert!(index.set_measured_height("k0", t0, 150.0).unwrap());

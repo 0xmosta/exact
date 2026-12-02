@@ -141,7 +141,7 @@ impl Collection {
                 .set_provisional_height_at(pos, with_gap)
                 .map_err(index_error)?;
         }
-        self.restore(anchor)?;
+        self.restore(anchor, false)?;
         self.start_at_end();
         // The last report's port with the rows now measured: an opening at rest at its end opens, and rows that
         // show settled make the list live, as that report would have, since a host whose port did not move sends

@@ -418,7 +418,7 @@ impl Collection {
         let anchor = self.anchor()?;
         self.index.clear_recalled();
         self.invalidate_height_estimates()?;
-        self.restore_unless_unknown(anchor)?;
+        self.restore_unless_unknown(anchor, false)?;
         // Invalidated zeroes now have positive estimates. Re-select the window
         // and emit its spacers in this commit, even if no old rows were mounted;
         // otherwise the host has nothing to lay out and cannot measure again.
@@ -578,7 +578,7 @@ impl Collection {
             }
             let anchor = self.committed_anchor(anchor, drop_anchor);
             self.cancel_if_row_left();
-            self.restore_unless_unknown(anchor)?;
+            self.restore_unless_unknown(anchor, true)?;
         }
         if fresh {
             if let Some(seed) = u
@@ -647,14 +647,19 @@ impl Collection {
     fn restore_unless_unknown(
         &mut self,
         anchor: Option<index::Anchor>,
+        allow_smooth: bool,
     ) -> Result<(), InstanceError> {
         if self.port_unknown {
             self.correction = None;
             return Ok(());
         }
-        self.restore(anchor)
+        self.restore(anchor, allow_smooth)
     }
-    fn restore(&mut self, anchor: Option<index::Anchor>) -> Result<(), InstanceError> {
+    fn restore(
+        &mut self,
+        anchor: Option<index::Anchor>,
+        allow_smooth: bool,
+    ) -> Result<(), InstanceError> {
         if let (Some(anchor), Some(g)) = (anchor, &mut self.geometry) {
             let corrected = self
                 .index
@@ -674,18 +679,24 @@ impl Collection {
                     Some(_) => None,
                     None => Some(g.offset),
                 };
-                // A followed end that moved, once the list has opened, is the
-                // reader's own content arriving (a message sent): smooth if
-                // the list says so.
-                let smooth = self.smooth
+                // A followed end that moved in an authored update, once the
+                // list has opened, is the reader's own content arriving (a
+                // message sent): smooth if the list says so. Measurement and
+                // layout corrections stay instant.
+                let smooth = allow_smooth
+                    && self.smooth
                     && index::SizeIndex::follows_end(&anchor)
                     && !self.at_end
                     && from.is_none();
+                let to_end = index::SizeIndex::follows_end(&anchor)
+                    && from.is_none()
+                    && anchor.beyond() == 0.0;
                 self.correction = Some(AnchorCorrection {
                     scroll_sequence: g.scroll_sequence,
                     offset: corrected,
                     from,
                     smooth,
+                    to_end,
                 });
                 g.offset = corrected;
                 if self.restored_at.is_some() {
@@ -1301,7 +1312,7 @@ impl Collection {
             }
         }
         self.check_preview_height(u)?;
-        self.restore(anchor)?;
+        self.restore(anchor, false)?;
         let done_nested = self.settle_into_view(u, landing);
         // One that landed: its row is built with its window, and a nested
         // request's inner list begins its part.

@@ -135,14 +135,14 @@ class SizeIndex {
   // Each row's height counts the list's gap after it (index.rs `total_height`).
   get dataExtent() { return this.h.length ? Math.max(0, this.t.sums[1] - this.gap) : this.t.sums[1]; }
   get total() { return this.fixed[0] + this.dataExtent + this.fixed[1]; }
-  /** A new estimate (the gap after a row included) and gap: the rows at `kept` keep their sizes, moved by the change
-   * of gap; every other row takes the estimate, unmeasured (index.rs `resize`). */
+  /** A new estimate (the gap after a row included) and gap: `kept` and measured/recalled rows keep their sizes
+   * (adjusted for gap); only unmeasured rows take the estimate. Recalled heights survive estimate changes. */
   resize(est, gap, kept) {
-    // A kept row of no extent is one not displayed, with no gap around it: it stays at none.
-    this.h = this.h.map((h, i) => kept.has(i) ? (h > 0 ? Math.max(gap, h - this.gap + gap) : 0) : est);
-    this.me = this.me.map((m, i) => kept.has(i) ? m : 0);
-    this.guess = this.guess.map((g, i) => kept.has(i) ? g : true); this.known = this.known.map((k, i) => kept.has(i) ? k : false);
-    this.t = tree(this.h, this.me); if (est - gap !== this.est - this.gap) this.recalled.clear(); this.est = est; this.gap = gap;
+    const keep = i => kept.has(i) || this.known[i];
+    this.h = this.h.map((h, i) => keep(i) ? (h > 0 ? Math.max(gap, h - this.gap + gap) : 0) : est);
+    this.me = this.me.map((m, i) => keep(i) ? m : 0);
+    this.guess = this.guess.map((g, i) => keep(i) ? g : true); this.known = this.known.map((k, i) => keep(i) ? k : false);
+    this.t = tree(this.h, this.me); this.est = est; this.gap = gap;
   }
   // Sufficient bound: every candidate leaf and padding <= H. B >= 1 is
   // power-of-two; monotone nonnegative addition bounds each subtree by its
@@ -511,9 +511,8 @@ class Collection {
       this.index.invalidateRow(key);
     }
   }
-  /** The estimate or the gap changed (sizing.rs `resize`): a new estimate is what every row the list has not mounted
-   * takes, unmeasured; a mounted row keeps its size until measured again. A new gap moves every row after the first by
-   * it. The list keeps what shows. An estimate that is not a positive number changes nothing. */
+  /** The estimate or the gap changed (sizing.rs `resize`): a new estimate applies to unmeasured rows; mounted,
+   * measured and recalled rows keep their sizes (moved by any change of gap). The list keeps what shows. */
   resize(e, g) {
     const estimate = isFinite(e) && e > 0 ? e : this.estimate, gap = listGap(this.axis === "x", g);
     if (estimate === this.estimate && gap === this.gap) return;
@@ -522,7 +521,6 @@ class Collection {
     const kept = new Set(estimate === this.estimate ? this.index.h.keys() : this.mounted.map(m => m.position));
     this.index.resize(estimate + gap, gap, kept);
     Object.assign(this, { estimate, gap, est: estimate + gap });
-    for (const key of [...this.zeros]) if (!kept.has(this.index.pos.get(key))) this.zeros.delete(key);
     if (this.portUnknown) this.correction = null; else this.restore(anchor);
     this.realize(false, { limit: 0 });
     this.revision++;

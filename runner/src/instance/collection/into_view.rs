@@ -312,6 +312,7 @@ impl Collection {
                     offset,
                     from: None,
                     smooth,
+                    to_end: false,
                 });
             }
             None => {
@@ -321,6 +322,7 @@ impl Collection {
                     offset,
                     from: None,
                     smooth: false,
+                    to_end: false,
                 });
             }
         }
@@ -637,6 +639,7 @@ impl Collection {
             offset: desired,
             from: None,
             smooth: target.smooth,
+            to_end: false,
         });
         // Landing after a wait is the request's first move, uncounted, as
         // `begin_into_view`'s is

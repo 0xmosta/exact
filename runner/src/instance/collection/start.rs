@@ -37,6 +37,7 @@ impl Collection {
             offset,
             from: None,
             smooth: false,
+            to_end: true,
         });
     }
     /// The first row of the window before any host report.

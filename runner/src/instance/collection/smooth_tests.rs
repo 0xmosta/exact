@@ -463,9 +463,47 @@ fn dom_integer_end_append_follows_but_a_reader_a_pixel_up_does_not() {
         let grown = h.snapshot();
         assert_eq!(grown.total_extent, 335_511.671_875);
         if at_end && follow {
-            assert_eq!(grown.correction.unwrap().offset, grown.total_extent - 519.0);
+            let c = grown.correction.unwrap();
+            assert_eq!(c.offset, grown.total_extent - 519.0);
+            assert!(c.to_end);
+            assert!(!c.smooth);
         } else {
             assert!(grown.correction.is_none());
         }
     }
+}
+
+#[test]
+fn feedback_measurement_on_smooth_end_follow_is_instant_and_targets_end() {
+    let plan = plan_with(100, false, true, true);
+    let slots = vec![
+        values(100),
+        Value::Number(0.0),
+        Value::Number(0.0),
+        Value::Number(16.0),
+        Value::Unit,
+    ];
+    let mut h = Harness::from_parts(plan, slots);
+    h.send(h.feedback(2880.0));
+    let above = h
+        .snapshot()
+        .rows
+        .into_iter()
+        .min_by_key(|r| r.index)
+        .unwrap();
+    let mut f = h.feedback(2880.0);
+    f.measurements = vec![RowMeasurement {
+        view: above.view,
+        epoch: above.epoch,
+        size: 160.0,
+    }];
+    h.send(f);
+    let c = h
+        .snapshot()
+        .correction
+        .expect("taller row above port moves end");
+    assert!(c.to_end, "end-following correction sets to_end");
+    assert!(!c.smooth, "measurement feedback must not animate smoothly");
+    assert_eq!(c.offset, h.snapshot().total_extent - 320.0);
+    assert!(h.snapshot().json().contains("\"toEnd\":true"));
 }

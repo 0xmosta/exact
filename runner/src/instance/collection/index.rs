@@ -107,6 +107,10 @@ pub(crate) struct Anchor {
 }
 
 impl Anchor {
+    pub(super) fn beyond(&self) -> f64 {
+        self.beyond
+    }
+
     /// Only the mounted neighbors travel to the next plan (LLP 1029.000.002 D5).
     pub(super) fn keep_window(&mut self, mut positions: Vec<usize>) {
         if let Some(row) = self.row {
@@ -502,10 +506,12 @@ impl SizeIndex {
     }
 
     /// A new estimate (`estimate`, the gap after a row included) and gap:
-    /// the rows at `kept` (sorted positions) keep their sizes and
-    /// measurements, moved by the change of gap, but for one of no extent
-    /// (not displayed, so no gap around it), which stays at none; every
-    /// other row takes the estimate, unmeasured. O(N).
+    /// every row in `kept` and every row with a measured or recalled size
+    /// keeps its size, moved by the change of gap (except one of no extent,
+    /// which is not displayed and has no gap around it); only unmeasured
+    /// estimated rows take the new estimate. Recalled heights are preserved
+    /// across estimate changes and cleared only on width/typography
+    /// invalidation (`clear_recalled`). O(N).
     pub(crate) fn resize(
         &mut self,
         estimate: f64,
@@ -514,10 +520,9 @@ impl SizeIndex {
     ) -> Result<(), IndexError> {
         let estimate = valid_height(estimate)?;
         let gap = valid_height(gap)?;
-        let estimate_changed = (estimate - gap).to_bits() != (self.estimate - self.gap).to_bits();
         let mut rows = self.rows.clone();
         for (i, row) in rows.iter_mut().enumerate() {
-            if kept.binary_search(&i).is_ok() {
+            if kept.binary_search(&i).is_ok() || row.source != HeightSource::Estimate {
                 if row.height > 0.0 {
                     row.height = (row.height - self.gap + gap).max(gap);
                 }
@@ -531,9 +536,6 @@ impl SizeIndex {
         self.rows = rows;
         self.estimate = estimate;
         self.gap = gap;
-        if estimate_changed {
-            self.recalled.clear();
-        }
         Ok(())
     }
 

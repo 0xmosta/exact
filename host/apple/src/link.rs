@@ -407,8 +407,6 @@ pub struct TurnMotion<D: DataSource> {
     pub observe_layout: fn(&mut crate::Host<D>, exact_kernel::NodeKey, &mut crate::batch::Batch),
     /// After a layout's observations.
     pub snap_layout: fn(&mut crate::Host<D>, &mut crate::batch::Batch),
-    /// Before a layout's observations: the list rows that only moved.
-    pub list_moves: fn(&mut crate::Host<D>),
     /// The height transitions' targets (`transition: height`).
     pub heights: fn(&mut crate::Host<D>) -> Result<(), String>,
     /// The heights the engine presents, for layout.
@@ -470,7 +468,6 @@ impl<D: DataSource> TurnLinks<D> {
                     seed_layout: crate::Host::<D>::seed_layout,
                     observe_layout: crate::Host::<D>::observe_layout,
                     snap_layout: crate::Host::<D>::snap_layout,
-                    list_moves: crate::Host::<D>::judge_list_moves,
                     heights: crate::Host::<D>::sync_height_transitions,
                     height_samples: crate::Host::<D>::collect_height_samples,
                     track_height: crate::Host::<D>::track_height_transition,

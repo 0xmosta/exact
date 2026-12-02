@@ -68,8 +68,10 @@ package struct CollectionSnapshot {
         /// Animate there (LLP 1070.000 §6.2): a smooth `scrollIntoView`, or
         /// a `scroll-behavior: smooth` list following its end.
         package var smooth = false
-        package init(sequence: UInt64, offset: Double, from: Double? = nil, smooth: Bool = false) {
-            self.sequence = sequence; self.offset = offset; self.from = from; self.smooth = smooth
+        /// Anchor directly to the host's live scroll end for an end-following list.
+        package var toEnd = false
+        package init(sequence: UInt64, offset: Double, from: Double? = nil, smooth: Bool = false, toEnd: Bool = false) {
+            self.sequence = sequence; self.offset = offset; self.from = from; self.smooth = smooth; self.toEnd = toEnd
         }
     }
     package let view: UInt32

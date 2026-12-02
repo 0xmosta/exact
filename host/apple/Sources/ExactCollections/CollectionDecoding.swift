@@ -129,18 +129,19 @@ extension BatchReader {
     private mutating func collectionCorrection() throws -> CollectionSnapshot.Correction? {
         whitespace()
         guard byte == 123 else { try skip(); return nil }
-        var sequence: UInt64?, offset: Double?, from: Double?, smooth = false
+        var sequence: UInt64?, offset: Double?, from: Double?, smooth = false, toEnd = false
         try object { r, key in
             switch key {
             case "scrollSequence": sequence = try r.collectionUInt()
             case "offset": offset = try r.collectionNumber()
             case "from": from = try r.collectionNumber()
             case "smooth": smooth = try r.collectionBool()
+            case "toEnd": toEnd = try r.collectionBool()
             default: try r.skip()
             }
         }
         guard let sequence, let offset else { return nil }
-        return .init(sequence: sequence, offset: offset, from: from, smooth: smooth)
+        return .init(sequence: sequence, offset: offset, from: from, smooth: smooth, toEnd: toEnd)
     }
 
     private mutating func collectionUInt() throws -> UInt64? {

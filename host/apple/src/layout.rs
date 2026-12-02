@@ -412,9 +412,7 @@ impl<D: DataSource> Host<D> {
     /// the presenter last heard them.
     fn emit_layout(&mut self, batch: &mut Batch) -> Result<(), String> {
         self.emit_flat_hits(batch);
-        if let Some(motion) = self.turn.motion {
-            (motion.list_moves)(self);
-        }
+        self.judge_list_moves();
         // Preserve publication order without a tree insertion for each touch.
         self.queue_flat_descendants();
         let mut pending: Vec<_> = std::mem::take(&mut self.pending_layout)
@@ -652,8 +650,11 @@ impl<D: DataSource> Host<D> {
         }
         let mut mounted = Vec::new();
         for head in self.runner.collections_shallow() {
-            // A list still opening, restoring or new rides nothing: its rows have not shown settled yet (LLP 1010 §6.12)
-            if !self.runner.collection_live(head.view) {
+            // A list still opening, restoring or new, or whose data and row
+            // sizes did not change (`settled`: only its own spacer shifted
+            // rows along the list), rides nothing (LLP 1010 §6.12).
+            if !self.runner.collection_live(head.view) || self.presence.settled.contains(&head.view)
+            {
                 continue;
             }
             self.runner.collection_mounted(head.view, &mut mounted);
@@ -701,9 +702,7 @@ impl<D: DataSource> Host<D> {
             return self.layout(batch);
         }
         if !self.height_layout_if_needed(batch)? && committed {
-            if let Some(motion) = self.turn.motion {
-                (motion.list_moves)(self);
-            }
+            self.judge_list_moves();
             self.emit_collections(batch)?;
         }
         Ok(())

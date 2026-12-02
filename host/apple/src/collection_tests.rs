@@ -398,6 +398,62 @@ fn a_commit_that_moves_a_lists_rows_has_them_ride_the_move() {
     assert!(!resized.contains("\"rides\""), "{resized}");
 }
 
+/// Measuring a taller unmeasured row above the port on a live end-following
+/// list shifts the spacer only; it must not emit `"rides"` (no spurious
+/// spring-back while scrolling or settling, #2685).
+#[test]
+fn measuring_an_unmeasured_row_above_the_port_does_not_emit_rides() {
+    let source = SOURCE
+        .replace(
+            "list virtualized=true",
+            "list virtualized=true scroll-start=\"end\" scrollFollowEnd=true",
+        )
+        .replace(
+            "            text `${row}` testId=`row-${row}`",
+            "            column height=(row < 990 ? 120 : 20)\n              text `${row}` testId=`row-${row}`",
+        );
+    let (mut bridge, _, _) = fixture(&source);
+    let list = snapshot(&bridge).view;
+    let rides = format!("\"rides\":[{list}]");
+    let measure = |s: &CollectionSnapshot, offset: f64| {
+        let mut f = facts(s, offset);
+        f.measurements = s
+            .rows
+            .iter()
+            .map(|row| RowMeasurement {
+                view: row.view,
+                epoch: row.epoch,
+                size: if row.index < 990 { 120. } else { 20. },
+            })
+            .collect();
+        f
+    };
+    let mut top = snapshot(&bridge).correction.map_or(0., |c| c.offset);
+    for now in 1..=16 {
+        let before = snapshot(&bridge);
+        top = before.correction.map_or(top, |c| c.offset);
+        send(&mut bridge, &measure(&before, top), f64::from(now) / 10.);
+        if snapshot(&bridge).revision == before.revision && snapshot(&bridge).live {
+            break;
+        }
+    }
+    assert!(snapshot(&bridge).live, "list settled at end");
+    // Scroll up enough to mount unmeasured tall rows above the port, then measure them.
+    let before = snapshot(&bridge);
+    let up = (top - 300.).max(0.);
+    let scrolled = send(&mut bridge, &facts(&before, up), 2.0);
+    assert!(
+        !scrolled.contains(&rides),
+        "scroll fill must not ride: {scrolled}"
+    );
+    let after_scroll = snapshot(&bridge);
+    let measured_out = send(&mut bridge, &measure(&after_scroll, up), 2.1);
+    assert!(
+        !measured_out.contains(&rides),
+        "measuring unmeasured rows must not ride: {measured_out}"
+    );
+}
+
 #[test]
 fn a_list_rides_only_once_its_first_rows_have_settled() {
     // A list at the top and one that opens at its end, each with a row its

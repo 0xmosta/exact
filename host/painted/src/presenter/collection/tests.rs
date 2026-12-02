@@ -25,6 +25,7 @@ fn snapshot() -> CollectionSnapshot {
             offset: 200.,
             from: None,
             smooth: false,
+            to_end: false,
         }),
         pending: false,
     }

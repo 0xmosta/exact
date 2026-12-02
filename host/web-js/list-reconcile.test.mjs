@@ -259,11 +259,11 @@ test('SizeIndex recalls positive measured heights for keys that leave and return
     ix.replace(['k3']);
     ix.replace(['k0', 'k3']);
     const afterReEvict = ix.h[0];
-    // Estimate change clears recalled heights.
+    // Estimate change preserves recalled heights and updates unmeasured rows.
     ix.replace(['k3']);
     ix.resize(62, 12, new Set());
     ix.replace(['k0', 'k3']);
-    const afterEstResize = ix.h[0];
+    const afterEstResize = [ix.h[0], ix.h[1]];
     rt.end(own); port.remove(); rt.settled();
     return { afterReturn, afterReEvict, afterEstResize };
   })()`);
@@ -272,5 +272,5 @@ test('SizeIndex recalls positive measured heights for keys that leave and return
     measured0: false, guess0: true, staleRejected: false,
   });
   expect(result.afterReEvict).toBe(112);
-  expect(result.afterEstResize).toBe(62);
+  expect(result.afterEstResize).toEqual([112, 62]);
 });

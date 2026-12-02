@@ -72,7 +72,7 @@ pub(crate) struct Presence {
     pub(super) generations: Vec<(ViewId, u64, bool)>,
     /// The lists whose data this layout's commit did not change: their rows'
     /// moves are the list's own (`LayoutMotion::observe_unauthored`).
-    settled: IdSet<ViewId>,
+    pub(super) settled: IdSet<ViewId>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -290,7 +290,7 @@ impl<D: DataSource> Host<D> {
     pub(crate) fn judge_list_moves(&mut self) {
         self.presence.settled.clear();
         let now = self.runner.collection_data();
-        if self.presence.layout.is_empty() {
+        if now.is_empty() {
             self.presence.generations = now;
             return;
         }

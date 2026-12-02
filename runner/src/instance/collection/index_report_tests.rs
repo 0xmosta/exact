@@ -106,26 +106,29 @@ fn a_report_passes_a_row_that_is_only_its_gap() {
 }
 
 /// The mark a report reads (`SizeIndex::estimated`): a new row's height is the
-/// estimate, and so is the height of each row a new estimate resets; a
-/// measurement or a previous plan's measured size clears the mark, and an
-/// invalidation leaves it as it was.
+/// estimate; a measurement or a previous plan's measured size clears the mark,
+/// and an invalidation or a new estimate leaves measured rows measured while
+/// unmeasured rows take the new estimate.
 #[test]
 fn a_row_is_estimated_until_a_layout_measures_it() {
     let mut i = index(&[20., 20.]);
     assert!(!i.estimated(0) && !i.estimated(1));
     let mut keyed: Vec<Rc<str>> = vec![Rc::from("new")];
     keyed.extend(keys(2));
+    keyed.push(Rc::from("unmeasured"));
     i.replace_keys(keyed).unwrap();
-    assert!(i.estimated(0) && !i.estimated(1));
+    assert!(i.estimated(0) && !i.estimated(1) && i.estimated(3));
     i.invalidate_row("k0").unwrap();
     assert!(!i.estimated(1), "an edit leaves a measured row measured");
     i.seed_height("new", 30.).unwrap();
     assert!(!i.estimated(0), "a previous plan's measured size");
     i.resize(12., 0., &[1]).unwrap();
     assert!(
-        i.estimated(0) && !i.estimated(1) && i.estimated(2),
-        "a new estimate resets the rows it does not keep"
+        !i.estimated(0) && !i.estimated(1) && !i.estimated(2) && i.estimated(3),
+        "a new estimate keeps measured rows and updates only unmeasured rows"
     );
+    assert_eq!(i.height(0), Some(30.));
+    assert_eq!(i.height(3), Some(12.));
 }
 
 /// LLP 1123 D14: a negative content inset lies in the padding as a negative

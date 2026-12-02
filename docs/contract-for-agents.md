@@ -2875,9 +2875,9 @@ literal `display="flex"` and a positive `height` in points, literal or computed
 refuses wrapping, reversed or right-to-left flow, `justify-content` other than
 `flex-start`, and `reorderdrop`. A vertical list is a block, where CSS lays out
 no gap: space its rows with a `margin-bottom` on the row root. An estimate may be
-computed (`estimated-item-width=cardW`): when it changes, every row the list has
-not mounted takes it until measured again, and the rows on screen stay where
-they are; a changed gap moves every card by it.
+computed (`estimated-item-width=cardW`): when it changes, unmeasured rows take
+the new estimate while mounted, measured and recalled rows keep their sizes and
+the rows on screen stay where they are; a changed gap moves every card by it.
 Main-axis padding (`padding-top`/`-bottom`, a row list's `-left`/`-right`) is
 CSS's room before the first row and after the last, inside the scroll content:
 room under a header laid over the list, or over a tab bar

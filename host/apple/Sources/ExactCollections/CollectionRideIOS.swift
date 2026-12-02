@@ -36,7 +36,8 @@ extension CollectionHost {
     /// rows already ride), they take their places at once.
     func rideBatch(_ id: UInt32) {
         guard !DisplayPreferences.reducedMotion, !ExactEnv.agentFreezes, UIView.inheritedAnimationDuration == 0,
-              let presenter, let entry = entries[id], let scroll = presenter.views[id]?.scroll else { return }
+              let presenter, let entry = entries[id], let scroll = presenter.views[id]?.scroll,
+              !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating else { return }
         let horizontal = entry.snapshot.horizontal, key = "ride-\(CACurrentMediaTime())", path = horizontal ? "position.x" : "position.y"
         let offset = horizontal ? scroll.contentOffset.x : scroll.contentOffset.y
         var seen = Set<UInt32>(), moves: [(at: CGFloat, by: CGFloat)] = [], mounted: [(view: UIView, at: CGFloat)] = []

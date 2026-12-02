@@ -179,6 +179,9 @@ pub struct AnchorCorrection {
     /// `scrollIntoView`, or a `scroll-behavior: smooth` list following its
     /// end), rather than set it (LLP 1070.000 §6.2). Absolute only.
     pub smooth: bool,
+    /// Anchor this correction to the host's live scroll end rather than a
+    /// fixed coordinate, for an end-following list not past its end.
+    pub to_end: bool,
 }
 /// The axis a collection scrolls on, fixed when it is created from its
 /// list's style (LLP 1070 H1): `display: block` is vertical, `display:
@@ -554,6 +557,9 @@ pub fn snapshots_json(snapshots: &[CollectionSnapshot]) -> String {
             }
             if correction.smooth {
                 out.push_str(",\"smooth\":true");
+            }
+            if correction.to_end {
+                out.push_str(",\"toEnd\":true");
             }
             out.push('}');
         } else {

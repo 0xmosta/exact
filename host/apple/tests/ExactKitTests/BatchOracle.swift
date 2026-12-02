@@ -465,6 +465,8 @@ struct OracleCollectionSnapshot {
         /// Animate there (LLP 1070.000 §6.2): a smooth `scrollIntoView`, or
         /// a `scroll-behavior: smooth` list following its end.
         var smooth = false
+        /// Anchor directly to the host's live scroll end for an end-following list.
+        var toEnd = false
     }
     let view: UInt32
     /// The main axis (LLP 1070 H1): a row list scrolls on x, and `extent`,
@@ -524,7 +526,7 @@ struct OracleCollectionSnapshot {
         if let raw = value["correction"], !(raw is NSNull) {
             guard let raw = raw as? [String: Any], let seq = Self.uint(raw["scrollSequence"]),
                   let offset = Self.signed(raw["offset"]) else { return nil }
-            correction = Correction(sequence: seq, offset: offset, from: Self.signed(raw["from"]), smooth: raw["smooth"] as? Bool == true)
+            correction = Correction(sequence: seq, offset: offset, from: Self.signed(raw["from"]), smooth: raw["smooth"] as? Bool == true, toEnd: raw["toEnd"] as? Bool == true)
         }
         self.view = view; self.revision = revision; self.sequence = sequence
         self.horizontal = (value["axis"] as? String) == "x"

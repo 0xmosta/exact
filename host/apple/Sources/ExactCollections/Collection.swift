@@ -633,9 +633,9 @@ final class CollectionHost: ListHosting {
                 correcting = true
                 #if os(iOS) || os(tvOS)
                 // A list riding the batch takes its new place at once: its rows move from where they showed
-                correct(view, top: correction.offset, extent: entry.snapshot.extent, smooth: correction.smooth && !riding.contains(view), authored: entry.authored)
+                correct(view, top: correction.offset, extent: entry.snapshot.extent, smooth: correction.smooth && !riding.contains(view), authored: entry.authored, toEnd: correction.toEnd)
                 #else
-                correct(view, top: correction.offset, extent: entry.snapshot.extent, smooth: correction.smooth, authored: entry.authored)
+                correct(view, top: correction.offset, extent: entry.snapshot.extent, smooth: correction.smooth, authored: entry.authored, toEnd: correction.toEnd)
                 #endif
                 correcting = false
             }

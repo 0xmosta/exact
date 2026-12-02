@@ -390,6 +390,7 @@ impl Collection {
             offset,
             from: None,
             smooth: false,
+            to_end: false,
         });
     }
 }

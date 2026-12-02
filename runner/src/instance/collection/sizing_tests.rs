@@ -108,20 +108,22 @@ fn a_new_gap_moves_every_card_and_keeps_their_measurements() {
 }
 
 #[test]
-fn a_new_estimate_is_every_unmounted_cards_and_the_list_keeps_what_shows() {
+fn a_new_estimate_updates_unmeasured_cards_while_keeping_measured_ones() {
     let mut r = boot(STRIP);
     r.collection_feedback(report(&r, 0.0, None)).unwrap();
     r.collection_feedback(report(&r, 0.0, Some(100.0))).unwrap();
+    let first_measured: Vec<usize> = starts(&r).iter().map(|s| s.0).collect();
     // Scrolled to the tenth card, measured.
     r.collection_feedback(report(&r, 1140.0, None)).unwrap();
     r.collection_feedback(report(&r, 1140.0, Some(100.0)))
         .unwrap();
     let mounted: Vec<usize> = starts(&r).iter().map(|s| s.0).collect();
+    let known = |i: usize| first_measured.contains(&i) || mounted.contains(&i);
     r.act("wider", vec![]).unwrap();
     let s = r.collections()[0].clone();
-    // The cards it did not mount take the new estimate, the measured ones
-    // before them included: past the mounted ones, every card is 150 and its gap.
-    let extent = |i: usize| if mounted.contains(&i) { 114.0 } else { 164.0 };
+    // Mounted and previously measured cards keep their measured size (100 + 14 gap);
+    // only unmeasured cards take the new estimate (150 + 14 gap).
+    let extent = |i: usize| if known(i) { 114.0 } else { 164.0 };
     assert_eq!(s.total_extent, (0..1000).map(extent).sum::<f64>() - 14.0);
     // What showed stays where it was: the tenth card at the port's start.
     let tenth: f64 = (0..10).map(extent).sum();
