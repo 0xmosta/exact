@@ -23,7 +23,7 @@ import { alsoOnIPv6Loopback, appManifestDigest, appSources, buildFileCards, list
 import { sendDevBody } from '../web/compression.mjs';
 import { generationFile, generationOf, generationPath, servedFile } from '../web/generations.mjs';
 import { besidePattern } from '../web/beside.mjs';
-import { agentParameters } from '../web/navigation/agent-parameters.js';
+import { agentParameters, editQuery } from '../web/navigation/agent-parameters.js';
 import { cargoContractReads, changedContractReads, contractReadReceipt } from '../../scripts/web-build.mjs';
 import { partitionWebRoots, webSourceRoots } from '../web/build.mjs';
 import { shaderWatchRoots } from '../../scripts/app.mjs';
@@ -1002,9 +1002,9 @@ for(;;){
   if(boundary.reason||m!==latest||stable(capture(logic))!==state)continue;
   if(saved.status===403){console.info('exact dev reload: no checkpoint at this scope; a fresh load');location.reload();return}
   if(!saved.ok)throw new Error('checkpoint handoff answered '+saved.status);
-  const next=new URL(location.href);next.searchParams.set('__exactDev',id);
-  if(admission)for(const [k,v]of admission)if(!next.searchParams.has(k))next.searchParams.set(k,v);
-  location.replace(next.href);return;
+  // The app's own query stays as written (editQuery); a drive's parameters the address lost are put back.
+  const has=new URLSearchParams(location.search),lost=(admission??[]).filter(([k])=>!has.has(k));
+  location.replace(location.pathname+(${editQuery})(location.search,['__exactDev'],[['__exactDev',id],...lost])+location.hash);return;
 }
 }).catch(e=>{boundary.thaw();reloading=false;console.error('exact dev reload: current page retained; checkpoint handoff failed',e)})}})()</script>`;
   const checkpoints = new Map();
@@ -1302,7 +1302,7 @@ for(;;){
           const c = JSON.parse(text);
           if (c.carryAnswers || c.answers?.length) { c.carryAnswers = false; c.answers = []; text = JSON.stringify(c); }
         }
-        const checkpoint = `<script type="application/vnd.exact.dev-checkpoint" data-seq="${carried.seq}">${text.replaceAll('<', '\\u003c')}</script><script>const u=new URL(location.href);u.searchParams.delete('__exactDev');history.replaceState(history.state,'',u.pathname+(u.search?'?'+u.searchParams:'')+u.hash)</script>`;
+        const checkpoint = `<script type="application/vnd.exact.dev-checkpoint" data-seq="${carried.seq}">${text.replaceAll('<', '\\u003c')}</script><script>history.replaceState(history.state,'',location.pathname+(${editQuery})(location.search,['__exactDev'])+location.hash)</script>`;
         body = body.replace('<script type="module"', () => checkpoint + '<script type="module"');
       }
       body += client(seq, logicRevision, { numbered: !!found.id && found.id === publishedGeneration && !/^\/(assets|deck)\//.test(found.route) });

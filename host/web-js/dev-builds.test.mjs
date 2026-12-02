@@ -168,6 +168,38 @@ component Other
   } finally { await browser?.close(); await loop?.stop(); rmSync(dir, { recursive: true, force: true }); }
 }, 180000);
 
+test('a document replacement under a drive leaves the app\'s own query as written', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-query-reload-'));
+  writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Query', app: { id: 'test.query-reload', name: 'Query' } }));
+  const contract = label => `routes nav
+  home "/"
+
+component App
+  view
+    main
+      text "${label}" testId="label"
+`;
+  writeFileSync(join(dir, 'app.contract'), contract('before'));
+  // `URLSearchParams` would write the app's parameter again as `q=a+b%2Cc`.
+  const address = '/?q=a%20b,c&agent=1&seed=3';
+  let loop, browser;
+  try {
+    loop = await devLoop(dir);
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    const asked = [];
+    page.on('request', request => { if (request.isNavigationRequest()) asked.push(request.url().replace(/__exactDev=[\d-]+/, '__exactDev=id')); });
+    await page.goto(loop.base + address);
+    await page.waitForFunction(() => globalThis.exact?.agentSettled);
+    writeFileSync(join(dir, 'app.contract'), contract('after'));
+    await page.waitForFunction(() => document.querySelector('[data-testid="label"]')?.textContent === 'after');
+    await page.waitForFunction(() => globalThis.exact?.agentSettled);
+    // The document asked for, the address the page keeps, and the route the router launched at.
+    expect(asked).toEqual([loop.base + address, `${loop.base}${address}&__exactDev=id`]);
+    expect(await page.evaluate(() => [location.pathname + location.search, history.state?.url])).toEqual([address, '/?q=a%20b,c']);
+  } finally { await browser?.close(); await loop?.stop(); rmSync(dir, { recursive: true, force: true }); }
+}, 180000);
+
 test('a document replacement waits for composition and carries the completed text', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'exact-composition-reload-'));
   writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Composition', app: { id: 'test.composition', name: 'Composition' } }));
