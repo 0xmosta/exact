@@ -39,7 +39,8 @@ const texts = async (s) => {
 };
 const settle = async (s) => { for (let i = 0; i < 6; i++) await s.clock('data'); };
 
-const s = await open({ host: 'android', app: basename(app), bind: 'clipboard', storage: `clipboard-device-${process.pid}` });
+const session = () => open({ host: 'android', app: basename(app), bind: 'clipboard', storage: `clipboard-device-${process.pid}` });
+let s = await session();
 try {
   await s.clock('data');
   for (const unit of ['ascii', 'cjk', 'emoji', 'html']) {
@@ -71,18 +72,22 @@ try {
   await s.tap('custom-copy');
   adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
   await new Promise((r) => setTimeout(r, 3000));
+  // The resumed activity is another app's (the launcher's), named in dumpsys; no line, or ours, fails.
   const away = adb('shell', 'dumpsys', 'activity', 'activities').split('\n').find((l) => /mResumedActivity|topResumedActivity/.test(l)) ?? '';
+  const home = /ActivityRecord\{\S+ u\d+ [\w.]+\//.test(away) && !away.includes(`${id}/`);
   await s.clock('+5000');
   await settle(s);
-  // Bound to the device, the module discloses no state; another app's paste shows what landed (checklist.md).
   const later = (await texts(s)).wrote;
-  check(`api${api}`, 'a write made while the app is at Home lands', !away.includes(id) && later === 'ok later', `${away.trim()} / ${later}`);
-  adb('shell', 'monkey', '-p', id, '-c', 'android.intent.category.LAUNCHER', '1');
-  await new Promise((r) => setTimeout(r, 3000));
-  await s.clock('settle');
+  check(`api${api}`, 'a write made while the app is at Home answers', home && later === 'ok later', `${away.trim() || 'no resumed activity'} / ${later}`);
+  // The drive keeps its page hidden after Home, so a person's read is refused there; a new session reads the device's
+  // clipboard, which holds what the write left.
+  await s.close();
+  s = await session();
+  await s.clock('data');
   await s.tap('open-url');
   await settle(s);
-  console.log(`after returning, the drive's readText answers ${JSON.stringify((await texts(s)).wrote)}`);
+  const read = (await texts(s)).wrote;
+  check(`api${api}`, 'the device clipboard holds what was written at Home', read === 'written after Home', read);
 } finally {
   await s.close();
 }
