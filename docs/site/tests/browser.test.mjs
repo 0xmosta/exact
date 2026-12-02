@@ -78,6 +78,14 @@ test('the sidebar can be shown after a full reload with it hidden', () => withPa
   expect(new URL(page.url()).pathname).toBe('/recipes/website');
 }));
 
+test("a sidebar group's chevron sits at the right end of its row, after a one-line title too", () => withPage({}, async page => {
+  await visit(page, '/reference/contract-grammar');
+  const rows = await page.locator('[data-testid^="nav-toggle-"]').evaluateAll(toggles => toggles.map(toggle =>
+    [toggle.previousElementSibling.textContent, Math.round(toggle.parentElement.getBoundingClientRect().right - toggle.getBoundingClientRect().right)]));
+  expect(rows.map(([title]) => title)).toContain('Exact developer reference');
+  expect(rows).toEqual(rows.map(([title]) => [title, 0]));
+}));
+
 for (const interactive of [false, true]) {
   for (const width of [959, 960, 961, 1279, 1280, 1281]) {
     test(`navigation and page actions are visible at ${width}px ${interactive ? 'after activation' : 'before JavaScript'}`, () =>

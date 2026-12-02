@@ -13,7 +13,7 @@ component Tabs
     prefix: string
   view
     nav aria-label="Sections" flex=1 min-width=0
-      column gap=2 padding="0 16px"
+      column gap=2 margin="0 16px" padding-bottom="9.5px" border-bottom="0.5px solid var(--color-border-default)"
         for t in nav.tabs key=t.id
           link href=t.href id=`${prefix}tab-${t.id}` testId=`${prefix}tab-${t.id}` aria-current=(t.id == tab ? "true" : "false") padding="8px 12px" border-radius="var(--radius-lg)" background-color=(t.id == tab ? "var(--color-background-selected)" : "transparent")
             row align-items="center" gap=8
@@ -58,7 +58,7 @@ component Sidebar
                     row align-items="center" gap=4 border-radius="var(--radius-lg)" background-color=(i.route == current ? "var(--color-background-selected)" : "transparent")
                       NavLink(item=i, current=current, prefix=prefix, group=true)
                       button press=toggle(i.route) appearance="none" aria-expanded=isOpen(i.route, toggled) aria-label=(isOpen(i.route, toggled) ? "Collapse" : "Expand") padding=4 border-radius="var(--radius-lg)" flex-shrink=0 testId=`${prefix}nav-toggle-${i.route}`
-                        image "symbol:back" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-tertiary)" transition="rotate 200ms ease" rotate=(isOpen(i.route, toggled) ? "90deg" : "270deg")
+                        image "symbol:back" aria-hidden=true width="1rem" height="1rem" color="var(--color-icon-default)" transition="rotate 200ms ease" rotate=(isOpen(i.route, toggled) ? "90deg" : "270deg")
                     column overflow="hidden" inert=(not isOpen(i.route, toggled)) max-height=(isOpen(i.route, toggled) ? `${i.children * 64}px` : "0px") opacity=(isOpen(i.route, toggled) ? 1 : 0) -exact-layout-transition="250ms ease" transition="opacity 200ms ease"
                       for c in g.items.filter(x => x.parent == i.route) key=c.id
                         view display="flex" testId=(isOpen(i.route, toggled) ? `${prefix}nav-open-${c.route}` : `${prefix}nav-item-${c.route}`)
