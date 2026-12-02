@@ -158,7 +158,7 @@ extension NavigationBarIOSTests {
         let p = session.presenter
         p.press(try node(session, "chat").id)
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
-        until("chat is pushed") { nav.transitionCoordinator == nil }
+        until("chat is pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
         let bar = try XCTUnwrap(nav.navigationBar as? RouteNavigationBar)
         let tap = try node(session, "title-group")
         p.apply(wireBatch([["op": "style", "id": Int(tap.id), "style": ["appearance": "none", "written": ["appearance"]]]]))

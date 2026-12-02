@@ -465,7 +465,8 @@ final class NavigationBarIOSTests: XCTestCase {
         XCTAssertFalse(nav.isNavigationBarHidden)
         XCTAssertFalse(header.isHidden)
         XCTAssertFalse(button.isHidden)
-        XCTAssertGreaterThan(button.bounds.height, 0)
+        // When `tellCovers` queues the cover's change behind the owner's work, the button gets its frame as the answer is applied.
+        until("the kernel lays the authored button out") { button.bounds.height > 0 }
         XCTAssertGreaterThanOrEqual(button.convert(button.bounds, to: route.view).minY, route.view.safeAreaInsets.top - 0.5)
         XCTAssertFalse((route.navigationItem.rightBarButtonItems ?? []).contains { $0.accessibilityIdentifier == "compose-home" })
         XCTAssertNotNil(route.navigationItem.titleView as? UISegmentedControl)
@@ -484,7 +485,7 @@ final class NavigationBarIOSTests: XCTestCase {
         let p = session.presenter
         p.press(try node(session, "chat").id)
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
-        until("chat is pushed") { nav.transitionCoordinator == nil }
+        until("chat is pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
         let tap = try node(session, "title-group")
         let heading = try node(session, "title-chat")
@@ -534,7 +535,7 @@ final class NavigationBarIOSTests: XCTestCase {
         let p = session.presenter
         p.press(try node(session, "chat").id)
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
-        until("chat is pushed") { nav.transitionCoordinator == nil }
+        until("chat is pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
         let back = try node(session, "back")
         p.apply(wireBatch([["op": "style", "id": Int(back.id), "style": ["appearance": "none", "written": ["appearance"]]]]))

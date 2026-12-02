@@ -39,7 +39,7 @@ extension NavigationBarIOSTests {
         }
         until("fixture route and native work ready") {
             session.presenter.navigationHost.primaryNavigation?.topViewController is RouteController &&
-                !Agent(session: session).nativeInFlight()
+                !Agent(session: session).nativeInFlight() && !session.ownerInFlight
         }
         return session
     }
