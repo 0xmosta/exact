@@ -174,6 +174,25 @@ export async function searchBackgroundDuo({ root, compile, plans, open, pose, se
     // No native editor holds first responder, so UIKit shows no keys
     check(after.slots.query === 'Fuji' && after.window.split.search?.column === 'secondary' && after.focus.editor !== search?.id
       && after.focus.native == null, `search-background: back from the background the search keeps its query and results, and its field does not edit: ${JSON.stringify({ query: after.slots.query, search: after.window.split.search, focus: after.focus, field: search?.id })}`);
+
+    // Scrolled to their last row with the keyboard down, the results come back from the background with that row where
+    // it was on screen, as a hand-built UIKit list in the split's detail column does (iOS 27.1). In the background UIKit
+    // lays the screen out for the system's snapshots at other widths, at which the list's rows measure again: these
+    // rows' titles wrap in a narrow column, so they measure to other heights there.
+    await session.type('app', '/long-results');
+    await settle(session);
+    await session.reveal((await session.find('tail-35')).id);
+    await settle(session);
+    // A drag past the end settles there, as a person's scroll to the last row leaves the list
+    await session.tap('tail-35', { drag: { from: [60, 10], dx: 0, dy: -200, over: 300, hold: 300 } });
+    await settle(session);
+    const lastRow = async () => (await session.layout('tail-35')).node.space.window;
+    const atEnd = await lastRow();
+    await session.background(2000);
+    await settle(session);
+    const backAtEnd = await lastRow();
+    check(Math.abs(backAtEnd.y - atEnd.y) <= 0.5 && Math.abs(backAtEnd.h - atEnd.h) <= 0.5,
+      `search-background: back from the background the results' last row is where it was: ${JSON.stringify({ before: atEnd, after: backAtEnd })}`);
   } catch (error) {
     check(false, `search-background: ${error.message}`);
   } finally {

@@ -30,6 +30,7 @@ component App
   state backMode = ""
   state widget = "resizes-content"
   state keysOverSidebar = false
+  state longResults = false
   derive target = mode == "ordinary" ? "" : (mode == "alternate" ? "alternate" : "found")
   derive resultsShown = mode == "suggestions" or (query.trim() != "" and mode != "hidden")
   action follow(url: string)
@@ -67,6 +68,8 @@ component App
       widget = "resizes-visual"
     else if url == "/keys-over-sidebar"
       keysOverSidebar = true
+    else if url == "/long-results"
+      longResults = true
     else if url == "/layout"
       widget = "resizes-content"
       noAvoidance = false
@@ -150,7 +153,8 @@ component App
                           link href=path("book", id) press=choose(path("book", id)) testId=`result-${id}` min-height=52
                             text `Book ${id}`
                         for i in range(36) key=i
-                          text `Other book ${i}` min-height=52 testId=`tail-${i}`
+                          // `/long-results`: titles that wrap in a narrow column, so a row measures taller at some widths
+                          text (longResults ? `Other book ${i}, whose title runs long enough to wrap in a narrow column` : `Other book ${i}`) min-height=52 testId=`tail-${i}`
               if mode == "ambiguous" or mode == "alternate"
                 column id=(mode == "ambiguous" ? "found" : "alternate") display="flex" testId="other-results"
                   button press=choose("/chapter/c") testId="other-result"
