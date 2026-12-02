@@ -224,7 +224,10 @@ final class DialogGeometryIOSTests: XCTestCase {
 
     /// LLP 1123 D2: modal-background inertness blocks direct touches on the page
     /// behind a modal route sheet, while logical pointer bubbling out of the sheet
-    /// still reaches ancestors that are not authored `inert`.
+    /// still reaches ancestors that are not authored `inert`. An authored `inert`
+    /// above the route silences the sheet too: a route is an ordinary element of
+    /// that subtree, not a modal `dialog`, which HTML exempts from its ancestors'
+    /// `inert` (https://html.spec.whatwg.org/multipage/interaction.html#the-inert-attribute).
     func testModalSheetPointerEventsBubbleToNonAuthoredInertAncestors() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a modal sheet needs a scene's window") }
         let s = ExactApp.shared.makeSession(label: "modal-pointer-bubble")
@@ -278,19 +281,59 @@ final class DialogGeometryIOSTests: XCTestCase {
         routeRecognizer.touchesEnded([insideTouch], with: event)
         XCTAssertEqual(downs, [sheetRoute.id, root.id], "in-sheet pointerdown bubbles to modal-behind root")
 
-        // 4. Authored inert="true" on root blocks both direct bubbling and relay delivery.
+        // 4. Authored inert="true" on root reaches the sheet's route: neither the route nor root receives a pointerdown.
         downs = []
         p.apply(wireBatch([["op": "props", "id": Int(root.id), "set": ["inert": "true"]]]))
         XCTAssertTrue(root.authoredInert)
+        XCTAssertTrue(sheetRoute.authoredInert, "an authored inert ancestor makes the sheet's route inert")
         routeRecognizer.touchesBegan([insideTouch], with: event)
         routeRecognizer.touchesEnded([insideTouch], with: event)
-        XCTAssertEqual(downs, [sheetRoute.id], "authored inert ancestor is skipped during bubbling")
+        XCTAssertTrue(downs.isEmpty, "a pointerdown in the authored-inert sheet reaches no listener")
 
         downs = []
         sheetRoute.handlers = []; sheetRoute.syncPointerRecognizer()
         relayRecognizer.touchesBegan([insideTouch], with: event)
         relayRecognizer.touchesEnded([insideTouch], with: event)
-        XCTAssertTrue(downs.isEmpty, "authored inert ancestor is skipped by MountRelay")
+        XCTAssertTrue(downs.isEmpty, "the relay delivers no pointerdown to the authored-inert root")
+    }
+
+    /// A modal `dialog` stays a pointer target under an authored `inert` above it:
+    /// HTML exempts one from its ancestors' `inert`
+    /// (https://html.spec.whatwg.org/multipage/interaction.html#the-inert-attribute).
+    /// The inert ancestor's own listener hears nothing (`PointerRecognizer.bubbling`).
+    func testADialogHearsPointerdownUnderAnAuthoredInertAncestor() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a dialog's sheet needs a scene's window") }
+        let s = ExactApp.shared.makeSession(label: "dialog-inert-ancestor")
+        session = s
+        let view = ExactView(session: s), host = UIViewController(), w = UIWindow(windowScene: scene)
+        w.frame = w.screen.bounds; w.rootViewController = host; w.makeKeyAndVisible(); host.view.addSubview(view)
+        window = w
+        XCTAssertNil(s.boot(plan: try fixturePlan("DIALOG_SHEET_READS"), size: w.bounds.size).error)
+        view.frame = host.view.bounds; view.layoutIfNeeded()
+        if s.firstDrawMs == nil { s.firstDrawMs = ExactEnv.wall() }
+        let p = s.presenter
+        defer { p.menus.reset(); host.dismiss(animated: false) }
+        p.dialogCommand("showModal", "form")
+        until("the sheet appeared") { host.presentedViewController is DialogSheetController && !p.menus.inTransition }
+        let page = try XCTUnwrap(p.views.values.first { $0.props["id"] == "page" })
+        let dialog = try XCTUnwrap(p.views.values.first { $0.props["id"] == "form" })
+        let content = try XCTUnwrap(p.views.values.first { $0.props["id"] == "content" })
+        page.handlers.insert("pointerdown")
+        dialog.handlers.insert("pointerdown"); dialog.syncPointerRecognizer()
+        var downs: [UInt32] = []
+        p.onPointer = { id, kind, _ in if kind == .down { downs.append(id) } }
+        let recognizer = try XCTUnwrap(dialog.gestureRecognizers?.compactMap { $0 as? PointerRecognizer }.first)
+        let touch = FixedTouch(content, at: CGPoint(x: 20, y: 20)), event = UIEvent()
+        recognizer.touchesBegan([touch], with: event)
+        recognizer.touchesEnded([touch], with: event)
+        XCTAssertEqual(downs, [dialog.id, page.id], "a pointerdown in the dialog bubbles to the page behind it")
+
+        downs = []
+        p.apply(wireBatch([["op": "props", "id": Int(page.id), "set": ["inert": "true"]]]))
+        XCTAssertTrue(page.authoredInert)
+        recognizer.touchesBegan([touch], with: event)
+        recognizer.touchesEnded([touch], with: event)
+        XCTAssertEqual(downs, [dialog.id], "the dialog hears it and the authored-inert page does not")
     }
 }
 #endif
