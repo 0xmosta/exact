@@ -235,23 +235,51 @@ final class RowCellsIOSTests: XCTestCase {
     }
 
     /// A row's cell spans its list's scroll view, which reaches past the list's box under a side's safe area, as a plain
-    /// list's cell spans its collection view. UIKit's preview of a menu on the row stands in for the row and draws only
-    /// what the row holds, so while the press holds, its ground is in the row too. A press that ends with no tap after
-    /// that, as the menu lifting the row ends it, lets the cell go at once; a tap keeps the copy until the ground goes.
-    func testARowsGroundSpansTheListsReachAndItsMenusPreviewHoldsIt() throws {
-        let p = try fixture()
+    /// list's cell spans its collection view. A menu on the row lifts that cell, with the press's ground in the row for
+    /// UIKit's preview, which stands in for the row and draws only what the row holds, and morphs it into the menu's
+    /// preview: a picture of the row's own box, taken as the finger lands. A press that ends with no tap after the preview
+    /// stood in, as the menu lifting the row ends it, lets the cell go at once; a tap keeps the copy until the ground goes.
+    func testARowsMenuLiftsItsCellAndMorphsItIntoAPictureOfTheRow() throws {
+        if ExactEnv.agentPaints { throw XCTSkip("the agent paints the popover (D4)") }
+        // In a scene's window, where a view draws its hierarchy into a picture
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a row's picture is drawn in a scene's window") }
+        let p = try fixture(rows: [11: ["handlers": ["press"], "props": ["contextPopover": "m"]]])
+        let shown = UIWindow(windowScene: scene)
+        shown.frame = window.frame
+        p.viewport.removeFromSuperview(); shown.addSubview(p.viewport); shown.makeKeyAndVisible()
+        window.isHidden = true; window = shown
+        p.apply(wireBatch([
+            ["op": "create", "id": 40, "kind": "view", "props": ["popover": "auto", "id": "m"]],
+            ["op": "create", "id": 41, "kind": "button", "handlers": ["press"], "props": ["accessibilityLabel": "Remove"]],
+            ["op": "children", "id": 40, "ids": [41]], ["op": "children", "id": 1, "ids": [2, 40]],
+            ["op": "frame", "id": 40, "x": 0.0, "y": 0.0, "w": 220.0, "h": 44.0],
+            ["op": "frame", "id": 41, "x": 0.0, "y": 0.0, "w": 220.0, "h": 44.0],
+        ]))
         let list = try XCTUnwrap(p.views[2]), row = try XCTUnwrap(p.views[11]), other = try XCTUnwrap(p.views[10])
+        waitFor("a frame shows the row") { p.showed(row) }
         list.setSideReach(UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84))
+        let cell = CGRect(x: 0, y: 0, width: 484, height: 44)
+        XCTAssertNil(p.rowCellsHost.liftCell(of: other), "a row that does not press lifts as itself")
+        XCTAssertEqual(p.rowCellsHost.liftCell(of: row), cell, "the row across the list's reach")
+
+        let context = p.menus.context
+        let interaction = try XCTUnwrap(row.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+        let configuration = try XCTUnwrap(context.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero))
+        defer { context.contextMenuInteraction(interaction, willEndFor: configuration, animator: nil) }
         row.pressed = true
-        XCTAssertEqual(ground(p)?.frame, CGRect(x: 0, y: 44, width: 484, height: 44), "the ground spans the list's reach")
-        p.rowCellsHost.lifting(other)
-        XCTAssertFalse(other.subviews.contains { $0 is RowGroundView }, "a row that is not pressed holds no ground")
-        p.rowCellsHost.lifting(row)
-        let lifted = try XCTUnwrap(row.subviews.first as? RowGroundView, "the press's ground in the row")
-        XCTAssertEqual(lifted.frame, row.bounds, "the row's own box, which the preview shows")
+        XCTAssertEqual(ground(p)?.frame, cell.offsetBy(dx: 0, dy: 44), "the ground spans the list's reach")
+        let highlight = try XCTUnwrap(context.contextMenuInteraction(interaction, configuration: configuration,
+                                                                     highlightPreviewForItemWithIdentifier: configuration.identifier))
+        XCTAssertEqual(highlight.parameters.visiblePath?.bounds, cell, "UIKit lifts the whole cell")
+        let lifted = try XCTUnwrap(row.subviews.first as? RowGroundView, "the press's ground in the row, for UIKit's preview")
+        XCTAssertEqual(lifted.frame, cell)
+        let preview = try XCTUnwrap(context.lift(try XCTUnwrap(context.open)), "and morphs it into the menu's preview")
+        let picture = try XCTUnwrap(preview.view.subviews.compactMap { $0 as? UIImageView }.first?.image)
+        XCTAssertEqual(picture.size, row.bounds.size, "a picture of the row's own box")
+        XCTAssertEqual(preview.preferredContentSize, row.bounds.size)
         row.pressed = false
         XCTAssertNil(lifted.superview)
-        XCTAssertNil(ground(p), "the cell is let go of at once")
+        XCTAssertNil(ground(p), "the menu lifting the row lets the cell go at once")
 
         row.pressed = true
         p.rowCellsHost.lifting(row)

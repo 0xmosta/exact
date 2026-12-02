@@ -14,12 +14,12 @@
 //   list reaches there, the same when it is selected, shown and taken away
 //   with no animation of its own; text keeps its colours; the separators
 //   above and below a highlighted or selected row are hidden;
-// - a row's menu lifts the row, grey while the press holds and on the
-//   preview's own ground once the menu shows, and UIKit rounds its corners
-//   as it lifts it. Its ground is the row's own box: the collection view's
-//   cell lifts whole, with its part under a side's safe area, which the
-//   platter shows as empty room past the content (folded iPhone Duo, iOS
-//   27.1), and Exact's row leaves that part out;
+// - a row's menu lifts the whole cell, grey while the press holds, and
+//   morphs it into the menu's preview, a platter UIKit rounds as it goes.
+//   The collection view's preview is its cell scaled down, its part under a
+//   side's safe area as empty room past the content (folded iPhone Duo, iOS
+//   27.1); Exact's is a picture of the row's own box, taken as the finger
+//   lands, before UIKit's preview stands in for the row;
 // - a tapped row stays selected while the screen it pushed is up, and
 //   fades as the reader comes back, clocked by the pop's progress; with no
 //   transition to ride, it fades as a spring of 0.3 s (no bounce), and the
@@ -480,16 +480,26 @@ final class RowCells: RowCellsHosting {
         return CGRect(x: port.minX, y: row.frame.minY, width: port.width, height: row.frame.height)
     }
 
+    /// The cell a menu on `node` lifts, in `node`'s space, when `node` is a row's press that a cell's ground shows: the
+    /// row across its list (`cell`), as a collection view lifts its cell
+    func liftCell(of node: NodeView) -> CGRect? {
+        #if os(iOS)
+        guard let (row, list) = node.rowCell.map({ ($0.row, $0.list) }), usesGround(node, in: row) else { return nil }
+        return node.convert(cell(of: row, in: list), from: list.container)
+        #else
+        return nil
+        #endif
+    }
+
     /// UIKit's preview of a menu is about to stand in for `node`, and it draws only what `node` holds: where `node` is
-    /// the press of a row whose ground shows, a copy of the ground goes into `node` until the press ends, as a cell's
-    /// preview draws its highlighted background. The preview is the row's own box, which UIKit rounds as it lifts it;
-    /// the list's ground covers the rest of the cell in place.
+    /// the press of a row whose ground shows, a copy of the ground across the cell goes into `node` until the press
+    /// ends, as a cell's preview draws its highlighted background.
     func lifting(_ node: NodeView) {
         #if os(iOS)
-        guard let row = node.rowCell?.row, let held = shown, held.row === row, !held.selected, usesGround(node, in: row),
-              lifted?.superview !== node else { return }
+        guard let row = node.rowCell?.row, let held = shown, held.row === row, !held.selected, lifted?.superview !== node,
+              let cell = liftCell(of: node) else { return }
         lifted?.removeFromSuperview()
-        let ground = RowGroundView(frame: node.bounds)
+        let ground = RowGroundView(frame: cell)
         node.insertSubview(ground, at: 0)
         lifted = ground
         #endif

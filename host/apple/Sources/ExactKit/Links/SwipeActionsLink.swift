@@ -64,6 +64,8 @@ package protocol RowCellsHosting: AnyObject {
     func sync(changed: Set<UInt32>?)
     /// `route`'s screen is about to show again.
     func appearing(_ route: NodeView, alongside coordinator: UIViewControllerTransitionCoordinator?)
+    /// The cell a menu on `node` lifts, in `node`'s space, when `node` is a row's press that a cell shows.
+    func liftCell(of node: NodeView) -> CGRect?
     /// UIKit's preview of a menu is about to stand in for `node`, the menu's node.
     func lifting(_ node: NodeView)
     /// The plan restarted.
@@ -106,6 +108,7 @@ final class NoRowCells: RowCellsHosting {
     func screen(of view: UIView) -> UIViewController? { nil }
     func sync(changed: Set<UInt32>?) {}
     func appearing(_ route: NodeView, alongside coordinator: UIViewControllerTransitionCoordinator?) {}
+    func liftCell(of node: NodeView) -> CGRect? { nil }
     func lifting(_ node: NodeView) {}
     func reset() {}
     func inspectionOwns(_ view: UIView) -> Bool { false }

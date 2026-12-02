@@ -46,6 +46,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         let inlineID: UInt32?
         /// The URL the host's own link menu copies and shares, resolved at the press; nil for an authored popover
         let linkURL: URL?
+        /// A painted list's row as the finger landed, which the menu's preview shows (`lift`), as UIKit's preview stands in for it
+        var rowPicture: UIImage?
         var isLink: Bool { linkURL != nil }
         /// Whether a bar's title opened it: it stands while the bar shows that
         /// title for the source, never on the page's terms, as the page hides
@@ -462,6 +464,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         if let run, let container = LiftTarget.container(of: source), let lines = RunLines(run, in: source, over: container) {
             owner.runPreview = Self.runPreview(lines, of: source)
         }
+        if run == nil, presenter?.rowCells.liftCell(of: source) != nil { owner.rowPicture = Self.picture(of: source) }
         let configuration = UIContextMenuConfiguration(identifier: NSNumber(value: run?.id ?? source.id), previewProvider: { [weak self, weak owner] in
             guard let self, let owner else { return nil }
             return self.lift(owner)
@@ -556,7 +559,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         menus?.layOut(pop)
         let rows = pop.container.subviews.compactMap { $0 as? NodeView }.filter { $0.props["contextPreview"] == "true" }
         guard rows.count <= 1 else { log("context menu \(owner.name) refused a preview: \(rows.count) contextPreview rows; at most one"); return nil }
-        guard let row = rows.first, !row.isHidden, !row.cssVisibilityHidden, row.bounds.width > 0, row.bounds.height > 0 else { return nil }
+        guard let row = rows.first, !row.isHidden, !row.cssVisibilityHidden, row.bounds.width > 0, row.bounds.height > 0
+        else { return owner.rowPicture.map(Self.preview(showing:)) }
         let controller = PreviewController()
         owner.homePopover = pop
         owner.container = pop.container; owner.inPopover = true
@@ -658,7 +662,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         }
         // A painted list's row shows its press's ground inside it while UIKit's preview stands in for it
         if shown === source { presenter?.rowCells.lifting(source) }
-        let parameters = LiftTarget.parameters(of: shown, source: source)
+        let parameters = liftParameters(of: shown, source: source)
         // In its parent, which moves, fades and clips it as it is (over the controller's view where a box already cuts
         // it, `LiftTarget.target`), unless a box that clips would cut it as UIKit grows it (a strip as tall as its
         // cards) and a stage can take its parent's space
@@ -687,9 +691,16 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
               // view inside a cell may stand for another row by then, which its node cannot tell, and UIKit's own return serves it
               view === source || (view as? GroupedMenuSurface)?.menuSource === source || lift.lifted.map({ $0.node === view && $0.still(view) }) == true else { return nil }
         // Where a stage can no longer carry it, where the highlight would stand without one (`LiftStage.carries`)
-        let parameters = LiftTarget.parameters(of: view, source: source), around = parameters.visiblePath?.bounds
+        let parameters = liftParameters(of: view, source: source), around = parameters.visiblePath?.bounds
         guard let target = LiftStage.carries(view) ? LiftTarget.target(view, around: around, on: lift.stage) : LiftTarget.target(view, around: around) else { return nil }
         return UITargetedPreview(view: view, parameters: parameters, target: target)
+    }
+
+    /// `view` lifted as its own preview, or, as a painted list's row that is the menu's node, as its cell (`RowCells.liftCell`)
+    private func liftParameters(of view: UIView, source: NodeView) -> UIPreviewParameters {
+        let parameters = LiftTarget.parameters(of: view, source: source)
+        if view === source, let cell = presenter?.rowCells.liftCell(of: source) { parameters.visiblePath = UIBezierPath(rect: cell) }
+        return parameters
     }
 
     /// Whether a title's menu lifts its avatar alone: its popover holds no
