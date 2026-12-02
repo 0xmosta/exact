@@ -134,6 +134,7 @@ const init = `
 export async function waitForBoot(page, what = 'the page never booted', { lines = [], timeout = 30000 } = {}) {
   // The first frame precedes the runtime's readiness, which a deferred module's fetch can hold: one limit covers both.
   // `exact.ready` is a promise where something is awaited (the wasm host, a development JS build's agent clock), else `true`.
+  // No built page has its mark and an `exact` without `ready`: mount.js stamps the mark in the task where the entry assigns `ready`, the wasm host's `ready` is a getter from before its boot, and a rendered page's HTML holds no mark.
   try { await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null && !!globalThis.exact && Promise.resolve(globalThis.exact.ready).then(() => true), null, { timeout }); }
   catch (cause) {
     // `waitForFunction` has a limit where `evaluate` has none: a page whose script never yields cannot hold the error back.
