@@ -19,6 +19,7 @@ import { createCSS, createDocument, esc } from './dom.js';
 import { cachingFetch, directives, FRESH } from './http-cache.mjs';
 import { canonical, matchPattern, mountedHref, withBase } from './route-pattern.js';
 import { select, tokens } from './page-style.mjs';
+import { lightDarkHalves } from './theme-color.js';
 import { buildPageFiles, pageRoute, writeCrawlerFiles } from '../web/crawl.mjs';
 import { buildBase, generationOf, treeAt, withGenerationBase } from '../web/generations.mjs';
 import { lockHeld } from '../web/build-lock.mjs';
@@ -210,11 +211,6 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const fetched = closed ? () => Promise.reject(new Error('network data is unavailable during Markdown compilation'))
     : cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
   const name = unesc(/<title>([^<]*)<\/title>/.exec(shell)?.[1] ?? '');
-  const lightDarkHalves = raw => {
-    const m = /^\s*light-dark\((.*)\)\s*$/i.exec(raw); if (!m) return null;
-    let depth = 0; for (let i = 0; i < m[1].length; i++) { const c = m[1][i]; if (c === '(') depth++; else if (c === ')') depth--; else if (c === ',' && !depth) return [m[1].slice(0, i).trim(), m[1].slice(i + 1).trim()]; }
-    return null;
-  };
   const themeColorTags = (raw, kind) => {
     const t = String(raw ?? '').trim();
     if (!t || /var\(|-exact-/i.test(t)) return [];

@@ -17,6 +17,7 @@ const saved = {
   document: globalThis.document,
   getComputedStyle: globalThis.getComputedStyle,
   matchMedia: globalThis.matchMedia,
+  OffscreenCanvas: globalThis.OffscreenCanvas,
   exact: globalThis.exact,
 };
 
@@ -29,16 +30,9 @@ function makeFakeDom({ manifestTags = [], rootVars = {}, dark = false } = {}) {
 
   const makeMeta = (attrs = {}) => {
     const map = new Map(Object.entries(attrs));
-    let color = '';
     const el = {
       tagName: 'META',
-      // CSSOM gives a concrete colour back in the form a computed style has it, and keeps a function it cannot
-      // resolve without an element.
-      style: {
-        specified: () => color,
-        get color() { return /^(var|light-dark)\(/i.test(color) ? color : resolveExpr(color); },
-        set color(v) { color = String(v); },
-      },
+      style: { color: '' },
       isConnected: false,
       get dataset() {
         return { exactTheme: map.get('data-exact-theme') };
@@ -115,12 +109,26 @@ function makeFakeDom({ manifestTags = [], rootVars = {}, dark = false } = {}) {
         backgroundColor: canvas ? resolveExpr(canvas) : '',
       };
     }
-    return { color: resolveExpr(el.style.specified()) };
+    return { color: resolveExpr(el.style.color) };
   };
   globalThis.matchMedia = query => ({
     get matches() { return query === '(prefers-color-scheme: dark)' ? isDark : query !== 'not all'; },
     addEventListener: (_ev, fn) => listeners.push(fn),
   });
+  // A 2D context's fill style: one form for a colour however it is written (here `white` and `#ffffff`, and a
+  // computed colour with the one it resolves), and its last value kept when given what needs an element.
+  globalThis.OffscreenCanvas = class {
+    getContext() {
+      let fill = '#000000';
+      return {
+        get fillStyle() { return fill; },
+        set fillStyle(v) {
+          const color = /^resolved\((.*)\)$/.exec(v)?.[1] ?? String(v);
+          if (color && !/^(var|light-dark)\(|^not-a-color$/i.test(color)) fill = { white: '#ffffff', '#000': '#000000', '#fff': '#ffffff' }[color] ?? color;
+        },
+      };
+    }
+  };
   globalThis.exact = {};
 
   return {
@@ -138,6 +146,7 @@ afterEach(() => {
   globalThis.document = saved.document;
   globalThis.getComputedStyle = saved.getComputedStyle;
   globalThis.matchMedia = saved.matchMedia;
+  globalThis.OffscreenCanvas = saved.OffscreenCanvas;
   globalThis.exact = saved.exact;
 });
 
@@ -224,7 +233,7 @@ test('level 3 auto-syncs resolved --exact-root-background when manifest omits th
 
 // The wasm host's twin of `syncThemeColor` (document-glue.js), with state of its own.
 const twinDeclarations = glueDeclarations(readFileSync(resolve(ROOT, 'host/web/document-glue.js'), 'utf8'),
-  ['themeBaseline', 'activeHeadTheme', 'watchingThemeScheme', 'themeDeclared', 'syncThemeColor']);
+  ['themeBaseline', 'activeHeadTheme', 'watchingThemeScheme', 'themeInk', 'syncThemeColor']);
 const hosts = [
   ['the JS target', () => { resetThemeColor(); return syncThemeColor; }],
   ['the wasm host', () => new Function(`${twinDeclarations}\nreturn syncThemeColor;`)()],
@@ -232,13 +241,13 @@ const hosts = [
 
 test.each(hosts)('%s: a served light and dark canvas pair stands until it gives the wrong colour', (_, start) => {
   let syncThemeColor;
-  const served = () => {
+  const served = (canvas = 'light-dark(#ffffff, #14110d)') => {
     const dom = makeFakeDom({
       manifestTags: [
         { name: 'theme-color', content: '#14110d', media: '(prefers-color-scheme: dark)', 'data-exact-theme': 'canvas' },
         { name: 'theme-color', content: '#ffffff', 'data-exact-theme': 'canvas' },
       ],
-      rootVars: { '--exact-root-background': 'light-dark(#ffffff, #14110d)' },
+      rootVars: { '--exact-root-background': canvas },
     });
     syncThemeColor = start();
     return dom;
@@ -288,6 +297,21 @@ test.each(hosts)('%s: a served light and dark canvas pair stands until it gives 
   dom.rootVars['--exact-root-background'] = '#f1f0ec';
   syncThemeColor(null);
   expect(tags(dom)).toEqual([['resolved(#f1f0ec)', null, 'canvas']]);
+
+  // So does one whose other half the pair does not give: the browser would take that tag when the scheme changes.
+  for (const dark of [false, true]) {
+    dom = served();
+    dom.setDark(dark);
+    dom.rootVars['--exact-root-background'] = dark ? 'light-dark(#f1f0ec, #14110d)' : 'light-dark(#ffffff, #303030)';
+    syncThemeColor(null);
+    expect(tags(dom)).toEqual([[dark ? 'resolved(#14110d)' : 'resolved(#ffffff)', null, 'canvas']]);
+  }
+
+  // The pair stands for the same colours written another way.
+  dom = served('light-dark(white, #14110d)');
+  syncThemeColor(null);
+  dom.setDark(true);
+  expect([tags(dom), dom.writes()]).toEqual([pair, 0]);
 });
 
 test('hydrating from a prerendered head override restores manifest baseline on route leave', () => {
@@ -362,63 +386,86 @@ test('render.mjs complete prerenders obey head themeColor > manifest theme_color
 });
 
 // The rule on a real page: what a browser gives back for a declared colour is what it computes for the canvas.
-engineTest.chromium('a browser adopts a served canvas pair without writing the head', async () => {
-  await renderedPages(`routes nav
+const servedApp = canvas => `routes nav
   home "/" render=build
 
 component App
   state promo = false
+  state deep = false
   action scheme(to: string)
     setScheme(to)
   action toggle
     promo = !promo
+  action deepen
+    deep = true
   view
-    column background-color="light-dark(#ffffff, #14110d)"
+    column background-color=${canvas}
       if promo
         head themeColor="#336699"
       button "Dark" press=scheme("dark") testId="dark"
       button "System" press=scheme("system") testId="system"
       button "Promo" press=toggle testId="promo"
-`, async (_, html, dist) => {
-    // The compiler's form of the two colours, which is not the browser's.
-    const pair = [['rgba(20,17,13,1)', '(prefers-color-scheme: dark)', 'canvas'], ['rgba(255,255,255,1)', null, 'canvas']];
-    expect(html('').match(/<meta name="theme-color"[^>]*>/g)).toEqual([
-      '<meta name="theme-color" content="rgba(20,17,13,1)" media="(prefers-color-scheme: dark)" data-exact-theme="canvas">',
-      '<meta name="theme-color" content="rgba(255,255,255,1)" data-exact-theme="canvas">',
-    ]);
-    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
-      const path = new URL(req.url).pathname;
-      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
-    } });
-    const browser = await suiteBrowser();
-    try {
-      const page = await browser.newPage({ colorScheme: 'light' });
-      // Every change to the head's theme-color tags once the parser has written them.
-      await page.addInitScript(() => {
-        const theme = node => node.nodeName === 'META' && node.name === 'theme-color';
-        globalThis.themeWrites = [];
-        new MutationObserver(records => {
-          for (const r of records) {
-            if (document.readyState === 'loading' && r.type === 'childList' && !r.removedNodes.length) continue;
-            if (theme(r.target) || [...r.addedNodes, ...r.removedNodes].some(theme)) themeWrites.push(r.attributeName ?? r.type);
-          }
-        }).observe(document, { subtree: true, childList: true, attributes: true });
-      });
-      const tags = () => page.evaluate(() => [[...document.head.querySelectorAll('meta[name="theme-color"]')].map(el => [el.content, el.getAttribute('media'), el.dataset.exactTheme]), themeWrites.splice(0)]);
-      const press = async (id, content) => {
-        await page.click(`[data-testid="${id}"]`);
-        await page.waitForFunction(content => document.head.querySelector('meta[name="theme-color"]').content === content, content, { timeout: 10000 });
-        return (await tags())[0];
-      };
-      await page.goto(server.url.href);
-      await page.waitForFunction(() => globalThis.exact?.journal?.some(l => l.endsWith('adopted the document')), null, { timeout: 10000 });
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await page.emulateMedia({ colorScheme: 'light' });
-      expect(await tags()).toEqual([pair, []]);
-      expect(await press('dark', 'rgb(20, 17, 13)')).toEqual([['rgb(20, 17, 13)', null, 'canvas']]);
-      expect(await press('system', 'rgb(255, 255, 255)')).toEqual([['rgb(255, 255, 255)', null, 'canvas']]);
-      expect(await press('promo', 'rgb(51, 102, 153)')).toEqual([['rgb(51, 102, 153)', null, 'head']]);
-      expect(await press('promo', 'rgb(255, 255, 255)')).toEqual([['rgb(255, 255, 255)', null, 'canvas']]);
-    } finally { await browser.close(); server.stop(true); }
-  });
-}, 120000);
+      button "Deepen" press=deepen testId="deepen"
+`;
+/** A light page of the app once it has adopted its document: `tags()` is the head's theme-color tags and every
+ *  change to them since the last read, and `press` a button followed until the first tag gives `content`. */
+const served = (canvas, check) => renderedPages(servedApp(canvas), async (_, html, dist) => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+    const path = new URL(req.url).pathname;
+    return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+  } });
+  const browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage({ colorScheme: 'light' });
+    // Every change to the head's theme-color tags once the parser has written them.
+    await page.addInitScript(() => {
+      const theme = node => node.nodeName === 'META' && node.name === 'theme-color';
+      globalThis.themeWrites = [];
+      new MutationObserver(records => {
+        for (const r of records) {
+          if (document.readyState === 'loading' && r.type === 'childList' && !r.removedNodes.length) continue;
+          if (theme(r.target) || [...r.addedNodes, ...r.removedNodes].some(theme)) themeWrites.push(r.attributeName ?? r.type);
+        }
+      }).observe(document, { subtree: true, childList: true, attributes: true });
+    });
+    const tags = () => page.evaluate(() => [[...document.head.querySelectorAll('meta[name="theme-color"]')].map(el => [el.content, el.getAttribute('media'), el.dataset.exactTheme]), themeWrites.splice(0)]);
+    const press = async (id, content) => {
+      await page.click(`[data-testid="${id}"]`);
+      await page.waitForFunction(content => document.head.querySelector('meta[name="theme-color"]').content === content, content, { timeout: 10000 });
+      return (await tags())[0];
+    };
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => globalThis.exact?.journal?.some(l => l.endsWith('adopted the document')), null, { timeout: 10000 });
+    await check({ page, tags, press, html: html('') });
+  } finally { await browser.close(); server.stop(true); }
+});
+
+engineTest.chromium('a browser adopts a served canvas pair without writing the head', () => served('"light-dark(#ffffff, #14110d)"', async ({ page, tags, press, html }) => {
+  // The compiler's form of the two colours, which is not the browser's.
+  const pair = [['rgba(20,17,13,1)', '(prefers-color-scheme: dark)', 'canvas'], ['rgba(255,255,255,1)', null, 'canvas']];
+  expect(html.match(/<meta name="theme-color"[^>]*>/g)).toEqual([
+    '<meta name="theme-color" content="rgba(20,17,13,1)" media="(prefers-color-scheme: dark)" data-exact-theme="canvas">',
+    '<meta name="theme-color" content="rgba(255,255,255,1)" data-exact-theme="canvas">',
+  ]);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.emulateMedia({ colorScheme: 'light' });
+  expect(await tags()).toEqual([pair, []]);
+  expect(await press('dark', 'rgb(20, 17, 13)')).toEqual([['rgb(20, 17, 13)', null, 'canvas']]);
+  expect(await press('system', 'rgb(255, 255, 255)')).toEqual([['rgb(255, 255, 255)', null, 'canvas']]);
+  expect(await press('promo', 'rgb(51, 102, 153)')).toEqual([['rgb(51, 102, 153)', null, 'head']]);
+  expect(await press('promo', 'rgb(255, 255, 255)')).toEqual([['rgb(255, 255, 255)', null, 'canvas']]);
+}), 120000);
+
+// A background computed at run time is served as its author wrote it.
+engineTest.chromium('a browser keeps a served pair of named colours until the canvas leaves either', () => served('(deep ? "light-dark(white, #303030)" : "light-dark(white, black)")', async ({ page, tags, press }) => {
+  const pair = [['black', '(prefers-color-scheme: dark)', 'canvas'], ['white', null, 'canvas']];
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.emulateMedia({ colorScheme: 'light' });
+  expect(await tags()).toEqual([pair, []]);
+  // The light tag still gives the canvas; the dark one, which the browser takes when the system turns dark, does not.
+  await page.click('[data-testid="deepen"]');
+  await page.waitForFunction(() => document.head.querySelectorAll('meta[name="theme-color"]').length === 1, null, { timeout: 10000 });
+  expect((await tags())[0]).toEqual([['rgb(255, 255, 255)', null, 'canvas']]);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(() => document.head.querySelector('meta[name="theme-color"]').content === 'rgb(48, 48, 48)', null, { timeout: 10000 });
+}), 120000);

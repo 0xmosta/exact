@@ -264,7 +264,7 @@ function meta(key, name, content) {
   if (el.content !== content) el.content = content;
 }
 // Strict LLP 1115 precedence for <meta name="theme-color"> (import-free twin of host/web-js/theme-color.js).
-let themeBaseline = null, activeHeadTheme = null, watchingThemeScheme = false, themeDeclared = null;
+let themeBaseline = null, activeHeadTheme = null, watchingThemeScheme = false, themeInk = null;
 function syncThemeColor(headColor) {
   if (headColor !== undefined) activeHeadTheme = headColor;
   if (!document.head) return;
@@ -287,20 +287,35 @@ function syncThemeColor(headColor) {
       else { el.setAttribute("data-exact-media", media ?? ""); el.setAttribute("media", "not all"); }
     }
   };
-  const writeDynamic = (kind, content) => {
+  // Whether two colours are one however each is written, as a 2D context's fill style gives each back; it keeps its
+  // value when given what it cannot read, so each is read over two others.
+  const sameColor = (a, b) => {
+    if (a === b) return true;
+    if (typeof OffscreenCanvas !== "function") return false;
+    const ink = themeInk ??= new OffscreenCanvas(1, 1).getContext("2d");
+    const read = (color, over) => { ink.fillStyle = over; ink.fillStyle = color; return ink.fillStyle; };
+    const fill = read(a, "#000");
+    return fill === read(a, "#fff") && fill === read(b, "#000") && fill === read(b, "#fff");
+  };
+  const halvesOf = raw => {
+    const m = /^\s*light-dark\((.*)\)\s*$/i.exec(raw);
+    for (let i = 0, depth = 0; m && i < m[1].length; i++) {
+      const c = m[1][i];
+      if (c === "(") depth++; else if (c === ")") depth--;
+      else if (c === "," && !depth) return [m[1].slice(0, i).trim(), m[1].slice(i + 1).trim()];
+    }
+    return null;
+  };
+  const writeDynamic = (kind, content, raw) => {
     const existing = [...document.head.querySelectorAll('meta[name="theme-color"][data-exact-theme]')];
     if (!content) { for (const el of existing) el.remove(); return; }
-    // The tags stand while the one the browser takes, the first whose `media` matches, gives this colour: a rendered
-    // page's light and dark pair follows the system's scheme by its `media` alone. A declared colour is compared in
-    // CSSOM's form of it (`#fff` as `rgb(255, 255, 255)`), read back from an element in no document.
+    // The tags stand while each gives the colour `raw` declares where the browser takes it: the one it takes now, the
+    // first whose `media` matches, the colour resolved now, and the other of a rendered page's light and dark pair,
+    // which it takes as soon as the system's scheme changes, its half of the declaration.
     const taken = existing.find(el => { const media = el.getAttribute("media"); return !media || matchMedia?.(media)?.matches; });
-    if (taken?.dataset.exactTheme === kind) {
-      if (taken.content === content) return;
-      const style = (themeDeclared ??= document.createElement("meta")).style;
-      style.color = "";
-      style.color = taken.content;
-      if (style.color === content) return;
-    }
+    const halves = existing.length === 2 && halvesOf(raw);
+    if (taken?.dataset.exactTheme === kind && sameColor(taken.content, content)
+      && existing.every(el => el === taken || halves && el.dataset.exactTheme === kind && sameColor(el.content, halves[el.getAttribute("media") ? 1 : 0]))) return;
     const el = existing[0] ?? document.createElement("meta");
     for (let i = 1; i < existing.length; i++) existing[i].remove();
     el.setAttribute("name", "theme-color");
@@ -317,13 +332,13 @@ function syncThemeColor(headColor) {
       document.head.append(probe);
       const resolved = getComputedStyle(probe).color;
       probe.remove();
-      if (resolved) { toggleManifest(false); writeDynamic("head", resolved); return; }
+      if (resolved) { toggleManifest(false); writeDynamic("head", resolved, css); return; }
     }
   }
-  if (themeBaseline.length > 0) { writeDynamic(null, null); toggleManifest(true); return; }
-  const cs = getComputedStyle(document.documentElement);
-  if (cs.getPropertyValue("--exact-root-background").trim() && cs.backgroundColor) writeDynamic("canvas", cs.backgroundColor);
-  else writeDynamic(null, null);
+  if (themeBaseline.length > 0) { writeDynamic(); toggleManifest(true); return; }
+  const cs = getComputedStyle(document.documentElement), canvas = cs.getPropertyValue("--exact-root-background").trim();
+  if (canvas && cs.backgroundColor) writeDynamic("canvas", cs.backgroundColor, canvas);
+  else writeDynamic();
 }
 function documentHead(op) {
   const title = document.title;

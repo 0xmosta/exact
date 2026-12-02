@@ -6,7 +6,7 @@
 let Baseline = null;
 let ActiveHeadColor = null;
 let WatchingScheme = false;
-let Declared = null;
+let Ink = null;
 
 function captureBaseline() {
   if (Baseline || typeof document !== 'object' || !document.head) return Baseline;
@@ -52,26 +52,44 @@ function setManifestEnabled(on) {
   }
 }
 
-/** `content` as a computed style gives a colour (`#fff` as `rgb(255, 255, 255)`): CSSOM's form of a declared one,
- *  read back from an element that is in no document, so the head is not written. */
-function declaredColor(content) {
-  const style = (Declared ??= document.createElement('meta')).style;
-  style.color = '';
-  style.color = content;
-  return style.color;
+/** The light and dark halves of a `light-dark(light, dark)` declaration, or null for any other. */
+export function lightDarkHalves(raw) {
+  const m = /^\s*light-dark\((.*)\)\s*$/i.exec(raw);
+  for (let i = 0, depth = 0; m && i < m[1].length; i++) {
+    const c = m[1][i];
+    if (c === '(') depth++; else if (c === ')') depth--;
+    else if (c === ',' && !depth) return [m[1].slice(0, i).trim(), m[1].slice(i + 1).trim()];
+  }
+  return null;
 }
 
-function writeDynamic(kind, content) {
+/** Whether two colours are one, however each is written (`white`, `#fff`, `rgb(255, 255, 255)`): compared as a 2D
+ *  context's fill style gives each back, which writes no document. What is no colour there (`var()`,
+ *  `light-dark()`) equals only its own text. */
+function sameColor(a, b) {
+  if (a === b) return true;
+  if (typeof OffscreenCanvas !== 'function') return false;
+  const ink = Ink ??= new OffscreenCanvas(1, 1).getContext('2d');
+  // A fill style keeps its value when given what it cannot read, so each colour is read over two others.
+  const read = (color, over) => { ink.fillStyle = over; ink.fillStyle = color; return ink.fillStyle; };
+  const fill = read(a, '#000');
+  return fill === read(a, '#fff') && fill === read(b, '#000') && fill === read(b, '#fff');
+}
+
+function writeDynamic(kind, content, raw) {
   const existing = [...document.head.querySelectorAll('meta[name="theme-color"][data-exact-theme]')];
   if (!content) {
     for (const el of existing) el.remove();
     return;
   }
-  // The tags stand while the one the browser takes, the first whose `media` matches, gives this colour: a rendered
-  // page's light and dark pair (render.mjs `themeColorTags`) follows the system's scheme by its `media` alone, and
-  // goes only when `setScheme` or a new colour makes it wrong.
+  // The tags stand while each gives the colour `raw` declares where the browser takes it. The one it takes now, the
+  // first whose `media` matches, gives the colour resolved now, which `setScheme` can part from the system's scheme.
+  // The other of a rendered page's pair (render.mjs `themeColorTags`), which the browser takes as soon as the system's
+  // scheme changes, gives its half of the declaration: the dark half under its `media`, else the light.
   const taken = existing.find(el => { const media = el.getAttribute('media'); return !media || (typeof matchMedia === 'function' && matchMedia(media).matches); });
-  if (taken?.dataset.exactTheme === kind && (taken.content === content || declaredColor(taken.content) === content)) return;
+  const halves = existing.length === 2 && lightDarkHalves(raw);
+  if (taken?.dataset.exactTheme === kind && sameColor(taken.content, content)
+    && existing.every(el => el === taken || halves && el.dataset.exactTheme === kind && sameColor(el.content, halves[el.getAttribute('media') ? 1 : 0]))) return;
   const el = existing[0] ?? document.createElement('meta');
   for (let i = 1; i < existing.length; i++) existing[i].remove();
   el.setAttribute('name', 'theme-color');
@@ -103,25 +121,26 @@ export function syncThemeColor(headColor) {
     const resolved = resolveColor(ActiveHeadColor);
     if (resolved) {
       setManifestEnabled(false);
-      writeDynamic('head', resolved);
+      writeDynamic('head', resolved, cssThemeColor(ActiveHeadColor));
       return;
     }
   }
 
   if (Baseline.length > 0) {
-    writeDynamic(null, null);
+    writeDynamic();
     setManifestEnabled(true);
     return;
   }
 
   if (typeof getComputedStyle === 'function' && document.documentElement) {
     const cs = getComputedStyle(document.documentElement);
-    if (cs.getPropertyValue('--exact-root-background').trim() && cs.backgroundColor) {
-      writeDynamic('canvas', cs.backgroundColor);
+    const canvas = cs.getPropertyValue('--exact-root-background').trim();
+    if (canvas && cs.backgroundColor) {
+      writeDynamic('canvas', cs.backgroundColor, canvas);
       return;
     }
   }
-  writeDynamic(null, null);
+  writeDynamic();
 }
 
 /** Reset module-local baseline/state between isolated unit tests. */
@@ -129,5 +148,5 @@ export function resetThemeColor() {
   Baseline = null;
   ActiveHeadColor = null;
   WatchingScheme = false;
-  Declared = null;
+  Ink = null;
 }
