@@ -14,12 +14,13 @@ import java.nio.IntBuffer
  * CPU (PowerVR's Vulkan: no multisampled path rendering). Elsewhere it stays a path, which the GPU strokes for less
  * CPU than the lines take (Mali, crypto's fling: lines 22 MB less and 10% more CPU). poly=1|0 to compare.
  */
-/** Small paths kept as pictures ([Player.icon]): a symbol's fill or stroke, the same in every row. On PowerVR HWUI has
- * no GPU path for them: each was stroked and filled into a mask on RenderThread and its workers, for every row that
- * came (easy on a Pixel 10 Pro XL at 12k dp/s: 30 ms/s of hwuiTask the Views app, which draws its vector drawables
- * from a bitmap, does not have). icons=0|1 to compare. */
+/** Small paths kept as pictures ([Player.icon]): a symbol's fill or stroke, the same in every row, drawn from a bitmap
+ * as Android draws a vector drawable. On PowerVR HWUI has no GPU path for them: each was stroked and filled into a mask
+ * on RenderThread and its workers, for every row that came (easy on a Pixel 10 Pro XL at 12k dp/s: 30 ms/s of hwuiTask
+ * the Views app does not have). On Mali the first frame's path atlas compiles the driver's shaders (~8 ms on a
+ * Pixel 9a). icons=0|1 to compare. */
 internal object Icons {
-    @JvmField var on = Polylines.on
+    @JvmField var on = true
     const val MAX = 160
     const val CAP = 256
     data class Key(val a: Long, val b: Long, val n: Int)
@@ -777,7 +778,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val sx = v[0]; val sy = v[4]
         if (v[1] != 0f || v[3] != 0f || v[6] != 0f || v[7] != 0f || v[8] != 1f || sx <= 0f || sy <= 0f) return false
         path.computeBounds(iconBounds, true)
-        val grow = if (paint.style == Paint.Style.STROKE) paint.strokeWidth * (if (paint.strokeJoin == Paint.Join.MITER) maxOf(2f, paint.strokeMiter / 2f) else 0.5f) else 0f
+        val grow = if (paint.style == Paint.Style.STROKE) paint.strokeWidth * (if (paint.strokeJoin == Paint.Join.MITER) maxOf(2f, paint.strokeMiter / 2f) else if (paint.strokeCap == Paint.Cap.SQUARE) 0.71f else 0.5f) else 0f
         val l = Math.floor(((iconBounds.left - grow) * sx + v[2]).toDouble()).toFloat() - 1f
         val t = Math.floor(((iconBounds.top - grow) * sy + v[5]).toDouble()).toFloat() - 1f
         val w = Math.ceil(((iconBounds.right + grow) * sx + v[2]).toDouble()).toInt() + 1 - l.toInt()
@@ -796,7 +797,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         var e = Icons.map[key]
         if (e == null) {
             if (Icons.map.size >= Icons.CAP) return false
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { density = Bitmap.DENSITY_NONE }
             val cv = Canvas(bmp)
             cv.translate(-l, -t)
             cv.concat(current)

@@ -146,8 +146,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private var rootRetained = false
     /** An ownerless async boot ([Native.startAsync]), or a cold owner boot that holds the first draw. */
     var booting = false
-    // The first app frame dismisses the starting window even if the reader has nothing to draw yet.
-    private val bootDraw = ViewTreeObserver.OnPreDrawListener { !booting && owner?.waitingForColdWindow != true }
+    // The first app frame dismisses the starting window even if the reader has nothing to draw yet ([Owner.coldDraw]).
+    private val bootDraw = ViewTreeObserver.OnPreDrawListener { owner?.coldDraw(this) ?: !booting }
     /** The window's size in pixels, which a host that boots here boots in ([Native.start]). */
     var window = 0 to 0
     /** What the host says to draw around the page ([Native.chrome]), when exact2 runs here: told as it changes. */

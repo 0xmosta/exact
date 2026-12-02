@@ -384,7 +384,18 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
                 pane.escape = popup::close
                 val s = Shown(serial, pane, null, popup, true)
                 popup.setOnDismissListener { if (!s.quiet) dismissed(serial) }
-                popup.showAtLocation(root, Gravity.LEFT or Gravity.TOP, frame[0], frame[1])
+                // A request in the boot's handoff can come before the root has a window to show it from: it shows once
+                // the root is attached, where its frame is then, and is refused there as [told] refuses one.
+                if (root.isAttachedToWindow) popup.showAtLocation(root, Gravity.LEFT or Gravity.TOP, frame[0], frame[1])
+                else root.post {
+                    if (shown !== s) return@post
+                    try { popup.showAtLocation(root, Gravity.LEFT or Gravity.TOP, s.frame[0], s.frame[1]) }
+                    catch (e: RuntimeException) {
+                        Log.w(TAG, "surface $serial: $e")
+                        close(s)
+                        Exact.surface(serial, REFUSED, 0f, 0f)
+                    }
+                }
                 s
             }
             else -> throw IllegalArgumentException("a surface of kind $what")

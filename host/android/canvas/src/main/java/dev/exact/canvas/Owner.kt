@@ -128,7 +128,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     private fun postMain(work: () -> Unit) = postMain(main, work)
     private fun postMain(to: Handler, work: () -> Unit) {
         timerReports.mainWork++
-        to.post {
+        val r = Runnable {
             try { work() } finally {
                 handler.post {
                     timerReports.mainWork--
@@ -136,7 +136,33 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                 }
             }
         }
+        // The cold boot's handoff goes ahead of a frame already queued: Choreographer stamps its frame with the vsync's
+        // time, from before the boot ended, so a plain post ran after the first traversal, which then drew nothing. A
+        // first traversal that comes first runs it itself ([coldDraw]). At time 1 it goes ahead of every timed
+        // message, and the queue keeps the handoffs in order.
+        if (to === mainNow) { handoff.add(r); to.sendMessageAtTime(android.os.Message.obtain(to) { runHandoff() }, 1) }
+        else to.post(r)
     }
+    private val handoff = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+    private val handedOff = java.util.concurrent.CountDownLatch(1)
+    private fun runHandoff() { while (true) (handoff.poll() ?: return).run() }
+
+    private var coldWaited = false
+
+    /** On the main thread, before a cold reader's [view] draws: whether it draws now. Its first traversal waits for the
+     * boot's handoff (its chrome, requests and start), up to most of a vsync's period, and runs it, so that traversal
+     * draws the first frame: drawing nothing, the next is a period on. A layout the chrome requests is done a
+     * traversal later, and until then the frame waits too. */
+    fun coldDraw(view: ExactView): Boolean {
+        if (!coldWaited && (view.booting || waitingForColdWindow)) {
+            coldWaited = true
+            val ms = (1000f / (view.display?.refreshRate ?: 60f) - 3f).toLong().coerceIn(4L, 14L)
+            if (handedOff.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS)) runHandoff()
+        }
+        // A reader its parent does not lay out (gone) keeps its request, and would hold every sibling's draw.
+        return !view.booting && !waitingForColdWindow && (!view.isLayoutRequested || view.visibility == android.view.View.GONE)
+    }
+
     fun timerReader(view: Any) {
         handler.post {
             timerReports.replace(view)
@@ -285,6 +311,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                 produce()
             } else coldChrome = null
             postMain(if (cold) mainNow else main) { done(ok) }
+            if (cold) handedOff.countDown()
         }
         return cold
     }

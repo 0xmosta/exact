@@ -59,10 +59,18 @@ class RootLayoutTest {
         activity.setContentView(root)
         layout(root)
         val surfaces = Surfaces(activity, root)
+        surfaces.told(intArrayOf(1, Surfaces.MENU, 0, 20, 100, 120, 80, 0, 0, 0), 0)
+        // Moved before the root has a window: it shows where it is then.
         surfaces.told(intArrayOf(1, Surfaces.MENU, 0, 60, 100, 120, 80, 0, 0, 0), 0)
         assertTrue(surfaces.open)
         val shown = Surfaces::class.java.getDeclaredField("shown").apply { isAccessible = true }.get(surfaces)!!
         val popup = shown.javaClass.getDeclaredField("popup").apply { isAccessible = true }.get(shown) as PopupWindow
+        // A menu told before the root has a window shows once it has one.
+        assertFalse(popup.isShowing)
+        activity.windowManager.addView(activity.window.decorView, activity.window.attributes)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(root.isAttachedToWindow)
+        assertTrue(popup.isShowing)
         val params = popup.contentView.rootView.layoutParams as WindowManager.LayoutParams
         val placed = Rect()
         Gravity.apply(params.gravity, params.width, params.height, Rect(0, 0, 360, 640),

@@ -57,6 +57,9 @@ internal class WindowFolds(
     private var started = false
     private var subscribing = false
 
+    /** Whether the fold is read as it is now; without that, only the subscription tells it. */
+    val synchronous get() = snapshot != null
+
     fun start() {
         if (started) return
         started = true

@@ -203,6 +203,7 @@ open class ExactActivity : Activity() {
         root = Root(this)
         // The top layer's windows (LLP 1115.001 D10) are this activity's, and outlive its reader.
         requests.surfaces = Surfaces(this, root).also { it.covering = { on -> fields?.covered(on) } }
+        foldsOn = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
         read()
         // The raw insets go to the host whenever they change, and the window's size when it does; nothing is padded
         // here (D3.3).
@@ -657,6 +658,11 @@ open class ExactActivity : Activity() {
             WindowSdkExtensions.getInstance().extensionVersion >= 6 && foldTracker.supportedPostures.isNotEmpty()
         } catch (_: UnsupportedOperationException) { false }
     }
+    /** Whether the folds' updates are subscribed to. That takes milliseconds, so a device that declares no hinge
+     * subscribes after its first frame, which still has the fold as it is then. */
+    private var foldsOn = false
+    /** Made and not yet resumed: what [configure] reads, [read] read moments ago. */
+    private var fresh = true
     private val folds by lazy {
         val snapshot = if (WindowSdkExtensions.getInstance().extensionVersion >= 9)
             ({ foldTracker.getCurrentWindowLayoutInfo(this) }) else null
@@ -802,7 +808,6 @@ open class ExactActivity : Activity() {
     override fun onStart() {
         super.onStart()
         nativeStarted = true
-        folds.start()
         modulePhase = 2; moduleOwners?.move(modulePhase)
         if (stopped) { stopped = false; take(); read() }
         if (Build.VERSION.SDK_INT >= 34) {
@@ -812,12 +817,22 @@ open class ExactActivity : Activity() {
                 stopContrastUpdates = { mode.removeContrastChangeListener(listener) }
             }
         }
+        // Outline text ([Device.read]) has its own listener.
+        if (Build.VERSION.SDK_INT >= 36) getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.let { a ->
+            val outline = android.view.accessibility.AccessibilityManager.HighContrastTextStateChangeListener { configure() }
+            a.addHighContrastTextStateChangeListener(mainExecutor, outline)
+            val ui = stopContrastUpdates
+            stopContrastUpdates = { ui?.invoke(); a.removeHighContrastTextStateChangeListener(outline) }
+        }
         contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false, settings)
         contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(android.provider.Settings.System.TIME_12_24), false, settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.registerDisplayListener(displayChanges, null)
         getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.addTouchExplorationStateChangeListener(screenReaderChanged)
-        // What changed while the activity was stopped and is no configuration change.
-        configure()
+        // What changed while the activity was stopped and is no configuration change. Made just now, read() told it,
+        // and the folds start: both after the first traversal (a message behind it), with the window read again for
+        // a fold that changed by then. Where only the subscription tells the fold, it starts now.
+        if (fresh && !foldsOn && folds.synchronous) root.post { if (nativeStarted) { foldsOn = true; folds.start(); configure(); window() } }
+        else { foldsOn = true; folds.start(); configure() }
         natives?.lifecycle?.event(ViewLifecycle.START)
         // Retire stale HTTP pools and unhide before `view.running(true)` pumps the first resumed frame.
         Exact.hidden(false)
@@ -904,7 +919,7 @@ open class ExactActivity : Activity() {
     override fun onResume() {
         super.onResume()
         window()
-        configure()
+        if (fresh) fresh = false else configure()
         nativeResumed = true
         pictureAwaitingResume = null
         picture.pageReady()
@@ -957,7 +972,7 @@ open class ExactActivity : Activity() {
 
     override fun onDestroy() {
         picture.destroy()
-        folds.stop()
+        if (foldsOn) folds.stop()
         accessibility.removeAccessibilityStateChangeListener(accessWatch)
         requests.destroy()
         release()
