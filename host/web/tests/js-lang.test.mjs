@@ -122,6 +122,7 @@ test('the wasm host\'s language op writes only the attribute that differs', asyn
     const navigation = { project() {} }, presence = { live: null }, collections = { commit() {}, restyled() {} }, motion = {}, arrange = {}, listSelection = null, inputHandlers = null;
     const prepareContexts = () => {}, runFocusCommands = () => {}, refreshSymbols = () => {}, focusAutofocus = () => {}, positionContexts = () => {}, markScrollDocument = () => {}, syncLists = () => {};
     const inertAncestor = () => false, noteFit = () => {}, noteSymbolEffect = () => {}, inputReady = false, agentKeepsStore = false;
+    let headOp = null, headTitle, headAddress; const pageSaid = () => [];
     ${glueDeclarations(wasmSource, ['apply'])}
     return apply;
   `)({ documentElement: html });

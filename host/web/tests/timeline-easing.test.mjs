@@ -40,7 +40,8 @@ const hostCommitBody = `
   const focusAutofocus = () => {}, inputHandlers = null, positionContexts = () => {}, markScrollDocument = () => {}, syncLists = () => {};
   const followScroll = () => {}, settleFollow = () => {}, settleValue = () => {}, letGo = () => {}, flowBatch = () => {}, noteFit = () => {}, refitTexts = () => {}, noteSymbolEffect = () => {}, playSymbolEffects = () => {};
   const navigation = {project() {}, apply() {}, holdLink() {}}, log = () => {}, inputReady = false, agentMode = false, agentKeepsStore = false, frameSampler = null, clocks = {sync() {}};
-  const viewFor = (_, id) => views.get(id), applyProps = () => {}, attach = () => {}, listView = () => {};
+  const viewFor = (_, id) => views.get(id), applyProps = () => {}, attach = () => {}, listView = () => {}, settleGeometry = () => {};
+  let headOp = null, headTitle, headAddress; const pageSaid = () => [];
   const host = { timelinesMoved, agentClock, followOnSeek, listSelection, textflow, page, inputHandlers, inputReady, frameSampler };
   ${commitSource}
   return (${checkedGlueCall})(applyBatch);

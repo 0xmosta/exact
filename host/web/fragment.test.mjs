@@ -137,6 +137,7 @@ const agentMode = false, agentKeepsStore = false, log = () => {};
 const prepareContexts = log, syncMedia = log, refreshSymbols = log, syncLists = log, focusAutofocus = log, positionContexts = log, markScrollDocument = log;
 const collections = { restyled: log }, navigation = { project: log, apply: op => history.replaceState({ exact: op.top, id: op.top, url: op.url }, '') };
 const loadAfterPaint = () => import('/fragment.js');
+let headOp = null, headTitle, headAddress; const pageSaid = () => [];
 const viewFor = (_, id) => views.get(id);
 ${glueDeclarations(hostFixtureFile(new URL('./wasm/views.js', import.meta.url), 'utf8'), ['applyProps'])}
 ${glueDeclarations(hostFixtureFile(new URL('./wasm/commit.js', import.meta.url), 'utf8'), ['apply'])}
