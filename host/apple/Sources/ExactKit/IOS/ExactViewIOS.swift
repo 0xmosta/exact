@@ -436,6 +436,9 @@ public final class ExactView: UIView {
         // The window it joined takes the accent; one it left has its own back
         session.presenter.accent.apply()
         if window != nil { reportScheme(); session.presenter.revealWindowChanged() }
+        #if os(tvOS)
+        session.presenter.compensateOverscan()
+        #endif
         #if os(iOS)
         sceneGeometry = window?.windowScene?.observe(\.effectiveGeometry, options: [.initial, .old, .new]) { [weak self] _, change in
             guard change.oldValue?.interfaceOrientation != change.newValue?.interfaceOrientation else { return }

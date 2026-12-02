@@ -268,10 +268,15 @@ final class PinnedRoom {
         var room = grown[id] ?? Grown(scroll: sv, added: 0)
         room.added += extra
         grown[id] = room
-        guard sv.writerHolds else { sv.contentInset.bottom += extra; return }
-        guard let node = scrollingNode(of: sv) else { return }
-        node.more.pinnedRoom = room.added
-        node.writeTerms()
+        #if os(iOS)
+        if sv.writerHolds {
+            guard let node = scrollingNode(of: sv) else { return }
+            node.more.pinnedRoom = room.added
+            node.writeTerms()
+            return
+        }
+        #endif
+        sv.contentInset.bottom += extra
     }
 
     /// The keyboard went: each scroller keeps the inset it had, and an offset
@@ -279,11 +284,13 @@ final class PinnedRoom {
     func release() {
         for room in grown.values {
             guard let sv = room.scroll else { continue }
+            #if os(iOS)
             if sv.writerHolds {
                 // The writer keeps the offset in the range its insets give once the room goes
                 if let node = scrollingNode(of: sv), node.extras?.pinnedRoom != 0 { node.more.pinnedRoom = 0; node.writeTerms() }
                 continue
             }
+            #endif
             sv.contentInset.bottom -= room.added
             let high = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
             if sv.contentOffset.y > high { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: high), in: sv) }

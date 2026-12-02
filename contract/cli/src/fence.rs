@@ -379,6 +379,7 @@ fn mounted_moves(name: &str) -> Option<&'static str> {
         "orientationlock"
         | "viewport-fit"
         | "interactive-widget"
+        | "overscan"
         | "-exact-safe-area-aspect-fit" => Some(WINDOW),
         _ => None,
     }

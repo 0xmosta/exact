@@ -706,10 +706,10 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocorrect" => AttrTarget::Prop(p("autocorrect")),
         "spellcheck" => AttrTarget::Prop(p("spellcheck")),
         "writingsuggestions" => AttrTarget::Prop(p("writingSuggestions")),
-        // The viewport meta's `viewport-fit=cover`, read from the first root
-        // (LLP 1008 §9): the layout viewport becomes the whole screen and
-        // `env(safe-area-inset-*)` lengths carry the insets.
+        // The viewport meta's `viewport-fit=cover`, read from the first root (LLP 1008 §9): the
+        // layout viewport becomes the whole screen and `env(safe-area-inset-*)` carries the insets.
         "viewport-fit" => AttrTarget::Prop(p("viewportFit")),
+        "overscan" => AttrTarget::Prop(p("overscan")),
         // The status bar's text over this node's screen, from state (LLP 1105).
         "navigation-bar-style" => AttrTarget::Prop(p("navigationBarStyle")),
         "status-bar-style" => AttrTarget::Prop(p("statusBarStyle")),

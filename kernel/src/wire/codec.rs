@@ -759,7 +759,7 @@ mod tests {
         // Recomputed when the schema changes; the digest test prints the value.
         // Apple JSON record and inline style declarations participate (LLP 1172.001 E4),
         // even when the EXWF codec bytes above stay unchanged.
-        assert_eq!(SCHEMA_DIGEST, 0xc9c181079a4f5274);
+        assert_eq!(SCHEMA_DIGEST, 0x195c7c88f864dd13);
     }
 
     #[test]

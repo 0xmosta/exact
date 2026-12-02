@@ -227,6 +227,12 @@ package final class Presenter {
     var onViewportFit: (() -> Void)?
     /// The first root's `interactiveWidget` prop, as written (`keyboardPolicy` is what applies).
     private(set) var interactiveWidget: String?
+    #if os(tvOS)
+    /// The first root's `overscan` prop, as of the last batch (OverscanTV.swift).
+    var overscanWord: String?
+    /// The screen the session asked for `overscanWord`'s compensation, while it asks (OverscanTV.swift).
+    weak var overscanScreen: UIScreen?
+    #endif
     /// Keyboard avoidance defaults to resizing the editing route's layout block,
     /// or the viewport of an ordinary page. Visual resizing instead insets its
     /// scrollport; overlays-content leaves layout to keyboard toolbars.
@@ -1173,6 +1179,9 @@ package final class Presenter {
         }
         let fit = first?.props["viewportFit"]
         if fit != viewportFit { viewportFit = fit; onViewportFit?() }
+        #if os(tvOS)
+        if first?.props["overscan"] != overscanWord { overscanWord = first?.props["overscan"]; compensateOverscan() }
+        #endif
         // A new aspect fit lays the session's view out again, which claims the window's guide at it (`AspectFitIOS`)
         if first?.style["safe_area_aspect_fit"]?.string != aspectFitWord { aspectFitWord = first?.style["safe_area_aspect_fit"]?.string; session?.view?.setNeedsLayout() }
         session?.canvases.cancelMovedControls()

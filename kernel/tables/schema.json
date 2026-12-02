@@ -2307,6 +2307,12 @@
       "name": "deliveryHold",
       "kind": "bool",
       "_comment": "@ref LLP 1030.003 D5 (amended 2026-11-30, #2392): mounted-scoped boolean hold on any element. While any mounted element in a live session has deliveryHold=true, warm OTA replacements (immediate and queued deliveryActivate()) wait with hold reason \"app\"; cold launches and manual developer reloads are unaffected."
+    },
+    {
+      "id": 363,
+      "name": "overscan",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D16: the first root's overscan compensation on tvOS, `scale`, `inset-bounds` or `none` (`UIScreen.overscanCompensation`); unsaid, the screen keeps its own."
     }
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",

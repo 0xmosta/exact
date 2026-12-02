@@ -320,7 +320,11 @@ caltrain-apple --run` builds and launches on an Apple TV simulator. TypeScript
 apps provision lean Hermes for `tvos-simulator` once per machine. On a container,
 `focusGuide="auto"` makes an entering remote move return to its last focused
 descendant, or its first focusable descendant. Other hosts ignore it, including
-when the value is bound. The agent driver has no tvOS target yet.
+when the value is bound. On the first root, `overscan="scale | inset-bounds | none"`
+sets the screen's `overscanCompensation`; unsaid, the screen keeps the one tvOS
+gives it, and other hosts ignore it. The Apple TV simulator applies no mode: its
+safe area stays 60 points at the top and bottom and 80 at the sides, so check a mode
+on an Apple TV. The agent driver has no tvOS target yet.
 
 A script drives the same session in JavaScript: `const s = await open({ host:
 'web', app, epoch, timeZone, storage, size: [390, 844] })` from `scripts/agent.mjs`
