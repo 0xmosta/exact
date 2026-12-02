@@ -57,6 +57,8 @@ extension NodeView {
         #endif
         return Self.committed(container.subviews, reader: self)
     }
+    /// Its children without those leaving, which keep their place for their exit but are no longer its own.
+    package var stayingChildNodes: [NodeView] { childNodes.filter { presenter?.views[$0.id] === $0 } }
     /// Every child box, held or not (`structural`).
     var structuralChildren: [NodeView] { Self.structural(container.subviews) }
 

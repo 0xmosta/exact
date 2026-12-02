@@ -1382,6 +1382,8 @@ pub(crate) fn style_in_block(
     if arena.is_root(slot) && s.position == taffy::style::Position::Static {
         s.position = taffy::style::Position::Relative;
     }
+    // Last: the control's size in the box every pass above has set
+    crate::segmented::apply_size(arena, slot, &mut s);
     lowering.finish(&mut s);
     s
 }

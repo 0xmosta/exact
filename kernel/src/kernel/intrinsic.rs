@@ -55,18 +55,8 @@ impl Kernel {
             .arena
             .slot_of(view)
             .ok_or(LayoutError::UnknownView(view))?;
-        // A first report for a group the kernel gave its segmented control's size: that size again owes no layout,
-        // and no size withdraws the kernel's, as its host does not draw the control
-        if let (None, Some(own)) = (self.arena.intrinsic(slot), self.arena.segment_size(slot)) {
-            if size == Some(own) {
-                self.arena.set_intrinsic(slot, size);
-                return Ok(false);
-            }
-            if size.is_none() {
-                self.arena.segments_declined.insert(slot);
-                self.intrinsic_changed(slot);
-                return Ok(true);
-            }
+        if crate::segmented::native_group(&self.arena, slot) {
+            return self.report_segments(slot, size);
         }
         if self.arena.intrinsic(slot) == size {
             // The same size again, perhaps now as another kind: withdrawn from
@@ -277,6 +267,99 @@ impl Kernel {
             && self.symbol_revision == Some(self.measurer.measure_revision())
     }
 
+    /// Ask the measurer, before the layout that places it, for the size of
+    /// the segmented control an Apple host draws for each tablist or radio
+    /// group it has not reported on yet (`NodeArena::native_segments`): that
+    /// layout has the control's size, and the host's report of the same
+    /// size owes none. Once the host reports, its report stands. A group
+    /// under a box its host replaced takes no space and is asked once it is
+    /// placed again.
+    pub(crate) fn measure_segments(&mut self) {
+        use crate::style::metrics::{self, Column};
+        if self.arena.segments_unreported.is_empty()
+            || !matches!(metrics::column(), Column::Ios | Column::Mac)
+        {
+            return;
+        }
+        let revision = self.measurer.measure_revision();
+        let groups: Vec<u32> = self.arena.segments_unreported.iter().collect();
+        for slot in groups {
+            if !crate::segmented::native_group(&self.arena, slot)
+                || super::block::replaced_over(&self.arena, slot)
+            {
+                continue;
+            }
+            let request = self.arena.native_segments(slot);
+            let known = self.arena.segment_measures.get(&slot);
+            if known.is_some_and(|k| k.revision == revision && k.request == request) {
+                continue;
+            }
+            let before = self.arena.segment_size(slot);
+            let size = (request.as_ref())
+                .and_then(|r| self.measurer.segmented_size(r))
+                .filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0);
+            let measure = crate::segmented::SegmentMeasure {
+                request,
+                revision,
+                size,
+            };
+            self.arena.segment_measures.insert(slot, measure);
+            if self.arena.segment_size(slot) != before {
+                self.intrinsic_changed(slot);
+            }
+        }
+    }
+
+    /// A host's report of the segmented control it draws for `slot`, a
+    /// tablist or radio group (`None`: it draws none): the least the group's
+    /// content box can be, which may be none (`segmented::apply_size`). It
+    /// stands from then on. Whether the next layout owes it anything:
+    /// nothing for the size the group has already, the kernel's measurement
+    /// included, nor for a group under a box its host replaced, which takes
+    /// no space.
+    fn report_segments(
+        &mut self,
+        slot: u32,
+        size: Option<(f32, f32)>,
+    ) -> Result<bool, KernelError> {
+        if let Some((w, h)) = size {
+            if !(w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0) {
+                return Err(LayoutError::InvalidIntrinsicSize(self.arena.local_id(slot)).into());
+            }
+        }
+        let before = self.arena.segment_size(slot);
+        // The host's report stands: the kernel asks about the group no more
+        self.arena.segments_unreported.remove(slot);
+        self.arena.segment_measures.remove(&slot);
+        match size {
+            Some(size) => {
+                self.arena.segments_declined.remove(slot);
+                self.arena.segment_reports.insert(slot, size);
+            }
+            None => {
+                self.arena.segments_declined.insert(slot);
+                self.arena.segment_reports.remove(&slot);
+            }
+        }
+        if self.arena.segment_size(slot) == before {
+            return Ok(false);
+        }
+        self.intrinsic_changed(slot);
+        Ok(!super::block::replaced_over(&self.arena, slot))
+    }
+
+    /// Mark `views` as handling a press, as their plan sites do, which never
+    /// change: an Apple host draws only those as a segmented control's
+    /// segments (`NodeArena::native_segments`). A view it does not hold is
+    /// passed over.
+    pub fn set_presses(&mut self, views: &[ViewId]) {
+        for &view in views {
+            if let Some(slot) = self.arena.slot_of(view) {
+                self.arena.presses.insert(slot);
+            }
+        }
+    }
+
     /// Whether the next layout would size a symbol first (`measure_symbols`
     /// with `laid_out_only`): a new measurer or traits, or one owed outside
     /// a box a host replaced.
@@ -377,8 +460,11 @@ pub(crate) fn apply_projection(arena: &NodeArena, slot: u32, s: &mut taffy::styl
     {
         return;
     }
-    // Until its host reports, a group iOS shows as its segmented control has the control's own size
-    let Some((width, height)) = arena.intrinsic(slot).or_else(|| arena.segment_size(slot)) else {
+    // A group an Apple host draws as its segmented control has its size last (`segmented::apply_size`)
+    if crate::segmented::native_group(arena, slot) {
+        return;
+    }
+    let Some((width, height)) = arena.intrinsic(slot) else {
         return;
     };
     if s.min_size.height.is_auto() {

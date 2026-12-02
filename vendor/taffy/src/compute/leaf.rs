@@ -28,7 +28,11 @@ pub(crate) fn height_bounds(
     let border = style.border().resolve_or_zero(parent_size.width, &resolve_calc_value);
     let pb_sum = (padding + border).sum_axes();
     let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox { pb_sum } else { Size::ZERO };
-    let min = style.min_size().maybe_resolve(parent_size, &resolve_calc_value).maybe_add(box_sizing_adjustment);
+    let min = crate::compute::content_min(
+        style.min_size().maybe_resolve(parent_size, &resolve_calc_value).maybe_add(box_sizing_adjustment),
+        style,
+        pb_sum,
+    );
     let max = style.max_size().maybe_resolve(parent_size, &resolve_calc_value).maybe_add(box_sizing_adjustment);
     (min.height, max.height)
 }
@@ -92,7 +96,11 @@ where
                 keyword_bounds(style, given, ratio, available_space.width, pb_sum, &mut measure_function);
             (
                 given,
-                style.min_size().maybe_resolve(parent_size, &resolve_calc_value).maybe_add(box_sizing_adjustment).or(keyword_min),
+                crate::compute::content_min(
+                    style.min_size().maybe_resolve(parent_size, &resolve_calc_value).maybe_add(box_sizing_adjustment).or(keyword_min),
+                    style,
+                    pb_sum,
+                ),
                 style.max_size().maybe_resolve(parent_size, &resolve_calc_value).maybe_add(box_sizing_adjustment).or(keyword_max),
             )
         }

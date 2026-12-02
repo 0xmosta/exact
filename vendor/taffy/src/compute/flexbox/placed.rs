@@ -215,6 +215,7 @@ fn resize(
             || cross_style.is_stretch()
             || cross_style.is_sizing_keyword()
             || bounds.iter().any(|b| !b.is_auto())
+            || style.content_min_size() != Size::NONE
             || margin_is_auto.cross_start(dir)
             || margin_is_auto.cross_end(dir)
         {

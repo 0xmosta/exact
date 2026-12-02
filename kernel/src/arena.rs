@@ -87,10 +87,29 @@ pub struct NodeArena {
     /// current role and font, under the measurer's revision the kernel last
     /// measured at (`Kernel::measures_symbol`).
     pub(crate) measured_symbols: SlotSet,
-    /// Segmented groups whose host said it does not draw them as its segmented
-    /// control, with a report of no size: the kernel's height for one
-    /// (`NodeArena::segment_size`) no longer stands.
+    /// Segmented groups whose host said, with a report of no size, that it
+    /// does not draw them as its segmented control: no size of the control
+    /// stands for them until it reports one (`NodeArena::segment_size`).
     pub(crate) segments_declined: SlotSet,
+    /// The tablists and radio groups, which an Apple host can draw as its
+    /// own segmented control (`Kernel::measure_segments`).
+    pub(crate) segment_groups: SlotSet,
+    /// The groups whose host has not reported on its control yet: the
+    /// kernel's measurement sizes them until it does.
+    pub(crate) segments_unreported: SlotSet,
+    /// What the kernel last asked its measurer about each group, and the
+    /// answer (`NodeArena::segment_size`).
+    pub(crate) segment_measures: IdMap<u32, crate::segmented::SegmentMeasure>,
+    /// The size of each group's control in its box that its host last
+    /// reported, which stands (`NodeArena::segment_size`).
+    pub(crate) segment_reports: IdMap<u32, (f32, f32)>,
+    /// The views that handle a press (`Kernel::set_presses`): an Apple host
+    /// draws only those as a segmented control's segments.
+    pub(crate) presses: SlotSet,
+    /// The groups that left the tablist or radio group role in the commit
+    /// being made: what their hosts said of them goes when the commit ends
+    /// with them out of it (`NodeArena::settle_segments`).
+    pub(crate) segments_left: SlotSet,
     /// What a host last reported for a mark it sizes alike for every node
     /// (`control::shared_size`), by kind and font size bits.
     pub(crate) mark_sizes: Vec<((crate::ControlKind, u32), (f32, f32))>,
@@ -223,6 +242,12 @@ impl Clone for NodeArena {
             symbols_owed: self.symbols_owed.clone(),
             measured_symbols: self.measured_symbols.clone(),
             segments_declined: self.segments_declined.clone(),
+            segment_groups: self.segment_groups.clone(),
+            segments_unreported: self.segments_unreported.clone(),
+            segment_measures: self.segment_measures.clone(),
+            segment_reports: self.segment_reports.clone(),
+            presses: self.presses.clone(),
+            segments_left: self.segments_left.clone(),
             mark_sizes: self.mark_sizes.clone(),
             mark_reports: self.mark_reports.clone(),
             bar_symbols: self.bar_symbols.clone(),
@@ -330,6 +355,12 @@ impl NodeArena {
         self.symbols_owed.clear();
         self.measured_symbols.clear();
         self.segments_declined.clear();
+        self.segment_groups.clear();
+        self.segments_unreported.clear();
+        self.segment_measures.clear();
+        self.segment_reports.clear();
+        self.presses.clear();
+        self.segments_left.clear();
         self.mark_sizes.clear();
         self.mark_reports.clear();
         self.bar_symbols.clear();
@@ -838,7 +869,8 @@ impl NodeArena {
         self.relative.forget(slot);
         self.symbols_owed.remove(slot);
         self.measured_symbols.remove(slot);
-        self.segments_declined.remove(slot);
+        self.forget_segments(slot);
+        self.presses.remove(slot);
         self.button_bases.remove(&slot);
         self.looks.remove(&slot);
         self.fit_scales.remove(&slot);

@@ -332,6 +332,7 @@ pub struct CallbackMeasurer {
     time_format: Option<crate::time::TimeFormatFn>,
     field_chrome: Option<crate::control_text::FieldChromeFn>,
     button_measure: Option<crate::control_text::ButtonMeasureFn>,
+    segmented_measure: Option<crate::control_text::SegmentedMeasureFn>,
     measure_revision: Option<std::rc::Rc<std::cell::Cell<u64>>>,
     lines: Option<LinesFn>,
     /// Each inline box's origin (LLP 1011.002 D2), with `ctx`.
@@ -357,6 +358,7 @@ impl CallbackMeasurer {
             time_format: None,
             field_chrome: None,
             button_measure: None,
+            segmented_measure: None,
             measure_revision: None,
             lines,
             inline_boxes: None,
@@ -486,6 +488,16 @@ impl CallbackMeasurer {
         callback: Option<crate::control_text::ButtonMeasureFn>,
     ) -> Self {
         self.button_measure = callback;
+        self
+    }
+
+    /// Measure the host's segmented controls with `callback`
+    /// (`TextMeasurer::segmented_size`).
+    pub fn with_segmented_measure(
+        mut self,
+        callback: Option<crate::control_text::SegmentedMeasureFn>,
+    ) -> Self {
+        self.segmented_measure = callback;
         self
     }
 
@@ -659,6 +671,11 @@ impl TextMeasurer for CallbackMeasurer {
     ) -> Option<exact_kernel::ButtonMeasure> {
         self.button_measure
             .map(|f| crate::control_text::button_measure(f, self.ctx, request))
+    }
+
+    fn segmented_size(&mut self, request: &exact_kernel::SegmentedRequest) -> Option<(f32, f32)> {
+        let f = self.segmented_measure?;
+        crate::control_text::segmented_size(f, self.ctx, request)
     }
 
     fn symbol_size(&mut self, request: &exact_kernel::SymbolRequest<'_>) -> Option<(f32, f32)> {

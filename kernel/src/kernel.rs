@@ -535,6 +535,7 @@ impl Kernel {
             self.layout = Some(Box::new(LayoutTree::rebuild(&mut self.arena)));
         }
         self.measure_symbols(true);
+        self.measure_segments();
         self.reopen_whole();
     }
 

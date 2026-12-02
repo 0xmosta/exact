@@ -130,12 +130,16 @@ final class SegmentHost: SegmentHosting {
     /// A tablist's pressable tabs, or a radio group's pressable radios.
     private func tabs(in owner: NodeView) -> [NodeView] {
         let role = owner.props["accessibilityRole"] == "radiogroup" ? "radio" : "tab"
+        // The committed views: one leaving keeps its place for its exit, but is no member
         return owner.childNodes.filter {
-            $0.isButton && $0.props["accessibilityRole"] == role && $0.handlers.contains("press")
+            presenter.views[$0.id] === $0 && $0.isButton && $0.props["accessibilityRole"] == role && $0.handlers.contains("press")
         }
     }
     /// AppKit's size for each `-exact-control-size` value.
     private static let controlSizes: [String: NSControl.ControlSize] = ["mini": .mini, "small": .small, "medium": .regular, "large": .large]
+    /// The tablists and radio groups told, once each, that they show no segmented control: a report of no size
+    /// withdraws the control's size the kernel measured for a group it takes for one (`segment_size`).
+    private var declined: Set<UInt32> = []
     /// The chosen member: a tab `aria-selected`, a radio `aria-checked`.
     private static func chosen(_ tab: NodeView) -> Bool {
         tab.props[tab.props["accessibilityRole"] == "radio" ? "accessibilityChecked" : "accessibilitySelected"] == "true"
@@ -147,21 +151,69 @@ final class SegmentHost: SegmentHosting {
             else { hidden.removeValue(forKey: childID) }
         }
         controls.removeValue(forKey: id)?.removeFromSuperview()
-        if sizes.removeValue(forKey: id) != nil, let owner = presenter.views[id] { report(owner, nil) }
+        // Forget its size without a report: the kernel forgets a group that left the role as the commit ends, and
+        // `decline` reports a group that shows no control
+        sizes.removeValue(forKey: id)
+    }
+
+    /// The size `measure(_:_:)` reports for the control `sync` makes for
+    /// `request`'s segments, measured in the session's view, `surface`, at
+    /// its appearance (`ControlLink.measureSegments`): the kernel asks before
+    /// the layout that places the control. Nil for a picture, whose size is
+    /// its view's.
+    static func measure(_ request: SegmentedMeasureRequest, _ surface: NSView) -> CGSize? {
+        let control = ExactSegmentedControl(ownerID: 0)
+        control.isHidden = true
+        surface.addSubview(control)
+        defer { control.removeFromSuperview() }
+        control.segmentCount = request.faces.count
+        control.controlSize = controlSizes[request.controlSize] ?? .regular
+        for (index, face) in request.faces.enumerated() {
+            switch face {
+            case .title(let words): set(.title(words), at: index, in: control)
+            case .symbol(let name):
+                let image = FaceSymbol.image(name, accessibilityDescription: nil) ?? NSImage(size: NSSize(width: 1, height: 1))
+                set(.image(image, scaling: nil), at: index, in: control)
+            case .picture: return nil
+            }
+        }
+        return size(control)
+    }
+
+    /// What a segment shows: words, or an image at its scaling.
+    private enum Content {
+        case title(String)
+        case image(NSImage, scaling: NSImageScaling?)
+    }
+
+    /// Show `content` in `control`'s segment `index`, as `sync` and `measure` both do.
+    private static func set(_ content: Content, at index: Int, in control: NSSegmentedControl) {
+        switch content {
+        case .title(let words):
+            control.setImage(nil, forSegment: index)
+            control.setLabel(words, forSegment: index)
+        case .image(let image, let scaling):
+            control.setImage(image, forSegment: index)
+            if let scaling { control.setImageScaling(scaling, forSegment: index) }
+            control.setLabel("", forSegment: index)
+        }
+    }
+
+    /// `control`'s own size: AppKit's natural size, at least a point wide.
+    private static func size(_ control: NSSegmentedControl) -> CGSize? {
+        let natural = control.intrinsicContentSize
+        guard natural.width.isFinite, natural.height.isFinite, natural.height > 0 else { return nil }
+        return CGSize(width: max(natural.width, 1), height: natural.height)
     }
 
     /// The control's own size, at any width of the box: its height does not
     /// follow that width. Its width is the narrowest it can be, the
     /// tablist's automatic minimum width (LLP 1116.004 D2): AppKit's control
     /// does not shrink its segments, so its natural width. It fills the
-    /// content box, so a border-box minimum also holds the padding and
-    /// border around it.
+    /// content box: the runtime adds the group's padding and border around
+    /// it (`segmented::apply_size`).
     private func measure(_ owner: NodeView, _ control: NSSegmentedControl) {
-        let natural = control.intrinsicContentSize
-        var size = CGSize(width: max(natural.width, 1), height: natural.height)
-        // The padding and border around the content box layout sent
-        if owner.style["box_sizing"]?.string == "border-box" { size.height += owner.layoutBounds.height - owner.contentBox().height }
-        guard size.width.isFinite, size.height.isFinite, size.height > 0, sizes[owner.id] != size else { return }
+        guard let size = Self.size(control), sizes[owner.id] != size else { return }
         sizes[owner.id] = size
         report(owner, size)
     }
@@ -186,7 +238,8 @@ final class SegmentHost: SegmentHosting {
         // @ref LLP 1039 D6 — only explicit vertical tablists opt out; ignore invalid ARIA values.
         // The root tablist the window's sidebar shows is no segmented control (LLP 1115.002 D3),
         // nor a header's that the window's toolbar shows as its own group (D2).
-        let owners = (presenter.carrying("role:tablist") + presenter.carrying("role:radiogroup")).filter {
+        let groups = (presenter.carrying("role:tablist") + presenter.carrying("role:radiogroup")).filter(SegmentGroups.owns)
+        let owners = groups.filter {
             $0.props["accessibilityOrientation"] != "vertical" && !presenter.chromeAdopts(tablist: $0) &&
                 !($0.wrote("appearance") && $0.style["appearance"]?.string == "none")
         }
@@ -200,7 +253,7 @@ final class SegmentHost: SegmentHosting {
             // `aria-label` disagrees with is one (iOS labels it, LLP 1116 D6).
             let unshown = tabs.first { tab in
                 guard let face = tab.segmentFace else { return true }
-                if case .title(let title) = face { return title != tab.accessibleName }
+                if case .title(let title) = face { return title != tab.segmentName }
                 return false
             }
             if tabs.count <= 1 || unshown != nil {
@@ -245,28 +298,38 @@ final class SegmentHost: SegmentHosting {
                     // A symbol in the control's tint, not the page's ink (`faceImage`).
                     let image = (icon.faceImage?.copy() as? NSImage) ?? NSImage(size: NSSize(width: 1, height: 1))
                     if icon.bounds.width > 0, icon.bounds.height > 0 { image.size = icon.bounds.size }
-                    image.accessibilityDescription = tab.accessibleName
-                    control.setImage(image, forSegment: index)
-                    control.setImageScaling(.scaleProportionallyDown, forSegment: index)
-                    control.setLabel("", forSegment: index)
-                    control.setToolTip(tab.accessibleName, forSegment: index)
+                    image.accessibilityDescription = tab.segmentName
+                    Self.set(.image(image, scaling: .scaleProportionallyDown), at: index, in: control)
+                    control.setToolTip(tab.segmentName, forSegment: index)
                 } else if case .symbol(let name)? = tab.segmentFace {
                     // A native tab's symbol, carrying its label (LLP 1069.011.000 D4).
-                    let image = FaceSymbol.image(name, accessibilityDescription: tab.accessibleName)
+                    let image = FaceSymbol.image(name, accessibilityDescription: tab.segmentName)
                         ?? NSImage(size: NSSize(width: 1, height: 1))
-                    image.accessibilityDescription = tab.accessibleName
-                    control.setImage(image, forSegment: index)
-                    control.setLabel("", forSegment: index)
-                    control.setToolTip(tab.accessibleName, forSegment: index)
+                    image.accessibilityDescription = tab.segmentName
+                    Self.set(.image(image, scaling: nil), at: index, in: control)
+                    control.setToolTip(tab.segmentName, forSegment: index)
                 } else {
-                    control.setImage(nil, forSegment: index)
-                    control.setLabel(tab.accessibleName, forSegment: index)
+                    Self.set(.title(tab.segmentName), at: index, in: control)
                 }
                 control.setEnabled(!tab.disabled && !tab.inert, forSegment: index)
             }
             control.selectedSegment = tabs.firstIndex(where: Self.chosen) ?? -1
             owner.addSubview(control, positioned: .above, relativeTo: nil)
             measure(owner, control)
+        }
+        decline(groups)
+    }
+
+    /// Report no size, once, for each of `groups`, the tablists and radio
+    /// groups, that shows no segmented control (`declined`).
+    private func decline(_ groups: [NodeView]) {
+        declined.formIntersection(groups.map(\.id))
+        for group in groups {
+            if controls[group.id] != nil {
+                declined.remove(group.id)
+            } else if declined.insert(group.id).inserted {
+                report(group, nil)
+            }
         }
     }
 
@@ -301,6 +364,12 @@ final class SegmentHost: SegmentHosting {
                 "selected": control.selectedSegment, "segments": control.segmentCount]
     }
 
+    func forgetReports() {
+        sizes.removeAll()
+        declined.removeAll()
+        reports.removeAll()
+    }
+
     func reset() {
         for (childID, wasHidden) in hidden {
             presenter.views[childID]?.isHidden = wasHidden
@@ -312,6 +381,7 @@ final class SegmentHost: SegmentHosting {
         sizes.removeAll()
         reports.removeAll()
         decisions.removeAll()
+        declined.removeAll()
     }
 }
 #endif

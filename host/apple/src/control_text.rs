@@ -146,6 +146,65 @@ pub struct CButtonMeasure {
     /// Nonzero on a cache miss, requiring silent relayout.
     pub provisional: u8,
 }
+/// One segment of a segmented control to measure (`SegmentedMeasureFn`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CSegment {
+    /// 0 words, 1 a native button's symbol, 2 a picture (on iOS and tvOS).
+    pub kind: u8,
+    /// The words, or the symbol's SF Symbol name: UTF-8, not NUL-terminated,
+    /// borrowed for the call.
+    pub text: *const u8,
+    /// `text`'s length in bytes.
+    pub text_len: usize,
+}
+
+/// A segmented control to measure, borrowed for the call.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CSegmentedRequest {
+    /// Its segments, in order.
+    pub segments: *const CSegment,
+    /// How many.
+    pub count: usize,
+    /// Its `-exact-control-size`: 0 mini, 1 small, 2 medium, 3 large.
+    pub control_size: u8,
+}
+
+/// The segmented control's size its host draws for a request, its narrowest
+/// width then its height in `out`: 1 when it says, 0 when it cannot. Called
+/// on the runtime's thread with the text engine context.
+pub type SegmentedMeasureFn =
+    extern "C" fn(*mut c_void, *const CSegmentedRequest, out: *mut f32) -> u8;
+
+pub(crate) fn segmented_size(
+    f: SegmentedMeasureFn,
+    ctx: *mut c_void,
+    r: &exact_kernel::SegmentedRequest,
+) -> Option<(f32, f32)> {
+    let segments: Vec<CSegment> = (r.segments.iter())
+        .map(|segment| {
+            let (kind, text) = match segment {
+                exact_kernel::SegmentFace::Title(words) => (0, words.as_str()),
+                exact_kernel::SegmentFace::Symbol(role) => (1, role.as_str()),
+                exact_kernel::SegmentFace::Picture => (2, ""),
+            };
+            CSegment {
+                kind,
+                text: text.as_ptr(),
+                text_len: text.len(),
+            }
+        })
+        .collect();
+    let request = CSegmentedRequest {
+        segments: segments.as_ptr(),
+        count: segments.len(),
+        control_size: r.control_size as u8,
+    };
+    let mut out = [0f32; 2];
+    (f(ctx, &request, out.as_mut_ptr()) == 1).then_some((out[0], out[1]))
+}
+
 /// Optional native button measure callback, with the text engine context.
 pub type ButtonMeasureFn =
     extern "C" fn(*mut c_void, *const CButtonMeasureRequest) -> CButtonMeasure;

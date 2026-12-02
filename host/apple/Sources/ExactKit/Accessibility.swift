@@ -70,7 +70,7 @@ extension NodeView {
     /// inside a link counts in the link's name, as on the web.
     /// `unshown`: the words of a subtree CSS or `aria-hidden` hides are read
     /// too, which only an explicit reference to it asks for (`labelledBy`).
-    private func contentText(naming: Bool, unshown: Bool = false, exposedOnly: Bool = false, excluding: Set<UInt32> = []) -> String {
+    private func contentText(naming: Bool, unshown: Bool = false, exposedOnly: Bool = false, excluding: Set<UInt32> = [], staying: Bool = false) -> String {
         if !exposedOnly || accessibilityExposed {
             // A Markdown text reads as the words it draws, its syntax hidden (LLP 1045,
             // "Accessibility"), each inline atom its accessible name (LLP 1045.000 D8).
@@ -85,13 +85,13 @@ extension NodeView {
         // nothing (habits F16: a tab's icon glyph). One the host hides still
         // names: a native control draws its words (a grouped list's sections,
         // a segmented control's tabs).
-        let children = childNodes.filter { (unshown || !$0.leftOut) && !excluding.contains($0.id) }
+        let children = (staying ? stayingChildNodes : childNodes).filter { (unshown || !$0.leftOut) && !excluding.contains($0.id) }
         return children.compactMap { child in
             let words: String
             if naming, !exposedOnly || child.accessibilityExposed, let label = child.authoredLabel {
                 words = label
             } else {
-                words = child.contentText(naming: naming, unshown: unshown, exposedOnly: exposedOnly, excluding: excluding)
+                words = child.contentText(naming: naming, unshown: unshown, exposedOnly: exposedOnly, excluding: excluding, staying: staying)
             }
             return words.isEmpty ? nil : words
         }.joined(separator: " ")
@@ -131,6 +131,8 @@ extension NodeView {
         return text.isEmpty ? nil : text
     }
     package var accessibleName: String { authoredLabel ?? contentText(naming: true) }
+    /// Its accessible name read from the children that stay (`stayingChildNodes`), as a segment shows it (`segmentFace`).
+    package var segmentName: String { authoredLabel ?? contentText(naming: true, staying: true) }
     #if !os(macOS)
     /// Referenced labels can arrive or disappear without an image props update.
     func updateImageAccessibility() {
@@ -824,12 +826,13 @@ extension NodeView {
             if let title = face.title, face.symbol == nil { return .title(title) }
             return nil
         }
-        let children = childNodes
+        // A child leaving keeps its place for its exit, but shows in no segment
+        let children = stayingChildNodes
         // An `aria-hidden` child (an icon glyph) is drawn but not named: no
         // segment shows one thing and is named another (habits F16).
         if children.contains(where: { $0.props["accessibilityElementsHidden"] == "true" }) { return nil }
         if children.count == 1, children[0].kind == "image" { return .image(children[0]) }
-        let text = accessibleText
+        let text = contentText(naming: false, staying: true)
         guard !children.isEmpty, !text.isEmpty, children.allSatisfy(\.isParagraph) else { return nil }
         return .title(text)
     }

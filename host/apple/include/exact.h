@@ -437,7 +437,6 @@ typedef struct {
     float top, right, bottom, left, minimum_height; uint8_t provisional;
 } ExactFieldChrome;
 typedef ExactFieldChrome (*ExactFieldChromeFn)(void *ctx, const ExactFieldChromeRequest *request);
-void exact_set_control_text(ExactRuntime rt, ExactControlTextFn text, ExactFieldChromeFn chrome);
 /* LLP 1069.011.001 D11: identical face/row JSON for sizing and drawing. */
 typedef struct {
     const uint8_t *face; size_t face_len; uint8_t width_kind; float width;
@@ -445,6 +444,21 @@ typedef struct {
 typedef struct { float width, height; uint8_t provisional; } ExactButtonMeasure;
 typedef ExactButtonMeasure (*ExactButtonMeasureFn)(void *ctx, const ExactButtonMeasureRequest *request);
 void exact_set_button_measure(ExactRuntime rt, ExactButtonMeasureFn measure);
+/* The segmented control a host draws for a tablist or radio group, measured
+ * before the layout that places it. A segment's kind: 0 words (text), 1 a
+ * native button's symbol (text, its SF Symbol name; empty for a custom icon,
+ * on iOS and tvOS only), 2 a picture (iOS and tvOS only). control_size: 0 mini,
+ * 1 small, 2 medium, 3 large. The answer is the control's narrowest width then
+ * its height in out: 1 when it says, 0 when not. */
+typedef struct {
+    uint8_t kind; const uint8_t *text; size_t text_len;
+} ExactSegment;
+typedef struct {
+    const ExactSegment *segments; size_t count; uint8_t control_size;
+} ExactSegmentedRequest;
+typedef uint8_t (*ExactSegmentedMeasureFn)(void *ctx, const ExactSegmentedRequest *request, float *out);
+void exact_set_segmented_measure(ExactRuntime rt, ExactSegmentedMeasureFn measure);
+void exact_set_control_text(ExactRuntime rt, ExactControlTextFn text, ExactFieldChromeFn chrome);
 uint32_t exact_control_text_changed(ExactRuntime rt);
 /* LLP 1008 §3: the text engine rounds line boxes to another scale; every paragraph is measured again. */
 uint32_t exact_text_scale_changed(ExactRuntime rt);

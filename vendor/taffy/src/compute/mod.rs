@@ -65,6 +65,21 @@ use crate::util::sys::f32_max;
 use crate::util::ResolveOrZero;
 use crate::{CacheTree, MaybeMath, MaybeResolve};
 
+/// EXACT PATCH 97: `min`, a box's resolved minimum, raised on each axis to the box's content
+/// minimum (`CoreStyle::content_min_size`) with its `padding_border` around it: the content box
+/// is at least that whatever the box's `box_sizing`.
+pub(crate) fn content_min(min: Size<Option<f32>>, style: &impl CoreStyle, padding_border: Size<f32>) -> Size<Option<f32>> {
+    let content = style.content_min_size();
+    let raise = |min: Option<f32>, content: Option<f32>, inset: f32| match content {
+        None => min,
+        Some(content) => Some(min.map_or(content + inset, |min| f32_max(min, content + inset))),
+    };
+    Size {
+        width: raise(min.width, content.width, padding_border.width),
+        height: raise(min.height, content.height, padding_border.height),
+    }
+}
+
 /// Compute layout for the root node in the tree
 pub fn compute_root_layout(tree: &mut impl LayoutPartialTree, root: NodeId, available_space: Size<AvailableSpace>) {
     // EXACT PATCH 19 (LLP 1074): a root is a block-level box in the space it is offered, whatever
@@ -120,7 +135,11 @@ pub fn compute_root_layout(tree: &mut impl LayoutPartialTree, root: NodeId, avai
         &style,
         padding_border_size,
         style.size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment),
-        style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment),
+        content_min(
+            style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment),
+            &style,
+            padding_border_size,
+        ),
         style.max_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment),
     );
     // An automatic width fills, within the limits the ratio transferred; the ratio then gives the

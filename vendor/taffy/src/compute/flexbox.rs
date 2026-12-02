@@ -416,7 +416,11 @@ fn container_sizes(
         &style,
         padding_border_sum,
         style.size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment),
-        own.min(style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment)),
+        crate::compute::content_min(
+            own.min(style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment)),
+            &style,
+            padding_border_sum,
+        ),
         raw_max_size,
     );
     // EXACT PATCH 57: with a supplied height, transferred bounds must not short-circuit the inline content probe.
@@ -1013,7 +1017,11 @@ fn compute_constants(
         &style,
         padding_border_sum,
         known_dimensions,
-        own.min(style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment)),
+        crate::compute::content_min(
+            own.min(style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment)),
+            &style,
+            padding_border_sum,
+        ),
         own.max(style.max_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment)),
         sizing_mode,
     );
@@ -1216,10 +1224,14 @@ fn generate_anonymous_flex_items(
                 if child_style.box_sizing() == BoxSizing::ContentBox { pb_sum } else { Size::ZERO };
             // EXACT PATCH 12: the size through the ratio (`compute::ratio`); the
             // algorithm transfers min/max itself, so they stay as authored.
-            let min_size = child_style
-                .min_size()
-                .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
-                .maybe_add(box_sizing_adjustment);
+            let min_size = crate::compute::content_min(
+                child_style
+                    .min_size()
+                    .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
+                    .maybe_add(box_sizing_adjustment),
+                &child_style,
+                pb_sum,
+            );
             let max_size = child_style
                 .max_size()
                 .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
@@ -1818,7 +1830,11 @@ fn intrinsic_row_width(
         .sum_axes();
         let adjustment = if style.box_sizing() == BoxSizing::ContentBox { padding_border } else { Size::ZERO };
         let size = style.size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment);
-        let min = style.min_size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment);
+        let min = crate::compute::content_min(
+            style.min_size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment),
+            &style,
+            padding_border,
+        );
         let max = style.max_size().maybe_resolve(Size::NONE, |val, basis| tree.calc(val, basis)).maybe_add(adjustment);
         drop(style);
         let contribution = match size.width {

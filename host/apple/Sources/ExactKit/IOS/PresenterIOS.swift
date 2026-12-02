@@ -806,8 +806,8 @@ package final class Presenter {
     package func afterBatch(_ work: @escaping () -> Void) { if applying { waiting.append((nil, work, {})) } else { work() } }
     /// Symbols and projected controls report after the batch that creates
     /// them: all sizes from a turn reach the runner under one layout.
-    struct QueuedIntrinsic { weak var view: NodeView?; let generation: Int; let size: CGSize? }
-    var intrinsicSizes: [QueuedIntrinsic] = []
+    package struct QueuedIntrinsic { package weak var view: NodeView?; let generation: Int; let size: CGSize? }
+    package var intrinsicSizes: [QueuedIntrinsic] = []
     package func queueIntrinsicSize(_ view: NodeView, generation: Int, _ size: CGSize?) {
         if intrinsicSizes.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.flushIntrinsicSizes() }

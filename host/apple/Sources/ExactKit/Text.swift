@@ -30,6 +30,7 @@ final class PresentedText: TextPresentation {
     #endif
     var fieldChrome: FieldChromeCache?
     var buttonMeasurements: ButtonMeasureCache?
+    var segmentedMeasurements: SegmentedMeasureCache?
     var platformControlID: UInt16?
     var platformControlFont: PlatformFont?
     var platformControlName = NSData()
@@ -271,6 +272,7 @@ extension TextEngine {
     }
     var fieldChrome: FieldChromeCache? { get { presented.fieldChrome } set { presented.fieldChrome = newValue } }
     var buttonMeasurements: ButtonMeasureCache? { get { presented.buttonMeasurements } set { presented.buttonMeasurements = newValue } }
+    var segmentedMeasurements: SegmentedMeasureCache? { get { presented.segmentedMeasurements } set { presented.segmentedMeasurements = newValue } }
     var platformControlID: UInt16? { get { presented.platformControlID } set { presented.platformControlID = newValue } }
     var platformControlFont: PlatformFont? { get { presented.platformControlFont } set { presented.platformControlFont = newValue } }
     var platformControlName: NSData { get { presented.platformControlName } set { presented.platformControlName = newValue } }

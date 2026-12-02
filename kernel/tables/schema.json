@@ -9741,8 +9741,6 @@
     ["outlined-button-disabled-outline", "number", "unset", "unset", "unset", "unset", 0.1],
     ["text-button-padding-inline", "length", "unset", "unset", "unset", "unset", 12],
     ["text-button-padding-with-icon", "length", "unset", "unset", "unset", "unset", 16],
-    ["segmented-control-height", "length", 31, "unset", 31, "unset"],
-    ["segmented-control-height-large", "length", 48, "unset", 48, "unset"],
     ["segmented-button-height", "length", "unset", "unset", "unset", "unset", 40],
     ["segmented-button-min-width", "length", "unset", "unset", "unset", "unset", 58],
     ["segmented-button-padding-inline", "length", "unset", "unset", "unset", "unset", 12],

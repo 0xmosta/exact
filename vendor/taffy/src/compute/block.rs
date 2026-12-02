@@ -458,7 +458,11 @@ pub fn compute_block_layout(
         &style,
         padding_border_size,
         style.size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment),
-        own.min(style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment)),
+        crate::compute::content_min(
+            own.min(style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment)),
+            &style,
+            padding_border_size,
+        ),
         raw_max_size,
     );
     // EXACT PATCH 57: with a supplied height, transferred bounds must not short-circuit the inline content probe.
@@ -575,8 +579,11 @@ fn compute_inner(
     // sizes decide collapsing; `known_dimensions` (the parent's resolution,
     // which fills an axis only when it is a real constraint) decides the
     // transfer, and an incoming known size is left as the parent resolved it.
-    let raw_min_size =
-        own.min(style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment));
+    let raw_min_size = crate::compute::content_min(
+        own.min(style.min_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment)),
+        &style,
+        padding_border_size,
+    );
     let raw_max_size =
         own.max(style.max_size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).maybe_add(box_sizing_adjustment));
     let (size, _, _) = sizes_through_ratio(
@@ -1005,7 +1012,11 @@ fn generate_item_list(
                 &child_style,
                 pb_sum,
                 resolve(child_style.size().maybe_resolve(node_inner_size, |val, basis| tree.calc(val, basis))),
-                resolve(child_style.min_size().maybe_resolve(node_inner_size, |val, basis| tree.calc(val, basis))),
+                crate::compute::content_min(
+                    resolve(child_style.min_size().maybe_resolve(node_inner_size, |val, basis| tree.calc(val, basis))),
+                    &child_style,
+                    pb_sum,
+                ),
                 resolve(child_style.max_size().maybe_resolve(node_inner_size, |val, basis| tree.calc(val, basis))),
             );
 

@@ -8,11 +8,14 @@ impl<D: DataSource> Host<D> {
     /// kernel has already lays out only what is owed (`inert_layout`).
     pub fn set_intrinsic(&mut self, view: ViewId, size: Option<(f32, f32)>) -> String {
         self.presence.unauthored = true;
-        self.height_targets_dirty = true;
         let mut batch = Batch::new();
         batch.controls = self.option_part(view);
         let error = match self.runner.kernel_mut().set_intrinsic_size(view, size) {
-            Ok(true) => self.layout_resized(view, &mut batch).err(),
+            Ok(true) => {
+                // A size the kernel had already moves no height target
+                self.height_targets_dirty = true;
+                self.layout_resized(view, &mut batch).err()
+            }
             Ok(false) => self.inert_layout(&mut batch, false).err(),
             Err(e) => Some(format!("intrinsic: {e:?}")),
         };
@@ -26,7 +29,6 @@ impl<D: DataSource> Host<D> {
     /// it) lay out only what is owed (`inert_layout`).
     pub fn set_intrinsics(&mut self, sizes: &[(ViewId, Option<(f32, f32)>)]) -> String {
         self.presence.unauthored = true;
-        self.height_targets_dirty = true;
         let mut batch = Batch::new();
         let mut error = None;
         let mut owed = false;
@@ -38,6 +40,7 @@ impl<D: DataSource> Host<D> {
             }
             self.inline_image_resized(view, &mut batch);
         }
+        self.height_targets_dirty |= owed;
         let laid = if owed {
             self.layout(&mut batch)
         } else {

@@ -596,6 +596,30 @@ pub struct SymbolRequest<'a> {
     pub font_weight: u16,
 }
 
+/// What one segment of a host's segmented control shows, as the host builds
+/// the control from the group's tab or radio (`TextMeasurer::segmented_size`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SegmentFace {
+    /// Words alone: the segment's title.
+    Title(String),
+    /// A native button's symbol alone, by its SF Symbol name (empty, on iOS
+    /// and tvOS only, for a custom icon).
+    Symbol(String),
+    /// A picture alone, on iOS and tvOS, whose control is one height
+    /// whatever its pictures.
+    Picture,
+}
+
+/// A tablist or radio group its host draws as its own segmented control: what
+/// the host measures for the layout that places it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SegmentedRequest {
+    /// Each segment, in order.
+    pub segments: Vec<SegmentFace>,
+    /// The group's `-exact-control-size`.
+    pub control_size: crate::generated::ControlSize,
+}
+
 /// A host's text engine, injected per kernel.
 pub trait TextMeasurer {
     /// The platform formats an instant on the runner clock (LLP 1126 D6).
@@ -645,6 +669,16 @@ pub trait TextMeasurer {
     /// this host cannot say; the image's size is then the one its host
     /// reports once its view is made.
     fn symbol_size(&mut self, _request: &SymbolRequest<'_>) -> Option<(f32, f32)> {
+        None
+    }
+
+    /// The size of the segmented control the host draws for `request`, its
+    /// narrowest width and its height, before the layout that places it:
+    /// exactly the size of the host's own control for these segments, so
+    /// that layout has it and the host's report of it owes none. `None`
+    /// where this host cannot say: the group then has the size its host
+    /// reports.
+    fn segmented_size(&mut self, _request: &SegmentedRequest) -> Option<(f32, f32)> {
         None
     }
 

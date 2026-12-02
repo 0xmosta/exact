@@ -39,6 +39,7 @@ pub struct Bridge<D: DataSource> {
     control_text: Option<crate::control_text::ControlTextFn>,
     field_chrome: Option<crate::control_text::FieldChromeFn>,
     button_measure: Option<crate::control_text::ButtonMeasureFn>,
+    segmented_measure: Option<crate::control_text::SegmentedMeasureFn>,
     measure_revision: Option<Rc<std::cell::Cell<u64>>>,
     fonts_ctx: *mut c_void,
     inline_geometry: Option<Rc<dyn exact_runner::geometry::InlineGeometry>>,
@@ -117,6 +118,7 @@ impl<D: DataSource> Bridge<D> {
             control_text: None,
             field_chrome: None,
             button_measure: None,
+            segmented_measure: None,
             measure_revision: None,
             fonts_ctx: std::ptr::null_mut(),
             inline_geometry: None,
@@ -735,19 +737,7 @@ impl<D: DataSource> Bridge<D> {
         // Build the candidate beside the live host. A decode, app-identity,
         // or runner refusal must not turn a reload into an empty window.
         let carried = carried.or_else(|| self.host.as_ref().map(Host::carry));
-        let measurer: Box<dyn TextMeasurer> = match hooks.measure {
-            Some(f) => Box::new(
-                CallbackMeasurer::of(f, &hooks)
-                    .with_field_chrome(self.field_chrome)
-                    .with_button_measure(self.button_measure)
-                    .with_measure_revision(
-                        self.measure_revision
-                            .get_or_insert_with(|| Rc::new(std::cell::Cell::new(0)))
-                            .clone(),
-                    ),
-            ),
-            None => Box::new(MonospaceMeasurer::default()),
-        };
+        let measurer = self.measurer(&hooks);
         // A reload carries the running store (`Carried::store`). A fresh
         // session takes the granted platform snapshot before its first query,
         // just like boot_fresh; neither path releases effects until commit.

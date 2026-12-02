@@ -1,7 +1,8 @@
-// SegmentedSizeIOSTests: a tablist iOS draws as its segmented control, its
-// tabs shorter than UIKit's control as UI Gallery's range control's are,
-// and, once `show-plain` is pressed, one whose tabs have no press handler,
-// which iOS keeps as authored though the kernel takes it for that control.
+// SegmentedSizeIOSTests: tablists iOS draws as its segmented control, one of
+// words shorter than UIKit's control, as UI Gallery's range control's are,
+// one of small pictures, one of native buttons' symbols, whose buttons are
+// taller than the control, and a large radio group; and, once `show-plain` is
+// pressed, one whose tabs have no press handler, which iOS keeps as authored.
 style Segmented
   flex-direction="row"
 style Segment
@@ -20,6 +21,7 @@ component App
     choice = value
   action showPlain
     plain = true
+
   view
     column testId="page"
       column class=Segmented role="tablist" aria-label="Choice" testId="choices"
@@ -30,6 +32,21 @@ component App
       text "Below the choices" testId="below"
       button press=showPlain testId="show-plain"
         text "Show"
+      column class=Segmented role="tablist" aria-label="Pictures" testId="pictures"
+        button role="tab" appearance="none" aria-label="Star" aria-selected=(choice == "a") press=choose("a") testId="picture-a"
+          image "symbol:star" width=16 height=16
+        button role="tab" appearance="none" aria-label="Heart" aria-selected=(choice == "b") press=choose("b") testId="picture-b"
+          image "symbol:heart" width=16 height=16
+      column class=Segmented role="tablist" aria-label="Symbols" testId="symbols"
+        button role="tab" aria-label="Star" aria-selected=(choice == "a") press=choose("a")
+          image "symbol:star"
+        button role="tab" aria-label="Heart" aria-selected=(choice == "b") press=choose("b")
+          image "symbol:heart"
+      column class=Segmented role="radiogroup" aria-label="Size" -exact-control-size="large" testId="large"
+        button class=Segment role="radio" appearance="none" aria-checked=(choice == "a") press=choose("a")
+          text "Small" class=SegmentText
+        button class=Segment role="radio" appearance="none" aria-checked=(choice == "b") press=choose("b")
+          text "Large" class=SegmentText
       if plain
         column class=Segmented role="tablist" aria-label="Plain" testId="plain"
           button class=Segment role="tab" aria-selected=true testId="plain-a"

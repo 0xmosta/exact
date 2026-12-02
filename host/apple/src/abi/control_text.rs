@@ -17,9 +17,34 @@ impl<D: DataSource> Bridge<D> {
         self.control_text = text;
         self.field_chrome = chrome;
     }
+    /// The measurer a boot or a reload lays out with: the host's text engine
+    /// and its control measurements, or the monospace reference measurer.
+    pub(super) fn measurer(&mut self, hooks: &Hooks) -> Box<dyn TextMeasurer> {
+        let Some(f) = hooks.measure else {
+            return Box::new(MonospaceMeasurer::default());
+        };
+        let revision = (self.measure_revision)
+            .get_or_insert_with(|| Rc::new(std::cell::Cell::new(0)))
+            .clone();
+        Box::new(
+            CallbackMeasurer::of(f, hooks)
+                .with_field_chrome(self.field_chrome)
+                .with_button_measure(self.button_measure)
+                .with_segmented_measure(self.segmented_measure)
+                .with_measure_revision(revision),
+        )
+    }
     /// Install button measurement before boot; absent leaves AppKit unchanged.
     pub fn set_button_measure(&mut self, measure: Option<crate::control_text::ButtonMeasureFn>) {
         self.button_measure = measure;
+    }
+    /// Install segmented control measurement before boot; absent leaves a
+    /// group the size its host reports.
+    pub fn set_segmented_measure(
+        &mut self,
+        measure: Option<crate::control_text::SegmentedMeasureFn>,
+    ) {
+        self.segmented_measure = measure;
     }
     /// Measuring traits (scale, content size, legibility, appearance) changed;
     /// preserve the safe area and other environment facts.

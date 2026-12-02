@@ -123,6 +123,10 @@ pub struct RareStyle<S: CheapCloneStr = DefaultCheapStr> {
     /// EXACT PATCH 27: a multi-column container's columns
     #[cfg(feature = "block_layout")]
     pub multicol: Option<Multicol>,
+    /// EXACT PATCH 97: the least the box's content box is on each axis, whatever its
+    /// `box_sizing`, beside its `min_size`: the size of a control a host draws in the box in
+    /// place of its children.
+    pub content_min_size: Size<Option<f32>>,
 }
 
 impl<S: CheapCloneStr> RareStyle<S> {
@@ -174,6 +178,7 @@ impl<S: CheapCloneStr> RareStyle<S> {
         grid_column: Line { start: GridPlacement::<S>::Auto, end: GridPlacement::<S>::Auto },
         #[cfg(feature = "block_layout")]
         multicol: None,
+        content_min_size: Size::NONE,
     };
 
     #[cfg(any(feature = "alloc", feature = "std"))]

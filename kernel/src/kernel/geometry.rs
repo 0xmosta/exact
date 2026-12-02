@@ -173,6 +173,7 @@ impl Kernel {
         use taffy::style::{Dimension, LengthPercentage, LengthPercentageAuto};
         let (frame, _) = self.laid_out_frame(key)?;
         self.measure_symbols(false);
+        self.measure_segments();
         let slot = key.index;
         // A block's root stands in its block (LLP 1115.002 D8.2): the block's
         // width is what it is measured in, with no parent and no height, so

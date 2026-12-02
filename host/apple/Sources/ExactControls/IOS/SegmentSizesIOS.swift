@@ -1,16 +1,16 @@
 // @ref LLP 1069.011.001 D8 — a segmented control's `-exact-control-size`.
-// UIKit's `UISegmentedControl` has no size of its own. SwiftUI's segmented
+// UIKit's `UISegmentedControl` has no named sizes. SwiftUI's segmented
 // picker takes `controlSize` and draws UIKit's control in a frame of that
 // size's height. The host draws UIKit's control as tall as SwiftUI's picker
 // of the same size. SwiftUI stays unlinked, as it would load at every launch,
-// so the heights are SwiftUI's as measured. The kernel's
-// `segmented-control-height` rows hold the same two heights, which a tablist
-// of words takes in the layout that places its control, before the host
-// reports it (`NodeArena::segment_size`).
+// so the heights are SwiftUI's as measured.
 #if os(iOS) || os(tvOS)
 import UIKit
 
 enum SegmentSizesIOS {
+    /// The `-exact-control-size` values, in the kernel's order (`ControlSize`).
+    static let names = ["mini", "small", "medium", "large"]
+
     /// How much taller than its own height UIKit's control is drawn at `size`, an
     /// `-exact-control-size` value: 0 where the row is unset or names a size no
     /// taller than the regular one, and on tvOS, whose picker takes no size.

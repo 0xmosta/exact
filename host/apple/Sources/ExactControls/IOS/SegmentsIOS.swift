@@ -101,7 +101,7 @@ private struct TabBarFace: Equatable {
             tint = tab.ownTintColor("accent_color")
             return
         }
-        let children = tab.container.subviews.compactMap { $0 as? NodeView }
+        let children = tab.stayingChildNodes
         guard children.count == 2,
               let image = children.first(where: { $0.kind == "image" }),
               image.props["imageSource"]?.hasPrefix("symbol:") == true,
@@ -200,8 +200,9 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
     /// (LLP 1116.004 D5.2: a value chosen from a few is the same control).
     private func tabs(in owner: NodeView) -> [NodeView] {
         let role = Self.member(of: owner)
+        // The committed views: one leaving keeps its place for its exit, but is no member
         return owner.container.subviews.compactMap { $0 as? NodeView }.filter {
-            $0.isButton && $0.props["accessibilityRole"] == role && $0.handlers.contains("press")
+            presenter.views[$0.id] === $0 && $0.isButton && $0.props["accessibilityRole"] == role && $0.handlers.contains("press")
         }
     }
     static func member(of owner: NodeView) -> String { owner.props["accessibilityRole"] == "radiogroup" ? "radio" : "tab" }
@@ -232,7 +233,7 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
     /// A text-only tab's words are its title, and an `aria-label` that says
     /// otherwise its accessibility label (`SegmentFace`, LLP 1116 D6).
     private func content(_ tab: NodeView, at index: Int, in control: ExactSegmentedControl) {
-        let label = tab.accessibleName
+        let label = tab.segmentName
         if case .image(let icon)? = tab.segmentFace {
             let raster = icon.raster?.image.image
             // A transparent image carries the segment's accessible name when
@@ -299,16 +300,38 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         clearSize(owner: id)
     }
 
+    /// Forget `id`'s size without a report: the kernel forgets a group that left the role as the commit ends,
+    /// `decline` reports a group that shows no control, and a new control reports its own size.
     private func clearSize(owner id: UInt32) {
         naturals.removeValue(forKey: id)
-        if sizes.removeValue(forKey: id) != nil, let owner = presenter.views[id] {
-            presenter.queueIntrinsicSize(owner, generation: owner.loadGeneration, nil)
-        }
+        sizes.removeValue(forKey: id)
     }
 
-    /// The control's height: its own, and taller at a larger `-exact-control-size` (LLP 1069.011.001 D8).
+    /// The height `measure(_:_:)` reports for the control `sync` makes, at each `-exact-control-size`, for the
+    /// session whose traits `container` carries (`ControlLink.segmentHeights`), which the kernel has before the
+    /// layout that places a group. UIKit's control is one height whatever its segments: with titles, symbols, or
+    /// pictures up to 100 points, 31 points on iOS 27.1 at text sizes L and AX5, with Bold Text and in the
+    /// compact and regular size classes, and 83 on tvOS 27.0.
+    static func heights(in container: UIView) -> [String: CGFloat] {
+        let control = ExactSegmentedControl(ownerID: 0)
+        control.insertSegment(withTitle: "", at: 0, animated: false)
+        control.insertSegment(withTitle: "", at: 1, animated: false)
+        container.addSubview(control)
+        defer { control.removeFromSuperview() }
+        // UIKit passes the container's traits on at the next trait update
+        control.updateTraitsIfNeeded()
+        let natural = control.intrinsicContentSize.height
+        return Dictionary(uniqueKeysWithValues: SegmentSizesIOS.names.map { ($0, height(natural: natural, controlSize: $0)) })
+    }
+
+    /// A control's height: UIKit's own, and taller at a larger `-exact-control-size` (LLP 1069.011.001 D8).
+    private static func height(natural: CGFloat, controlSize: String?) -> CGFloat {
+        natural + SegmentSizesIOS.extra(controlSize)
+    }
+
+    /// `control`'s height in `owner` (`height(natural:controlSize:)`).
     private func height(_ owner: NodeView, _ control: UISegmentedControl) -> CGFloat {
-        natural(owner.id, control).height + SegmentSizesIOS.extra(owner.style["control_size"]?.string)
+        Self.height(natural: natural(owner.id, control).height, controlSize: owner.style["control_size"]?.string)
     }
 
     private func natural(_ id: UInt32, _ control: UISegmentedControl) -> CGSize {
@@ -341,18 +364,21 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             // automatic minimum: none, as UIKit fits its segments to any
             // box, so a row's other parts never push it past the row's edge
             // (unit-converter: four text tabs overflowed a grouped row by
-            // the hidden tabs' own widths). It fills the content box, so a
-            // border-box minimum also holds the padding and border around it.
+            // the hidden tabs' own widths). It fills the content box: the
+            // runtime adds the group's padding and border around it
+            // (`segmented::apply_size`).
             size = CGSize(width: 1, height: height(owner, control as! UISegmentedControl))
-            // The padding and border around the content box layout sent
-            if owner.style["box_sizing"]?.string == "border-box" { size.height += owner.layoutBounds.height - owner.contentBox().height }
         } else {
-            let width = owner.contentBox().width
-            guard width > 0 else { return }
+            let box = owner.contentBox()
+            guard box.width > 0 else { return }
             // A tab bar lays its items out in any width: none is its narrowest.
-            size = CGSize(width: 1, height: control.sizeThatFits(CGSize(width: width, height: 0)).height)
+            // It spans the box's whole height (`placeBar`), so the content box
+            // is at least its height less the padding and border above and
+            // below, which may leave none.
+            let bar = control.sizeThatFits(CGSize(width: box.width, height: 0)).height
+            size = CGSize(width: 1, height: max(0, bar - (owner.layoutBounds.height - box.height)))
         }
-        guard size.width.isFinite, size.height.isFinite, size.height > 0 else { return }
+        guard size.width.isFinite, size.height.isFinite, size.height >= 0 else { return }
         guard sizes[owner.id] != size else { return }
         sizes[owner.id] = size
         presenter.queueIntrinsicSize(owner, generation: owner.loadGeneration, size)
@@ -465,13 +491,13 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         // A radio group of two or more radios is the same segmented control
         // (LLP 1116.004 D5.2); it is never a tab bar. A written `appearance:
         // none` keeps either one's authored tabs or radios.
-        let owners = presenter.carrying("role:tablist").filter {
-            $0.props["accessibilityRole"] == "tablist" &&
-                $0.props["accessibilityOrientation"] != "vertical" && !presenter.navigationAdopts(tablist: $0) && !presenter.navigationScopes(tablist: $0) &&
+        let tablists = presenter.carrying("role:tablist").filter { $0.props["accessibilityRole"] == "tablist" && SegmentGroups.owns($0) }
+        let radiogroups = presenter.carrying("role:radiogroup").filter { $0.props["accessibilityRole"] == "radiogroup" && SegmentGroups.owns($0) }
+        let owners = tablists.filter {
+            $0.props["accessibilityOrientation"] != "vertical" && !presenter.navigationAdopts(tablist: $0) && !presenter.navigationScopes(tablist: $0) &&
                 !($0.wrote("appearance") && $0.style["appearance"]?.string == "none")
-        } + presenter.carrying("role:radiogroup").filter {
-            $0.props["accessibilityRole"] == "radiogroup" && $0.props["accessibilityOrientation"] != "vertical" &&
-                !($0.wrote("appearance") && $0.style["appearance"]?.string == "none")
+        } + radiogroups.filter {
+            $0.props["accessibilityOrientation"] != "vertical" && !($0.wrote("appearance") && $0.style["appearance"]?.string == "none")
         }
         // One tablist at most (`NavigationHost.adoptedTablist`), known by its view: after a restart the
         // new tablist has the old one's id. The old one is shown again only while the presenter holds it:
@@ -522,14 +548,12 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             owner.moveOrPlace(new: new) { place(owner) }
             if shown, let control = controls[owner.id] { choose(control, tabs) }
         }
-        decline()
+        decline(tablists + radiogroups)
     }
 
-    /// Report no size, once, for each tablist and radio group that shows neither a segmented control nor a tab bar
-    /// (`declined`).
-    private func decline() {
-        let groups = presenter.carrying("role:tablist").filter { $0.props["accessibilityRole"] == "tablist" }
-            + presenter.carrying("role:radiogroup").filter { $0.props["accessibilityRole"] == "radiogroup" }
+    /// Report no size, once, for each of `groups`, the tablists and radio groups, that shows neither a segmented
+    /// control nor a tab bar (`declined`).
+    private func decline(_ groups: [NodeView]) {
         declined.formIntersection(groups.map(\.id))
         for group in groups {
             if controls[group.id] != nil || bars[group.id] != nil {
@@ -688,6 +712,12 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
               let control = controls[entry.key], let segment = entry.value.firstIndex(of: node.id) else { return nil }
         return ["view": "UISegmentedControl", "segment": segment,
                 "selected": control.selectedSegmentIndex, "segments": control.numberOfSegments]
+    }
+
+    func forgetReports() {
+        sizes.removeAll()
+        declined.removeAll()
+        presenter.intrinsicSizes.removeAll { $0.view.map(SegmentGroups.owns) ?? true }
     }
 
     func reset() {

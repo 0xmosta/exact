@@ -8,25 +8,33 @@ extension ExactSession {
     func installControlText(on engine: TextEngine) {
         engine.fieldChrome = fieldChrome
         engine.buttonMeasurements = buttonMeasurements
+        engine.segmentedMeasurements = segmentedMeasurements
         Owner.shared.sync {
             engine.measuring.fieldChrome = fieldChrome
             engine.measuring.buttonMeasurements = buttonMeasurements
+            engine.measuring.segmentedMeasurements = segmentedMeasurements
         }
         runtime.on { () -> Void in
             exact_set_control_text(runtime.rt, TextEngine.controlText, TextEngine.fieldChromeMeasure)
             exact_set_button_measure(runtime.rt, TextEngine.buttonMeasure)
+            exact_set_segmented_measure(runtime.rt, TextEngine.segmentedMeasure)
         }
+        // At the session's traits before its first plan's first layout, on every path to it; after, a trait change
+        // configures them and asks again (`controlTextChanged`)
+        if !booted { primeControlText() }
     }
     func primeControlText() {
         let traits = view?.traitCollection ?? presenter.viewport.traitCollection
         _ = fieldChrome.configure(traits)
         _ = buttonMeasurements.configure(traits, in: view ?? presenter.viewport)
+        segmentedMeasurements.configure(traits, in: view ?? presenter.viewport)
     }
     func controlTextChanged() {
         guard state != .destroyed else { return }
         let traits = view?.traitCollection ?? presenter.viewport.traitCollection
         let fields = fieldChrome.configure(traits), buttons = buttonMeasurements.configure(traits, in: view ?? presenter.viewport)
-        if (fields || buttons), booted {
+        let segments = segmentedMeasurements.configure(traits, in: view ?? presenter.viewport)
+        if (fields || buttons || segments), booted {
             apply(runtime.on { runtime.read(exact_control_text_changed(runtime.rt)) })
         }
     }

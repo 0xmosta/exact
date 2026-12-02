@@ -9,6 +9,11 @@ public enum ExactControls {
     public static func install() {
         ControlLink.make = { BuiltInControlKinds($0) }
         ControlLink.makeSegments = { SegmentHost($0) }
+        #if os(macOS)
+        ControlLink.measureSegments = SegmentHost.measure
+        #else
+        ControlLink.segmentHeights = SegmentHost.heights
+        #endif
         #if EXACT_AGENT
         ControlLink.drawnToggle = BuiltInControlKinds.drawnToggle
         #endif

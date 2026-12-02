@@ -1,6 +1,39 @@
 use super::*;
 
 impl<D: DataSource> Runner<D> {
+    /// Tell the kernel which buttons of `created` handle a press, as their
+    /// plan sites say: an Apple host draws only those as a segmented
+    /// control's segments (`Kernel::set_presses`). A site's handlers never
+    /// change.
+    pub(super) fn mark_presses(&mut self, created: &[exact_kernel::NodeKey]) {
+        use exact_kernel::style::metrics::{column, Column};
+        if !matches!(column(), Column::Ios | Column::Mac) {
+            return;
+        }
+        let arena = self.kernel.arena();
+        let presses: Vec<ViewId> = (created.iter())
+            .filter(|key| {
+                matches!(
+                    arena.node_type(key.index),
+                    exact_kernel::NodeType::Pressable | exact_kernel::NodeType::Control
+                )
+            })
+            .map(|key| arena.local_id(key.index))
+            .filter(|&view| {
+                self.ids.site(view).is_some_and(|node| {
+                    let handlers = self.plan.node(node).handlers;
+                    handlers.len > 0
+                        && handlers
+                            .iter()
+                            .any(|h| self.plan.handler(h).event == EventKind::Press)
+                })
+            })
+            .collect();
+        if !presses.is_empty() {
+            self.kernel.set_presses(&presses);
+        }
+    }
+
     /// Rewrite a batch to publish the final placement by `portal`
     /// (LLP 1013.002 D2); every kernel commit with structure passes here.
     pub(super) fn place_portals(&mut self, ops: &mut Vec<exact_kernel::Op>) {
@@ -76,6 +109,7 @@ impl<D: DataSource> Runner<D> {
                     return Err(e.into());
                 }
             };
+        self.mark_presses(&receipt.created);
         let renewed = self.settle_shown(shown, &mut receipt);
         self.tally(&ops, &receipt.touched);
         for note in std::mem::take(&mut self.notes) {
@@ -98,6 +132,7 @@ impl<D: DataSource> Runner<D> {
         if !cleanup.is_empty() {
             self.batch += 1;
             let tail = self.kernel.apply(0, self.batch, &cleanup)?;
+            self.mark_presses(&tail.created);
             self.tally(&cleanup, &tail.touched);
             take_tail(&mut receipt, tail);
         }

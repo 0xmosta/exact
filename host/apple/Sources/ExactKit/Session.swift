@@ -346,7 +346,7 @@ public final class ExactSession {
     #endif
     package internal(set) var text: TextEngine { get { core.text } set { core.text = newValue } }
     let fieldChrome = FieldChromeCache()
-    let buttonMeasurements = ButtonMeasureCache()
+    let buttonMeasurements = ButtonMeasureCache(), segmentedMeasurements = SegmentedMeasureCache()
     package let presenter: Presenter
     var launchLocation: String? // a pre-boot `openURL`'s location, until the first frame (LaunchURL.swift)
     /// Whether this launch opened at the manifest's start location, no link having started it (`openStartLocation`).
@@ -1008,7 +1008,7 @@ public final class ExactSession {
         let restart = booted, found = foundFocus, kept = keptFocus
         foundFocus = false; keptFocus = nil
         awaitingTree = true // the tint a reset gives back is reported with the new tree
-        if batch.replacesTree { cancelStage(); runtime.held = false } else { resetHeld() }
+        if batch.replacesTree { cancelStage(); runtime.held = false; presenter.segments.forgetReports() } else { resetHeld() }
         if restart { shareHost.reconcileAfterBoot(self) }
         viewsEpoch += 1
         forgetAppearances()

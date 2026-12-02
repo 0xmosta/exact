@@ -148,6 +148,13 @@ macro_rules! host {
         pub extern "C" fn exact_set_button_measure(rt: u32, measure: Option<$crate::control_text::ButtonMeasureFn>) {
             $crate::abi::with_entry(&EXACT_RUNTIMES, rt, |e| e.bridge.set_button_measure(measure));
         }
+        /// The size of the segmented control the host draws for a tablist or
+        /// radio group, measured before the layout that places it
+        /// (`TextMeasurer::segmented_size`), with the registered text context.
+        #[no_mangle]
+        pub extern "C" fn exact_set_segmented_measure(rt: u32, measure: Option<$crate::control_text::SegmentedMeasureFn>) {
+            $crate::abi::with_entry(&EXACT_RUNTIMES, rt, |e| e.bridge.set_segmented_measure(measure));
+        }
         /// Remeasure the controls after a trait change, through set_env.
         #[no_mangle]
         pub extern "C" fn exact_control_text_changed(rt: u32) -> u32 {

@@ -225,6 +225,12 @@ pub trait CoreStyle {
     fn aspect_ratio_content_box(&self) -> bool {
         false
     }
+    /// EXACT PATCH 97: the least the content box is on each axis, whatever
+    /// `box_sizing` says, beside `min_size` (`compute::content_min`).
+    #[inline(always)]
+    fn content_min_size(&self) -> Size<Option<f32>> {
+        Size::NONE
+    }
 
     // Spacing Properties
     /// How large should the margin be on each side?
@@ -1064,6 +1070,10 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
         self.aspect_ratio_content_box
     }
     #[inline(always)]
+    fn content_min_size(&self) -> Size<Option<f32>> {
+        self.rare.content_min_size
+    }
+    #[inline(always)]
     fn margin(&self) -> Rect<LengthPercentageAuto> {
         self.margin
     }
@@ -1211,6 +1221,10 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     #[inline(always)]
     fn aspect_ratio_content_box(&self) -> bool {
         (*self).aspect_ratio_content_box()
+    }
+    #[inline(always)]
+    fn content_min_size(&self) -> Size<Option<f32>> {
+        (*self).content_min_size()
     }
     #[inline(always)]
     fn margin(&self) -> Rect<LengthPercentageAuto> {

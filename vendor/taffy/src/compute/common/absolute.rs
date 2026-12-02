@@ -276,7 +276,11 @@ impl AbsoluteBox {
         let box_sizing_adjustment =
             if style.box_sizing() == BoxSizing::ContentBox { padding_border_sum } else { Size::ZERO };
         let inset = style.inset();
-        let min_size = style.min_size().maybe_resolve(area_size, calc).maybe_add(box_sizing_adjustment);
+        let min_size = crate::compute::content_min(
+            style.min_size().maybe_resolve(area_size, calc).maybe_add(box_sizing_adjustment),
+            &style,
+            padding_border_sum,
+        );
         Some(Self {
             margin: style.margin().map(|margin| margin.resolve_to_option(area_size.width, calc)),
             padding,

@@ -20,6 +20,7 @@ mod canvas;
 mod clip_motion;
 mod clock_sync;
 mod compare;
+mod content_minimum;
 mod content_region;
 mod cover;
 mod cover_room;

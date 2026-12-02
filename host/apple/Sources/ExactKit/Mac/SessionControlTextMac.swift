@@ -9,14 +9,20 @@ extension ExactSession {
         engine.setLineScale(devicePixelScale)
         engine.fieldChrome = fieldChrome
         engine.buttonMeasurements = buttonMeasurements
+        engine.segmentedMeasurements = segmentedMeasurements
         Owner.shared.sync {
             engine.measuring.fieldChrome = fieldChrome
             engine.measuring.buttonMeasurements = buttonMeasurements
+            engine.measuring.segmentedMeasurements = segmentedMeasurements
         }
         runtime.on { () -> Void in
             exact_set_control_text(runtime.rt, TextEngine.controlText, TextEngine.fieldChromeMeasure)
             exact_set_button_measure(runtime.rt, TextEngine.buttonMeasure)
+            exact_set_segmented_measure(runtime.rt, TextEngine.segmentedMeasure)
         }
+        // At the session's traits before its first plan's first layout, on every path to it; after, a trait change
+        // configures them and asks again (`controlTextChanged`)
+        if !booted { primeControlText() }
     }
     /// The device pixels a CSS px of the session's page: its window's
     /// backing scale, else the main display's, times the page zoom
@@ -30,6 +36,7 @@ extension ExactSession {
         let surface = view ?? presenter.viewport
         _ = fieldChrome.configure(surface.effectiveAppearance, scale: devicePixelScale)
         _ = buttonMeasurements.configure(surface.effectiveAppearance, scale: devicePixelScale)
+        segmentedMeasurements.configure(surface.effectiveAppearance, scale: devicePixelScale, in: surface)
         text.setLineScale(devicePixelScale)
     }
     func controlTextChanged() {
@@ -38,7 +45,8 @@ extension ExactSession {
         let scale = devicePixelScale
         let fields = fieldChrome.configure(surface.effectiveAppearance, scale: scale)
         let buttons = buttonMeasurements.configure(surface.effectiveAppearance, scale: scale)
-        if (fields || buttons), booted {
+        let segments = segmentedMeasurements.configure(surface.effectiveAppearance, scale: scale, in: surface)
+        if (fields || buttons || segments), booted {
             apply(runtime.on { runtime.read(exact_control_text_changed(runtime.rt)) })
         }
         // A window on a display of another scale: every paragraph is measured again (LLP 1008 §3).

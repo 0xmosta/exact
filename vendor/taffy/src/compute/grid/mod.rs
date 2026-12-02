@@ -131,11 +131,15 @@ fn compute_container_constants<Tree: LayoutGridContainer>(
         style,
         padding_border_size,
         known_dimensions.or(preferred_size),
-        own.min(
-            style
-                .min_size()
-                .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
-                .maybe_add(box_sizing_adjustment),
+        crate::compute::content_min(
+            own.min(
+                style
+                    .min_size()
+                    .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+                    .maybe_add(box_sizing_adjustment),
+            ),
+            style,
+            padding_border_size,
         ),
         own.max(
             style

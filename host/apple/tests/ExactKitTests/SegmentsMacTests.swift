@@ -202,6 +202,73 @@ final class SegmentsMacTests: XCTestCase {
         wait(for: [delivered], timeout: 2)
     }
 
+    /// The kernel asks AppKit's control for its size before the layout that places it (`SegmentedMeasureCache`): a
+    /// booted tablist of tabs smaller than the control has the control's size in its first layout, one of native
+    /// buttons' symbols (`add`, AppKit's `plus`) keeps its first size, and the controls' reports lay nothing out.
+    func testATablistHasItsControlsSizeInTheFirstLayout() throws {
+        _ = NSApplication.shared
+        let bytes = try plan("""
+        component App
+          state choice = "a"
+          action choose(value: string)
+            choice = value
+          view
+            column align-items="flex-start" testId="page"
+              row role="tablist" aria-label="Choice" testId="choices"
+                button role="tab" appearance="none" aria-selected=(choice == "a") press=choose("a")
+                  text "A" font-size=8
+                button role="tab" appearance="none" aria-selected=(choice == "b") press=choose("b")
+                  text "B" font-size=8
+              row role="tablist" aria-label="Symbols" testId="symbols"
+                button role="tab" aria-label="Add" aria-selected=(choice == "a") press=choose("a")
+                  image "symbol:add"
+                button role="tab" aria-label="Like" aria-selected=(choice == "b") press=choose("b")
+                  image "symbol:heart"
+
+        """)
+        let session = ExactApp.shared.makeSession(label: "segmented-first-layout")
+        defer { session.destroy() }
+        let view = ExactView(session: session)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        XCTAssertNil(session.boot(plan: bytes, size: CGSize(width: 400, height: 300)).error)
+        let list = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "choices" })
+        let own = try XCTUnwrap(session.presenter.segments.control(of: list.id)).intrinsicContentSize
+        XCTAssertEqual(list.bounds.width, own.width, accuracy: 0.5, "AppKit's width in the first layout")
+        XCTAssertEqual(list.bounds.height, own.height, accuracy: 0.5, "and its height")
+        let symbols = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "symbols" })
+        XCTAssertNotNil(session.presenter.segments.control(of: symbols.id), "symbols are segments too")
+        let first = symbols.bounds.size
+        let booted = try kernelLayouts(session)
+        // The reports go a turn after the batch, and are applied in the next
+        drain(); drain()
+        XCTAssertEqual(try kernelLayouts(session), booted, "the reports lay nothing out")
+        XCTAssertEqual(symbols.bounds.size, first, "the symbols keep their first size")
+    }
+
+    private func plan(_ source: String) throws -> Data {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try source.write(to: dir.appendingPathComponent("app.contract"), atomically: true, encoding: .utf8)
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_CONTRACT"]))
+        compiler.arguments = ["build", dir.appendingPathComponent("app.contract").path, "-o", dir.appendingPathComponent("app.plan").path]
+        try compiler.run(); compiler.waitUntilExit()
+        XCTAssertEqual(compiler.terminationStatus, 0)
+        return try Data(contentsOf: dir.appendingPathComponent("app.plan"))
+    }
+
+    /// The kernel layouts the session has run, which a development build counts from boot (`perf`).
+    private func kernelLayouts(_ session: ExactSession) throws -> Int {
+        let reply = session.agent("{\"op\":\"perf\"}")
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any], reply)
+        let counts = (object["work"] as? [String: Any])?["counts"] as? [String: Any]
+        return try XCTUnwrap(counts?["kernelLayouts"] as? Int, reply)
+    }
+
     func testSegmentsReportNativeHeightWithoutRepeatedOrStaleMeasurements() throws {
         _ = NSApplication.shared
         let p = Presenter()
@@ -244,13 +311,14 @@ final class SegmentsMacTests: XCTestCase {
         drain()
         XCTAssertEqual(reports.count, count, "its height does not follow the box's width, so a resize does not remeasure")
         XCTAssertEqual(control.frame, owner.contentBox())
-        // The control fills the content box: a border-box minimum also holds
-        // the padding and border around it; a content-box one does not.
+        // The control fills the content box, and its report is its own size
+        // under any box sizing: the runtime adds the group's padding and
+        // border around it (`segmented::apply_size`).
         p.apply(wireBatch([["op": "style", "id": 10,
                             "style": ["box_sizing": "border-box", "padding_top": 6.0, "padding_bottom": 4.0]],
                            contentOp(10, 300, Double(size.height), padding: [6, 0, 4, 0])]))
         drain()
-        XCTAssertEqual((reports.last ?? nil)?.height, size.height + 10)
+        XCTAssertEqual(reports.count, count, "the padding changes no report")
         p.apply(wireBatch([["op": "frame", "id": 10, "x": 0.0, "y": 0.0,
                             "w": 300.0, "h": Double(size.height + 10)],
                            contentOp(10, 300, Double(size.height + 10), padding: [6, 0, 4, 0])]))
@@ -273,6 +341,51 @@ final class SegmentsMacTests: XCTestCase {
         XCTAssertNil(control.superview)
         XCTAssertNil(replaced.superview)
         XCTAssertFalse(try XCTUnwrap(p.views[11]).isHidden)
+    }
+
+    /// A segment shows the words of the children that stay, a leaving one's
+    /// none. A column header in a `thead` is its native header's, one in a
+    /// body a segmented control, as the runtime sizes them
+    /// (`table::column_header`). A group whose control goes as it leaves the
+    /// role, or becomes a header, reports nothing: the runtime forgets what it
+    /// said of a group that left the role, and a header's size is its own.
+    func testSegmentsReadTheTabsThatStayAndRetireWithoutAReport() throws {
+        let (p, _, control) = try tablist()
+        var reports: [CGSize?] = []
+        p.onIntrinsic = { sizes in
+            for (id, size) in sizes where id == 10 { reports.append(size) }
+        }
+        p.apply(wireBatch([
+            ["op": "create", "id": 15, "kind": "text", "props": ["text": "More"]],
+            ["op": "children", "id": 11, "ids": [13, 15]],
+        ]))
+        XCTAssertEqual(control.label(forSegment: 0), "One More")
+        p.apply(wireBatch([["op": "exit", "id": 15]]))
+        XCTAssertEqual(control.label(forSegment: 0), "One", "a leaving child shows in no segment")
+
+        p.apply(wireBatch([
+            ["op": "create", "id": 30, "kind": "view", "props": ["semanticTag": "tbody"]],
+            ["op": "create", "id": 31, "kind": "view", "props": ["semanticTag": "tr"]],
+            ["op": "props", "id": 10, "set": ["accessibilityRole": "tablist", "semanticTag": "th"]],
+            ["op": "children", "id": 31, "ids": [10]],
+            ["op": "children", "id": 30, "ids": [31]],
+            ["op": "roots", "ids": [30]],
+        ]))
+        XCTAssertNotNil(p.segments.control(of: 10), "a body's column header")
+        drain()
+        let count = reports.count
+        p.apply(wireBatch([["op": "props", "id": 30, "set": ["semanticTag": "thead"]]]))
+        drain()
+        XCTAssertNil(p.segments.control(of: 10), "a header group's column header")
+        XCTAssertEqual(reports.count, count, "a header reports only its own size")
+        p.apply(wireBatch([["op": "props", "id": 30, "set": ["semanticTag": "tbody"]]]))
+        XCTAssertNotNil(p.segments.control(of: 10))
+        drain()
+        let shown = reports.count
+        p.apply(wireBatch([["op": "props", "id": 10, "set": ["accessibilityRole": "group", "semanticTag": "th"]]]))
+        drain()
+        XCTAssertNil(p.segments.control(of: 10))
+        XCTAssertEqual(reports.count, shown, "a group that left the role reports nothing")
     }
 }
 #endif

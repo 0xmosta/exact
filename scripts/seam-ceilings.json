@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 590,
+      "ceiling": 589,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -52,7 +52,6 @@
         "host/apple/Sources/ExactContentRegions/RegionController.swift: node as? NodeView",
         "host/apple/Sources/ExactContentRegions/RegionController.swift: session.presenter.root.subviews.first as? NodeView",
         "host/apple/Sources/ExactControls/IOS/ProgressIOS.swift: $0 as? NodeView",
-        "host/apple/Sources/ExactControls/IOS/SegmentsIOS.swift: $0 as? NodeView",
         "host/apple/Sources/ExactControls/IOS/SegmentsIOS.swift: $0 as? NodeView",
         "host/apple/Sources/ExactControls/IOS/ValueControlsIOS.swift: $0 as? NodeView",
         "host/apple/Sources/ExactControls/IOS/ValueControlsIOS.swift: up as? NodeView",
@@ -1416,7 +1415,7 @@
       ]
     },
     "appleAbiExports": {
-      "ceiling": 319,
+      "ceiling": 320,
       "sites": [
         "host/apple/activityarm/ActivityArm.swift: exact_activity_close",
         "host/apple/activityarm/ActivityArm.swift: exact_activity_open",
@@ -1603,6 +1602,7 @@
         "host/apple/src/abi/exports.rs: exact_set_place",
         "host/apple/src/abi/exports.rs: exact_set_preferences",
         "host/apple/src/abi/exports.rs: exact_set_root_font_size",
+        "host/apple/src/abi/exports.rs: exact_set_segmented_measure",
         "host/apple/src/abi/exports.rs: exact_set_symbol_measure",
         "host/apple/src/abi/exports.rs: exact_set_text_geometry",
         "host/apple/src/abi/exports.rs: exact_set_time",

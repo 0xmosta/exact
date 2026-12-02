@@ -166,10 +166,14 @@ pub(super) fn align_and_position_item(
         && margin.right.is_some())
     .then(|| f32_max(grid_area_size.width.maybe_sub(margin.left).maybe_sub(margin.right), 0.0));
     let ratio = Ratio::of(&style, padding_border_size);
-    let raw_min_size = style
-        .min_size()
-        .maybe_resolve(containing_block_size, |val, basis| tree.calc(val, basis))
-        .maybe_add(box_sizing_adjustment);
+    let raw_min_size = crate::compute::content_min(
+        style
+            .min_size()
+            .maybe_resolve(containing_block_size, |val, basis| tree.calc(val, basis))
+            .maybe_add(box_sizing_adjustment),
+        &style,
+        padding_border_size,
+    );
     let floors = floors_height(&style, raw_min_size.height);
     let (inherent_size, min_size, max_size) = resolve_through(
         ratio,
