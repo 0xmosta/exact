@@ -31,9 +31,9 @@ fn route(header: &str) -> String {
 
 const UNPLACED: &str = "lower-header-unplaced";
 
-/// LLP 1141.004 D5: iOS shows every element outside the heading's box as an
-/// item of its own, and still hides what that box holds beyond the title, a
-/// second search field or tablist, and a button that presses nothing.
+/// LLP 1141.004 D5. iOS hides what the heading's box holds beyond the title,
+/// a second search field or tablist, and a button that presses nothing.
+/// The warning names the hidden element and how to show it.
 #[test]
 fn a_header_node_the_ios_bar_still_hides_is_named_with_its_repair() {
     // A count beside the heading inside its box: the title takes the first
@@ -46,7 +46,7 @@ fn a_header_node_the_ios_bar_still_hides_is_named_with_its_repair() {
     let says = &warnings[0].message;
     assert!(
         says.contains("this text, after the subtitle,")
-            && says.contains("Move it out of the heading's box, so it is an item of its own"),
+            && says.contains("Move it below the `header` into the route's content"),
         "{says}"
     );
     // Nor does a button that presses nothing, in a box or not.

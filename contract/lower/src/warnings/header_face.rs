@@ -1,6 +1,7 @@
 //! Faces of iOS navigation bar items (LLP 1141.004 D1).
 use super::header_bar::{blank, empty, filled, has_face_source, part, symbol, Part, Place};
-use super::{has, BOXES};
+use super::{has, literal, BOXES};
+use crate::controls::literals;
 use crate::prose::lowers_to_text;
 use contract_checking::{Structure, Visit};
 use contract_syntax::{Attr, Expr, Span};
@@ -15,8 +16,8 @@ fn classed(node: Visit<'_>) -> bool {
 }
 
 /// A button shows one symbol, one text or both, directly or through plain
-/// layout boxes. A lone filled box is a badge. A choice can supply missing
-/// parts but does not excuse parts that always show.
+/// layout boxes. A symbol can have a badge beside it, and a lone filled
+/// box is a badge face. A choice can supply missing parts.
 pub(super) fn face(button: Visit<'_>) -> Option<&'static str> {
     let kids: Vec<_> = button
         .children()
@@ -31,17 +32,17 @@ pub(super) fn face(button: Visit<'_>) -> Option<&'static str> {
         }
     }
 
-    let parts = button.regions()[0].walk_regions_with((), |k, _| {
+    let parts = button.regions()[0].walk_regions_with(true, |k, _| {
         let plain = matches!(part(k), Part::Box)
             && !filled(k)
             && k.element()
                 .is_some_and(|(_, _, attrs)| box_layout_only(attrs));
-        [plain.then_some(()), None]
+        [plain.then_some(false), None]
     });
     let (mut symbols, mut texts) = (0, 0);
-    let (mut boxed, mut words) = (false, false);
+    let (mut boxed, mut words, mut has_badge) = (false, false, false);
     let (mut doubt, mut other) = (false, false);
-    for (k, ()) in parts {
+    for (k, direct) in parts {
         match part(k) {
             Part::Hidden => continue,
             Part::Doubt => {
@@ -49,6 +50,23 @@ pub(super) fn face(button: Visit<'_>) -> Option<&'static str> {
                 continue;
             }
             _ => {}
+        }
+        if direct && kids.len() > 1 && is_box(k) && filled(k) {
+            if let Some((_, bad_text)) = item_badge(k.regions()[0]) {
+                if has_badge {
+                    return Some("holds more than one badge");
+                }
+                if !badge_box_rows(k, true) {
+                    return Some("holds a badge whose box writes more than its fill, colour, corners, size, position and layout");
+                }
+                if bad_text {
+                    return Some(
+                        "holds a badge whose text is not plain words, or writes more than its colour, size and weight",
+                    );
+                }
+                has_badge = true;
+                continue;
+            }
         }
         let (tag, _, attrs) = k.element().expect("a known button part");
         match tag {
@@ -90,6 +108,9 @@ pub(super) fn face(button: Visit<'_>) -> Option<&'static str> {
     if symbols > 1 || other && !doubt {
         return Some("holds more than one symbol and one text");
     }
+    if has_badge && symbols == 0 && !doubt {
+        return Some("holds a badge and no symbol (before iOS 26 the bar draws a badge only onto the item's symbol)");
+    }
     if !doubt && symbols == 0 && !words {
         if boxed {
             return Some("holds a box with no symbol or words to draw");
@@ -104,6 +125,41 @@ pub(super) fn face(button: Visit<'_>) -> Option<&'static str> {
 fn is_box(node: Visit<'_>) -> bool {
     node.element()
         .is_some_and(|(tag, _, _)| BOXES.contains(&tag))
+}
+
+/// A symbol's badge holds at most one nonblank text in each rendering.
+/// Read the arms of `if` and `match`. Other uncertain children rule out a badge.
+fn item_badge(region: Structure<'_>) -> Option<(Place, bool)> {
+    let (mut place, mut bad_text) = (Place::Free, false);
+    for child in region.roots() {
+        let next = if child.is_choice() {
+            let [first, second] = child.regions();
+            let (first, bad_first) = item_badge(first)?;
+            let (second, bad_second) = item_badge(second)?;
+            bad_text |= bad_first || bad_second;
+            Place::join([first, second])
+        } else {
+            match part(child) {
+                Part::Doubt | Part::Hidden => return None,
+                _ if child
+                    .element()
+                    .is_some_and(|(tag, _, _)| lowers_to_text(tag))
+                    && !blank(child) =>
+                {
+                    bad_text |= badge_part(child).is_err();
+                    Place::Taken
+                }
+                _ => return None,
+            }
+        };
+        place = match (place, next) {
+            (Place::Free, x) | (x, Place::Free) => x,
+            // Separate choices may be exclusive.
+            (Place::Maybe, Place::Maybe) => Place::Maybe,
+            _ => return None,
+        };
+    }
+    Some((place, bad_text))
 }
 
 fn box_layout_only(attrs: &[Attr]) -> bool {
@@ -141,12 +197,7 @@ fn text_content(name: &str) -> bool {
 /// A badge's filled box supplies the outline. Its one part supplies the
 /// text's size, weight and colour, the symbol's colour or the picture's fit.
 fn badge(boxed: Visit<'_>) -> Option<&'static str> {
-    let (_, _, attrs) = boxed.element()?;
-    if !attrs.iter().all(|a| {
-        sits(&a.name)
-            || BOX_LAYOUT.contains(&a.name.as_str())
-            || BADGE_ROWS.contains(&a.name.as_str())
-    }) {
+    if !badge_box_rows(boxed, false) {
         return Some("is a badge whose box writes more than its fill, corners, size and layout");
     }
     match badge_parts(boxed.regions()[0]) {
@@ -154,6 +205,18 @@ fn badge(boxed: Visit<'_>) -> Option<&'static str> {
         Ok(_) => None,
         Err(why) => Some(why),
     }
+}
+
+fn badge_box_rows(boxed: Visit<'_>, beside_symbol: bool) -> bool {
+    boxed.element().is_some_and(|(_, _, attrs)| {
+        attrs.iter().all(|a| {
+            let name = a.name.as_str();
+            sits(name)
+                || BOX_LAYOUT.contains(&name)
+                || BADGE_ROWS.contains(&name)
+                || beside_symbol && (ITEM_BADGE_ROWS.contains(&name) || name.starts_with("inset"))
+        })
+    })
 }
 
 fn badge_parts(region: Structure<'_>) -> Result<Place, &'static str> {
@@ -256,16 +319,51 @@ const BADGE_ROWS: &[&str] = &[
     "overflow",
     "aspect-ratio",
 ];
+const ITEM_BADGE_ROWS: &[&str] = &[
+    "color", "position", "top", "right", "bottom", "left", "z-index",
+];
+
+pub(super) fn hidden_visibility(node: Visit<'_>) -> bool {
+    node.element().is_some_and(|(_, _, attrs)| {
+        matches!(literal(attrs, "visibility"), Some("hidden" | "collapse"))
+    })
+}
+
+pub(super) fn interactive_text(text: Visit<'_>) -> bool {
+    let shown = |node: Visit<'_>| !matches!(part(node), Part::Hidden) && !hidden_visibility(node);
+    text.subtree()
+        .walk_regions_with((), move |node, _| [shown(node).then_some(()); 2])
+        .any(|(node, ())| {
+            shown(node)
+                && node
+                    .element()
+                    .is_some_and(|(_, _, attrs)| has(attrs, "press") || follows_href(attrs))
+        })
+}
+
+fn follows_href(attrs: &[Attr]) -> bool {
+    attrs
+        .iter()
+        .rev()
+        .find(|attr| attr.name == "href")
+        .is_some_and(|attr| {
+            literals(&attr.value).is_none_or(|values| values.iter().any(|s| !s.is_empty()))
+        })
+}
+
 /// The first part of a readout that the bar does not draw, and why: it holds
 /// words, symbols, dots and boxes, and one `progress`; nothing that presses,
 /// no field, no picture.
-pub(super) fn readout_part(readout: Visit<'_>) -> Option<(Span, String)> {
-    fn walk(node: Visit<'_>, spinners: &mut usize) -> Option<(Span, String)> {
+pub(super) fn readout_part(readout: Visit<'_>, may_hide_or_keep: bool) -> Option<(Span, String)> {
+    const INTERACTIVE: &str = "a text that presses or follows a link";
+    fn walk(node: Visit<'_>, check_links: bool, spinners: &mut usize) -> Option<(Span, String)> {
+        let check_links = check_links && !hidden_visibility(node);
         for k in node.children() {
             let what = match (part(k), k.element()) {
                 (Part::Hidden | Part::Doubt, _) => continue,
+                (Part::Text, _) if check_links && interactive_text(k) => INTERACTIVE.to_string(),
                 (Part::Text, _) => continue,
-                (Part::Box, _) => match walk(k, spinners) {
+                (Part::Box, _) => match walk(k, check_links, spinners) {
                     Some(found) => return Some(found),
                     None => continue,
                 },
@@ -285,5 +383,13 @@ pub(super) fn readout_part(readout: Visit<'_>) -> Option<(Span, String)> {
         }
         None
     }
-    walk(readout, &mut 0)
+    if !may_hide_or_keep
+        && readout
+            .element()
+            .is_some_and(|(tag, _, _)| lowers_to_text(tag))
+        && interactive_text(readout)
+    {
+        return Some((readout.span(), INTERACTIVE.into()));
+    }
+    walk(readout, !may_hide_or_keep, &mut 0)
 }

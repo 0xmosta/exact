@@ -169,9 +169,9 @@ fn a_header_button_that_presses_nothing_is_named() {
         ),
         "{says}"
     );
-    assert!(says.contains("give it `role=\"status\"`"), "{says}");
     assert!(
-        says.contains("say `navigationBar=\"none\"` on the route's element and draw the row yourself (docs/recipes/chat-header.md"),
+        says.contains("give a status `role=\"status\"`")
+            && says.contains("say `navigationBar=\"none\"` on the route's element"),
         "{says}"
     );
     // A disabled one is UIKit's disabled bar item, shown dimmed: no warning.
@@ -272,7 +272,7 @@ fn a_header_of_buttons_alone_is_the_bar_and_one_with_a_text_is_named() {
 }
 
 /// LLP 1141.004 D5, `header-item-left-out`: for each target the app ships
-/// whose bar has no place for an element iOS hosts, that element, named with
+/// whose bar has no place for a header element, that element, named with
 /// the targets, in source order; information, not a problem.
 #[test]
 fn a_header_element_a_targets_bar_has_no_place_for_is_named() {
@@ -306,13 +306,16 @@ fn a_header_element_a_targets_bar_has_no_place_for_is_named() {
     assert_eq!(both.len(), 3, "{both:?}");
     assert!(
         both[0].starts_with("this readout")
+            && both[0].contains("is a bar item on iOS, drawn as written")
             && both[0].contains("android")
             && !both[0].contains("macos"),
         "{}",
         both[0]
     );
     assert!(
-        both[1].starts_with("this `progress`") && both[1].contains("android"),
+        both[1].starts_with(
+            "this `progress` in this route's `header` has no place in the bar on android"
+        ) && both[1].contains(", and it is left out"),
         "{}",
         both[1]
     );
@@ -499,7 +502,7 @@ fn a_header_element_a_targets_bar_has_no_place_for_is_named() {
     ));
 }
 
-fn warned_header(
+pub(crate) fn warned_header(
     name: &str,
     targets: &str,
     root_attrs: &str,
@@ -515,13 +518,17 @@ fn warned_header(
     )
     .unwrap();
     let source = format!(
-        "style AvatarBox\n  width=32\n  height=32\n  border-radius=16\n  background-color=\"-exact-fill\"\nstyle Gone\n  display=\"none\"\nroutes nav\n  home \"/\"\ncomponent App\n  state on = true\n  state more = false\n  action go\n    more = !more\n  view\n    main navigationKey=`${{top(nav).id}}`{root_attrs}\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n          header{header_attrs}\n{header}          text \"Body\"\n"
+        "style AvatarBox\n  width=32\n  height=32\n  border-radius=16\n  background-color=\"-exact-fill\"\nstyle Gone\n  display=\"none\"\nstyle Kept\n  appearance=\"none\"\nroutes nav\n  home \"/\"\ncomponent App\n  state on = true\n  state more = false\n  action go\n    more = !more\n  view\n    main navigationKey=`${{top(nav).id}}`{root_attrs}\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}`\n          header{header_attrs}\n{header}          text \"Body\"\ncomponent CarHeading\n  view\n    text \"Car\" role=\"heading\"\n"
     );
     std::fs::write(dir.join("app.contract"), source).unwrap();
     contract::compile_path_all_warned(&dir.at("app.contract"), false)
 }
 
-fn compile_header(name: &str, targets: &str, header: &str) -> (Vec<String>, Vec<(String, String)>) {
+pub(crate) fn compile_header(
+    name: &str,
+    targets: &str,
+    header: &str,
+) -> (Vec<String>, Vec<(String, String)>) {
     header_diagnostics(name, warned_header(name, targets, "", "", header))
 }
 
@@ -1204,7 +1211,7 @@ fn ios_badges_draw_the_boxes_corners_and_choose_one_part() {
     }
 }
 
-fn indent_header(parts: &str, spaces: usize) -> String {
+pub(crate) fn indent_header(parts: &str, spaces: usize) -> String {
     parts
         .split('|')
         .map(|line| format!("{:spaces$}{line}\n", ""))
@@ -1377,7 +1384,7 @@ fn an_element_the_ios_bar_has_no_place_for_is_refused() {
         ("spinner", format!("{heading}            progress\n"), "this `progress`"),
         ("picture", format!("{heading}            image \"https://example.com/logo.png\" width=20 height=20\n"), "this `image`"),
         ("switch", format!("{heading}            input type=\"checkbox\" role=\"switch\" checked=true aria-label=\"Live\"\n"), "this `input`"),
-        ("dot", format!("{heading}            button press=go aria-label=\"Live\"\n              column width=6 height=6 background-color=\"#0a0\"\n              text \"Live\"\n"), "this button, whose face holds more than one symbol and one text"),
+        ("dot", format!("{heading}            button press=go aria-label=\"Live\"\n              column width=6 height=6 background-color=\"#0a0\"\n              text \"Live\"\n"), "this button, whose face holds a badge and no symbol"),
         ("ink", format!("{heading}            button press=go\n              text \"Stop\" color=\"-exact-system-red\"\n"), "this button, whose face writes on its text more than where it sits"),
         ("symbol ink", format!("{heading}            button press=go aria-label=\"Stop\"\n              image \"symbol:stop\" color=\"-exact-system-red\"\n"), "this button, whose face writes on its symbol more than where it sits, `font-size`, `font-weight` or its accessible name (write `color` on the button)"),
         ("bordered", format!("{heading}            button press=go aria-label=\"Me\"\n              column width=32 height=32 background-color=\"#e3e3fe\" border=\"1px solid #000\"\n                text \"AB\"\n"), "this button, whose face is a badge whose box writes more"),

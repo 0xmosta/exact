@@ -3209,7 +3209,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | a `dialog` of that kind whose first child is a `header` of one heading, the text after it and buttons | a sheet in a navigation controller, as a hand-built form sheet is (LLP 1141.004 D6): the heading the bar's title (large at `aria-level=1`), the text after it the subtitle, its buttons before the heading leading and those after it trailing, a `buttonStyle="filled"` one prominent; a button that only closes the dialog (`commandfor` naming it, `command="close"`) is an item, its Cancel. A header that also holds a search field, a tablist, a readout or anything the bar has no item for stays in the dialog as written |
 | `role="tablist"`: each tab a symbol over a label / one text or image | `UITabBar` / `UISegmentedControl`, the tablist at least its native height unless `min-height` says otherwise (LLP 1059) |
 | `role="radiogroup"` of `button role="radio" aria-checked=…`, each one text or image (a value chosen from a few) | `UISegmentedControl`, as a tablist's; never a tab bar (LLP 1116.004 D5.2). Android draws Material's segmented buttons (two or more radios: equal shares of the row, the checked one filled with a check), and the Linux desktop and Windows the web's track with the checked radio raised on it. Keys of your own design: a radio that paints itself (its own background, border or radius, LLP 1104 D2), or `appearance="none"` on the `radiogroup`, keeps its buttons as you paint them; on the web, iOS, the Mac and the painted hosts (Linux, Windows and Android’s reader), the group keeps one Tab stop (the checked eligible radio, else the first) and arrow keys that press the next or previous eligible radio (Left and Right swapped right to left); on tvOS the focus engine moves between them |
-| a route whose first child is a `header` holding one heading (`text role="heading"`; an `aria-level` alone is not one), a text after it and its buttons | the navigation bar; a level-1 heading (`aria-level=1`) is a large title, in a sheet too, and any other level an inline one; the text after it the subtitle |
+| a route whose first child is a `header` holding one heading (`text role="heading"`; an `aria-level` alone is not one), a text after it and its buttons | the navigation bar. A level-1 heading (`aria-level=1`) is a large title, in a sheet too. Other levels give an inline title. The first text after the heading in the title's group is the subtitle ("Tabs and stacks") |
 | a readout of that header, outside a box around the heading (`role="status"`: words, symbols, dots and one `progress`) | an item on its side of the heading: `UIBarButtonItem(customView:)` holding the element's own views, laid out as written and live (LLP 1141.004), in the bar's type and ink where it says none, with no glass (`backgroundMaterial` its own) and in UIKit's "⋯" menu its name, dimmed. Any other element there (a spinner or a picture alone, a second text with words, a switch) fails the build of an app that ships iOS (`lower-header-item`), naming the repair. Android's top app bar and tvOS's bar leave a readout out, and the Mac draws the header in the page for one holding a spinner (warning `header-item-left-out` for the targets an app ships); an automatic size at most a third of the bar wide and 44 points high; desktop Linux and the web draw the header as written |
 | a route whose first child is a `header` holding buttons and no heading (readouts, a search field, a tablist and plain boxes around them too, nothing else) | the navigation bar with no title, its buttons trailing and the root's `navigationBack` control leading; a text or an image in it keeps the whole header in the page (`lower-header-no-bar`) |
 | a pushed route with no such `header` | a bar holding the system Back button alone (LLP 1115.000 D5.2) |
@@ -3350,10 +3350,13 @@ heading itself (UIKit draws U+200B alone as quotation marks), and drop the colou
 the words arrive. Before iOS 26 a route pushed over it with no back control of its own
 shows that title on its Back button.
 
-The bar shows a header's heading, the first text after it (its subtitle), one search
-field, one tablist and its buttons, and each other element as an item of its own, drawn
-as written; of a box around the heading it shows only the title. A
-menu or `dialog` written in the header is its opener's, as on the web, not bar buttons.
+The bar shows the title, one search field, one tablist, buttons and readouts.
+From a box around the heading, it shows the title (the heading, symbols beside it in
+its own row, the first text after it in the title's group and an avatar before it)
+and the box's buttons and readouts. A readout (`role="status"`) is the only item drawn
+as written. An unsupported element outside the heading's box fails the build of an
+app that ships iOS (`lower-header-item`). A menu or `dialog` written in the header
+is its opener's, as on the web, not bar buttons.
 On iOS the search field scrolls away with the content while it is empty, as UIKit's
 does; `position="sticky" top=0` on the `input` keeps it in view (React Navigation's
 `hideWhenScrolling={false}`). The route's scroller runs under the bars wherever its
@@ -4073,8 +4076,9 @@ restart, start another drive on the same `--storage`. See [host commands](contra
   An authored result link can `open` a detail directly from the list visit. On web and
   macOS the results child stays in the authored layout. See LLP 1127.000.
 - A header's buttons that press, and its disabled ones (dimmed, as UIKit's), are bar
-  items; any other element is an item drawn as written ("Tabs and stacks"). Inside a box
-  around the heading, what the title does not show is hidden on iOS
+  items. A readout (`role="status"`) is the only item drawn as written. An unsupported
+  element outside the heading's box fails the build of an app that ships iOS
+  (`lower-header-item`). Inside that box, what the title does not show is hidden on iOS
   (`lower-header-unplaced`).
 
 ### A horizontal strip in a sheet
@@ -5069,7 +5073,14 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   an image, the text is its title in the bar's type. With both, UIKit draws only the
   image and the text supplies the spoken name. VoiceOver uses the button's own name or
   names it from its content, including a symbol's `aria-label` or `alt` and a badge
-  picture's `alt`. Write its colour on the
+  picture's `alt`. A symbol button may also hold one badge as a direct child, a
+  filled box that is empty (a dot) or holds one text (a count). The box writes its fill,
+  `color`, corners, size, position and layout. Its text writes `color`, `font-size` and
+  `font-weight`. UIKit draws the badge in its own shape and type (`UIBarButtonItem.badge`
+  on iOS 26 and later) with the box's fill and the text's `color`, falling back to the
+  box's `color` when the text writes none. A custom button named from its content speaks
+  the count. Before iOS 26 the bar draws a badge only onto a symbol, so the compiler
+  refuses a badge beside a title alone. Write the item's colour on the
   button (`color`, the item's tint), and on a native button its `font-size` or
   `font-weight` (`buttonStyle="glass" font-size=12` is a small "● Clock" chip, its glass
   fitting the words). The button's own fill, border and padding give way to the bar's
@@ -5082,20 +5093,27 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   badge sits in a glass capsule of its own. A picture (`image url`, an avatar's photo)
   fills the box by its `object-fit`, clipped to its corners; until it loads the face is
   the box's fill. Leave the font unsaid for an ordinary Edit or Done.
-- A readout (`role="status"`) of words, symbols, dots and one `progress`, holding nothing
-  that presses, is an item on its side of the heading: its own views in a custom view,
+- A readout (`role="status"`) of words, symbols, dots and one `progress` is an item
+  on its side of the heading: its own views in a custom view,
   laid out as written and following the state in place, so its `progress` turns there
   (LLP 1141.004 D3). It sits on the bar with no glass; `backgroundMaterial` written on it
   is drawn as its own. VoiceOver speaks a change of it, its texts are never the subtitle,
   and where the bar is too narrow UIKit's "⋯" menu lists it by its accessible name,
   dimmed (give it an `aria-label`). (A `button disabled=true` is a dimmed bar item,
   UIKit's disabled one, which VoiceOver reads as a button that cannot be pressed, not as
-  a status.) A row after the heading that is a symbol and words is the subtitle; one
-  that changes says `role="status"` to be a readout.
+  a status.) The compiler refuses a button in a readout or a text that presses or
+  follows a link, itself or in a run. A row after the heading that is a symbol and
+  words is the subtitle; one that changes says `role="status"` to be a readout.
 - **The iOS bar holds a closed set, and the compiler refuses the rest.** In an app that
   ships iOS, a route's `header` that is the bar holds its heading and uses the first text
-  with words after it as the subtitle, in a plain box or not. A line of symbols and words
-  can also be the subtitle. The bar also holds an avatar before an inline heading
+  with words after it inside the title's group as the subtitle. The group is the
+  pressable around the heading, else the outermost box around it holding no button,
+  readout, search field or tablist, else the header. A line of symbols and words
+  can also be the subtitle inside that group. The compiler refuses a text with words
+  after the heading and outside that group, or warns when a wider box around the
+  heading still holds it.
+  A subtitle that presses or follows a link, itself or in a run, is refused.
+  The bar also holds an avatar before an inline heading
   (`aria-level=2`) in a wrapper box around the heading (UIKit's public
   `UINavigationItem` API has no picture beside an expanded `aria-level=1` large title —
   put a brand mark below the `header` in the scrollable page
