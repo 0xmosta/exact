@@ -654,6 +654,44 @@ final class TextRasterIOSTests: XCTestCase {
         XCTAssertEqual(render(boxed), render(boxedRef), "boxDrawn paragraph shows only 8.30% with no stale 8.90% overlap")
     }
 
+    /// A batch that resizes a visible paragraph's box paints it for the batch's frame (`paintVisibleText` once a frame
+    /// moved, #2471), as UIKit draws a label's new size in the commit that sets it: the frame never shows the old pixels
+    /// stretched into the new box.
+    func testAParagraphABatchResizesIsPaintedBeforeTheCommit() throws {
+        let session = ExactApp.shared.makeSession(label: "text-batch-resize")
+        defer {
+            session.destroy()
+            RegionTextExecutor.queue.isSuspended = false
+            window?.isHidden = true
+        }
+        let p = session.presenter
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        // Hold workers so only painting during the batch can supply pixels.
+        RegionTextExecutor.queue.isSuspended = true
+        p.textRasters.dropKept()
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "text",
+             "props": ["text": "Why a magazine measures first and draws second"], "style": ["font_size": 16.0]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 16.0, "y": 40.0, "w": 360.0, "h": 30.0],
+        ]))
+        let node = try XCTUnwrap(p.views[2])
+        let first = try XCTUnwrap(node.textRasterKey, "the new paragraph is painted in its batch")
+        p.apply(wireBatch([
+            ["op": "frame", "id": 2, "x": 16.0, "y": 40.0, "w": 200.0, "h": 60.0],
+        ]))
+        let resized = try XCTUnwrap(node.textRasterKey, "the resized paragraph is painted in its batch")
+        XCTAssertNotEqual(resized.size, first.size)
+        XCTAssertEqual(resized.size, node.paragraphBox().size)
+        XCTAssertTrue(node.textRasterReady)
+    }
+
     /// #2471: when a batch moves a scroll offset (such as a following list shifting
     /// to its measured end) or moves frames while `applying`, previously offscreen
     /// paragraphs newly inside the viewport must paint before the frame commits.
