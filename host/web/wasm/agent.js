@@ -252,7 +252,7 @@ export function agentInputReady() {
     return Promise.resolve();
   }
   return loadOnce(host, "agentInputLoading", () => loadAfterPaint("./agent-input.js", "agentInput").then((helpers) => {
-    ({guestOutline: host.guestOutline, guestTap: host.guestTap, guestType: host.guestType, reveal: host.reveal, backButton: host.backButton, viewBox: host.viewBox, textBaseline: host.textBaseline, layoutBoxes: host.layoutBoxes, scrollRange: host.scrollRange, selectAll: host.selectAll, typeControl: host.typeControl, glidesSettled: host.glidesSettled, scrollsSeen: host.scrollsSeen} = helpers);
+    ({guestOutline: host.guestOutline, guestTap: host.guestTap, guestType: host.guestType, reveal: host.reveal, backButton: host.backButton, viewBox: host.viewBox, textBaseline: host.textBaseline, layoutBoxes: host.layoutBoxes, scrollRange: host.scrollRange, selectAll: host.selectAll, typeControl: host.typeControl, typeRefusal: host.typeRefusal, glidesSettled: host.glidesSettled, scrollsSeen: host.scrollsSeen} = helpers);
     helpers.watchGlides?.();
     // a scroller gliding on its own holds `clock settle` (agent-input.js)
   }));
@@ -631,7 +631,7 @@ function agentReply(request) {
             ...batch.error ? { error: batch.error } : {}
           };
         }
-        return typedControl(frame) && request.key == null ? host.typeControl(frame, request, inertAncestor, settleValue) : frame instanceof HTMLIFrameElement ? host.guestType(frame, request) : { guest: false };
+        return typedControl(frame) && request.key == null ? host.typeControl(frame, request, inertAncestor, settleValue) : host.typeRefusal(frame, request, inertAncestor) ?? (frame instanceof HTMLIFrameElement ? host.guestType(frame, request) : { guest: false });
       }
       case "clock": // then the offset at the new virtual date, in case it crossed a DST change (LLP 1069.007 D2)
       return clock(request).then((r) => {
