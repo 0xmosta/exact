@@ -727,8 +727,9 @@ function inputFixture() {
   const el = { dataset: {}, inert: false, disabled: false, isConnected: true,
     addEventListener(kind, fn) { const list = listeners.get(kind) ?? []; list.push(fn); listeners.set(kind, list); },
     closest() { return this.disabled ? this : null; }, matches: () => false, contains: () => true, setPointerCapture(id) { captured.push(id); } };
-  const buttons = [];
-  const querySelectorAll = selector => selector === 'button[aria-keyshortcuts]' ? buttons : [];
+  const buttons = [], topLayer = [];
+  // The shortcut buttons, and the document's top layer as `modalLayers` asks for it (navigation/layers.js).
+  const querySelectorAll = selector => selector === 'button[aria-keyshortcuts]' ? buttons : selector === 'dialog:modal,:popover-open' ? topLayer : [];
   // `page` is a built document being adopted (LLP 1048.000 D6); this page was not built.
   const f = vm.createContext({ exact: {}, inputReady: false, inputHandlers: null, page: null,
     views: new Map([[7, el]]), retiredViews: new WeakSet(), frames, sent, captured, el,
@@ -766,7 +767,7 @@ function inputFixture() {
       preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; },
       stopImmediatePropagation() { this.stopped = true; }, ...extra };
   }
-  return { f, el, buttons, frames, sent, captured, windowListeners, documentListeners,
+  return { f, el, buttons, topLayer, frames, sent, captured, windowListeners, documentListeners,
     // Capture reaches the window, then the document; an outside event skips this node's listeners.
     outside(kind, extra) { const e = event(extra); for (const fn of [...windowListeners.get(kind) ?? [], ...documentListeners.get(kind) ?? []]) fn(e); return e; },
     load() {
@@ -890,9 +891,9 @@ test('moved keyboard shortcuts preserve modifiers, readiness, repeat and modal g
     expect(h.key(extra).prevented).toBe(false);
   }
   h.f.inputReady = false; expect(h.key().prevented).toBe(false); h.f.inputReady = true;
-  h.f.document.activeElement.closest = () => ({ contains: () => false });
+  h.topLayer.push({ matches: selector => selector === 'dialog:modal', contains: () => false });
   expect(h.key().prevented).toBe(false);
-  h.f.document.activeElement.closest = () => null;
+  h.topLayer.pop();
   button.inert = true; expect(h.key().prevented).toBe(false); button.inert = false;
   button.disabled = true; expect(h.key().prevented).toBe(true); button.disabled = false;
   expect(clicks).toBe(1);

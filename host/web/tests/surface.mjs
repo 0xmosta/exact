@@ -53,6 +53,7 @@ export async function fixture(options = {}) {
     const retiredViews = new WeakSet(), followedScrolls = new Map(), pendingScrolls = new Map();
     const listSelection = null, syncLists = () => {}, collections = {commit() {}, restyled() {}}, motion = {style(id, text) { const el = views.get(id); if (el) el.style.cssText = text; }, destroy() {}}, arrange={destroy() {}}, presence = {live: null};
     const root = {}, log = () => {}, navigation = {project() {}}, inputReady = false, agentKeepsStore = false;
+    let headOp = null, headTitle, headAddress; const pageSaid = () => [];
     const prepareContexts = () => {}, runFocusCommands = () => {}, inertAncestor = () => false, refreshSymbols = () => {}, focusAutofocus = () => {}, inputHandlers = null, positionContexts = () => {}, markScrollDocument = () => {};
     const viewFor = (_, id) => views.get(id), noteFit = () => {}, noteSymbolEffect = () => {};
     const host = { timelinesMoved, listSelection, inputReady, inputHandlers };

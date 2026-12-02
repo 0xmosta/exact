@@ -134,7 +134,7 @@ const wasmProperties = `
 const root = document.getElementById('root'), host = { fragmentTurn: 0 }, presence = {}, views = new Map([[1, document.getElementById('port')]]);
 const retiredViews = new WeakSet(), followedScrolls = new Map(), pendingScrolls = new Map(), lists = new WeakSet();
 const agentMode = false, agentKeepsStore = false, log = () => {};
-const prepareContexts = log, syncMedia = log, refreshSymbols = log, syncLists = log, focusAutofocus = log, positionContexts = log, markScrollDocument = log;
+const prepareContexts = log, syncMedia = log, syncMarkup = log, refreshSymbols = log, syncLists = log, focusAutofocus = log, positionContexts = log, markScrollDocument = log;
 const collections = { restyled: log }, navigation = { project: log, apply: op => history.replaceState({ exact: op.top, id: op.top, url: op.url }, '') };
 const loadAfterPaint = () => import('/fragment.js');
 let headOp = null, headTitle, headAddress; const pageSaid = () => [];

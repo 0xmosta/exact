@@ -339,15 +339,17 @@ test('a carried restart keeps focus at its place and autofocuses nothing',()=>{
 test('declared shortcuts support named keys and leave text input and composition with editors',()=>{
   const previous={document:globalThis.document,getComputedStyle:globalThis.getComputedStyle,MutationObserver:globalThis.MutationObserver,Element:globalThis.Element,matchMedia:globalThis.matchMedia};
   const handlers=new Map();
-  let chord='',presses=0,editing=false,inert=false,modal=null,shown=[],activates=false;
+  let chord='',presses=0,editing=false,inert=false,topLayer=[],shown=[],activates=false;
   // What the input glue reads as it starts that no chord here touches: its sheets' observers, hover, looks, the
   // page's last pointer.
   Object.assign(globalThis,{MutationObserver:class{observe(){}disconnect(){}takeRecords(){return [];}},Element:class{},matchMedia:()=>({matches:false,addEventListener(){}})});
   const button={isConnected:true,disabled:false,getClientRects:()=>[{}],getAttribute:()=>chord,click:()=>presses++};
   const root={addEventListener(){},querySelectorAll:s=>s.includes('aria-modal')?shown:[button],contains:()=>false};
-  const target={matches:s=>s.startsWith('button')?activates:editing,closest:()=>modal};
+  const target={matches:s=>s.startsWith('button')?activates:editing,closest:()=>null};
   // Every listener on the document hears the key, in order, as a browser's would.
-  globalThis.document={addEventListener:(name,handler)=>handlers.set(name,[...(handlers.get(name)??[]),handler]),activeElement:target,getElementById:id=>(id==='exact-snap'?{}:null),styleSheets:[],documentElement:{dataset:{}}};
+  globalThis.document={addEventListener:(name,handler)=>handlers.set(name,[...(handlers.get(name)??[]),handler]),
+    querySelectorAll:s=>s==='dialog:modal,:popover-open'?topLayer:[],activeElement:target,
+    getElementById:id=>(id==='exact-snap'?{}:null),styleSheets:[],documentElement:{dataset:{}}};
   globalThis.getComputedStyle=()=>({visibility:'visible'});
   const key=(key,mods={},extra={})=>{
     const event={key,metaKey:false,ctrlKey:false,altKey:false,shiftKey:false,...mods,...extra,
@@ -389,7 +391,8 @@ test('declared shortcuts support named keys and leave text input and composition
     expect(key('c',{}, {repeat:true}).prevented).toBe(true);expect(presses).toBe(remaining);
     button.disabled=true;expect(key('c').prevented).toBe(true);expect(presses).toBe(remaining);button.disabled=false;
     inert=true;expect(key('c').prevented).toBeUndefined();inert=false;
-    modal={contains:()=>false};expect(key('c').prevented).toBeUndefined();modal=null;
+    topLayer=[{matches:s=>s==='dialog:modal',contains:()=>false}];
+    expect(key('c').prevented).toBeUndefined();expect(presses).toBe(remaining);topLayer=[];
     // Gallery F22: a shown `aria-modal` view holds the shortcuts behind it; a hidden one holds none.
     shown=[{getClientRects:()=>[{}],contains:()=>false}];expect(key('c').prevented).toBeUndefined();
     shown=[{getClientRects:()=>[],contains:()=>false}];expect(key('c').prevented).toBe(true);shown=[];

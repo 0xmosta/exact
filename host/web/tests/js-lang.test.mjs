@@ -49,9 +49,7 @@ test('a chosen language commits atomically, persists, and initializes the next l
     const here = resolve(dir, `runtime-${boots++}`);
     mkdirSync(here);
     const real = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'chosen.js', 'shape.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'resource-inspection.js', 'held.js', 'uploads.js'];
-    stageRuntime(here, real);
-    const nav = resolve(here, 'navigation.js');
-    writeFileSync(nav, readFileSync(nav, 'utf8').replace('reportPlace = () => {}', 'reportPlace = () => "en-US\\0UTC\\0seed\\0en-US"'));
+    stageRuntime(here, real, { 'navigation.js': { reportPlace: '() => "en-US\\0UTC\\0seed\\0en-US"' } });
     const rt = await import(resolve(here, 'rt.js'));
     const choice = chooses ? await import(resolve(here, 'chosen.js')) : null;
     rt.strings([['en', false, { greeting: 'Hello' }], ['de', false, { greeting: 'Hallo' }], ['ar', true, { greeting: 'مرحبا' }]]);

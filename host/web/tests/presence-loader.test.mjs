@@ -7,6 +7,17 @@ import '../sound-glue.js';
 
 const runnerOutput = JSON.parse(readFileSync(new URL('./fixtures/output-freeze.json', import.meta.url), 'utf8'));
 const copy = value => structuredClone(value);
+const noop = () => {};
+// The loader reports a replay's exception through its log: fail the case with that message.
+const refuse = line => { throw new Error(line); };
+const commitSource = glueDeclarations(wasmSource, ['heldLinks', 'heldOutputs', 'applyBatch']);
+
+function batchCommit(host, apply = noop, presence = { hold: () => false }, letGo = noop) {
+  const bindings = { host, apply, presence, letGo, agentMode: false, navigation: { holdLink: () => null },
+    refitTexts: noop, playSymbolEffects: noop, flowBatch: noop, settleGeometry: noop,
+    motion: { commit: noop }, arrange: { commit: noop }, clocks: { sync: noop }, globalThis: { exact: {} } };
+  return new Function(...Object.keys(bindings), `${commitSource}; return applyBatch;`)(...Object.values(bindings));
+}
 
 function midiClock() {
   let time = 0;
@@ -29,18 +40,14 @@ function midiClock() {
   };
 }
 
-function heldCommit(host, holding = true, apply = () => {}) {
-  const held = [], noop = () => {};
+function heldCommit(host, holding = true, apply = noop) {
+  const held = [];
   host.page = { hold: batch => {
     if (!holding) return false;
     if (!held.includes(batch)) held.push(batch);
     return true;
   } };
-  const bindings = { host, presence: { hold: () => false }, navigation: { holdLink: () => null, project: noop },
-    letGo: noop, agentMode: false, apply, refitTexts: noop, playSymbolEffects: noop, flowBatch: noop,
-    motion: { commit: noop }, arrange: { commit: noop }, clocks: { sync: noop }, globalThis: { exact: {} } };
-  const source = readFileSync(new URL('../wasm/commit.js', import.meta.url), 'utf8');
-  const applyBatch = new Function(...Object.keys(bindings), `${glueDeclarations(source, ['heldLinks', 'heldOutputs', 'applyBatch'])}; return applyBatch;`)(...Object.values(bindings));
+  const applyBatch = batchCommit(host, apply);
   return { applyBatch, release() { holding = false; for (const batch of held) applyBatch(batch); } };
 }
 
@@ -64,22 +71,17 @@ function documentHolder() {
 
 function replayedCommit(host, holder, apply) {
   let applyBatch, release;
-  const noop = () => {};
   if (holder === 'document') {
     host.page = documentHolder();
     release = () => host.page.release(applyBatch);
   } else {
     let ready;
-    const presence = presenceLoader(() => new Promise(resolve => { ready = resolve; }), {}, batch => applyBatch(batch));
+    const presence = presenceLoader(() => new Promise(resolve => { ready = resolve; }), {}, batch => applyBatch(batch), refuse);
     release = async () => { ready(() => ({})); await presence.pending(); };
     host.page = { hold: () => false };
     host.presence = presence;
   }
-  const bindings = { host, presence: host.presence ?? { hold: () => false }, navigation: { holdLink: () => null, project: noop },
-    letGo: noop, agentMode: false, apply: batch => apply(batch, host), refitTexts: noop, playSymbolEffects: noop, flowBatch: noop,
-    motion: { commit: noop }, arrange: { commit: noop }, clocks: { sync: noop }, globalThis: { exact: {} } };
-  const source = readFileSync(new URL('../wasm/commit.js', import.meta.url), 'utf8');
-  applyBatch = new Function(...Object.keys(bindings), `${glueDeclarations(source, ['heldLinks', 'heldOutputs', 'applyBatch'])}; return applyBatch;`)(...Object.values(bindings));
+  applyBatch = batchCommit(host, batch => apply(batch, host), host.presence);
   return { applyBatch, release };
 }
 
@@ -305,15 +307,11 @@ test('a direct haptic in the held freeze commit is discarded', async () => {
 });
 
 test('the wasm grouped-sound batch keeps a timed end after its play, including across held batches', () => {
-  const source = readFileSync(new URL('../wasm/commit.js', import.meta.url), 'utf8');
   for (const held of [false, true]) for (const split of [false, true]) {
     let holding = held;
-    const received = [], noop = () => {};
+    const received = [];
     const host = { soundOut: { ops: ops => received.push(...ops) }, page: { hold: () => holding } };
-    const bindings = { host, presence: { hold: () => false }, navigation: { holdLink: () => null, project: noop },
-      letGo: noop, agentMode: false, apply: noop, refitTexts: noop, playSymbolEffects: noop, flowBatch: noop,
-      motion: { commit: noop }, arrange: { commit: noop }, clocks: { sync: noop }, globalThis: { exact: {} } };
-    const applyBatch = new Function(...Object.keys(bindings), `${glueDeclarations(source, ['heldLinks', 'heldOutputs', 'applyBatch'])}; return applyBatch;`)(...Object.values(bindings));
+    const applyBatch = batchCommit(host);
     // playSounds with two overlapping hits in one choke group, as take_sounds emits it.
     const ops = [{ op: 'play', id: 1, sound: 0, at: 0, gain: 1 }, { op: 'end', id: 1, at: 100 },
       { op: 'play', id: 2, sound: 0, at: 100, gain: 1 }];
@@ -329,7 +327,6 @@ test('the wasm grouped-sound batch keeps a timed end after its play, including a
 });
 
 test('the wasm freeze cancels streams and output before presence or page holds, without replaying old output', async () => {
-  const source = readFileSync(new URL('../wasm/commit.js', import.meta.url), 'utf8');
   for (const pageHold of [false, true]) {
     for (const loaded of [false, true]) {
       const active = new Set([7]), forgettable = new Map(), controller = new AbortController();
@@ -356,12 +353,8 @@ test('the wasm freeze cancels streams and output before presence or page holds, 
         soundModule: new Promise(resolve => { readySound = resolve; }), midiModule: new Promise(resolve => { readyMidi = resolve; }),
         soundOut: loaded ? soundOut : null, midiOut: loaded ? midiOut : null };
       const held = [], presented = [];
-      const presence = presenceLoader(() => new Promise(resolve => { ready = resolve; }), {}, batch => applyBatch(batch));
-      const noop = () => {};
-      const bindings = { presence, host, navigation: { holdLink: () => null, project: noop }, letGo, agentMode: false,
-        apply: batch => { presented.push(batch); return batch.timers; }, refitTexts: noop, playSymbolEffects: noop, flowBatch: noop,
-        motion: { commit: noop }, arrange: { commit: noop }, clocks: { sync: noop }, globalThis: { exact: {} } };
-      const applyBatch = new Function(...Object.keys(bindings), `${glueDeclarations(source, ['heldLinks', 'heldOutputs', 'applyBatch'])}; return applyBatch;`)(...Object.values(bindings));
+      const presence = presenceLoader(() => new Promise(resolve => { ready = resolve; }), {}, batch => applyBatch(batch), refuse);
+      const applyBatch = batchCommit(host, batch => { presented.push(batch); return batch.timers; }, presence, letGo);
       const scheduled = { ops: [{ op: 'exit', id: 1 },
         { op: 'sound', ops: [{ op: 'play', id: 1, at: 100 }, { op: 'end', id: 1, at: 200 }, { op: 'haptic', id: 2 }] },
         { op: 'midi', ops: [{ op: 'send', id: 3, data: [0x90, 60, 100] }] }], timers: false, clock: 0 };

@@ -25,7 +25,7 @@ function normalized(spec) {
 test('module-glue prepare accepts normalized formatting and exact-only grants', async () => {
   const set = createGrantSet(structuredClone(normalized('net.fetch https://api.example\nauth.session https://login.example')));
   const formatted = '\u0085net.fetch https://api.example\n\n\u0085auth.session https://login.example\u0085';
-  const win = { Error, SyntaxError, Function, Promise, structuredClone, crypto: { subtle: {} }, indexedDB: null, addEventListener() {},
+  const win = { Error, SyntaxError, Object, Function, Promise, structuredClone, crypto: { subtle: {} }, indexedDB: null, addEventListener() {},
     exact: { abi: 1, appId: 'test.module', grants: formatted, answer() {} }, __exact_install_storage() {}, __exact_has_overlay: () => '0',
     document: { createElement: () => ({}), head: { append() {} } } };
   const frame = { hidden: false, contentWindow: win, setAttribute() {}, remove() {} };

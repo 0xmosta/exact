@@ -3,7 +3,7 @@
 import { wasmSource, glueDeclarations } from './tests/glue-fixture.mjs';
 import vm from 'node:vm';
 import { focusController } from './navigation/focus.js';
-import { placeReporter, timeReporter, launchLocation } from './navigation/environment.js';
+import { placeReporter, timeReporter, launchLocation, shortcutKeyboard } from './navigation/environment.js';
 import { backButton } from './input-glue.js';
 import { viewBox, layoutBoxes, scrollRange } from './agent-input.js';
 
@@ -76,6 +76,8 @@ export function fixture(agentMode = true) {
     preferences: () => '{}', localAssetURL: source => source, pageFacts: { read: () => ({ 'screen-reader': 'unknown' }), screenReaderCode: () => 0 } /* `globalThis.exact` exposes it (LLP 1139.003 D2) */, sizes: new Set(), mediaAttached: (deadline, set = context.mediaAttaching) => Promise.all(set).then(() => true) /* glue.js's, unbounded */,
     launchLocation: () => launchLocation(context), // the launch path less the drive's facts (feed F16)
     launchVisits: () => [],
+    // An empty navigator keeps a fixture given none from reading the test process's keyboard platform.
+    shortcutKeyboard: () => shortcutKeyboard(context.navigator ?? {}),
   });
   context.host = context;
   context.mutation = Promise.resolve();

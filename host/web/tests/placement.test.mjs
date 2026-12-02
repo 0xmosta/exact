@@ -9,8 +9,8 @@ import {engineTests} from '../../../scripts/coverage.mjs';
 import {decodePng} from '../../../scripts/png.mjs';
 
 const engineTest = await engineTests(['chromium', 'firefox', 'webkit']);
-const placementSource = glueDeclarations(hostFixtureFile(process.env.E2B_GPU_SOURCE || new URL('../gpu-glue.js', import.meta.url), 'utf8'),
-  ['childFrames', 'PLACEMENT_OPACITY', 'placementStyle', 'placementOpacity', 'restoreChild', 'supplyChildren', 'clipPath', 'placeChildren', 'beforeStyle', 'afterStyle']);
+const styleHooks = glueDeclarations(hostFixtureFile(process.env.E2B_GPU_SOURCE || new URL('../gpu-glue.js', import.meta.url), 'utf8'),
+  ['supplyChildren', 'placeChildren', 'beforeStyle', 'afterStyle']);
 const childrenCase = glueCase(wasmSource, 'children');
 
 // The production placement code over a canvas host in a page: `child()` adds a 40px red label, `layout()` supplies
@@ -39,7 +39,8 @@ async function browserPlacement(engine, run) {
   try {
     const page = await browser.newPage({viewport:{width:400,height:100}});
     await page.goto(server.url.href);
-    await page.evaluate(({source, childrenCase}) => {
+    await page.evaluate(async ({styleHooks, childrenCase}) => {
+      const {placementStyle, restoreChild, supplyChildren, placeChildren} = await import('/gpu-children.js');
       const host = window.host = document.getElementById('exact-root');
       const entry = {host,el:host.querySelector('canvas'),id:1};
       window.factor = .25; window.outcome = 1;
@@ -48,9 +49,12 @@ async function browserPlacement(engine, run) {
         gpu_placement:(_,i,out)=>{out.set([1,0,10+i*50,0,1,10,0,0,1,-1]);return window.outcome;},
         gpu_placement_opacity:()=>window.factor,
       };
-      const placement = new Function('gpu', 'surfaces', source + ';return {supplyChildren,placeChildren,placementStyle,beforeStyle,afterStyle};')(gpu, new Map([[entry.id, entry]]));
-      (globalThis.exact ??= {}).gpu = placement;
-      document.head.append(Object.assign(document.createElement('style'), {textContent:placement.placementStyle}));
+      const placement = (globalThis.exact ??= {}).gpu = new Function('gpu', 'surfaces', 'restoreChild', 'supplySurfaceChildren', 'placeSurfaceChildren', `
+        const trapped = () => false, recoveryBusy = () => false, terminalDevice = false;
+        ${styleHooks}
+        return {supplyChildren, placeChildren, beforeStyle, afterStyle};
+      `)(gpu, new Map([[entry.id, entry]]), restoreChild, supplyChildren, placeChildren);
+      document.head.append(Object.assign(document.createElement('style'), {textContent:placementStyle}));
       window.layout = () => {placement.supplyChildren(entry);placement.placeChildren(entry);};
       window.child = (tag = 'div', cls = '') => {
         const el = document.createElement(tag);
@@ -66,7 +70,7 @@ async function browserPlacement(engine, run) {
       // The wasm glue's `children` operation (wasm/commit.js) setting the host's children to `labels`.
       const apply = new Function('op', 'viewFor', 'lists', 'listItem', 'settleValue', `switch (op.op) { ${childrenCase} }`);
       window.setChildren = labels => apply({op:'children',id:0,ids:labels.map((_,i)=>i+1)}, (_,id)=>[host,...labels][id], new Set(), el=>el, ()=>{});
-    }, {source:placementSource, childrenCase});
+    }, {styleHooks, childrenCase});
     await run(page);
   } finally {await browser.close();server.stop(true);}
 }
@@ -322,7 +326,19 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }));
 }
 
-test('host-composited children use local homographies, depth order, explicit hiding and retirement', async()=>{
+function testHeadlessPlacement(name, run) {
+  test(name, async () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle');
+    globalThis.getComputedStyle = el => ({position: el.style.position ?? 'static'});
+    try { await run(); }
+    finally {
+      if (previous) Object.defineProperty(globalThis, 'getComputedStyle', previous);
+      else delete globalThis.getComputedStyle;
+    }
+  });
+}
+
+testHeadlessPlacement('host-composited children use local homographies, depth order, explicit hiding and retirement', async()=>{
   const f=await fixture(), host=f.create(1), frames=[];
   const child=(x,y,w,h)=>Object.assign(new f.Element('child'),{hasAttribute:()=>false,offsetLeft:x,offsetTop:y,offsetWidth:w,offsetHeight:h,inert:false});
   const hud=child(24,24,100,20), a=child(10,40,100,50), b=child(10,90,100,50);
@@ -348,7 +364,7 @@ test('host-composited children use local homographies, depth order, explicit hid
   host.children=[hud];f.exact.gpu.layout();assert.deepEqual(frames.at(-1),['count',1]);
 });
 
-for (const fail of [false,true]) test(`placement frames survive module replacement; failed=${fail}`, async()=>{
+for (const fail of [false,true]) testHeadlessPlacement(`placement frames survive module replacement; failed=${fail}`, async()=>{
   const frames=[];
   const f=await fixture({nextGpu:{
     gpu_children_mode:()=>fail ? 0 : 3,
@@ -368,7 +384,7 @@ for (const fail of [false,true]) test(`placement frames survive module replaceme
   else {await f.exact.gpu.swap(1);assert.deepEqual(frames,[[0,10,20,100,50]]);assert.notEqual(child.style.transform,before);}
 });
 
-test('paused placement survives authored style updates and restores latest styles', async()=>{
+testHeadlessPlacement('paused placement survives authored style updates and restores latest styles', async()=>{
   const f=await fixture(), host=f.create(1);
   const child=Object.assign(new f.Element('child'),{hasAttribute:()=>false,offsetLeft:10,offsetTop:20,offsetWidth:100,offsetHeight:50,inert:false});
   host.children=[child];let each=true, none=false;const counts=[];
@@ -408,7 +424,7 @@ test('draw hook inherits resize generation and advances on equal-paced callbacks
   assert.deepEqual(draws,[[0,0,1],[0,0,1],[0,0,2]]);
 });
 
-test('replacement without Placed restores the current authored style',async()=>{
+testHeadlessPlacement('replacement without Placed restores the current authored style',async()=>{
   const f=await fixture({nextGpu:{gpu_children_mode:()=>0,gpu_children_count:()=>{}}}),host=f.create(1);
   const child=Object.assign(new f.Element('child'),{hasAttribute:()=>false,offsetLeft:0,offsetTop:0,offsetWidth:100,offsetHeight:50,inert:false});
   child.style.transform='rotate(3deg)';host.children=[child];
@@ -439,7 +455,7 @@ test('Contract names follow reorder, rename, removal and module replacement', as
   assert.deepEqual(staged.at(-1).slice(0,2),[0,'sign']);
 });
 
-test('placement clip rows cut the child to the planes Linux clips its composite to', async()=>{
+testHeadlessPlacement('placement clip rows cut the child to the planes Linux clips its composite to', async()=>{
   const f=await fixture(), host=f.create(1);
   const child=Object.assign(new f.Element('child'),{hasAttribute:()=>false,offsetLeft:10,offsetTop:20,offsetWidth:100,offsetHeight:50,inert:false});
   host.children=[child];

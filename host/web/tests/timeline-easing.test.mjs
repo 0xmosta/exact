@@ -365,7 +365,10 @@ check('CSS-eased translate releases follow on the compositor and on the agent cl
 }, 60000);
 
 check('in Chrome, followers match timeline progress and stop when a consumer resolves elsewhere', async () => {
+  // The shell's sheet: motion-glue.js marks a consumer whose timeline is inactive and leaves stopping it to a rule there.
+  const shell = readFileSync(resolve(WEB, 'index.html'), 'utf8').split('<style>')[1].split('</style>')[0];
   const page = `<style>
+${shell}
 @keyframes fade { from { opacity: 1 } to { opacity: 0.2 } }
 @keyframes pulse { 0% { opacity: 0.1 } 40% { opacity: 0.9; animation-timing-function: ease-in } 100% { opacity: 0.3 } }
 </style><div id="root"></div>
