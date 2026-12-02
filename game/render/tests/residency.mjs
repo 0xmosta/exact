@@ -1,6 +1,7 @@
 // Renderer residency verification shared by the asset-backed game proofs.
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
+import { webHostFiles } from '../../../host/web-js/glue.mjs';
 export function checkSteadyResidency(world, check, say, host) {
   if (host === 'linux' && world.device !== true) {
     say('SKIP: no device — after-ready GPU residency');
@@ -34,6 +35,23 @@ export function bakedTexture(dir) {
     .filter(name => /^textures\/[0-9a-f]{16}\.tex$/.test(name));
   if (names.length !== 1) throw new Error(`${dir}: expected one baked model texture, found ${JSON.stringify(names)}`);
   return names[0];
+}
+
+/** The modules `gpu-glue.js` imports that no build ships, as URL paths (`/pace.js`), read from the SDK at
+ * `sdk`: the web build folds them into the glue. A proof whose probe names the glue's functions serves the
+ * glue's source, which asks for each of these, so the proof serves their source too. */
+export function foldedGlueModules(sdk) {
+  const shipped = webHostFiles(), folded = new Set(), parser = new Bun.Transpiler({loader:'js'});
+  const walk = file => {
+    for (const {kind, path} of parser.scanImports(readFileSync(resolve(sdk, 'host/web', file), 'utf8'))) {
+      const next = posix.join(posix.dirname(file), path);
+      if (kind !== 'import-statement' || next in shipped || folded.has('/' + next)) continue;
+      folded.add('/' + next);
+      walk(next);
+    }
+  };
+  walk('gpu-glue.js');
+  return folded;
 }
 
 /** `texture` is a name, or a function returning it once the bake has run. */

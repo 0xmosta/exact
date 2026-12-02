@@ -2,7 +2,7 @@
 import {checkSteadyResidency} from '../../render/tests/residency.mjs';
 import { proof, proofSDK } from '../../proof.mjs';
 import { crop, decodePng } from '../../../scripts/png.mjs';
-import {residencyProbe, checkResidency, checkTextureFamily, bakedTexture} from '../../render/tests/residency.mjs';
+import {residencyProbe, checkResidency, checkTextureFamily, bakedTexture, foldedGlueModules} from '../../render/tests/residency.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -43,15 +43,17 @@ export function foxScreenshotPixels(image, screen, reply, canvas) {
 
 export const proofData = ["logic/tests/tick60.json"];
 if (import.meta.main) await proof(import.meta, async ({pin, pinSave, open, check, equal, out, say, host}) => {
-  const probe = residencyProbe('fox.model',() => bakedTexture(import.meta.dir),'new.model');
+  const probe = residencyProbe('fox.model',() => bakedTexture(import.meta.dir),'new.model'), folded = host === 'web' && foldedGlueModules(proofSDK);
   const server = host === 'web' ? Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request) {
     const reply = await probe.fetch(request); if(reply) return reply;
     const path = probe.assetPath(new URL(request.url).pathname);
     const file = Bun.file(resolve(process.env.EXACT_WEB_DIST ?? resolve(import.meta.dir,'dist'),path==='/'?'index.html':path.slice(1)));
     const textureReply = await probe.textureResponse(path,file); if(textureReply) return textureReply;
-    // The probe names gpu-glue's own functions; the web build minifies them (af5dfdf4).
-    if(path==='/gpu-glue.js') return new Response(await Bun.file(resolve(proofSDK,'host/web/gpu-glue.js')).text()+probe.source,{headers:{'Content-Type':'text/javascript'}});
-    return new Response(file);
+    // The probe names gpu-glue's own functions; the web build minifies them (af5dfdf4). The glue's
+    // source asks for the modules that build folds into it, so theirs is served too.
+    const hostSource = Bun.file(resolve(proofSDK,'host/web',path.slice(1)));
+    if(path==='/gpu-glue.js') return new Response(await hostSource.text()+probe.source,{headers:{'Content-Type':'text/javascript'}});
+    return new Response(folded.has(path) ? hostSource : file);
   }}) : null;
   try {
   const start = async world => { const s = await open({...server && {url:`http://127.0.0.1:${server.port}/`},...world && {world}}); await s.tap('play'); return s; };

@@ -1,10 +1,10 @@
 {
   "ticks": {
-    "60": "0xfaca59677d1c344f",
-    "120": "0x5cd6ed3af60b820a"
+    "60": "0xf55964755bffa87d",
+    "120": "0x6af4f7f6c31485f5"
   },
   "saves": {
-    "continuation": "2f5338e02cda7774856ade2a3446cc997099420bd7e7c19f79daf46fafe1d343"
+    "continuation": "1f6da34eae73fc74d9b5ef454de19d2835d29f70739aa22e0d3edcc03c965424"
   },
   "hosts": [
     "linux",
@@ -18,10 +18,10 @@
   "profiles": [
     "gpu-dev"
   ],
-  "inputs": "5100280688172207d0d083b4e921134342e27b16f970be632a47115c50268183",
-  "sourceInputs": "3083079398d99f5a2fbb9a2e887b34b88d3a619545f67f29e56549eb9328c342",
+  "inputs": "8373a49025f5918030fbda5a9d9391080048de28f25296946b8c07cd2b559983",
+  "sourceInputs": "df509406ff86331cd91902611c5a0c586703cccca1d2ffd78ecc7e76e8069a66",
   "game": "skinned-fixture",
   "generated": "bun game/prove.mjs skinned-fixture --repin --hosts 'linux,web'",
-  "at": "1afbc5f64088fb9219aa2d56a54b27c296a536dd",
-  "reason": "EXSIM v8 (player: u8, pads) over EXGAME v6: continuation bytes change; tick hashes unchanged"
+  "at": "e0a04ff3fffb96e729b40a6adf79dbaa6446271d",
+  "reason": "Animator saves `started` and Blend saves `sampled` since 0d475914c: tick hashes and continuation bytes change; the tick-60 pose is unchanged"
 }

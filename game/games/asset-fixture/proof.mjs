@@ -2,13 +2,13 @@
 import {checkSteadyResidency} from '../../render/tests/residency.mjs';
 import { proof, proofSDK } from '../../proof.mjs';
 import { decodePng } from '../../../scripts/png.mjs';
-import {residencyProbe, checkResidency, checkTextureFamily, bakedTexture} from '../../render/tests/residency.mjs';
+import {residencyProbe, checkResidency, checkTextureFamily, bakedTexture, foldedGlueModules} from '../../render/tests/residency.mjs';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 if (import.meta.main) await proof(import.meta, async ({pin, pinSave, open,check,equal,out,say,host}) => {
   const web = host === 'web';
-  const residency = residencyProbe('crate.model',() => bakedTexture(import.meta.dir),'extra.model');
+  const residency = residencyProbe('crate.model',() => bakedTexture(import.meta.dir),'extra.model'), folded = web && foldedGlueModules(proofSDK);
   let gate, server, fail = false, lossDone;
   let textureRequests = 0;
   const next = () => {
@@ -93,6 +93,8 @@ if (import.meta.main) await proof(import.meta, async ({pin, pinSave, open,check,
 ` + await hostSource('gpu-glue.js');
       return new Response(source+residency.source,{headers:{'Content-Type':'text/javascript'}});
     }
+    // The glue's source asks for the modules the build folds into it.
+    if(folded.has(path)) return new Response(Bun.file(resolve(proofSDK, 'host/web', path.slice(1))));
     return await file.exists() ? new Response(file) : new Response('',{status:404});
   }});
   const options = server ? {url:`http://127.0.0.1:${server.port}/`} : {};
