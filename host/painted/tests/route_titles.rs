@@ -160,9 +160,19 @@ fn route_titles_keep_the_large_title_line() {
                     (height - expected).abs() < 0.02,
                     "{name} root {root}: {height} != {expected}"
                 );
-                p.hardware_key("Escape", "Escape", true, false);
-                p.hardware_key("Escape", "Escape", false, false);
+                // A manual popover leaves Escape to the page.
+                if name == "dialog" {
+                    p.hardware_key("Escape", "Escape", true, false);
+                    p.hardware_key("Escape", "Escape", false, false);
+                } else {
+                    p.tap(id(&p, "open-popover")).unwrap();
+                    p.run_commands(|| ());
+                }
                 p.frame();
+                assert!(
+                    p.rect_of(id(&p, name)).is_none(),
+                    "{name} is still open at root {root}"
+                );
             }
         }
         p.frame();
