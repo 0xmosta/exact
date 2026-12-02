@@ -126,7 +126,7 @@ final class ProfiledCoverageIOSTests: XCTestCase {
         let key = TextRasterKey(spec: node.paragraphSpec(), size: node.bounds.size, box: node.paragraphBox(), scale: 1)
         node.textRasterKey = key; node.textRasterReady = false
         node.showTextRaster(TextRasterImage(TextDrawing("HH", color: UIColor.red.cgColor, baseline: 15, frame: node.bounds), covered: node.bounds), for: key)
-        let box = try XCTUnwrap(node.specs?.rasterView)
+        let box = try XCTUnwrap(node.textView)
         presenter.apply(wireBatch([
             ["op": "create", "id": 2, "kind": "view"], ["op": "create", "id": 3, "kind": "view"],
             ["op": "children", "id": 1, "ids": [2, 3]]
@@ -167,11 +167,10 @@ final class ProfiledCoverageIOSTests: XCTestCase {
         presenter.textRasters.settleVisible(nodes)
         for node in nodes {
             let view = try XCTUnwrap(node.textRasterLayer?.delegate as? CoverageImageView)
-            let holder = try XCTUnwrap(node.specs?.rasterView)
-            XCTAssertTrue(holder.superview === node)
-            XCTAssertTrue(view.superview === holder.lines)
-            XCTAssertTrue(view.layer.superlayer === holder.lines.layer)
-            XCTAssertTrue(holder.layer === node.textBoxLayer)
+            // In the paragraph's own view, with no text box (LLP 1171 D7)
+            XCTAssertTrue(view.superview === node && view.layer.superlayer === node.layer)
+            XCTAssertTrue(node.textView === view)
+            XCTAssertNil(node.specs?.rasterView)
             let coverage = try XCTUnwrap(view.coverage)
             XCTAssertEqual(coverage.mask.bitsPerPixel, 8)
             XCTAssertEqual(coverage.color.alpha, 1)

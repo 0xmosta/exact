@@ -202,7 +202,7 @@ final class NodePool {
         let container = view.container
         func own(_ sub: UIView) -> Bool {
             sub === view.symbolView || sub === view.materialView || sub === view.clipBox || sub === view.glassGroupView || sub === view.glassSlot
-                || sub === view.specs?.rasterView || sub === view.boxExtension?.view
+                || sub === view.textView || sub === view.boxExtension?.view
         }
         if container !== view {
             guard view.subviews.allSatisfy({ own($0) || ($0 === container) }) else { return nil }

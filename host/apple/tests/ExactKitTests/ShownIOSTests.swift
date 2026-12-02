@@ -338,7 +338,7 @@ final class ShownIOSTests: XCTestCase {
             p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.3, "y": 0.0, "w": 300.0, "h": 100.0]]))
         }
         let text = try XCTUnwrap(p.views[3])
-        XCTAssertNotNil(text.textBoxLayer)
+        XCTAssertNotNil(text.textRasterLayer, "painted")
         XCTAssertEqual(moving(text.layer), [])
     }
 

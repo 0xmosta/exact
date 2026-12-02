@@ -196,6 +196,7 @@ extension NodeView {
         if v.effect != effect { v.effect = effect }
         if v.frame != bounds { v.frame = bounds }
         if isParagraph {
+            promoteTextToBox()
             if let view = specs?.rasterView, view.superview !== v.contentView { v.contentView.addSubview(view) }
         } else if v.contentView.backgroundColor != .white {
             v.contentView.backgroundColor = .white

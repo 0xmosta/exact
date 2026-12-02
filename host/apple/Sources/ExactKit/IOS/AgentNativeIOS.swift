@@ -426,8 +426,8 @@ extension Presenter {
         if let o = owner {
             let id = o.id
             if sub === o.symbolView { return ("glyph", id) }
-            // A paragraph's painted words (`NodeView.makeTextBox`).
-            if sub === o.specs?.rasterView { return ("text", id) }
+            // A paragraph's painted words (`NodeView.hostText`).
+            if sub === o.textView { return ("text", id) }
             if sub === o.materialView || sub === o.glassSlot || sub === o.glassGroupView || sub === o.vibrancyView { return ("material", id) }
             if sub === o.clipBox { return ("clip", id) }
             // A box's extension (LLP 1123 D13), whose own subviews are UIKit's

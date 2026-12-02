@@ -97,18 +97,18 @@ final class TextPlaceIOSTests: XCTestCase {
     func testATextsBoxIsOnThePixelGrid() throws {
         let (p, node) = try paragraph("text-box-grid", text: "Collections", box: [10.2, 3.1, 300, 30])
         let scale = try XCTUnwrap(node.textRasterKey).scale
-        let ink = try XCTUnwrap(node.textRasterLayer), box = try XCTUnwrap(node.textBoxLayer)
-        for edge in [box.frame.minX, box.frame.minY, ink.frame.minX, ink.frame.minY] {
+        let ink = try XCTUnwrap(node.textRasterLayer), box = try place(node)
+        for edge in [box.x, box.y, ink.frame.minX, ink.frame.minY] {
             XCTAssertEqual(edge * scale, (edge * scale).rounded(), accuracy: 1e-6, "on the grid")
         }
-        XCTAssertEqual(box.frame.minX, 10.2, accuracy: 0.5 / scale, "the nearest pixel to the box")
+        XCTAssertEqual(box.x, 10.2, accuracy: 0.5 / scale, "the nearest pixel to the box")
         p.apply(wireBatch([["op": "fieldContent", "id": 2, "rect": [20.55, 3.1, 300.0, 30.0]]]))
-        XCTAssertEqual(box.frame.minX * scale, (box.frame.minX * scale).rounded(), accuracy: 1e-6)
-        XCTAssertEqual(box.frame.minX, 20.55, accuracy: 0.5 / scale)
+        XCTAssertEqual(try place(node).x * scale, (try place(node).x * scale).rounded(), accuracy: 1e-6)
+        XCTAssertEqual(try place(node).x, 20.55, accuracy: 0.5 / scale)
         // From the view's absolute origin, as its own edges are: a view laid out at 0.2 with its box 0.2 in is drawn at 0.4's pixel.
         p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.2, "y": 0.0, "w": 400.0, "h": 30.0],
                            ["op": "fieldContent", "id": 2, "rect": [0.2, 3.1, 300.0, 30.0]]]))
-        XCTAssertEqual(node.frame.minX + box.frame.minX, PixelGrid.round(0.4, scale: scale), accuracy: 1e-6)
+        XCTAssertEqual(node.frame.minX + (try place(node).x), PixelGrid.round(0.4, scale: scale), accuracy: 1e-6)
     }
 
     /// A tall paragraph's band is of its box's rows: moved, the box keeps the
@@ -309,8 +309,16 @@ final class TextPlaceIOSTests: XCTestCase {
         CATransaction.flush()
     }
 
-    /// The viewport's clock stopped where the paragraph's box is now.
-    private func stop(_ p: Presenter, _ node: NodeView) throws { stop(p, at: now(try XCTUnwrap(node.textBoxLayer))) }
+    /// The viewport's clock stopped where the paragraph is now.
+    private func stop(_ p: Presenter, _ node: NodeView) throws { stop(p, at: now(node.layer)) }
+
+    /// Where the paragraph's box is drawn in its view: its text box's place,
+    /// or, with none, its pixels' less where they lie in the box.
+    private func place(_ node: NodeView) throws -> CGPoint {
+        if let box = node.textBoxLayer { return box.frame.origin }
+        let ink = try XCTUnwrap(node.textRasterLayer), inBox = try XCTUnwrap(node.specs).inkFrame
+        return CGPoint(x: ink.frame.minX - inBox.minX, y: ink.frame.minY - inBox.minY)
+    }
 
     /// A turn of the run loop after a commit, which the app's own turn makes
     /// (one run inside a test was seen to leave it to the test's): the box

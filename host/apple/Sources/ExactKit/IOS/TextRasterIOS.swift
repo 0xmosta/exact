@@ -621,6 +621,7 @@ extension NodeView {
         let shown = textRasterSpec
         textRaster = result.drawing.map(TextInk.drawn) ?? result.content
         textRasterScale = key.scale; textRasterSpec = key.spec
+        textMore.inkFrame = result.frame
         textMore.rasterCovered = result.covered; textMore.rasterBand = key.clip != nil; textMore.rasterInk = (result.ink, result.shadows)
         textMore.rasterRoom = key.room ?? key.box
         textRasterReady = true; textRasterFailed = false
@@ -644,10 +645,11 @@ extension NodeView {
         hostText(ink)
         // The fade snapshots the old image at its old frame, before either changes.
         textBoxLayer?.show(from: shown, to: key.spec)
-        // The box follows UIKit's resize; the cropped ink rectangle changes atomically with its image
+        // The box follows UIKit's resize; the cropped ink rectangle changes atomically with its image.
+        // Pixels with no box were placed in the view with the rest (`placeTextRaster`).
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ink.frame = result.frame
+        if textBoxLayer != nil { ink.frame = result.frame }
         ink.contentsScale = key.scale
         CATransaction.commit()
         let roll = NumeralRoll.roll(ink, node: self)
@@ -707,11 +709,28 @@ extension NodeView {
         presenter?.boxFilters?.changed(self)
     }
 
-    /// The paragraph's ink in the lines layer inside its text's box
-    /// (`makeTextBox`, `placeTextRaster`), the box made now if it has none.
-    /// The box is inside a vibrancy view when the ink draws in a system colour
-    /// over a blur (`VibrancyIOS.swift`).
+    /// The paragraph's ink in this view, where the render server has one
+    /// layer to prepare for it, as for a label's: single-colour pixels
+    /// (`CoverageImageView`) while nothing needs their box. Otherwise in the
+    /// lines layer inside its text's box (`makeTextBox`, `placeTextRaster`),
+    /// the box made now if it has none: for multi-colour pixels, a numeral
+    /// roll, a resize UIKit animates (`placeTextRaster`), and a vibrancy view,
+    /// which holds the box when the ink draws in a system colour over a blur
+    /// (`VibrancyIOS.swift`). LLP 1171 D7.
     func hostText(_ ink: CALayer) {
+        if textBoxLayer == nil, let view = ink.delegate as? CoverageImageView, (style["content_transition"]?.string ?? "none") == "none" {
+            textRasterLayer = ink
+            if view.superview !== self {
+                insertSubview(view, at: 0)
+                insertBoxSublayer(view.layer)
+                // A vibrancy view takes the pixels in a box (`promoteTextToBox`), placed below
+                syncVibrancy()
+            }
+            if textBoxLayer == nil {
+                placeTextRaster()
+                return
+            }
+        }
         let made = textBoxLayer == nil
         if made { CATransaction.begin(); CATransaction.setDisableActions(true) }
         defer { if made { CATransaction.commit() } }
@@ -744,6 +763,37 @@ extension NodeView {
         }
     }
 
+    /// Pixels in this view into a text box made now (`makeTextBox`), at the
+    /// place and size they were last placed for: a resize UIKit animates then
+    /// moves and resizes the box and fades its lines (`TextBoxLayer`), and a
+    /// vibrancy view can hold it.
+    func promoteTextToBox() {
+        guard textBoxLayer == nil, let specs, let ink = textRasterLayer, let view = ink.delegate as? CoverageImageView, view.superview === self else { return }
+        UIView.performWithoutAnimation {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let box = makeTextBox(), cast = ink.textCast
+            box.position = specs.placedAt
+            box.bounds = CGRect(origin: .zero, size: specs.placedSize)
+            specs.rasterView?.lines.frame = box.bounds
+            specs.rasterView?.lines.addSubview(view)
+            ink.frame = specs.inkFrame
+            if let cast {
+                ink.superlayer?.insertSublayer(cast, below: ink)
+                cast.frame = ink.frame
+            }
+            mountTextBox()
+            CATransaction.commit()
+        }
+    }
+
+    /// The view the paragraph's pixels show in, among this view's subviews or
+    /// a vibrancy view's: its text box, else its single-colour pixels.
+    var textView: UIView? {
+        if let box = specs?.rasterView { return box }
+        return textRasterLayer?.delegate as? CoverageImageView
+    }
+
     func removeTextBox() {
         if let view = specs?.rasterView { view.removeFromSuperview() } else { textBoxLayer?.removeFromSuperlayer() }
         specs?.rasterView = nil
@@ -760,16 +810,36 @@ extension NodeView {
     }
 
     /// The paragraph's pixels at its box (`textPlace`), as a label is at
-    /// its frame: the text's box layer, the ink inside it where its pixels
-    /// lie in the box. Moved inside an animation UIKit has open, the box
-    /// moves with it (`BoxPartLayer`); what it holds changes only with the
-    /// pixels (`showTextRaster`).
+    /// its frame: the text's box layer with the ink inside it where its
+    /// pixels lie in the box, or, with no box, the ink there itself. Moved
+    /// inside an animation UIKit has open, the box moves with it
+    /// (`BoxPartLayer`); what it holds changes only with the pixels
+    /// (`showTextRaster`).
     func placeTextRaster() {
-        guard let box = textBoxLayer, let specs else { return }
+        guard let specs, textBoxLayer != nil || textRasterLayer != nil else { return }
         let at = textPlace(scale: textRasterScale), size = paragraphBox().size
-        if box.position != at { box.position = at }
-        if box.bounds.size != size { box.bounds = CGRect(origin: .zero, size: size) }
-        if let lines = specs.rasterView?.lines, lines.bounds.size != size { lines.frame = CGRect(origin: .zero, size: size) }
+        if textBoxLayer == nil, let ink = textRasterLayer {
+            // Pixels with no box take their place at once. Ones placed before,
+            // in a view the last frame showed, that move or resize in an
+            // animation UIKit has open take a box first, which moves with it
+            // as a shown view does (`moveOrPlace`).
+            let frame = specs.inkFrame.offsetBy(dx: at.x, dy: at.y)
+            if ink.frame != .zero, at != specs.placedAt || size != specs.placedSize,
+               UIView.areAnimationsEnabled, Presenter.animationMayBeOpen, presenter?.showed(self) == true {
+                promoteTextToBox()
+            } else if ink.frame != frame {
+                UIView.performWithoutAnimation {
+                    ink.frame = frame
+                    ink.textCast?.frame = frame
+                }
+            }
+            if textBoxLayer == nil { specs.placedAt = at; specs.placedSize = size }
+        }
+        if let box = textBoxLayer {
+            if box.position != at { box.position = at }
+            if box.bounds.size != size { box.bounds = CGRect(origin: .zero, size: size) }
+            if let lines = specs.rasterView?.lines, lines.bounds.size != size { lines.frame = CGRect(origin: .zero, size: size) }
+        }
         // What the pixels answer for in this view: the room they were painted
         // for (the view's bounds then, `TextRasterKey.room`) and the ink past
         // it; a band, only its rows. Bounds that grew since are not theirs

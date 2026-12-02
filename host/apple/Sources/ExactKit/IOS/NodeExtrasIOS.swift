@@ -48,6 +48,10 @@ final class TextSpecs {
     /// lines hold `rasterLayer` (`NodeView.makeTextBox`).
     var rasterBox: TextBoxLayer?
     var rasterView: TextBoxView?
+    /// Where the pixels lie in the paragraph's box (`TextRasterImage.frame`),
+    /// and, while they sit in the view with no box, the box's place and size
+    /// they were last placed for (`NodeView.placeTextRaster`).
+    var inkFrame = CGRect.zero, placedAt = CGPoint.zero, placedSize = CGSize.zero
     /// What the shown pixels answer for in the paragraph's box, whether they
     /// are a band of it, the ink they were painted from (`TextRasterImage.ink`)
     /// and the room they serve (`TextRasterKey.room`).

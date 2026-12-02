@@ -170,7 +170,7 @@ final class AgreementIOSTests: XCTestCase {
     /// A paragraph's words are painted in a text box view of its own
     /// (`NodeView.makeTextBox`), which the walk accounts to the paragraph:
     /// not a stray, and `text` of it in the dump.
-    func testAParagraphsTextBoxIsItsOwnNotAStray() throws {
+    func testAParagraphsWordsAreItsOwnNotAStray() throws {
         let session = ExactApp.shared.makeSession(label: "agreement-text")
         defer { session.destroy() }
         let p = session.presenter
@@ -191,14 +191,14 @@ final class AgreementIOSTests: XCTestCase {
         p.textRasters.settleVisible([text])
         let end = Date().addingTimeInterval(2)
         while !text.textRasterReady, Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
-        let box = try XCTUnwrap(text.specs?.rasterView)
-        XCTAssertTrue(box.superview === text, "the words hang in the paragraph's own view")
+        let words = try XCTUnwrap(text.textView)
+        XCTAssertTrue(words is CoverageImageView && words.superview === text, "the words hang in the paragraph's own view, with no box")
         let k = KernelFrames([KernelFrame(id: 1, parent: nil, rect: CGRect(x: 0, y: 0, width: 400, height: 400), bits: 0),
                               KernelFrame(id: 2, parent: 1, rect: CGRect(x: 0, y: 0, width: 400, height: 40), bits: 0)])
         let r = agree(p, k)
         XCTAssertEqual(r.counts, [:], "\(r.found)")
         let entries = try XCTUnwrap(p.inspectionDump(text, kind: "view", depth: 2, limit: 50, flatOnly: nil) { v, r in v.convert(r ?? v.bounds, to: p.viewport) }["entries"] as? [[String: Any]])
-        let entry = try XCTUnwrap(entries.first { $0["class"] as? String == "TextBoxView" })
+        let entry = try XCTUnwrap(entries.first { $0["class"] as? String == "CoverageImageView" })
         XCTAssertEqual(entry["role"] as? String, "text")
         XCTAssertEqual(entry["owner"] as? Int, 2)
     }

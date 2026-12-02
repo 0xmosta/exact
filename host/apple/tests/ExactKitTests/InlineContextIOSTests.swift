@@ -337,6 +337,8 @@ final class InlineContextIOSTests: XCTestCase {
         try XCTUnwrap(node.superview).layer.add(CATransition(), forKey: nil)
         XCTAssertFalse(try XCTUnwrap(try lift(p, node, at: rect).view.subviews.first).isScreens, "a fade of the page's colours: copies")
         try XCTUnwrap(node.superview).layer.removeAllAnimations()
+        // Lines fade in a text box, which a resize UIKit animates gives them
+        far.promoteTextToBox()
         try XCTUnwrap(far.textRasterLayer?.superlayer, "the paragraph's lines").add(CATransition(), forKey: nil)
         XCTAssertTrue(try XCTUnwrap(try lift(p, node, at: rect).view.subviews.first).isScreens, "the screen's picture of the fade")
     }

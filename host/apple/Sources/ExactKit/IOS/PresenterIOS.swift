@@ -1302,7 +1302,7 @@ package final class Presenter {
         }
         let contained = NodeView.keepingGhosts(want.filter { !fixedOverlay.isLifted($0) && !heldByArrangement($0) && !navigation.ownsContainment(of: $0, under: parent) && !menus.lifted($0) && !flightHost.isFlying($0) && navigation.lifted?.holds($0, under: parent) != true }, in: container)
         // Keep paragraph coverage below authored children when UIKit owns its view
-        let text = parent.specs?.rasterView
+        let text = parent.textView
         if let text, text.superview === container, container.subviews.first !== text {
             container.sendSubviewToBack(text)
             parent.insertBoxSublayer(text.layer)

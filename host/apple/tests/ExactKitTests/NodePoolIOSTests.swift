@@ -355,7 +355,11 @@ final class NodePoolIOSTests: XCTestCase {
         text.textRasterKey = key; text.textRasterReady = false
         text.showTextRaster(ink, for: key)
         let view = try XCTUnwrap(text.textRasterLayer?.delegate as? CoverageImageView)
+        XCTAssertTrue(view.superview === text && text.specs?.rasterView == nil, "single-colour words in the paragraph's own view")
+        // A resize UIKit animates puts them in a box, which parks with them
+        text.promoteTextToBox()
         let holder = try XCTUnwrap(text.specs?.rasterView)
+        XCTAssertTrue(view.superview === holder.lines)
         let resize = CABasicAnimation(keyPath: "bounds.size")
         resize.duration = 1
         holder.box.add(resize, forKey: "bounds.size")

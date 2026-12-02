@@ -517,7 +517,7 @@ extension NodeView {
     /// them joins first (as `Mac/BoxLayerMac.swift`).
     package func insertBoxSublayer(_ l: CALayer) {
         let host = pictureLayers.contains { $0 === l } ? pictureHost : layer
-        let order: [CALayer?] = [extras?.lentFill, shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, textBoxLayer]
+        let order: [CALayer?] = [extras?.lentFill, shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, textView?.layer]
         guard let rank = order.firstIndex(where: { $0 === l }) else { return }
         if let below = order[..<rank].reversed().compactMap({ $0 }).first(where: { $0.superlayer === host }) {
             host.insertSublayer(l, above: below)
@@ -526,7 +526,7 @@ extension NodeView {
         }
         // A late raster must sit above the material's whole branch so the
         // effect never treats the paragraph's ink as part of its backdrop.
-        if l === textBoxLayer, let view = specs?.rasterView, view.superview === self,
+        if let view = textView, l === view.layer, view.superview === self,
            let material = glassSlot ?? materialView, material.superview === self {
             var backdrop = material.layer
             while let parent = backdrop.superlayer, parent !== host { backdrop = parent }
