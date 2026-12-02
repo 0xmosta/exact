@@ -2,7 +2,7 @@
 //! plan at the box's pixels, the re-ask band, and a picture drawn through
 //! the loader on the worker and, with text, on the paint thread.
 use super::png_decode::inspect;
-use super::svg_picture::{plan, resize_changes, Ask};
+use super::svg_picture::{css_size, plan, resize_changes, scale_from_crop, Ask};
 use super::*;
 use exact_kernel::{AxisOffer, Dimension, ObjectFit, Offer, Op, StyleId, StyleProps};
 use std::io::Cursor;
@@ -48,7 +48,7 @@ fn the_header_gives_the_natural_size_from_the_root_tag_and_sniffs_by_bytes() {
 }
 
 #[test]
-fn the_plan_is_the_boxs_pixels_above_the_natural_size_and_under_the_caps() {
+fn the_plan_is_the_boxs_pixels_above_the_natural_size() {
     let h = header("<svg width=\"24\" height=\"24\"/>").unwrap();
     let at = |desired, fit, scale| {
         let p = plan(h, desired, Ask { fit, scale }, SESSION_BYTES).unwrap();
@@ -64,15 +64,29 @@ fn the_plan_is_the_boxs_pixels_above_the_natural_size_and_under_the_caps() {
     assert_eq!(at((200.0, 50.0), ObjectFit::ScaleDown, 1.0), (24, 24));
     // Not laid out yet: the natural size in device pixels.
     assert_eq!(at((0.0, 0.0), ObjectFit::Fill, 2.0), (48, 48));
-    // The island's side caps a side; a budget halves the picture.
-    assert_eq!(at((9000.0, 100.0), ObjectFit::Fill, 1.0), (4096, 100));
-    let tight = plan(h, (1000.0, 1000.0), Ask::default(), 1024 * 1024 + 1_200_000).unwrap();
-    assert!(
-        tight.pixels.width < 1000 && tight.pixels.width >= 250,
-        "{:?}",
-        tight.pixels
-    );
     assert!(png_decode::DecodePlan::new(h, (5000, 10)).is_err());
+}
+
+/// Each raster cap preserves the viewport the SVG resolves against.
+#[test]
+fn svg_raster_caps_keep_the_css_size() {
+    let h = header("<svg width=\"24\" height=\"24\"/>").unwrap();
+    let ask = Ask {
+        scale: 4.0,
+        ..Ask::default()
+    };
+    for (desired, pixels, css, scale) in [
+        ((4800., 600.), (4096, 512), (1200., 150.), 4096. / 1200.),
+        ((3200., 3200.), (1600, 1600), (800., 800.), 2.),
+        ((800., 800.), (800, 800), (200., 200.), 4.),
+    ] {
+        let p = plan(h, desired, ask, SESSION_BYTES).unwrap();
+        let raster_scale = scale_from_crop(p.crop);
+        assert!(p.crop.whole());
+        assert_eq!((p.pixels.width, p.pixels.height), pixels);
+        assert_eq!(raster_scale, scale);
+        assert_eq!(css_size(p.pixels, raster_scale), css);
+    }
 }
 
 #[test]
@@ -85,6 +99,14 @@ fn a_box_moving_past_the_band_on_either_axis_asks_again() {
         (100.0, 100.0),
         fill,
         (110.0, 100.0)
+    ));
+    let fill_at_fractional_scale = Ask { scale: 1.5, ..fill };
+    assert!(!resize_changes(
+        h,
+        fill_at_fractional_scale,
+        (28.0, 28.0),
+        fill_at_fractional_scale,
+        (35.0, 28.0)
     ));
     assert!(resize_changes(
         h,
@@ -101,19 +123,7 @@ fn a_box_moving_past_the_band_on_either_axis_asks_again() {
         fill,
         (100.0, 100.0)
     ));
-    // Display scale change on the same physical box always re-rasterizes.
-    let fill2x = Ask {
-        fit: ObjectFit::Fill,
-        scale: 2.0,
-    };
-    assert!(resize_changes(
-        h,
-        fill,
-        (200.0, 200.0),
-        fill2x,
-        (200.0, 200.0)
-    ));
-    // Fit change re-rasterizes when planned pixels differ, not when identical.
+    // Both fits give the same plan for a square box.
     let contain = Ask {
         fit: ObjectFit::Contain,
         scale: 1.0,
@@ -131,6 +141,86 @@ fn a_box_moving_past_the_band_on_either_axis_asks_again() {
         (100.0, 100.0),
         contain,
         (100.0, 100.0)
+    ));
+}
+
+/// An unchanged viewport and raster keep the picture even when the box grows.
+#[test]
+fn an_svg_box_resize_can_leave_its_plan_unchanged() {
+    let h = header("<svg width=\"32\" height=\"32\"/>").unwrap();
+    for (fit, before, after) in [
+        (ObjectFit::None, (100., 100.), (200., 100.)),
+        (ObjectFit::Contain, (100., 100.), (200., 100.)),
+        (ObjectFit::Fill, (0., 0.), (32., 32.)),
+    ] {
+        let ask = Ask { fit, scale: 1. };
+        assert!(!resize_changes(h, ask, before, ask, after), "{fit:?}");
+    }
+}
+
+/// A cap can give two fits the same raster dimensions at different scales.
+#[test]
+fn an_svg_fit_change_at_the_same_pixel_size_can_ask_again() {
+    let h = header("<svg width=\"8192\" height=\"1024\"/>").unwrap();
+    let desired = (4096., 512.);
+    let fill = Ask::default();
+    let none = Ask {
+        fit: ObjectFit::None,
+        ..fill
+    };
+    let before = plan(h, desired, fill, SESSION_BYTES).unwrap();
+    let after = plan(h, desired, none, SESSION_BYTES).unwrap();
+    assert_eq!(before.pixels, after.pixels);
+    assert_eq!(scale_from_crop(before.crop), 1.);
+    assert_eq!(scale_from_crop(after.crop), 0.5);
+    assert!(resize_changes(h, fill, desired, none, desired));
+}
+
+/// A compensating zoom holds raster dimensions while the SVG viewport shrinks.
+#[test]
+fn an_svg_resize_with_compensating_zoom_uses_the_viewport_band() {
+    let h = header("<svg width=\"200\" height=\"200\"/>").unwrap();
+    let at = |scale| Ask {
+        scale,
+        ..Ask::default()
+    };
+    assert!(resize_changes(
+        h,
+        at(1.),
+        (200., 200.),
+        at(2.5),
+        (200., 200.)
+    ));
+    assert!(!resize_changes(
+        h,
+        at(1.),
+        (200., 200.),
+        at(2.),
+        (200., 200.)
+    ));
+}
+
+/// A pure zoom changes the raster demand while keeping the SVG viewport.
+#[test]
+fn a_pure_svg_zoom_uses_the_pixel_band() {
+    let h = header("<svg width=\"200\" height=\"200\"/>").unwrap();
+    let at = |scale| Ask {
+        scale,
+        ..Ask::default()
+    };
+    assert!(!resize_changes(
+        h,
+        at(1.),
+        (200., 200.),
+        at(1.2),
+        (240., 240.)
+    ));
+    assert!(resize_changes(
+        h,
+        at(1.),
+        (200., 200.),
+        at(2.),
+        (400., 400.)
     ));
 }
 

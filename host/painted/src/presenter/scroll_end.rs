@@ -336,6 +336,7 @@ impl<D: DataSource> Presenter<D> {
             .into_iter()
             .chain(self.scroll_end_due())
             .chain(self.wheel_snap_due())
+            .chain(self.wheel_zoom_due())
             .chain(self.held_tap_due())
             .reduce(f64::min)
     }

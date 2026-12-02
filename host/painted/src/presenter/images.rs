@@ -208,6 +208,7 @@ impl<D: DataSource> Presenter<D> {
         if self.images.settled == Some(epoch) {
             return None;
         }
+        self.prime_zooms();
         if self.images.order.as_ref().is_none_or(|(e, _)| *e != epoch) {
             let kernel = self.host.kernel();
             let order = if kernel.has_type(NodeType::Image) || kernel.has_type(NodeType::Video) {
@@ -296,6 +297,7 @@ impl<D: DataSource> Presenter<D> {
         let boot_visible_only = self.images.boot_visible_only;
         let status_sizes = self.images.status_sizes.clone();
         let bar_sizes = self.images.bar_sizes.clone();
+        let has_picture_zoom = self.zooms.has_picture_zoom();
         let placed = |id: ViewId| -> crate::image::order::Placement {
             use crate::image::order::{score_rect, Placement, RANK_UNPLACED};
             if status_sizes.contains_key(&id) || bar_sizes.contains_key(&id) {
@@ -303,13 +305,21 @@ impl<D: DataSource> Presenter<D> {
                     visible: true,
                     on_screen: true,
                     rank: 1,
+                    zoom: 1.,
                 };
             }
+            let zoom = if has_picture_zoom {
+                self.zooms
+                    .picture_zoom(host.kernel(), &self.brush.alerts, id)
+            } else {
+                1.
+            };
             if hidden(id) {
                 return Placement {
                     visible: false,
                     on_screen: false,
                     rank: RANK_UNPLACED,
+                    zoom,
                 };
             }
             let Some((i, b)) = boxes(&id) else {
@@ -319,6 +329,7 @@ impl<D: DataSource> Presenter<D> {
                             visible: false,
                             on_screen: false,
                             rank: RANK_UNPLACED,
+                            zoom,
                         },
                         |n| {
                             let f = n.frame;
@@ -332,6 +343,7 @@ impl<D: DataSource> Presenter<D> {
                                 visible: on_screen,
                                 on_screen,
                                 rank,
+                                zoom,
                             }
                         },
                     );
@@ -340,6 +352,7 @@ impl<D: DataSource> Presenter<D> {
                     visible: true,
                     on_screen: false,
                     rank: RANK_UNPLACED,
+                    zoom,
                 };
             };
             let (mut x, mut y, w, h) = b.rect;
@@ -372,6 +385,7 @@ impl<D: DataSource> Presenter<D> {
                 visible,
                 on_screen,
                 rank,
+                zoom,
             }
         };
         let reports = (self.images).sync_placed(host.kernel(), &live, self.brush.scale, &placed);

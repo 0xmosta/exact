@@ -10,10 +10,16 @@
 //! zoom. A write is held while a pinch runs. A write equal to a zoom reported
 //! since the last gesture began is the app mirroring the gesture back and
 //! moves nothing (D2's echo).
+//!
+//! A picture under a zoom is decoded for the size it is drawn at: its box
+//! times the zooms its containers last rested at. While a zoom moves (a
+//! pinch, an animation, a wheel gesture) the pictures keep the pixels they
+//! have, and are asked for again when it rests, as a UIKit photo viewer
+//! redraws at `scrollViewDidEndZooming(_:with:atScale:)`.
 use super::*;
 use crate::paint::zoom::{range, Fit};
 use contact::Contact;
-use exact_kernel::NodeKey;
+use exact_kernel::{FixedContainingBlock, Kernel, NodeKey, NodeRef, PositionType};
 
 /// An animated zoom's length, ms: a glide's (`glide.rs`) and the web's.
 const ZOOM_MS: f64 = 300.;
@@ -30,6 +36,10 @@ const DOUBLE_TAP_SLOP: f32 = 30.;
 pub(super) struct Zooms {
     /// Whether the plan has a zoomable scroller, read once.
     plan: Option<bool>,
+    /// The kernel epoch whose zoomable containers have state.
+    primed: Option<u64>,
+    /// The zoomable containers in tree order, so parent writes settle first.
+    containers: Vec<ViewId>,
     by: BTreeMap<ViewId, Zoom>,
     /// A first tap's press, waiting to learn whether a second tap comes.
     held: Option<HeldTap>,
@@ -55,6 +65,59 @@ impl Zooms {
             ..Self::default()
         }
     }
+
+    /// Whether any container rests at a zoom other than 1: only then is a
+    /// picture's zoom worth a walk of its ancestors.
+    pub(super) fn has_picture_zoom(&self) -> bool {
+        self.by.values().any(|zoom| zoom.rested != 1.)
+    }
+
+    /// What `id`'s pictures are decoded at beyond the device scale: the
+    /// product of the zooms the zoomable containers it is painted under last
+    /// rested at.
+    pub(super) fn picture_zoom(
+        &self,
+        kernel: &Kernel,
+        alerts: &[crate::paint::AlertPicture],
+        id: ViewId,
+    ) -> f32 {
+        let mut scale = 1.;
+        let mut at = Some(id);
+        let mut under_children = false;
+        while let Some(node) = at.and_then(|id| kernel.node(id)) {
+            if under_children {
+                if let Some(zoom) = self.by.get(&node.id).filter(|z| z.key == node.key) {
+                    scale *= zoom.rested;
+                }
+            }
+            // A dialog or a popover is painted in the top layer, under no zoom.
+            if alerts.iter().any(|a| a.key == node.key) {
+                break;
+            }
+            // A fixed box is painted in its containing block's space: outside
+            // both the zooms between them and that block's zoom of its children.
+            if node.layout_position() == PositionType::Fixed {
+                match node.fixed_containing_block() {
+                    Some(FixedContainingBlock::Viewport) => break,
+                    Some(FixedContainingBlock::Ancestor(id) | FixedContainingBlock::Block(id)) => {
+                        (at, under_children) = (Some(id), false);
+                        continue;
+                    }
+                    None => {}
+                }
+            }
+            (at, under_children) = (node.parent, true);
+        }
+        scale
+    }
+}
+
+/// The authored zoom, when it can move a container.
+fn authored_zoom(node: &NodeRef<'_>) -> Option<f64> {
+    node.props
+        .get(PropId::ScrollZoom)
+        .and_then(exact_kernel::PropValue::as_float)
+        .filter(|z| z.is_finite() && *z > 0.)
 }
 
 struct Zoom {
@@ -69,6 +132,44 @@ struct Zoom {
     /// When the last `ctrl`+wheel tick zoomed it.
     wheel_at: Option<f64>,
     animation: Option<Animation>,
+    /// The zoom it last rested at: what its pictures are decoded for.
+    rested: f32,
+}
+
+impl Zoom {
+    /// A container's state at its mount, resting at the zoom it opens at:
+    /// the authored one, else the drawn, in its range. The authored write is
+    /// still owed.
+    fn new(key: NodeKey, authored: Option<f64>, drawn: f32, (low, high): (f32, f32)) -> Self {
+        Self {
+            key,
+            written: None,
+            pending: None,
+            reported: Vec::new(),
+            pinching: false,
+            wheel_at: None,
+            animation: None,
+            rested: authored.map_or(drawn, |zoom| zoom as f32).clamp(low, high),
+        }
+    }
+
+    /// When its wheel gesture is over, if one runs.
+    fn wheel_due(&self) -> Option<f64> {
+        self.wheel_at.map(|at| at + WHEEL_QUIET_MS)
+    }
+
+    /// Takes the drawn zoom as the resting one unless a gesture or an
+    /// animation is moving it. Whether its pictures are now asked at another
+    /// zoom.
+    fn rest(&mut self, kernel: &Kernel, brush: &crate::paint::Painter, id: ViewId) -> bool {
+        if self.pinching || self.animation.is_some() || self.wheel_at.is_some() {
+            return false;
+        }
+        let Some(drawn) = kernel.node(id).and_then(|node| brush.zoom_of(&node)) else {
+            return false;
+        };
+        std::mem::replace(&mut self.rested, drawn) != drawn
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -112,11 +213,18 @@ impl<D: DataSource> Presenter<D> {
         self.zooms.shell_taps = true;
     }
 
-    /// After a commit, before its offsets (`sync_authored_scroll`): each
-    /// zoomable container's range, and a `scrollZoom` written, about the
-    /// port's centre. Offsets the same batch writes then land in the new
-    /// zoom's coordinates, so zoom and offsets are one move (D2).
-    pub(super) fn sync_zoom(&mut self) {
+    /// Once per kernel epoch, before its image sync and its zoom sync: the
+    /// zoomable containers in tree order, the state of those gone dropped,
+    /// and each new one given state resting at the zoom it opens at, so its
+    /// pictures are asked for once. It moves nothing: the authored write is
+    /// still `settle_zoom`'s.
+    pub(super) fn prime_zooms(&mut self) {
+        let kernel = self.host.kernel();
+        let epoch = kernel.epoch();
+        if self.zooms.primed == Some(epoch) {
+            return;
+        }
+        self.zooms.primed = Some(epoch);
         let plan = self.host.runner().plan();
         if !*self
             .zooms
@@ -125,20 +233,39 @@ impl<D: DataSource> Presenter<D> {
         {
             return;
         }
-        let kernel = self.host.kernel();
-        let ids: Vec<ViewId> = kernel
+        let containers: Vec<_> = kernel
             .preorder_where(&self.host.roots(), |_, _| true)
             .into_iter()
-            .filter(|id| kernel.node(*id).is_some_and(|n| range(&n).is_some()))
+            .filter_map(|id| {
+                let node = kernel.node(id)?;
+                let bounds = range(&node)?;
+                Some((node, bounds))
+            })
             .collect();
+        let ids = &mut self.zooms.containers;
+        ids.clear();
+        ids.extend(containers.iter().map(|(node, _)| node.id));
         self.zooms
             .by
             .retain(|id, z| ids.contains(id) && kernel.node(*id).is_some_and(|n| n.key == z.key));
-        let by = &self.zooms.by;
-        self.brush
-            .zoom
-            .retain(|id, _| by.contains_key(id) || ids.contains(id));
-        for id in ids {
+        let drawn = &mut self.brush.zoom;
+        let by = &mut self.zooms.by;
+        drawn.retain(|id, _| by.contains_key(id) || ids.contains(id));
+        for (node, bounds) in containers {
+            by.entry(node.id).or_insert_with(|| {
+                let drawn = drawn.get(&node.id).copied().unwrap_or(1.);
+                Zoom::new(node.key, authored_zoom(&node), drawn, bounds)
+            });
+        }
+    }
+
+    /// After a commit, before its offsets (`sync_authored_scroll`): each
+    /// zoomable container's range, and a `scrollZoom` written, about the
+    /// port's centre. Offsets the same batch writes then land in the new
+    /// zoom's coordinates, so zoom and offsets are one move (D2).
+    pub(super) fn sync_zoom(&mut self) {
+        self.prime_zooms();
+        for id in self.zooms.containers.clone() {
             self.settle_zoom(id, false);
         }
     }
@@ -151,34 +278,27 @@ impl<D: DataSource> Presenter<D> {
         let Some((low, high)) = range(&node) else {
             return;
         };
-        let written = node
-            .props
-            .get(PropId::ScrollZoom)
-            .and_then(exact_kernel::PropValue::as_float)
-            .filter(|z| z.is_finite());
+        let written = authored_zoom(&node);
         let smooth = node.style.scroll_behavior == exact_kernel::ScrollBehavior::Smooth
             && self.reveal_glides(None);
         let key = node.key;
         let current = self.brush.zoom.get(&id).copied();
+        let z = current.unwrap_or(1.);
         let held = !resting && self.scroll_held(id) || self.host.route_visibility(id).0;
-        let zoom = self.zooms.by.entry(id).or_insert_with(|| Zoom {
-            key,
-            written: None,
-            pending: None,
-            reported: Vec::new(),
-            pinching: false,
-            wheel_at: None,
-            animation: None,
-        });
+        let zoom = self
+            .zooms
+            .by
+            .entry(id)
+            .or_insert_with(|| Zoom::new(key, written, z, (low, high)));
         // A change is a write; the same value written again moves nothing.
         if written != zoom.written {
             zoom.written = written;
-            zoom.pending = written.filter(|z| *z > 0.);
+            zoom.pending = written;
         }
-        let z = current.unwrap_or(1.);
         // D2: a write waits while the reader pinches or pans.
         if zoom.pinching || held {
             self.brush.zoom.entry(id).or_insert(z.clamp(low, high));
+            self.rest_picture_zoom(id);
             return;
         }
         let mut target = zoom.animation.map_or(z, |a| a.to).clamp(low, high);
@@ -203,6 +323,8 @@ impl<D: DataSource> Presenter<D> {
                 z.animation = None;
             }
             self.move_zoom(id, target, centre, Mover::App);
+        } else {
+            self.rest_picture_zoom(id);
         }
     }
 
@@ -217,6 +339,7 @@ impl<D: DataSource> Presenter<D> {
         let from = self.brush.zoom_of(&node).unwrap_or(1.);
         let Some(fit) = Fit::of(kernel, &node) else {
             self.brush.zoom.insert(id, to);
+            self.rest_picture_zoom(id);
             return false;
         };
         let key = node.key;
@@ -229,6 +352,7 @@ impl<D: DataSource> Presenter<D> {
         let max = claimed_max(fit.max(to), claim);
         let next = (to_offset.0.clamp(0., max.0), to_offset.1.clamp(0., max.1));
         let was = self.brush.zoom.insert(id, to);
+        self.rest_picture_zoom(id);
         if was == Some(to) && next == before {
             return false;
         }
@@ -311,10 +435,11 @@ impl<D: DataSource> Presenter<D> {
         let Some(focal) = self.port_point(id, (x, y)) else {
             return false;
         };
-        let now = self.host.now();
+        self.settle_wheel_zooms();
+        let now = self.wheel_now();
         let z = self.zoom_now(id);
         if let Some(zoom) = self.zooms.by.get_mut(&id) {
-            if zoom.wheel_at.is_none_or(|at| now - at > WHEEL_QUIET_MS) {
+            if zoom.wheel_at.is_none() {
                 zoom.reported.clear();
             }
             zoom.wheel_at = Some(now);
@@ -333,6 +458,36 @@ impl<D: DataSource> Presenter<D> {
             .node(id)
             .and_then(|n| self.brush.zoom_of(&n))
             .unwrap_or(1.)
+    }
+
+    /// Container `id`'s zoom may have come to rest: a new resting zoom owes
+    /// the paint whose image sync asks its pictures again.
+    fn rest_picture_zoom(&mut self, id: ViewId) {
+        if let Some(zoom) = self.zooms.by.get_mut(&id) {
+            self.dirty |= zoom.rest(self.host.kernel(), &self.brush, id);
+        }
+    }
+
+    /// When the earliest running wheel gesture is over: a wake, as nothing
+    /// else follows a wheel's last tick.
+    pub(crate) fn wheel_zoom_due(&self) -> Option<f64> {
+        self.zooms
+            .by
+            .values()
+            .filter_map(Zoom::wheel_due)
+            .reduce(f64::min)
+    }
+
+    /// Ends each wheel gesture whose last tick is `WHEEL_QUIET_MS` back on
+    /// the clock that stamped it (`wheel_now`): its zoom rests.
+    pub(super) fn settle_wheel_zooms(&mut self) {
+        let now = self.wheel_now();
+        for (&id, zoom) in &mut self.zooms.by {
+            if zoom.wheel_due().is_some_and(|due| due <= now) {
+                zoom.wheel_at = None;
+                self.dirty |= zoom.rest(self.host.kernel(), &self.brush, id);
+            }
+        }
     }
 
     /// A shell's pinch began on zoomable container `id` (Android's reader,
@@ -355,6 +510,7 @@ impl<D: DataSource> Presenter<D> {
         }
         zoom.reported.clear();
         zoom.animation = None;
+        zoom.wheel_at = None;
         self.scroll_end_hold(id);
     }
 
@@ -394,6 +550,7 @@ impl<D: DataSource> Presenter<D> {
             zoom.pinching = false;
         }
         self.scroll_end_release(id);
+        self.rest_picture_zoom(id);
     }
 
     /// The reader let go of `id`: a write it held moves now, as one move
@@ -747,8 +904,10 @@ impl<D: DataSource> Presenter<D> {
         if let Some(zoom) = self.zooms.by.get_mut(&container) {
             zoom.reported.clear();
             zoom.pending = None;
+            zoom.wheel_at = None;
         }
         if to == z {
+            self.rest_picture_zoom(container);
             return true;
         }
         if self.reveal_glides(None) {
@@ -859,3 +1018,7 @@ fn claimed_max(max: (f32, f32), claim: Option<crate::safe_area::ScrollClaim>) ->
 #[cfg(test)]
 #[path = "zoom_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "zoom_picture_tests.rs"]
+mod picture_tests;

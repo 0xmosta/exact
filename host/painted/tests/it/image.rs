@@ -103,6 +103,63 @@ fn sampled_pixels_keep_natural_auto_axes_and_min_max_layout() {
 }
 
 #[test]
+fn a_zoomed_image_paints_the_source_pixels_when_they_fit_the_screen_pixels() {
+    use exact_painted::{presenter::PainterChoice, Presenter};
+    use std::time::Duration;
+
+    let dir = std::env::temp_dir().join(format!("exact-zoom-stripes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut pixels = tiny_skia::Pixmap::new(800, 800).unwrap();
+    for (i, pixel) in pixels.data_mut().chunks_exact_mut(4).enumerate() {
+        let tone = if i % 2 == 0 { 0 } else { 255 };
+        pixel.copy_from_slice(&[tone, tone, tone, 255]);
+    }
+    pixels.save_png(dir.join("stripes.png")).unwrap();
+    let plan = contract::compile(
+        r#"component App
+  state zoom = 1
+  action enlarge
+    zoom = 4
+  view
+    column
+      scroll width=300 height=300 -exact-max-zoom=4 scrollZoom=zoom
+        image "stripes.png" width=200 height=200
+      button "Enlarge" testId="enlarge" press=enlarge
+"#,
+    )
+    .unwrap();
+    let mut choices = vec![PainterChoice::Cpu];
+    if exact_painted::gpu::Gpu::new().is_ok() {
+        choices.push(PainterChoice::Gpu);
+    }
+    if exact_painted::ink::Ink::new().is_ok() {
+        choices.push(PainterChoice::Ink);
+    }
+    let alternates = |frame: &tiny_skia::Pixmap| {
+        let row: Vec<_> = (64..96)
+            .map(|x| frame.pixel(x, 128).unwrap().demultiply().red())
+            .collect();
+        row.windows(2)
+            .all(|p| p[0].min(p[1]) <= 8 && p[0].max(p[1]) >= 247)
+    };
+    for choice in choices {
+        let (mut p, error) =
+            Presenter::boot_with(&plan.encode(), (), (300., 350.), 1., dir.clone(), choice)
+                .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.wait_images(Duration::from_secs(30));
+        assert!(!alternates(&p.frame()), "{choice:?} at 1×");
+        let k = p.host().kernel();
+        let id = k.node_by_key(k.find_by_test_id("enlarge")[0]).unwrap().id;
+        p.tap(id).unwrap();
+        p.frame();
+        p.wait_images(Duration::from_secs(30));
+        assert!(alternates(&p.frame()), "{choice:?} at 4×");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn raster_tint_preserves_alpha_background_and_border_in_both_painters() {
     use exact_painted::{presenter::PainterChoice, Presenter};
 

@@ -7,7 +7,8 @@ pub(super) static PARTS: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("EXACT_PICTURE_PARTS").map_or(true, |v| v != "0"));
 
 /// The plan for a view's box: a raster's, or an SVG picture's at the box's
-/// own pixels (LLP 1011.001 D1).
+/// own pixels (LLP 1011.001 D1). `scale` is the view's: the device's times
+/// the zooms above it.
 pub(super) fn plan_view(
     header: png_decode::Header,
     view: &View,
@@ -33,7 +34,7 @@ pub(super) fn plan_view(
 }
 
 // Resolve in points: object-fit:none and scale-down compare intrinsic CSS
-// dimensions, then the device scale determines the raster's pixel demand.
+// dimensions, then the view's scale determines the raster's pixel demand.
 pub(super) fn drawn_size(
     header: png_decode::Header,
     desired: (f32, f32),
@@ -129,14 +130,27 @@ pub(super) fn plain_box(style: &exact_kernel::StyleProps) -> bool {
 
 /// Whether a view's box, resized, wants another decode: a raster's by its
 /// longest side, an SVG picture's by either axis.
-pub(super) fn resize_changes_view(header: png_decode::Header, view: &View, scale: f32) -> bool {
+pub(super) fn resize_changes_view(
+    header: png_decode::Header,
+    view: &View,
+    device_scale: f32,
+) -> bool {
     let (previous, next) = (view.requested_for, view.desired);
     if header.is_svg() {
+        if view.requested_device_scale != device_scale {
+            return true;
+        }
         let prev_ask = svg_picture::Ask {
             fit: view.requested_fit,
             scale: view.requested_scale,
         };
-        return svg_picture::resize_changes(header, prev_ask, previous, svg_ask(view, scale), next);
+        return svg_picture::resize_changes(
+            header,
+            prev_ask,
+            previous,
+            svg_ask(view, view.scale),
+            next,
+        );
     }
     if view.rendering != view.requested_rendering {
         return true;
@@ -154,7 +168,7 @@ pub(super) fn resize_changes_view(header: png_decode::Header, view: &View, scale
     resize_changes_decode(
         header,
         drawn_size(header, previous, view.requested_fit, view.requested_scale),
-        drawn_size(header, next, view.object_fit, scale),
+        drawn_size(header, next, view.object_fit, view.scale),
     )
 }
 

@@ -812,7 +812,7 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    fn wheel_now(&self) -> f64 {
+    pub(super) fn wheel_now(&self) -> f64 {
         self.live_time().unwrap_or_else(|| self.host.now())
     }
 

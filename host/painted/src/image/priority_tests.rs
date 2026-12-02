@@ -7,7 +7,7 @@ use crate::image::order::{
 };
 use crate::image::remote::{Downloads, Policy};
 use crate::image::workers::{Backend, Workers};
-use exact_kernel::Op;
+use exact_kernel::{AxisOffer, Dimension, Offer, Op, StyleId, StyleProps};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -116,7 +116,31 @@ fn off_screen_views_submit_overscan_and_promote_to_visible_in_place() {
     let workers = Workers::isolated(gate.clone());
     let backend = Backend::for_workers_local(&workers);
     let mut images = Images::make(assets, backend.clone());
-    let k = kernel_with_sources(&["off.png", "on.png"]);
+    let mut k = kernel_with_sources(&["off.png", "on.png"]);
+    let mut style = StyleProps::default().with_rows(|r| {
+        r.width = Dimension::Points(100.);
+        r.height = Dimension::Points(100.);
+    });
+    style.mask.set(StyleId::Width);
+    style.mask.set(StyleId::Height);
+    k.apply(
+        1,
+        2,
+        &[Op::SetStyle {
+            id: 2,
+            patch: Box::new(style),
+        }],
+    )
+    .unwrap();
+    k.compute_layout(
+        2,
+        Offer {
+            width: AxisOffer::Definite(300.),
+            height: AxisOffer::Definite(400.),
+        },
+    )
+    .unwrap();
+    images.screen = (300., 400.);
 
     // Hold the sole decode slot so queued demands stay inspectable in the gate.
     let blocker_session = gate.session();
@@ -151,19 +175,21 @@ fn off_screen_views_submit_overscan_and_promote_to_visible_in_place() {
         .unwrap();
     let held_permit = gate.next_decode().unwrap();
 
-    // Sync view 1 off-screen (visible=true, on_screen=false) and view 2 on-screen.
+    // View 1 is off-screen. View 2's thumbnail zooms large enough to fill the screen.
     images.sync_placed(&k, &k.roots(), 1., &|id| {
         if id == 1 {
             Placement {
                 visible: true,
                 on_screen: false,
                 rank: RANK_AHEAD_BASE + 300,
+                zoom: 1.,
             }
         } else {
             Placement {
                 visible: true,
                 on_screen: true,
                 rank: 50,
+                zoom: 4.,
             }
         }
     });
@@ -178,6 +204,10 @@ fn off_screen_views_submit_overscan_and_promote_to_visible_in_place() {
     assert_eq!(d1.rank, RANK_AHEAD_BASE + 300);
     assert_eq!(d2.priority, Priority::Visible);
     assert_eq!(d2.rank, 50);
+    assert_eq!(
+        images.source_orders[&d2.key.source],
+        pack(Priority::Visible, 50)
+    );
 
     // Scroll view 1 onto the center of the screen: demand promotes in place without
     // replacing its RequestId, and beats view 2 at decode admission.
@@ -187,12 +217,14 @@ fn off_screen_views_submit_overscan_and_promote_to_visible_in_place() {
                 visible: true,
                 on_screen: true,
                 rank: 5,
+                zoom: 1.,
             }
         } else {
             Placement {
                 visible: true,
                 on_screen: true,
                 rank: 50,
+                zoom: 4.,
             }
         }
     });

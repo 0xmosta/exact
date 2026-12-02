@@ -1,5 +1,5 @@
 //! An SVG file as an image on Linux (LLP 1011.001 D4): sniffed by its bytes,
-//! its natural size the root tag's (D1), planned at the box's own pixels
+//! its natural size the root tag's (D1), planned at the box's drawn pixels
 //! rather than under the natural size, parsed and resolved by
 //! `exact-svg-file` on the decode worker, and painted as an island is
 //! (`Painter::svg_picture`): on the worker when the picture has no text,
@@ -17,8 +17,9 @@ use tiny_skia::Pixmap;
 pub(super) const MAX_SIDE: u32 = 4096;
 
 /// What a decode of this picture asks beyond its plan: how it fits its
-/// box, and the device pixels per point, which with the plan's pixels
-/// gives the CSS size the scene resolves at.
+/// box, and the pixels per CSS pixel it is wanted at (the device's times the
+/// zooms above the box). A cap lowers what the raster gets, which the plan's
+/// crop carries ([`scale_crop`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Ask {
     pub fit: ObjectFit,
@@ -92,7 +93,9 @@ pub(super) fn inspect(
 /// (D1): under `fill` the box's own two axes; under the other fits the
 /// natural ratio at the size `object-fit` places it, `none` at the natural
 /// size in device pixels; a box not laid out yet at the natural size.
-/// Each side at most [`MAX_SIDE`]; the budget halves it as a raster's plan.
+/// [`MAX_SIDE`] and the budget shrink both axes together, and the plan's crop
+/// carries the pixels per CSS pixel that leaves ([`scale_crop`]): the scene
+/// is resolved for the box whatever capped its raster.
 pub(super) fn plan(
     header: Header,
     desired: (f32, f32),
@@ -116,24 +119,28 @@ pub(super) fn plan(
             (nw * s, nh * s)
         }
     };
-    let mut pixels = (
-        (w.ceil().max(1.0) as u32).min(MAX_SIDE),
-        (h.ceil().max(1.0) as u32).min(MAX_SIDE),
-    );
+    let (width, height) = (w.ceil().max(1.0) as u32, h.ceil().max(1.0) as u32);
+    let longest = width.max(height);
+    let mut side = longest.min(MAX_SIDE);
     loop {
+        let capped = |axis| (u64::from(axis) * u64::from(side)).div_ceil(u64::from(longest)) as u32;
+        let pixels = (capped(width), capped(height));
         let candidate = DecodePlan::new(header, pixels);
         if candidate
             .as_ref()
             .is_ok_and(|p| p.peak_bytes() <= available)
             || pixels == (1, 1)
         {
-            return candidate;
+            return candidate.map(|mut plan| {
+                plan.crop = scale_crop(ask.scale * (side as f32 / longest as f32));
+                plan
+            });
         }
-        pixels = (pixels.0.div_ceil(2), pixels.1.div_ceil(2));
+        side = side.div_ceil(2);
     }
 }
 
-/// Canonical display scale carried in an SVG's `RasterKey::crop`: SVGs decode
+/// The raster's pixels per CSS pixel, carried in an SVG's `RasterKey::crop`. SVGs decode
 /// whole, so `full` stays zero (`crop.whole() == true`) while `x` keys the
 /// cache by scale and passes it to workers without a sidecar table.
 pub(super) fn scale_crop(scale: f32) -> exact_raster::Crop {
@@ -159,10 +166,14 @@ pub(super) fn scale_from_crop(crop: exact_raster::Crop) -> f32 {
     1.0
 }
 
-/// Whether a box's new size, scale or fit wants another picture: a scale change
-/// resolves the SVG at a different CSS size, a fit change asks again whenever
-/// the planned pixels differ, and a resize past a 25% band on either axis asks
-/// again (under `fill` a ratio change is a different picture).
+/// Whether a box's new size or fit wants another picture. A fit change asks
+/// again when the plans differ, in pixels or in crop (the raster's scale).
+/// Otherwise either axis asks again when its planned pixels, or the CSS
+/// viewport they are resolved for, grow by more than a quarter or fall under
+/// half (under `fill` a ratio change is a different picture). With no zoom
+/// and no cap the viewport moves with the pixels; a zoom alone leaves it as
+/// it was; a box resized while a zoom holds its pixels moves it. A change of
+/// the device's scale is the caller's to ask for.
 pub(super) fn resize_changes(
     header: Header,
     previous_ask: Ask,
@@ -170,9 +181,6 @@ pub(super) fn resize_changes(
     next_ask: Ask,
     next: (f32, f32),
 ) -> bool {
-    if previous_ask.scale != next_ask.scale {
-        return true;
-    }
     if previous_ask == next_ask && previous == next {
         return false;
     }
@@ -183,11 +191,25 @@ pub(super) fn resize_changes(
         return false;
     };
     if previous_ask.fit != next_ask.fit {
-        return before.pixels != after.pixels;
+        return (before.pixels, before.crop) != (after.pixels, after.crop);
     }
-    let past =
-        |b: u32, a: u32| u64::from(a) * 4 > u64::from(b) * 5 || u64::from(a) * 2 < u64::from(b);
-    past(before.pixels.width, after.pixels.width) || past(before.pixels.height, after.pixels.height)
+    let pixel_band = |before: u32, after: u32| {
+        u64::from(after) * 4 > u64::from(before) * 5 || u64::from(after) * 2 < u64::from(before)
+    };
+    if pixel_band(before.pixels.width, after.pixels.width)
+        || pixel_band(before.pixels.height, after.pixels.height)
+    {
+        return true;
+    }
+    // At the same scale the pixel comparison also covers the CSS viewport,
+    // without rounding either side of the band.
+    if before.crop == after.crop {
+        return false;
+    }
+    let before_css = css_size(before.pixels, scale_from_crop(before.crop));
+    let after_css = css_size(after.pixels, scale_from_crop(after.crop));
+    let css_band = |before: f32, after: f32| after > before * 1.25 || after < before * 0.5;
+    css_band(before_css.0, after_css.0) || css_band(before_css.1, after_css.1)
 }
 
 /// A picture parsed and resolved on the worker, waiting for the paint
@@ -265,7 +287,7 @@ pub(super) fn decode(
         .map(Decoded::Pixels)
 }
 
-/// The CSS size a plan's pixels are at `scale` device pixels per point.
+/// The CSS size a plan's pixels cover at `scale` raster pixels per CSS pixel.
 pub(super) fn css_size(pixels: PixelSize, scale: f32) -> (f32, f32) {
     (pixels.width as f32 / scale, pixels.height as f32 / scale)
 }

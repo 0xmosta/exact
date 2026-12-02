@@ -66,6 +66,7 @@ impl<D: DataSource> Presenter<D> {
             self.release_held_work();
             let refined = self.refine_collections();
             self.settle_wheel_snaps();
+            self.settle_wheel_zooms();
             return region_error
                 .or(refined)
                 .or(self.refresh_transform_geometry())
@@ -80,6 +81,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let after = self.after_commit();
         self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
         let ends = self.deliver_scroll_ends();
         region_error.or(e).or(after).or(ends)
     }

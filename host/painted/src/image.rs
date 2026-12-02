@@ -105,11 +105,17 @@ struct View {
     requested_demand: Option<Demand>,
     accepted: Option<RequestId>,
     requested_for: (f32, f32),
+    requested_box_pixels: (f32, f32),
     requested_fit: exact_kernel::ObjectFit,
     requested_rendering: exact_kernel::ImageRendering,
     requested_scale: f32,
+    requested_device_scale: f32,
     lease: Option<RasterLease>,
+    /// The content box in device pixels, and (`desired`) times the zooms
+    /// above it; `scale` is the device's times those zooms.
+    box_pixels: (f32, f32),
     desired: (f32, f32),
+    scale: f32,
     /// Asked for: in the viewport, or mounted where a host asks pictures at
     /// mount (`EXACT_PICTURES_AT_MOUNT`).
     visible: bool,
@@ -296,8 +302,8 @@ pub struct Images {
     /// no file and is the same shown or not).
     pictures: bool,
     pub(crate) settled: Option<u64>,
-    /// Device pixels per point, as the last sync said: what an SVG picture
-    /// is drawn at.
+    /// Device pixels per point, as the last sync said: an SVG picture is
+    /// drawn again when it changes.
     scale: f32,
     /// The paint thread's text engine, when it is this thread (the
     /// presenter sets it): an SVG picture with text is painted here, with
@@ -420,6 +426,10 @@ impl Images {
     pub fn stats(&self) -> Stats {
         self.backend.session.stats()
     }
+    #[cfg(test)]
+    pub(crate) fn observe_decode(&self, hook: impl Fn(&Bitmap) + Send + Sync + 'static) {
+        *self.backend.hook.lock().unwrap() = Some(Arc::new(move |_, bitmap| hook(bitmap)));
+    }
     /// Whether a current image assignment was refused, including decode failure.
     pub fn has_refusals(&self) -> bool {
         self.views.values().any(|view| view.refusal.is_some())
@@ -518,11 +528,15 @@ impl Images {
                 requested_demand: None,
                 accepted: None,
                 requested_for: (0., 0.),
+                requested_box_pixels: (0., 0.),
                 requested_fit: fit,
                 requested_rendering: Default::default(),
                 requested_scale: scale,
+                requested_device_scale: scale,
                 lease: None,
+                box_pixels: (0., 0.),
                 desired: (0., 0.),
+                scale,
                 visible: true,
                 on_screen: true,
                 rank: 1,
@@ -542,13 +556,13 @@ impl Images {
             });
             let (left, top, right, bottom) = kernel.resolved_padding(node.key).unwrap_or_default();
             let border = node.style.border_widths();
-            view.desired = (
+            view.box_pixels = (
                 (node.frame.width - left - right - border[1] - border[3]).max(0.) * scale,
                 (node.frame.height - top - bottom - border[0] - border[2]).max(0.) * scale,
             );
             if file_icon(source).is_some() {
                 if let Some(size) = crate::paint::button::image_size(kernel, &node) {
-                    view.desired = (size * scale, size * scale);
+                    view.box_pixels = (size * scale, size * scale);
                 }
             }
             // A shared-element destination can borrow pixels outside the source's visible crop.
@@ -561,12 +575,12 @@ impl Images {
             view.rendering =
                 node.computed_row(exact_kernel::StyleId::ImageRendering, |s| s.image_rendering);
             if let Some(side) = self.status_sizes.get(id) {
-                view.desired = (*side as f32, *side as f32);
+                view.box_pixels = (*side as f32, *side as f32);
                 view.fit = Some(exact_kernel::ObjectFit::Contain);
                 view.object_fit = exact_kernel::ObjectFit::Contain;
             }
             if let Some((side, fit)) = self.bar_sizes.get(id) {
-                view.desired = (*side as f32, *side as f32);
+                view.box_pixels = (*side as f32, *side as f32);
                 // Keep whole-image decoding when object-position shifts the crop
                 // off center so painting can sample the requested edge.
                 view.fit = (!shared
@@ -604,6 +618,11 @@ impl Images {
             // Only a picture loads by whether it shows: a symbol's never asked.
             self.pictures = true;
             let placement = placed(*id);
+            view.scale = scale * placement.zoom;
+            view.desired = (
+                view.box_pixels.0 * placement.zoom,
+                view.box_pixels.1 * placement.zoom,
+            );
             view.visible = placement.visible;
             view.on_screen = placement.visible && placement.on_screen;
             view.rank = placement.rank;
@@ -624,8 +643,9 @@ impl Images {
                 (view.source_id, view.lease, view.refusal) = (None, None, None);
                 (view.retries, view.retry_at) = (0, None);
                 view.rejected = None;
+                // Its answer's pixels are reported as its natural size, which layout reads: asked at the box, not the zoom.
                 self.package
-                    .want(*id, source, view.desired, view.object_fit, view.visible);
+                    .want(*id, source, view.box_pixels, view.object_fit, view.visible);
                 view.source = source.to_owned();
                 view.displayed_source = view.source.clone();
                 continue;
@@ -808,8 +828,8 @@ impl Images {
         for (&id, view) in &self.views {
             let urgent = view.on_screen
                 && screen.0 > 0.
-                && view.desired.0 >= screen.0 * 0.9
-                && view.desired.1 >= screen.1 * 0.5;
+                && view.box_pixels.0 >= screen.0 * 0.9
+                && view.box_pixels.1 >= screen.1 * 0.5;
             let ord = if view.visible {
                 view.packed_order(urgent)
             } else {
@@ -837,12 +857,13 @@ impl Images {
         }
         self.poll_order.sort_unstable();
         let mut reports = Vec::new();
-        let scale = self.scale;
+        let device_scale = self.scale;
         for idx in 0..self.poll_order.len() {
             let (ord, id) = self.poll_order[idx];
             let Some(view) = self.views.get_mut(&id) else {
                 continue;
             };
+            let scale = view.scale;
             // (An `error` ends its source assignment: nothing more is asked.)
             if self.boot_visible_only && !view.visible
                 || view.source.is_empty()
@@ -877,8 +898,8 @@ impl Images {
             // A picture on screen that fills it (a viewer's) is downloaded first.
             let urgent = view.on_screen
                 && screen.0 > 0.
-                && view.desired.0 >= screen.0 * 0.9
-                && view.desired.1 >= screen.1 * 0.5;
+                && view.box_pixels.0 >= screen.0 * 0.9
+                && view.box_pixels.1 >= screen.1 * 0.5;
             if let Some(source) = view.source_id.as_ref().filter(|_| urgent) {
                 // (One already asked for, grown to fill it: its waiting download moves up.)
                 self.backend.promote(source);
@@ -906,9 +927,11 @@ impl Images {
                     view.request = Some((request, published.key.pixels));
                     view.requested_demand = Some(demand);
                     view.requested_for = view.desired;
+                    view.requested_box_pixels = view.box_pixels;
                     view.requested_fit = view.object_fit;
                     view.requested_rendering = view.rendering;
                     view.requested_scale = scale;
+                    view.requested_device_scale = device_scale;
                     view.part = false;
                     view.refusal = None;
                     if let Some(lease) = self.backend.session.take_ready(request) {
@@ -1089,11 +1112,11 @@ impl Images {
                 // A part was cut for the box as it was: any other box (or
                 // fit) gets the whole picture, now and from here on.
                 let recut = view.part
-                    && (view.requested_for != view.desired
+                    && (view.requested_box_pixels != view.box_pixels
                         || view.fit != Some(exact_kernel::ObjectFit::Cover));
                 view.resized |= recut;
                 // A changed offered size replaces demand, retaining old pixels.
-                if recut || resize_changes_view(header, view, scale) {
+                if recut || resize_changes_view(header, view, device_scale) {
                     self.backend.cancel(request);
                     view.request = None;
                     view.requested_demand = None;
@@ -1148,11 +1171,7 @@ impl Images {
                         generation: self.generation,
                         pixels: decode.pixels,
                         variant: decode.storage(),
-                        crop: if header.is_svg() {
-                            svg_picture::scale_crop(scale)
-                        } else {
-                            decode.crop
-                        },
+                        crop: decode.crop,
                     },
                     metadata: header.metadata,
                     cost: decode.cost,
@@ -1166,9 +1185,11 @@ impl Images {
                         view.request = Some((request, decode.full()));
                         view.requested_demand = Some(demand);
                         view.requested_for = view.desired;
+                        view.requested_box_pixels = view.box_pixels;
                         view.requested_fit = view.object_fit;
                         view.requested_rendering = view.rendering;
                         view.requested_scale = scale;
+                        view.requested_device_scale = device_scale;
                         view.part = !decode.crop.whole();
                         view.refusal = None;
                         // A picture the cache holds is ready as it is asked

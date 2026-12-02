@@ -17,8 +17,8 @@ pub(crate) const RANK_UNPLACED: u32 = u32::MAX;
 /// How long a scroll's travel direction remains active after its last offset change.
 const TRAVEL_TTL: Duration = Duration::from_millis(250);
 
-/// An image view's visibility and viewport-order rank for one sync pass.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// An image view's visibility, viewport-order rank and zoom for one sync pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Placement {
     /// Asked for: in the active window (on-screen, first load, or `EXACT_PICTURES_AT_MOUNT`).
     pub visible: bool,
@@ -26,6 +26,9 @@ pub(crate) struct Placement {
     pub on_screen: bool,
     /// Viewport-order rank (smaller = closer / more urgent).
     pub rank: u32,
+    /// The product of the zooms the zoomable scrollers above it last rested
+    /// at: its box is decoded at the device scale times this.
+    pub zoom: f32,
 }
 
 impl Placement {
@@ -42,6 +45,7 @@ impl Placement {
             visible,
             on_screen,
             rank,
+            zoom: 1.,
         }
     }
 }

@@ -49,6 +49,7 @@ impl<D: DataSource> Presenter<D> {
         }
         self.tick_field_drag(self.host.now());
         self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
         self.step_glides(now_ms);
         self.step_zooms(now_ms);
         if let Some(error) = self.deliver_scroll_ends() {
@@ -176,6 +177,7 @@ impl<D: DataSource> Presenter<D> {
         self.hatch_timers(now_ms);
         let held = self.release_held_tap(false);
         self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
         let ends = self.deliver_scroll_ends();
         e.or(after)
             .or(held)
@@ -206,6 +208,7 @@ impl<D: DataSource> Presenter<D> {
         let after = self.finish_commit();
         self.hatch_presented(now_ms);
         self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
         let ends = self.deliver_scroll_ends();
         admission.or(e).or(after).or(ends)
     }
@@ -430,6 +433,7 @@ impl<D: DataSource> Presenter<D> {
         let after = self.after_commit();
         let held = self.release_held_tap(false);
         self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
         let ends = self.deliver_scroll_ends();
         (landed, e.or(after).or(held).or(ends))
     }

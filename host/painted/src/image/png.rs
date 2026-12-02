@@ -263,8 +263,7 @@ pub(super) struct DecodePlan {
     /// The picture's pixels, as cached and charged.
     pub pixels: PixelSize,
     pub cost: DecodeCost,
-    /// The part of the picture `pixels` are, when not all of it
-    /// ([`DecodePlan::part`]).
+    /// The part of a raster that `pixels` covers, or an SVG's raster scale.
     pub crop: Crop,
 }
 impl DecodePlan {
