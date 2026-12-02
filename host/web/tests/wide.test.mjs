@@ -160,6 +160,64 @@ check('the root bar along the bottom follows its edges and leaves the window its
   }, 390);
 }, 60000);
 
+// In the root's bar along the bottom the look's tab is as much shorter as the inset covers of its bottom padding and
+// keeps the rest of its padding even above and below, its face centred, so its label ends half that much nearer the
+// inset. A face that fits a tab held at a height fits it as on main, the height the tab's or the bar's, and a tab whose
+// author wrote a padding edge keeps the look's padding. A tab that ends at the bar's content edge clips its face there,
+// short of the padding: a label on two lines, one that a height or a cap on the tab or the bar holds in a 50-point tab,
+// and one over the author's own padding on the bar, which the bound writer sets, removes or blanks (`cssText`,
+// web-js/tree.js). A bar shorter than the tab leaves it overflowing over the padding; an offset moves a tab's label. The tabs are grids, as the hosts write
+// a button's face, and the labels' lines are 15 px. The fixture uses sticky positioning to keep the bar at the bottom
+// on a wide window, as Duo Lab does.
+check('the root bar\'s tabs give up the bottom padding the inset covers, and one that ends at the bar draws nothing over it', () => {
+  const bar = BAR.replace('style="display:flex;flex-direction:row"', 'style="display:flex;flex-direction:row;position:sticky;bottom:0"').replaceAll('style="flex:1 1 0%"', 'style="flex:1 1 0%;display:grid"').replaceAll('<span data-exact-text>', '<span data-exact-text style="line-height:15px">');
+  return inChrome(page(tabs(bar) + '<style>#exact-root .pad { padding-bottom: 30px } #exact-root .tall { height: 50px } #exact-root .capped { max-height: 50px } #exact-root .held { height: 56px } #exact-root .short { height: 40px } #exact-root .short-box { box-sizing: border-box; height: 40px }</style>'), async (evaluate, size, click, call) => {
+    const inset = bottom => call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom } });
+    // The bar's bottom padding, each tab's bottom padding and height, and whether every tab clips and ends at the bar's
+    // content edge or above it; how far the second label ends above that edge, and how many lines it takes
+    await evaluate(`window.label = id => document.querySelector('#' + id + ' [data-exact-text]'); window.edge = () => { const bar = document.getElementById('bar'); return bar.getBoundingClientRect().bottom - parseFloat(getComputedStyle(bar).paddingBottom); }; window.tabsAt = () => [getComputedStyle(document.getElementById('bar')).paddingBottom, ...['tab1', 'tab2'].map(id => { const tab = document.getElementById(id); return [getComputedStyle(tab).paddingBottom, Math.round(tab.getBoundingClientRect().height * 100) / 100]; }), ['tab1', 'tab2'].every(id => { const tab = document.getElementById(id); return getComputedStyle(tab).overflowY === 'clip' && tab.getBoundingClientRect().bottom <= edge() + .01; })]; window.above = () => Math.round((edge() - label('tab2').getBoundingClientRect().bottom) * 100) / 100; window.lines = id => { const range = document.createRange(); range.selectNodeContents(label(id)); return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size; }; window.face = () => { const tab = document.getElementById('tab2'), box = tab.getBoundingClientRect(), end = label('tab2').getBoundingClientRect().bottom; return [Math.round(box.height), Math.round((end - box.top) * 100) / 100, end <= box.bottom + .01]; }`);
+    await inset(0);
+    expect(await evaluate(`tabsAt()`)).toEqual(['0px', ['6px', 56], ['6px', 56], true]);
+    const atZero = await evaluate(`above()`);
+    await inset(3);
+    expect(await evaluate(`tabsAt()`)).toEqual(['3px', ['4.5px', 53], ['4.5px', 53], true]);
+    await inset(34);
+    expect(await evaluate(`tabsAt()`)).toEqual(['34px', ['3px', 50], ['3px', 50], true]);
+    // The face stays centred in a tab 6 points shorter, so the label ends 3 points nearer
+    expect(atZero - await evaluate(`above()`)).toBe(3);
+    // A tab in a list's item is such a tab
+    expect(await evaluate(`{ const tab = document.getElementById('tab2'), item = Object.assign(document.createElement('div'), { style: 'display:contents' }); item.setAttribute('data-exact-list-item', ''); tab.replaceWith(item); item.append(tab); tabsAt() }`)).toEqual(['34px', ['3px', 50], ['3px', 50], true]);
+    // A label on two lines grows its tab to 60. Each of a height of 40 on the tab, which the 50-point minimum outweighs,
+    // a cap of 50 on the tab, a height of 50 on the bar and a cap of 50 on the bar holds it to 50, where the 54-point face
+    // overflows its 44 points of room by 5 at each end: its symbol starts 2 points above the tab and its label ends 2
+    // below, both clipped at the tab's edges. (On main the tab's 56-point minimum outweighs those, and the face fits.)
+    expect(await evaluate(`label('tab2').innerHTML = 'A label on<br>two lines'; [lines('tab2'), ...tabsAt()]`)).toEqual([2, '34px', ['3px', 60], ['3px', 60], true]);
+    for (const [id, how] of [['tab2', 'style.height = "40px"'], ['tab2', 'style.maxHeight = "50px"'], ['bar', 'classList.add("tall")'], ['bar', 'classList.add("capped")']]) {
+      expect(await evaluate(`{ const el = document.getElementById('${id}'), was = [el.style.cssText, el.className]; el.${how}; const tab = document.getElementById('tab2').getBoundingClientRect(), seen = [lines('tab2'), Math.round(tab.height), Math.round(document.querySelector('#tab2 img').getBoundingClientRect().top - tab.top), Math.round(label('tab2').getBoundingClientRect().bottom - tab.bottom), tabsAt()[3]]; [el.style.cssText, el.className] = was; seen }`)).toEqual([2, 50, -2, 2, true]);
+    }
+    // Held at 56, by the tab or the bar, the 54-point face fits as on main: it ends 55 down. So it does in a tab whose
+    // author wrote a block padding edge, by either writer's mark, which keeps the look's padding and 56-point minimum
+    for (const [id, how] of [['tab2', 'style.height = "56px"'], ['bar', 'classList.add("held")']]) {
+      expect(await evaluate(`{ const el = document.getElementById('${id}'), was = [el.style.cssText, el.className]; el.${how}; const seen = face(); [el.style.cssText, el.className] = was; seen }`)).toEqual([56, 55, true]);
+    }
+    for (const [name, value, edge] of [['data-exact-said', 'padding-block', 'paddingTop'], ['data-exact-padding-top', '', 'paddingTop'], ['data-exact-padding-bottom', '', 'paddingBottom']]) {
+      expect(await evaluate(`{ const tab = document.getElementById('tab2'); tab.setAttribute('${name}', '${value}'); tab.style.height = '56px'; tab.style.${edge} = '6px'; const style = getComputedStyle(tab), seen = [style.minHeight, style.paddingTop, style.paddingBottom, ...face()]; tab.removeAttribute('${name}'); tab.style.height = tab.style.${edge} = ''; seen }`)).toEqual(['56px', '6px', '6px', 56, 55, true]);
+    }
+    // A bar shorter than the tab, its height its content's or its whole box's, leaves the tab overflowing its content edge
+    // at its 50-point minimum, by 10 and by 45 here
+    for (const [name, past] of [['short', 10], ['short-box', 45]]) {
+      expect(await evaluate(`{ const bar = document.getElementById('bar'); bar.classList.add('${name}'); const tab = document.getElementById('tab1').getBoundingClientRect(), seen = [Math.round(tab.height), Math.round(tab.bottom - edge())]; bar.classList.remove('${name}'); seen }`)).toEqual([50, past]);
+    }
+    // The author's padding on the bar: a class, then the bound writer's three writes, 30, none and a blank
+    const unmoved = await evaluate(`above()`);
+    for (const [how, padding] of [['classList.add("pad")', '30px'], ['style.setProperty("padding-bottom", "30px")', '30px'], ['style.removeProperty("padding-bottom")', '34px'], ['style.setProperty("padding-bottom", "unset")', '0px']]) {
+      expect(await evaluate(`{ const bar = document.getElementById('bar'); bar.${how}; const seen = [...tabsAt(), above()]; bar.classList.remove('pad'); seen }`)).toEqual([padding, ['3px', 60], ['3px', 60], true, unmoved]);
+    }
+    await evaluate(`document.getElementById('bar').style.removeProperty('padding-bottom')`);
+    expect(await evaluate(`{ const tab = document.getElementById('tab2'), at = () => label('tab2').getBoundingClientRect().bottom, from = at(); tab.style.position = 'relative'; tab.style.top = '4px'; const moved = at() - from; tab.style.position = tab.style.top = ''; moved }`)).toBe(4);
+  });
+}, 60000);
+
 check('a root nav keeps its footer below the scrolling sidebar and hides it in the bottom bar', () => {
   const foot = '<footer id="foot"><button id="account" onclick="calls.push(this.id)">Account</button></footer>';
   const bar = BAR.replace('</div>', '<button role="tab">More</button>'.repeat(30) + '</div>');
