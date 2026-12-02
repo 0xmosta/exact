@@ -265,8 +265,8 @@ fn a_held_arrow_keeps_moving_the_focus() {
 
 /// With nothing focused the root's `key` hears a remote's arrow first, as
 /// it hears any key (LLP 1005, "Keys with nothing focused"); a root that
-/// prevents it keeps the arrow from taking the first stop. (A root with a
-/// `key` handler is focusable; `tabindex=-1` keeps it out of the stops.)
+/// prevents it keeps the arrow from taking the first stop. The root is no
+/// stop itself (`focusable`).
 #[test]
 fn with_nothing_focused_the_root_hears_the_arrow_and_may_keep_it() {
     const ROOT: &str = r#"component App
@@ -276,7 +276,7 @@ fn with_nothing_focused_the_root_hears_the_arrow_and_may_keep_it() {
     if key == "ArrowUp"
       preventDefault()
   view
-    column key=heard tabindex=-1 width=600 height=400
+    column key=heard width=600 height=400
       button "A" testId="a" width=100 height=40
       text log testId="log"
 "#;

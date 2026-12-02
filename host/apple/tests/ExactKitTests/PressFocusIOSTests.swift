@@ -972,6 +972,41 @@ final class PressFocusIOSTests: XCTestCase {
         XCTAssertTrue(button.isFirstResponder)
     }
 
+    /// The first root hears a key and the clipboard with nothing focused
+    /// (`Presenter.keyRoot`), so those handlers alone make it no stop and a
+    /// tap gives it no focus (`focusesOnPress`, which a press's one focus
+    /// decision reads), as on the web (docs/contract-grammar.md#keys). Beside
+    /// a `press`, `focus` or `blur` handler, or with a `tabindex`, it is a stop.
+    func testARootThatOnlyHearsKeysIsNoStopAndTakesNoTapsFocus() throws {
+        func page(_ handlers: [String], _ props: [String: String] = [:]) throws -> (Presenter, NodeView) {
+            let p = presenter(node(1, "view", props, handlers: handlers, w: 400, h: 400) + node(2, "view", handlers: ["key"], y: 100)
+                              + [["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]]])
+            return (p, try XCTUnwrap(p.views[1]))
+        }
+        for handlers in [["key"], ["keyup"], ["copy", "cut", "paste"]] {
+            let (p, root) = try page(handlers)
+            XCTAssertFalse(root.canBecomeFirstResponder, "\(handlers)")
+            withExtendedLifetime(p) {}
+        }
+        var (p, root) = try page(["key"])
+        XCTAssertFalse(root.focusesOnPress, "a tap on the page focuses no root")
+        var heard: [UInt32] = []
+        p.onKey = { id, _ in heard.append(id) }
+        XCTAssertFalse(p.keyDown(at: p.keyRoot, "a"))
+        XCTAssertEqual(heard, [1], "with nothing focused the root still hears the key")
+        XCTAssertTrue(p.moveFocus(backward: false))
+        XCTAssertTrue(try XCTUnwrap(p.views[2]).isFirstResponder, "Tab's first stop is the `key` box that is no root")
+
+        (p, root) = try page(["key", "focus"])
+        XCTAssertTrue(root.focusesOnPress, "a root that hears the focus takes it from a tap")
+        let stops: [([String], [String: String])] = [(["key", "press"], [:]), (["key"], ["tabIndex": "0"])]
+        for (handlers, props) in stops {
+            (p, root) = try page(handlers, props)
+            XCTAssertTrue(p.moveFocus(backward: false), "\(handlers) \(props)")
+            XCTAssertTrue(root.isFirstResponder, "\(handlers) \(props): Tab's first stop")
+        }
+    }
+
     func testCaptureOnlyWrapperIsNoStopAndHearsTheChildBeforeItsKey() throws {
         let p = presenter(node(1, "view", handlers: ["keycapture"], w: 400, h: 400)
                           + node(2, "button", handlers: ["keycapture", "key"])

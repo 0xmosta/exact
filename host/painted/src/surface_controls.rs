@@ -780,11 +780,15 @@ impl<D: DataSource> Presenter<D> {
 
     /// The web's focusable nodes: controls, inputs, buttons and links, a
     /// media player's controller (`controller`), a node with a `focus`,
-    /// `blur` or `key` handler (the web gives it a `tabindex`), and any node
-    /// with an explicit `tabindex`, a negative one included (LLP 1088
-    /// D7.3), as the Apple hosts take the first
-    /// responder. What tap, `autofocus` and `focus()` may focus; Tab takes
-    /// only the `tabbable` ones.
+    /// `blur`, `press`, `key` or clipboard handler (the web gives it a
+    /// `tabindex`), and any node with an explicit `tabindex`, a negative one
+    /// included (LLP 1088 D7.3), as the Apple hosts take the first
+    /// responder. The first root hears a key with nothing focused
+    /// (`key_event`), so its key and clipboard handlers alone do not make it
+    /// focusable: it would take the focus at every press on the page's text
+    /// (the web's `tab_stop`, host/web/src/element_semantic.rs). What tap,
+    /// `autofocus` and `focus()` may focus; Tab takes only the `tabbable`
+    /// ones.
     /// Windows also focuses overflowing scroll containers for keyboard navigation.
     ///
     /// `disabled` keeps only a form control out (a button, an input, a
@@ -843,19 +847,16 @@ impl<D: DataSource> Presenter<D> {
                         .handlers_of(id)
                         .iter()
                         // A pressable is a tab stop, as on every host (chat F14).
-                        .any(|k| {
-                            matches!(
-                                k,
-                                EventKind::Focus
-                                    | EventKind::Blur
-                                    | EventKind::Key
-                                    | EventKind::Keyup
-                                    | EventKind::Press
-                                    // The clipboard's events go to the focus.
-                                    | EventKind::Copy
-                                    | EventKind::Cut
-                                    | EventKind::Paste
-                            )
+                        .any(|k| match k {
+                            EventKind::Focus | EventKind::Blur | EventKind::Press => true,
+                            // The clipboard's events go to the focus too; the
+                            // first root hears these with none.
+                            EventKind::Key
+                            | EventKind::Keyup
+                            | EventKind::Copy
+                            | EventKind::Cut
+                            | EventKind::Paste => self.host.roots().first() != Some(&id),
+                            _ => false,
                         }))
         })
     }

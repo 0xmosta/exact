@@ -29,7 +29,7 @@ extension NodeView {
     /// loop whatever Keyboard Navigation says (measured on macOS 27.0), and
     /// focuses it on a click (`takesClickFocus`).
     var takesKeysOfItsOwn: Bool {
-        !isButton && !isSelect && !isRadio && (canvases?.wantsInput(id) == true || !handlers.isDisjoint(with: Self.focusEvents))
+        !isButton && !isSelect && !isRadio && (canvases?.wantsInput(id) == true || hearsFocusEvents)
     }
     /// Whether Tab stops here. The author's `tabindex` wins: zero or more is
     /// a stop (in a painted group, if its group's one stop), a negative one

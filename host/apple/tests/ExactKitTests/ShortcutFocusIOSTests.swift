@@ -105,6 +105,7 @@ final class ShortcutFocusIOSTests: XCTestCase {
         s.presenter.apply(wireBatch([]))
         XCTAssertTrue(view.canBecomeFirstResponder)
         XCTAssertTrue(view.isFirstResponder)
+        XCTAssertFalse(try XCTUnwrap(s.presenter.keyRoot).canBecomeFirstResponder, "the session's view holds the focus the root hears keys at; the root is no stop")
     }
 }
 #endif

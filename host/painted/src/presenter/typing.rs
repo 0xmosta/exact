@@ -498,17 +498,17 @@ impl<D: DataSource> Presenter<D> {
     /// A key down at a world's canvas (or a node inside one) for the `key`
     /// handlers there and above, the target focused first as a keyboard's
     /// focus is: Some(prevented) when they heard it, None when the target
-    /// takes no focus (the world alone has the key, as before).
+    /// takes no focus (the world alone has the key, as before). The first
+    /// root takes none for its `key` handler and hears the key with nothing
+    /// focused (`key_event`).
     fn canvas_key(&mut self, id: ViewId, key: &str, code: &str, repeat: bool) -> Option<bool> {
-        if self.focus != Some(id) {
-            if !self.focusable(id) {
-                return None;
-            }
+        if self.focus != Some(id) && self.focusable(id) {
             if let Some(e) = self.set_focus(Some(id), self.host.now()) {
                 eprintln!("exact: {e}");
             }
         }
-        if self.focus != Some(id) {
+        let at_root = self.focus.is_none() && self.host.roots().first() == Some(&id);
+        if self.focus != Some(id) && !at_root {
             return None;
         }
         let name = if key == "Space" { " " } else { key };

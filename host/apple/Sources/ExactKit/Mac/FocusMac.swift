@@ -30,7 +30,7 @@ extension NodeView {
     /// so that whether a group's member can take the focus
     /// (`ControlHost.canFocusMember`) never asks which member is the stop.
     private var focusableByKind: Bool {
-        kind == "button" || isNativeButton || isDateOrSelect || canvases?.wantsInput(id) == true || pressable || !handlers.isDisjoint(with: Self.focusEvents)
+        kind == "button" || isNativeButton || isDateOrSelect || canvases?.wantsInput(id) == true || pressable || hearsFocusEvents
             || presenter?.reorders.takesKeys(self) == true || radioTabStop // a grouped grip takes the keys (LLP 1094 D9); a radio group one stop (x2apps survey #2)
     }
     /// Sequential focus honours macOS "Keyboard navigation" (LLP 1115.000

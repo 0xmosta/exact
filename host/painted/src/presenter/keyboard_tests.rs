@@ -344,3 +344,59 @@ fn tab_scrolls_the_focus_into_view_in_its_scroller_and_the_page() {
     assert_eq!(p.page().1, 1860.);
     assert_eq!(p.rect_of(id(&p, "bottom")).map(|r| r.1), Some(270.));
 }
+
+/// The first root hears a key with nothing focused, so a `key` or clipboard
+/// handler alone makes it no stop, as on the web
+/// (docs/contract-grammar.md#keys): a press on the page's text focuses
+/// nothing and Tab goes on to the first stop. A `press`, `focus` or `blur`
+/// handler or a `tabindex` makes it one as it makes any box one.
+#[test]
+fn a_root_that_only_hears_keys_takes_no_focus() {
+    let page = |root: &str| {
+        boot(&format!(
+            r#"component App
+  state heard = ""
+  action down(k: string)
+    heard = `${{heard}}${{k}};`
+  action pasted
+    heard = heard
+  view
+    column {root} testId="root" width=400 height=600
+      text "Words" testId="words" width=200 height=30
+      column key=down testId="inner" width=200 height=30
+      button "After" testId="after" height=40
+      text heard testId="heard"
+"#
+        ))
+    };
+    for root in [
+        "key=down",
+        "keyup=down",
+        "copy=pasted cut=pasted paste=pasted",
+    ] {
+        let mut p = page(root);
+        assert!(!p.focusable(id(&p, "root")), "{root}");
+        let (x, y, w, h) = p.rect_of(id(&p, "words")).unwrap();
+        p.pointer_down(x + w / 2., y + h / 2., 0.).unwrap();
+        p.pointer_up(x + w / 2., y + h / 2., 1.).unwrap();
+        assert_eq!(focused(&p), "-", "{root}: a press on the text");
+        assert_eq!(walk(&mut p, &["Tab", "Tab"]), ["inner", "after"], "{root}");
+    }
+    let mut p = page("key=down");
+    p.hardware_key("KeyA", "a", true, false);
+    let heard = p.host.kernel().node(id(&p, "heard")).unwrap();
+    assert_eq!(
+        heard.props.str(PropId::Text),
+        Some("a;"),
+        "the root hears the key"
+    );
+    assert_eq!(focused(&p), "-", "and takes no focus by it");
+    for root in [
+        "key=down press=pasted",
+        "key=down blur=pasted",
+        "key=down tabindex=0",
+    ] {
+        let mut p = page(root);
+        assert_eq!(walk(&mut p, &["Tab"]), ["root"], "{root}");
+    }
+}

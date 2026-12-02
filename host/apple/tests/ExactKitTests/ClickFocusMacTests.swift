@@ -302,6 +302,56 @@ final class ClickFocusMacTests: XCTestCase {
         XCTAssertEqual(pressed, [7, 4])
     }
 
+    /// The first root hears a key and the clipboard with nothing focused
+    /// (`Presenter.keyRoot`), so those handlers alone make it no Tab stop and
+    /// no taker of a click, as on the web (docs/contract-grammar.md#keys). A
+    /// `press`, `focus` or `blur` handler or a `tabindex` makes it one as it
+    /// makes any box one.
+    func testARootThatOnlyHearsKeysIsNoStopAndTakesNoClicksFocus() throws {
+        keyboardNavigation(true)
+        let p = fixture()
+        let root = try XCTUnwrap(p.views[1])
+        p.apply(wireBatch([
+            ["op": "create", "id": 14, "kind": "text", "props": ["text": "Words"]],
+            ["op": "frame", "id": 14, "x": 10, "y": 420, "w": 200, "h": 30],
+            ["op": "children", "id": 1, "ids": [2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14]],
+        ]))
+        for handlers: Set<String> in [["key"], ["keyup"], ["copy", "cut", "paste"]] {
+            root.handlers = handlers
+            XCTAssertFalse(root.acceptsFirstResponder, "\(handlers)")
+            XCTAssertFalse(root.tabStop, "\(handlers)")
+            XCTAssertFalse(root.takesClickFocus, "\(handlers)")
+        }
+        root.handlers = ["key"]
+        p.syncKeyViewLoop()
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        click(at: NSPoint(x: 300, y: 20))
+        XCTAssertTrue(window.firstResponder === window, "a click on the page's ground focuses no root")
+        click(try XCTUnwrap(p.views[14]))
+        XCTAssertFalse(window.firstResponder === root, "nor does a click on its text")
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        var heard: [UInt32] = []
+        p.onKey = { id, _ in heard.append(id) }
+        func key(_ characters: String, code: UInt16) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                           characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+        }
+        XCTAssertFalse(p.routeKey(try key("a", code: 0), focused: true, in: window))
+        XCTAssertEqual(heard, [1], "with nothing focused the root still hears the key")
+        let tab = try key("\t", code: 48)
+        if !p.routeKey(tab, focused: true, in: window) { window.sendEvent(tab) }
+        XCTAssertNotNil(try XCTUnwrap(p.views[2]?.field).currentEditor(), "Tab goes to the page's first stop")
+        XCTAssertTrue(try XCTUnwrap(p.views[6]).tabStop, "a `key` box that is no root stays a stop")
+
+        for handlers: Set<String> in [["key", "press"], ["key", "blur"]] {
+            root.handlers = handlers
+            XCTAssertTrue(root.tabStop && root.takesClickFocus, "\(handlers)")
+        }
+        root.handlers = ["key"]
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["tabIndex": "0"]]]))
+        XCTAssertTrue(root.tabStop && root.takesClickFocus, "an authored tabindex decides")
+    }
+
     /// A button takes no click's focus whatever its `tabindex`, custom or
     /// native, as a clicked `NSButton` takes none: a dialog's backdrop
     /// written `button tabindex=-1` leaves the field its editor, and the
