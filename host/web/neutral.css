@@ -775,6 +775,10 @@
      `#exact-root .cN`, and the fill and the offset are `!important` so that a `background-color` or `object-position`
      of the picture's own applies again once it is no template. */
   #exact-root#exact-root img[data-exact-tinted] { background-color: var(--exact-tint) !important; mask-size: var(--exact-tint-size, 100% 100%); mask-repeat: no-repeat; mask-position: var(--exact-object-position, 50% 50%); mask-origin: content-box; mask-clip: content-box; object-position: -100000px 0 !important; }
+  /* Forced colours take a background's colour, the ink here. It is the used colour of the text around the picture:
+     `preserve-parent-color` keeps the parent's forced `color` (https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop),
+     as for a symbol (symbols.js `STYLE`). */
+  @media (forced-colors: active) { #exact-root#exact-root img[data-exact-tinted] { color: inherit !important; forced-color-adjust: preserve-parent-color; background-color: currentColor !important; } }
 
   /* Forced colours: the drawn marks would lose their fills, so each is the browser's own again. */
   @media (forced-colors: active) {
