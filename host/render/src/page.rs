@@ -725,8 +725,10 @@ pub(crate) fn body_close_js(
 
 /// A JavaScript document's inline style as the runtime has it, for the
 /// kernel-free writer ([`runtime_style`] over the shell's classes).
-pub(crate) fn runtime_style_of(js: &Js) -> impl Fn(&str, &mut String) -> bool + '_ {
-    move |css: &str, out: &mut String| runtime_style(&js.classes, css, out)
+pub(crate) fn runtime_style_of(js: &Js) -> impl Fn(Option<&str>, &str, &mut String) -> bool + '_ {
+    move |class: Option<&str>, css: &str, out: &mut String| {
+        runtime_style(&js.classes, class, css, out)
+    }
 }
 
 /// The head's fields without the plan's fonts, for a shell that declares
@@ -871,24 +873,16 @@ pub(crate) fn root_open(shell: &str) -> &str {
 }
 
 /// The shell stylesheet's static classes (`host/web-js/build.mjs`: `.c<n>{…}`
-/// inside `#exact-root#exact-root{…}`): by their CSS text, and, for a class
-/// no other rule of the shell names (no `:hover`, no media variant), its
-/// declarations, which an element's inline style may contain with more.
-/// Each is held as the attributes of an element the runtime gives it:
-/// ` class="c<n>"`, and the mark its rows have for the safe-area executor
-/// (LLP 1123 D17), which the JavaScript target writes with the class.
-pub(crate) struct Classes {
-    exact: std::collections::HashMap<String, String>,
-    plain: Vec<(String, Vec<String>)>,
-}
+/// inside `#exact-root#exact-root{…}`), each by its name with its
+/// declarations. Which class an element has is the build's to say (the node
+/// table, `exact_web::document::NodeTables::mark`); these say what that
+/// class already carries of the element's style.
+pub(crate) struct Classes(std::collections::HashMap<String, Vec<String>>);
 
 fn classes(shell: &str) -> Classes {
-    let mut found = Classes {
-        exact: std::collections::HashMap::new(),
-        plain: Vec::new(),
-    };
+    let mut found = std::collections::HashMap::new();
     let Some(start) = shell.find("#exact-root#exact-root{") else {
-        return found;
+        return Classes(found);
     };
     let mut rest = &shell[start + "#exact-root#exact-root{".len()..];
     while let Some(tail) = rest.strip_prefix(".c") {
@@ -901,32 +895,13 @@ fn classes(shell: &str) -> Classes {
             break;
         }
         // `c<n>`, from the `.c<n>{` at the head of `rest`.
-        let mut class = format!(" class=\"{}\"", &rest[1..2 + open]);
-        if let Some((mark, value)) = exact_web::document::safe_area::attribute(css) {
-            class.push_str(&format!(" {mark}=\"{value}\""));
-        }
-        found
-            .exact
-            .entry(css.to_string())
-            .or_insert_with(|| class.clone());
-        let named = shell
-            .match_indices(&rest[..2 + open])
-            .filter(|(at, dot)| {
-                !shell.as_bytes()[at + dot.len()..]
-                    .first()
-                    .is_some_and(u8::is_ascii_digit)
-            })
-            .count();
-        if named == 1 {
-            found
-                .plain
-                .push((class, declarations(css).map(str::to_string).collect()));
-        }
+        found.insert(
+            rest[1..2 + open].to_string(),
+            declarations(css).map(str::to_string).collect(),
+        );
         rest = &tail[open + close + 1..];
     }
-    // The class with the most declarations first: the fewest left inline.
-    found.plain.sort_by_key(|(_, d)| std::cmp::Reverse(d.len()));
-    found
+    Classes(found)
 }
 
 /// A style's declarations, as the document and the stylesheet write them
@@ -935,33 +910,15 @@ fn declarations(css: &str) -> impl Iterator<Item = &str> {
     css.split(';').filter(|d| !d.is_empty())
 }
 
-/// An inline style as the class that carries most of it, its attributes,
-/// and the rest (a dynamic style row's element: its static class and its
-/// live rows), or `None` when no plain class's declarations are all in it.
-fn split_style<'a>(classes: &'a Classes, css: &str) -> Option<(&'a str, String)> {
-    let inline: Vec<&str> = declarations(css).collect();
-    let (class, of) = classes.plain.iter().find(|(_, d)| {
-        !d.is_empty() && d.len() < inline.len() && d.iter().all(|x| inline.contains(&x.as_str()))
-    })?;
-    let mut rest = String::new();
-    for d in inline.iter().filter(|x| !of.iter().any(|o| o == *x)) {
-        rest.push_str(d);
-        rest.push(';');
-    }
-    Some((class, rest))
-}
-
 /// The render host's document as the JavaScript runtime adopts it: an
-/// element whose inline style is one of the stylesheet's static classes
-/// carries that class instead (the runtime gives it that class at
-/// adoption, and drops the inline style), and no element carries the view
-/// ids only the wasm runtime reads — a link keeps an empty `data-view`, as
-/// the runtime's own links have, which the shell's link rules select. Adoption walks tags, so neither changes
-/// what it claims; the page paints the same before and after (the class's
-/// CSS is the style's, at a specificity above every rule of the shell's
-/// but `!important` ones, as an inline style's is). On RealWorld's `/` the
-/// two took about 1.4 KB off the page (brotli, as sent); it paints
-/// pixel-for-pixel as before, with and without JavaScript.
+/// element with one of the stylesheet's static classes keeps inline only
+/// the rows that class does not carry (the runtime's bound rows), and no
+/// element carries the view ids only the wasm runtime reads — a link keeps
+/// an empty `data-view`, as the runtime's own links have, which the shell's
+/// link rules select. Adoption walks tags, so neither changes what it
+/// claims; the page paints the same before and after (the class's CSS is
+/// the style's, at a specificity above every rule of the shell's but
+/// `!important` ones, as an inline style's is).
 fn for_runtime(out: &mut String, root: &str, classes: &Classes) {
     out.reserve(root.len());
     let mut rest = root;
@@ -1028,7 +985,8 @@ fn start_tag<'t>(
             attrs.push((name, None));
         }
     }
-    let has_class = attrs.iter().any(|(name, _)| *name == "class");
+    let class = attrs.iter().find(|(name, _)| *name == "class");
+    let class = class.and_then(|(_, value)| *value);
     out.push('<');
     out.push_str(&body[..name_end]);
     for &(name, value) in attrs.iter() {
@@ -1040,7 +998,7 @@ fn start_tag<'t>(
                 continue;
             }
             ("data-view", _) => continue,
-            ("style", Some(css)) if !has_class && runtime_style(classes, &unescape(css), out) => {
+            ("style", Some(css)) if runtime_style(classes, class, &unescape(css), out) => {
                 continue;
             }
             _ => {}
@@ -1058,27 +1016,30 @@ fn start_tag<'t>(
 }
 
 /// An element's inline style (`css`, its text) as the runtime has it
-/// (`for_runtime`): its static class when the style is one, else the
-/// class carrying most of it and only the live rows inline (a dynamic style
-/// row's element, as the runtime writes it after adoption), written to
-/// `out` as the attributes, the class's safe-area mark with it; `false`,
-/// writing nothing, when no class carries it. The kernel-free writer
-/// shares it (LLP 1048.004).
-pub(crate) fn runtime_style(classes: &Classes, css: &str, out: &mut String) -> bool {
-    if let Some(class) = classes.exact.get(css) {
-        out.push_str(class);
-        return true;
+/// (`for_runtime`) beside its `class`: the rows that class does not carry,
+/// written to `out` as the `style` attribute, or nothing when it carries
+/// them all; `false`, writing nothing, when `class` is no class of the
+/// stylesheet's. The kernel-free writer shares it (LLP 1048.004).
+pub(crate) fn runtime_style(
+    classes: &Classes,
+    class: Option<&str>,
+    css: &str,
+    out: &mut String,
+) -> bool {
+    let Some(carried) = class.and_then(|class| classes.0.get(class)) else {
+        return false;
+    };
+    let mut rest = String::new();
+    for d in declarations(css).filter(|d| !carried.iter().any(|c| c == d)) {
+        rest.push_str(d);
+        rest.push(';');
     }
-    match split_style(classes, css) {
-        Some((class, rest)) => {
-            out.push_str(class);
-            out.push_str(" style=\"");
-            out.push_str(&escape_attr(&rest));
-            out.push('"');
-            true
-        }
-        None => false,
+    if !rest.is_empty() {
+        out.push_str(" style=\"");
+        out.push_str(&escape_attr(&rest));
+        out.push('"');
     }
+    true
 }
 
 /// An attribute value as the document writes it (`unescape`'s inverse).
@@ -1348,36 +1309,26 @@ mod tests {
         }
     }
 
-    /// @ref LLP 1123 D17 — a served node carries the mark the JavaScript target gives the node for the rows its static
-    /// class holds, so the safe-area executor finds it in the page as served and adoption writes no attribute. Rows
-    /// left inline need none: the executor's own selectors read them.
+    /// An element keeps inline only what its class does not carry: nothing for a static node, its bound rows
+    /// otherwise. A style with no class, or with a class the sheet lacks, stays whole: no class is guessed from it.
     #[test]
-    fn a_static_class_carries_its_safe_area_mark() {
-        let shell = concat!(
-            "<style>#exact-root#exact-root{.c1{overflow:hidden;}",
-            ".c2{padding-top:var(--exact-safe-area-inset-top);}",
-            ".c3{overflow-y:auto;padding-bottom:var(--exact-keyboard-inset-bottom);}",
-            ".c4{color:red;}.c5{overflow-x:scroll;height:300px;}}</style>",
-        );
+    fn a_classed_elements_style_is_what_its_class_lacks() {
+        let shell = "<style>#exact-root#exact-root{.c1{overflow:hidden;}.c4{color:red;padding:8px;}}</style>";
         let root = concat!(
+            "<div class=\"c1\" style=\"overflow:hidden;\"></div>",
+            "<div style=\"color:blue;padding:8px;\" class=\"c4\"></div>",
             "<div style=\"overflow:hidden;\"></div>",
-            "<div style=\"padding-top:var(--exact-safe-area-inset-top);\"></div>",
-            "<div style=\"overflow-y:auto;padding-bottom:var(--exact-keyboard-inset-bottom);\"></div>",
-            "<div style=\"color:red;\"></div>",
-            "<div style=\"overflow-x:scroll;height:300px;width:50%;\"></div>",
-            "<div style=\"color:red;overflow-y:auto;\"></div>",
+            "<div class=\"mine\" style=\"overflow:hidden;\"></div>",
         );
         let mut out = String::new();
         for_runtime(&mut out, root, &classes(shell));
         assert_eq!(
             out,
             concat!(
-                "<div class=\"c1\" data-exact-safe-area=\"scroller\"></div>",
-                "<div class=\"c2\" data-exact-safe-area=\"reader\"></div>",
-                "<div class=\"c3\" data-exact-safe-area=\"reader scroller\"></div>",
-                "<div class=\"c4\"></div>",
-                "<div class=\"c5\" data-exact-safe-area=\"scroller\" style=\"width:50%;\"></div>",
-                "<div class=\"c4\" style=\"overflow-y:auto;\"></div>",
+                "<div class=\"c1\"></div>",
+                "<div style=\"color:blue;\" class=\"c4\"></div>",
+                "<div style=\"overflow:hidden;\"></div>",
+                "<div class=\"mine\" style=\"overflow:hidden;\"></div>",
             )
         );
     }

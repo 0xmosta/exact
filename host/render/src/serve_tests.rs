@@ -559,7 +559,12 @@ component App
     std::fs::write(dist.0.join("shell.html"), js_shell).unwrap();
     std::fs::write(
         dist.0.join(".gen/nodes.json"),
-        serde_json::json!({ "media": { media_node.to_string(): 1 } }).to_string(),
+        serde_json::json!({
+            "plan": exact_web::document::plan_shape(&plan), "sites": true,
+            "media": { media_node.to_string(): 1 },
+            "nodes": { media_node.to_string(): { "class": 1, "attrs": [["data-exact-f", "4096"]] } },
+        })
+        .to_string(),
     )
     .unwrap();
     std::fs::write(
@@ -625,6 +630,17 @@ component App
     // and both @media rules retained by page-style selection.
     assert!(html.contains("data-exact-media=\"1\""), "{html}");
     assert!(html.contains("class=\"c1\""), "{html}");
+    // The node table's class and marks are on the node's element, a development build's plan node too; another
+    // plan's table is refused by name.
+    assert!(html.contains(" data-exact-f=\"4096\""), "{html}");
+    assert!(
+        html.contains(&format!(" data-site=\"{media_node}\"")),
+        "{html}"
+    );
+    let other = contract::compile("component App\n  view\n    text \"x\"\n").unwrap();
+    assert_eq!(crate::files::same_plan(&tables, &plan), Ok(()));
+    let refused = crate::files::same_plan(&tables, &other).unwrap_err();
+    assert!(refused.starts_with(".gen/nodes.json: "), "{refused}");
     assert!(
         !js_rendered.document.root.contains("padding:8px"),
         "{}",
@@ -657,7 +673,7 @@ component App
     );
     assert!(html.contains("src=\"assets/track-ffff6666.mp3\""), "{html}");
     assert!(
-        html.contains("<iframe allow=\"fullscreen *\" src=\"assets/hero.png\">"),
+        html.contains("<iframe allow=\"fullscreen *\" src=\"assets/hero.png\""),
         "{html}"
     );
 

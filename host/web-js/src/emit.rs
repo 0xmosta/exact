@@ -149,6 +149,7 @@ struct Em<'a> {
     looks: Vec<Vec<(u8, String)>>,
     /// Deduplicated width media rule sets (LLP 1048.003 D3), `data-exact-media` index plus one.
     media_rules: crate::media::Table,
+    nodes: crate::node_table::Table,
     /// Whether a node's own style holds a pressed paint (`input::unused`).
     press_paint: bool,
     /// Where each class and each set of looks is in `classes` and `looks`.
@@ -279,6 +280,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         classes: Vec::new(),
         looks: Vec::new(),
         media_rules: Default::default(),
+        nodes: Default::default(),
         press_paint: false,
         class_at: HashMap::new(),
         looks_at: HashMap::new(),
@@ -819,7 +821,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         js,
         paint: crate::paint::runtime(plan),
         css,
-        nodes: em.media_rules.nodes_json(),
+        nodes: em
+            .nodes
+            .json(plan, em.media_rules.node_ids(), em.site_attrs),
         names: names_js,
         pages: pages::build_pages(plan),
         markdown: em.markdown,
@@ -1016,6 +1020,7 @@ impl Em<'_> {
             }
             format!("{}", at + 1)
         };
+        self.nodes.record(i, &class, &attrs);
         let attrs_js = self.attrs_js(i, &attrs, scope);
         let text = content
             .map(|t| scope.operand(serde_json::to_string(&t).unwrap()))

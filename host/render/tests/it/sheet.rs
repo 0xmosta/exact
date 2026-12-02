@@ -95,7 +95,10 @@ fn a_site_that_renders_does_not_start_without_its_sheet_and_node_tables() {
     assert!(cli(&rendered));
     for (file, whole) in [
         (".gen/page-style.json", SHEET),
-        (".gen/nodes.json", r#"{"media":{}}"#),
+        (
+            ".gen/nodes.json",
+            r#"{"plan":"","sites":false,"media":{},"nodes":{}}"#,
+        ),
     ] {
         let at = dir.join(file);
         for broken in [None, Some("{")] {

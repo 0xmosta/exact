@@ -46,6 +46,7 @@ mod modes_tests;
 mod module_tests;
 #[cfg(test)]
 mod navigation_tests;
+mod node_table;
 #[cfg(test)]
 mod owned_tests;
 mod paint;

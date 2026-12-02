@@ -49,10 +49,9 @@ impl Table {
         Some(id)
     }
 
-    /// Per-node `data-exact-media` ids for `.gen/nodes.json`. A plan with no media rules has an empty table: the
-    /// render host tells that from a site that lost the file, which it refuses to serve.
-    pub(crate) fn nodes_json(&self) -> String {
-        serde_json::json!({ "media": self.node_ids }).to_string()
+    /// Each node's `data-exact-media` id, for the node table (`node_table.rs`).
+    pub(crate) fn node_ids(&self) -> &BTreeMap<u32, usize> {
+        &self.node_ids
     }
 
     /// Emit all `@media` blocks in source cascade order.

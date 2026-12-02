@@ -38,32 +38,17 @@ pub(crate) fn js_site(dist: &Path, shell: &str) -> Result<(crate::page::Js, Node
     Ok((js, node_tables(dist)?))
 }
 
-/// Build-time tables for JavaScript-runtime pages: per-node `data-exact-media`
-/// ids (`.gen/nodes.json`, #2542; an error naming the file when it is absent
-/// or is not that table) and static media asset hashes (`routes.json`
-/// `mediaAssets`, #2541; none for a build without them).
+/// Build-time tables for JavaScript-runtime pages: the node table
+/// (`.gen/nodes.json`; an error naming the file when it is absent or is not
+/// that table) and static media asset hashes (`routes.json` `mediaAssets`,
+/// #2541; none for a build without them).
 pub(crate) fn node_tables(dist: &Path) -> Result<NodeTables, String> {
     let at = dist.join(".gen/nodes.json");
     let named = |e: &dyn std::fmt::Display| format!("{}: {e}", at.display());
-    let table: serde_json::Value = std::fs::read(&at)
-        .map_err(|e| named(&e))
-        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| named(&e)))?;
-    let media = table
-        .get("media")
-        .and_then(|media| media.as_object())
-        .and_then(|entries| {
-            entries
-                .iter()
-                .map(|(node, id)| {
-                    Some((
-                        node.parse::<u32>().ok()?,
-                        usize::try_from(id.as_u64()?).ok()?,
-                    ))
-                })
-                .collect::<Option<HashMap<u32, usize>>>()
-        })
-        .ok_or_else(|| named(&"it is not a `media` table of node ids"))?;
-    let media_assets = std::fs::read(dist.join("routes.json"))
+    let bytes = std::fs::read(&at).map_err(|e| named(&e))?;
+    let mut tables = NodeTables::parse(&bytes)
+        .ok_or_else(|| named(&"it is not this build's node table; build the site again"))?;
+    tables.media_assets = std::fs::read(dist.join("routes.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|table| table.get("mediaAssets")?.as_object().cloned())
@@ -74,10 +59,21 @@ pub(crate) fn node_tables(dist: &Path) -> Result<NodeTables, String> {
                 .collect()
         })
         .unwrap_or_default();
-    Ok(NodeTables {
-        media,
-        media_assets,
-    })
+    Ok(tables)
+}
+
+/// Refuses a node table built from another plan than the one rendered: it
+/// names nodes by their index, so its classes and marks would land on
+/// other elements.
+pub(crate) fn same_plan(tables: &NodeTables, plan: &exact_plan::Plan) -> Result<(), String> {
+    match tables.of(plan) {
+        true => Ok(()),
+        false => Err(
+            ".gen/nodes.json: it was built from another plan than the one rendered; \
+                      build the site again"
+                .into(),
+        ),
+    }
 }
 
 /// Whether a path names a file (its last segment has an extension the

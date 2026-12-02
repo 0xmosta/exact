@@ -32,6 +32,7 @@ use super::{layers, Host};
 
 #[path = "document_assets.rs"]
 mod assets;
+pub use assets::nodes::{plan_shape, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_safe_area.rs"]
@@ -237,9 +238,9 @@ impl Source for DocTree {
 pub struct Writing<'w> {
     /// The runtime's form (`host/render` `page::for_runtime`): only a link
     /// keeps a `data-view`, which is empty, and each inline style goes
-    /// through this, which writes it as the shell's classes carry it and
-    /// says so (`false`: it stays inline). `None`: the document as the wasm
-    /// runtime adopts it, ids and all.
+    /// through this with the element's class, which writes what that class
+    /// does not carry and says so (`false`: it stays whole). `None`: the
+    /// document as the wasm runtime adopts it, ids and all.
     pub style: Option<StyleRewrite<'w>>,
     /// Handed each finished run of the root's HTML of at least
     /// [`STREAM_CHUNK`] bytes, as it is written: a server sends it on.
@@ -251,7 +252,7 @@ pub struct Writing<'w> {
 }
 
 /// How an inline style is written in the runtime's form ([`Writing::style`]).
-pub type StyleRewrite<'w> = &'w dyn Fn(&str, &mut String) -> bool;
+pub type StyleRewrite<'w> = &'w dyn Fn(Option<&str>, &str, &mut String) -> bool;
 
 /// The run of HTML [`Writing::sink`] is handed at a time.
 pub const STREAM_CHUNK: usize = 16 << 10;
@@ -844,6 +845,10 @@ impl<S: Source> Walk<'_, '_, S> {
         // summary lets the JS target decide siblings without visiting it.
         // Its parent and siblings can change before it adopts: keep inputs,
         // not their current effects on z applicability or text-flow policy.
+        let holds_layout = children.iter().any(|c| {
+            src.facts(*c)
+                .is_some_and(|c| c.style.mask.has(exact_kernel::StyleId::LayoutTransition))
+        });
         let waiting = paint_order::own_from(Facts {
             style: node.style,
             props: node.props,
@@ -851,10 +856,7 @@ impl<S: Source> Walk<'_, '_, S> {
             root: node.is_root,
             parent_display: None,
             beside_exclusion: false,
-            holds_layout_transition: children.iter().any(|c| {
-                src.facts(*c)
-                    .is_some_and(|c| c.style.mask.has(exact_kernel::StyleId::LayoutTransition))
-            }),
+            holds_layout_transition: holds_layout,
         });
         // Bits mirror paint.js's template facts, plus descendant potentials.
         let flags = u16::from(waiting.positioned)
@@ -1029,6 +1031,9 @@ impl<S: Source> Walk<'_, '_, S> {
         {
             attrs.push(("data-exact-media".into(), Some(media_id.to_string())));
         }
+        if let (Some(tables), Some(site)) = (self.tables, (self.site_of)(id)) {
+            tables.mark(site.0, &mut attrs);
+        }
         if element == "img" {
             attrs.push(("decoding".into(), Some("async".into())));
             if (self.lazy)(id) {
@@ -1070,8 +1075,18 @@ impl<S: Source> Walk<'_, '_, S> {
         let said = attrs
             .iter()
             .filter(|(n, _)| n == "data-exact-f" || n.starts_with("data-exact-f-"))
-            .filter_map(|(_, v)| v.as_deref()?.parse::<u16>().ok())
+            .filter_map(|(_, v)| v.as_deref()?.parse::<u32>().ok())
             .fold(0, |bits, f| bits | f);
+        // With the build's facts (the node table) the summary is paint.js's own: those facts
+        // and the potentials. The kernel's bits name no control and count a z-index as stacking.
+        let flags = match self.tables.is_some() && attrs.iter().any(|(n, _)| n == "data-exact-f") {
+            true => {
+                said | u32::from(paint.potentials.z) << 4
+                    | u32::from(paint.potentials.level0) << 5
+                    | u32::from(holds_layout) << 2
+            }
+            false => u32::from(flags),
+        };
         if flags != said || z != "null" {
             // As paint.js writes it: `JSON.stringify` of the bits and the `data-exact-zi` text.
             let z = if z == "null" { z } else { format!("\"{z}\"") };
@@ -1197,11 +1212,12 @@ impl<S: Source> Walk<'_, '_, S> {
             }
         }
         let runtime = self.style;
-        let has_class = runtime.is_some() && attrs.iter().any(|(n, _)| n == "class");
+        let class = attrs.iter().find(|(n, _)| n == "class");
+        let class = class.and_then(|(_, value)| value.as_deref());
         for (name, value) in attrs {
             // The runtime's form (`page::for_runtime`): a link keeps an
-            // empty `data-view`, no other element one; a style goes as the
-            // shell's classes carry it.
+            // empty `data-view`, no other element one; a style goes without
+            // what the element's class carries.
             if let Some(rewrite) = runtime {
                 match (name.as_str(), value) {
                     ("data-view", _) if element == "a" => {
@@ -1209,7 +1225,7 @@ impl<S: Source> Walk<'_, '_, S> {
                         continue;
                     }
                     ("data-view", _) => continue,
-                    ("style", Some(css)) if !has_class && rewrite(css, &mut self.out) => continue,
+                    ("style", Some(css)) if rewrite(class, css, &mut self.out) => continue,
                     _ => {}
                 }
             }

@@ -163,7 +163,8 @@ pub fn js_site(dir: &Path) {
     std::fs::write(dir.join("shell.html"), serve::JS_SHELL).unwrap();
     let sheet = r#"[["","p{margin:0}",[["t:p"]]]]"#;
     std::fs::write(dir.join(".gen/page-style.json"), sheet).unwrap();
-    std::fs::write(dir.join(".gen/nodes.json"), r#"{"media":{}}"#).unwrap();
+    let nodes = r#"{"plan":"","sites":false,"media":{},"nodes":{}}"#;
+    std::fs::write(dir.join(".gen/nodes.json"), nodes).unwrap();
 }
 
 pub fn warm_transport() {
@@ -667,8 +668,8 @@ fn a_javascript_page_preloads_its_runtime_and_runs_it_after_first_paint(mut r: R
     assert!(html.find(capture) < html.find("<link rel=\"modulepreload\""));
     assert!(html.find("<style>") < html.find(&r.head));
     assert!(html.find(&r.head) < html.find("<div id=\"exact-root\""));
-    // An inline style the stylesheet has as a static class goes as that
-    // class (the runtime gives it that class at adoption).
+    // Which class an element has is the build's node table's to say: with none, a style the sheet has as a class
+    // stays inline.
     let style = &r.document.root[r.document.root.find(" style=\"").unwrap() + 8..];
     let style = &style[..style.find('"').unwrap()];
     let classed = shell.replace(
@@ -676,26 +677,8 @@ fn a_javascript_page_preloads_its_runtime_and_runs_it_after_first_paint(mut r: R
         &format!("<style>#exact-root#exact-root{{.c7{{{style}}}}}</style>"),
     );
     let html = exact_render::page(&classed, &r).unwrap();
-    assert!(html.contains(" class=\"c7\""), "{html}");
-    assert!(!html.contains(&format!(" style=\"{style}\"")));
-    // A dynamic style row's element: the plain class that carries the rest
-    // of its style goes as that class, and only the live row stays inline,
-    // as the runtime writes it after adoption; a class another rule names
-    // (a hover, a media variant) is only ever taken whole.
-    let (live, fixed) = style.split_once(';').unwrap();
-    assert!(fixed.contains(';'), "{style}");
-    let split = shell.replace(
-        "<style>p{margin:0}</style>",
-        &format!("<style>#exact-root#exact-root{{.c9{{{fixed}}}}}</style>"),
-    );
-    let html = exact_render::page(&split, &r).unwrap();
-    assert!(
-        html.contains(&format!(" class=\"c9\" style=\"{live};\"")),
-        "{html}"
-    );
-    let hovered = split.replace("}}</style>", "}.c9:hover{opacity:0.5}}</style>");
-    let html = exact_render::page(&hovered, &r).unwrap();
     assert!(html.contains(&format!(" style=\"{style}\"")), "{html}");
+    assert!(!html.contains(" class=\"c7\""), "{html}");
     assert!(!html.contains(" data-view=\""));
     for link in html.match_indices("<a ") {
         let tag = &html[link.0..link.0 + html[link.0..].find('>').unwrap()];

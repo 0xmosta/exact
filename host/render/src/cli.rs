@@ -183,6 +183,13 @@ pub fn main_with<D: DataSource + 'static>(
             return ExitCode::FAILURE;
         }
     };
+    if let Some(Err(e)) = js_site
+        .as_ref()
+        .map(|(_, tables)| files::same_plan(tables, &decoded))
+    {
+        eprintln!("render: --shell: {e}");
+        return ExitCode::FAILURE;
+    }
     if let Some(dist) = serve {
         let grants = exact_runner::grants::with_declared(data().grants(), &decoded);
         let config = Serve {

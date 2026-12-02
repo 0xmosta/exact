@@ -1,15 +1,25 @@
 //! Build-time tables `host/render` loads for JavaScript-runtime pages:
-//! per-node `data-exact-media` ids (`.gen/nodes.json`, #2542) and
+//! what the runtime gives each plan node's element (`.gen/nodes.json`:
+//! `data-exact-media` ids, #2542, and [`nodes::NodeMarks`]) and
 //! content-hashed static media URLs (`routes.json` `mediaAssets`, #2541).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+
+#[path = "document_nodes.rs"]
+pub mod nodes;
 
 /// Build-time tables applied when projecting a JavaScript-runtime document.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NodeTables {
     /// Plan `NodesId.0` -> 1-based `data-exact-media` attribute id.
     pub media: HashMap<u32, usize>,
+    /// Plan `NodesId.0` -> its element's static class and marks.
+    pub nodes: HashMap<u32, nodes::NodeMarks>,
+    /// Whether each element names its plan node (`data-site`), as a development build's do.
+    pub sites: bool,
+    /// The plan the table was built from ([`nodes::plan_shape`]).
+    pub plan: String,
     /// Percent-decoded `assets/...` relative path -> content hash.
     pub media_assets: HashMap<String, String>,
 }

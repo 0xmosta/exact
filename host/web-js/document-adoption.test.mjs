@@ -82,7 +82,7 @@ function watch() {
 // served page focuses, and adoption's writes.
 const LEFT = {
   js: ['field', { '+<!---->': 10 }],
-  rust: ['field', { '+<!---->': 10, class: 1, 'data-exact-f': 21, 'data-exact-looks': 1, 'data-exact-opacity': 1, 'data-exact-zi': 1, 'data-site': 21, style: 1 }],
+  rust: ['field', { '+<!---->': 10 }],
 };
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes only what is listed`, async () => {

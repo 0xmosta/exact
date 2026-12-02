@@ -250,7 +250,11 @@ component App
     std::fs::write(js_dist.join("shell.html"), js_shell).unwrap();
     std::fs::write(
         js_dist.join(".gen/nodes.json"),
-        serde_json::json!({ "media": { media_node.to_string(): 1 } }).to_string(),
+        serde_json::json!({
+            "plan": exact_web::document::plan_shape(&plan), "sites": false,
+            "media": { media_node.to_string(): 1 }, "nodes": {},
+        })
+        .to_string(),
     )
     .unwrap();
     std::fs::write(

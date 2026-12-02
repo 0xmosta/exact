@@ -210,37 +210,6 @@ pub(super) fn assert_preload_makes_the_heros_request(page: &str) {
     }
 }
 
-/// @ref LLP 1123 D17 — a scroll container whose rows a class of the build's sheet holds is served with the mark the
-/// JavaScript target gives its node, so the safe-area executor finds it in the page as served.
-#[test]
-fn a_served_scroller_carries_its_safe_area_mark() {
-    let plan = contract::compile(
-        "routes nav\n  home \"/\" render=request\ncomponent App\n  view\n    column overflow-y=\"auto\" height=300\n      text \"Items\"\n",
-    )
-    .unwrap();
-    let rendered = exact_render::render(
-        &plan,
-        || Nowhere,
-        Default::default(),
-        "/",
-        &SITE,
-        Duration::from_secs(10),
-    )
-    .unwrap();
-    // The column's style, as the document writes it and the build's sheet holds its static rows
-    let root = &rendered.document.root;
-    let at = root.find("overflow-y:auto").expect(root);
-    let from = root[..at].rfind(" style=\"").unwrap() + " style=\"".len();
-    let style = &root[from..from + root[from..].find('"').unwrap()];
-    let sheet = format!("<style>#exact-root#exact-root{{.c1{{{style}}}}}</style>");
-    let shell = super::serve::JS_SHELL.replace("<style>p{margin:0}</style>", &sheet);
-    let page = exact_render::page(&shell, &rendered).unwrap();
-    assert!(
-        page.contains(" class=\"c1\" data-exact-safe-area=\"scroller\""),
-        "{page}"
-    );
-}
-
 #[test]
 fn a_javascript_page_preloads_the_hero_from_a_default_render() {
     let plan = contract::compile(
