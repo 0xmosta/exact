@@ -561,7 +561,7 @@ export const loadDecorations = (el) => (loadOnce(host, "decorationsModule", () =
   }
 }).catch((error) => console.error("exact: decorations:", error));
 // a plain textarea's paint-only decorations (LLP 1114.007), after first paint; they follow their attributes and typing themselves
-// LLP 1048.003 D4: `<html data-scrolldocument>` while an element is the page's scroller, and `data-exact-frame` on its ancestors while it is the one, which the shell's rule reads (never a `:has()` over the tree), as host/web-js/document.js `markDocument`.
+// LLP 1048.003 D4: `<html data-scrolldocument>` while an element is the page's scroller, and `data-exact-frame` on its ancestors while it is the one, which the shell's rule reads (never a `:has()` over the tree), as host/web-js/document-scroll.js `markDocument`.
 const hiddenScrollDoc = (el) => {
   for (let a = el; a; a = a.parentElement) {
     if (a.style?.getPropertyValue?.("visibility") === "hidden" || a.style?.getPropertyValue?.("display") === "none") return true;

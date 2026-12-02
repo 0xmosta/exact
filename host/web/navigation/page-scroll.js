@@ -4,7 +4,7 @@
 // Safari's buttons beside a closed iPhone Duo or a split's detail on an open one), its toolbars collapse as the reader
 // scrolls, and Safari shows HDR pictures, which it shows in standard range inside an inner scroller. The projection
 // offers that scroller here; the runtime's marker makes it the page's unless the app writes or follows its own offsets
-// (host/web-js/document.js `markDocument`).
+// (host/web-js/document-scroll.js `markDocument`).
 import { barUnderKeys } from "./tab-bar.js";
 
 /** Marks the scroller that is the page's in place of an authored `scroll document`. */

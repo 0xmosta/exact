@@ -265,6 +265,13 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     let iframes = commands::iframes(&parts);
     let lists = commands::lists(plan);
     let button_fills = commands::button_fills(plan, &parts);
+    // A navigation root (an element with `navigationBack`) is projected
+    // with a router or without one, as the web host projects every batch.
+    let roots = plan.router.is_some() || commands::has_prop(plan, PropId::NavigationBack);
+    // Page scrolling (document-scroll.js) links where the plan can have a page
+    // scroller: a `scroll document`, or a root, whose projection offers a
+    // route's scroller (LLP 1047.002 D1).
+    let document_scroll = roots || commands::has_prop(plan, PropId::ScrollDocument);
     let shared = motion::SharedPlan::new(plan, &sites, &parts);
     let mut em = Em {
         plan,
@@ -500,6 +507,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         let _ = write!(body, "{owned}();");
     }
     viewport::fit(&mut em, sites.root as usize, &mut body);
+    if document_scroll {
+        body.push_str("$installDocumentScroll();");
+    }
     let mount = em.uses.rt("mount");
     let _ = write!(body, "{mount}($R=>{{{view}}});");
     // A plan whose actions read geometry fetches the page's reader after
@@ -522,15 +532,6 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         let language = em.uses.rt("language");
         let _ = write!(body, "{language}(s_{});", slot.0);
     }
-    // A navigation root (an element with `navigationBack`) is projected
-    // with a router or without one, as the web host projects every batch.
-    let roots = plan.router.is_some()
-        || plan.nodes.iter().any(|n| {
-            n.bindings
-                .iter()
-                .map(|b| plan.binding(b))
-                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::NavigationBack as u16)
-        });
     // @ref LLP 1013.001 D2 — a route's own entrance or exit plays through
     // shared.js, which loads with the presence piece after first paint: a
     // plan with one links it and asks at boot, since the route that declares
@@ -737,6 +738,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (em.media, "import{mediaUse as $media}from\"./media.js\";"),
             (em.portals, "import{portal as $portal}from\"./portal.js\";"),
             (links, "import{linkUse as $links}from\"./links.js\";"),
+            (document_scroll, "import{installDocumentScroll as $installDocumentScroll}from\"./document-scroll.js\";"),
             (iframes, "import\"./iframes.js\";"),
             (lists, "import\"./list-items.js\";"),
             (button_fills, "import\"./button-fill.js\";"),

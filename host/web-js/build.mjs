@@ -325,7 +325,7 @@ if (!servedFrame) for (const tree of ['assets', 'deck']) copyStaticTreeIfPresent
 if (ts) for (const { name, path, file } of (await import(resolve(root, 'js/bake/src/typescript.mjs'))).capturedAssets(tsStage)) copyBytes(file, resolve(out, 'assets', name, path));
 const assets = servedFrame ? noopAssetHasher() : createAssetHasher(out, contentFiles);
 writeFileSync(resolve(out, 'manifest.json'), JSON.stringify(rewriteManifestAssets(webManifest, assets, siteBase), null, 2) + '\n');
-const runtime = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'request-send.js', 'presence-bindings.js', 'rows.js', 'resource-inspection.js', 'rt-link.js', 'generation-reload.js', 'elements.js', 'editor.js', 'live-time.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'each.js', 'timer-waits.js', 'timer-observations.js', 'budget.js', 'shape.js', 'pointer.js', 'document.js', 'head-tags.js', 'theme-color.js', 'media.js', 'links.js', 'commands.js', 'focus.js', 'backdrop.js', 'persist.js', 'chosen.js', 'modes.js', 'follow.js', 'zoom.js', 'portal.js', 'beat.js', 'regions.js', 'declarations.js', 'said.js', 'held.js', 'uploads.js', 'lower.js'];
+const runtime = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'request-send.js', 'presence-bindings.js', 'rows.js', 'resource-inspection.js', 'rt-link.js', 'generation-reload.js', 'elements.js', 'editor.js', 'live-time.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'each.js', 'timer-waits.js', 'timer-observations.js', 'budget.js', 'shape.js', 'pointer.js', 'document.js', 'document-scroll.js', 'head-tags.js', 'theme-color.js', 'media.js', 'links.js', 'commands.js', 'focus.js', 'backdrop.js', 'persist.js', 'chosen.js', 'modes.js', 'follow.js', 'zoom.js', 'portal.js', 'beat.js', 'regions.js', 'declarations.js', 'said.js', 'held.js', 'uploads.js', 'lower.js'];
 if (languages) runtime.push('language-assets.js', 'chosen-language.js', 'fetch-table.js', 'sha256.js');
 const stageJs = (from, to = from) => writeFileSync(resolve(gen, to), localImports(readFileSync(resolve(here, from), 'utf8')));
 for (const f of runtime) stageJs((f === 'timer-observations.js' || f === 'sha256.js') ? '../web/' + f : f, f);
@@ -339,12 +339,12 @@ if (siteBase !== '/') {
 import { launchVisits as browserVisits } from './navigation.js';
 import { appLocation } from './site.js'; export const launchVisits = () => browserVisits().map(appLocation);`],
     ['rt.js', 'export const launchLocation = pageLocation;', 'export const launchLocation = () => appLocation(pageLocation());'],
-    ['router.js', 'import { canonical, locationOf,', 'import { locationOf,'],
-    ['router.js', 'export { canonical, locationOf };', `import { canonical, appLocation, siteLocation, siteCanonical } from './site.js';
-export { canonical, locationOf };`],
+    ['router.js', 'import { canonical, fragmentOf,', 'import { fragmentOf,'], ['document.js', 'import { canonical } from "./route-pattern.js";', 'import { appLocation, siteCanonical as canonical } from "./site.js";'],
+    ['router.js', 'export { canonical };', `import { canonical, appLocation, siteLocation } from './site.js';
+export { canonical };`],
     ['router.js', 'index = matchPattern(Routes, url, (name, value) => { params[Names.indexOf(name)] = value; });', 'index = url.startsWith("/") ? matchPattern(Routes, url, (name, value) => { params[Names.indexOf(name)] = value; }) : -1;'],
-    ['router.js', 'projectRoots(history, location => Navigate ? (Navigate(location), true) : false, say, After, hostBack, hostGo, href => { const match = matchRoute(canonical(href)); return match !== null && !Routes[match[0]].notfound; }, canonical);',
-      'projectRoots(history, location => Navigate ? (Navigate(appLocation(location)), true) : false, say, After, hostBack, location => hostGo(appLocation(location)), href => { const match = matchRoute(canonical(appLocation(href))); return match !== null && !Routes[match[0]].notfound; }, siteCanonical);'],
+    ['document.js', 'projectRoots(history, dispatchNavigation, say, After, hostBack, hostGo, routeMatches, canonical);',
+      'projectRoots(history, location => dispatchNavigation(appLocation(location)), say, After, hostBack, hostGo && (location => hostGo(appLocation(location))), routeMatches && (href => routeMatches(appLocation(href))), canonical);'],
     ['router.js', 'url: top[5] ? `${top[2]}#${top[5]}` : top[2]', 'url: siteLocation(top[5] ? `${top[2]}#${top[5]}` : top[2])'],
     ['router.js', '[e[0], e[2]]', '[e[0], siteLocation(e[2])]'], ['router.js', 'map(d => [d.url, d.tab])', 'map(d => [siteLocation(d.url), d.tab])'],
     ['router.js', 'shown[2] + href : a.href', 'siteLocation(shown[2]) + href : a.href'],
@@ -810,7 +810,7 @@ const emptyGrantAdmission = () => {
   const missing = grantNames.filter(name => !(name in answers));
   if (missing.length) throw new Error(`host/web/grant-admission.js: admission exports ${missing.join(', ')}, which build.mjs's empty-set admission does not answer`);
   return ['// Generated: the grant admission of a page that admits nothing (LLP 1047.002 D3). Every set is the empty set the compiler normalized.',
-    `const EMPTY = Object.freeze({ ...${JSON.stringify(tsGrantSet)}, entries: Object.freeze([]) });`,
+    `const EMPTY = /* @__PURE__ */ Object.freeze({ ...${JSON.stringify(tsGrantSet)}, entries: /* @__PURE__ */ Object.freeze([]) });`,
     ...grantNames.map(name => `export const ${name} = ${answers[name]};`),
     ...(networkNames.length ? [`export { ${networkNames.join(', ')} } from './grant-network.js';`] : [])].join('\n');
 };
@@ -885,15 +885,15 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   ...(soundTable ? [`import { install as sounds } from './sounds.js'; sounds(${soundTable});`] : []),
   // A drag's data is admitted before the page is written, as the browser entry admits it (drag.js).
   ...(drag ? [`import { install as drag } from './drag.js'; import { PropHooks as dragHooks, say as dragSay } from './rt.js'; drag({ PropHooks: dragHooks, say: dragSay, document: null, roles: ${dragRoles} });`] : []),
-  "import { data, clock, inflight, Resources, Mutations, routeAt, Head, canSetStatus, resolvedLanguage, res, commit, refused } from './rt.js'; import { answersAtWork, looseOut } from './held.js';",
+  "import { data, clock, inflight, Resources, Mutations, routeAt, Head, canSetStatus, resolvedLanguage, res, commit, refused, Hooks } from './rt.js'; import { answersAtWork, looseOut } from './held.js';",
   "import { types, sourceTypes, pages, viewportMedia, activation, markdownPaths } from './names.js';",
-  "import { segmentOf } from './router.js';",
+  "import { segmentOf } from './route-pattern.js';",
   ...(siteBase === '/' ? [] : ["import { appLocation } from './site.js';"]),
   ...(existsSync(resolve(gen, 'markdown.flag')) ? ["import { compileReaders } from './markdown.js';", 'globalThis.__markdown = () => compileReaders(markdownPaths, planResources.map(g => g.r));'] : []),
   "import { viewportFacts } from './facts.js';",
   "import { answers } from './checkpoint.js';",
   "import { markBars, routeTitle } from './navigation.js';",
-  "import { markRoutes, markDocument } from './document.js';",
+  "import { markRoutes } from './document.js';",
   ...(ts ? ["import './ts-link.js';", "import { unfinishedIO } from './ts-fetch.js';"] : []),
   ...(rustLinked ? ["import { install } from './rust-data.js';"] : []),
   ...rustAdmissionImports,
@@ -958,7 +958,7 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   '  const outstanding = () => inflight.n > 0 || Resources.some(r => r.waiting || (r.pending() && unmessaged(r.ticket))) || answersAtWork() || looseOut() || (waitStatus && unfinished());',
   '  do await new Promise(r => setTimeout(r, 1)); while (outstanding() && performance.now() < end);',
   '  markBars(document.getElementById("exact-root")); // the bars the glue marks, so their symbols are the size they will be',
-  '  markRoutes(document.getElementById("exact-root")); markDocument(); // a hidden route\'s page scroller is off the page',
+  '  markRoutes(document.getElementById("exact-root")); Hooks.documentScroll?.mark(); // a hidden route\'s page scroller is off the page',
   '  const hero = document.heroPreload(); // before the root is written: it marks the hero <img>',
   '  return { root: document.rootHTML(), hero, title: Head.headTitle ?? routeTitle(document.getElementById("exact-root")), description: Head.headDescription, image: Head.headImage, canonical: Head.headCanonical, robots: Head.headRobots, themeColor: Head.headThemeColor,',
   // The manifest's origin, against which a crawler's URLs are made absolute (page.rs `page_head`).

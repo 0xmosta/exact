@@ -81,7 +81,7 @@ function timed(hatch, site, moment, f) {
 // timings (a cumulative count, sum and max, and the last 256 samples), 32 open
 // spans, 16 snapshots of 4 KB, and a 256-byte log line, 20 a second of session
 // clock per scope. Past a bound a call is refused and counted, never grown.
-const NAME = /^[a-z0-9.-]{1,64}$/, enc = new TextEncoder();
+const NAME = /^[a-z0-9.-]{1,64}$/, enc = /* @__PURE__ */ new TextEncoder();
 const D = { counters: new Map(), timings: new Map(), snapshots: new Map(), buckets: new Map(), bad: new Set(), open: 0, rejected: 0, abandoned: 0, limited: 0 };
 const cut = (text, max) => {
   if (enc.encode(text).length <= max) return text;

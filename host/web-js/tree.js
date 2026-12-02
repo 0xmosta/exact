@@ -2,7 +2,6 @@
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
 import { listRow, listOwner, fieldText, renderMarkup } from './navigation.js';
-import { Docs } from './document.js';
 import { Refusal } from './shape.js';
 import { regions } from './regions.js';
 import { declare } from './declarations.js';
@@ -11,13 +10,6 @@ import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes,
 import { Adopt, adopting, PrepareTasks } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg';
-const trackDoc = e => {
-  onMount(() => Docs.add(e));
-  onEnd(() => {
-    Docs.delete(e);
-    if (e.getAttribute?.('data-scrolldocument') === 'true') e.setAttribute('data-exact-offpage', '');
-  });
-};
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
@@ -47,7 +39,7 @@ export function h(p, tag, cls, attrs, text, ns) {
         if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
       }
     if (tag === 'a') Links?.made(e, attrs);
-    if ('data-scrolldocument' in attrs) trackDoc(e);
+    if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
     if (tag === 'img') Hooks.image?.(e);
   }
   if (Paint) e.$paintFacts = bits;
@@ -132,7 +124,7 @@ function adopt(p, tag, cls, attrs) {
       else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src')) e.setAttribute(k, v);
     }
     if (link) Links.made(e, attrs, queueMicrotask);
-    if ('data-scrolldocument' in attrs) trackDoc(e);
+    if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
     if (tag === 'img') Hooks.image?.(e);
   }
   Paint?.list(e);
@@ -241,7 +233,7 @@ const navigable = v => {
 export function P(e, name, f) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
-  if (name === 'data-scrolldocument') trackDoc(e);
+  if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
   const fx = effect(() => {
     let v = f();
     const raw = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));
@@ -709,7 +701,10 @@ export const backdropValue = (v, report = true) =>
   backdropCss(v, report ? why => say(`unset backdrop-filter: ${why}`) : undefined);
 /** Loaded pieces' hooks: `style(e, prop, value)` takes a dynamic row's write on a node the motion piece holds
  * (motion.js); `image(e)` an image built or adopted (image-pass.js, symbols.js); `frame(e, v)` an
- * iframe's app file (iframes.js); `listItem(e, owner)` and `listRoles(e)` a List's row and its role (list-items.js). */
+ * iframe's app file (iframes.js); `listItem(e, owner)` and `listRoles(e)` a List's row and its role (list-items.js);
+ * `documentScroll.track(e)` an element that may be the page's scroller and `documentScroll.mark()` the page's marks
+ * after a tree update (document-scroll.js), installed by a plan that can have one: without `?.` where an element
+ * says `data-scrolldocument`, so a plan the compiler's rule missed fails at that element. */
 export const Hooks = {};
 /** `S` on a node the motion engine follows (`mo`): while a hold owns it, a
  * write goes to the authored style the hold restores. */

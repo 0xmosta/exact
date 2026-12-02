@@ -376,7 +376,7 @@ export const onMessage = (e, kind, f, l) => {
 // The port's offsets, as the web host sends them (`glue.js` `attach`); an action taking one more parameter hears the
 // `ScrollEvent` record. The boot's restored offset ends no reader's scroll, unless a smooth restore went on to
 // deliver scrolls. When `scroll document` makes the document the active scroller (`pageScroller`), the browser fires
-// `scroll` and `scrollend` at `document` (bubbling to `window`), so `document.js` forwards them here.
+// `scroll` and `scrollend` at `document` (bubbling to `window`), so `document-scroll.js` forwards them here.
 export const onScroll = (e, kind, f, l) => {
   const own = Owner;
   const fire = fromDoc => {

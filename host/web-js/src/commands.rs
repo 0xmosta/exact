@@ -62,6 +62,16 @@ pub(super) fn iframes(parts: &[Option<Parts>]) -> bool {
     parts.iter().flatten().any(|p| p.tag == "iframe")
 }
 
+/// Whether any node may say `prop`, literal or bound. The plan's nodes include deferred arms and component mounts.
+pub(super) fn has_prop(plan: &Plan, prop: PropId) -> bool {
+    plan.nodes.iter().any(|n| {
+        n.bindings
+            .iter()
+            .map(|b| plan.binding(b))
+            .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
+    })
+}
+
 /// Whether the view has a List, whose rows list-items.js keeps as list items
 /// (navigation.js `listItem`).
 pub(super) fn lists(plan: &Plan) -> bool {
@@ -251,6 +261,25 @@ mod tests {
         assert!(js.contains("import\"./list-items.js\";"), "{js}");
         let js = emitted("      for x in [1, 2] key=x\n        text `${x}`\n");
         assert!(!js.contains("list-items.js"), "{js}");
+    }
+
+    #[test]
+    fn page_scrolling_links_where_a_plan_can_make_a_page_scroller() {
+        let root = "component App\n  view\n    main navigationKey=\"home\" navigationBack=\"back\"\n      column navigationKey=\"home\"\n        text \"Page\"\n";
+        let root = crate::emit::emit(&contract::compile(root).unwrap(), false, false)
+            .unwrap()
+            .js;
+        for js in [
+            emitted("      scroll document height=100\n        text \"Page\"\n"),
+            emitted("      if on\n        scroll document=(not on) height=100\n          text \"Page\"\n"),
+            root,
+        ] {
+            let install = js.find("$installDocumentScroll();");
+            assert!(js.contains("from\"./document-scroll.js\";"), "{js}");
+            assert!(install.is_some() && install < js.find("mount($R=>"), "{js}");
+        }
+        let js = emitted("      scroll height=100\n        text \"Page\"\n");
+        assert!(!js.contains("document-scroll.js"), "{js}");
     }
 
     /// @ref LLP 1047.002 D1 — button-fill.js (a bound fill on a button that is

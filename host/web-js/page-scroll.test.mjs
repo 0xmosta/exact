@@ -1,5 +1,5 @@
 // LLP 1048.003 D4 in a real browser at a phone's size: the scroller of a route the window shows alone is the page's
-// (navigation/page-scroll.js, document.js `markDocument`), so the browser's own scroll bar runs at the window's edge.
+// (navigation/page-scroll.js, document-scroll.js `markDocument`), so the browser's own scroll bar runs at the window's edge.
 // Its bar and a box between the bar and the scroller stay under the window's top as the page scrolls, fixed to the
 // window (page-scroll.js `hold`), and the content starts below them; a push hands the route beneath its place, which
 // Back gives the page again; a sheet leaves the page where it was, pinned to the window itself; a scroll handler hears

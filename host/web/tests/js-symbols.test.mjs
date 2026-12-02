@@ -209,6 +209,7 @@ test('symbol axes follow the current projected title and root font without anoth
     import { After, commit, C, sig, W, S, useCommands } from '/rt.js';
     import { setRootFontSize } from '/commands.js';
     import { projectRoots } from '/document.js';
+    import { installDocumentScroll } from '/document-scroll.js';
     import { navigation } from '/navigation.js';
     useCommands({ setRootFontSize });
     const size = sig(null), weight = sig(null);
@@ -217,6 +218,7 @@ test('symbol axes follow the current projected title and root font without anoth
     }
     symbols({ book: ['M0 0L24 24', false] });
     commit(() => {});
+    installDocumentScroll();
     projectRoots(navigation, () => false, console.error, After);
     document.getElementById('larger').onclick = () => commit(() => C('setRootFontSize', ['125%']));
     document.getElementById('reset').onclick = () => commit(() => C('setRootFontSize', ['medium']));

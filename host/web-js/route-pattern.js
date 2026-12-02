@@ -1,6 +1,9 @@
 // Location and pattern matching shared by the JS router and web servers.
-const HEX = "0123456789ABCDEF", utf8 = new TextEncoder();
+import { Refusal } from './shape.js';
+
+const HEX = "0123456789ABCDEF", utf8 = /* @__PURE__ */ new TextEncoder();
 export const enc = (s, esc) => { let o = ""; for (const b of utf8.encode(s)) o += esc(b) ? "%" + HEX[b >> 4] + HEX[b & 15] : String.fromCharCode(b); return o; };
+export const segmentOf = v => { if (["", ".", ".."].includes(v)) throw new Refusal("a path parameter cannot be empty, `.` or `..`"); return enc(v, b => !/[A-Za-z0-9\-_.!~*'()]/.test(String.fromCharCode(b))); };
 /** A built page's filesystem path keeps separators, percent signs and filename-reserved bytes escaped, and a Windows
  * device name (`CON`, `NUL`, `COM1`, `LPT¹`…, with any extension) its first letter, so no segment is a name Windows
  * refuses ("Naming Files, Paths, and Namespaces"). */

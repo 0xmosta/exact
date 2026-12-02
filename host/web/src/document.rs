@@ -725,7 +725,7 @@ struct Walk<'r, 'w, S: Source> {
     select: Option<String>,
     scroll_document: bool,
     /// The page's scroller's ancestors while one element is it:
-    /// `data-exact-frame` (host/web-js/document.js `markDocument`).
+    /// `data-exact-frame` (host/web-js/document-scroll.js `markDocument`).
     page: SortedSet<ViewId>,
     hero: Option<ViewId>,
     prioritize_image: bool,

@@ -16,6 +16,10 @@ test('a production hello page ships no input chunk and still mounts', async () =
     expect(built.status, built.stdout + built.stderr).toBe(0);
     const scripts = readdirSync(dir).filter(f => f.endsWith('.js'));
     expect(scripts.some(f => f.startsWith('input-glue-'))).toBe(false);
+    const entry = readFileSync(resolve(dir, builtFile(dir, 'app.js')), 'utf8');
+    for (const text of ['invalid router value', 'a router verb or read of an invalid router', 'data-exact-scroll-locked', 'data-exact-page-held', 'Math.sqrt(439)']) {
+      expect(entry).not.toContain(text);
+    }
     const size = file => {
       const code = readFileSync(resolve(dir, file));
       return brotliCompressSync(code, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: code.length } }).length;

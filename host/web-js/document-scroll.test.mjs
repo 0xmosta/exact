@@ -532,3 +532,32 @@ component App
     }
   }, {}, {}, 'js');
 }, 120000);
+
+// A plan with no route and no navigation root links page scrolling for its `scroll document` alone (emit.rs).
+chromeTest('a page with no routes marks its scroll document and follows a bound document=', async () => {
+  await renderedPages(`component App
+  state on = true
+  action toggle
+    on = not on
+  view
+    column height="100%"
+      button "Toggle" press=toggle testId="toggle"
+      scroll document=on flex=1 min-height=0 testId="page"
+        column height=3000
+`, async (_, _html, dist) => {
+    const server = serveDist(dist), browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage();
+      await page.goto(server.url.href);
+      const marked = on => page.waitForFunction(on => globalThis.exact?.ready === true && document.documentElement.hasAttribute('data-scrolldocument') === on, on, { timeout: 10000 });
+      await marked(true);
+      await page.click('[data-testid="toggle"]');
+      await marked(false);
+      await page.click('[data-testid="toggle"]');
+      await marked(true);
+    } finally {
+      await browser.close();
+      server.stop(true);
+    }
+  }, {}, {}, 'js');
+}, 120000);

@@ -1,6 +1,6 @@
 // The JS target's decision to scroll to a fragment (host/web-js/router.js; LLP 1153 D5): a navigation counts only when a
 // commit that lands assigns its very value to the router, and the scroll waits for every owned request in flight, a
-// mutation's too, as the runner's `fragment_command` waits on `has_pending`. rt.js and router.js run beside stand-ins for the
+// mutation's too, as the runner's `fragment_command` waits on `has_pending`. rt.js, router.js and document.js run beside stand-ins for the
 // modules they import, and a fragment.js that records what it is asked.
 import { afterAll, test, expect } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { stageRuntime } from './stand-ins.mjs';
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-fragment-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const REAL = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'request-send.js', 'shape.js', 'held.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'budget.js', 'elements.js'];
-stageRuntime(dir, REAL);
+stageRuntime(dir, [...REAL, 'document.js', 'document-scroll.js'], { 'navigation.js': { pageSaid: '() => []' } });
 writeFileSync(resolve(dir, 'fragment.js'), `const asked = globalThis.fragmentAsked;
 export const arm = (root, op) => asked.push(['arm', op.fragment, op.activation]);
 export const scroll = (root, visit, fragment, log, activation) => asked.push(['scroll', fragment, activation]);
@@ -26,10 +26,12 @@ test('a fragment scrolls for a navigation a landed commit assigns the router, on
   const asked = globalThis.fragmentAsked = [], applied = [];
   try {
     const rt = await import(resolve(dir, 'rt.js'));
+    const { installDocumentScroll } = await import(resolve(dir, 'document-scroll.js'));
+    installDocumentScroll();
     await import(resolve(dir, 'fragment.js')); // loaded, so router.js's own import of it answers in a turn
     rt.routes([['home', '/', null, true, false], ['item', '/item/:id', 0, false, false]]);
     const nav = rt.sig(rt.launch('/item/7#moves'), null, 'nav');
-    rt.router(nav, { apply: op => applied.push(op), project() {}, holdLink() { return null; }, personScrolls: 0 });
+    rt.router(nav, { apply: op => applied.push(op), connect() {}, activate() {}, project() {}, holdLink() { return null; }, personScrolls: 0 });
     await until(() => asked.length >= 2);
     expect(asked).toEqual([['arm', 'moves', 1], ['scroll', 'moves', 1]]); // the launch's
     const moves = () => rt.x_go(nav(), '/item/7#moves');

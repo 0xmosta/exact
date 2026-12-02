@@ -24,6 +24,8 @@ for (const launch of ['/', '/#top', '/item/a%7Cb', '/item/a%7Cb?view=one#top']) 
     await page.goto(new URL(launch, server.url).href);
     await page.evaluate(async ({ launch, deferred, home, detail }) => {
       const rt = await import('/host/web-js/rt.js'), { navigation } = await import('/navigation.js');
+      const { installDocumentScroll } = await import('/host/web-js/document-scroll.js');
+      installDocumentScroll();
       rt.clock.agent = true;
       rt.routes([['home', '/', null, false, false], ['detail', '/detail', 0, false, false], ['item', '/item/:id', 0, false, false]]);
       const router = rt.sig(rt.launch(launch));

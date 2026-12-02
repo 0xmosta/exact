@@ -1,6 +1,5 @@
-// What a view says about its page's document (LLP 1048.003), for rt.js: its
-// head (D1) and the element that scrolls it (D4); and which routes of its
-// navigation roots it shows (LLP 1038 D6).
+// What a view says about its page's head (LLP 1048.003 D1) and which routes
+// of its navigation roots it shows (LLP 1038 D6).
 //
 // The head is the runner's (runner/src/head.rs): the innermost active `head`
 // wins field by field, a deeper head over a shallower one and, at one depth,
@@ -17,11 +16,13 @@
 // (document-glue.js). Where no head sets a title it is the selected route's
 // header's heading, else the app's name (navigation.js `pageTitle`, both web
 // targets': LLP 1115.000 D4.1).
-import { unselected, unselectedForHead, pageTitle, pageSaid, panelsOf, viewChildren, viewParent, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from "./navigation.js";
+import { unselected, unselectedForHead, pageTitle, pageSaid, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport } from "./navigation.js";
+import { Hooks } from "./tree.js";
 import { rt as Link } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
 import { headTags } from "./head-tags.js";
-import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation } from "./rt.js";
+import { canonical } from "./route-pattern.js";
+import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation, say, After, useTraversal, pressFeedback } from "./rt.js";
 
 /** The active head's fields by prop name (`headTitle` …): what a renderer
  * reads (render.mjs), and the agent's `state.head`. */
@@ -157,16 +158,35 @@ function writeTags(tags, said) {
   }
 }
 
-/** The page's navigation roots, with a router or without (`history` is
- * navigation.js's, the web host's own): each root's routes are projected,
- * the covered hidden and inert, now and after every commit's tree (`after`,
- * rt.js `After`), as the web host projects after every batch; Escape on a
- * modal route presses its back, and `navigate` takes a popstate's location
- * (unheard, `hostBack` and `hostGo` are the router's own). */
-export function projectRoots(history, navigate, say, after, hostBack, hostGo, routeMatches, canonical) {
-  const root = document.getElementById("exact-root"), project = () => history.project(root, say);
-  history.connect(root, navigate, say, hostBack, hostGo, routeMatches, true, canonical);
-  before(after, project, markDocument); history.activate(root, say);
+export let History = null, Navigate = null;
+let External;
+/** The page's navigation.js, which the agent observes: its own copy's state is never written. */
+export const pageHistory = () => History;
+export const navigateTo = f => { Navigate = f; };
+export const dispatchNavigation = location => Navigate ? (Navigate(location), true) : false;
+/** A route table's policy for an external navigation (router.js `routes`; LLP 1038 D8). */
+export const useExternalNavigation = f => { External = f; };
+export const navigateRoot = location => (External ?? dispatchNavigation)(location);
+
+/** The plan's navigation roots, with a router or without. A router hands over its traversal, its Back and Go and its
+ * route table's match (router.js `router`); without one a traversal is the history's own. A page with a root loads
+ * the input piece after first paint: the focus follows its routes (input-glue.js `arrive`; LLP 1115.000 D4.2). */
+export function navigationRoots(history, traversal = () => history.traversing?.ua, hostBack, hostGo, routeMatches) {
+  History = history;
+  useTraversal(traversal, history);
+  projectRoots(history, dispatchNavigation, say, After, hostBack, hostGo, routeMatches, canonical);
+  pressFeedback();
+}
+
+/** Each root's routes are projected (`history` is navigation.js's, the web host's own), the covered hidden and inert,
+ * now and after every commit's tree (`after`, rt.js `After`), as the web host projects after every batch; Escape on a
+ * modal route presses its back, and `navigate` takes a popstate's location (unheard, `hostBack` and `hostGo` are the
+ * router's own). The page's marks follow each projection, which may offer another scroller. */
+export function projectRoots(history, navigate, log, after, hostBack, hostGo, routeMatches, canonical) {
+  const root = document.getElementById("exact-root"), project = () => history.project(root, log);
+  history.connect(root, navigate, log, hostBack, hostGo, routeMatches, true, canonical);
+  before(after, project, Hooks.documentScroll.mark);
+  history.activate(root, log);
 }
 
 /** Project route visibility before startup. A modal, or a full-screen route
@@ -191,130 +211,13 @@ export function markRoutes(root) {
 
 /** `interactive-widget=resizes-content` on the root, which Safari ignores: the root follows the visual viewport
  * (`fitVisualViewport`) from before the first layout, again when the page starts or stops scrolling itself. */
-let Fit = null;
+export let Fit = null;
 export function fitViewport() {
   const root = document.getElementById("exact-root");
   if (!root) return;
   Fit = () => fitVisualViewport(root, true);
   onVisualViewport(Fit);
   Fit();
-}
-
-/** The elements that may be the page's scroller: `<html data-scrolldocument>`
- * while one is (D4), which the shell's rule reads, as the web host's glue.
- * One in a route or panel the projection hid is `data-exact-offpage`, an inner
- * scroller again, so a covered route's content leaves the page's height. When
- * the page's one scroller changes, it is given the page's scroll it last had:
- * a route opened anew starts at its top, one shown again where the reader left
- * it. Each one's place is kept as the page scrolls, since by the time a commit
- * switches them, moving the focus into the route shown may have scrolled the
- * page. The page's scroller's ancestors in the root are `data-exact-frame`,
- * which the shell's rule lays out in flow and as tall as their content (a
- * `:has()` would cost a style recalculation at every change).
- *
- * With none marked, the scroller of a route the window shows alone is the
- * page's (navigation/page-scroll.js): `<html data-scrolldocument="route">`,
- * the scroller `data-exact-page-scroller` and its stack
- * `data-exact-page-stack`, whose other routes the shell pins to the window. A
- * scroller that becomes the page's, or stops being it, keeps its place: the
- * page takes the offset the inner scroller had, and the inner scroller the
- * page's, so a route the reader comes back to is where they left it and the
- * route beneath a push stays still while the push plays. */
-export const Docs = new Set();
-let Marked = false, Page = null, Listening = false, Path = [], Offered = null, Stack = null;
-const Scrolled = new WeakMap();
-const Scrolling = new Set();
-const hidden = e => {
-  for (let a = e; a; a = a.parentElement) {
-    if (a.style?.getPropertyValue?.("visibility") === "hidden" || a.style?.getPropertyValue?.("display") === "none") return true;
-  }
-  return false;
-};
-const dispatchDocScroll = (prop, ending) => ev => {
-  if (!isDocumentScroll(ev)) return;
-  const targets = [];
-  for (const e of Offered ? [...Docs, Offered] : [...Docs]) {
-    if (!e.isConnected) {
-      Docs.delete(e);
-      Scrolling.delete(e);
-    } else if (pageScroller(e)) {
-      if (ending) {
-        if (Scrolling.has(e) && e[prop]?.size) targets.push([e, [...e[prop]]]);
-      } else {
-        Scrolling.add(e);
-        if (e[prop]?.size) targets.push([e, [...e[prop]]]);
-      }
-    }
-  }
-  if (ending) Scrolling.clear();
-  for (const [e, fns] of targets) {
-    for (const fn of fns) {
-      if (e[prop]?.has(fn) && pageScroller(e)) fn(ev);
-    }
-  }
-};
-// Leaves a scroller whose own offsets the app writes or follows an inner one: as the page's, they would be the
-// window's (its scroll handlers hear the page's scrolls, `dispatchDocScroll`)
-const ownsScroll = e => "$scrollTop" in e || "$scrollLeft" in e || "$followEnd" in e || !!e.$list || e.$zoom != null;
-onPageOffer(() => markDocument());
-export function markDocument() {
-  const offer = pageOffer(ownsScroll);
-  if (!Docs.size && !Marked && !Page && !offer) return;
-  const live = [];
-  for (const e of Docs) {
-    if (!e.isConnected) {
-      Docs.delete(e);
-      Scrolling.delete(e);
-    } else if (e.getAttribute("data-scrolldocument") === "true") (hidden(e) ? e.setAttribute("data-exact-offpage", "") : live.push(e));
-    else e.removeAttribute("data-exact-offpage");
-  }
-  const offered = live.length ? null : offer?.scroller ?? null, page = live.length === 1 ? live[0] : offered;
-  // Whether the realm scrolls a window, asked without reading how far: that read brings layout up to date.
-  const scrolls = typeof globalThis.scrollTo === "function" && "scrollY" in globalThis;
-  if ((live.length > 0 || offered) && !Listening && typeof addEventListener === "function") {
-    Listening = true;
-    const onScroll = dispatchDocScroll("$docScroll", false);
-    addEventListener("scroll", ev => {
-      if (!isDocumentScrollLocked() && scrolls && isDocumentScroll(ev) && Page?.isConnected && pageScroller(Page)) Scrolled.set(Page, [scrollX, scrollY]);
-      onScroll(ev);
-    }, { passive: true });
-    addEventListener("scrollend", dispatchDocScroll("$docScrollEnd", true), { passive: true });
-  }
-  // Read both places before either scroller changes how it scrolls: the page's as it is, an inner scroller's as it last
-  // scrolled (`placeOf`)
-  const carried = offered !== Offered && scrolls ? { left: Offered, from: [scrollX, scrollY], to: offered && placeOf(offered) } : null;
-  if (offered !== Offered) { Offered?.removeAttribute(PAGE); offered?.setAttribute(PAGE, ""); }
-  for (const e of live) {
-    e.removeAttribute("data-exact-offpage");
-    e.$bootScroll = e.$bootScrollEnd = false;
-  }
-  const was = Marked;
-  Marked = live.length > 0 || !!offered;
-  const mode = !Marked ? null : offered ? "route" : "";
-  if (document.documentElement?.getAttribute?.("data-scrolldocument") !== mode) mode === null ? document.documentElement?.removeAttribute?.("data-scrolldocument") : document.documentElement?.setAttribute?.("data-scrolldocument", mode);
-  if (Marked !== was) Fit?.();
-  const path = [];
-  for (let a = page?.parentElement; a && a.id !== "exact-root"; a = a.parentElement) path.push(a);
-  for (const a of Path) if (!path.includes(a)) a.removeAttribute("data-exact-frame");
-  for (const a of path) if (!a.hasAttribute("data-exact-frame")) a.setAttribute("data-exact-frame", "");
-  Path = path;
-  const stack = offered ? viewParent(offer.route) : null;
-  if (stack !== Stack) { Stack?.removeAttribute("data-exact-page-stack"); stack?.setAttribute("data-exact-page-stack", ""); Stack = stack; }
-  holdPage(offered ? offer : null);
-  // A lock keeps the place of the page it locked, so it is let go before the page's scroller changes and taken again
-  // once the new one has its place
-  if (offered !== Offered || page && Page !== page) syncDocumentScrollLock([]);
-  if (offered !== Offered) {
-    if (carried?.left?.isConnected) { carried.left.scrollTo(...carried.from); keepPlace(carried.left, carried.from); }
-    if (carried?.to) scrollTo(...carried.to);
-    Offered = offered;
-    // An authored scroller the page turns to instead takes its own place below
-    Page = offered ? page : null;
-  }
-  // One that left the page (a popped route, or the rendered page's, adopted) hands nothing on.
-  if (page && Page !== page) { if (scrolls && (Page?.isConnected || Scrolled.has(page))) scrollTo(...(Scrolled.get(page) ?? [0, 0])); Page = page; }
-  else if (!page && Page && (!Page.isConnected || !Docs.has(Page))) Page = null;
-  syncDocumentScrollLock(offered ? [offered] : live);
 }
 
 // @ref LLP 1075.003 §3.7 — a navigation tab is built the first time it is

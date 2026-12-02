@@ -183,6 +183,8 @@ async function inBrowser(run, { html = '<!doctype html><main id="root"></main>',
 test('the JS router scrolls after obsolete data, keeps a pending activation through scrollBy, and yields to scrollIntoView', () => inBrowser(async page => {
   expect(await page.evaluate(async () => {
     const rt = await import('/host/web-js/rt.js'), { navigation } = await import('/host/web-js/navigation.js');
+    const { installDocumentScroll } = await import('/host/web-js/document-scroll.js');
+    installDocumentScroll();
     rt.clock.agent = true;
     rt.routes([['home', '/', null, true, false]]);
     const nav = rt.sig(rt.launch('/#moves')), arg = rt.sig(0), replies = [];

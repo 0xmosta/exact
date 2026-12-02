@@ -13,11 +13,12 @@ const placed = new WeakMap();
 const held = new Map();
 let frame = 0, registered = false;
 const MOVE = "exact-split-move";
+let springTiming;
 /** UIKit's spring for a split's columns as the iPhone Duo folds and opens (iOS 27.1, filmed at 60 frames a second, which
  * it fits to a point RMS): critically damped at √439 a second, 62% of the way at 0.1 s, 92% at 0.2 s and 98.6% at 0.3 s,
  * the spring Duo Lab's panes take (`foldSpring`, `-exact-spring(439, 41.9, 1)`). Its `linear()` easing is sampled at
  * 60 Hz until a ten-thousandth of the move is left. */
-const SPRING = (() => {
+function makeSpring() {
   const w = Math.sqrt(439), left = (t) => (1 + w * t) * Math.exp(-w * t);
   let frames = 1;
   while (left(frames / 60) > 1e-4) {
@@ -25,7 +26,7 @@ const SPRING = (() => {
   }
   const stops = Array.from({ length: frames }, (_, i) => `${+(1 - left(i / 60)).toFixed(5)} ${+(i / frames * 100).toFixed(3)}%`);
   return { duration: frames / 60 * 1000, easing: `linear(${[...stops, "1 100%"].join(", ")})` };
-})();
+}
 
 /** The projection placed `el`'s edge `at` pixels from the inline start of its containing block, or `el` is a column no
  * more (null); `route` asks for the split. The shell shows the edge `--exact-split-move` from its place. A move takes
@@ -63,7 +64,7 @@ function curve(route) {
   try {
     new KeyframeEffect(null, null, timing);
   } catch {
-    return { timing: SPRING, adds: true };
+    return { timing: springTiming ??= makeSpring(), adds: true };
   }
   return timing.duration + timing.delay > 0 ? { timing, adds } : null;
 }

@@ -105,7 +105,8 @@ const unescaped = c => c.replace(/\r\n?|\f/g, "\n").replace(/\\(?:([0-9a-f]{1,6}
 });
 // The kernel's `str::trim` and `split_whitespace` (Unicode's White_Space) and `to_ascii_lowercase`.
 const WS = "\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
-const EDGES = new RegExp(`^[${WS}]+|[${WS}]+$`, "g"), SPACES = new RegExp(`[${WS}]+`, "g");
+const EDGES = /* @__PURE__ */ new RegExp(`^[${WS}]+|[${WS}]+$`, "g");
+const SPACES = /* @__PURE__ */ new RegExp(`[${WS}]+`, "g");
 const ascii = s => s.replace(/[A-Z]/g, c => String.fromCharCode(c.charCodeAt(0) + 32));
 /** The index in `roles` (`[name, alias, a CSS system colour, drawn in the accent, the name a bound colour gives it]`
  * in the kernel's order) of the role `text` names, read as `roles::role` reads one; -1 for none. */

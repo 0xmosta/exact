@@ -1,5 +1,5 @@
 const START = '(?:[A-Za-z_]|[^\\0-\\x7f])', REST = '(?:[\\w-]|[^\\0-\\x7f])*', IDENT = `(?:--|-?${START})${REST}`;
-const SPACE = /[ \t\n\r\f]+/, ONE = new RegExp(`^-?${START}${REST}$`), NAME = new RegExp(`^${IDENT}(?:${SPACE.source}${IDENT})*$`);
+const SPACE = /[ \t\n\r\f]+/, ONE = /* @__PURE__ */ new RegExp(`^-?${START}${REST}$`), NAME = /* @__PURE__ */ new RegExp(`^${IDENT}(?:${SPACE.source}${IDENT})*$`);
 const GENERIC = /^(?:(ui-)?(?:serif|sans-serif|monospace)|(ui-)rounded|system-ui|cursive|fantasy|math|emoji|fangsong)$/;
 const WIDE = /^(?:inherit|initial|unset|revert|revert-layer|default)$/;
 // The generics that may not begin a longer unquoted name (exact_plan `is_css_family_name`).
