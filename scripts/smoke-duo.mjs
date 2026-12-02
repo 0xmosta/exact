@@ -326,9 +326,9 @@ async function suite({ open: openSession, check: record }, reset) {
    * its route starts at the viewport's top and ends at the keyboard's top while one shows, else at the viewport's bottom;
    * under the agent's chrome it ends at the viewport's bottom. iOS's layout lists only views in the window, so its sheet
    * is listed only while it shows. Under UIKit's bars the authored
-   * tablist's box is UIKit's tab bar's. Beside UIKit's tab bar along the bottom a tab's route ends below the bar's top by the home
-   * indicator's inset (34 points on the whole panel), which the panes' padding takes; beside its rail, at the viewport's
-   * bottom. Under the agent's own chrome (the web leg) the tablist is laid out below the routes, as the web does,
+   * tablist's box is UIKit's tab bar's, a rail at the side or a bar along the bottom. That bar covers the tablist whole,
+   * so the kernel lays the tablist out as `display: none` and a tab's route ends at the viewport's bottom, under a bar
+   * that runs along it. Under the agent's own chrome (the web leg) the tablist is laid out below the routes, as the web does,
    * ending at the viewport's bottom, and they end at its top. */
   const routesEnd = async (s, l, tag, native) => {
     const bar = box(l, 'tab-bar'), laid = bar?.w > 0 && bar?.h > 0, uikit = s.chrome !== 'agent';
@@ -345,9 +345,8 @@ async function suite({ open: openSession, check: record }, reset) {
       const f = await tabBarFrame(s);
       if (!check(f, `${tag}: UIKit's tab bar is visible`)) return l.viewport.h;
       check(['x', 'y', 'w', 'h'].every((k) => near(bar?.[k], f[k])), `${tag}: the authored tablist's box is UIKit's tab bar's ${JSON.stringify(f)}: ${JSON.stringify(bar)}`);
-      if (f.h > f.w) return l.viewport.h; // a rail at the side
-      check(near(f.x, 0) && near(f.w, l.viewport.w) && near(f.y + f.h, l.viewport.h), `${tag}: UIKit's tab bar runs along the viewport's bottom: ${JSON.stringify(f)} in ${JSON.stringify(l.viewport)}`);
-      return f.y + l.env['safe-area-inset-bottom'];
+      check(f.h > f.w ? near(f.x, 0) || near(f.x + f.w, l.viewport.w) : near(f.x, 0) && near(f.w, l.viewport.w) && near(f.y + f.h, l.viewport.h), `${tag}: UIKit's tab bar is a rail at a side or runs along the viewport's bottom: ${JSON.stringify(f)} in ${JSON.stringify(l.viewport)}`);
+      return l.viewport.h;
     }
     check(laid && onGrid(bar.y + bar.h, l.viewport.h), `${tag}: the agent's chrome lays the tablist out at the viewport's bottom: ${JSON.stringify(bar)} in ${JSON.stringify(l.viewport)}`);
     return laid ? bar.y : l.viewport.h;

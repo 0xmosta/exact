@@ -70,9 +70,22 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
     check(searchState(unfolded)?.foreground === 'secondary' && searchState(unfolded)?.covered,
       'search: the chosen route covers results after unfolding');
 
+    // The window's dispatch log after entry `seq`, every page, and its last entry's seq
+    const dispatched = async (seq) => {
+      for (const log = []; ;) {
+        const page = await session.op({ op: 'tap', log: seq });
+        if (page.error || page.lost) throw new Error(`the dispatch log: ${page.error ?? `dropped entries past seq ${seq}`}`);
+        log.push(...page.log);
+        seq = log.at(-1)?.seq ?? seq;
+        if (!page.truncated) return { log, seq };
+      }
+    };
     const touchChrome = async (name, matches, { press = 0, calibration } = {}) => {
+      // A node's tap waits out SpringBoard's fold cloak, which takes a touch played under it (host/apple/cloak.mjs)
+      await session.carrier.touches.cloak?.clear();
       const { aim, error } = calibration ?? await session.op({ op: 'tap', id: search.id, aim: { press: true } });
       if (error) throw new Error(error);
+      const { seq } = await dispatched(aim.seq); // a calibration used again has an earlier touch after it
       const { elements } = await session.carrier.touches.ask({ op: 'tree' });
       const controls = matches(elements.filter(element => element.enabled));
       if (controls.length !== 1) throw new Error(`search exposes ${controls.length} ${name} controls`);
@@ -85,6 +98,16 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
         ? { ...target, op: 'drag', to: point, screenTo: screen, press, velocity: 0, hold: 0 }
         : { ...target, op: 'tap' });
       check(reply.done === true, `search: UIKit receives ${name} (${reply.error ?? 'done'})`);
+      // The runner answers once it has injected the touch, and the window dispatches the lift after that: the state
+      // read next must be the one the lift leaves. The touch is the one that began at the control's middle.
+      let lifted = false, log = [];
+      for (const deadline = Date.now() + 1000; !lifted && Date.now() < deadline;) {
+        ({ log } = await dispatched(seq));
+        const began = log.find(entry => entry.phase === 'began' && Math.hypot(entry.at[0] - point[0], entry.at[1] - point[1]) <= 1);
+        lifted = !!began && log.some(entry => entry.phase === 'ended' && entry.touch === began.touch);
+        if (!lifted) await new Promise(resolve => setTimeout(resolve, 16));
+      }
+      check(lifted, `search: the app's window dispatches ${name} at ${point} and its lift: ${JSON.stringify(log.map(entry => [entry.phase, entry.touch, entry.at]))}`);
       return { aim };
     };
 

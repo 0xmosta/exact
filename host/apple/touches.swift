@@ -223,8 +223,9 @@ final class ExactTouches: XCTestCase {
                     let root = try target.snapshot()
                     let cap = max(1, min((req["max"] as? Int) ?? 1500, 5000))
                     var elements: [[String: Any]] = []
-                    Tree.walk(root, depth: 0, window: root.frame, cap: cap, into: &elements)
-                    session.send(["elements": elements, "truncated": elements.count >= cap, "frame": Tree.rect(root.frame)])
+                    let window = Tree.window(of: root)
+                    Tree.walk(root, depth: 0, window: window, cap: cap, into: &elements)
+                    session.send(["elements": elements, "truncated": elements.count >= cap, "frame": Tree.rect(window)])
                 } catch { session.send(["error": "the app's accessibility snapshot failed: \(error)"]) }
             case "type":
                 guard let text = req["text"] as? String else { session.send(["error": "type needs text"]); continue }
@@ -700,6 +701,16 @@ enum Tree {
     private static func text(_ s: String?) -> String? {
         guard let s, !s.isEmpty else { return nil }
         return s.count > 300 ? String(s.prefix(300)) + "…" : s
+    }
+
+    /// The application's frame in the space its elements' frames are in. XCTest can report it in the screen's fixed
+    /// space instead: an open iPhone Duo held upright reports 669×951 around a window of 951×669 (iOS 27.1), which
+    /// leaves UIKit's Back button in the side strip, past 669 across, outside it. So where a window of the app has
+    /// the application's frame turned on its side, that is the frame.
+    static func window(of app: any XCUIElementSnapshot) -> CGRect {
+        let frame = app.frame, turned = CGRect(x: frame.minX, y: frame.minY, width: frame.height, height: frame.width)
+        let near = { (a: CGRect, b: CGRect) in [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height].allSatisfy { abs($0) < 0.5 } }
+        return !near(frame, turned) && app.children.contains { $0.elementType == .window && near($0.frame, turned) } ? turned : frame
     }
 
     static func walk(_ node: any XCUIElementSnapshot, depth: Int, window: CGRect, cap: Int, into out: inout [[String: Any]]) {
