@@ -196,7 +196,7 @@ function refresh(targets) {
     return [[el, style]]; });
   for (const [el, style] of titles) Object.assign(el.style, style);
   const configs = symbols.map(el => { const cs = getComputedStyle(el);
-    return { el, point: parseFloat(cs.fontSize) * (parseFloat(cs.getPropertyValue("--exact-symbol-scale")) || 1), weight: Number(cs.fontWeight), objectFit: cs.objectFit, rtl: cs.direction === "rtl" }; });
+    return { el, point: parseFloat(cs.fontSize) * (parseFloat(cs.getPropertyValue("--exact-symbol-scale")) || 1), weight: Number(cs.fontWeight), objectFit: cs.objectFit, position: cs.objectPosition || "50% 50%", rtl: cs.direction === "rtl" }; });
   for (const { el, point, weight, rtl } of configs) {
     const path = el.getAttribute("data-symbol-path"), filled = el.hasAttribute("data-symbol-fill"), nonzero = el.hasAttribute("data-symbol-nonzero"), mirror = rtl && el.hasAttribute("data-symbol-mirror"), box = el.getAttribute("data-symbol-viewbox") || "0 0 24 24", source = el.getAttribute("data-symbol-source"), key = `${path}:${filled}:${point}:${weight}:${box}:${nonzero}:${mirror}:${source}`;
     // As the web host says it (glue.js `refreshSymbols`), once every role is here.
@@ -213,10 +213,10 @@ function refresh(targets) {
     el.style.setProperty("--exact-symbol-mask", el.symbolMask);
   }
   // Sources can set intrinsic size synchronously; percentage padding must resolve against the resulting layout.
-  const fits = configs.map(({ el, point, objectFit }) => {
+  const fits = configs.map(({ el, point, objectFit, position }) => {
     if (objectFit === "scale-down") ScaleDown.add(el); else ScaleDown.delete(el);
-    return [el, ...symbolFit(el,
-      ...symbolSize(el.getAttribute("data-symbol-viewbox") || "0 0 24 24", point, el.getAttribute("data-symbol-source")), objectFit)];
+    return [el, symbolFit(el,
+      ...symbolSize(el.getAttribute("data-symbol-viewbox") || "0 0 24 24", point, el.getAttribute("data-symbol-source")), objectFit), position];
   });
   for (const [el, fit, position] of fits) { el.style.setProperty("--exact-symbol-fit", fit); el.style.setProperty("--exact-symbol-position", position); }
   // A symbol's new intrinsic size can change the space its raster siblings have.

@@ -236,6 +236,7 @@ export function refreshSymbols() {
       point: parseFloat(cs.fontSize) * (parseFloat(cs.getPropertyValue("--exact-symbol-scale")) || 1),
       weight: Number(cs.fontWeight),
       objectFit: cs.objectFit,
+      position: cs.objectPosition || "50% 50%",
       rtl: cs.direction === "rtl"
     };
   });
@@ -255,8 +256,8 @@ export function refreshSymbols() {
     el.style.setProperty("--exact-symbol-mask", el.symbolMask);
   }
   // Sources can set intrinsic size synchronously; percentage padding must resolve against the resulting layout.
-  const fits = configs.map(({ el, point, objectFit }) => [el, ...symbolFit(el,
-    ...symbolSize(el.getAttribute("data-symbol-viewbox") || "0 0 24 24", point, el.getAttribute("data-symbol-source")), objectFit)]);
+  const fits = configs.map(({ el, point, objectFit, position }) => [el, symbolFit(el,
+    ...symbolSize(el.getAttribute("data-symbol-viewbox") || "0 0 24 24", point, el.getAttribute("data-symbol-source")), objectFit), position]);
   for (const [el, fit, position] of fits) {
     el.style.setProperty("--exact-symbol-fit", fit);
     el.style.setProperty("--exact-symbol-position", position);

@@ -73,13 +73,12 @@ function fitsContentBox(cs, width, height) {
   return width <= w && height <= h;
 }
 
-// SVG's default preserveAspectRatio meets the viewBox inside a filled viewport.
+// SVG's default preserveAspectRatio meets the viewBox inside a filled viewport. Only `scale-down` reads the box, which
+// brings style up to date after the pass's writes: the caller reads every other value before them.
 export function symbolFit(el, width, height, fit) {
-  const cs = getComputedStyle(el);
-  const fits = fit === 'scale-down' && fitsContentBox(cs, width, height);
-  return [fit === 'none' || fit === 'scale-down' && fits ? `${width}px ${height}px`
-    : fit === 'fill' ? '100% 100%' : fit === 'scale-down' ? 'contain' : fit,
-    cs.objectPosition || '50% 50%'];
+  const fits = fit === 'scale-down' && fitsContentBox(getComputedStyle(el), width, height);
+  return fit === 'none' || fits ? `${width}px ${height}px`
+    : fit === 'fill' ? '100% 100%' : fit === 'scale-down' ? 'contain' : fit;
 }
 
 const rasterMaskSize = {

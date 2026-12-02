@@ -362,6 +362,34 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a symbol is red
   }
 }, 60000);
 
+// A read of computed style after the pass's writes brings style up to date in the commit's task, for the frame to do
+// again once the fit is written. Only `scale-down` needs one: it follows the box, which the placeholder may size.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`a pass reads a symbol's computed style once, and again only for a fit that follows its box (${engine})`, async () => {
+  const symbol = (id, style) => `<img id="${id}" data-symbol-source="symbol:book" data-symbol-path="M0 0L24 24" style="${style}">`;
+  const content = symbol('fill', 'object-position:10% 20%') + symbol('down', 'object-fit:scale-down;width:40px;height:40px');
+  const boot = `import { symbols } from '/symbols.js';
+    import { commit } from '/rt.js';
+    globalThis.reads = {};
+    const read = window.getComputedStyle;
+    window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') reads[el.id] = (reads[el.id] ?? 0) + 1; return read.call(this, el, ...rest); };
+    symbols({ book: ['M0 0L24 24', false] });
+    commit(() => {});
+    // After the commit's pass, a microtask, and before a placeholder's load asks for another.
+    queueMicrotask(() => { globalThis.pass = { ...reads }; globalThis.ready = true; });`;
+  const server = symbolServer(content, boot);
+  let browser;
+  try {
+    browser = await suiteBrowser(engine);
+    const page = await browser.newPage();
+    const errors = await symbolReady(page, server.url.href, undefined, 20000);
+    const fits = await page.evaluate(() => ['fill', 'down'].map(id => ['fit', 'position'].map(name => document.getElementById(id).style.getPropertyValue(`--exact-symbol-${name}`))));
+    expect([await page.evaluate(() => pass), ...fits]).toEqual([{ fill: 1, down: 2 }, ['100% 100%', '10% 20%'], ['19.2px 19.2px', '50% 50%']]);
+    expect(errors).toEqual([]);
+  } finally {
+    try { await browser?.close(); } finally { server.stop(true); }
+  }
+}, 60000);
+
 // A symbol on a button's face draws in its title's colour, which the colour
 // scheme changes without a commit: it follows, as on the web host (glue.js
 // `mediaChanged`).
