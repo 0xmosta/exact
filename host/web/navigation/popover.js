@@ -165,7 +165,7 @@ function insetAt(p, open) {
     }
     if (axis === "x") p.toggleAttribute("data-exact-inset-point", !!v);
   }, has = (v) => !!v && v !== "auto", area = p.style.getPropertyValue("position-area"), hasArea = !!area && area !== "none";
-  /* open, an anchored box's computed insets are where it was placed, so its author's are read from its own style; closed, the computed ones are what was written, the sheet's `inset: auto` among them, unless its sheet lays it out before it opens: CSSOM resolves a positioned box's insets to used values (https://drafts.csswg.org/cssom/#resolved-values), so those too are read from its own style */
+  /* open, an anchored box's computed insets are where it was placed, so its author's are read from its own style; closed, the computed ones are what was written, the sheet's `inset: auto` among them, unless its sheet lays it out before it opens: CSSOM resolves a positioned box's insets to used values (https://drafts.csswg.org/cssom/#resolved-values), so there a side counts when its own style writes it or `data-exact-inset` names it, which the build writes for the sides Contract gave an inset (a class holds them on the JS target) */
   if (open) {
     if (!p.exactInsetOn && !p.exactInsetAuthor) {
       return;
@@ -178,7 +178,7 @@ function insetAt(p, open) {
     p.toggleAttribute("data-exact-inset-author", edge);
     return;
   }
-  const computed = getComputedStyle(p), written = (side) => p.style[side] || "auto";
+  const computed = getComputedStyle(p), said = p.getAttribute("data-exact-inset")?.split(" ") ?? [], written = (side) => p.style[side] || (said.includes(side) ? computed[side] : "auto");
   const { left, top, right, bottom } = computed.position !== "static" && p.checkVisibility()
     ? { left: written("left"), top: written("top"), right: written("right"), bottom: written("bottom") } : computed;
   const uaZero = left === "0px" && top === "0px" && right === "0px" && bottom === "0px"

@@ -866,3 +866,38 @@ fn a_class_that_writes_opacity_carries_the_dim_exclusion_marker() {
     // A bound opacity is the element's own style, which the dim check reads directly.
     assert_eq!(marked, ["opaque", "faded"]);
 }
+
+/// The static tree holds no bound `popover`, so its node's implied position
+/// (LLP 1074 T1) is asked for as a popover's; a box that binds none keeps
+/// `position: relative`.
+#[test]
+fn a_bound_popovers_implied_position_is_written_as_a_popovers() {
+    let plan = contract::compile(
+        r#"component App
+  state on = false
+  view
+    column
+      column id="drawer" popover=(on ? some("auto") : none) backdrop-filter="blur(8px)" testId="drawer"
+        view position="absolute" top=8 right=8 width=20 height=20
+      column id="placed" popover=(on ? some("auto") : none) position="relative" backdrop-filter="blur(8px)" testId="placed"
+        view position="absolute" top=8 right=8 width=20 height=20
+      column backdrop-filter="blur(8px)" testId="box"
+        view position="absolute" top=8 right=8 width=20 height=20
+"#,
+    )
+    .unwrap();
+    let sites = crate::emit::Sites::new(&plan).unwrap();
+    let parts = crate::style::project(&plan, &sites, &mut Vec::new()).unwrap();
+    let css = |id: &str| {
+        let part = parts
+            .iter()
+            .flatten()
+            .find(|part| part.props.get("data-testid").map(String::as_str) == Some(id));
+        part.unwrap().css.clone()
+    };
+    let held = "position:var(--exact-popover-position,relative);";
+    assert!(css("drawer").contains(held), "{}", css("drawer"));
+    for id in ["placed", "box"] {
+        assert!(css(id).contains("position:relative;"), "{}", css(id));
+    }
+}

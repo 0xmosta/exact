@@ -64,6 +64,9 @@ beforeAll(async () => {
     flips = "none"
   action start
     flips = "flip-start flip-block, flip-block"
+  state enabled = false
+  action enable
+    enabled = true
   view
     column
       button "Open" id="anchor" testId="anchor" popovertarget="pop" position="absolute" left=332 top=560 width=80 height=32
@@ -74,6 +77,16 @@ beforeAll(async () => {
         text "Fixed"
       column id="pop" testId="pop" popover="auto" position="absolute" position-area="bottom span-right" position-try-fallbacks=flips width=320 height=120 margin=0 padding=0 border="1px solid #888"
         text "Popover"
+      button "Enable" testId="enable" press=enable
+      button "Open drawer" id="anchor3" testId="anchor3" popovertarget="pop3" position="absolute" left=200 top=200 width=80 height=32
+      column id="pop3" testId="pop3" popover="auto" position-area="bottom span-right" position-try-fallbacks="none" backdrop-filter="blur(8px)" width=120 height=60 margin=0 padding=0
+        view position="absolute" top=8 right=8 width=20 height=20
+      button "Open bound" id="anchor4" testId="anchor4" popovertarget="pop4" position="absolute" left=200 top=300 width=80 height=32
+      column id="pop4" testId="pop4" popover=(enabled ? some("auto") : none) position-area="bottom span-right" position-try-fallbacks="none" backdrop-filter="blur(8px)" width=120 height=60 margin=0 padding=0
+        view position="absolute" top=8 right=8 width=20 height=20
+      button "Open edge" id="anchor5" testId="anchor5" popovertarget="pop5" position="absolute" left=200 top=400 width=80 height=32
+      column id="pop5" testId="pop5" popover="auto" right=24 bottom=18 width=100 height=50 margin=0 padding=0
+        text "Edge"
 `;
   writeFileSync(resolve(dir, 'app.contract'), source);
   writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Popover flips', app: { id: 'com.example.popflip', name: 'Popover flips' }, host: { web: {} } }));
@@ -165,5 +178,35 @@ test('authored fallback CSS reaches Chrome; native rectangles match its edge cas
       }, { area, fallback, x, y, margins, bw, bh, position, dir, scroll });
       if (native) expect(native[index], JSON.stringify(cases[index])).toEqual(oracle);
     }
+  } finally { await browser.close(); }
+}, 60000);
+
+// `pop3` and `pop4` blur and hold an absolute box, so lowering implies `position: relative` (LLP 1074 T1); `pop4`'s
+// `popover` is bound. `pop5`'s insets are Contract's, which the JS target holds in its class.
+test('an implied position is the box\'s while a sheet lays the closed popover out and fixed once it opens; Contract\'s insets hold there too', async () => {
+  const browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 420, height: 600 } });
+    await page.goto(`http://127.0.0.1:${server.port}/`);
+    const node = id => page.locator(`[data-testid="${id}"]`);
+    const seen = id => node(id).evaluate(el => { const r = el.getBoundingClientRect(); return [getComputedStyle(el).position, r.x, r.y]; });
+    // As a hover preview lays a drawer out before it opens.
+    await page.addStyleTag({ content: ':is([data-testid="pop3"], [data-testid="pop5"]):not(:popover-open) { display: flex !important; visibility: hidden; }' });
+    expect([(await seen('pop3'))[0], (await seen('pop4'))[0]]).toEqual(['relative', 'relative']);
+    await node('anchor5').click();
+    expect(await node('pop5').evaluate(el => { const r = el.getBoundingClientRect(); return [el.hasAttribute('data-exact-inset-author'), innerWidth - r.right, innerHeight - r.bottom]; })).toEqual([true, 24, 18]);
+    await page.keyboard.press('Escape');
+    await node('enable').click();
+    // Scrolled, an open one stays under its invoker in the window.
+    await page.evaluate(async () => {
+      document.body.style.height = '1200px';
+      const moved = new Promise(resolve => window.addEventListener('scroll', resolve, { once: true }));
+      window.scrollTo(0, 100); await moved;
+    });
+    await node('anchor3').click();
+    expect(await seen('pop3')).toEqual(['fixed', 200, 132]);
+    await page.keyboard.press('Escape');
+    await node('anchor4').click();
+    expect(await seen('pop4')).toEqual(['fixed', 200, 232]);
   } finally { await browser.close(); }
 }, 60000);

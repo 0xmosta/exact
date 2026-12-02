@@ -380,6 +380,10 @@
   textarea { overflow-wrap: revert; }
   /* Authored flex/grid display must not expose a closed native popover. */
   [popover]:not(:popover-open) { display: none !important; }
+  /* A popover's `position: relative` that only lowering implied is written through this property (element_semantic.rs
+     `popover_position`). Open, the popover is the browser's `fixed`, as one with no position is. */
+  @property --exact-popover-position { syntax: "*"; inherits: false; }
+  #exact-root [popover]:popover-open { --exact-popover-position: fixed; }
   dialog:not([open]) { display: none !important; }
   #exact-root dialog[data-exact-dialog-closing]:not([data-exiting]) { animation: none !important; }
   @media (prefers-reduced-motion: no-preference) {

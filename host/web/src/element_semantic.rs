@@ -6,12 +6,9 @@
 use exact_kernel::{NodeFacts, NodeType, PropId, PropList, StyleId};
 
 /// The layout row whose presentation belongs to the HTML element. An option
-/// remains visible in its native menu (LLP 1069.001 D2). A modal dialog or a
-/// popover is fixed to the viewport, where the kernel lays the top layer
-/// out, unless its author positions it (LLP 1021, "Flip fallbacks"). A
-/// `relative` that only lowering implied (LLP 1074 T1) would compute to
-/// `absolute` there, in the initial containing block, which scrolls with
-/// the page (https://drafts.csswg.org/css-position-4/#top-styling).
+/// remains visible in its native menu (LLP 1069.001 D2). A modal dialog's
+/// position that only lowering implied (LLP 1074 T1) is the browser's, and
+/// a popover's is written by [`popover_position`].
 pub(super) fn browser_row(node: &NodeFacts<'_>) -> Option<StyleId> {
     if exact_kernel::control::is_option_node(node.node_type, node.props) {
         Some(StyleId::Display)
@@ -23,6 +20,75 @@ pub(super) fn browser_row(node: &NodeFacts<'_>) -> Option<StyleId> {
         Some(StyleId::PositionType)
     } else {
         None
+    }
+}
+
+/// A popover's `position: relative` that only lowering implied (LLP 1074 T1).
+/// It is the box's while the popover is closed, as a sheet that lays the
+/// closed box out expects. Open, the shell's sheet gives
+/// `--exact-popover-position` the browser's `fixed` (index.html): in the top
+/// layer `relative` computes to `absolute` in the initial containing block,
+/// which scrolls with the page
+/// (https://drafts.csswg.org/css-position-4/#top-styling), and the kernel
+/// lays an open popover out in the viewport (LLP 1021, "Flip fallbacks").
+const POPOVER_POSITION: &str = "position:var(--exact-popover-position,relative);";
+
+/// Appends [`POPOVER_POSITION`] for a popover whose position is implied.
+pub(super) fn popover_position(node: &NodeFacts<'_>, css: &mut String) {
+    if node.props.str(PropId::Popover).is_some()
+        && node.style.position_type == exact_kernel::PositionType::Relative
+        && browser_row(node) == Some(StyleId::PositionType)
+    {
+        css.push_str(POPOVER_POSITION);
+    }
+}
+
+/// The `position: relative` the host gives a box that has none, as a
+/// popover's where the node is one.
+pub(super) fn host_position(node: &NodeFacts<'_>) -> &'static str {
+    if node.props.str(PropId::Popover).is_some() {
+        POPOVER_POSITION
+    } else {
+        "position:relative;"
+    }
+}
+
+/// `css` with a box's `position: relative` written as a popover's. The JS
+/// target's static tree holds no bound `popover`, so the emitter asks for a
+/// node that binds one and whose position is implied.
+pub fn as_popover_position(css: &str) -> String {
+    css.split_inclusive(';')
+        .map(|d| match d {
+            "position:relative;" => POPOVER_POSITION,
+            d => d,
+        })
+        .collect()
+}
+
+/// The sides a popover's author wrote an inset on, as `data-exact-inset`.
+/// The page's placement reads its insets before it opens (popover.js
+/// `insetAt`), and a box its sheet lays out by then has used values on every
+/// side, in a class's rows too.
+pub(super) fn popover_insets(
+    out: &mut exact_kernel::SortedMap<String, String>,
+    node: &NodeFacts<'_>,
+) {
+    if node.props.str(PropId::Popover).is_none() {
+        return;
+    }
+    let sides = [
+        (StyleId::Left, "left"),
+        (StyleId::Top, "top"),
+        (StyleId::Right, "right"),
+        (StyleId::Bottom, "bottom"),
+    ];
+    let said: Vec<&str> = sides
+        .iter()
+        .filter(|(id, _)| node.style.mask.has(*id))
+        .map(|(_, name)| *name)
+        .collect();
+    if !said.is_empty() {
+        out.insert("data-exact-inset".into(), said.join(" "));
     }
 }
 
@@ -68,6 +134,7 @@ pub(super) fn not_block(tag: &str) -> bool {
 pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
     let mut names = vec![
         "allow",
+        "data-exact-inset",
         "data-exact-list",
         "data-exact-said",
         "data-exact-text",

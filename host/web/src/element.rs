@@ -17,7 +17,7 @@ mod symbol;
 use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
 use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, PropValue, StyleId};
-pub use semantic::{attributes_by_data, tags_by_data};
+pub use semantic::{as_popover_position, attributes_by_data, tags_by_data};
 pub(super) use svg::svg_props;
 pub use svg::{attribute_rows, svg_props_of};
 
@@ -291,9 +291,10 @@ pub(super) fn host_css_with_assets(
             css.push(';');
         }
     }
+    semantic::popover_position(node, &mut css);
     if node.node_type == NodeType::Canvas {
         if !(css.starts_with("position:") || css.contains(";position:")) {
-            css.push_str("position:relative;");
+            css.push_str(semantic::host_position(node));
         }
         if !node.style.mask.has(StyleId::Isolation) {
             css.push_str("isolation:isolate;");
@@ -1329,6 +1330,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
     if node.node_type == NodeType::Image {
         symbol::image_marks(&mut out, node);
     }
+    semantic::popover_insets(&mut out, node);
     // A link to an absolute URL leaves the app, as natively (the system
     // browser): a new browsing context, unless the author named a `target`
     // (chat F11, hn-reader F3). `external` marks the default, which the JS

@@ -348,6 +348,13 @@ pub fn project(
             bound_press,
         )
         .ok_or("a view the kernel lost")?;
+        let positioned = |n: exact_kernel::NodeRef<'_>| n.style.written.has(StyleId::PositionType);
+        bound::popover_position(
+            plan,
+            &node,
+            kernel.node(view(i)).is_some_and(positioned),
+            &mut parts.css,
+        );
         crate::media::populate(plan, i, &mut parts)?;
         if kernel
             .node(view(i))

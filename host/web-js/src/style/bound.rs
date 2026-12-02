@@ -50,3 +50,22 @@ pub fn bound_tokens(plan: &Plan) -> BTreeSet<String> {
     }
     tokens
 }
+
+/// A bound `popover` is no prop of the static tree, where the node's implied
+/// position is therefore written as any box's: `css` with it as a popover's
+/// (exact-web `as_popover_position`). `positioned`: its author wrote one.
+pub(super) fn popover_position(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    positioned: bool,
+    css: &mut String,
+) {
+    let binds = node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+        b.kind == BindingKind::Prop
+            && b.id == PropId::Popover as u16
+            && literal(plan, plan.code(b.expr)).is_none()
+    });
+    if binds && !positioned {
+        *css = exact_web::host::template::as_popover_position(css);
+    }
+}

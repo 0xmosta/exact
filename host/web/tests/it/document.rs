@@ -815,20 +815,21 @@ component App
 }
 
 /// A popover that blurs what is behind it and holds an absolute box is
-/// lowered `position: relative` (LLP 1074 T1). The page leaves that row to
-/// the browser's `[popover] { position: fixed }`, as the kernel lays an open
-/// popover out in the viewport, and writes a position its author wrote.
+/// lowered `position: relative` (LLP 1074 T1). The page writes that row, and
+/// a canvas's own, through `--exact-popover-position`, and writes a position
+/// its author wrote as CSS has it.
 #[test]
-fn a_popovers_implied_position_is_left_to_the_browser() {
+fn a_popovers_implied_position_holds_until_it_opens() {
     let doc = document(
         r#"
 component App
   view
     column
-      column id="implied" popover="auto" backdrop-filter="blur(8px)" testId="implied"
+      column id="implied" popover="auto" backdrop-filter="blur(8px)" right=24 bottom=18 testId="implied"
         view position="absolute" top=8 right=8 width=20 height=20
       column id="written" popover="auto" position="absolute" backdrop-filter="blur(8px)" testId="written"
         text "Written"
+      canvas id="surface" popover="auto" testId="surface"
       column backdrop-filter="blur(8px)" testId="box"
         view position="absolute" top=8 right=8 width=20 height=20
 "#,
@@ -838,9 +839,21 @@ component App
         let start = doc[..at].rfind('<').unwrap();
         &doc[start..at + doc[at..].find('>').unwrap() + 1]
     };
-    assert!(!tag("implied").contains("position:"), "{}", tag("implied"));
+    // Fixed once open (index.html), relative while a sheet lays the closed box out.
+    let held = "position:var(--exact-popover-position,relative);";
+    for id in ["implied", "surface"] {
+        assert!(tag(id).contains(held), "{}", tag(id));
+        assert!(!tag(id).contains("position:relative;"), "{}", tag(id));
+    }
+    // The sides Contract gave an inset, for the page's placement (popover.js).
+    let implied = tag("implied");
+    assert!(
+        implied.contains("data-exact-inset=\"right bottom\""),
+        "{implied}"
+    );
     let written = tag("written");
     assert!(written.contains("position:absolute;"), "{written}");
+    assert!(!written.contains("data-exact-inset"), "{written}");
     assert!(tag("box").contains("position:relative;"), "{}", tag("box"));
 }
 

@@ -10,7 +10,7 @@ use super::{browser_kernel, host_css, in_button, props_for, svg_props, tag_for};
 use exact_kernel::{Kernel, SortedMap, ViewId};
 use exact_plan::Plan;
 
-pub use super::element::{attribute_rows, attributes_by_data, tags_by_data};
+pub use super::element::{as_popover_position, attribute_rows, attributes_by_data, tags_by_data};
 pub use super::fonts::font_names;
 // A node's state looks as page rules (LLP 1121 D8), for the JS target's sheet.
 use super::mode::looks;
