@@ -162,6 +162,7 @@ export function staticImports(source) {
 
 // The module hash of a development build (host/web-js/build.mjs, `--dev`) walks the tree `copyBytes` made.
 test('a development build hashes the files of an app\'s web modules and reads through no link among them', () => {
+  mkdirSync(join(ROOT, 'target'), { recursive: true });
   const dir = mkdtempSync(join(ROOT, 'target/module-links-')), modules = join(dir, 'modules/web'), out = join(dir, 'dist');
   try {
     mkdirSync(modules, { recursive: true });

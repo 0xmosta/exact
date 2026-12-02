@@ -133,7 +133,8 @@ const init = `
  * with `what`, the wait's own error (a timeout, a closed target), the page's state and the last of its `lines`. */
 export async function waitForBoot(page, what = 'the page never booted', { lines = [], timeout = 30000 } = {}) {
   // The first frame precedes the runtime's readiness, which a deferred module's fetch can hold: one limit covers both.
-  try { await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null && globalThis.exact.ready.then(() => true), null, { timeout }); }
+  // `exact.ready` is a promise where something is awaited (the wasm host, a development JS build's agent clock), else `true`.
+  try { await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null && !!globalThis.exact && Promise.resolve(globalThis.exact.ready).then(() => true), null, { timeout }); }
   catch (cause) {
     // `waitForFunction` has a limit where `evaluate` has none: a page whose script never yields cannot hold the error back.
     const state = await pageStateLine(page.waitForFunction(unbootedPage, null, { timeout: 1000 }).then(seen => seen.jsonValue()));
