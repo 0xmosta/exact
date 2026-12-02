@@ -2,7 +2,8 @@
 // AppKit as the checkbox is: `select` is an `NSPopUpButton`, its items read
 // from the kernel. Contract owns the value: the control moves at once,
 // reports HTML's `input` then `change`, and shows the bound value when it
-// changes, keeping the person's choice until then (D4, amended 2026-10-04).
+// changes or its own action commits it, keeping the person's choice until
+// then (D4).
 #if os(macOS)
 import AppKit
 import ExactKit
@@ -24,7 +25,8 @@ extension ControlHost {
         (popup as? SelectField)?.owner = owner
         popup.bezelStyle = owner.inGroupedForm ? .inline : .push
         let menu = selectMenu(owner.id)
-        guard menus[owner.id] != menu else { return }
+        let written = writtenValues.remove(owner.id) != nil
+        guard written || menus[owner.id] != menu else { return }
         menus[owner.id] = menu
         // Items by hand: `addItems(withTitles:)` merges equal titles.
         popup.removeAllItems()
@@ -65,17 +67,16 @@ extension ControlHost {
         chose(UInt32(sender.tag), value)
     }
 
-    /// A choice from the menu: `input` then `change`, then the committed
-    /// value shown again, which an action that refused leaves unchanged.
+    /// A choice from the menu: `input` then `change`.
     func chose(_ id: UInt32, _ value: String) {
         guard presenter.views[id] != nil else { return }
         // The shown title can resize even when the action writes no bound value.
         defer { self.sync() }
         let before = selectMenu(id)
         presenter.controlValue(id, value, input: true, change: true)
-        // The bound value is shown when it changes, as the web build's select:
-        // an action that wrote none leaves the person's choice showing (LLP
-        // 1069.001 D4, amended 2026-10-04).
+        // The batch has shown a value the action committed (`configureValue`).
+        // An action that wrote none leaves the person's choice showing, as the
+        // web build's select does (LLP 1069.001 D4).
         guard selectMenu(id) != before else { return }
         menus.removeValue(forKey: id)
         if let owner = presenter.views[id], let control = controls[id] {

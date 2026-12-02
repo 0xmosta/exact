@@ -47,7 +47,8 @@ extension ControlHost {
         let bound = owner.props["value"] ?? ""
         (picker as? BoundDatePicker)?.placeholder = DateValue.placeholder(owner.props)
         if let picker = picker as? BoundDatePicker {
-            guard picker.applied != bound else { return }
+            let written = writtenValues.remove(owner.id) != nil
+            guard written || picker.applied != bound else { return }
             picker.applied = bound
         }
         let value = DateValue.parse(kind, bound)

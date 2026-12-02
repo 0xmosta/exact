@@ -324,6 +324,76 @@ final class AccessibilityTreeMacTests: XCTestCase {
         XCTAssertEqual(slider.doubleValue, 40, "the bound value, once it changes")
     }
 
+    /// A control's own action that assigns what its `value` reads shows the
+    /// committed value: the runner writes `value` in that action's batch,
+    /// the value it had included (LLP 1069.001 D4). An action that writes
+    /// nothing leaves the choice.
+    func testAControlShowsTheValueItsOwnActionCommitted() throws {
+        let p = try fixture()
+        p.selectOptions = { _ in SelectMenu(options: [.init(value: "a", label: "Alpha", disabled: false), .init(value: "b", label: "Beta", disabled: false)], chosen: 0) }
+        let bound: [UInt32: String] = [10: "2026-11-25", 11: "40", 12: "a"]
+        p.apply(wireBatch([
+            ["op": "create", "id": 10, "kind": "control", "props": ["type": "date", "value": "2026-11-25"], "handlers": ["change"], "style": [:]],
+            ["op": "create", "id": 11, "kind": "control", "props": ["type": "range", "value": "40"], "handlers": ["input"], "style": [:]],
+            ["op": "create", "id": 12, "kind": "control", "props": ["type": "select", "value": "a"], "handlers": ["change"], "style": [:]],
+            ["op": "children", "id": 1, "ids": [2, 3, 10, 11, 12]],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 100.0, "w": 140.0, "h": 24.0],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 140.0, "w": 129.0, "h": 24.0],
+            ["op": "frame", "id": 12, "x": 0.0, "y": 180.0, "w": 129.0, "h": 24.0],
+        ]))
+        var commits = false
+        p.onControlValue = { id, _, _, _ in
+            if commits { p.apply(wireBatch([["op": "props", "id": Int(id), "set": ["value": bound[id] ?? ""]]])) }
+        }
+        let choices: [(UInt32, String)] = [(10, "2026-12-01"), (11, "41"), (12, "b")]
+        for (id, choice) in choices {
+            let reply = try XCTUnwrap(p.controls.type(try XCTUnwrap(p.views[id]), choice))
+            XCTAssertEqual(reply["value"] as? String, choice, "an action that writes nothing: \(reply)")
+        }
+        commits = true
+        for (id, choice) in choices {
+            let reply = try XCTUnwrap(p.controls.type(try XCTUnwrap(p.views[id]), choice))
+            XCTAssertEqual(reply["value"] as? String, bound[id], "\(reply)")
+        }
+        XCTAssertEqual(p.controls.shownDate(try XCTUnwrap(p.controls.controls[10] as? DateField), "date"), "2026-11-25")
+        XCTAssertEqual((p.controls.controls[12] as? NSPopUpButton)?.indexOfSelectedItem, 0)
+        let slider = try XCTUnwrap(p.controls.controls[11] as? NSSlider)
+        XCTAssertEqual(slider.doubleValue, 40)
+        // Under a drag the knob stops at the action's cap and follows the
+        // pointer back: the cell's own tracking steps, each followed by the
+        // action a continuous slider sends.
+        var heard: [Double] = []
+        p.onControlValue = { id, value, input, _ in
+            guard input, let value = Double(value) else { return }
+            heard.append(value)
+            p.apply(wireBatch([["op": "props", "id": Int(id), "set": ["value": RangeSpec.format(min(value, 40))]]]))
+        }
+        let cell = try XCTUnwrap(slider.cell as? NSSliderCell)
+        func at(_ fraction: CGFloat) -> NSPoint { NSPoint(x: slider.bounds.minX + slider.bounds.width * fraction, y: slider.bounds.midY) }
+        try rangeCurrentEvent(.leftMouseDown)
+        XCTAssertTrue(cell.startTracking(at: at(0.5), in: slider))
+        var last = at(0.5)
+        try rangeCurrentEvent(.leftMouseDragged)
+        for (fraction, capped) in [(0.6, true), (0.7, true), (0.7, true), (0.3, false), (0.25, false)] {
+            XCTAssertTrue(cell.continueTracking(last: last, current: at(fraction), in: slider))
+            last = at(fraction)
+            XCTAssertTrue(slider.sendAction(slider.action, to: slider.target))
+            let pointed = try XCTUnwrap(heard.last)
+            XCTAssertEqual(pointed > 40, capped, "the pointer's value at \(fraction): \(heard)")
+            XCTAssertEqual(slider.doubleValue, min(pointed, 40), "dragged to \(fraction)")
+        }
+        XCTAssertEqual(heard.count, 5, "a move past the cap asks again: \(heard)")
+        // Another commit's value waits for the release.
+        let dragged = slider.doubleValue
+        p.apply(wireBatch([["op": "props", "id": 11, "set": ["value": "10"]]]))
+        XCTAssertEqual(slider.doubleValue, dragged)
+        p.onControlValue = { _, _, _, _ in }
+        try rangeCurrentEvent(.leftMouseUp)
+        cell.stopTracking(last: last, current: last, in: slider, mouseIsUp: true)
+        XCTAssertTrue(slider.sendAction(slider.action, to: slider.target))
+        XCTAssertEqual(slider.doubleValue, 10)
+    }
+
     func testRangeAccessibilityStepsCommitAfterUnrelatedEvents() throws {
         let p = try fixture()
         p.apply(wireBatch([

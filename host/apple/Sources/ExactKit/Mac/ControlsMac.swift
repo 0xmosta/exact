@@ -55,6 +55,11 @@ package final class ControlHost: NSObject {
     /// A range's bound value last written into it: written again only when
     /// it changes (LLP 1069.001 D4, amended 2026-10-04).
     package var appliedRange: [UInt32: String] = [:]
+    /// Value controls whose `value` a batch wrote and that have not shown it (`valueWritten`).
+    package var writtenValues: Set<UInt32> = []
+    /// The value control whose own event is being sent, and whether a batch
+    /// wrote its `value` meanwhile (`deliver`).
+    package var delivering: (id: UInt32, wrote: Bool)?
     /// A radio's group from the kernel (`exact_radio_group`; x2apps survey #2).
     var radioGroup: ((UInt32) -> RadioGroup)?
     /// A painted group's keys from the kernel (`exact_role_keys`; LLP 1166.000 D2).
@@ -89,6 +94,7 @@ package final class ControlHost: NSObject {
         controls.removeValue(forKey: node.id)?.removeFromSuperview()
         menus.removeValue(forKey: node.id)
         appliedRange.removeValue(forKey: node.id)
+        writtenValues.remove(node.id)
         let made: NSControl
         if kind == "button" { // LLP 1069.011
             made = makeNativeButton(node)
@@ -126,6 +132,7 @@ package final class ControlHost: NSObject {
             menus.removeValue(forKey: id)
             lastRange.removeValue(forKey: id)
             appliedRange.removeValue(forKey: id)
+            writtenValues.remove(id)
         }
         var sizes: [(UInt32, CGSize?)] = []
         for owner in owners {
@@ -237,6 +244,7 @@ package final class ControlHost: NSObject {
         menus.removeAll()
         lastRange.removeAll()
         appliedRange.removeAll()
+        writtenValues.removeAll()
         faces.removeAll()
         selectMenus.removeAll()
         radioGroups.removeAll()

@@ -323,6 +323,41 @@ final class NativeButtonsIOSTests: XCTestCase {
         try XCTUnwrap(p.controls.controls[id] as? NativeButtonIOS)
     }
 
+    /// A control's own action that assigns what its `value` reads shows the
+    /// committed value: the runner writes `value` in that action's batch,
+    /// the value it had included (LLP 1069.001 D4). An action that writes
+    /// nothing leaves the choice.
+    func testAControlShowsTheValueItsOwnActionCommitted() throws {
+        func control(_ id: Int, _ type: String, _ value: String, y: Double) -> [[String: Any]] {
+            [["op": "create", "id": id, "kind": "control", "props": ["type": type, "value": value], "handlers": ["input", "change"], "style": [:]],
+             ["op": "frame", "id": id, "x": 0.0, "y": y, "w": 200.0, "h": 34.0]]
+        }
+        let bound: [UInt32: String] = [10: "2026-11-25", 11: "40", 12: "a"]
+        let p = presenter(box(1) + control(10, "date", "2026-11-25", y: 0) + control(11, "range", "40", y: 40) + control(12, "select", "a", y: 80)
+                          + [["op": "children", "id": 1, "ids": [10, 11, 12]], ["op": "roots", "ids": [1]]],
+                          options: SelectMenu(options: [.init(value: "a", label: "Alpha", disabled: false), .init(value: "b", label: "Beta", disabled: false)], chosen: 0))
+        var commits = false
+        p.onControlValue = { id, _, _, _ in
+            if commits { p.apply(wireBatch([["op": "props", "id": Int(id), "set": ["value": bound[id] ?? ""]]])) }
+        }
+        let choices: [(UInt32, String)] = [(10, "2026-12-01"), (11, "41"), (12, "b")]
+        for (id, choice) in choices {
+            let reply = try XCTUnwrap(p.controls.type(try XCTUnwrap(p.views[id]), choice))
+            XCTAssertEqual(reply["value"] as? String, choice, "an action that writes nothing: \(reply)")
+        }
+        commits = true
+        for (id, choice) in choices {
+            let reply = try XCTUnwrap(p.controls.type(try XCTUnwrap(p.views[id]), choice))
+            XCTAssertEqual(reply["value"] as? String, bound[id], "\(reply)")
+        }
+        XCTAssertEqual((p.controls.controls[12] as? UIButton)?.currentTitle, "Alpha")
+        let slider = try XCTUnwrap(p.controls.controls[11] as? RangeSlider)
+        XCTAssertEqual(slider.value, 40)
+        slider.value = 55
+        p.controls.rangeMoved(slider)
+        XCTAssertEqual(slider.value, 40, "a moved thumb too")
+    }
+
     /// b6 review B7: a cleared date reads as no date until a value is
     /// applied or chosen, as the Mac's `DateField.empty`; a `UIDatePicker`
     /// always holds some date, so the picker records it.

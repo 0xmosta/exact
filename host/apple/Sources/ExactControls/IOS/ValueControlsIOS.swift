@@ -3,7 +3,8 @@
 // whose menu chooses, `changesSelectionAsPrimaryAction`), its options read
 // from the kernel. Contract owns the value: the control moves at once,
 // reports HTML's `input` then `change`, and shows the bound value when it
-// changes, keeping the person's choice until then (D4, amended 2026-10-04).
+// changes or its own action commits it, keeping the person's choice until
+// then (D4).
 #if os(iOS) || os(tvOS)
 import UIKit
 import ExactKit
@@ -127,7 +128,8 @@ extension ControlHost {
         }
         #endif
         let menu = selectMenu(owner.id)
-        guard menus[owner.id] != menu else { return }
+        let written = writtenValues.remove(owner.id) != nil
+        guard written || menus[owner.id] != menu else { return }
         menus[owner.id] = menu
         picked.removeValue(forKey: owner.id)
         install(button, menu, id: owner.id, showing: menu.chosen)
@@ -228,16 +230,16 @@ extension ControlHost {
     #endif
 
     /// A choice from the menu: `input` then `change`. The bound value is
-    /// shown when it changes, as the web build's select: an action that
-    /// wrote none leaves the person's choice showing (LLP 1069.001 D4,
-    /// amended 2026-10-04).
+    /// shown when it changes or the action commits it, as the web build's
+    /// select: an action that wrote none leaves the person's choice showing
+    /// (LLP 1069.001 D4).
     func chose(_ id: UInt32, _ value: String) {
         guard presenter.views[id] != nil else { return }
         // The shown title can resize even when the action writes no bound value.
         defer { sync(contents: false, changed: [id]) }
         let before = presenter.selectOptions?(id)
-        presenter.controlValue(id, value, input: true, change: true)
-        if let before, presenter.selectOptions?(id) == before, let button = controls[id] as? UIButton {
+        let committed = deliver(id, value, input: true, change: true)
+        if !committed, let before, presenter.selectOptions?(id) == before, let button = controls[id] as? UIButton {
             picked[id] = value
             install(button, before, id: id, showing: before.options.firstIndex { $0.value == value })
             return

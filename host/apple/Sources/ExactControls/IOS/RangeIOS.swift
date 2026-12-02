@@ -4,7 +4,8 @@
 // as a browser's moves from step to step (`step="any"` glides) with no tick
 // marks, as HTML draws none without a `list` and a stepped SwiftUI `Slider`
 // none on iOS 27; VoiceOver moves it a step at a time. The thumb stays where
-// the person put it until the bound value changes (D4, amended).
+// the person put it until the bound value changes or the range's own action
+// commits one (D4).
 #if os(iOS)
 import UIKit
 import ExactKit
@@ -25,11 +26,15 @@ extension ControlHost {
         var value = slider.exact
         assign(slider, \.minimumValue, Float(range.min))
         assign(slider, \.maximumValue, Float(range.max))
-        // The bound value is written when it changes, as the web build writes
-        // an input's `value` (LLP 1069.001 D4, amended 2026-10-04); new bounds
-        // or a new step sanitize the value again, as HTML's do.
+        // The bound value is written when it changes or the range's own
+        // action commits it, as the web build writes an input's `value` (LLP
+        // 1069.001 D4); under a drag only that action's (`rangeMoved`), and
+        // another write waits for the release. New bounds or a new step
+        // sanitize the value again, as HTML's do.
         let bound = owner.props["value"] ?? ""
-        if !slider.isTracking, appliedRange[owner.id] != bound {
+        let held = slider.isTracking && delivering?.id != owner.id
+        if !held, appliedRange[owner.id] != bound || writtenValues.contains(owner.id) {
+            writtenValues.remove(owner.id)
             appliedRange[owner.id] = bound
             value = range.shown(owner.props)
         }
@@ -51,8 +56,10 @@ extension ControlHost {
         slider.exact = RangeSpec(owner.props).sanitize(Double(slider.value))
         let value = RangeSpec.format(slider.exact)
         guard value != lastRange[id] else { return }
-        lastRange[id] = value
-        presenter.controlValue(id, value, input: true, change: false)
+        deliver(id, value, input: true, change: false)
+        // What the thumb shows now, which the action may have committed: the
+        // next move away from it is reported, the same value again too.
+        lastRange[id] = RangeSpec.format(slider.exact)
     }
 
     @objc func rangeReleased(_ slider: RangeSlider) {
@@ -60,7 +67,7 @@ extension ControlHost {
         // mid-drag leaves nothing behind.
         lastRange[UInt32(slider.tag)] = nil
         guard let (id, value) = reported(slider) else { return }
-        presenter.controlValue(id, value, input: false, change: true)
+        deliver(id, value, input: false, change: true)
         if let owner = presenter.views[id] { configureRange(slider, owner) }
     }
 
@@ -127,7 +134,7 @@ extension ControlHost {
     /// drag does: `input` then `change`.
     private func commitRange(_ slider: RangeSlider, _ node: NodeView, _ value: Double) {
         slider.exact = RangeSpec(node.props).sanitize(value)
-        presenter.controlValue(node.id, RangeSpec.format(slider.exact), input: true, change: true)
+        deliver(node.id, RangeSpec.format(slider.exact), input: true, change: true)
         if let owner = presenter.views[node.id] { configureRange(slider, owner) }
     }
 }
