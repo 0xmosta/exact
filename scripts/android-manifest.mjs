@@ -275,8 +275,8 @@ const BUILTIN_BACKUP_EXCLUDES = [
   { domain: 'file', path: 'exact-presence/' },
   { domain: 'sharedpref', path: 'exact.activities.meta.xml' },
 ];
-const isBuiltinBackupExclude = ({ domain, path }) =>
-  BUILTIN_BACKUP_EXCLUDES.some(b => b.domain === domain && b.path === path);
+const isBuiltinBackupExclude = e =>
+  BUILTIN_BACKUP_EXCLUDES.some(b => b.domain === e?.domain && b.path === e?.path);
 const PROTECTED_PROVIDERS = new Set(['androidx.startup.InitializationProvider']);
 
 /** Validate `backupExclude` entries (LLP 1133.010 D6): allowed Android backup domains and safe relative paths. */

@@ -21,7 +21,6 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.roundToInt
 
 /**
  * The app's live activities on Android (LLP 1126 D13): each one an ongoing notification that asks to be promoted to a
@@ -104,14 +103,18 @@ object Activities {
     private class Pending(
         val mark: Long,
         val extras: Bundle?,
+        val accountGen: Long,
         var ticket: Long? = null,
         val stateJson: String? = null,
         val commitMeta: ActivityMeta? = null,
+        val summaryUpdate: (() -> Unit)? = null,
+        var retry: Runnable? = null,
+        var cancelledBySignOut: Boolean = false,
     )
     private val pending = HashMap<String, Pending>()
 
-    /** Tracked tap PendingIntents per activity id so end/cancel/sign-out can revoke them immediately. */
-    private val tapIntents = HashMap<String, MutableSet<PendingIntent>>()
+    /** Tracked tap PendingIntents per activity id with accountGen so cancel/dismiss/sign-out can revoke them. */
+    private val tapIntents = HashMap<String, MutableSet<Pair<Long, PendingIntent>>>()
 
     private val random = SecureRandom()
 
@@ -141,6 +144,7 @@ object Activities {
         val seq: Long?,
         val accountGen: Long = 0L,
         val ended: Boolean = false,
+        val endedUntil: Long? = null,
         val schemaJson: String? = null,
     )
 
@@ -263,7 +267,7 @@ object Activities {
             }
             val op = pending.getValue(id)
             op.ticket = ticket
-            settle(context, ticket, id, op.mark, SHOWN_TRIES)
+            settle(context, ticket, id, op, SHOWN_TRIES)
         } catch (e: Exception) {
             // A refusal of ours, or the platform's: a permission revoked or a channel deleted mid-call.
             Exact.activities(JSONObject().put("ticket", ticket).put("status", 400).put("error", if (e is Refused) e.message else "$e").toString())
@@ -348,12 +352,21 @@ object Activities {
     fun onSignOut(context: Context) {
         val app = context.applicationContext
         val prefs = metaPrefs(app)
-        val nextGen = prefs.getLong(META_ACCOUNT_GEN, 0L) + 1L
-        prefs.edit().putLong(META_ACCOUNT_GEN, nextGen).commit()
+        val signOutGen = prefs.getLong(META_ACCOUNT_GEN, 0L) + 1L
+        prefs.edit().putLong(META_ACCOUNT_GEN, signOutGen).commit()
         val clear = Runnable {
             val activeNow = manager(app).activeNotifications
             val toCancel = LinkedHashSet<Pair<String, String?>>()
-            for ((id, op) in pending) {
+            val survivingIds = HashSet<String>()
+            val pendingIter = pending.entries.iterator()
+            while (pendingIter.hasNext()) {
+                val (id, op) = pendingIter.next()
+                if (op.accountGen >= signOutGen) {
+                    survivingIds.add(id)
+                    continue
+                }
+                op.cancelledBySignOut = true
+                op.retry?.let(main::removeCallbacks)
                 toCancel.add(id to op.extras?.getString(INSTANCE))
                 op.ticket?.let { t ->
                     if (Exact.live) {
@@ -363,24 +376,46 @@ object Activities {
                         )
                     }
                 }
+                pendingIter.remove()
             }
-            pending.clear()
             for (posted in activeNow) {
                 val tag = posted.tag ?: continue
                 if (posted.id == ID) {
-                    toCancel.add(tag to posted.notification.extras.getString(INSTANCE))
+                    val gen = posted.notification.extras.getLong(ACCOUNT_GEN, 0L)
+                    if (gen >= signOutGen) {
+                        survivingIds.add(tag)
+                    } else {
+                        toCancel.add(tag to posted.notification.extras.getString(INSTANCE))
+                    }
                 }
             }
             for ((id, inst) in toCancel) {
                 if (!inst.isNullOrEmpty()) markDismissed(app, id, inst)
-                cancel(app, id)
-                forget(app, id)
+                if (id !in survivingIds) {
+                    cancel(app, id, maxAccountGenExclusive = signOutGen)
+                    forget(app, id)
+                }
             }
-            // Clear any remaining persisted activity state/metadata from the signed-out account.
-            states(app).edit().clear().apply()
-            val staleKeys = prefs.all.keys.filter { !it.startsWith("_") }
-            if (staleKeys.isNotEmpty()) {
-                prefs.edit().apply { staleKeys.forEach { remove(it) } }.apply()
+            // Cancel any remaining orphaned group summaries and tracked tap PendingIntents from prior generations.
+            for (posted in activeNow) {
+                val tag = posted.tag ?: continue
+                if (posted.id == SUMMARY && posted.notification.group?.startsWith(GROUP_PREFIX) == true && tag !in survivingIds) {
+                    manager(app).cancel(tag, SUMMARY)
+                }
+            }
+            cancelStaleTapIntents(signOutGen)
+            // Clear persisted state/metadata belonging to signed-out generations without touching any newer account.
+            val staleStateKeys = states(app).all.keys.filter { key ->
+                key !in survivingIds && (readMeta(app, key, null)?.accountGen ?: 0L) < signOutGen
+            }
+            if (staleStateKeys.isNotEmpty()) {
+                states(app).edit().apply { staleStateKeys.forEach { remove(it) } }.apply()
+            }
+            val staleMetaKeys = prefs.all.keys.filter { key ->
+                !key.startsWith("_") && key !in survivingIds && (readMeta(app, key, null)?.accountGen ?: 0L) < signOutGen
+            }
+            if (staleMetaKeys.isNotEmpty()) {
+                prefs.edit().apply { staleMetaKeys.forEach { remove(it) } }.apply()
             }
             if (application != null && Exact.live) report(app)
         }
@@ -388,8 +423,9 @@ object Activities {
     }
 
     /**
-     * Validate a Live Update tap intent before [ExactActivity] navigates to its URL: drops taps belonging to ended,
-     * dismissed, or prior-account activities and removes the internal validation extras.
+     * Validate a Live Update tap intent before [ExactActivity] navigates to its URL: drops taps belonging to expired,
+     * immediately ended, dismissed, or prior-account activities (while allowing taps on still-visible kept-ended
+     * notifications until their `endedUntil` deadline passes) and removes the internal validation extras.
      */
     internal fun acceptTap(context: Context, intent: Intent): Boolean {
         val id = intent.getStringExtra(EXTRA_ID) ?: return true
@@ -404,9 +440,16 @@ object Activities {
         if (gen != currentGen) return false
         if (isDismissedInstance(app, id, inst)) return false
         val meta = readMeta(app, id, inst) ?: return false
-        if (meta.accountGen != currentGen || meta.ended) return false
+        if (meta.accountGen != currentGen) return false
+        if (meta.ended) {
+            val until = meta.endedUntil ?: return false
+            if (System.currentTimeMillis() >= until) return false
+        }
         return true
     }
+
+    private fun pendingFor(id: String, instance: String): Pending? =
+        pending[id]?.takeIf { !it.cancelledBySignOut && it.extras?.getString(INSTANCE) == instance }
 
     private fun executePushOnMain(
         app: Context,
@@ -427,8 +470,11 @@ object Activities {
         if (meta.accountGen != currentGen || meta.ended) return
         val expectedToken = meta.token ?: return
         if (!MessageDigest.isEqual(expectedToken.toByteArray(Charsets.UTF_8), pushToken.toByteArray(Charsets.UTF_8))) return
-        // Once a live activity accepts any sequenced push, unsequenced or out-of-order pushes are refused.
-        if (meta.seq != null && (pushSeq == null || pushSeq <= meta.seq)) return
+        val pendingOp = pendingFor(id, instance)
+        if (pendingOp?.commitMeta?.ended == true) return
+        // Compare against both persisted meta.seq and any uncommitted in-flight settle sequence.
+        val effectiveSeq = listOfNotNull(meta.seq, pendingOp?.commitMeta?.seq).maxOrNull()
+        if (effectiveSeq != null && (pushSeq == null || pushSeq <= effectiveSeq)) return
 
         val rawPolicy = data["policy"] ?: "default"
         val policy: Any = rawPolicy.toLongOrNull() ?: rawPolicy
@@ -437,11 +483,11 @@ object Activities {
         // Immediate end posts no state and uses no assets or schemas; always cancel an authenticated live notification.
         if (immediateEndNow) {
             markDismissed(app, id, instance)
-            val mark = System.nanoTime()
-            pending[id] = Pending(mark, null)
+            val op = Pending(System.nanoTime(), null, accountGen = currentGen)
+            pending[id] = op
             cancel(app, id)
             forget(app, id)
-            settlePush(app, id, mark, SHOWN_TRIES)
+            settlePush(app, id, op, SHOWN_TRIES)
             return
         }
 
@@ -456,15 +502,16 @@ object Activities {
         if (expectedShape == null || pinnedSchema == null) return
         if (storedShape != null && storedShape != expectedShape) return
         val pushShape = data["shape"]?.takeIf { it.isNotEmpty() }
+        val baseMeta = pendingOp?.commitMeta ?: meta
         when (command) {
             "update" -> {
                 val raw = parsedState ?: return
                 if (pushShape != null && pushShape != expectedShape) return
                 if (!ActivityStyles.conformsSchema(raw, pinnedSchema)) return
-                val state = sanitizeRemoteState(row, raw, pinnedSchema)
+                val state = sanitizeRemoteState(row, raw, pinnedSchema) ?: return
                 val alert = data["alert"]?.takeIf { it.isNotEmpty() }
                 val stale = data["stale"]?.toLongOrNull()
-                val nextMeta = if (pushSeq != null) meta.copy(seq = pushSeq) else meta
+                val nextMeta = if (pushSeq != null) baseMeta.copy(seq = pushSeq) else baseMeta
                 update(
                     app, id, state, alert, stale,
                     assetRoot = effectiveRoot, allowAppStorage = false,
@@ -475,32 +522,35 @@ object Activities {
                 val state = if (parsedState != null) {
                     if (pushShape != null && pushShape != expectedShape) return
                     if (!ActivityStyles.conformsSchema(parsedState, pinnedSchema)) return
-                    sanitizeRemoteState(row, parsedState, pinnedSchema)
+                    sanitizeRemoteState(row, parsedState, pinnedSchema) ?: return
                 } else {
-                    states(app).getString(id, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+                    (pendingOp?.stateJson ?: states(app).getString(id, null))
+                        ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
                 }
                 end(
                     app, id, state, policy,
                     assetRoot = effectiveRoot, allowAppStorage = false,
                     schema = pinnedSchema,
-                    commitMeta = meta.copy(token = null, ended = true, seq = pushSeq ?: meta.seq),
+                    commitMeta = baseMeta.copy(token = null, ended = true, seq = pushSeq ?: effectiveSeq),
                 )
             }
             else -> return
         }
-        val mark = pending[id]?.mark ?: return
-        settlePush(app, id, mark, SHOWN_TRIES)
+        val op = pending[id] ?: return
+        settlePush(app, id, op, SHOWN_TRIES)
     }
 
     /** Strip any `app:/` `largeIcon` supplied by a remote push before persisting state so a later local update/end
-     * reusing reported state can never open app storage from an untrusted remote path. */
-    private fun sanitizeRemoteState(row: Row, state: JSONObject, schema: JSONObject?): JSONObject {
+     * reusing reported state can never open app storage from an untrusted remote path; re-validates against [schema]. */
+    private fun sanitizeRemoteState(row: Row, state: JSONObject, schema: JSONObject?): JSONObject? {
         val field = row.largeIcon ?: return state
         val value = state.optNullable(field) as? String ?: return state
         if (!value.trimStart().startsWith("app:/")) return state
-        return JSONObject(state.toString()).apply {
+        val sanitized = JSONObject(state.toString()).apply {
             if (ActivityStyles.schemaFieldAllowsNull(schema, field)) put(field, JSONObject.NULL) else put(field, "")
         }
+        if (schema != null && !ActivityStyles.conformsSchema(sanitized, schema)) return null
+        return sanitized
     }
 
     /** Receives swipe-away (`deleteIntent`) and explicit dismiss action buttons to clean up immediately. */
@@ -512,48 +562,52 @@ object Activities {
             val liveInstance = pending[id]?.extras?.getString(INSTANCE)
                 ?: active(app, id)?.notification?.extras?.getString(INSTANCE)
             if (!liveInstance.isNullOrEmpty() && liveInstance != dismissedInstance) return
+            val gen = currentAccountGeneration(app)
             when (intent.action) {
                 ACTION_DISMISS -> {
                     markDismissed(app, id, dismissedInstance)
-                    val mark = System.nanoTime()
-                    pending[id] = Pending(mark, null)
+                    val op = Pending(System.nanoTime(), null, accountGen = gen)
+                    pending[id] = op
                     cancel(app, id)
                     forget(app, id)
-                    settlePush(app, id, mark, SHOWN_TRIES)
+                    settlePush(app, id, op, SHOWN_TRIES)
                 }
                 ACTION_DISMISSED -> {
                     markDismissed(app, id, dismissedInstance)
-                    val mark = System.nanoTime()
-                    pending[id] = Pending(mark, null)
+                    val op = Pending(System.nanoTime(), null, accountGen = gen)
+                    pending[id] = op
                     cancelTapIntents(id)
                     manager(app).cancel(id, SUMMARY)
                     forget(app, id)
-                    settlePush(app, id, mark, SHOWN_TRIES)
+                    settlePush(app, id, op, SHOWN_TRIES)
                 }
             }
         }
     }
 
     /**
-     * Answer [ticket] once the shade shows [id]'s post [mark], or no longer shows [id] for a cancel, then list. A
+     * Answer [ticket] once the shade shows [id]'s post [op], or no longer shows [id] for a cancel, then list. A
      * later send to [id] settles this one. A post the shade has not shown after [SHOWN_TRIES] reads is refused, and a
      * start's is cancelled, so no notification outlives an id the app never received.
      */
-    private fun settle(context: Context, ticket: Long, id: String, mark: Long, tries: Int) {
-        val own = pending[id]?.takeIf { it.mark == mark }
+    private fun settle(context: Context, ticket: Long, id: String, op: Pending, tries: Int) {
+        if (op.cancelledBySignOut) return
+        val own = pending[id]?.takeIf { it === op }
         val posted = if (own?.extras == null) rawActive(context, id) else active(context, id)
-        val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == mark
+        val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == op.mark
         if (!shown && tries > 0) {
-            main.postDelayed({ settle(context, ticket, id, mark, tries - 1) }, SHOWN_MS)
+            val next = Runnable { settle(context, ticket, id, op, tries - 1) }
+            op.retry = next
+            main.postDelayed(next, SHOWN_MS)
             return
         }
         if (own != null) {
             pending.remove(id)
             if (shown && own.extras != null) {
-                // Commit deferred state & metadata only after Android confirms this post is live in the shade.
+                // Commit deferred state, metadata, and kept-end summary only after Android confirms this post is live.
                 own.stateJson?.let { states(context).edit().putString(id, it).apply() }
                 own.commitMeta?.let { writeMeta(context, id, it) }
-                if (own.extras.getLong(ENDED, 0L) != 0L) cancelTapIntents(id)
+                own.summaryUpdate?.invoke()
             }
         }
         val reply = JSONObject().put("ticket", ticket)
@@ -571,12 +625,15 @@ object Activities {
     }
 
     /** Ticket-less settle pass for FCM push updates and dismiss actions so `pending` never leaks. Main thread only. */
-    private fun settlePush(context: Context, id: String, mark: Long, tries: Int) {
-        val own = pending[id]?.takeIf { it.mark == mark }
+    private fun settlePush(context: Context, id: String, op: Pending, tries: Int) {
+        if (op.cancelledBySignOut) return
+        val own = pending[id]?.takeIf { it === op }
         val posted = if (own?.extras == null) rawActive(context, id) else active(context, id)
-        val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == mark
+        val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == op.mark
         if (!shown && tries > 0) {
-            main.postDelayed({ settlePush(context, id, mark, tries - 1) }, SHOWN_MS)
+            val next = Runnable { settlePush(context, id, op, tries - 1) }
+            op.retry = next
+            main.postDelayed(next, SHOWN_MS)
             return
         }
         if (own != null) {
@@ -584,7 +641,7 @@ object Activities {
             if (shown && own.extras != null) {
                 own.stateJson?.let { states(context).edit().putString(id, it).apply() }
                 own.commitMeta?.let { writeMeta(context, id, it) }
-                if (own.extras.getLong(ENDED, 0L) != 0L) cancelTapIntents(id)
+                own.summaryUpdate?.invoke()
             } else if (!shown && own.extras != null && posted == null) {
                 own.extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() }?.let { markDismissed(context, id, it) }
                 cancel(context, id)
@@ -645,6 +702,7 @@ object Activities {
                 if (meta.shape != null) put("shape", meta.shape)
                 if (meta.seq != null) put("seq", meta.seq)
                 if (meta.ended) put("ended", true)
+                if (meta.endedUntil != null) put("endedUntil", meta.endedUntil)
                 if (meta.schemaJson != null) put("schema", meta.schemaJson)
             }
         metaPrefs(context).edit().putString(id, obj.toString()).apply()
@@ -656,6 +714,7 @@ object Activities {
         val instance = obj.optNonEmptyString("instance") ?: return null
         if (!expectedInstance.isNullOrEmpty() && instance != expectedInstance) return null
         val seq = if (obj.has("seq") && !obj.isNull("seq")) runCatching { obj.getLong("seq") }.getOrNull() else null
+        val endedUntil = if (obj.has("endedUntil") && !obj.isNull("endedUntil")) runCatching { obj.getLong("endedUntil") }.getOrNull() else null
         return ActivityMeta(
             instance = instance,
             token = obj.optNonEmptyString("token"),
@@ -664,6 +723,7 @@ object Activities {
             seq = seq,
             accountGen = obj.optLong("accountGen", 0L),
             ended = obj.optBoolean("ended", false),
+            endedUntil = endedUntil,
             schemaJson = obj.optNonEmptyString("schema"),
         )
     }
@@ -725,15 +785,44 @@ object Activities {
         manager(context).activeNotifications.firstOrNull { it.id == ID && it.tag == id }
 
     private fun active(context: Context, id: String) =
-        rawActive(context, id)?.takeUnless { isDismissedInstance(context, id, it.notification.extras.getString(INSTANCE)) }
+        rawActive(context, id)?.takeIf {
+            val extras = it.notification.extras
+            extras.getLong(ACCOUNT_GEN, 0L) == currentAccountGeneration(context) &&
+                !isDismissedInstance(context, id, extras.getString(INSTANCE))
+        }
 
-    private fun cancelTapIntents(id: String) {
-        tapIntents.remove(id)?.forEach { runCatching { it.cancel() } }
+    private fun cancelTapIntents(id: String, maxAccountGenExclusive: Long = Long.MAX_VALUE) {
+        val set = tapIntents[id] ?: return
+        val iter = set.iterator()
+        while (iter.hasNext()) {
+            val (gen, pi) = iter.next()
+            if (gen < maxAccountGenExclusive) {
+                runCatching { pi.cancel() }
+                iter.remove()
+            }
+        }
+        if (set.isEmpty()) tapIntents.remove(id)
+    }
+
+    private fun cancelStaleTapIntents(maxAccountGenExclusive: Long) {
+        val mapIter = tapIntents.entries.iterator()
+        while (mapIter.hasNext()) {
+            val set = mapIter.next().value
+            val iter = set.iterator()
+            while (iter.hasNext()) {
+                val (gen, pi) = iter.next()
+                if (gen < maxAccountGenExclusive) {
+                    runCatching { pi.cancel() }
+                    iter.remove()
+                }
+            }
+            if (set.isEmpty()) mapIter.remove()
+        }
     }
 
     /** The summary first: Android cancels a summary's children with it, so the shade never shows it alone. */
-    private fun cancel(context: Context, id: String) {
-        cancelTapIntents(id)
+    private fun cancel(context: Context, id: String, maxAccountGenExclusive: Long = Long.MAX_VALUE) {
+        cancelTapIntents(id, maxAccountGenExclusive)
         manager(context).run {
             cancel(id, SUMMARY)
             cancel(id, ID)
@@ -801,6 +890,8 @@ object Activities {
         val instance = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() }
             ?: throw Refused("activity $id has no instance token")
         val accountGen = extras.getLong(ACCOUNT_GEN, currentAccountGeneration(context))
+        // Preserve any uncommitted push metadata (e.g., seq) if this local update supersedes an in-flight push settle.
+        val effectiveCommitMeta = commitMeta ?: pendingFor(id, instance)?.commitMeta
         post(
             context,
             row,
@@ -817,7 +908,7 @@ object Activities {
             shape = extras.getString(SHAPE),
             assetRoot = assetRoot,
             allowAppStorage = allowAppStorage,
-            commitMeta = commitMeta,
+            commitMeta = effectiveCommitMeta,
         )
         return id
     }
@@ -846,7 +937,8 @@ object Activities {
             ?: throw Refused("activity $id has no instance token")
         val accountGen = extras.getLong(ACCOUNT_GEN, currentAccountGeneration(context))
         if (until > now) {
-            val nextMeta = commitMeta ?: readMeta(context, id, inst)?.copy(token = null, ended = true)
+            val baseMeta = commitMeta ?: pendingFor(id, inst)?.commitMeta ?: readMeta(context, id, inst)
+            val nextMeta = baseMeta?.copy(token = null, ended = true, endedUntil = until)
             post(
                 context,
                 row,
@@ -867,7 +959,7 @@ object Activities {
             )
         } else {
             markDismissed(context, id, inst)
-            pending[id] = Pending(System.nanoTime(), null)
+            pending[id] = Pending(System.nanoTime(), null, accountGen = accountGen)
             cancel(context, id)
             forget(context, id)
         }
@@ -1027,7 +1119,7 @@ object Activities {
         val number = { field: String? -> field?.let { state.optNullable(it) as? Number }?.toDouble()?.takeIf { it.isFinite() } }
         val bool = { field: String? -> field?.let { state.optNullable(it) as? Boolean } }
         val mark = System.nanoTime()
-        val visibility = visibilityOf(row.visibility)
+        val visibility = ActivityStyles.visibilityOf(row.visibility)
         val group = groupKey(id, instance)
         val extras = Bundle().apply {
             putString(KIND, row.kind)
@@ -1069,7 +1161,7 @@ object Activities {
         val metrics = ActivityStyles.parseMetrics(row.metrics?.let { state.optNullable(it) as? JSONArray })
         val hasProgress = progress != null || isIndeterminate || segments.isNotEmpty()
 
-        val resolvedCategory = categoryOf(row.category) ?: if (hasProgress) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS
+        val resolvedCategory = ActivityStyles.categoryOf(row.category) ?: if (hasProgress) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS
         builder.setCategory(resolvedCategory)
 
         body?.let { builder.setContentText(it) }
@@ -1097,9 +1189,14 @@ object Activities {
         }
 
         if (hasProgress) {
-            applyProgress(context, builder, row, progress, isIndeterminate, segments, points, assetRoot)
+            ActivityStyles.applyProgress(
+                sdkInt(), nativeStyles, builder, row.styledByProgress, progress, isIndeterminate, segments, points,
+                trackerIcon = row.trackerIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) },
+                startIcon = row.startIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) },
+                endIcon = row.endIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) },
+            )
         } else if (metrics.isNotEmpty()) {
-            applyMetrics(builder, body, metrics)
+            ActivityStyles.applyMetrics(sdkInt(), nativeStyles, builder, body, metrics)
         } else if (body != null) {
             builder.setStyle(Notification.BigTextStyle().bigText(body))
         }
@@ -1123,102 +1220,22 @@ object Activities {
             builder.addAction(Notification.Action.Builder(actionIcon, action.title, actionPending).build())
         }
 
-        if (ended != null) summary(context, row.channel, id, group, visibility, smallIcon, text(row.title), ended, now, instance, accountGen)
         manager(context).notify(id, ID, builder.build())
         val stateJson = state.toString()
+        val summaryTitle = text(row.title)
+        val keptEndSummary: (() -> Unit)? = if (ended != null) {
+            {
+                if (ended > System.currentTimeMillis()) summary(context, row.channel, id, group, visibility, smallIcon, summaryTitle, ended, now, instance, accountGen)
+            }
+        } else null
         if (first) {
             states(context).edit().putString(id, stateJson).apply()
-            pending[id] = Pending(mark, extras, stateJson = stateJson, commitMeta = null)
+            pending[id] = Pending(mark, extras, accountGen = accountGen, stateJson = stateJson, commitMeta = null)
         } else {
-            // Defer committing updated state and metadata (seq / token revocation) until settle confirms Android accepted it.
-            pending[id] = Pending(mark, extras, stateJson = stateJson, commitMeta = commitMeta)
+            // Defer committing updated state, metadata (seq / token revocation), and kept-end summary until settle confirms.
+            pending[id] = Pending(mark, extras, accountGen = accountGen, stateJson = stateJson, commitMeta = commitMeta, summaryUpdate = keptEndSummary)
         }
-        if (first) summary(context, row.channel, id, group, visibility, smallIcon, text(row.title), null, now, instance, accountGen)
-    }
-
-    private fun applyProgress(
-        context: Context,
-        builder: Notification.Builder,
-        row: Row,
-        progress: Double?,
-        indeterminate: Boolean,
-        segments: List<ActivityStyles.SegmentSpec>,
-        points: List<ActivityStyles.PointSpec>,
-        assetRoot: AssetRoot.ResolvedRoot,
-    ) {
-        if (sdkInt() >= 36) {
-            val max = if (segments.isNotEmpty()) {
-                segments.sumOf { it.length.toLong() }.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-            } else {
-                100
-            }
-            // Android uses a single supplied segment to color an indeterminate ProgressStyle bar.
-            val styleSegments = if (indeterminate) {
-                segments.firstOrNull { it.color != null }?.let { listOf(100 to it.color) }.orEmpty()
-            } else {
-                segments.map { it.length to it.color }
-            }
-            val stylePoints = if (indeterminate) {
-                emptyList()
-            } else {
-                points.map { pt -> (pt.position.coerceIn(0.0, 1.0) * max).roundToInt().coerceIn(0, max) to pt.color }
-            }
-            val styleProgress = if (indeterminate) null else ((progress ?: 0.0).coerceIn(0.0, 1.0) * max).roundToInt().coerceIn(0, max)
-            val trackerIcon = row.trackerIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) }
-            val startIcon = row.startIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) }
-            val endIcon = row.endIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot, allowAppStorage = false) }
-            nativeStyles.applyProgressStyle(
-                builder,
-                styledByProgress = row.styledByProgress,
-                indeterminate = indeterminate,
-                progress = styleProgress,
-                segments = styleSegments,
-                points = stylePoints,
-                trackerIcon = trackerIcon,
-                startIcon = startIcon,
-                endIcon = endIcon,
-            )
-        } else {
-            if (indeterminate) {
-                builder.setProgress(0, 0, true)
-            } else {
-                val percent = ((progress ?: 0.0).coerceIn(0.0, 1.0) * 100).roundToInt()
-                builder.setProgress(100, percent, false)
-            }
-        }
-    }
-
-    /** Android 17 `Notification.MetricStyle` when available on API 37+, falling back to formatted text on API 31–36. */
-    private fun applyMetrics(builder: Notification.Builder, body: String?, metrics: List<ActivityStyles.MetricSpec>) {
-        if (sdkInt() >= 37) {
-            nativeStyles.applyMetricStyle(builder, metrics.take(3).map { it.value to it.label })
-            return
-        }
-        val formatted = metrics.joinToString(" · ") { "${it.label}: ${it.value}" }
-        val combined = if (body.isNullOrEmpty()) formatted else "$body\n$formatted"
-        if (body.isNullOrEmpty()) builder.setContentText(formatted)
-        builder.setStyle(Notification.BigTextStyle().bigText(combined))
-    }
-
-    private fun visibilityOf(name: String): Int = when (name) {
-        "public" -> Notification.VISIBILITY_PUBLIC
-        "secret" -> Notification.VISIBILITY_SECRET
-        else -> Notification.VISIBILITY_PRIVATE
-    }
-
-    private fun categoryOf(name: String?): String? = when (name) {
-        "progress" -> Notification.CATEGORY_PROGRESS
-        "navigation" -> Notification.CATEGORY_NAVIGATION
-        "status" -> Notification.CATEGORY_STATUS
-        "transport" -> Notification.CATEGORY_TRANSPORT
-        "workout" -> if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_WORKOUT else Notification.CATEGORY_STATUS
-        "stopwatch" -> if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_STOPWATCH else Notification.CATEGORY_STATUS
-        "location_sharing" -> if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_LOCATION_SHARING else Notification.CATEGORY_STATUS
-        "call" -> Notification.CATEGORY_CALL
-        "event" -> Notification.CATEGORY_EVENT
-        "reminder" -> Notification.CATEGORY_REMINDER
-        "service" -> Notification.CATEGORY_SERVICE
-        else -> null
+        if (first) summary(context, row.channel, id, group, visibility, smallIcon, summaryTitle, null, now, instance, accountGen)
     }
 
     private fun tapIntent(
@@ -1242,7 +1259,7 @@ object Activities {
             .putExtra(ACCOUNT_GEN, accountGen)
             .setIdentifier("activity:$id/$suffix/$instance")
         val pendingIntent = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        tapIntents.getOrPut(id) { LinkedHashSet() }.add(pendingIntent)
+        tapIntents.getOrPut(id) { LinkedHashSet() }.add(accountGen to pendingIntent)
         return pendingIntent
     }
 
@@ -1341,9 +1358,12 @@ object Activities {
             }
         }
         val persistedDismissed = readDismissedSet(context)
-        if (persistedDismissed.isNotEmpty()) {
+        val dismissedKeys: Set<String> = if (persistedDismissed.isNotEmpty()) {
             val pruned = persistedDismissed.filterTo(LinkedHashSet()) { it in activeKeys }
             if (pruned.size != persistedDismissed.size) writeDismissedSet(context, pruned)
+            pruned
+        } else {
+            emptySet()
         }
 
         val shown = active.filter { posted ->
@@ -1352,7 +1372,7 @@ object Activities {
             val gen = posted.notification.extras.getLong(ACCOUNT_GEN, 0L)
             posted.id == ID && tag != null && gen == currentGen &&
                 (pending[tag] == null || pending[tag]?.extras != null) &&
-                !isDismissedInstance(context, tag, inst)
+                (inst.isNullOrEmpty() || "$tag:$inst" !in dismissedKeys)
         }
         val reportedIds = HashSet<String>()
         shown.sortedBy { it.notification.extras.getLong(STARTED) }.forEach { posted ->
@@ -1405,7 +1425,7 @@ object Activities {
             val extras = op.extras ?: return@forEach
             if (id in reportedIds || extras.getLong(ACCOUNT_GEN, 0L) != currentGen) return@forEach
             val inst = extras.getString(INSTANCE)
-            if (isDismissedInstance(context, id, inst)) return@forEach
+            if (!inst.isNullOrEmpty() && "$id:$inst" in dismissedKeys) return@forEach
             val kind = extras.getString(KIND) ?: return@forEach
             val savedState = states.getString(id, null) ?: op.stateJson ?: return@forEach
             val ended = extras.getLong(ENDED, 0L)

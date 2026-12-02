@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import org.json.JSONArray
 import org.json.JSONObject
@@ -304,5 +305,86 @@ internal object ActivityStyles {
             }
         }
         return out
+    }
+
+    fun applyProgress(
+        sdkInt: Int,
+        nativeStyles: NativeStyles,
+        builder: Notification.Builder,
+        styledByProgress: Boolean,
+        progress: Double?,
+        indeterminate: Boolean,
+        segments: List<SegmentSpec>,
+        points: List<PointSpec>,
+        trackerIcon: Icon?,
+        startIcon: Icon?,
+        endIcon: Icon?,
+    ) {
+        if (sdkInt >= 36) {
+            val max = if (segments.isNotEmpty()) {
+                segments.sumOf { it.length.toLong() }.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+            } else {
+                100
+            }
+            val styleSegments = if (indeterminate) {
+                segments.firstOrNull { it.color != null }?.let { listOf(100 to it.color) }.orEmpty()
+            } else {
+                segments.map { it.length to it.color }
+            }
+            val stylePoints = if (indeterminate) {
+                emptyList()
+            } else {
+                points.map { pt -> (pt.position.coerceIn(0.0, 1.0) * max).roundToInt().coerceIn(0, max) to pt.color }
+            }
+            val styleProgress = if (indeterminate) null else ((progress ?: 0.0).coerceIn(0.0, 1.0) * max).roundToInt().coerceIn(0, max)
+            nativeStyles.applyProgressStyle(
+                builder,
+                styledByProgress = styledByProgress,
+                indeterminate = indeterminate,
+                progress = styleProgress,
+                segments = styleSegments,
+                points = stylePoints,
+                trackerIcon = trackerIcon,
+                startIcon = startIcon,
+                endIcon = endIcon,
+            )
+        } else if (indeterminate) {
+            builder.setProgress(0, 0, true)
+        } else {
+            val percent = ((progress ?: 0.0).coerceIn(0.0, 1.0) * 100).roundToInt()
+            builder.setProgress(100, percent, false)
+        }
+    }
+
+    fun applyMetrics(sdkInt: Int, nativeStyles: NativeStyles, builder: Notification.Builder, body: String?, metrics: List<MetricSpec>) {
+        if (sdkInt >= 37) {
+            nativeStyles.applyMetricStyle(builder, metrics.take(3).map { it.value to it.label })
+            return
+        }
+        val formatted = metrics.joinToString(" · ") { "${it.label}: ${it.value}" }
+        val combined = if (body.isNullOrEmpty()) formatted else "$body\n$formatted"
+        if (body.isNullOrEmpty()) builder.setContentText(formatted)
+        builder.setStyle(Notification.BigTextStyle().bigText(combined))
+    }
+
+    fun visibilityOf(name: String): Int = when (name) {
+        "public" -> Notification.VISIBILITY_PUBLIC
+        "secret" -> Notification.VISIBILITY_SECRET
+        else -> Notification.VISIBILITY_PRIVATE
+    }
+
+    fun categoryOf(name: String?): String? = when (name) {
+        "progress" -> Notification.CATEGORY_PROGRESS
+        "navigation" -> Notification.CATEGORY_NAVIGATION
+        "status" -> Notification.CATEGORY_STATUS
+        "transport" -> Notification.CATEGORY_TRANSPORT
+        "workout" -> if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_WORKOUT else Notification.CATEGORY_STATUS
+        "stopwatch" -> if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_STOPWATCH else Notification.CATEGORY_STATUS
+        "location_sharing" -> if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_LOCATION_SHARING else Notification.CATEGORY_STATUS
+        "call" -> Notification.CATEGORY_CALL
+        "event" -> Notification.CATEGORY_EVENT
+        "reminder" -> Notification.CATEGORY_REMINDER
+        "service" -> Notification.CATEGORY_SERVICE
+        else -> null
     }
 }

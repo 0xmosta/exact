@@ -867,4 +867,96 @@ class ActivitiesTest {
             File(root, "activities/remote.schema.json").delete()
         }
     }
+
+    @Test fun keptEndedTapRemainsAcceptedUntilDismissedOrSignedOutAndInFlightSeqAndSanitizationEnforced() {
+        Activities.rows = mapOf(
+            "remote" to Activities.Row(
+                kind = "remote", channel = "trips", title = "title", text = "detail",
+                url = "url", largeIcon = "icon", push = true,
+            ),
+        )
+        AssetRoot.prepare(context)
+        val root = AssetRoot.of(context)
+        val digest = "e".repeat(64)
+        File(root, "plans").mkdirs(); File(root, "activities").mkdirs()
+        File(root, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digest"}]""")
+        // Strict enum on icon (non-nullable and "" not allowed) verifies post-sanitization schema re-check.
+        File(root, "activities/remote.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"url":{"type":"string"},"icon":{"type":"string","enum":["assets/a.png","app:/data/secret.png"]}},"required":["title","detail","url","icon"],"additionalProperties":false}""",
+        )
+        try {
+            val id = send(
+                "startActivity",
+                "remote",
+                JSONObject().put("title", "On The Way").put("detail", "5 min").put("url", "/orders/1").put("icon", "assets/a.png"),
+            ).getJSONObject("body").getString("id")
+            val token = tokenFor(id)
+
+            // Remote app:/ icon whose sanitized "" violates the strict enum schema MUST be rejected.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to token, "shape" to digest, "seq" to "3",
+                "state" to """{"title":"Bad Enum","detail":"X","url":"/orders/1","icon":"app:/data/secret.png"}""",
+            )))
+            assertEquals("On The Way", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // In-flight sequencing race: send seq=6, then BEFORE idling/settling, send stale seq=5 and unsequenced.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to token, "shape" to digest, "seq" to "6",
+                "state" to """{"title":"Seq Six","detail":"New","url":"/orders/1","icon":"assets/a.png"}""",
+            )))
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to token, "shape" to digest, "seq" to "5",
+                "state" to """{"title":"Stale Five","detail":"Old","url":"/orders/1","icon":"assets/a.png"}""",
+            )))
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to token, "shape" to digest,
+                "state" to """{"title":"Unsequenced","detail":"Old","url":"/orders/1","icon":"assets/a.png"}""",
+            )))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Seq Six", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // Kept end ("default" 4h policy): tap intent MUST stay accepted while still visible before endedUntil.
+            send(
+                "endActivity",
+                id,
+                JSONObject().put("title", "Delivered").put("detail", "At door").put("url", "/orders/1").put("icon", "assets/a.png"),
+                "default",
+            )
+            val endedTap = android.content.Intent(shadowOf(posts(id).single { !it.summary() }.notification.contentIntent).savedIntent)
+            assertTrue("kept-ended notification tap must remain accepted before endedUntil", Activities.acceptTap(context, android.content.Intent(endedTap)))
+
+            // Sign-out revokes even kept-ended tap intents and persists dismissed instance across process restart.
+            val endedDelete = android.content.Intent(shadowOf(posts(id).single { !it.summary() }.notification.deleteIntent).savedIntent)
+            Activities.onSignOut(context)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("signed-out kept-ended tap must be rejected", Activities.acceptTap(context, android.content.Intent(endedTap)))
+
+            // Persisted dismissed instance survives resetForTests() (simulating process restart).
+            val id2 = send(
+                "startActivity",
+                "remote",
+                JSONObject().put("title", "Account B").put("detail", "Live").put("url", "/orders/2").put("icon", "assets/a.png"),
+            ).getJSONObject("body").getString("id")
+            val tap2 = android.content.Intent(shadowOf(posts(id2).single { !it.summary() }.notification.contentIntent).savedIntent)
+            val del2 = android.content.Intent(shadowOf(posts(id2).single { !it.summary() }.notification.deleteIntent).savedIntent)
+            Activities.DismissReceiver().onReceive(context, del2)
+            Activities.resetForTests()
+            assertFalse("dismissed instance must stay rejected after process restart", Activities.acceptTap(context, android.content.Intent(tap2)))
+            assertNotNull(endedDelete)
+
+            // Cold AssetRoot.resolveRoot with unset KEY_APP_ID and hyphenated exact/<app-id>/update/record.json (codec=2) fails closed.
+            val exactDir = File(context.noBackupFilesDir, "exact")
+            val hyphenRecord = File(exactDir, "my-hyphen-app/update/record.json").apply { parentFile!!.mkdirs() }
+            try {
+                context.getSharedPreferences("exact.asset_root", Context.MODE_PRIVATE).edit().clear().commit()
+                hyphenRecord.writeText("""{"codec":2,"selected":"${"a".repeat(64)}","lastGood":null}""")
+                assertEquals(AssetRoot.ResolvedRoot.Unknown, AssetRoot.resolveRoot(context, presenterLive = false))
+            } finally {
+                File(exactDir, "my-hyphen-app").deleteRecursively()
+            }
+        } finally {
+            File(root, "plans/activities.json").delete()
+            File(root, "activities/remote.schema.json").delete()
+        }
+    }
 }

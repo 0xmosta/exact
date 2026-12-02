@@ -91,12 +91,18 @@ object AssetRoot {
             return ResolvedRoot.Apk
         }
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val appId = prefs.getString(KEY_APP_ID, null)?.takeIf {
+        val recordedAppId = prefs.getString(KEY_APP_ID, null)?.takeIf {
             it.isNotEmpty() && it != "." && it != ".." && !it.contains('/') && !it.contains('\\')
-        } ?: app.packageName
+        }
+        val appId = recordedAppId ?: app.packageName
         val appDir = File(exactDir, appId)
         val appPath = appDir.toPath()
-        if (!java.nio.file.Files.exists(appPath, LinkOption.NOFOLLOW_LINKS)) return ResolvedRoot.Apk
+        if (!java.nio.file.Files.exists(appPath, LinkOption.NOFOLLOW_LINKS)) {
+            // If KEY_APP_ID was never recorded (e.g. hyphenated manifest app.id != packageName in a cold process)
+            // and another child under exact/ has an active codec==2 OTA record, fail closed rather than falling back to Apk.
+            if (recordedAppId == null && hasAnyActiveOtaUnder(exactDir)) return ResolvedRoot.Unknown
+            return ResolvedRoot.Apk
+        }
         if (java.nio.file.Files.isSymbolicLink(appPath) || !java.nio.file.Files.isDirectory(appPath, LinkOption.NOFOLLOW_LINKS)) {
             return ResolvedRoot.Unknown
         }
@@ -449,6 +455,35 @@ object AssetRoot {
         } catch (_: AtomicMoveNotSupportedException) {
             java.nio.file.Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
+    }
+
+    /** Whether any sibling app directory under [exactDir] holds an active `codec == STORE_CODEC` OTA record (or unreadable state). */
+    private fun hasAnyActiveOtaUnder(exactDir: File): Boolean {
+        val children = exactDir.listFiles() ?: return true
+        for (child in children) {
+            val childPath = child.toPath()
+            if (java.nio.file.Files.isSymbolicLink(childPath) || !java.nio.file.Files.isDirectory(childPath, LinkOption.NOFOLLOW_LINKS)) {
+                continue
+            }
+            val recordFile = File(File(child, "update"), "record.json")
+            val recordPath = recordFile.toPath()
+            if (!java.nio.file.Files.exists(recordPath, LinkOption.NOFOLLOW_LINKS)) continue
+            if (!Files.regular(recordFile) || recordFile.length() > MAX_RECORD_BYTES) return true
+            val record = runCatching { JSONObject(recordFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return true
+            val codecRaw = record.opt("codec")
+            val codec = when {
+                codecRaw is Int -> codecRaw.toLong()
+                codecRaw is Long -> codecRaw
+                else -> continue
+            }
+            if (codec != STORE_CODEC) continue
+            if ((record.has("selected") && !record.isNull("selected")) ||
+                (record.has("lastGood") && !record.isNull("lastGood"))
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun sameFile(a: File, b: File): Boolean = try {
