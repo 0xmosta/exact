@@ -20,8 +20,13 @@ extension NavigationHost {
     /// between two steps, the container can keep a More that UIKit let go, as
     /// a tab. So the work above waits for the last step. The covers wait for
     /// the layout too, since a batch answers them and does what the app asks.
-    func whileTabsChange(_ tabs: TabController, _ change: () -> Void) {
+    /// A `sizeClassChange` is the kind that moves tabs between the bar and More: an
+    /// editor's focus is carried through it (`carryTabEditor`).
+    func whileTabsChange(_ tabs: TabController, sizeClassChange: Bool = false, _ change: () -> Void) {
         let presenter = presenter
+        #if os(iOS)
+        if sizeClassChange, tabs.finishEditorMove == nil { tabs.finishEditorMove = carryTabEditor(tabs) }
+        #endif
         let outer = tabs.moving
         tabs.moving = outer.filter { !$0.root.inStack } + tabPanels.indices.compactMap { index in
             guard let routes = routesStack(index)?.stackRoutes as? [RouteController], routes.count > 1 else { return nil }
@@ -32,6 +37,11 @@ extension NavigationHost {
         tabs.changes -= 1
         tabs.moving = outer
         guard tabs.changes == 0 else { return }
+        #if os(iOS)
+        let finishEditorMove = tabs.finishEditorMove
+        tabs.finishEditorMove = nil
+        finishEditorMove?()
+        #endif
         // No pop of the person's: a projection writes back the dropped routes the router shows, and animates no push of them
         let dropped = tabs.dropped.filter { !$0.inStack }
         tabs.dropped = []
@@ -75,6 +85,51 @@ extension NavigationHost {
             }
         }
     }
+
+    #if os(iOS)
+    /// At the first size-class change, carry the selected route's editor if its route is on top of its tab's stack or
+    /// More, or belongs to a plain tab. Moving the route out of its window resigns the editor. The closure runs when
+    /// the outermost tab change ends. If UIKit moved the route, the editor takes focus back after the next turn's sync
+    /// if its route is still selected and on top (`Presenter.landFocusForTabMove`). Only more than five tabs have a More.
+    private func carryTabEditor(_ tabs: TabController) -> (() -> Void)? {
+        let index = routerTab
+        guard tabPanels.count > 5, let own = tabStack(index), let stack = routesStack(index),
+              let top = (stack as? UINavigationController)?.topViewController ?? (stack as? PlainTab),
+              let route = (top as? RouteController) ?? (top as? PlainTab)?.route, route.key == selectedKey,
+              let source = holderOfTabEditor(top, own: own, tabs: tabs),
+              let view = route.viewIfLoaded, let carry = presenter.carryFocusForTabMove(in: view) else { return nil }
+        return { [weak carry] in
+            guard let carry, self.presenter.isCarryingFocus(carry) else { return }
+            let destination = self.holderOfTabEditor(top, own: own, tabs: tabs)
+            guard carry.detached || destination !== source else {
+                self.presenter.landFocusForTabMove(carry, in: nil)
+                return
+            }
+            // The sync lets UIKit finish the move in layout. The carry ends even if the sync replaces the container.
+            self.syncNextTurn()
+            DispatchQueue.main.async { [weak self, weak presenter = self.livePresenter, weak carry, weak tabs, weak own, weak top, weak route] in
+                guard let carry else { return }
+                var surface: UIView?
+                if let self, let tabs, let own, let top, let route, self.tabController === tabs,
+                   self.routerTab == index, self.selectedKey == route.key, self.tabStack(index) === own,
+                   self.holderOfTabEditor(top, own: own, tabs: tabs) != nil,
+                   (top as? PlainTab).map({ $0.route === route }) ?? true {
+                    surface = route.viewIfLoaded
+                }
+                presenter?.landFocusForTabMove(carry, in: surface)
+            }
+        }
+    }
+
+    /// What holds `top`, the controller of the carried editor's route, on top: `tabs` for a plain tab on the bar, else the
+    /// tab's own stack or More. Nil while UIKit has it in none of them.
+    private func holderOfTabEditor(_ top: UIViewController, own: UIViewController, tabs: TabController) -> UIViewController? {
+        if top === own, top.parent === tabs { return tabs }
+        guard let stack = top.navigationController, stack.topViewController === top,
+              stack === own || stack === more else { return nil }
+        return stack
+    }
+    #endif
 
     /// Whether UIKit, changing its tabs, took `route` from its stack with the tab's root: it has put the root in no other yet,
     /// or did without the route.

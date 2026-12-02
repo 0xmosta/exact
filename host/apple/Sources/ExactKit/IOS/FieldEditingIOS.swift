@@ -104,7 +104,7 @@ extension NodeView {
     @objc package func textFieldDidEndEditing(_ textField: UITextField) {
         presenter?.collections.pinsChanged()
         if presenter?.editing === self { presenter?.editing = nil }
-        presenter?.commitEdit(id, textField.text ?? "", change: handlers.contains("change"))
+        presenter?.commitEdit(id, textField.text ?? "", change: handlers.contains("change"), endingEditing: true)
         presenter?.blur(id)
     }
 }

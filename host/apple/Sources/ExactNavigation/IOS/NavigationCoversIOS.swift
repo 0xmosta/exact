@@ -834,6 +834,8 @@ extension NavigationHost {
     private func checkTabs() {
         // Skip during a sync, which can set `builtTabs` before the container's tabs: the next batch checks them
         guard !syncing, let tabs = tabController, tabOwner === tabs else { return }
+        // Skip within UIKit's change of its tabs, where it can list the moving tab twice
+        if let changing = tabs as? TabController, changing.changes > 0 || changing.ends > 0 { return }
         // Compare by identity as sets: Exact's are distinct, so equal counts and equal sets are the same members
         func same(_ shown: [AnyObject], _ made: [AnyObject]) -> Bool {
             shown.count == made.count && Set(shown.map(ObjectIdentifier.init)) == Set(made.map(ObjectIdentifier.init))

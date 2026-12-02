@@ -48,6 +48,19 @@ struct PressPath {
 }
 
 extension Presenter {
+    /// Whether `target` is inert under the front modal dialog: neither in it nor in a top-layer box above it (LLP 1123 D2).
+    func inertUnderModalDialog(_ target: NodeView) -> Bool {
+        let confirmation = menus.nativeConfirmation.flatMap { menus.openModally($0) == true ? $0 : nil }
+        guard let dialog = confirmation ?? dialogs.topDialog, !menus.confirmationShows(target) else { return false }
+        let layer = openTopLayer
+        if let boundary = layer.modal, layer.frames.contains(where: { $0.0 == dialog.id }) {
+            return !layer.frames[boundary...].contains { frame in
+                views[frame.0].map { logicallyWithin(target, $0) } == true
+            }
+        }
+        return !logicallyWithin(target, dialog)
+    }
+
     /// Whether `view` is mounted in this session: in its document, or in a
     /// presentation beside it.
     func mounts(_ view: UIView) -> Bool {
@@ -74,6 +87,7 @@ extension Presenter {
         // Rows in UIKit's search results leave that search field editing.
         if let view, let results = navigation.searchResultsSurface, view.isDescendant(of: results),
            editor?.headerSearch != nil { return false }
+        cancelFocusForTabMove()
         #endif
         if navigation.resignSearch() { return true }
         return presentations(includingRetiring: true).reduce(documentHost.endEditing(true)) { $1.endEditing(true) || $0 }

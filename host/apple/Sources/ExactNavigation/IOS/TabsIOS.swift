@@ -42,6 +42,8 @@ final class TabController: UITabBarController {
     private weak var barGroup: UIView?
     private var hidGroup = false
     #if os(iOS)
+    /// Ends the editor's carry after UIKit's outermost tab change, even if a nested size-class change armed it.
+    var finishEditorMove: (() -> Void)?
     let mark = TabMark()
     #endif
 
@@ -49,9 +51,20 @@ final class TabController: UITabBarController {
     /// UIKit changes which tabs its bar and More hold within a trait change (LLP 1075.003 §9.16).
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         guard let host, host.tabController === self else { return super.traitCollectionDidChange(previous) }
-        host.whileTabsChange(self) { super.traitCollectionDidChange(previous) }
+        host.whileTabsChange(self, sizeClassChange: previous.map(hasKnownSizeClassChange) ?? false) {
+            super.traitCollectionDidChange(previous)
+        }
     }
     #endif
+
+    /// Whether a size class differs from `previous`'s with none of them unspecified, as one is while the container enters
+    /// or leaves a window.
+    func hasKnownSizeClassChange(from previous: UITraitCollection) -> Bool {
+        let now = traitCollection
+        guard previous.horizontalSizeClass != now.horizontalSizeClass || previous.verticalSizeClass != now.verticalSizeClass else { return false }
+        return [previous.horizontalSizeClass, previous.verticalSizeClass, now.horizontalSizeClass, now.verticalSizeClass]
+            .allSatisfy { $0 != .unspecified }
+    }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()

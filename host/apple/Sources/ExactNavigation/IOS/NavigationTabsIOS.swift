@@ -154,14 +154,13 @@ extension NavigationHost {
             // A size class change on either axis moves tabs between the bar and More, their routes with them, which
             // the routes' moves report (`moved(into:)`, LLP 1075.003 §9.16); a sync in the next turn follows them and
             // builds the rows a More list on screen gains.
-            container.registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { [weak self, weak presenter = livePresenter] (tabs: UITabBarController, previous: UITraitCollection) in
+            container.registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { [weak self, weak presenter = livePresenter] (tabs: TabController, previous: UITraitCollection) in
                 guard let self, presenter != nil else { return }
                 let now = tabs.traitCollection
                 // (Only an iPad's bar changes with the width, between floating and not)
                 if previous.horizontalSizeClass != now.horizontalSizeClass, now.userInterfaceIdiom == .pad { refollowTabBarWish() }
                 // Skip the change UIKit reports as the container enters or leaves a window, from or to unspecified
-                let known = [previous.horizontalSizeClass, previous.verticalSizeClass, now.horizontalSizeClass, now.verticalSizeClass].allSatisfy { $0 != .unspecified }
-                if known { syncNextTurn() }
+                if tabs.hasKnownSizeClassChange(from: previous) { syncNextTurn() }
             }
             #if os(iOS)
             // Only bars with more than five tabs use UIKit's More controller; reading

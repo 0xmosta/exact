@@ -336,7 +336,11 @@ extension Presenter {
             }
         case 2:
             return elements.later(id, "blur") { [weak self, weak node] in
-                if let self, let node, self.views[id] === node { _ = (node.textArea ?? node.field ?? node).resignFirstResponder() }
+                guard let self, let node, self.views[id] === node else { return }
+                #if os(iOS)
+                self.cancelFocusForTabMove(of: node)
+                #endif
+                _ = (node.textArea ?? node.field ?? node).resignFirstResponder()
             }
         default: return false
         }

@@ -88,6 +88,161 @@ extension NavigationMoreIOSTests {
         XCTAssertFalse(navigation.tablistHidBar)
     }
 
+    /// UIKit's move of a tab between the bar and More takes its pushed route's view out of its window, which resigns the
+    /// route's editor: the editor has the focus again once Exact has followed each move, the page never heard it leave, and
+    /// the route's bars stay hidden. A trait change that moves nothing carries nothing past its end and owes no sync.
+    func testAnEditorKeepsPageFocusAndHiddenBarsWhenItsTabMoves() throws {
+        let (session, tabs, five, route, node, editor) = try focusedEditor("more-editor-focus")
+        let p = session.presenter, navigation = p.navigationHost, all = try XCTUnwrap(tabs.viewControllers)
+        let controller = try XCTUnwrap(tabs as? TabController)
+        tabs.traitOverrides.userInterfaceStyle = tabs.traitCollection.userInterfaceStyle == .dark ? .light : .dark
+        tabs.view.layoutIfNeeded()
+        XCTAssertNil(p.carriedFocus)
+        XCTAssertFalse(navigation.resyncOwed, "appearance changes owe no sync")
+
+        var commits: [String] = []
+        let onChange = p.onChange
+        p.onChange = { _, value in commits.append(value) }
+        navigation.whileTabsChange(controller, sizeClassChange: true) {
+            XCTAssertTrue(editor.isFirstResponder)
+            XCTAssertNotNil(p.carriedFocus)
+            p.typed(node.id, "draft", input: false)
+            p.commitEdit(node.id, "draft", change: true)
+            XCTAssertEqual(commits, ["draft"], "a commit while editing is delivered at once")
+        }
+        p.onChange = onChange
+        XCTAssertNil(p.carriedFocus)
+        XCTAssertFalse(navigation.resyncOwed, "a change without a move owes no sync")
+
+        editor.insertText("A note")
+        for width: UIUserInterfaceSizeClass in [.compact, .regular] {
+            navigation.whileTabsChange(controller, sizeClassChange: false) {
+                setSizeClasses(tabs, horizontal: width)
+                XCTAssertNotNil(p.carriedFocus, "the nested size-class change arms the carry")
+            }
+            XCTAssertEqual(p.focusEvents.focused, node.id, "page focus stays while UIKit moves the route")
+            let holder = width == .compact ? tabs.moreNavigationController : five
+            waitFor("UIKit moves the editor's tab and Exact follows") {
+                holder.topViewController === route && editor.window != nil && settled(navigation)
+            }
+            waitForMainQueue()
+            XCTAssertEqual(navigation.selectedKey, route.key)
+            XCTAssertTrue(tabs.viewControllers?.elementsEqual(all, by: ===) == true)
+            XCTAssertNil(tabs.shownTabBar)
+            XCTAssertTrue(holder.isNavigationBarHidden)
+            XCTAssertTrue(node.textArea === editor && editor.isFirstResponder)
+            XCTAssertEqual(p.focusEvents.focused, node.id)
+            XCTAssertNil(p.carriedFocus)
+        }
+        let blur = "blur view \(node.id) (blurEditor)", change = "change view \(node.id) (changeEditor)"
+        XCTAssertEqual(journal(session, blur), 0)
+        XCTAssertEqual(journal(session, change), 0)
+        p.blurElement(["editor"])
+        waitForMainQueue()
+        XCTAssertEqual(journal(session, change), 1)
+        XCTAssertEqual(journal(session, blur), 1)
+        XCTAssertEqual(journal(session, "tabs: viewControllers changed outside Exact"), 0)
+    }
+
+    /// The focus is not given back where a `focus()` would not be honoured as the move lands: the app's `blur()` ended the
+    /// editing, an ancestor is hidden, or a modal dialog is open over the route. The page hears the blur.
+    func testAnEditorDismissedOrCoveredDuringItsTabsMoveLosesPageFocus() throws {
+        let (session, tabs, five, route, node, editor) = try focusedEditor("more-editor-dismiss")
+        let p = session.presenter, navigation = p.navigationHost
+        setSizeClasses(tabs, horizontal: .compact)
+        XCTAssertNotNil(p.carriedFocus)
+        p.blurElement(["editor"])
+        waitFor("the blurred editor is in More") { tabs.moreNavigationController.topViewController === route && settled(navigation) }
+        waitForMainQueue()
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertNil(p.focusEvents.focused)
+        XCTAssertNil(p.carriedFocus)
+        XCTAssertEqual(journal(session, "blur view \(node.id) (blurEditor)"), 1)
+
+        XCTAssertTrue(editor.becomeFirstResponder())
+        setSizeClasses(tabs, horizontal: .regular)
+        XCTAssertNotNil(p.carriedFocus)
+        XCTAssertEqual(p.focusEvents.focused, node.id)
+        let wrap = try self.node(session, "editor-wrap")
+        wrap.isHidden = true
+        waitFor("the editor is back on the bar") { five.topViewController === route && settled(navigation) }
+        waitForMainQueue()
+        XCTAssertTrue(wrap.isHidden)
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertNil(p.focusEvents.focused)
+        XCTAssertNil(p.carriedFocus)
+
+        wrap.isHidden = false
+        XCTAssertTrue(editor.becomeFirstResponder())
+        setSizeClasses(tabs, horizontal: .compact)
+        XCTAssertNotNil(p.carriedFocus)
+        let dialog = try self.node(session, "editor-dialog")
+        p.dialogCommand("showModal", "editor-dialog")
+        defer { p.dialogCommand("close", "editor-dialog") }
+        XCTAssertEqual(p.menus.openModally(dialog), true, "the modal opens before the carry lands")
+        waitForMainQueue("the carry lands after the move's sync")
+        XCTAssertTrue(p.inertUnderModalDialog(node))
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertNil(p.focusEvents.focused)
+        XCTAssertNil(p.carriedFocus)
+    }
+
+    /// The carry ends, and the page hears the blur, when the tab container is retired before the sync the move owes.
+    func testRetiringTabsBeforeAnEditorsMoveLandsReleasesPageFocus() throws {
+        let (session, tabs, _, _, node, editor) = try focusedEditor("more-editor-retire")
+        let p = session.presenter, navigation = p.navigationHost
+        setSizeClasses(tabs, horizontal: .compact)
+        XCTAssertTrue(navigation.resyncOwed)
+        XCTAssertNotNil(p.carriedFocus)
+        XCTAssertEqual(p.focusEvents.focused, node.id)
+        navigation.projectionHeld = true
+        navigation.retireTabs()
+        waitFor("the owed sync rebuilds the tabs") { navigation.tabController != nil && !navigation.resyncOwed }
+        waitForMainQueue()
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertNil(p.focusEvents.focused)
+        XCTAssertNil(p.carriedFocus)
+    }
+
+    /// More pushes a plain tab's controller whole: its editor keeps the focus the same way.
+    func testAnEditorOnAPlainTabKeepsFocusWhenItsTabMoves() throws {
+        let (session, tabs, _) = try moreFixture("more-editor-plain")
+        let p = session.presenter, navigation = p.navigationHost
+        let six = try XCTUnwrap(tabs.tabControllers?[5] as? PlainTab)
+        try showAllTabs(tabs)
+        try tapNode(session, "tab-six")
+        waitFor("Six is on the bar") { navigation.routerTab == 5 && six.route != nil && settled(navigation) }
+        let node = try node(session, "six-editor"), editor = try XCTUnwrap(node.textArea)
+        XCTAssertTrue(editor.becomeFirstResponder())
+        for width: UIUserInterfaceSizeClass in [.compact, .regular] {
+            setSizeClasses(tabs, horizontal: width)
+            let holder: UIViewController = width == .compact ? tabs.moreNavigationController : tabs
+            waitFor("UIKit moves Six and Exact follows") { six.parent === holder && settled(navigation) }
+            waitForMainQueue()
+            XCTAssertTrue(editor.isFirstResponder)
+            XCTAssertEqual(p.focusEvents.focused, node.id)
+            XCTAssertNil(p.carriedFocus)
+        }
+    }
+
+    private func focusedEditor(_ label: String) throws -> (ExactSession, UITabBarController, UINavigationController, RouteController, NodeView, UITextView) {
+        let (session, tabs, _) = try moreFixture(label)
+        let navigation = session.presenter.navigationHost
+        let five = try XCTUnwrap(tabs.viewControllers?[4] as? UINavigationController)
+        try showAllTabs(tabs)
+        try tapNode(session, "tab-five")
+        waitFor("Five is shown on the bar") { tabs.selectedViewController === five && navigation.routerTab == 4 && settled(navigation) }
+        try tapNode(session, "open-editor")
+        waitFor("the editor is pushed") { five.stackRoutes.count == 2 && settled(navigation) }
+        let route = try XCTUnwrap(five.topViewController as? RouteController)
+        let node = try node(session, "editor"), editor = try XCTUnwrap(node.textArea)
+        XCTAssertTrue(editor.becomeFirstResponder())
+        XCTAssertEqual(session.presenter.focusEvents.focused, node.id)
+        XCTAssertTrue(five.isNavigationBarHidden)
+        waitForMainQueue()
+        return (session, tabs, five, route, node, editor)
+    }
+
     /// A hatch's own show of the bar, over a route that hides it by UIKit's flag, stands while that route stays on top: what
     /// UIKit shows as it moves the route's tab between the bar and More, and the same route shown again after the move, as
     /// UIKit shows a route it carried, write nothing.

@@ -23,7 +23,7 @@
 // exits 0, the convention for a missing carrier. The device is turned by the
 // same helper (CoreDevice's orientation commands do not turn the Duo, LLP 1008
 // §9): the suite starts it upright, and the rotate, resize and web legs turn it.
-// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,navigation-gestures,host-navigation,host,rotate,resize,web` runs the named legs; the keyboard checks
+// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,more-editor,navigation-gestures,host-navigation,host,rotate,resize,web` runs the named legs; the keyboard checks
 // run only when a probe shows a software keyboard on this simulator.
 import { runTests } from './agent-test.mjs';
 import { hasSimulatorHinge, hingeHelper, simulatorTurns } from './duo/hinge.mjs';
@@ -484,7 +484,7 @@ async function suite({ open: openSession, check: record }, reset) {
     return l;
   };
   // The insets fixture serves its leg and the keyboard probe, which the legs that type need
-  const probe = leg('insets') || leg('keyboard-bar') || leg('lab') || leg('rotate') || leg('web') || leg('navigation') || leg('navigation-gestures') || leg('secondary-navigation') || leg('host-navigation');
+  const probe = leg('insets') || leg('keyboard-bar') || leg('lab') || leg('rotate') || leg('web') || leg('navigation') || leg('more-editor') || leg('navigation-gestures') || leg('secondary-navigation') || leg('host-navigation');
   const plans = {};
   /** Compile `source` to `<name>.plan`, or, given `text`, that text as though it were `source`. */
   const compile = (name, source, text) => {
@@ -946,6 +946,7 @@ async function suite({ open: openSession, check: record }, reset) {
 
   if (leg('search')) await (await import('./duo/search.mjs')).searchDuo({ root: ROOT, out, compile, plans, open, pose, settle, check });
   if (leg('search-background')) await (await import('./duo/search.mjs')).searchBackgroundDuo({ root: ROOT, compile, plans, open, pose, settle, check });
+  if (leg('more-editor')) { where = 'more-editor'; await (await import('./duo/more-editor.mjs')).moreEditorDuo({ root: ROOT, compile, plans, open, pose, settle, check, editing, held, keyboard, rose, nativeTabBar, upright: async (s) => s.rotate(TURNED[onCover(await s.layout()) ? 'cover' : 'inner'].portrait[0]) }); }
   // UIKit's Back, located by XCTest rather than the authored placeholder.
   if (leg('navigation') && plans['pushed-title']) {
     const s = await open({ host: 'ios', app: 'duo-lab', plan: plans['pushed-title'] });

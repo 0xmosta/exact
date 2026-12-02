@@ -7,7 +7,8 @@
 // controller too, whose bar shows that header. Six's panel shows a fixed route
 // with no header, so its tab is a plain view controller. Home and Five push a
 // route, and Home presents Sheet, whose Five selects Five. Five's Full hides
-// the tablist, so its controller hides UIKit's tab bar. Five's Renew replaces
+// the tablist, so its controller hides UIKit's tab bar. Five's Editor hides
+// both bars and holds a textarea. Five's Renew replaces
 // Five's stack with a new root route at another URL. With Redirect on, Four's
 // press selects Three: a press that moves the router to a tab other than the
 // one tapped. With Decline on, Six's press leaves the router where it is.
@@ -25,12 +26,15 @@ routes nav
   tab five "/five"
     deeper "/five/deeper"
     full "/five/full"
+    editor "/five/editor"
   tab six "/six"
 
 component MoreTabs
   state redirecting = false
   state declining = false
   state overlay = false
+  state editorBlurs = 0
+  state editorValue = ""
   action pick(name: string)
     nav = (declining and name == "six") ? nav : select(nav, (redirecting and name == "four") ? "three" : name)
   action open(url: string)
@@ -47,6 +51,10 @@ component MoreTabs
     declining = true
   action showOverlay
     overlay = true
+  action blurEditor
+    editorBlurs = editorBlurs + 1
+  action changeEditor(value: string)
+    editorValue = value
   view
     main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%" display="flex" flex-direction="column"
       column flex=1 min-height=0 position="relative"
@@ -56,6 +64,7 @@ component MoreTabs
               column navigationKey=(match first(t.stack) { case some(e) => `${e.id}`, case none => "" }) testId="route-six" position="absolute" inset=0
                 text "six" testId="text-six"
                 head title="Six history"
+                textarea testId="six-editor" aria-label="Note" width="100%" min-height=96
           else if t.name == "four"
             column role="tabpanel" id="panel-four" position="absolute" inset=0
               column navigationKey=(match first(t.stack) { case some(e) => `${e.id}`, case none => "" }) testId="route-four" position="absolute" inset=0 display="flex" flex-direction="column"
@@ -65,8 +74,8 @@ component MoreTabs
           else
             column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
               for e in t.stack key=e.id
-                column navigationKey=`${e.id}` navigationPresentation=(e.name == "sheet" ? "modal" : "") testId=`route-${e.name}` position="absolute" inset=0 display="flex" flex-direction="column"
-                  if e.name != "barless" and e.name != "five"
+                column navigationKey=`${e.id}` navigationPresentation=(e.name == "sheet" ? "modal" : "") navigationBar=(e.name == "editor" ? "none" : "") testId=`route-${e.name}` position="absolute" inset=0 display="flex" flex-direction="column"
+                  if e.name != "barless" and e.name != "five" and e.name != "editor"
                     header display="flex" align-items="center" padding="8px 16px"
                       if e.name == "detail" or e.name == "deeper"
                         button id="back" press=back testId=`back-${e.name}` aria-label="Back"
@@ -98,13 +107,22 @@ component MoreTabs
                         text "Full"
                       button press=renew testId="renew"
                         text "Renew"
+                      button press=open("/five/editor") testId="open-editor"
+                        text "Editor"
                       column height=1200
+                  if e.name == "editor"
+                    column testId="editor-wrap"
+                      textarea id="editor" testId="editor" blur=blurEditor change=changeEditor aria-label="Note" width="100%" min-height=96
+                    dialog id="editor-dialog" testId="editor-dialog"
+                      text "Note"
+                      button commandfor="editor-dialog" command="close"
+                        text "Close"
                   if e.name == "barless"
                     text e.name testId=`text-${e.name}`
         if overlay
           button position="absolute" right=16 bottom=16 testId="overlay"
             text "Compose"
-      row role="tablist" display=(top(nav).name == "full" ? "none" : "flex")
+      row role="tablist" display=(top(nav).name == "full" or top(nav).name == "editor" ? "none" : "flex")
         button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") testId="tab-home" flex=1
           text "Home"
         button role="tab" aria-controls="panel-barless" aria-selected=(nav.tab == "barless") press=pick("barless") testId="tab-barless" flex=1

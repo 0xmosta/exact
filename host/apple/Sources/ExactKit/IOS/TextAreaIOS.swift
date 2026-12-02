@@ -80,7 +80,12 @@ final class TextField: UITextField {
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { ResignTrace.detached(self, node: owner?.id) }
+        if window == nil {
+            #if os(iOS)
+            owner?.presenter?.editorDetached(self)
+            #endif
+            ResignTrace.detached(self, node: owner?.id)
+        }
     }
     /// The hardware key whose handlers ran in `pressesBegan`: UIKit's own
     /// Backspace or Return for it does not run them again.
@@ -402,7 +407,12 @@ package final class TextArea: UITextView {
     }
     package override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { ResignTrace.detached(self, node: owner?.id) }
+        if window == nil {
+            #if os(iOS)
+            owner?.presenter?.editorDetached(self)
+            #endif
+            ResignTrace.detached(self, node: owner?.id)
+        }
     }
     package override var keyCommands: [UIKeyCommand]? {
         #if os(tvOS)
@@ -822,7 +832,7 @@ extension NodeView {
     }
     package func textViewDidEndEditing(_ textView: UITextView) { presenter?.collections.pinsChanged();
         if presenter?.editing === self { presenter?.editing = nil }
-        presenter?.commitEdit(id, textView.text ?? "", change: handlers.contains("change"))
+        presenter?.commitEdit(id, textView.text ?? "", change: handlers.contains("change"), endingEditing: true)
         presenter?.blur(id)
     }
 }
