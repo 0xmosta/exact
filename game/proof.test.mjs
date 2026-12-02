@@ -402,17 +402,21 @@ test('steady residency skips no-device worlds and asserts only device-backed wor
 test('explicit focus in a commit precedes autofocus and its authored side effects', () => {
   const source=readFileSync(resolve(import.meta.dir,'../host/web/wasm/commit.js'),'utf8');
   const statements=parseSync('commit.js',source).program.body.find(node=>node.type==='FunctionDeclaration' && node.id.name==='apply').body.body;
-  const start=statements.find(node=>node.type==='ForOfStatement' && node.right.name==='focusCommands')?.start;
+  // `apply` reads the commands once before, for the scrolls they ask for; the cut starts where it runs them.
+  const start=statements.find(node=>node.type==='ForOfStatement' && node.right.name==='focusCommands' && source.slice(node.start,node.end).includes('runFocusCommands('))?.start;
   const end=statements.find(node=>node.type==='ExpressionStatement' && node.expression.callee?.name==='positionContexts')?.start;
   expect(start).toBeDefined(); expect(end).toBeGreaterThan(start);
   const code=runFocusCommands.toString()+';\n'+source.slice(start,end);
   const calls=[], explicit={id:'chosen',isConnected:true,matches:()=>false,getClientRects:()=>[{}],focus:()=>{calls.push('explicit');document.activeElement=explicit;}};
   const document={activeElement:null};
   // `host.inputHandlers` (the tail's route-arrival call, optional there) has no
-  // part in the order under test, so it stands in as absent.
-  new Function('focusAutofocus','focusCommands','host','root','inertAncestor','getComputedStyle','log','document','popoverCommand',code)(
-    ()=>{if(!document.activeElement) calls.push('autofocus side effect');},[{name:'focus',args:['chosen']}],{inputReady:true},{querySelectorAll:()=>[explicit]},()=>false,()=>({visibility:'visible'}),()=>{},document,()=>{});
-  expect(calls).toEqual(['explicit']);
+  // part in the order under test, so it stands in as absent. `reveals` and `holding`
+  // are what `apply` finds in a batch with no `scrollIntoView` and no `hold`, as this one is.
+  // `liveById` (routes.js) is the lookup `runFocusCommands` makes, with no element leaving.
+  new Function('focusAutofocus','focusCommands','host','root','inertAncestor','getComputedStyle','log','document','popoverCommand','reveals','holding','liveById',code)(
+    ()=>{calls.push(document.activeElement ? 'autofocus' : 'autofocus side effect');},[{name:'focus',args:['chosen']}],{inputReady:true},{querySelectorAll:()=>[explicit]},()=>false,()=>({visibility:'visible'}),()=>{},document,()=>{},[],false,
+    (id,root)=>root.querySelectorAll('[id]').find(node=>node.id===id) ?? null);
+  expect(calls).toEqual(['explicit','autofocus']);
 });
 
 test('residency counts uploads across readiness resets and rejects extra work', async () => {
@@ -708,10 +712,11 @@ test('clock settle diagnostic names busy, held input, and logs on a real unsettl
   const source=readFileSync(resolve(import.meta.dir,'../scripts/agent-session.mjs'),'utf8');
   const a=source.indexOf("    async clock("), b=source.indexOf('\n    /** Pixels as PNG',a);
   expect(a).toBeGreaterThanOrEqual(0); expect(b).toBeGreaterThan(a);
-  const s={now:0,op:async req=>{expect(req).toEqual({op:'clock',settle:true});return {clock:100,settled:false,world:{changing:['player']}};}};
+  const s={now:0,op:async req=>{expect(req).toEqual({op:'clock',settle:true});return {clock:100,settled:false,world:[{canvas:1,quiescent:false,changing:['player']}]};}};
   // The method reads the module's step constant and growth rule; pass them in as the module would.
   // A settle asks each drawing world for its tells (agent-inspect.mjs): none here.
-  const clock=new Function('s','CLOCK_STEP_MS','clockSpan','worldTells',`return ({${source.slice(a,b)}}).clock;`)(s,1000,clockSpan,async (_, r) => r);
+  // `env` is the launch's environment, where `--live` (which refuses the clock) would be: this drive holds its clock.
+  const clock=new Function('s','CLOCK_STEP_MS','clockSpan','worldTells','env',`return ({${source.slice(a,b)}}).clock;`)(s,1000,clockSpan,async (_, r) => r,{});
   const reply=await clock();
   expect(reply.diagnostic).toContain('clock settle did not reach quiescence');
   expect(reply.diagnostic).toContain('state world:* busy');
@@ -724,6 +729,8 @@ function pinLiterals(path, text) {
   if(/(^|\/)(Cargo\.lock|bun\.lock|shells\.lock)$/.test(path) || path.endsWith('/pins.json') || evidence.test(path) || path==='scripts/fixtures/fonts/SOURCE.md') return [];
   const generated = path === '.llp/skills-receipt.json' || path.endsWith('/.baked-assets.json') || ['update/tests/it/fixtures/publisher/canonical.bin','update/tests/it/fixtures/publisher/exact.json','update/tests/it/fixtures/publisher/assets.json'].includes(path);
   if (generated) return [];
+  // A game's `looks/looks.json` lists the SHA-256 of each reference frame beside it and of the inputs that drew them: pictures' digests, not world pins.
+  if (/^game\/games\/[^/]+\/looks\/looks\.json$/.test(path)) return [];
   const samples = new Set(['b510eca2e2ef33f62f9ed57d6e7ce2d10'+'ebb2bdebc4a8e59d347719ba81abdf4', 'a1e3b04de97b11de564ce6e53b95f02954'+'a297f0008183ac63a4f5974f6b32d8', 'd97044e701822bac5a62696459b27d7b3'+'75aada5de8574ed4362edbba94771f7']);
   const constants=new Set(['9e3779b1'+'85ebca87','c2b2ae3d'+'27d4eb4f'].map(v=>'0x'+v));
   return [...text.matchAll(/0x[0-9a-fA-F]{16}|(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])/g)].map(m=>m[0])
@@ -736,6 +743,8 @@ test('pin scan includes authored benchmark tests and ordinary digest strings', (
   expect(pinLiterals('game/bench/results/receipt.md',digest)).toEqual([]);
   expect(pinLiterals('game/bakeoff/garden/results/2026-10-06-r1/exact2/DIARY.md',hash)).toEqual([]); // a results diary is evidence, as the bench's is
   expect(pinLiterals('Cargo.lock',digest)).toEqual([]);
+  expect(pinLiterals('game/games/garden/looks/looks.json',digest)).toEqual([]);
+  for(const path of ['game/games/garden/looks/other.json','game/games/garden/logic/looks/looks.json','game/bench/looks/looks.json']) expect(pinLiterals(path,digest)).toEqual([digest]);
   expect(pinLiterals('game/engine/src/data/text.rs','0'.repeat(64))).toEqual([]); // Decimal padding, not a world pin.
   expect(pinLiterals('game/engine/src/data/text.rs',digest)).toEqual([digest]);
   expect(pinLiterals('game/engine/tests/foo.rs','0'.repeat(64))).toEqual(['0'.repeat(64)]);
@@ -1326,7 +1335,7 @@ test('phone carrier copies before launch, saves over the socket and owns its pro
       assert(children.every(child => child.exitCode !== null || child.signalCode !== null));
       assert.deepEqual(calls.map(args => args[2]), ['install','copy','process','install','copy','process']);
       refuseCopy = true;
-      await assert.rejects(open(options), /phone world copy: fixture transfer refused/);
+      await assert.rejects(open(options), /phone exact-agent\.world copy: fixture transfer refused/);
       assert.equal(children.length, 2);
       const count = calls.length; truncateSync(input, 256 * 1024 * 1024 + 1);
       await assert.rejects(open(options), /256 MiB/); assert.equal(calls.length, count);
