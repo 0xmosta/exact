@@ -344,13 +344,20 @@
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]) { min-height: 3.5rem; border: none; padding: .375rem .5rem; font-size: .75rem; --exact-button-leading-areas: "image" "space" "title"; --exact-button-columns: minmax(var(--exact-button-title-min, min-content), auto); --exact-button-space: var(--exact-button-row-space); --exact-button-space-width: 0px; --exact-button-space-height: 2px; justify-items: center; }
   /* In the root's bar along the bottom, the bar's bottom padding is the room below a tab's label, so the look's tab
      gives up as much of its padding as the inset covers of its bottom padding: its minimum height (3.5rem at a zero
-     inset) is that much less, and the padding it keeps is split evenly above and below. Where that reduced minimum
-     still sets the bar's height, the bar is as much shorter, and a tab's face, centred, is laid out half that much
-     nearer the bottom of the bar's content box, before any clip; at any height the tab takes, its face is centred where
-     it was at that height. A tab whose author wrote a block padding edge skips this, keeping the look's minimum and its
-     padding on an edge the author did not write. A tab that keeps the default `overflow: clip` (index.html) and ends at
-     the bar's content edge stops its face there, short of the padding; an offset moves the tab, its clip with it. */
+     inset) is that much less, and the padding it keeps is split evenly above and below, except as the next rule says
+     for a touch screen. Where that reduced minimum still sets the bar's height, the bar is as much shorter; with even
+     padding, a tab's face, centred, is laid out half that much nearer the bottom of the bar's content box, before any
+     clip, and at any height the tab takes, its face is centred where it was at that height. A tab whose author wrote a
+     block padding edge skips this, keeping the look's minimum and its padding on an edge the author did not write. A
+     tab that keeps the default `overflow: clip` (index.html) and ends at the bar's content edge stops its face there,
+     short of the padding; an offset moves the tab, its clip with it. */
   #exact-root :is([role="tablist"][data-exact-tab-bar], [role="tablist"][data-exact-tab-bar] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):not([data-exact-said~="padding-block"], [data-exact-padding-top], [data-exact-padding-bottom]) { min-height: calc(3.5rem - min(.375rem, env(safe-area-inset-bottom, 0px))); padding-block: calc(.375rem - min(.375rem, env(safe-area-inset-bottom, 0px)) / 2); }
+  /* On a touch screen that tab, unless its author wrote its height or a cap, takes all the padding it keeps above its
+     face and none below, so the face moves down by the padding it had below, in a tab of unchanged height: Safari on
+     iOS 27 with its address bar at the bottom ends the page about 15 points above that bar and reports no bottom inset,
+     so even padding leaves the face high between the bar's line and Safari's bar. A tab whose author holds its height
+     keeps the even split, so a face that fills it is clipped no more than where no pointer is coarse. */
+  @media (any-pointer: coarse) { #exact-root :is([role="tablist"][data-exact-tab-bar], [role="tablist"][data-exact-tab-bar] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):not([data-exact-said~="padding-block"], [data-exact-padding-top], [data-exact-padding-bottom]):not([data-exact-said~="height"], [data-exact-said~="max-height"], [data-exact-height], [data-exact-max-height]) { padding-top: calc(2 * .375rem - min(.375rem, env(safe-area-inset-bottom, 0px))); padding-bottom: 0; } }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]) > img { width: 1.375rem; height: 1.375rem; }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):enabled { color: var(--exact-secondary-label); }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):enabled[aria-selected="true"] { color: var(--exact-accent, AccentColor); }

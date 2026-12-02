@@ -36,6 +36,8 @@ fn a_web_boot_uses_neutral_roles_and_marks_without_a_look_fact() {
         text "Go"
       button height=28 testId="short"
         text "Go"
+      button max-height=40 testId="capped"
+        text "Go"
       button padding-top=0 padding-bottom=0 testId="padded"
         text "Go"
       button padding=8 testId="inset"
@@ -140,6 +142,11 @@ fn a_web_boot_uses_neutral_roles_and_marks_without_a_look_fact() {
         created(&neutral, "short").contains("\"data-exact-said\":\"height\""),
         "{}",
         created(&neutral, "short")
+    );
+    assert!(
+        created(&neutral, "capped").contains("\"data-exact-said\":\"max-height\""),
+        "{}",
+        created(&neutral, "capped")
     );
     assert!(
         created(&neutral, "padded").contains("\"data-exact-said\":\"padding-block\""),

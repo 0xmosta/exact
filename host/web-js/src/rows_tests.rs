@@ -431,3 +431,15 @@ fn a_computed_corner_list_is_refused_as_the_kernel_refuses_it() {
         serde_json::json!({"out": ["unset", "unset", "calc(10px + 2px)", "12px", 8, null], "journal": 2})
     );
 }
+
+/// A native button's bound cap is marked, as its bound size is, so the
+/// neutral look's touch-screen tab keeps its padding even (neutral.css).
+#[test]
+fn a_native_button_marks_a_bound_cap() {
+    let plan = contract::compile(
+        "component App\n  state n = 0\n  view\n    button max-height=(n + 40)\n      text \"Go\"\n",
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    assert!(js.contains("\"data-exact-max-height\""), "{js}");
+}

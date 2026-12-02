@@ -379,6 +379,39 @@ check('the root bar splits a bottom inset past 20 points around its tabs, and th
   });
 }, 60000);
 
+// On a touch screen the look's tab in the root's bar along the bottom keeps none of its padding below its face and
+// twice it above, so its face moves down by the padding it had below: 12 points above it and none below with no inset,
+// as under Safari's bottom address bar, a move of 6, and 6 above at an inset of 34, a move of 3, where the tab still
+// spans 77 to 27 points above the window's edge and its label ends 29.5 above it. With no coarse pointer the padding is
+// even, 6 and 6 at zero inset. A tab whose author wrote a block padding edge keeps that edge and the look's padding on
+// the other, and one whose author wrote its height or a cap, by either writer's mark, keeps the even split: measured
+// from the tab's top, a 54-point face on two lines held at 56 starts 1 point down and ends 55 down, and held at 50
+// starts 2 points above the top and ends 52 down, as with no coarse pointer. The fixture is the geometry check's above.
+check('on a touch screen the root bar\'s tabs keep their padding above their face, unless their height is held', () => {
+  const bar = BAR.replace('style="display:flex;flex-direction:row"', 'style="display:flex;flex-direction:row;position:sticky;bottom:0"').replaceAll('style="flex:1 1 0%"', 'style="flex:1 1 0%;display:grid"').replaceAll('<span data-exact-text>', '<span data-exact-text style="line-height:15px">');
+  return inChrome(page(tabs(bar)), async (evaluate, size, click, call) => {
+    const inset = bottom => call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom } });
+    // Each tab's padding, top and bottom, and height; where the second tab spans above the window's edge, and where its
+    // label ends; and where its symbol starts and its label ends, both measured from its top
+    await evaluate(`window.seen = () => { const tab = id => document.getElementById(id), label = tab('tab2').querySelector('[data-exact-text]').getBoundingClientRect(), box = tab('tab2').getBoundingClientRect(); return [...['tab1', 'tab2'].map(id => { const style = getComputedStyle(tab(id)); return [style.paddingTop, style.paddingBottom, Math.round(tab(id).getBoundingClientRect().height)]; }), Math.round(innerHeight - box.top), Math.round(innerHeight - box.bottom), Math.round((innerHeight - label.bottom) * 100) / 100]; }; window.held = () => { const tab = document.getElementById('tab2'), box = tab.getBoundingClientRect(), style = getComputedStyle(tab); return [style.paddingTop, style.paddingBottom, Math.round(box.height), Math.round(tab.querySelector('img').getBoundingClientRect().top - box.top), Math.round(tab.querySelector('[data-exact-text]').getBoundingClientRect().bottom - box.top)]; }`);
+    await inset(0);
+    expect(await evaluate(`[matchMedia('(any-pointer: coarse)').matches, seen()[0]]`)).toEqual([false, ['6px', '6px', 56]]);
+    await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    expect(await evaluate(`matchMedia('(any-pointer: coarse)').matches`)).toBe(true);
+    expect(await evaluate(`seen()`)).toEqual([['12px', '0px', 56], ['12px', '0px', 56], 56, 0, 2.5]);
+    await inset(34);
+    expect(await evaluate(`seen()`)).toEqual([['6px', '0px', 50], ['6px', '0px', 50], 77, 27, 29.5]);
+    expect(await evaluate(`{ const tab = document.getElementById('tab2'); tab.setAttribute('data-exact-padding-top', ''); tab.style.paddingTop = '4px'; const style = getComputedStyle(tab), seen = [style.paddingTop, style.paddingBottom]; tab.removeAttribute('data-exact-padding-top'); tab.style.paddingTop = ''; seen }`)).toEqual(['4px', '6px']);
+    await evaluate(`document.querySelector('#tab2 [data-exact-text]').innerHTML = 'A label on<br>two lines'`);
+    for (const [name, value, how, expected] of [
+      ['data-exact-said', 'height', 'height = "56px"', ['3px', '3px', 56, 1, 55]], ['data-exact-height', '', 'height = "56px"', ['3px', '3px', 56, 1, 55]],
+      ['data-exact-said', 'max-height', 'maxHeight = "50px"', ['3px', '3px', 50, -2, 52]], ['data-exact-max-height', '', 'maxHeight = "50px"', ['3px', '3px', 50, -2, 52]],
+    ]) {
+      expect(await evaluate(`{ const tab = document.getElementById('tab2'); tab.setAttribute('${name}', '${value}'); tab.style.${how}; const seen = held(); tab.removeAttribute('${name}'); tab.style.height = tab.style.maxHeight = ''; seen }`)).toEqual(expected);
+    }
+  }, 390);
+}, 60000);
+
 check('a root nav keeps its footer below the scrolling sidebar and hides it in the bottom bar', () => {
   const foot = '<footer id="foot"><button id="account" onclick="calls.push(this.id)">Account</button></footer>';
   const bar = BAR.replace('</div>', '<button role="tab">More</button>'.repeat(30) + '</div>');

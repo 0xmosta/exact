@@ -1259,13 +1259,17 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         }
     }
     // Mark authored size and padding so neutral.css can remove the platform
-    // minimum on that axis; CSS minimums otherwise outrank the author's size
+    // minimum on that axis; CSS minimums otherwise outrank the author's size. A
+    // written cap is marked so a touch screen's tab keeps its padding even
     if node.node_type == NodeType::Control && node.props.str(PropId::Type) == Some("button") {
-        use StyleId::{Height, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, Width};
+        use StyleId::{
+            Height, MaxHeight, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop, Width,
+        };
         let written = |ids: &[StyleId]| ids.iter().any(|id| node.style.written.has(*id));
         let said: Vec<&str> = [
             (written(&[Width]), "width"),
             (written(&[Height]), "height"),
+            (written(&[MaxHeight]), "max-height"),
             (written(&[PaddingLeft, PaddingRight]), "padding-inline"),
             (written(&[PaddingTop, PaddingBottom]), "padding-block"),
         ]

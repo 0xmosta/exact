@@ -315,8 +315,9 @@ impl Em<'_> {
         }
         // Mark bound rows while they are declared, a clear included, as the
         // kernel's written bit marks a literal one (data-exact-said): grouped
-        // separators yield to authored edges and images (LLP 1084 D7), and a
-        // native button's floor yields to authored size and padding.
+        // separators yield to authored edges and images (LLP 1084 D7), a native
+        // button's floor yields to authored size and padding, and a touch
+        // screen's tab keeps its padding even under an authored cap.
         let button = kind == NodeType::Control && parts.props.contains_key("data-button-style");
         let image = kind == NodeType::Image;
         let mark = match id {
@@ -333,6 +334,7 @@ impl Em<'_> {
             }
             StyleId::Width if b.written && (button || image) => Some("data-exact-width"),
             StyleId::Height if b.written && (button || image) => Some("data-exact-height"),
+            StyleId::MaxHeight if b.written && button => Some("data-exact-max-height"),
             StyleId::AspectRatio
             | StyleId::BoxSizing
             | StyleId::Top
