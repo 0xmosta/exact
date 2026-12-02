@@ -227,6 +227,21 @@
         "additionalProperties": false
       }
     },
+    "link_scopes": {
+      "description": "Per-origin HTTPS path claims under `handle_links: \"preferred\"` (LLP 1038 D8, 2026-12-02). Exact-only and never copied into `manifest.json`. Replaces the implicit `app.origin` (`scope`) and `scope_extensions` whole-origin native claims with explicit `pathPrefixes` (trailing `/`, or `/` for the whole origin) and/or exact `paths` per HTTPS origin, driving both Apple AASA `components` and Android App Link filters. On `app.origin`, paths receive `host.web.base`; on other origins, paths are origin-relative.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["origin"],
+        "additionalProperties": false,
+        "properties": {
+          "origin": { "type": "string", "minLength": 1 },
+          "pathPrefixes": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
     "display": {
       "description": "How an installed web app is framed: `standalone` (its own window, no browser chrome) is the usual choice.",
       "type": "string",
@@ -1033,6 +1048,21 @@
               "x-hint": "write an opaque six-digit hex colour such as #7559FF"
             },
             "urlSchemes": {"type": "array", "description": "Custom schemes whose URLs open as app locations. Use protocol_handlers for a template.", "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$"}},
+            "appLinks": {
+              "description": "Raw Android App Links per concrete host (LLP 1038 D8, 2026-12-02), the Android counterpart of `host.ios.associatedDomains` for hosts outside `handle_links: \"preferred\"`. Each entry names a concrete hostname and origin-relative `pathPrefixes` (trailing `/`, or `/` for the whole host) and/or exact `paths`. Refused beside `handle_links: \"not-preferred\"` or for a host `handle_links: \"preferred\"` already claims.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["host"],
+                "additionalProperties": false,
+                "properties": {
+                  "host": { "type": "string", "minLength": 1 },
+                  "pathPrefixes": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+                  "paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+                }
+              }
+            },
             "painter": {"enum": ["ink"], "description": "Opt into ink (LLP 1149 D12); absent: the current painter, with `EXACT_PAINTER` overriding the choice, and ink refused until its Vulkan presenter is implemented."},
             "minimumOS": { "description": "The oldest Android the app runs on, as \"12\"; never below 10. Below 12 the APK carries the reader's Android 10 and 11 code (host/android/README.md, \"Android 10 and 11\"); at 12 or later it carries none.",
               "enum": ["10", "11", "12", "13", "14", "15", "16"] },

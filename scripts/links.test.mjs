@@ -331,3 +331,138 @@ test('JavaScript derives callback associations and preserves a bake\'s passkeys'
     expect(names.map(name => readFileSync(resolve(out, '.well-known', name), 'utf8'))).toEqual(files);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 300_000);
+
+test('link_scopes claims multiple prefixes and exact paths per origin without polluting manifest.json (#2578)', async () => {
+  const { readManifest, webAppManifest } = await import('./app.mjs');
+  const { withAppLinks } = await import('./android-manifest.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-link-scopes-'));
+  const manifest = {
+    name: 'Site',
+    app: { id: 'com.example.site', name: 'Site', origin: 'https://example.com' },
+    handle_links: 'preferred',
+    scope_extensions: [{ type: 'origin', origin: 'https://www.example.com' }],
+    link_scopes: [
+      { origin: 'https://example.com', pathPrefixes: ['/zh/a/', '/a/', '/b/'], paths: ['/a'] },
+      { origin: 'https://www.example.com', pathPrefixes: ['/a/', '/help/'] },
+    ],
+    host: { ios: { team: 'TEAM' }, android: { certificates: [CERT] } },
+  };
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest));
+    const parsed = readManifest(dir, 'site');
+    const web = webAppManifest(parsed, 'Site');
+    assert.equal('link_scopes' in web, false, 'link_scopes stays out of W3C manifest.json');
+    assert.deepEqual(web.scope_extensions, [{ type: 'origin', origin: 'https://www.example.com' }]);
+    assert.deepEqual(appleLinkDomains(parsed), ['applinks:example.com', 'applinks:www.example.com']);
+
+    // Apple AASA gets exact match + prefix matchers after exclusions.
+    const app = appOf(parsed);
+    assert.deepEqual(appleAssociation(app).applinks.details[0].components, [
+      { '/': '/.exact/*', exclude: true },
+      { '/': '/a' },
+      { '/': '/a/*' },
+      { '/': '/b/*' },
+      { '/': '/zh/a/*' },
+    ]);
+    const other = elsewhereFiles(app).find((e) => e.origin === 'https://www.example.com');
+    assert.deepEqual(other.files['apple-app-site-association'].applinks.details[0].components, [
+      { '/': '/a/*' },
+      { '/': '/help/*' },
+    ]);
+    assert.equal(other.files['assetlinks.json'][0].relation[0], 'delegate_permission/common.handle_all_urls');
+
+    // Android gets one autoVerify filter per host; /.exact/ is outside claimed paths so no filter group is needed.
+    const xml12 = withAppLinks('', androidLinkFilters(parsed, ['https://example.com/outside/cb']));
+    assert.equal((xml12.match(/android:autoVerify="true"/g) ?? []).length, 2);
+    assert.match(xml12, /<data android:host="example.com" \/>\n\s*<data android:pathPrefix="\/a\/" \/>\n\s*<data android:pathPrefix="\/b\/" \/>\n\s*<data android:pathPrefix="\/zh\/a\/" \/>\n\s*<data android:path="\/a" \/>\n\s*<\/intent-filter>/);
+    assert.doesNotMatch(xml12, /uri-relative-filter-group/);
+
+    // Callback inside a claimed prefix: below Android 15 keeps outer matchers and warns; from 15 moves all matchers into groups.
+    const cb = ['https://example.com/a/cb'];
+    const filters12 = androidLinkFilters(parsed, cb);
+    assert.deepEqual(filters12[0].claimed, ['/a/cb']);
+    assert.match(androidLinkNotes(parsed, filters12, { signsIn: true })[0], /example.com\/a\/cb opens the app/);
+    const xml15 = withAppLinks('', androidLinkFilters({ ...parsed, host: { ...parsed.host, android: { ...parsed.host.android, minimumOS: '15' } } }, cb));
+    assert.match(xml15, /<data android:host="example.com" \/>\n\s*<uri-relative-filter-group android:allow="false">\n\s*<data android:path="\/a\/cb" \/>\n\s*<\/uri-relative-filter-group>\n\s*<uri-relative-filter-group>\n\s*<data android:pathPrefix="\/a\/" \/>\n\s*<\/uri-relative-filter-group>\n\s*<uri-relative-filter-group>\n\s*<data android:pathPrefix="\/b\/" \/>\n\s*<\/uri-relative-filter-group>\n\s*<uri-relative-filter-group>\n\s*<data android:pathPrefix="\/zh\/a\/" \/>\n\s*<\/uri-relative-filter-group>\n\s*<uri-relative-filter-group>\n\s*<data android:path="\/a" \/>\n\s*<\/uri-relative-filter-group>/);
+
+    // Mounted app.origin receives host.web.base once; external origins stay origin-relative.
+    const mounted = { ...parsed, host: { ...parsed.host, web: { base: '/app/' } } };
+    assert.deepEqual(linkClaims(mounted)[0].pathPrefixes, ['/app/a/', '/app/b/', '/app/zh/a/']);
+    assert.deepEqual(linkClaims(mounted)[0].paths, ['/app/a']);
+    assert.deepEqual(linkClaims(mounted)[1].pathPrefixes, ['/a/', '/help/']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('host.android.appLinks claims multiple prefixes beside host.ios.associatedDomains without handle_links (#2578)', async () => {
+  const { readManifest, nativeManifestMetadata } = await import('./app.mjs');
+  const { withAppLinks } = await import('./android-manifest.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-android-applinks-'));
+  const manifest = {
+    name: 'Shared',
+    app: { id: 'com.example.shared', name: 'Shared', origin: 'https://example.com' },
+    host: {
+      ios: { team: 'TEAM', associatedDomains: ['applinks:example.com', 'applinks:www.example.com'] },
+      android: {
+        certificates: [CERT],
+        appLinks: [
+          { host: 'example.com', pathPrefixes: ['/a/', '/zh/a/', '/b/'], paths: ['/help'] },
+          { host: 'www.example.com', pathPrefixes: ['/a/', '/zh/a/', '/b/'] },
+        ],
+      },
+      web: { base: '/app/' },
+    },
+  };
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest));
+    const parsed = readManifest(dir, 'shared');
+    assert.deepEqual(linkClaims(parsed), []);
+    // Raw Android paths are origin-relative (never prefixed with host.web.base).
+    const filters = androidLinkFilters(parsed);
+    assert.equal(filters.length, 2);
+    assert.deepEqual(filters[0].pathPrefixes, ['/a/', '/b/', '/zh/a/']);
+    assert.deepEqual(filters[0].paths, ['/help']);
+    assert.equal(nativeManifestMetadata(parsed, 'android').links.length, 2);
+
+    const xml = withAppLinks('', filters);
+    assert.equal((xml.match(/android:autoVerify="true"/g) ?? []).length, 2);
+    assert.match(xml, /<data android:host="example.com" \/>\n\s*<data android:pathPrefix="\/a\/" \/>\n\s*<data android:pathPrefix="\/b\/" \/>\n\s*<data android:pathPrefix="\/zh\/a\/" \/>\n\s*<data android:path="\/help" \/>/);
+    assert.match(xml, /<data android:host="www.example.com" \/>\n\s*<data android:pathPrefix="\/a\/" \/>\n\s*<data android:pathPrefix="\/b\/" \/>\n\s*<data android:pathPrefix="\/zh\/a\/" \/>/);
+
+    // Association files: assetlinks.json written for app.origin and printed for www.example.com.
+    const app = appOf(parsed);
+    assert.equal(androidStatements(app)[0].relation[0], 'delegate_permission/common.handle_all_urls');
+    const www = elsewhereFiles(app).find((e) => e.origin === 'https://www.example.com');
+    assert.equal(www.files['assetlinks.json'][0].relation[0], 'delegate_permission/common.handle_all_urls');
+    assert.ok(www.files['apple-app-site-association']);
+    const root = mkdtempSync(resolve(tmpdir(), 'exact-android-applinks-out-'));
+    try {
+      const lines = writeLinkFiles(root, app);
+      assert.match(lines[0], /open the Android app/);
+      assert.equal(existsSync(resolve(root, '.well-known/assetlinks.json')), true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('link_scopes and host.android.appLinks validation refusals (#2578)', async () => {
+  const { readManifest } = await import('./app.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-link-refusals-'));
+  const read = (manifest) => { writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest)); return readManifest(dir, 'notes'); };
+  try {
+    for (const [manifest, refusal] of [
+      [{ ...notes, handle_links: 'auto', link_scopes: [{ origin: 'https://notes.example', pathPrefixes: ['/a/'] }] }, /link_scopes: requires "handle_links": "preferred"/],
+      [{ ...notes, link_scopes: [{ origin: 'https://notes.example' }] }, /declare at least one path in pathPrefixes or paths/],
+      [{ ...notes, link_scopes: [{ origin: 'https://notes.example', pathPrefixes: ['/a'] }] }, /must end with "\/" so Android pathPrefix does not match sibling prefixes like "\/ax"/],
+      [{ ...notes, link_scopes: [{ origin: 'https://notes.example', pathPrefixes: ['/a/', '/a/b/'] }] }, /already covers "\/a\/b\/"/],
+      [{ ...notes, link_scopes: [{ origin: 'https://notes.example', pathPrefixes: ['/a/'], paths: ['/a/1'] }] }, /"\/a\/1" is already covered by pathPrefix "\/a\/"/],
+      [{ ...notes, link_scopes: [{ origin: 'https://notes.example', pathPrefixes: ['/a/%20/'] }] }, /contains %; write the decoded path/],
+      [{ ...notes, link_scopes: [{ origin: 'https://notes.example', pathPrefixes: ['/a//b/'] }] }, /empty path segment/],
+      [{ ...notes, link_scopes: [{ origin: 'https://notes.example', pathPrefixes: ['/a/'] }, { origin: 'https://NOTES.example:443', pathPrefixes: ['/b/'] }] }, /repeats another entry/],
+      [{ ...notes, link_scopes: [{ origin: 'https://notes.example', pathPrefixes: ['/a/'] }], host: { ios: { associatedDomains: ['applinks:notes.example'] } } }, /covers notes.example, which handle_links claims/],
+      [{ ...notes, host: { android: { appLinks: [{ host: 'notes.example', pathPrefixes: ['/a/'] }] } } }, /host.android.appLinks: notes.example is already claimed by handle_links/],
+      [{ ...notes, handle_links: 'not-preferred', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/a/'] }] } } }, /"not-preferred" beside host.android.appLinks/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'https://other.example', pathPrefixes: ['/a/'] }] } } }, /includes a scheme/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: '*.other.example', pathPrefixes: ['/a/'] }] } } }, /is a wildcard host/],
+      [{ ...notes, handle_links: 'auto', host: { android: { appLinks: [{ host: 'other.example', pathPrefixes: ['/a/'] }, { host: 'OTHER.example', pathPrefixes: ['/b/'] }] } } }, /repeats another entry/],
+    ]) assert.throws(() => read(manifest), refusal, JSON.stringify(manifest.link_scopes ?? manifest.host));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

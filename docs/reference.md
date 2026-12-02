@@ -840,9 +840,30 @@ itself over HTTPS as `application/json`, with no redirect.
 `host.ios.associatedDomains` is the raw Apple list, for what has no web name:
 `webcredentials:`, `appclips:`, a wildcard `applinks:*.example.com`, an
 `applinks:` host outside the claims. An entry that covers a claimed host is
-refused, as is `"not-preferred"` beside any raw `applinks:`. Matching is the
-platforms': Android matches the decoded path and any port, Apple and the web
-the encoded path. Verification itself needs the live domain; without one,
+refused, as is `"not-preferred"` beside any raw `applinks:`.
+
+To claim several sections on one host (for example `/a/`, `/b/` and `/help/`
+while leaving `/` in the browser), use either:
+
+- **Cross-platform `link_scopes`** beside `"handle_links": "preferred"` (Exact-only,
+  not copied into `manifest.json`): an array of `{ "origin", "pathPrefixes"?, "paths"? }`
+  that replaces the implicit `app.origin` (`scope`) and `scope_extensions` native
+  claims and generates both Apple AASA `components` and Android App Link intent
+  filters. On `app.origin`, paths receive `host.web.base`; on other origins they
+  are origin-relative.
+- **Raw Android `host.android.appLinks`**, the Android counterpart of
+  `host.ios.associatedDomains` for hosts outside `handle_links: "preferred"` (for
+  example when an external website serves its own `apple-app-site-association`
+  and `assetlinks.json`): an array of `{ "host", "pathPrefixes"?, "paths"? }`
+  with concrete hostnames and origin-relative paths. Refused beside
+  `"not-preferred"` or for any host `handle_links: "preferred"` already claims.
+
+Every `pathPrefixes` entry ends with `/` (`/` stands alone for the whole host)
+so Android's `android:pathPrefix` never matches sibling paths such as `/abc`
+for `/a`; use `paths` for exact paths (for example `paths: ["/a"]` beside
+`pathPrefixes: ["/a/"]`). Matching is the platforms': Android matches the
+decoded path and any port, Apple and the web the encoded path. Verification
+itself needs the live domain; without one,
 `adb shell pm set-app-links --package <id> 1 <host>` marks a host verified on
 an emulator.
 

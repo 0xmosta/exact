@@ -568,6 +568,73 @@ fn link_claims_move_the_binaries_that_bake_them() {
     let extended = ids(other);
     let moved = first.0 != extended.0 && first.1 != extended.1;
     assert!(moved, "a claimed host is signed and filtered");
+
+    // LLP 1038 D8 (2026-12-02): multi-prefix link_scopes moves Android on path changes,
+    // ignores order, and leaves iOS unchanged when origins match.
+    let multi_a = ids(
+        r#""link_scopes":[{"origin":"https://n.example","pathPrefixes":["/a/","/b/"],"paths":["/a"]}],"#,
+    );
+    let multi_reordered = ids(
+        r#""link_scopes":[{"origin":"https://N.example:443","pathPrefixes":["/b/","/a/"],"paths":["/a"]}],"#,
+    );
+    let multi_edited = ids(
+        r#""link_scopes":[{"origin":"https://n.example","pathPrefixes":["/a/","/b/","/c/"],"paths":["/a"]}],"#,
+    );
+    assert_eq!(
+        multi_a, multi_reordered,
+        "order and origin casing do not churn compat"
+    );
+    assert_eq!(
+        multi_a.0, multi_edited.0,
+        "Apple compat tracks origins, not AASA paths"
+    );
+    assert_ne!(
+        multi_a.1, multi_edited.1,
+        "Android compat tracks link_scopes paths"
+    );
+
+    // Raw host.android.appLinks moves Android compat even when handle_links is absent.
+    let base_manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let raw = |app_links: serde_json::Value| {
+        let mut json = base_manifest.clone();
+        json["app"]["origin"] = serde_json::json!("https://n.example");
+        json["host"]["android"]["appLinks"] = app_links;
+        std::fs::write(dir.join("app.json"), json.to_string()).unwrap();
+        let m = Manifest::read(&dir).unwrap();
+        let of = |p, t| {
+            compatibility_with_trust(&dir, p, t, &m, Some(""), "development")
+                .unwrap()
+                .id
+        };
+        (
+            of("ios", "aarch64-apple-ios"),
+            of("linux", "aarch64-linux-android"),
+        )
+    };
+    let raw_a = raw(serde_json::json!([
+        {"host": "example.com", "pathPrefixes": ["/a/", "/b/"]},
+        {"host": "www.example.com", "pathPrefixes": ["/a/"]}
+    ]));
+    let raw_reordered = raw(serde_json::json!([
+        {"host": "www.example.com", "pathPrefixes": ["/a/"]},
+        {"host": "EXAMPLE.com", "pathPrefixes": ["/b/", "/a/"]}
+    ]));
+    let raw_edited = raw(serde_json::json!([
+        {"host": "example.com", "pathPrefixes": ["/a/", "/help/"]},
+        {"host": "www.example.com", "pathPrefixes": ["/a/"]}
+    ]));
+    assert_eq!(
+        raw_a, raw_reordered,
+        "host.android.appLinks order does not churn compat"
+    );
+    assert_eq!(
+        raw_a.0, raw_edited.0,
+        "host.android.appLinks does not move Apple compat"
+    );
+    assert_ne!(
+        raw_a.1, raw_edited.1,
+        "host.android.appLinks moves Android compat"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

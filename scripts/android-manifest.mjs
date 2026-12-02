@@ -633,17 +633,30 @@ export function withAppLinks(fragment, filters = []) {
   if (!filters.length) return fragment;
   const group = (allow, data) => [`                <uri-relative-filter-group${allow ? '' : ' android:allow="false"'}>`, `                    <data ${data} />`, '                </uri-relative-filter-group>'];
   const pathData = (p) => p.endsWith(EXACT_PATHS) ? `android:pathPrefix="${escape(p)}"` : `android:path="${escape(p)}"`;
-  const lines = filters.flatMap(({ host, pathPrefix, exclude, allow }) => [
-    '            <intent-filter android:autoVerify="true">',
-    '                <action android:name="android.intent.action.VIEW" />',
-    '                <category android:name="android.intent.category.DEFAULT" />',
-    '                <category android:name="android.intent.category.BROWSABLE" />',
-    '                <data android:scheme="https" />',
-    `                <data android:host="${escape(host)}" />`,
-    ...(pathPrefix ? [`                <data android:pathPrefix="${escape(pathPrefix)}" />`] : []),
-    ...(exclude.length ? [...exclude.flatMap((p) => group(false, pathData(p))), ...group(true, `android:pathPrefix="${escape(allow)}"`)] : []),
-    '            </intent-filter>',
-  ]);
+  const lines = filters.flatMap(({ host, pathPrefix, pathPrefixes = [], paths = [], exclude, allow, allowPrefixes = [], allowPaths = [] }) => {
+    const outer = [
+      ...(pathPrefix ? [`                <data android:pathPrefix="${escape(pathPrefix)}" />`] : []),
+      ...pathPrefixes.map((p) => `                <data android:pathPrefix="${escape(p)}" />`),
+      ...paths.map((p) => `                <data android:path="${escape(p)}" />`),
+    ];
+    const groups = exclude.length ? [
+      ...exclude.flatMap((p) => group(false, pathData(p))),
+      ...(allow ? group(true, `android:pathPrefix="${escape(allow)}"`) : []),
+      ...allowPrefixes.flatMap((p) => group(true, `android:pathPrefix="${escape(p)}"`)),
+      ...allowPaths.flatMap((p) => group(true, `android:path="${escape(p)}"`)),
+    ] : [];
+    return [
+      '            <intent-filter android:autoVerify="true">',
+      '                <action android:name="android.intent.action.VIEW" />',
+      '                <category android:name="android.intent.category.DEFAULT" />',
+      '                <category android:name="android.intent.category.BROWSABLE" />',
+      '                <data android:scheme="https" />',
+      `                <data android:host="${escape(host)}" />`,
+      ...outer,
+      ...groups,
+      '            </intent-filter>',
+    ];
+  });
   return onMainActivity(fragment, lines);
 }
 
