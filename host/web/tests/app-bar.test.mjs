@@ -232,7 +232,7 @@ const keyed = '<title>Starter</title>' + page.match(/<style>[\s\S]*?<\/style>/)[
   const show = window.show = removed => {
     const [top, url] = stack.at(-1);
     nav.setAttribute('navigationKey', stack.length === 1 && !byVisit ? 'items' : String(top));
-    navigation.project(root, line => calls.push('log ' + line)); navigation.apply({ top, url, removed });
+    navigation.project(root, line => calls.push('log ' + line)); navigation.apply({ top, url, removed, visits: stack.map(visit => [...visit]), roots: [stack[0][0]], tab: 'items' });
   };
   window.pop = () => { const [id] = stack.pop(); nav.lastElementChild.remove(); show([id]); };
   window.push = (id, url, sheet = false) => {

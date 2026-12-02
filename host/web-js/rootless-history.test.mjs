@@ -1,0 +1,101 @@
+// The browser's Back and Forward in an app with no navigation root, so no Back control and no `navigate` handler
+// (routes.js `popped`): a Back to the visit beneath the one shown is the runner's own `back` (LLP 1115 D5), and any
+// other entry is the runner's own `go` to its address (LLP 1115.000 D4.3), an entry whose visit the app has left
+// included.
+import { test, expect, beforeAll, afterAll } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { webCompiler } from './module.mjs';
+
+const SOURCE = `routes nav
+  home "/"
+    list "/list"
+      item "/list/:id"
+
+component App
+  action home
+    nav = go(nav, "/")
+  action up
+    nav = go(nav, "/list")
+  view
+    column
+      text \`\${top(nav).name} q=\${searchParam(top(nav), "q")}\` testId="title"
+      link href="/list?q=a" testId="to-a"
+        text "A"
+      link href="/list?q=b" testId="to-b"
+        text "B"
+      button "Home" press=home testId="home"
+      button "Up" press=up testId="up"
+`;
+
+let dir, server;
+beforeAll(async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..');
+  dir = mkdtempSync(resolve(root, 'target/rootless-history-test-'));
+  writeFileSync(resolve(dir, 'app.contract'), SOURCE);
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Rootless History', app: { id: 'test.rootless-history', name: 'Rootless History' }, host: { web: {} } }));
+  const dist = resolve(dir, 'dist');
+  const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'rootless-history', '--out', dist, '--render', 'none'], {
+    cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
+  });
+  const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+  expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
+  server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+    const path = new URL(req.url).pathname, file = Bun.file(resolve(dist, path.includes('.') ? path.slice(1) : 'index.html'));
+    return await file.exists() ? new Response(file) : new Response('not found', { status: 404 });
+  } });
+}, 120_000);
+afterAll(() => { server?.stop(true); if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+async function page(at) {
+  const browser = await suiteBrowser(), context = await browser.newContext({ viewport: { width: 390, height: 700 } });
+  const p = await context.newPage(), errors = [];
+  p.on('pageerror', e => errors.push(e.message));
+  const until = (title, address) => p.waitForFunction(([title, address]) => document.querySelector('[data-testid=title]')?.textContent === title && location.pathname + location.search === address, [title, address], { timeout: 10_000 });
+  // What the page said of its history: a refused traversal is journaled.
+  const refusals = () => p.evaluate(() => globalThis.exact.journal.filter(line => line.includes('history:')));
+  await p.goto(new URL(at, server.url).href);
+  return { p, errors, until, refusals, close: () => context.close() };
+}
+
+test('Back and Forward between visits of one route follow each entry', async () => {
+  const { p, errors, until, refusals, close } = await page('/list');
+  try {
+    await until('list q=', '/list');
+    await p.click('[data-testid=to-a]');
+    await until('list q=a', '/list?q=a');
+    await p.click('[data-testid=to-b]');
+    await until('list q=b', '/list?q=b');
+    await p.evaluate(() => history.back());
+    await until('list q=a', '/list?q=a');
+    await p.evaluate(() => history.back());
+    await until('list q=', '/list');
+    await p.evaluate(() => history.forward());
+    await until('list q=a', '/list?q=a');
+    expect([errors, await refusals()]).toEqual([[], []]);
+  } finally { await close(); }
+}, 60_000);
+
+test('Back to a visit the app left by its own go returns to its address', async () => {
+  // The launch's chain puts the list's visit and the root's beneath the item's, which alone has an entry.
+  const { p, errors, until, refusals, close } = await page('/list/7');
+  try {
+    await until('item q=', '/list/7');
+    // `go` returns to the list's visit, drops the item's and pushes the list's entry above the item's. The root's visit
+    // is the one beneath the list's, so the item's entry holds no visit to go back to.
+    await p.click('[data-testid=up]');
+    await until('list q=', '/list');
+    await p.evaluate(() => history.back());
+    await until('item q=', '/list/7');
+    // The same from the root's visit, which has none beneath it.
+    await p.click('[data-testid=home]');
+    await until('home q=', '/');
+    await p.evaluate(() => history.back());
+    await until('item q=', '/list/7');
+    await p.evaluate(() => history.forward());
+    await until('home q=', '/');
+    expect([errors, await refusals()]).toEqual([[], []]);
+  } finally { await close(); }
+}, 60_000);
