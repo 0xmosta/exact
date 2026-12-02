@@ -519,6 +519,11 @@ final class PresenterResetTests: XCTestCase {
         let pane = BlockView(frame: NSRect(x: 0, y: 0, width: 120, height: 60))
         p.blocks.show(try XCTUnwrap(p.views[2]), in: pane, block: .size(pane.bounds.size))
         p.hoverMoved(5, PointerSample(x: 1, y: 1, buttons: 0, pressure: 0, type: "mouse", id: 1, clientX: 1, clientY: 1, button: -1))
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": [
+            "reach": [0, 0, 0, 0], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()], "keyboard": [0, 0, 0, 0],
+            "bandReaches": [true, true, true, true], "container": [true, true, true, true],
+        ]]]))
+        XCTAssertNotNil(p.ownerTerms.terms[1], "the audit below needs terms for the reset to clear")
         #else
         _ = p.nativeGeometry
         _ = p.pool
@@ -577,7 +582,7 @@ final class PresenterResetTests: XCTestCase {
             "title", "onTitle", "textSelection", "statusBar", "statusBarUpdateAnimation",
             "onStatusBar", "menuKey", "focusGuides", "playPauseKey",
             // macOS session/window-owned fields:
-            "dragDestinations", "scrollObserver", "blocks", "tables", "dataTables", "alerts",
+            "dragDestinations", "scrollObserver", "blocks", "ownerTerms", "tables", "dataTables", "alerts",
             "inputGates", "backSwipe", "fieldEditor", "shortcuts", "toolbar", "covers",
             "statusItems", "sidebar", "titlebarArea", "pumpTarget", "inScrollCallback",
             "textPending", "pumping", "pumpSchedule", "pumpScreen", "focusByPointer",

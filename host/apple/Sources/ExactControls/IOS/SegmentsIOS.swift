@@ -699,6 +699,7 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         sizes.removeAll()
         naturals.removeAll()
         decisions.removeAll()
+        declined.removeAll()
     }
 }
 #endif
