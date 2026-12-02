@@ -4,11 +4,17 @@ use super::*;
 
 use crate::StyleId;
 
-/// Paint and transform rows with plain values: they change no layout,
+/// Paint, transform, inset and size rows with plain values: they change no
 /// inheritance, reader or wide colour, so writing one changes none of the
-/// sets `set_shared_style` keeps but `scaled`.
+/// sets `set_shared_style` keeps but `scaled`. The caller lays out again.
 fn in_place_rows() -> crate::StyleMask {
     [
+        StyleId::Left,
+        StyleId::Top,
+        StyleId::Right,
+        StyleId::Bottom,
+        StyleId::Width,
+        StyleId::Height,
         StyleId::Translate,
         StyleId::TranslatePercent,
         StyleId::TranslateZ,
@@ -20,6 +26,25 @@ fn in_place_rows() -> crate::StyleMask {
     .into_iter()
     .fold(crate::StyleMask::EMPTY, |m, id| {
         m.union(crate::StyleMask::of(id))
+    })
+}
+
+/// Whether every inset or size row `patch` writes stays a plain point or
+/// percentage value; any other form interns because some read the environment,
+/// which `readers` indexes.
+fn plain_dimensions(held: &StyleProps, patch: &StyleProps) -> bool {
+    use crate::style::Dimension::{Percent, Points};
+    [
+        (StyleId::Left, &held.left, &patch.left),
+        (StyleId::Top, &held.top, &patch.top),
+        (StyleId::Right, &held.right, &patch.right),
+        (StyleId::Bottom, &held.bottom, &patch.bottom),
+        (StyleId::Width, &held.width, &patch.width),
+        (StyleId::Height, &held.height, &patch.height),
+    ]
+    .into_iter()
+    .all(|(id, a, b)| {
+        !patch.mask.has(id) || matches!((a, b), (Points(_) | Percent(_), Points(_) | Percent(_)))
     })
 }
 
@@ -51,6 +76,10 @@ impl NodeArena {
             && patch.written.minus(patch.mask).is_empty()
             && patch.relative.is_empty()
             && held.relative.is_empty()
+            && plain_dimensions(held, patch)
+            // A box that ignores a region is measured again on any restyle
+            // (`restyled_taker`), which only the general path does.
+            && !self.ignoring.contains(slot)
         {
             let style = Rc::make_mut(&mut self.styles[slot as usize]);
             style.apply_patch(patch);
@@ -257,5 +286,84 @@ mod tests {
         assert!(!arena.shared.unshared.contains(c) && !arena.shared.unshared.contains(d));
         arena.reset();
         assert!(!arena.shared.unshared.contains(a));
+    }
+
+    #[test]
+    fn plain_inset_and_size_patches_write_in_place_and_non_plain_ones_intern() {
+        use crate::style::Dimension;
+        let mut arena = NodeArena::default();
+        let a = arena.alloc(1, NodeType::View).unwrap();
+        let b = arena.alloc(2, NodeType::View).unwrap();
+        let box_style = |l, w| {
+            patch(
+                |p| {
+                    p.left = l;
+                    p.width = w;
+                },
+                &[StyleId::Left, StyleId::Width],
+            )
+        };
+        let initial = box_style(Dimension::Points(1.), Dimension::Percent(25.));
+        arena.set_style(a, initial.clone());
+        arena.set_style(b, initial);
+        assert!(Rc::ptr_eq(
+            &arena.styles[a as usize],
+            &arena.styles[b as usize]
+        ));
+
+        // Plain point and percentage updates write in place after one copy.
+        arena.patch_style(
+            a,
+            &box_style(Dimension::Points(12.), Dimension::Percent(50.)),
+        );
+        assert!(arena.shared.unshared.contains(a));
+        assert_eq!(arena.style(a).left, Dimension::Points(12.));
+        assert_eq!(arena.style(a).width, Dimension::Percent(50.));
+        assert_eq!(arena.style(b).left, Dimension::Points(1.));
+        let own = Rc::as_ptr(&arena.styles[a as usize]);
+        arena.patch_style(
+            a,
+            &box_style(Dimension::Points(24.), Dimension::Points(120.)),
+        );
+        assert_eq!(Rc::as_ptr(&arena.styles[a as usize]), own);
+        assert_eq!(arena.style(a).left, Dimension::Points(24.));
+        assert_eq!(arena.style(a).width, Dimension::Points(120.));
+
+        // Non-plain dimensions intern on either side so `readers` stays current.
+        arena.patch_style(a, &patch(|p| p.left = Dimension::Auto, &[StyleId::Left]));
+        assert!(!arena.shared.unshared.contains(a));
+        assert_eq!(arena.style(a).left, Dimension::Auto);
+
+        let mut local_left = StyleProps::default();
+        local_left
+            .set_dynamic(
+                StyleId::Left,
+                &crate::StyleValue::Text("var(--exact-safe-area-inset-left)".into()),
+            )
+            .unwrap();
+        arena.patch_style(a, &local_left);
+        assert!(!arena.shared.unshared.contains(a));
+        assert!(arena.readers.local.contains(a));
+        arena.patch_style(
+            a,
+            &patch(|p| p.left = Dimension::Points(8.), &[StyleId::Left]),
+        );
+        assert!(!arena.shared.unshared.contains(a));
+        assert!(!arena.readers.local.contains(a));
+        assert_eq!(arena.style(a).left, Dimension::Points(8.));
+
+        // A box that ignores a region takes the general path, which measures it again.
+        let mut ignores = box_style(Dimension::Points(1.), Dimension::Points(0.));
+        ignores
+            .set_dynamic(
+                StyleId::SafeAreaIgnore,
+                &crate::StyleValue::Text("container".into()),
+            )
+            .unwrap();
+        arena.set_style(b, ignores);
+        assert!(arena.ignoring.contains(b));
+        arena.patch_style(b, &box_style(Dimension::Points(1.), Dimension::Percent(0.)));
+        assert!(!arena.shared.unshared.contains(b));
+        assert_eq!(arena.style(b).width, Dimension::Percent(0.));
     }
 }
