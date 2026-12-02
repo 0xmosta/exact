@@ -449,7 +449,9 @@ pub(crate) fn files(dist: &Path) -> Vec<PathBuf> {
                 continue;
             }
             let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if extension != "html" && compressible(crate::files::content_type(extension)) {
+            if !extension.eq_ignore_ascii_case("html")
+                && compressible(crate::files::content_type(extension))
+            {
                 found.push(path);
             }
         }

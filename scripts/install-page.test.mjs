@@ -924,7 +924,7 @@ test('the render host compresses the media types this server does', () => {
 });
 
 test('the render host names the media type this server does for each extension this server knows', () => {
-  const arms = /fn content_type\(extension: &str\) -> &'static str \{\s*match extension \{([^}]*)\}/.exec(readFileSync(new URL('../host/render/src/files.rs', import.meta.url), 'utf8'))[1];
+  const arms = /fn content_type\(extension: &str\) -> &'static str \{\s*match extension\.to_ascii_lowercase\(\)\.as_str\(\) \{([^}]*)\}/.exec(readFileSync(new URL('../host/render/src/files.rs', import.meta.url), 'utf8'))[1];
   const theirs = Object.fromEntries([...arms.matchAll(/((?:"\w+"(?: \| )?)+) => "([^"]+)"/g)].flatMap(([, extensions, type]) => extensions.match(/\w+/g).map(extension => [`.${extension}`, type])));
   // The render host says a script's, a sheet's and a page's charset, where this server leaves it to the document.
   const differ = Object.entries(WEB_CONTENT_TYPES).filter(([extension, type]) => ![type, `${type}; charset=utf-8`].includes(theirs[extension]));
