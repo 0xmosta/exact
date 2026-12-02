@@ -30,6 +30,6 @@ struct HtmlVectors {
                 out.append(["error": "none written"])
             }
         }
-        try! JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
+        try! JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]).write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
     }
 }

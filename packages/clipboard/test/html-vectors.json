@@ -844,5 +844,434 @@
   },
   "web": "<p>a</p><pre>  b\n</pre><p>c</p>",
   "apple": "<p>a</p><pre>\n  b\n</pre><p>c</p>"
+ },
+ {
+  "name": "href mailto with an authority and port 99999",
+  "input": "<a href=\"mailto://a:99999/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a href=\"mailto://a:99999/\">x</a>"
+ },
+ {
+  "name": "href mailto with an authority and a letter port",
+  "input": "<a href=\"mailto://a:x/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href mailto with an empty authority after @",
+  "input": "<a href=\"mailto://@/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a href=\"mailto://@/\">x</a>"
+ },
+ {
+  "name": "href mailto with an authority of a port alone",
+  "input": "<a href=\"mailto://:80/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a href=\"mailto://:80/\">x</a>"
+ },
+ {
+  "name": "href mailto empty",
+  "input": "<a href=\"mailto:\">x</a>",
+  "android": {
+   "html": "<a href=\"mailto:\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"mailto:\">x</a>",
+  "apple": "<a href=\"mailto:\">x</a>"
+ },
+ {
+  "name": "href IPv4 hex part",
+  "input": "<a href=\"http://0x7f.1/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://0x7f.1/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://0x7f.1/\">x</a>",
+  "apple": "<a href=\"http://0x7f.1/\">x</a>"
+ },
+ {
+  "name": "href IPv4 upper-case hex part",
+  "input": "<a href=\"http://0X7F.1/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://0X7F.1/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://0X7F.1/\">x</a>",
+  "apple": "<a href=\"http://0X7F.1/\">x</a>"
+ },
+ {
+  "name": "href IPv4 with a final dot",
+  "input": "<a href=\"http://1.2.3.4./\">x</a>",
+  "android": {
+   "html": "<a href=\"http://1.2.3.4./\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://1.2.3.4./\">x</a>",
+  "apple": "<a href=\"http://1.2.3.4./\">x</a>"
+ },
+ {
+  "name": "href loopback with a final dot",
+  "input": "<a href=\"http://127.0.0.1./\">x</a>",
+  "android": {
+   "html": "<a href=\"http://127.0.0.1./\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://127.0.0.1./\">x</a>",
+  "apple": "<a href=\"http://127.0.0.1./\">x</a>"
+ },
+ {
+  "name": "href IPv4 octal parts",
+  "input": "<a href=\"http://0300.0250.1.1/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://0300.0250.1.1/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://0300.0250.1.1/\">x</a>",
+  "apple": "<a href=\"http://0300.0250.1.1/\">x</a>"
+ },
+ {
+  "name": "href IPv4 of three parts",
+  "input": "<a href=\"http://1.2.3/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://1.2.3/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://1.2.3/\">x</a>",
+  "apple": "<a href=\"http://1.2.3/\">x</a>"
+ },
+ {
+  "name": "href IPv4 of three parts, last 65535",
+  "input": "<a href=\"http://1.2.65535/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://1.2.65535/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://1.2.65535/\">x</a>",
+  "apple": "<a href=\"http://1.2.65535/\">x</a>"
+ },
+ {
+  "name": "href domain with an empty label",
+  "input": "<a href=\"http://a..b/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://a..b/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://a..b/\">x</a>",
+  "apple": "<a href=\"http://a..b/\">x</a>"
+ },
+ {
+  "name": "href domain with a leading dot",
+  "input": "<a href=\"http://.example.com/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://.example.com/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://.example.com/\">x</a>",
+  "apple": "<a href=\"http://.example.com/\">x</a>"
+ },
+ {
+  "name": "href domain of a dot",
+  "input": "<a href=\"http://./\">x</a>",
+  "android": {
+   "html": "<a href=\"http://./\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://./\">x</a>",
+  "apple": "<a href=\"http://./\">x</a>"
+ },
+ {
+  "name": "href domain with a leading hyphen",
+  "input": "<a href=\"http://-a.example/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://-a.example/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://-a.example/\">x</a>",
+  "apple": "<a href=\"http://-a.example/\">x</a>"
+ },
+ {
+  "name": "href domain with an underscore",
+  "input": "<a href=\"http://foo_bar.example/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://foo_bar.example/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://foo_bar.example/\">x</a>",
+  "apple": "<a href=\"http://foo_bar.example/\">x</a>"
+ },
+ {
+  "name": "href userinfo with two @",
+  "input": "<a href=\"http://a@b@example.com/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://a@b@example.com/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://a@b@example.com/\">x</a>",
+  "apple": "<a href=\"http://a@b@example.com/\">x</a>"
+ },
+ {
+  "name": "href percent-encoded letter in the host",
+  "input": "<a href=\"http://ex%61mple.com/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://ex%61mple.com/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://ex%61mple.com/\">x</a>",
+  "apple": "<a href=\"http://ex%61mple.com/\">x</a>"
+ },
+ {
+  "name": "href percent-encoded dot in the host",
+  "input": "<a href=\"http://example%2ecom/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://example%2ecom/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://example%2ecom/\">x</a>",
+  "apple": "<a href=\"http://example%2ecom/\">x</a>"
+ },
+ {
+  "name": "href percent-encoded IPv4 in hex",
+  "input": "<a href=\"http://%30%78%37%66/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://%30%78%37%66/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://%30%78%37%66/\">x</a>",
+  "apple": "<a href=\"http://%30%78%37%66/\">x</a>"
+ },
+ {
+  "name": "href userinfo and a percent-encoded host",
+  "input": "<a href=\"https://user:pw@ex%61mple.com/\">x</a>",
+  "android": {
+   "html": "<a href=\"https://user:pw@ex%61mple.com/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"https://user:pw@ex%61mple.com/\">x</a>",
+  "apple": "<a href=\"https://user:pw@ex%61mple.com/\">x</a>"
+ },
+ {
+  "name": "href percent-encoded host after a character reference",
+  "input": "<a href=\"http://ex&#37;61mple.com/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://ex%61mple.com/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://ex%61mple.com/\">x</a>",
+  "apple": "<a href=\"http://ex%61mple.com/\">x</a>"
+ },
+ {
+  "name": "href IDN host",
+  "input": "<a href=\"http://ex\u00e4mple.com/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://ex\u00e4mple.com/\">x</a>",
+  "apple": "<a href=\"http://ex\u00e4mple.com/\">x</a>"
+ },
+ {
+  "name": "href backslash in the path",
+  "input": "<a href=\"https://example.com/a\\b\">x</a>",
+  "android": {
+   "html": "<a href=\"https://example.com/a\\b\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"https://example.com/a\\b\">x</a>",
+  "apple": "<a href=\"https://example.com/a\\b\">x</a>"
+ },
+ {
+  "name": "href star in the domain",
+  "input": "<a href=\"http://a*b.example/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://a*b.example/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://a*b.example/\">x</a>",
+  "apple": "<a href=\"http://a*b.example/\">x</a>"
+ },
+ {
+  "name": "href caret, bar and backtick in the path",
+  "input": "<a href=\"https://example.com/a^b|c`d\">x</a>",
+  "android": {
+   "html": "<a href=\"https://example.com/a^b|c`d\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"https://example.com/a^b|c`d\">x</a>",
+  "apple": "<a href=\"https://example.com/a^b|c`d\">x</a>"
+ },
+ {
+  "name": "href trailing percent",
+  "input": "<a href=\"https://example.com/a%\">x</a>",
+  "android": {
+   "html": "<a href=\"https://example.com/a%\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"https://example.com/a%\">x</a>",
+  "apple": "<a href=\"https://example.com/a%\">x</a>"
+ },
+ {
+  "name": "href tab inside the path",
+  "input": "<a href=\"https://example.com/a\tb\">x</a>",
+  "android": {
+   "html": "<a href=\"https://example.com/a\tb\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"https://example.com/a\tb\">x</a>",
+  "apple": "<a href=\"https://example.com/a\tb\">x</a>"
+ },
+ {
+  "name": "href space inside the path",
+  "input": "<a href=\"https://example.com/a b\">x</a>",
+  "android": {
+   "html": "<a href=\"https://example.com/a b\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"https://example.com/a b\">x</a>",
+  "apple": "<a href=\"https://example.com/a b\">x</a>"
+ },
+ {
+  "name": "href three slashes",
+  "input": "<a href=\"http:///example.com/\">x</a>",
+  "android": {
+   "html": "<a href=\"http:///example.com/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http:///example.com/\">x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href backslash after the scheme",
+  "input": "<a href=\"http://\\example.com/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://\\example.com/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://\\example.com/\">x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href empty host with userinfo",
+  "input": "<a href=\"http://user@/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href punycode label",
+  "input": "<a href=\"http://xn--nxasmq6b.example/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://xn--nxasmq6b.example/\">x</a>",
+  "apple": "<a href=\"http://xn--nxasmq6b.example/\">x</a>"
+ },
+ {
+  "name": "href percent-encoded non-ASCII host",
+  "input": "<a href=\"http://ex%C3%A4mple.com/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://ex%C3%A4mple.com/\">x</a>",
+  "apple": "<a href=\"http://ex%C3%A4mple.com/\">x</a>"
+ },
+ {
+  "name": "href port of a letter",
+  "input": "<a href=\"http://example.com:8a/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href decimal host of nine hundred digits",
+  "input": "<a href=\"http://999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a href=\"http://999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999/\">x</a>"
+ },
+ {
+  "name": "leading white space before any element",
+  "input": " x",
+  "android": {
+   "html": "x",
+   "text": "x"
+  },
+  "web": "x",
+  "apple": "<p>x</p>"
+ },
+ {
+  "name": "leading white space after meta",
+  "input": "<meta> x",
+  "android": {
+   "html": "x",
+   "text": "x"
+  },
+  "web": "x",
+  "apple": "<p> x</p>"
+ },
+ {
+  "name": "white space after an explicit head",
+  "input": "<head></head> x",
+  "android": {
+   "html": "x",
+   "text": "x"
+  },
+  "web": " x",
+  "apple": "<p> x</p>"
+ },
+ {
+  "name": "hexadecimal reference with no digits",
+  "input": "a&#x;b",
+  "android": {
+   "refused": "a numeric reference with no digits"
+  },
+  "web": "a&amp;#x;b",
+  "apple": "<p>ab</p>"
+ },
+ {
+  "name": "xmp closes an open paragraph",
+  "input": "<p>a<xmp>b</xmp>c",
+  "android": {
+   "html": "<p>a</p>c",
+   "text": "a\nc"
+  },
+  "web": "<p>a</p>c",
+  "apple": "<p>a</p>c"
+ },
+ {
+  "name": "basefont and bgsound are void",
+  "input": "a<basefont>b<bgsound>c",
+  "android": {
+   "html": "abc",
+   "text": "abc"
+  },
+  "web": "abc",
+  "apple": "<p>ab</p>"
  }
 ]
