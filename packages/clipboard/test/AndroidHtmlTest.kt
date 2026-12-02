@@ -88,6 +88,16 @@ class AndroidHtmlTest {
         }
     }
 
+    @Test fun anInternationalHostOfAMegabyteCostsOnePass() {
+        for (label in listOf("\u00e9", "a", "xn--e1afmkfd.", "%C3%A9")) {
+            val host = label.repeat((1 shl 20) / (label.length * 2))
+            val start = System.nanoTime()
+            sanitizeHtml("<a href=\"http://$host/\">x</a>")
+            val seconds = (System.nanoTime() - start) / 1e9
+            assertTrue("${label}…: $seconds s", seconds < 2)
+        }
+    }
+
     @Test fun aCancelledSanitizeStops() {
         var checks = 0
         try {
