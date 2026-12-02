@@ -45,6 +45,7 @@ const unhandledRejection = (error, promise) => {
   if (report) report(error);
   // Installing a listener disables Bun's default fatal handling. Keep that handling for rejections outside a render
   // when no other listener handles them. Disposed realms still own theirs, so they cannot affect another request.
+  // Under `serve` the throw ends the thread its renders run in, not the server (`workerPages`).
   else if (process.listenerCount('unhandledRejection') === 1) throw error;
 };
 const realmPrototypes = new vm.Script('[Promise.prototype, Error.prototype]');
@@ -163,7 +164,7 @@ function infer(out) {
 /** The renderer for one built dist: its server bundle compiled once. */
 /** The answers a waiting page names rather than holds (LLP 1048.007 D10), by their hash: kept for the reader's first
  * act, most recently made or asked last, within 512 checkpoints and 64 MB. A checkpoint no longer kept is a 404, and
- * the runtime then builds the page afresh. One store for the process, whichever build made them. */
+ * the runtime then builds the page afresh. One store for the thread that renders, whichever build made them. */
 const Deferred = new Map();
 let deferredBytes = 0;
 const deferAnswers = checkpoint => {
@@ -584,6 +585,11 @@ export function viewportOf(header) {
 }
 // What a page laid out by the viewport asks for and varies by (LLP 1048.006 D3).
 const HINTS = 'Sec-CH-Viewport-Width, Sec-CH-Viewport-Height, Sec-CH-Prefers-Color-Scheme, Sec-CH-Prefers-Reduced-Motion, Sec-CH-Prefers-Reduced-Transparency';
+// The request headers `serve`'s page is made from: laid out for the viewport the request tells (`viewportOf`, LLP
+// 1048.006), a navigation's head sent before the render (`sec-fetch-dest`), and uncompressed (no `accept-encoding`),
+// since `serve` compresses what it sends.
+const PAGE_HEADERS = ['x-exact-faults', 'cache-control', 'user-agent', 'sec-fetch-dest', 'viewport-width', 'sec-ch-ua-mobile',
+  'sec-ch-viewport-width', 'sec-ch-viewport-height', 'sec-ch-prefers-color-scheme', 'sec-ch-prefers-reduced-motion', 'sec-ch-prefers-reduced-transparency'];
 
 export function pageServer(dist, render = renderer(dist), log = console.log) {
   const cache = new Map();
@@ -662,6 +668,8 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   };
 }
 
+// A checkpoint no longer kept (LLP 1048.007 D10).
+const UNKEPT = { status: 404, body: "These answers are no longer kept; the page builds itself afresh.\n" };
 /** `serve`'s pages for the JS-target build at `dist`: `(id, location, header)`, the page for `location` rendered from
  * build generation `id` (servedFile's), its base that generation's. Every file the renderer reads, as it is made or
  * during a render, is read from wherever that generation is at that moment (`dist`, or `<dist>.gen/<id>` once another
@@ -702,9 +710,7 @@ export function sitePages(dist, { pageServer: makeServer = (read, id) => pageSer
     return servers.get(id);
   };
   const pages = async (id, location, header) => {
-    // Uncompressed (no `accept-encoding`): `serve` compresses what it sends. Laid out for the viewport the request
-    // tells (`viewportOf`, LLP 1048.006), and a navigation's head sent before the render (`sec-fetch-dest`).
-    const asked = name => name === 'x-exact-faults' || name === 'cache-control' || name === 'user-agent' || name === 'sec-fetch-dest' || name.startsWith('sec-ch-') || name === 'viewport-width' ? header(name) : undefined;
+    const asked = name => PAGE_HEADERS.includes(name) ? header(name) : undefined;
     try {
       const render = serverOf(id ?? null), page = render && await render(location, asked);
       if (!page) return null;
@@ -721,8 +727,72 @@ export function sitePages(dist, { pageServer: makeServer = (read, id) => pageSer
     const hash = deferredPath(path);
     if (!hash) return null;
     const body = deferredAnswers(hash);
-    return body === undefined ? { status: 404, body: "These answers are no longer kept; the page builds itself afresh.\n" } : { status: 200, body };
+    return body === undefined ? UNKEPT : { status: 200, body };
   };
+  return pages;
+}
+
+/** `sitePages` for `serve`, held in a worker thread (LLP 1153.001 D9). The thread has every generation's page server, so
+ * the HTTP cache of its renders' fetches, the pages it keeps, the deferred answers and the realm made ahead are the
+ * thread's. A rejection no render owns ends the thread, not the server: each page the thread held is refused, which
+ * `serve` answers with a 500, a navigation whose head had gone ends as a failed render's does, and another thread
+ * starts. What the ended thread kept is gone: a checkpoint it deferred is a 404, and its page builds itself afresh. */
+export function workerPages(dist) {
+  let thread = null, asked = 0;
+  const lost = (request, error) => {
+    if (!request.out) return request.reject(error);
+    // A navigation's head has gone: without the rest of its page it ends as a failed render's does (`pageServer`).
+    if (!request.rest) request.out.enqueue(new TextEncoder().encode(UNAVAILABLE));
+    request.out.close();
+    console.error(`render ${request.location}: ${error.message}`);
+  };
+  const start = () => {
+    // The global Worker: a `node:worker_threads` one sends its output through this thread's `process.stdout`, whose
+    // write throws here, uncaught, once a reader of the log has closed its pipe (Bun 1.4.2).
+    const worker = new Worker(new URL('./render-worker.mjs', import.meta.url), { workerData: dist });
+    const requests = new Map(), started = thread = { worker, requests };
+    let ready = false;
+    const end = why => {
+      if (thread !== started) return;
+      thread = null;
+      worker.terminate();
+      const error = new Error(`the render thread ended: ${why}`);
+      for (const request of requests.values()) lost(request, error);
+      requests.clear();
+      // A thread that ended before it was ready would end so again: the next request starts one.
+      if (ready) warm();
+    };
+    worker.addEventListener('error', event => end(event.message || 'an uncaught error'));
+    worker.addEventListener('close', event => end(`exit code ${event.code}`));
+    worker.addEventListener('message', ({ data: { type, id, value } }) => {
+      if (type === 'ready') { ready = true; return; }
+      const request = requests.get(id);
+      if (thread !== started || !request) return;
+      if (type === 'rest') { request.rest = true; request.out.enqueue(value); return; }
+      // A navigation: its fields come with its head, so the page `serve` answers 200 for has one.
+      if (type === 'head') {
+        const stream = new ReadableStream({ start(out) { request.out = out; out.enqueue(value.head); }, cancel() { requests.delete(id); } });
+        request.resolve({ ...value.fields, stream });
+        return;
+      }
+      requests.delete(id);
+      if (type === 'end') request.out.close(); else if (type === 'error') lost(request, new Error(value)); else request.resolve(value);
+    });
+    // The server's sockets hold the process; its render thread does not.
+    worker.unref();
+    return started;
+  };
+  // A thread that cannot be started is logged here; a request that needs one is refused with the same error.
+  const warm = () => { try { start(); } catch (error) { console.error(`render thread: ${error.message}`); } };
+  const ask = message => new Promise((resolve, reject) => {
+    const { worker, requests } = thread ?? start();
+    worker.postMessage({ ...message, id: asked });
+    requests.set(asked++, { resolve, reject, location: message.location });
+  });
+  if (existsSync(resolve(dist, '.gen/server.js'))) warm();
+  const pages = (generation, location, header) => ask({ type: 'page', generation, location, headers: Object.fromEntries(PAGE_HEADERS.map(name => [name, header(name)])) });
+  // A file's path asks the thread nothing, and with no thread no answers are kept.
+  pages.answers = path => deferredPath(path) === null ? null : thread ? ask({ type: 'answers', path }) : UNKEPT;
   return pages;
 }
 
@@ -733,7 +803,7 @@ if (import.meta.main) {
   if (args.includes('--serve')) {
     const port = Number(opt('--port', 8830));
     const { serve } = await import('../web/serve.mjs');
-    process.exitCode = await serve([dist, '--port', String(port), '--loopback'], { js: true, sitePages });
+    process.exitCode = await serve([dist, '--port', String(port), '--loopback'], { js: true, workerPages });
   } else {
     const buildRoutes = args.includes('--build') ? JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')) : null;
     const render = renderer(dist, { buildOrigin: buildRoutes?.origin });

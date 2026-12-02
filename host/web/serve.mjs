@@ -952,7 +952,7 @@ const asksPage = (req, pathname) => acceptsHTML(req.headers.accept) || (!!pathna
 /** A JS-target build's file for a request, from the build the page booted (generations.mjs): a document names its
  * generation in its base, and a path under one, or any path for a drive's `pinned` one, is read from that build. A
  * generation kept no more is 410, which the page's glue answers by loading the page again. With `pages` (`serve`'s
- * `sitePages`, LLP 1153 D3.4), a `render=request` or `cached` route's page is rendered for the request in place of
+ * `workerPages`, LLP 1153 D3.4), a `render=request` or `cached` route's page is rendered for the request in place of
  * its shell. With `compression` (`serve`'s, `compressionCache`), it is a site's server: a page goes compressed as the
  * reader accepts, and a file as its warmed variant, revalidated by its ETag; else (the drivers, the dev server) every
  * response is identity and never kept. */
@@ -968,12 +968,14 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
     return serveStatic(dist, req, res, undefined, compression);
   }
   if (target && withoutBase(target.pathname, base) === null) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end(); return; }
+  const renderFailed = error => {
+    console.error(`render ${target.pathname}: ${error.message}`);
+    res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end('This page could not be rendered.\n');
+  };
   // A waiting page's answers, kept by the renderer that made it (render.mjs `deferredAnswers`, LLP 1048.007 D10).
-  const answers = target && pages?.answers?.(withoutBase(target.pathname, base));
-  if (answers) {
-    sendStaticBody(req, res, answers.body, { 'content-type': answers.status === 200 ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': answers.status === 200 ? 'private, max-age=3600, immutable' : 'no-store' }, answers.status);
-    return;
-  }
+  let answers;
+  try { answers = target && await pages?.answers?.(withoutBase(target.pathname, base)); } catch (error) { return renderFailed(error); }
+  if (answers) return sendStaticBody(req, res, answers.body, { 'content-type': answers.status === 200 ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': answers.status === 200 ? 'private, max-age=3600, immutable' : 'no-store' }, answers.status);
   const under = target && generationPath(target.pathname, base), path = under?.path ?? (target && withoutBase(target.pathname, base)), prefix = under ? target.pathname.slice(0, -path.length) : base.slice(0, -1);
   const negotiated = !!target && under !== 'bad' && !extname(path), markdown = negotiated && prefersMarkdown(req.headers.accept) ? await servedFile(dist, `${prefix}${path.replace(/\/+$/, '') || '/index'}.md`, req.headers.accept, { pinned, base }) : null;
   let r = markdown?.status === 200 && markdown.route.endsWith('.md') ? markdown : target ? await servedFile(dist, target.pathname, req.headers.accept, { pinned, base }) : { status: 404 };
@@ -993,10 +995,8 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
     let page = null;
     // A HEAD has no body to send the head of before the render.
     const header = (name) => (name === 'sec-fetch-dest' && req.method === 'HEAD' ? undefined : req.headers[name]);
-    try { page = await pages(r.id, (r.location ? withBase(r.location, base) : target.pathname) + target.search, header); } catch (error) {
-      console.error(`render ${target.pathname}: ${error.message}`);
-      res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end('This page could not be rendered.\n'); return;
-    }
+    try { page = await pages(r.id, (r.location ? withBase(r.location, base) : target.pathname) + target.search, header); }
+    catch (error) { return renderFailed(error); }
     if (page) {
       const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': page.cacheControl, ...(page.acceptCH ? { 'accept-ch': page.acceptCH } : {}), ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}) };
       // A page made for this request is compressed as it goes: brotli at quality 5 takes a few milliseconds for a
@@ -1259,9 +1259,9 @@ export async function serveStatic(dist, req, res, listener, compression = null) 
   sendStaticBody(req, res, encoding ? compression.get(digest, encoding) : body, headers);
 }
 
-/** `serve` with `args`, as its command line takes them; `js` and `sitePages` from a caller that knows them
+/** `serve` with `args`, as its command line takes them; `js` and `workerPages` from a caller that knows them
  * (`render.mjs --serve`, whose module is still being evaluated and so cannot be imported here). */
-export async function serve(args = process.argv.slice(2), { js = null, sitePages = null } = {}) {
+export async function serve(args = process.argv.slice(2), { js = null, workerPages = null } = {}) {
   const argv = guardFlags('serve', [...args]);
   const value = (flag) => {
     const at = argv.indexOf(flag);
@@ -1298,7 +1298,7 @@ export async function serve(args = process.argv.slice(2), { js = null, sitePages
   const host = loopback ? '127.0.0.1' : '0.0.0.0';
   const compression = compressionCache();
   const warming = warmCompression(dist, compression, js);
-  const pages = js ? (sitePages ?? (await import('../web-js/render.mjs')).sitePages)(dist) : null;
+  const pages = js ? (workerPages ?? (await import('../web-js/render.mjs')).workerPages)(dist) : null;
   const rebuild = rebuildOnChange(dist);
   const server = createServer({ maxHeaderSize: 128 * 1024 }, async (req, res) => {
     const pathname = webRequestURL(req.url)?.pathname, path = pathname && withoutBase(pathname, js ? buildBase(dist) : '/');

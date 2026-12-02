@@ -74,7 +74,8 @@ export async function answer(name: string, args: any[], store: any): Promise<any
   });
 }, 120000);
 
-// Runs `check` with a fetch against `render.mjs --serve` on `dist`, and stops the server after.
+// Runs `check` with a fetch against `render.mjs --serve` on `dist` and with the server's process, stops the server
+// after, and gives what it wrote to stderr.
 async function renderServer(dist, check) {
   const probe = createServer();
   await new Promise(ok => probe.listen(0, '127.0.0.1', ok));
@@ -98,12 +99,13 @@ async function renderServer(dist, check) {
       timer = setTimeout(() => no(new Error('render server did not start')), 30000);
     })]);
     clearTimeout(timer);
-    await check((path, headers) => fetch(`http://127.0.0.1:${port}${path}`, { headers }));
+    await check((path, headers, signal) => fetch(`http://127.0.0.1:${port}${path}`, { headers, signal }), child);
   } finally {
     clearTimeout(timer);
     child.kill();
     await child.exited;
   }
+  return errors;
 }
 
 test('the render server preserves encoded separators before looking up an exact file', async () => {
@@ -391,6 +393,82 @@ export async function answer(name: string): Promise<any> {
       }
     } finally { child.kill(); await child.exited; }
   }).finally(() => slow.stop(true));
+}, 120000);
+
+// LLP 1153.001 D9. Each rejection is a promise of the server's realm, which no render can be found for.
+test('the render server outlives a promise a page leaves rejected: its thread\'s renders are 500 and the next thread renders on', async () => {
+  const rejections = {
+    stream: 'new ReadableStream({ start(c) { c.enqueue(1); c.close(); } }).getReader().read().then(() => { throw "x"; })',
+    body: 'new Response("b").body!.getReader().read().then(() => { throw "x"; })',
+    request: 'new Request("http://a.invalid/", { method: "POST", body: "b" }).text().then(() => { throw "x"; })',
+    compiled: 'WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(() => { throw "x"; })',
+    nomodule: 'WebAssembly.compile(new Uint8Array([1, 2, 3]))',
+  };
+  const source = `routes nav
+  home "/" render=request
+  held "/held" render=request
+  waiting "/waiting" render=request activate=interaction
+${Object.keys(rejections).map(route => `  ${route} "/${route}" render=request`).join('\n')}
+
+component App
+  resource value = value(top(nav).name) as shape string
+  view
+    main
+      text value testId="value"
+`;
+  // The API answers once the test lets it, so a render that asks it is in flight for as long as the test wants.
+  let held;
+  const api = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch() {
+    const renders = held;
+    if (++renders.asked === 2) renders.both.resolve();
+    await renders.let.promise;
+    return new Response('answered', { headers: { 'cache-control': 'no-store' } });
+  } });
+  // A page that leaves a rejection asks the API too, so its own render is in flight when the rejection ends the thread.
+  await builtPages(source, `export const grants = 'net.fetch ${api.url.origin}';
+export function answer(_: string, [route]: string[]): string | Promise<string> {
+  if (route === 'waiting') return 'x'.repeat(1100);
+${Object.entries(rejections).map(([route, rejection]) => `  if (route === '${route}') void ${rejection};`).join('\n')}
+  return route === 'home' ? route : fetch('${api.url.href}').then(r => r.text());
+}
+`, async ({ status, output, dist }) => {
+    expect(status, output).toBe(0);
+    const entry = new URL(/data-entry src="([^"]+)"/.exec(readFileSync(resolve(dist, 'shell.html'), 'utf8'))[1], 'http://render.invalid/').pathname;
+    const errors = await renderServer(dist, async (get, child) => {
+      const page = (path, headers) => get(path, { accept: 'text/html', ...headers }, AbortSignal.timeout(20000));
+      const refused = async response => expect([response.status, await response.text()]).toEqual([500, 'This page could not be rendered.\n']);
+      // A waiting page's answers past 1 KB are the thread's to give (LLP 1048.007 D10).
+      const checkpoint = /data-src="(\/\.exact\/checkpoint\/[0-9a-f]{32}\.json)"/.exec(await (await page('/waiting')).text())?.[1];
+      expect(checkpoint).toBeDefined();
+      const answers = await page(checkpoint);
+      expect([answers.status, (await answers.json()).location]).toEqual([200, '/waiting']);
+      for (const route of Object.keys(rejections)) {
+        held = { asked: 0, both: Promise.withResolvers(), let: Promise.withResolvers() };
+        try {
+          // One render answers when it is done; a navigation's head has gone before its render (LLP 1048.005).
+          const whole = page('/held'), navigation = await page('/held', { 'sec-fetch-dest': 'document', 'accept-encoding': 'identity' });
+          expect(navigation.status, route).toBe(200);
+          let timer;
+          await Promise.race([held.both.promise, new Promise((_, no) => {
+            timer = setTimeout(() => no(new Error(`${route}: the API was asked ${held.asked} times, not twice`)), 20000);
+          })]).finally(() => clearTimeout(timer));
+          await refused(await page(`/${route}`));
+          await refused(await whole);
+          const sent = await navigation.text();
+          expect([sent.startsWith('<!doctype html>'), sent.endsWith("<p>This page couldn't be rendered.</p>\n")], route).toEqual([true, true]);
+        } finally { held.let.resolve(); }
+        // Files are still served, and the next thread renders.
+        expect((await get(entry, {}, AbortSignal.timeout(20000))).status, route).toBe(200);
+        const home = await page('/');
+        expect([home.status, /data-testid="value"[^>]*>([^<]*)</.exec(await home.text())?.[1]], route).toEqual([200, 'home']);
+        expect(child.exitCode, route).toBeNull();
+      }
+      // The checkpoint went with its thread.
+      const gone = await page(checkpoint);
+      expect([gone.status, await gone.text()]).toEqual([404, 'These answers are no longer kept; the page builds itself afresh.\n']);
+    });
+    for (const route of Object.keys(rejections)) expect(errors).toContain(`render /${route}: the render thread ended`);
+  }).finally(() => api.stop(true));
 }, 120000);
 
 test('build-time prerender succeeds without a CSS global for bound line-height, translate, scale and url() refs', async () => {
