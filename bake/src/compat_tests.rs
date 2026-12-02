@@ -1197,6 +1197,11 @@ fn a_bundle_needs_the_runtime_of_the_newest_option_it_names() {
     assert_eq!(needs(b"await acknowledgeShare(id)"), 21);
     // LLP 1133.000 §2 (#2380): per-process identity.
     assert_eq!(needs(b"exactProcess().id"), 22);
+    // #2759: encoding streams and disposal well-known symbols.
+    assert_eq!(needs(b"stream.pipeThrough(new TextDecoderStream())"), 23);
+    assert_eq!(needs(b"new TextEncoderStream()"), 23);
+    assert_eq!(needs(b"Symbol.dispose"), 23);
+    assert_eq!(needs(b"Symbol.asyncDispose"), 23);
     assert_eq!(
         needs(b"fetch(u, {exactStream: m, exactProtocols: names})"),
         12

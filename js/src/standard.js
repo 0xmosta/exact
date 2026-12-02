@@ -9,6 +9,15 @@
 (function (global) {
   'use strict';
   var toString = Object.prototype.toString, defineProperty = Object.defineProperty, keysOf = Object.keys;
+  // Explicit Resource Management well-known symbols (TC39 / ES2026) before hardening
+  // freezes `Symbol`, so libraries using `Symbol.dispose` / `Symbol.asyncDispose`
+  // (e.g. compiled `using` / `await using` helpers) match browser realms.
+  if (typeof Symbol.dispose !== 'symbol') {
+    defineProperty(Symbol, 'dispose', { value: Symbol('Symbol.dispose'), writable: false, enumerable: false, configurable: false });
+  }
+  if (typeof Symbol.asyncDispose !== 'symbol') {
+    defineProperty(Symbol, 'asyncDispose', { value: Symbol('Symbol.asyncDispose'), writable: false, enumerable: false, configurable: false });
+  }
   var NativeDate = global.Date, NativeMap = global.Map, NativeSet = global.Set, NativeRegExp = global.RegExp;
   var TypedArray = Object.getPrototypeOf(Uint8Array.prototype).constructor;
   function method(target, name, fn) {

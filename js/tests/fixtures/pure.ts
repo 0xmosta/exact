@@ -289,6 +289,19 @@ export function exercise(source: string): string {
     let thrown='';
     try{controller.signal.throwIfAborted();}catch(e){thrown=(e as DOMException).name;}
     const any=AbortSignal.any([new AbortController().signal,AbortSignal.abort('why')]);
+    const S=Symbol as unknown as Record<string,unknown>;
+    const disposeDesc=Object.getOwnPropertyDescriptor(Symbol,'dispose');
+    const asyncDisposeDesc=Object.getOwnPropertyDescriptor(Symbol,'asyncDispose');
+    // tRPC's compiled `await using` helper pattern: `Symbol.asyncDispose ??= Symbol()` then keyed cleanup lookup.
+    S.asyncDispose ??= Symbol();
+    const cleaned:Record<symbol,()=>string>={[S.asyncDispose as symbol]:()=>'cleaned'};
+    const disposable=[
+      typeof S.dispose, typeof S.asyncDispose,
+      Symbol.keyFor(S.dispose as symbol)===undefined, Symbol.keyFor(S.asyncDispose as symbol)===undefined,
+      disposeDesc?.writable, disposeDesc?.enumerable, disposeDesc?.configurable,
+      asyncDisposeDesc?.writable, asyncDisposeDesc?.enumerable, asyncDisposeDesc?.configurable,
+      cleaned[(S.asyncDispose || Symbol.for('Symbol.asyncDispose')) as symbol](),
+    ];
     return JSON.stringify({
       distinct:copy!==cyclic&&copy.shared!==shared, shared:copy.list[0]===copy.list[1]&&copy.list[0]===copy.shared&&copy.map.get('v')===copy.shared,
       cyclic:copy.self===copy, when:copy.when.getTime(), re:[copy.re.source,copy.re.flags], map:[...copy.map.values()].length, set:copy.set.has(copy.shared),
@@ -298,6 +311,7 @@ export function exercise(source: string): string {
       sorted:[[3,1,2].toSorted(),[3,1,2].toSorted((a,b)=>b-a),Array.prototype.toSorted.call({length:2,0:'b',1:'a'})],
       typed:[Array.from(new Int8Array([1,-2,3]).toReversed()),Array.from(new Int8Array([3,-2,1]).toSorted()),Array.from(new Int8Array([1,2,3]).with(-1,9))],
       newer:[[1,2,3].at(-1),[1,2,3].findLast(n=>n<3),Object.groupBy([1,2,3],n=>n%2?'odd':'even'),'a.b'.replaceAll('.','/'),typeof Promise.withResolvers],
+      disposable,
       ...steered(),
     });
   }

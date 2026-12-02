@@ -130,7 +130,47 @@ async function codecs() {
 }
 
 export async function streams(): Promise<string> {
-  return JSON.stringify({ order: await order(), pipes: await pipes(), codecs: await codecs(), bodies: await responseBodies() });
+  return JSON.stringify({ order: await order(), pipes: await pipes(), codecs: await codecs(), encoding: await encodingStreams(), bodies: await responseBodies() });
+}
+
+async function encodingStreams() {
+  const said = (f: () => unknown) => { try { f(); return 'ok'; } catch (e) { return errorName(e); } };
+  const tds = new TextDecoderStream();
+  const tdsOpts = new TextDecoderStream('utf-16le', { fatal: true, ignoreBOM: true });
+  const tes = new TextEncoderStream();
+  const meta = [
+    tds.encoding, tds.fatal, tds.ignoreBOM, Object.prototype.toString.call(tds),
+    tdsOpts.encoding, tdsOpts.fatal, tdsOpts.ignoreBOM,
+    tes.encoding, Object.prototype.toString.call(tes),
+    said(() => new TextDecoderStream('not-a-real-encoding')),
+  ];
+  // Multi-byte UTF-8 + BOM split across chunks, piped as JSONL (tRPC stream link pattern).
+  const raw = [new Uint8Array([0xef, 0xbb]), new Uint8Array([0xbf, 0x7b, 0x22, 0xf0, 0x9f]), new Uint8Array([0x98, 0x80, 0x22, 0x7d, 0x0a])];
+  const decoded: string[] = [];
+  for await (const s of new ReadableStream<Uint8Array>({ start(c) { raw.forEach(b => c.enqueue(b)); c.close(); } }).pipeThrough(new TextDecoderStream())) {
+    decoded.push(s);
+  }
+  // Fatal decoder rejects on truncated trailing bytes at flush.
+  const fatalStream = new TextDecoderStream('utf-8', { fatal: true });
+  const fw = fatalStream.writable.getWriter(), fr = fatalStream.readable.getReader();
+  const fatalReading = settles(fr.read());
+  const fatalWrite = await settles(fw.write(new Uint8Array([0xe2])));
+  const fatalClose = await settles(fw.close());
+  const fatalResult = [fatalWrite, fatalClose, await fatalReading];
+  // Non-BufferSource chunk rejects with TypeError.
+  const badTds = new TextDecoderStream();
+  const badRead = settles(badTds.readable.getReader().read());
+  const badWrite = [await settles(badTds.writable.getWriter().write('nope' as never)), await badRead];
+  // TextEncoderStream: split surrogate pair with an empty chunk between + trailing lone high surrogate on flush.
+  const encChunks: number[][] = [];
+  const encStream = new ReadableStream<string>({ start(c) { c.enqueue('a\uD83D'); c.enqueue(''); c.enqueue('\uDE00\uD83D'); c.close(); } })
+    .pipeThrough(new TextEncoderStream());
+  for await (const b of encStream) encChunks.push(Array.from(b));
+  // Symbol chunk rejects with TypeError.
+  const badTes = new TextEncoderStream();
+  const badTesRead = settles(badTes.readable.getReader().read());
+  const badTesWrite = [await settles(badTes.writable.getWriter().write(Symbol('x') as never)), await badTesRead];
+  return { meta, decoded: decoded.join(''), fatalResult, badWrite, encChunks, badTesWrite };
 }
 
 async function responseBodies() {

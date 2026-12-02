@@ -20,6 +20,14 @@
   var door = global.__exact_bytes, keep = global.__exact_key;
   var defineProperty = Object.defineProperty, PromiseC = Promise, then = Promise.prototype.then;
   var typedName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
+  var NativeTextDecoder = global.TextDecoder, NativeTextEncoder = global.TextEncoder;
+  var tdDecode = NativeTextDecoder && NativeTextDecoder.prototype.decode;
+  var tdEncoding = NativeTextDecoder && Object.getOwnPropertyDescriptor(NativeTextDecoder.prototype, "encoding");
+  var tdFatal = NativeTextDecoder && Object.getOwnPropertyDescriptor(NativeTextDecoder.prototype, "fatal");
+  var tdIgnoreBOM = NativeTextDecoder && Object.getOwnPropertyDescriptor(NativeTextDecoder.prototype, "ignoreBOM");
+  var teEncode = NativeTextEncoder && NativeTextEncoder.prototype.encode;
+  var stringConcat = String.prototype.concat;
+  function tdProp(d, desc, name) { return desc && desc.get ? desc.get.call(d) : d[name]; }
   var readables = new WeakSet();
   function noop() {}
   function resolved(v) { return PromiseC.resolve(v); }
@@ -979,6 +987,83 @@
     tag(C, name);
   });
 
+  // --- Encoding Streams (WHATWG Encoding §6) ----------------------------------
+  function TextDecoderStream(label, options) {
+    if (!(this instanceof TextDecoderStream)) throw new TypeError("Constructor requires 'new'");
+    var decoder = arguments.length === 0 ? new NativeTextDecoder()
+      : arguments.length === 1 ? new NativeTextDecoder(label)
+      : new NativeTextDecoder(label, options);
+    var s = Object.create(TransformStream.prototype);
+    initializeTransformStream(s, resolved(undefined), 1, function () { return 1; }, 0, function () { return 1; });
+    var c = Object.create(TransformStreamDefaultController.prototype);
+    setUpTransformController(s, c, function (chunk) {
+      try {
+        if (!(chunk instanceof ArrayBuffer) && !(ArrayBuffer.isView(chunk) && chunk.buffer instanceof ArrayBuffer)) {
+          throw new TypeError("TextDecoderStream: a chunk must be an ArrayBuffer or an ArrayBufferView");
+        }
+        var out = tdDecode.call(decoder, chunk, { stream: true });
+        if (out.length) transformEnqueue(c, out);
+        return resolved();
+      } catch (e) { return rejected(e); }
+    }, function () {
+      try {
+        var out = tdDecode.call(decoder);
+        if (out.length) transformEnqueue(c, out);
+        return resolved();
+      } catch (e) { return rejected(e); }
+    });
+    defineProperty(this, "_decoder", { value: decoder });
+    defineProperty(this, "_transform", { value: s });
+  }
+  getters(TextDecoderStream.prototype, {
+    encoding: function () { brand(this, TextDecoderStream, "TextDecoderStream"); return tdProp(this._decoder, tdEncoding, "encoding"); },
+    fatal: function () { brand(this, TextDecoderStream, "TextDecoderStream"); return tdProp(this._decoder, tdFatal, "fatal"); },
+    ignoreBOM: function () { brand(this, TextDecoderStream, "TextDecoderStream"); return tdProp(this._decoder, tdIgnoreBOM, "ignoreBOM"); },
+    readable: function () { brand(this, TextDecoderStream, "TextDecoderStream"); return this._transform._readable; },
+    writable: function () { brand(this, TextDecoderStream, "TextDecoderStream"); return this._transform._writable; },
+  });
+  tag(TextDecoderStream, "TextDecoderStream");
+
+  function TextEncoderStream() {
+    if (!(this instanceof TextEncoderStream)) throw new TypeError("Constructor requires 'new'");
+    var encoder = new NativeTextEncoder(), pending = null;
+    var s = Object.create(TransformStream.prototype);
+    initializeTransformStream(s, resolved(undefined), 1, function () { return 1; }, 0, function () { return 1; });
+    var c = Object.create(TransformStreamDefaultController.prototype);
+    setUpTransformController(s, c, function (chunk) {
+      try {
+        var input = stringConcat.call("", chunk);
+        if (!input.length) return resolved();
+        if (pending !== null) { input = pending + input; pending = null; }
+        var last = input.charCodeAt(input.length - 1);
+        if (last >= 0xD800 && last <= 0xDBFF) {
+          pending = input.charAt(input.length - 1);
+          input = input.slice(0, -1);
+        }
+        if (input.length) {
+          var bytes = teEncode.call(encoder, input);
+          if (bytes.byteLength) transformEnqueue(c, bytes);
+        }
+        return resolved();
+      } catch (e) { return rejected(e); }
+    }, function () {
+      try {
+        if (pending !== null) {
+          pending = null;
+          transformEnqueue(c, new Uint8Array([0xEF, 0xBF, 0xBD]));
+        }
+        return resolved();
+      } catch (e) { return rejected(e); }
+    });
+    defineProperty(this, "_transform", { value: s });
+  }
+  getters(TextEncoderStream.prototype, {
+    encoding: function () { brand(this, TextEncoderStream, "TextEncoderStream"); return "utf-8"; },
+    readable: function () { brand(this, TextEncoderStream, "TextEncoderStream"); return this._transform._readable; },
+    writable: function () { brand(this, TextEncoderStream, "TextEncoderStream"); return this._transform._writable; },
+  });
+  tag(TextEncoderStream, "TextEncoderStream");
+
   // Fetch's stream-body operations for binary.js, which takes and deletes this
   // handoff. Browser realms use their native Response for the same operations.
   function StreamBody(stream) {
@@ -1033,7 +1118,8 @@
     ["WritableStreamDefaultWriter", WritableStreamDefaultWriter], ["WritableStreamDefaultController", WritableStreamDefaultController],
     ["TransformStream", TransformStream], ["TransformStreamDefaultController", TransformStreamDefaultController],
     ["CountQueuingStrategy", CountQueuingStrategy], ["ByteLengthQueuingStrategy", ByteLengthQueuingStrategy],
-    ["DecompressionStream", DecompressionStream], ["CompressionStream", CompressionStream]].forEach(function (pair) {
+    ["DecompressionStream", DecompressionStream], ["CompressionStream", CompressionStream],
+    ["TextDecoderStream", TextDecoderStream], ["TextEncoderStream", TextEncoderStream]].forEach(function (pair) {
     defineProperty(global, pair[0], { value: pair[1], writable: true, configurable: true });
   });
 })(globalThis);
