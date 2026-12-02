@@ -27,7 +27,7 @@ final class TabsIOSTests: XCTestCase {
     override func tearDown() {
         for session in sessions { session.destroy() }
         sessions = []
-        if turned { turn(.portrait) }
+        if turned { XCTAssertNoThrow(try turn(landscape: false)) }
         window?.isHidden = true
         window = nil
         UIView.setAnimationsEnabled(animationsWereEnabled)
@@ -79,10 +79,24 @@ final class TabsIOSTests: XCTestCase {
         return (stack?.stackRoutes.last as? RouteController)?.node.props["testId"]
     }
 
-    private func turn(_ orientation: UIInterfaceOrientationMask) {
-        guard let scene = window?.windowScene ?? UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation))
-        spin(1)
+    /// Turns the device through the XCTest touch runner, as a person turns it, and waits for the scene to follow.
+    /// The scene cannot ask for the turn itself: an iPad's windows resize, and there UIKit refuses
+    /// `requestGeometryUpdate` ("The current windowing mode does not allow for programmatic changes to interface
+    /// orientation"). The touch run's tests share the simulator, so `tearDown` turns it upright again, also after
+    /// a turn that failed part of the way.
+    private func turn(landscape: Bool) throws {
+        let touch = try TouchRunner(self)
+        defer { touch.connection.cancel() }
+        // The device's landscapeLeft is the interface's landscapeRight
+        let (device, interface): (String, UIInterfaceOrientation) = landscape ? ("landscapeLeft", .landscapeRight) : ("portrait", .portrait)
+        turned = true
+        let reply = try touch.ask(["op": "orientation", "to": device])
+        XCTAssertEqual(reply["device"] as? String, device, "the device's orientation")
+        let scene = try XCTUnwrap(hostedWindowScene(), "no scene to turn")
+        let now = { scene.effectiveGeometry.interfaceOrientation }
+        waitFor("the scene turns with the device", facts: { "its orientation \(now().rawValue), asked \(interface.rawValue)" }) { now() == interface }
+        guard now() == interface else { throw XCTestError(.timeoutWhileWaiting) }
+        turned = landscape
     }
 
     /// LLP 1141.002 D1, D2: the tab that says `rel="search"` is a
@@ -189,11 +203,10 @@ final class TabsIOSTests: XCTestCase {
     func testAnIPadShowsTheUnsaidTabBarAsASidebar() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab is iOS 18") }
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the sidebar is an iPad's") }
-        guard UIApplication.shared.connectedScenes.contains(where: { $0 is UIWindowScene }) else {
-            throw missing("scene", "the iPad sidebar needs a window with the scene's regular width")
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "the iPad turned to landscape, where the sidebar lies beside the route")
         }
-        turned = true
-        turn(.landscapeRight)
+        try turn(landscape: true)
         let session = try fixture("EXACT_SEARCH_TABS_PLAN")
         let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
         XCTAssertEqual(tabs.mode, .tabSidebar)
@@ -279,8 +292,10 @@ final class TabsIOSTests: XCTestCase {
 
     func testAnIndependentSafeAreaCanBeWiderThanTheIPadSidebar() throws {
         guard #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad tab sidebar needs iOS 18") }
-        turned = true
-        turn(.landscapeRight)
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "the iPad turned to landscape, where the sidebar lies beside the route")
+        }
+        try turn(landscape: true)
         let session = try fixture("EXACT_SEARCH_TABS_PLAN")
         let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
         tabs.sidebar.isHidden = false
