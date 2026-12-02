@@ -111,22 +111,38 @@ fn four_times_the_uses_compile_in_about_four_times_as_long() {
     );
 }
 
-// The CLI runs clock advice outside the compilation timed above.
-fn clock_advice_growth(declarations: usize, source: impl Fn(usize) -> String) {
-    let small_file = contract_syntax::parse(&source(declarations)).unwrap();
-    let large_file = contract_syntax::parse(&source(declarations * 4)).unwrap();
-    let (mut small, mut large) = (Duration::MAX, Duration::MAX);
-    for _ in 0..3 {
-        for (file, best) in [(&small_file, &mut small), (&large_file, &mut large)] {
-            let start = cpu();
+// The CLI runs clock advice outside the compilation timed above. `passes` is
+// how many passes over the large file one timing takes, so that it lasts
+// about a millisecond.
+fn clock_advice_growth(declarations: usize, passes: usize, source: impl Fn(usize) -> String) {
+    let small = contract_syntax::parse(&source(declarations)).unwrap();
+    let large = contract_syntax::parse(&source(declarations * 4)).unwrap();
+    let timed = |file: &contract_syntax::File, passes: usize| {
+        let start = cpu();
+        for _ in 0..passes {
             let warnings = contract_analyze::resource_clock_warnings(file);
-            *best = (*best).min(cpu() - start);
             assert!(warnings.is_empty(), "{warnings:?}");
         }
-    }
-    let ratio = large.as_secs_f64() / small.as_secs_f64();
+        (cpu() - start).as_secs_f64()
+    };
+    // A busy machine raises the CPU time the same work takes (a thread
+    // sharing its core with another runs at about two thirds the speed), and
+    // the least of a few timings finds a quiet moment for a short pass more
+    // often than for a long one: that ratio ranged from 3.3x to 6.8x under
+    // load. So each round times four passes over the small file for each one
+    // over the large, back to back: the two timings take as long as each
+    // other while growth is linear, and so meet the same machine. The test
+    // takes the median round: 4.0x to 4.9x under that load.
+    let mut ratios: Vec<f64> = (0..9)
+        .map(|_| {
+            let small = timed(&small, 4 * passes);
+            4.0 * timed(&large, passes) / small
+        })
+        .collect();
+    ratios.sort_by(f64::total_cmp);
+    let ratio = ratios[ratios.len() / 2];
     eprintln!(
-        "clock advice: {declarations} declarations {small:?}, {} {large:?}: {ratio:.1}x",
+        "clock advice: {declarations} declarations to {}: {ratio:.1}x",
         declarations * 4
     );
     // Leave room for ordered-map lookups, but reject quadratic growth.
@@ -138,7 +154,7 @@ fn clock_advice_growth(declarations: usize, source: impl Fn(usize) -> String) {
 
 #[test]
 fn resource_clock_advice_grows_with_functions() {
-    clock_advice_growth(50, |count| {
+    clock_advice_growth(50, 8, |count| {
         let mut source = String::new();
         for i in 0..count {
             source.push_str(&format!("fn f{i}(x: number): number = x + {i}\n"));
@@ -150,7 +166,7 @@ fn resource_clock_advice_grows_with_functions() {
 
 #[test]
 fn resource_clock_advice_grows_with_derives() {
-    clock_advice_growth(300, |count| {
+    clock_advice_growth(300, 1, |count| {
         let mut source = String::from("component App\n  state s = 0\n");
         for i in 0..count {
             source.push_str(&format!("  derive d{i} = s + {i}\n"));
