@@ -9,6 +9,7 @@ import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 // which neutral-look.test.mjs holds; LLP 1116 D1's reads neither, and its menu stays where the user agent
 // puts a popover). The page's stylesheet is a default build's (look.mjs).
 import { expect } from 'bun:test';
+import { createServer } from 'node:http';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { withLook } from '../look.mjs';
 import { engineTests } from '../../../scripts/coverage.mjs';
@@ -249,4 +250,50 @@ engineTest.chromium('a role="menu" popover flips up in a narrow viewport and scr
     const tallInvoker = await measure(30, 240, 'inv', 0, 620);
     expect(tallInvoker).toMatchObject({ inViewport: true, scrollable: true, lastVisible: true });
   } finally { await browser.close(); }
+}, 30000);
+
+// WebKit holds a document's first paint until `load` while an element it does not render has
+// `position-try-fallbacks`, so the look gives a closed popover none (neutral.css). The page is served, since a paint
+// entry needs a navigation, and its image is held until the paint has been looked for.
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+engineTest.webkit('webkit: a page with a closed popover paints before its last image arrives, and the popover flips once open', async () => {
+  let release;
+  const held = new Promise((done) => { release = done; });
+  const html = `<!doctype html><style>${withLook(read('../index.html')).match(/<style>([\s\S]*?)<\/style>/)[1]}</style>
+    <div id="exact-root"><button id="invoker" popovertarget="menu" style="position:fixed;left:20px;bottom:20px">Menu</button>
+      <div popover="auto" role="menu" id="menu" style="position-try-fallbacks:flip-block"><button type="button">Rename</button></div>
+      <div data-exact-text>Home</div><img src="/photo.png" width="200" height="100"></div>`;
+  const server = createServer(async (request, response) => {
+    if (request.url !== '/photo.png') return void response.writeHead(200, { 'content-type': 'text/html' }).end(html);
+    await held;
+    response.writeHead(200, { 'content-type': 'image/png' }).end(PIXEL);
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const browser = await suiteBrowser('webkit');
+  try {
+    const tab = await browser.newPage({ viewport: { width: 600, height: 400 } });
+    await tab.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'commit' });
+    // Polled on a timer, which needs no frame.
+    const painted = await tab.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0, null, { polling: 50, timeout: 20000 }).then(() => true, () => false);
+    const loaded = await tab.evaluate(() => document.readyState === 'complete');
+    release();
+    expect([painted, loaded]).toEqual([true, false]);
+    // Closed, the menu has no fallback, its author's included; open, it has them and opens above an invoker at the foot.
+    const fallbacks = () => tab.evaluate(() => getComputedStyle(document.getElementById('menu')).positionTryFallbacks);
+    expect(await fallbacks()).toBe('none');
+    await tab.click('#invoker');
+    await tab.waitForFunction(() => document.getElementById('menu').matches(':popover-open'));
+    expect(await fallbacks()).toBe('flip-block');
+    const [menu, invoker] = await tab.evaluate(() => ['menu', 'invoker'].map((id) => document.getElementById(id).getBoundingClientRect().toJSON()));
+    expect(menu.bottom).toBeLessThanOrEqual(invoker.top);
+    // A sheet that shows a closed popover keeps fallbacks on it with its own `!important`.
+    await tab.addStyleTag({ content: '#menu:not(:popover-open) { position-try-fallbacks: flip-inline !important; }' });
+    await tab.keyboard.press('Escape');
+    await tab.waitForFunction(() => !document.getElementById('menu').matches(':popover-open'));
+    expect(await fallbacks()).toBe('flip-inline');
+  } finally {
+    release();
+    await browser.close();
+    server.close();
+  }
 }, 30000);

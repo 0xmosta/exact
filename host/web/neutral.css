@@ -530,6 +530,10 @@
     :where(#exact-root [popover][style*="--exact-context-x"][data-exact-popover-lower]) { position-try-fallbacks: --exact-context-start, --exact-context-up, --exact-context-up-start, --exact-context-up-clamp-x, --exact-context-clamp-bottom; }
     :where(#exact-root [popover][style*="--exact-inset-x"]) { margin-inline: 0; position-area: none; position-try-fallbacks: --exact-inset-start, --exact-inset-up, --exact-inset-up-start, --exact-inset-up-clamp-x, --exact-inset-clamp-bottom; }
     :where(#exact-root [popover][data-exact-inset-author]:is(:not([role="alertdialog"]), [data-exact-chooser])) { margin: 0; position-area: none; position-try-fallbacks: none; }
+    /* Closed, a popover has no fallback, its author's included: WebKit holds a document's first paint until `load`
+       while an element it does not render has one (measured in WebKit 27.2). A sheet that lays a closed popover out,
+       on hover or through a close transition, declares that popover's fallbacks there with `!important`. */
+    :where(#exact-root [popover]:not(:popover-open)) { position-try-fallbacks: none !important; }
   }
   #exact-root [data-exact-chooser]:not([popover="manual" i]) > button:not([data-exact-on~="press"]) { display: none !important; }
   :where(#exact-root [data-exact-chooser][aria-label])::before { content: attr(aria-label) / ""; display: block; padding: .25em .625em; color: var(--exact-secondary-label); font-size: smaller; }
