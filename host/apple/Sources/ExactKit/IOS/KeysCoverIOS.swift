@@ -315,7 +315,7 @@ final class KeysCover {
 #if os(iOS)
 
 /// The window UIKit draws the keys in, known by what UIKit says of it rather
-/// than by its class (LLP 1021 §5.4, measured on iOS 26.0 to 27.1): of the
+/// than by its class (LLP 1021 §5.4, measured on iOS 26.0 to 27.2): of the
 /// windows no scene lists in its `windows`, the one that alone became visible
 /// shortly before the keyboard's local show and holds the frame it gives. It
 /// stays known while it stays visible (UIKit may keep it up, empty, while the
@@ -330,10 +330,11 @@ enum KeyboardWindow {
     /// The keys' frame the keyboard last gave, in screen points, and whether it has shown there.
     nonisolated(unsafe) private static var end: CGRect?
     nonisolated(unsafe) private static var settled = false
-    /// The windows no scene lists that became visible since the keyboard last showed or hid.
+    /// The windows no scene lists that became visible since the keyboard last showed or began to hide.
     nonisolated(unsafe) private static var pending: [Seen] = []
     nonisolated(unsafe) private static var watching: [NSObjectProtocol] = []
-    /// How long before its show the keys' window becomes visible, at most: measured at 20 to 100 ms.
+    /// How long before its show the keys' window becomes visible, at most: measured at 11 to 106 ms on iOS 26.5 and
+    /// 60 to 278 ms on iOS 27.2, on simulators of a Mac under load.
     private static let lead: CFTimeInterval = 0.5
 
     static func watch() {
@@ -361,7 +362,10 @@ enum KeyboardWindow {
                 if let frame = local(note), frame == end { settled = true }
             },
             center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { _ in hide() },
-            center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in hide() },
+            // A hide's end keeps the windows seen while it ran. When a field takes the keys as they hide, iOS 26.5
+            // hides their window, shows it again, ends the hide and only then says the keys show (iOS 27.2 keeps the
+            // window up): dropped here, the window stays unknown while it stays visible
+            center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in (end, settled) = (nil, false) },
         ]
     }
 

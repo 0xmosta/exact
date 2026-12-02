@@ -255,6 +255,8 @@ final class KeysCoverIOSTests: XCTestCase {
             p.menus.invoke(try XCTUnwrap(p.views[5]))
             let layer = try XCTUnwrap(p.menus.agentOpen["card"]?.layer), pop = try XCTUnwrap(p.views[3])
             XCTAssertTrue(layer.keysSpent, "decided without the keys")
+            // The guide is down as the hide begins, so the keys still hide here: iOS 26.5 hides their window and shows
+            // it again before it ends the hide
             XCTAssertTrue(field.becomeFirstResponder())
             waitFor("the keys are up again", cap: 15) { sampler.sample.map { $0.docked && $0.frame == up.frame } ?? false }
             waitFor("their window is known again", cap: 5) { KeyboardWindow.showing(up.frame, over: window) != nil }
