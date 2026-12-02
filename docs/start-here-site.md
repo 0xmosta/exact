@@ -166,7 +166,8 @@ Each is refused at build, with the remedy; write the remedy the first time.
 |`border-collapse`|`border-spacing=0` on the `table`, and a `border-bottom` on each cell|
 |`display="inline"`, `inline-block`|leave `display` off inside a `row`, whose items are as wide as their content; in block flow, put the box in a `row`. A `text` inside a `text` is a run of its line|
 |`display="inline-flex"`|`display="flex"`, as an item of a `row` to size it to its content|
-|`list-style`, `display="list-item"`|no marker is drawn: a bullet is a `text "•"` before the item's text in a row|
+|`display="list-item"`|`li` in a `ul` (bullets) or an `ol` (numbers), which draws the marker; `list-style-type` on the list or an item chooses it (`none`, `disc`, `circle`, `square`, `decimal`)|
+|`list-style-position`, `list-style="disc inside"`|leave the position off: a marker is drawn outside its item|
 |`background="…"`|`background-color` (and `background-image`)|
 |`width="100%"` with padding|it overflows, as in CSS: drop the width; a `flex=1` field takes `min-width=0`|
 

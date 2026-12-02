@@ -849,7 +849,8 @@ fn lint_components(
                                     errors.push(LowerError {
                                         id: "lower-media-attr",
                                         message: format!(
-                                            "`{name}` cannot be used inside `@media {query}`: `@media` sets CSS style properties only"
+                                            "`{name}` cannot be used inside `@media {query}`: `@media` sets CSS style properties only{}",
+                                            css_hint(name).unwrap_or_default()
                                         ),
                                         span: a.span,
                                     });
@@ -1004,6 +1005,10 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
              `border-bottom` on each cell draws a rule between rows"
                 .into(),
         ),
+        "list-style-position" => Some(format!(
+            "; leave it off: {}",
+            crate::edits::MARKER_POSITION
+        )),
         _ => None,
     }
 }

@@ -576,8 +576,9 @@ fn lower_body(
                     l.errors.push(LowerError {
                         id: "lower-media-attr",
                         message: format!(
-                            "`{row}` cannot be used inside `@media {query}` in `style {}`: `@media` sets CSS style properties only",
-                            s.name
+                            "`{row}` cannot be used inside `@media {query}` in `style {}`: `@media` sets CSS style properties only{}",
+                            s.name,
+                            lint::css_hint(row).unwrap_or_default()
                         ),
                         span: a.span,
                     });
@@ -613,7 +614,7 @@ fn lower_body(
                         .then(|| "; the press's opacity is `opacity` in an `:active` part (LLP 1121 D8)".to_string())
                         .or_else(|| fields::part_hint(&a.name))
                         .or_else(|| route_parts::hint(&a.name))
-                        .or_else(|| lint::css_hint(&a.name))
+                        .or_else(|| lint::css_hint(name))
                         .or_else(|| tags::renamed(&a.name).map(|n| {
                             if n.starts_with(":active ") { lint::active_migration_hint(&a.name, n) }
                             else { format!("; `{}` is spelled `{n}` here", a.name) }

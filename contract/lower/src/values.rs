@@ -715,9 +715,9 @@ fn style_value(
                             Expr::Str(t, _) if rows == [StyleId::PressHaptic] && matches!(t.as_str(), "success" | "warning" | "error") => {
                                 Some(format!("; \"{t}\" is an outcome, which a press has not had at touch-down: play it from the action that has it, `haptic(\"{t}\")`"))
                             }
-                            Expr::Str(t, _) => {
+                            Expr::Str(t, _) => edits::list_style_hint(&a.name, t).or_else(|| {
                                 edits::role_hint(t, false).map(|e| format!("; {}", e.clause()))
-                            }
+                            }),
                             _ => None,
                         };
                         return err(

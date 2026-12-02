@@ -204,10 +204,13 @@ const CASES: &[Case] = &[
         fixed: &[("", "row gap=4\n  text \"Fire\" padding=\"0 8px\"")],
     },
     Case {
-        wrote: ("", "view role=\"list\"\n  text role=\"listitem\" display=\"list-item\" \"a\""),
+        wrote: ("", "view role=\"list\"\n  text role=\"listitem\" display=\"list-item\" list-style-type=\"circle\" \"a\""),
         id: "lower-attr-value",
-        leads: "`display=\"list-item\"` is not a `display` here",
-        fixed: &[("", "view role=\"list\"\n  row role=\"listitem\" gap=4\n    text \"•\"\n    text \"a\"")],
+        leads: "`display=\"list-item\"` is not a `display` here (block, flex, grid or none): a list item is an `li` in a `ul` (bullets) or an `ol` (numbers), which draws its marker: write those tags and leave `display` off; `list-style-type` on the list or an item chooses the marker",
+        fixed: &[
+            ("", "ul list-style-type=\"circle\"\n  li \"a\""),
+            ("", "ol\n  li \"a\" list-style-type=\"circle\""),
+        ],
     },
 ];
 
@@ -248,6 +251,36 @@ fn list_style_resets_reach_list_items_through_a_class_or_a_longhand() {
     let reset = compile("", " list-style-type=\"none\"");
     assert_eq!(compile("\n  list-style=\"none\"", ""), reset);
     assert_ne!(compile("", ""), reset);
+}
+
+/// CSS Lists 3 §3.3: a marker's position is refused with where a marker is drawn, as its
+/// longhand and in the shorthand, on an element and in a `style`, a state part or `@media`.
+#[test]
+fn a_marker_position_is_refused_with_where_a_marker_is_drawn() {
+    const INSIDE: &str = "list-style-position=\"inside\"";
+    let media = format!("@media (min-width: 600px)\n    {INSIDE}");
+    let hover = format!(":hover\n    {INSIDE}");
+    for (style, list) in [
+        ("", format!("ul {INSIDE}")),
+        ("", format!("ul\n  {media}")),
+        (INSIDE, "ul class=Dots".into()),
+        (&*media, "ul class=Dots".into()),
+        (&*hover, "ul class=Dots".into()),
+        ("", "ul list-style=\"square Inside\"".into()),
+        ("", "ul list-style=(on ? \"outside\" : \"none\")".into()),
+    ] {
+        let style = match style {
+            "" => String::new(),
+            rows => format!("style Dots\n  {rows}\n\n"),
+        };
+        let source = style + &app("", &format!("{list}\n  li \"a\""));
+        let message = contract::compile(&source).unwrap_err().message;
+        assert!(
+            message.contains("a marker is drawn outside its item"),
+            "{message}\n{source}"
+        );
+    }
+    contract::compile(&app("", "ul list-style=\"square\"\n  li \"a\"")).unwrap();
 }
 
 /// A message that names an edit never edits what is not wrong: a role that is

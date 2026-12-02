@@ -493,6 +493,7 @@ pub fn open_set(name: &str) -> Option<&'static str> {
         Some(DATA_NOTE)
     } else if crate::native::is_module_tag(name)
         && crate::lint::fragmentation(name).is_none()
+        && crate::lint::css_hint(name).is_none()
         // An `aria-*` name is an attribute ARIA has or does not, never a module.
         && !name.starts_with("aria-")
     {

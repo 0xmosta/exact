@@ -2765,8 +2765,11 @@ Content pages can use `p`, `strong`, `em`, `blockquote`, `ul`, `ol` and `li`.
 The web emits the corresponding HTML elements in the built page and when the
 app updates it. A paragraph holds a string or text runs. Lists hold `li`
 elements, including items from a keyed `for`. Write `li "First"` for a simple
-item, or nest paragraphs and another list inside it. Use `list` for a scrolling
-app list. Tables and description lists also emit their HTML elements.
+item, or nest paragraphs and another list inside it. On a graphical host a
+`ul` draws a bullet outside each item and an `ol` its number; `list-style-type`
+on the list or an item chooses the marker (`none`, `disc`, `circle`, `square`,
+`decimal`). Use `list` for a scrolling app list. Tables and description lists
+also emit their HTML elements.
 
 Contract spells a few HTML names differently. Write `view` for a plain
 `div`, or `column` and `row` for flex layout. A plain `text` becomes a

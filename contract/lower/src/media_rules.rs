@@ -67,7 +67,8 @@ pub(crate) fn extract(
             return err(
                 "lower-media-attr",
                 format!(
-                    "`{prop}` cannot be used inside `@media {query_str}`: `@media` sets CSS style properties only"
+                    "`{prop}` cannot be used inside `@media {query_str}`: `@media` sets CSS style properties only{}",
+                    crate::lint::css_hint(prop).unwrap_or_default()
                 ),
                 a.span,
             );
