@@ -2398,7 +2398,12 @@ A press that reaches an invoker (`commandfor`, `popovertarget`) behind a
 modal dialog runs its `press` handler, and opens or closes its target only
 where the target is inside the modal's subtree; a target the modal makes
 inert stays as it is, as a `contextPopover` on an ancestor behind the modal
-opens no menu.
+opens no menu. While a modal `dialog` is open, every sibling outside it stays
+inert even when a `popover="manual"` paints above the backdrop; an app that
+wants a persistent toast or player usable beside a dimmed scrim uses a
+non-modal `dialog` (`show()`) or popover with an authored `inert` on the
+background region, leaving the dialog and persistent layer outside the inert
+subtree (without setting `aria-modal="true"` on the scrim).
 
 On the web, a modal `dialog` stays in the top layer while its
 `-exact-exit-animation` plays. Its `close` event and focus return follow the

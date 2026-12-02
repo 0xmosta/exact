@@ -688,8 +688,10 @@ and Spotlight's semantic index; `NSUserActivity` and Handoff; long-running
 intents; an App Intents extension; a structured `returns` through a face;
 entities that are not content-index entries; Android's App Actions built-in
 intents; the web's Launch Handler; Windows' and Linux's system search and
-Windows App Actions; a content index larger than 5,000 entries; and remote
-icons.
+Windows App Actions; a content index larger than 5,000 entries; remote
+icons; and automatically generated production agent tools for arbitrary UI
+controls (LLP 1111 D1: an app exposes only the root actions it declares with
+`tool`).
 
 **Standing rule (Charlie, 2026-11-24, "recs ok"; LLP 1133.023 D7a).**
 Host observations of a showing page run as the app's, including a warm
