@@ -411,6 +411,8 @@ public final class ExactSession {
     public internal(set) var drainingForQuit = false
     /// The view presenting this session, while one is mounted (D1).
     weak package var view: ExactView? { didSet { if view !== oldValue { natives.sessionViewChanged() } } }
+    /// A plan file's bytes (`EXACT_PLAN`) that the first boot takes in place of the baked plan.
+    package var launchPlan: Data?
     #if os(iOS) || os(tvOS)
     var systemDark = false
     var launchViewport: (plan: Data?, cover: Bool)?, launchWholeView: (plan: Data?, whole: Bool)?, launchPreboot: LaunchPreboot?
@@ -848,15 +850,14 @@ public final class ExactSession {
         presenter.onCommand = { [unowned self] name, args, source in pendingCommands.append((name, args, source)) }
     }
 
-    /// Boot the plan baked into the library (or `EXACT_PLAN`'s file, an
-    /// adapter's choice, through `boot(plan:)`) under a viewport.
-    @discardableResult
-    public func boot(size: CGSize) -> Batch { boot(size: size, fallbackSize: nil) }
-
     @discardableResult
     func boot(size: CGSize?, fallbackSize: (() -> CGSize)?) -> Batch {
         if booted, let plan = app.lastPlan { return reloadSelectedPlan(plan, size: size) }
         var size = size ?? presenter.viewportSize
+        if !booted, let plan = launchPlan {
+            launchPlan = nil
+            return boot(plan: plan, size: size)
+        }
         let t = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
         openStartLocation()

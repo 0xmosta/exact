@@ -132,8 +132,9 @@ func watchPlan() {
 /// The simulator carrier also waits for foreground eligibility, bounded by
 /// `Agent.awaitFront`.
 nonisolated(unsafe) var readySent = false
-/// A refused EXACT_PLAN: the view's first layout then boots the embedded
-/// plan, which clears the session's error, but the driver asked for this one.
+/// Why an `EXACT_PLAN` with its module was not installed: the view's first
+/// layout then boots the embedded plan, which leaves the session no error,
+/// but the driver asked for this one.
 nonisolated(unsafe) var planRefusal: String?
 func agentReady() {
     guard ExactEnv.agentCarried, !readySent, session.booted || session.bootError != nil else { return }
@@ -363,12 +364,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         watchPlan()
         // EXACT_PLAN=<file> boots that plan instead of the one baked into the
-        // library — any compiled contract, no rebuild (smokes, fixtures).
-        // The view boots the session at its first layout; a file plan is
-        // booted here first, at the screen's size the view will take (one
-        // with its module was installed as the launch generation instead).
+        // library — any compiled contract, no rebuild (smokes, fixtures). The
+        // view boots it at its first layout with the scene's geometry, as it
+        // boots the baked one (one with its module was installed as the launch
+        // generation instead).
         if !ExactIOS.session.booted, let path = environment["EXACT_PLAN"] ?? devPlanPath, !ExactDevelopmentPlan(path).hasModule, let bytes = FileManager.default.contents(atPath: path) {
-            planRefusal = ExactIOS.session.boot(plan: bytes, size: ws.coordinateSpace.bounds.inset(by: w.safeAreaInsets).size).error
+            ExactIOS.session.launchPlan = bytes
+            planRefusal = nil
         }
         let c = Controller()
         w.rootViewController = c

@@ -22,7 +22,7 @@ final class LaunchPreboot: @unchecked Sendable {
 
 extension ExactSession {
     private func launchViewportFlags() -> UInt32 {
-        let plan = app.lastPlan
+        let plan = launchPlan ?? app.lastPlan
         if let v = launchViewport, v.plan == plan, let w = launchWholeView, w.plan == plan {
             return (v.cover ? 1 : 0) | (w.whole ? 2 : 0)
         }
@@ -46,7 +46,7 @@ extension ExactSession {
     /// creates the initial window scene. Safe only when no launch URL,
     /// restoration state, or external plan overrides the baked start.
     package func startPreboot(size: CGSize, displayScale: Double, marksInputs: Bool) {
-        guard !booted, state != .destroyed, app.lastPlan == nil, launchPreboot == nil,
+        guard !booted, state != .destroyed, app.lastPlan == nil, launchPlan == nil, launchPreboot == nil,
               size.width > 0, size.height > 0 else { return }
         let started = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
@@ -100,6 +100,11 @@ extension ExactSession {
 #endif
 
 extension ExactSession {
+    /// Boot under a viewport: a plan file the adapter gave the session, else the
+    /// selected generation's plan, else the one baked into the library.
+    @discardableResult
+    public func boot(size: CGSize) -> Batch { boot(size: size, fallbackSize: nil) }
+
     /// The location of the visit beneath the route keyed `key` on its stack,
     /// nil for a stack's root (`Runtime.locationBeneath`). For the router's
     /// top it is what the batch that made it the top carried

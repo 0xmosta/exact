@@ -47,6 +47,9 @@ public final class ExactView: UIView {
     private var lastInsets = UIEdgeInsets.zero
     /// Whether the runner already received the scene geometry for this boot.
     private var primedGeometry = false
+    /// Whether the next fit tells the runner all this view reads, changed or not: a session already
+    /// running when the view was made (a scene that reconnects) holds what the view before it told.
+    private var needsGeometryReport: Bool
     /// The layout regions last told (LLP 1123 D10); `nil` until a booted
     /// runner has them.
     private var lastRegions: [CGFloat]?
@@ -122,6 +125,7 @@ public final class ExactView: UIView {
 
     public init(session: ExactSession) {
         self.session = session
+        needsGeometryReport = session.booted
         super.init(frame: .zero)
         // The launch screen's colour (the manifest's `background_color`) until the first
         // frame names the canvas; unset, the platform's (LLP 1115 D2).
@@ -725,8 +729,9 @@ public final class ExactView: UIView {
         if !session.booted {
             fitDisplay()
             // A refused boot is terminal (LLP 1031 D8): the session says why
-            // in `bootError`, and a layout does not ask again.
-            if case .failed = session.state { return }
+            // in `bootError`, and a layout does not ask again, until the
+            // session is given another launch plan.
+            if case .failed = session.state, session.launchPlan == nil { return }
             if boot, let pre = session.launchPreboot {
                 // Record the geometry the preboot laid out with; `fitSession()`
                 // immediately below reconciles any difference (regions, fold, resize).
@@ -772,31 +777,33 @@ public final class ExactView: UIView {
             })
             // The first batch made the roots: one that covers the screen is
             // framed to it now, before anything is drawn. A refused boot made
-            // none, and fitting it again would boot again, without end.
+            // none.
             if session.booted { fitSession() }
             return
         }
         // The window's size, the insets, the regions and the viewport in one
         // batch: after a boot under a tab bar all four change at once.
+        let reportAll = needsGeometryReport
+        needsGeometryReport = false
         var change = Runtime.ViewChange()
-        if screen != lastScreen {
+        if reportAll || screen != lastScreen {
             lastScreen = screen
             change.screen = .some(screen)
         }
-        if insets != lastInsets {
+        if reportAll || insets != lastInsets {
             lastInsets = insets
             presenter.insets = insets
             change.insets = (insets.top, insets.right, insets.bottom, insets.left)
         }
-        if regions ?? [] != lastRegions {
+        if reportAll || regions ?? [] != lastRegions {
             lastRegions = regions ?? []
             presenter.regions = regions
             change.regions = .some(regions)
         }
-        let resized = size != lastSize
+        let resized = reportAll || size != lastSize
         if resized { lastSize = size; change.size = size }
         // LLP 1039 D9: what the keys cover, a dialog sheet's editor's too.
-        if keyboardCovers != lastKeyboard {
+        if reportAll || keyboardCovers != lastKeyboard {
             lastKeyboard = keyboardCovers
             change.keyboard = lastKeyboard
         }
@@ -805,12 +812,12 @@ public final class ExactView: UIView {
         // a new posture or grid goes through `segments`. The kernel refuses
         // only rects off its grid, which this one, `lastFold`'s, never is.
         var keyed: ViewportFold?
-        if segments != lastFold, (segments.posture, segments.cols, segments.rows) == (lastFold.posture, lastFold.cols, lastFold.rows) {
+        if !reportAll, segments != lastFold, (segments.posture, segments.cols, segments.rows) == (lastFold.posture, lastFold.cols, lastFold.rows) {
             keyed = segments; lastFold = segments
         }
         // The first root is the runner's for its life (Contract admits the fit on no branch's root), and a new runner is told it again (`rebooted`)
         let fit = aspectFit.rectangle(for: self)
-        if fit != lastAspectFit {
+        if reportAll || fit != lastAspectFit {
             lastAspectFit = fit
             change.aspectFit = .some(fit)
         }
@@ -820,7 +827,7 @@ public final class ExactView: UIView {
         // Scale reports also lay out the native container, so size goes first.
         fitDisplay()
         if change.insets != nil || resized { session.natives.scopesChanged() }
-        if segments != lastFold {
+        if reportAll || segments != lastFold {
             lastFold = segments
             session.segments(segments)
         }
@@ -886,7 +893,8 @@ public final class ExactView: UIView {
 
     /// A replacement runner needs the current geometry (LLP 1078 D5).
     func rebooted() {
-        if !primedGeometry {
+        // A view that has told no runner anything tells this one everything at its next fit.
+        if !primedGeometry, !needsGeometryReport {
             if let screen = lastScreen { session.view(Runtime.ViewChange(screen: .some(screen))) }
             if lastInsets != .zero { session.insets(top: lastInsets.top, right: lastInsets.right, bottom: lastInsets.bottom, left: lastInsets.left) }
             lastRegions = nil
