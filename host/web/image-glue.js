@@ -61,13 +61,43 @@ const TYPES = { gif: 'image/gif', webp: 'image/webp' };
 globalThis.exact.holdImages = ({ root, now }) => {
   const held = new Map(); // img -> { src, frames?, clock?, shown, urls }
   const pending = new Set();
+  // Cross-origin hosts without CORS headers fail `fetch` while still rendering
+  // cleanly in `<img>` (#2900). Gate per origin so a page of many covers probes
+  // at most once and never spams `console.error` or leaks signed URLs.
+  const originCors = new Map(); // origin -> Promise<boolean>
+  const safeUrl = (url) => (url.protocol === 'http:' || url.protocol === 'https:' ? url.origin + url.pathname : url.protocol);
   const track = (img) => {
     const state = { src: img.src, shown: -1, urls: [] };
     held.set(img, state);
-    const ext = /\.(gif|webp)(?:[?#]|$)/i.exec(new URL(img.src, location.href).pathname)?.[1]?.toLowerCase();
+    let url;
+    try { url = new URL(img.src, location.href); } catch { return; }
+    const ext = /\.(gif|webp)(?:[?#]|$)/i.exec(url.pathname)?.[1]?.toLowerCase();
     if (!ext || typeof ImageDecoder === 'undefined') return;
+    const crossOrigin = (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== location.origin;
     const job = (async () => {
-      const bytes = await (await fetch(state.src)).arrayBuffer();
+      let res;
+      if (crossOrigin) {
+        const prior = originCors.get(url.origin);
+        if (prior) {
+          if (!(await prior)) return;
+          try { res = await fetch(state.src); } catch (e) { if (e instanceof TypeError) return; throw e; }
+        } else {
+          let markCors;
+          originCors.set(url.origin, new Promise((r) => { markCors = r; }));
+          try {
+            res = await fetch(state.src);
+            markCors(true);
+          } catch (e) {
+            markCors(false);
+            if (e instanceof TypeError) return;
+            throw e;
+          }
+        }
+      } else {
+        res = await fetch(state.src);
+      }
+      if (!res.ok) return;
+      const bytes = await res.arrayBuffer();
       const decoder = new ImageDecoder({ data: bytes, type: TYPES[ext] });
       await decoder.tracks.ready;
       const t = decoder.tracks.selectedTrack;
@@ -89,7 +119,7 @@ globalThis.exact.holdImages = ({ root, now }) => {
       state.frames = frames;
       state.clock = animationClock(schedule(ms, plays));
       await place(img, state);
-    })().catch((e) => console.error('exact: animated image', state.src, e)).finally(() => pending.delete(job));
+    })().catch((e) => console.error('exact: animated image', safeUrl(url), e)).finally(() => pending.delete(job));
     pending.add(job);
   };
   const visible = (img) => {
