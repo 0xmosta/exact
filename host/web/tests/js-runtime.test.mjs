@@ -599,10 +599,10 @@ test('a key handler stops and prevents its event while a view transition holds t
   globalThis.requestAnimationFrame = f => setTimeout(f, 0);
   globalThis.document = { getElementById: () => ({}) };
   try {
-    const { on, onKey, act, C, pr, pieces, useCommands } = await import(resolve(dir, 'rt.js'));
+    const { on, onKey, act, C, pr, pieces, useCommands, useShared } = await import(resolve(dir, 'rt.js'));
     const { preventDefault, stopPropagation } = await import(resolve(dir, 'commands.js'));
     useCommands({ preventDefault, stopPropagation });
-    pr({}); await pieces();
+    useShared(); pr({}); await pieces();
     const listeners = [];
     const el = { addEventListener: (type, f) => listeners.push([type, f]) };
     on(el, 'key', act(() => { C('preventDefault', []); C('stopPropagation', []); }), onKey);
