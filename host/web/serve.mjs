@@ -24,7 +24,7 @@ import { guardFlags } from '../../scripts/help.mjs';
 import { slashRelative, within } from '../../scripts/paths.mjs';
 
 import { INSTALL_FILES, INSTALL_PUBLIC, INSTALL_ROOT, installRoute, installNetworkPage } from '../../scripts/install-page.mjs';
-import { compressible, acceptedEncodings, bodyDigest, compressionCache, matchesETag } from './compression.mjs';
+import { compressible, acceptedEncodings, bodyDigest, byteRange, compressionCache, matchesETag } from './compression.mjs';
 import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile, treeNames } from './generations.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
 
@@ -1033,7 +1033,7 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
   let encoding = null;
   if (compressible(type)) {
     const accepted = acceptedEncodings(req.headers['accept-encoding']);
-    encoding = ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
+    encoding = byteRange(req) ? null : ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
     void compression.warm(digest, body);
   }
   const headers = { 'content-type': type, 'cache-control': r.immutable ? 'public, max-age=31536000, immutable' : 'no-cache', etag: `"${digest}${encoding ? `-${encoding}` : ''}"`,
@@ -1215,9 +1215,9 @@ export async function readWebRequest(dist, pathname, accept = '', admittedPlan =
 export function sendStaticBody(req, res, body, headers = {}, status = 200) {
   const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
   const size = bytes.length;
-  const range = status === 200 && req.method !== 'HEAD' && !req.headers['if-range'] && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  const range = status === 200 && byteRange(req);
   const common = { ...headers, 'accept-ranges': 'bytes' };
-  if (range && (range[1] || range[2])) {
+  if (range) {
     const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
     const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || end < start) {
@@ -1245,7 +1245,7 @@ export async function serveStatic(dist, req, res, listener, compression = null) 
   let encoding = null;
   if (compressed) {
     const accepted = acceptedEncodings(req.headers['accept-encoding']);
-    encoding = ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
+    encoding = byteRange(req) ? null : ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
     void compression.warm(digest, body);
   }
   const vary = [index && 'Accept', compressed && 'Accept-Encoding'].filter(Boolean).join(', ');

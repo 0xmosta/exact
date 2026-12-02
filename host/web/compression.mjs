@@ -56,6 +56,14 @@ export const matchesETag = (header, etag) => typeof header === 'string'
 /** Static author assets under `/assets/` and `/deck/` (not injected HTML documents) validate via ETag in dev. */
 export const isDevAsset = route => /^\/(assets|deck)\//.test(route) && !/\.html?$/i.test(route);
 
+/** The one byte range `req` asks for, as its match (first and last position, either empty), where a server here answers
+ * with it: a GET with no `If-Range` (RFC 9110 §14.2). A range counts the bytes of the representation sent, and a part of
+ * a compressed body is no part of the file, so that request is sent the unencoded one. */
+export function byteRange(req) {
+  const range = req.method !== 'HEAD' && !req.headers['if-range'] && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  return range && (range[1] || range[2]) ? range : null;
+}
+
 /** Serve a dev-server response: author assets get `ETag` + `Cache-Control: no-cache` with `304` on `If-None-Match`
  * (keeping `Range` and `HEAD` intact via `sendBody`); all other dev responses keep `Cache-Control: no-store`. */
 export function sendDevBody(req, res, route, body, headers, sendBody, status = 200) {

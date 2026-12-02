@@ -979,6 +979,12 @@ test('the production server sends warm bodies compressed, with validators', asyn
     const notes = await get(built, '/notes', { accept: 'text/markdown', 'accept-encoding': 'br' });
     assert.deepEqual([notes.headers['content-type'], notes.headers['content-encoding'], notes.headers.vary], [site['/notes.md'], 'br', 'Accept, Accept-Encoding']);
     for (const [path, type] of Object.entries(asIs)) assert.deepEqual(await sent(built, path), [type, undefined, undefined], path);
+    // A range counts the file's bytes: its request gets them unencoded, whatever encodings it accepts.
+    for (const server of [production, built]) {
+      const part = await get(server, '/robots.txt', { 'accept-encoding': 'br', range: 'bytes=1024-2047' });
+      assert.deepEqual([part.status, part.headers['content-encoding'], part.headers['content-range'], part.headers.vary], [206, undefined, `bytes 1024-2047/${text.length}`, 'Accept-Encoding']);
+      assert.deepEqual(part.body, text.subarray(1024, 2048));
+    }
     const gz = await get(production, '/glue.js', { 'accept-encoding': 'gzip, br;q=0' });
     assert.equal(gz.headers['content-encoding'], 'gzip'); assert.deepEqual(gunzipSync(gz.body), glue);
     const identity = await get(production, '/glue.js', { 'accept-encoding': 'identity' });
