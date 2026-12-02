@@ -518,6 +518,16 @@ final class UpdateRecorderIOSTests: XCTestCase {
         let scroll = UIScrollView(frame: root.bounds)
         scroll.contentSize = CGSize(width: 390, height: 3000)
         root.addSubview(scroll)
+        scroll.contentOffset.y = 500
+        window.layoutIfNeeded()
+        // On an iPhone 18 Pro simulator, whose window has a top safe area inset, UIKit gives the
+        // scroller a scroll edge effect (UIScrollEdgeEffect, iOS 26) with two backdrop layers of its
+        // own; on an iPhone Duo's, which has no such inset, it gives none. The inventory counts
+        // them, so the materials' backdrop layers are what the later read adds to this one.
+        func backdrops(_ inventory: [String: Any]) throws -> [Double] {
+            try XCTUnwrap((inventory["private"] as? [String: Any])?["backdrop"] as? [Double], "a development build tells a backdrop layer")
+        }
+        let scrollerBackdrops = try backdrops(FrameSampler.renderInventory(in: window, scroller: scroll))
         let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
         blur.frame = CGRect(x: 0, y: 1200, width: 390, height: 80)
         scroll.addSubview(blur)
@@ -540,7 +550,6 @@ final class UpdateRecorderIOSTests: XCTestCase {
         let bar = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
         bar.frame = CGRect(x: 0, y: 760, width: 390, height: 84)
         root.addSubview(bar)
-        scroll.contentOffset.y = 500
         window.layoutIfNeeded()
         let inventory = FrameSampler.renderInventory(in: window, scroller: scroll)
         let rows = try XCTUnwrap(inventory["rows"] as? [[Any]])
@@ -561,7 +570,7 @@ final class UpdateRecorderIOSTests: XCTestCase {
         XCTAssertEqual(features["corner"]?.first, 1)
         let materialPixels = ((390 * 80 + 390 * 84) * scale * scale).rounded()
         XCTAssertEqual(features["material"], [2, materialPixels], "the two materials, each once")
-        XCTAssertEqual((inventory["private"] as? [String: Any])?["backdrop"] as? [Double], [2, materialPixels], "each material's backdrop layer")
+        XCTAssertEqual(zip(try backdrops(inventory), scrollerBackdrops).map { $0 - $1 }, [2, materialPixels], "each material's backdrop layer, over the scroller's own")
         let mounted = try XCTUnwrap(inventory["mounted"] as? Int), layers = try XCTUnwrap(inventory["layers"] as? Int)
         XCTAssertGreaterThan(mounted, layers, "the shadow above the port is mounted and shows nothing")
         XCTAssertGreaterThan(layers, 5)
