@@ -17,19 +17,40 @@ struct BarDotFace: Equatable {
 
     init?(_ button: NodeView) {
         guard button.kind == "button", let presenter = button.presenter else { return nil }
-        let children = presenter.flats.children(of: button.id) ?? button.childNodes.map(\.id)
-        let shown = children.filter { id in
-            guard let style = presenter.flats.leaves[id]?.style ?? presenter.views[id]?.style else { return false }
-            return style["display"]?.string != "none" && !cssVisibilityHides(style)
+        func children(of id: UInt32) -> [UInt32] {
+            presenter.flats.children(of: id) ?? presenter.views[id]?.childNodes.map(\.id) ?? []
         }
-        guard shown.count == 1, let id = shown.first else { return nil }
-        let leaf = presenter.flats.leaves[id], node = presenter.views[id]
-        guard (presenter.flats.children(of: id) ?? node?.childNodes.map(\.id) ?? []).isEmpty,
-              let style = leaf?.style ?? node?.style, leaf != nil || node?.kind == "view",
+        var dot: (style: NodeStyle, host: NodeView, left: CGFloat, right: CGFloat, opacity: CGFloat)?
+        func walk(_ id: UInt32, host: NodeView, left: CGFloat, right: CGFloat, opacity: CGFloat) -> Bool {
+            let leaf = presenter.flats.leaves[id], node = presenter.views[id]
+            guard let style = leaf?.style ?? node?.style, style["display"]?.string != "none" else { return true }
+            let kids = children(of: id), shown = !cssVisibilityHides(style)
+            let owner = node ?? host
+            let alpha = opacity * (leaf.map { CGFloat($0.opacity) } ?? node?.alpha ?? 1)
+            guard alpha > 0 else { return true } // nothing in it paints
+            if kids.isEmpty {
+                guard shown else { return true }
+                guard dot == nil, leaf != nil || node?.kind == "view" else { return false }
+                dot = (style, owner, left, right, alpha)
+                return true
+            }
+            // The dot may be inside boxes that hold only it (a `row` around it). One that paints a fill is no
+            // such box: an image of the dot alone would drop the fill. A hidden box paints none, and a
+            // descendant of it that computes `visible` still paints (CSS 2.2 §11.2).
+            guard !shown || leaf != nil || node?.kind == "view" else { return false }
+            let fills = style["background_image"] != nil || style["background_color"].map { fill in
+                (fill.channels(dark: owner.drawsDark, contrast: owner.drawsHighContrast, elevated: owner.drawsElevated, tint: fill.namesTint ? owner.carriedTint : nil)?[3] ?? 1) > 0
+            } == true
+            if shown && fills { return false }
+            let innerLeft = left + max(0, CGFloat(style["padding_left"]?.number ?? 0))
+            let innerRight = right + max(0, CGFloat(style["padding_right"]?.number ?? 0))
+            return kids.allSatisfy { walk($0, host: owner, left: innerLeft, right: innerRight, opacity: alpha) }
+        }
+        let buttonLeft = max(0, button.number("padding_left")), buttonRight = max(0, button.number("padding_right"))
+        guard children(of: button.id).allSatisfy({ walk($0, host: button, left: buttonLeft, right: buttonRight, opacity: 1) }),
+              let (style, host, left, right, opacity) = dot,
               let width = style["width"]?.number, let height = style["height"]?.number, width > 0, height > 0,
               let fill = style["background_color"] else { return nil }
-        let host = node ?? button
-        let left = max(0, button.number("padding_left")), right = max(0, button.number("padding_right"))
         let totalWidth = left + width + right
         guard totalWidth.isFinite, height.isFinite else { return nil }
         rect = CGRect(x: left, y: 0, width: width, height: height)
@@ -38,7 +59,7 @@ struct BarDotFace: Equatable {
         guard let color = fill.channels(dark: host.drawsDark, contrast: host.drawsHighContrast, elevated: host.drawsElevated, tint: tint) else { return nil }
         self.color = color
         corners = BorderPaint.reduced(BorderPaint.radii(style, in: rect), in: rect)
-        opacity = leaf.map { CGFloat($0.opacity) } ?? node?.alpha ?? 1
+        self.opacity = opacity
         tintShare = fill.tintAlpha
     }
 

@@ -61,14 +61,16 @@ extension NodeView {
 
     /// Its words: the text it shows, its descendants' joined.
     package var accessibleText: String { contentText(naming: false) }
-    package var exposedText: String { contentText(naming: false, exposedOnly: true) }
-    package var exposedContentName: String { contentText(naming: true, exposedOnly: true) }
+    /// Its words as VoiceOver finds them: none `visibility` hides, no `aria-hidden` run, nothing under a node or run `excluding` names.
+    package func exposedContent(naming: Bool, excluding: Set<UInt32> = []) -> String {
+        contentText(naming: naming, exposedOnly: true, excluding: excluding)
+    }
     /// `naming`: accname's name from content (step 2F), in which a
     /// descendant's own label stands for its content, so a labelled image
     /// inside a link counts in the link's name, as on the web.
     /// `unshown`: the words of a subtree CSS or `aria-hidden` hides are read
     /// too, which only an explicit reference to it asks for (`labelledBy`).
-    private func contentText(naming: Bool, unshown: Bool = false, exposedOnly: Bool = false) -> String {
+    private func contentText(naming: Bool, unshown: Bool = false, exposedOnly: Bool = false, excluding: Set<UInt32> = []) -> String {
         if !exposedOnly || accessibilityExposed {
             // A Markdown text reads as the words it draws, its syntax hidden (LLP 1045,
             // "Accessibility"), each inline atom its accessible name (LLP 1045.000 D8).
@@ -77,19 +79,19 @@ extension NodeView {
             // A native button's children are its face, not views (LLP 1069.011 D5),
             // read from the kernel, current on its first batch (LLP 1069.011.000 D1).
             if isNativeButton { return face?.title ?? "" }
-            if isParagraph { return visibleParagraphText }
+            if isParagraph { return exposedOnly ? exposedParagraphText(excluding: excluding) : visibleParagraphText }
         }
         // accname step 2A: a child that is not rendered, or is `aria-hidden`, names
         // nothing (habits F16: a tab's icon glyph). One the host hides still
         // names: a native control draws its words (a grouped list's sections,
         // a segmented control's tabs).
-        let children = childNodes.filter { unshown || !$0.leftOut }
+        let children = childNodes.filter { (unshown || !$0.leftOut) && !excluding.contains($0.id) }
         return children.compactMap { child in
             let words: String
             if naming, !exposedOnly || child.accessibilityExposed, let label = child.authoredLabel {
                 words = label
             } else {
-                words = child.contentText(naming: naming, unshown: unshown, exposedOnly: exposedOnly)
+                words = child.contentText(naming: naming, unshown: unshown, exposedOnly: exposedOnly, excluding: excluding)
             }
             return words.isEmpty ? nil : words
         }.joined(separator: " ")

@@ -76,10 +76,11 @@ extension Presenter {
               node.inlineText.indices.contains(location.index) else { return nil }
         return node.inlineText[location.index]
     }
-    func inlineHiddenFromAccessibility(_ run: InlineText) -> Bool {
+    /// Whether `aria-hidden` takes the run out, on it or on a run around it. A run `excluding` names is out the same way.
+    func inlineHiddenFromAccessibility(_ run: InlineText, excluding: Set<UInt32> = []) -> Bool {
         var ancestor: InlineText? = run
         while let current = ancestor {
-            if current.props["accessibilityElementsHidden"] == "true" { return true }
+            if current.props["accessibilityElementsHidden"] == "true" || excluding.contains(current.id) { return true }
             ancestor = inlineText(current.parent)
         }
         return false

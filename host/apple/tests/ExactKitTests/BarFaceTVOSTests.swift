@@ -11,18 +11,24 @@ final class BarFaceTVOSTests: XCTestCase {
         ["width": 8, "height": 6, "background_color": red, "border_radius_top_left": 3]
     }
 
-    private func bar(dot: [String: Any] = [:], button: [String: Any] = [:], sibling: [String: Any]? = nil) throws
+    private func bar(dot: [String: Any] = [:], button: [String: Any] = [:], sibling: [String: Any]? = nil,
+                     wrapper: [String: Any]? = nil, wrapperOpacity: Double? = nil) throws
         -> (HeaderShape.Item, UIBarButtonItem) {
         let p = Presenter()
         defer { p.reset() }
+        let children = sibling == nil ? [4] : [4, 5]
+        var wrapping: [[String: Any]] = wrapper.map { style in
+            [["op": "create", "id": 6, "kind": "view", "style": style], ["op": "children", "id": 6, "ids": children]]
+        } ?? []
+        if let wrapperOpacity { wrapping.append(["op": "present", "id": 6, "property": "opacity", "x": wrapperOpacity]) }
         p.apply(wireBatch([
             ["op": "create", "id": 1, "kind": "view"],
             ["op": "create", "id": 2, "kind": "view", "props": ["semanticTag": "header"]],
             ["op": "create", "id": 3, "kind": "button", "props": ["accessibilityLabel": "Record"],
              "handlers": ["press"], "style": button],
             ["op": "create", "id": 4, "kind": "view", "style": dotStyle.merging(dot) { _, value in value }],
-        ] + (sibling.map { [$0.merging(["op": "create", "id": 5]) { _, value in value }] } ?? []) + [
-            ["op": "children", "id": 3, "ids": sibling == nil ? [4] : [4, 5]],
+        ] + (sibling.map { [$0.merging(["op": "create", "id": 5]) { _, value in value }] } ?? []) + wrapping + [
+            ["op": "children", "id": 3, "ids": wrapper == nil ? children : [6]],
             ["op": "children", "id": 2, "ids": [3]],
             ["op": "children", "id": 1, "ids": [2]],
             ["op": "roots", "ids": [1]],
@@ -54,6 +60,38 @@ final class BarFaceTVOSTests: XCTestCase {
         XCTAssertEqual(image.size, CGSize(width: 8, height: 6))
         XCTAssertEqual(image.renderingMode, .alwaysOriginal)
         XCTAssertEqual(try pixel(XCTUnwrap(image.cgImage)), red)
+    }
+
+    func testADotInsideAPlainBoxIncludesItsPaddingInTheBarImage() throws {
+        let (face, item) = try bar(button: ["padding_left": 2, "padding_right": 3],
+                                   wrapper: ["padding_left": 4, "padding_right": 5])
+        let image = try XCTUnwrap(item.image)
+        XCTAssertEqual(image.size, CGSize(width: 22, height: 6))
+        XCTAssertEqual(face.dot?.rect.origin.x, 6)
+        XCTAssertEqual(try pixel(XCTUnwrap(image.cgImage)), red)
+    }
+
+    func testAWrapperWithAFillOrASecondShownChildHasNoDotImage() throws {
+        let (_, filled) = try bar(wrapper: ["background_color": blue])
+        XCTAssertNil(filled.image)
+        let (_, multiple) = try bar(sibling: ["kind": "view", "style": dotStyle], wrapper: [:])
+        XCTAssertNil(multiple.image)
+    }
+
+    func testAVisibleDotInsideAHiddenWrapperHasAnImage() throws {
+        let (_, item) = try bar(dot: ["visibility": "visible"], wrapper: ["visibility": "hidden", "background_color": blue])
+        XCTAssertEqual(try pixel(XCTUnwrap(item.image?.cgImage)), red)
+    }
+
+    func testADotImageTakesItsWrappersOpacity() throws {
+        let (_, item) = try bar(wrapper: [:], wrapperOpacity: 0.5)
+        let rgba = try pixel(XCTUnwrap(item.image?.cgImage))
+        XCTAssertEqual(Double(rgba[3]), 127.5, accuracy: 1)
+    }
+
+    func testAWrapperWithAGradientHasNoDotImage() throws {
+        let (_, item) = try bar(wrapper: ["background_image": ["linear": 180, "stops": [0, 255, 0, 0, 255, 1, 0, 0, 255, 255]]])
+        XCTAssertNil(item.image)
     }
 
     func testAnOversizedDotIsDrawnInsideThePixelLimit() throws {

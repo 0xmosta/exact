@@ -8,7 +8,8 @@ import UIKit
 
 /// A `visibility: visible` inline span inside a hidden paragraph stays in the
 /// accessibility tree, and only that span is spoken. The paragraph's source
-/// text is unchanged. A fully hidden paragraph stays out of the tree.
+/// text is unchanged. A fully hidden paragraph stays out of the tree. A link
+/// `visibility` or `aria-hidden` takes out is no element of its own.
 final class HiddenInlineAccessibilityIOSTests: XCTestCase {
     #if os(macOS)
     private var window: NSWindow?
@@ -89,17 +90,15 @@ final class HiddenInlineAccessibilityIOSTests: XCTestCase {
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 40.0],
         ]))
-        p.apply(wire(#"{"ops":[{"op":"paragraph","id":1,"runs":[{"id":2,"parent":1,"paint":true,"props":{"text":"Secret","href":"/secret"},"style":{"font_size":18,"visibility":"hidden"}},{"id":3,"parent":1,"paint":true,"props":{"text":"Shown","href":"/shown"},"style":{"font_size":18,"visibility":"visible"}}]}]}"#))
+        let quiet = #"{"id":4,"parent":1,"paint":true,"props":{"text":"Quiet","href":"/quiet","accessibilityElementsHidden":"true"},"style":{"font_size":18,"visibility":"visible"}}"#
+        p.apply(wire(#"{"ops":[{"op":"paragraph","id":1,"runs":[{"id":2,"parent":1,"paint":true,"props":{"text":"Secret","href":"/secret"},"style":{"font_size":18,"visibility":"hidden"}},{"id":3,"parent":1,"paint":true,"props":{"text":"Shown","href":"/shown"},"style":{"font_size":18,"visibility":"visible"}},"# + quiet
+            + #",{"id":5,"parent":1,"paint":false,"props":{"accessibilityElementsHidden":"true"},"style":{"font_size":18,"visibility":"visible"}},{"id":6,"parent":5,"paint":true,"props":{"text":"Inside","href":"/inside"},"style":{"font_size":18,"visibility":"visible"}}]}]}"#))
         let node = try XCTUnwrap(p.views[1])
-        let labels = (node.textAccessibilityChildren() ?? []).compactMap { child -> String? in
-            #if os(macOS)
-            (child as? NSAccessibilityElement)?.accessibilityLabel()
-            #else
-            (child as? NSObject)?.accessibilityLabel
-            #endif
-        }
-        XCTAssertTrue(labels.contains("Shown"))
-        XCTAssertFalse(labels.contains { $0.contains("Secret") })
+        let links = (node.textAccessibilityChildren() ?? []).compactMap { ($0 as? InspectionOwned)?.inspectionViewId }.filter { $0 != node.id }
+        XCTAssertEqual(links, [3], "not the link `visibility` hides, nor the two `aria-hidden` takes out")
+        p.apply(wire(#"{"ops":[{"op":"paragraph","id":1,"runs":["# + quiet + "]}]}"))
+        XCTAssertNil(node.textAccessibilityChildren())
+        XCTAssertTrue(exposed(node), "its one link out, the paragraph is the element")
     }
 
     func testAVisibleLinkOmitsHiddenTextInsideItsRange() throws {

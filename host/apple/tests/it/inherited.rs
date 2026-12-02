@@ -821,7 +821,7 @@ fn inline_image_labels_follow_their_own_computed_visibility() {
       button "Show" testId="show" press=show
       text testId="paragraph" visibility=visibility
         image "symbol:star" aria-label="Inherited" testId="inherited" width=16 height=16
-        image "symbol:star" aria-label="Shown" testId="shown" width=16 height=16 visibility="visible"
+        image "symbol:star" aria-label="Shown" aria-hidden=true testId="shown" width=16 height=16 visibility="visible"
       text testId="own"
         image "symbol:star" aria-label="Own" testId="image" width=16 height=16 visibility=visibility
 "#,
@@ -835,11 +835,10 @@ fn inline_image_labels_follow_their_own_computed_visibility() {
         800.0,
     )
     .unwrap();
-    let check = |batch: &str, hidden: bool| {
+    let check = |batch: &str, hidden: bool, creating: bool| {
         let batch: serde_json::Value = serde_json::from_str(batch).unwrap();
-        let runs: Vec<_> = batch["ops"]
-            .as_array()
-            .unwrap()
+        let ops = batch["ops"].as_array().unwrap();
+        let runs: Vec<_> = ops
             .iter()
             .filter(|op| op["op"] == "paragraph")
             .flat_map(|op| op["runs"].as_array().unwrap())
@@ -854,12 +853,26 @@ fn inline_image_labels_follow_their_own_computed_visibility() {
                 hidden && name != "shown",
                 "{name}: {batch}"
             );
+            assert_eq!(
+                run["props"]
+                    .get("accessibilityElementsHidden")
+                    .and_then(serde_json::Value::as_str),
+                (name == "shown").then_some("true"),
+                "{name}: only an authored `aria-hidden` marks the run: {batch}"
+            );
+            if creating {
+                let image = ops
+                    .iter()
+                    .find(|op| op["op"] == "create" && op["id"] == run["id"])
+                    .unwrap();
+                assert_eq!(image["props"]["accessibilityElementsHidden"], "true");
+            }
         }
     };
-    check(&first, false);
+    check(&first, false, true);
     for (action, hidden) in [("hide", true), ("collapse", true), ("show", false)] {
         let batch = host.dispatch(view(&host, action), Event::Press);
-        check(&batch, hidden);
+        check(&batch, hidden, false);
     }
 }
 

@@ -52,11 +52,25 @@ extension NodeView {
     }
     /// What is spoken: hidden inline runs are omitted. `paragraphText` stays
     /// the source, which selection still reads.
-    var visibleParagraphText: String {
+    var visibleParagraphText: String { paragraphWords() }
+
+    /// Its words in a name built for VoiceOver alone (`exposedContent`): `visibleParagraphText` without
+    /// the runs `aria-hidden` takes out or `excluding` names, each with the runs inside it. A paragraph
+    /// in the page still speaks an `aria-hidden` run: `visibleParagraphText` is also what the bars' faces draw.
+    func exposedParagraphText(excluding: Set<UInt32>) -> String {
+        // A paragraph with no such run walks no run's ancestors.
+        guard let presenter, inlineText.contains(where: { $0.props["accessibilityElementsHidden"] == "true" || excluding.contains($0.id) }) else {
+            return visibleParagraphText
+        }
+        return paragraphWords { presenter.inlineHiddenFromAccessibility($0, excluding: excluding) }
+    }
+
+    private func paragraphWords(omitting: (InlineText) -> Bool = { _ in false }) -> String {
         // A Markdown text reads as its words (`accessibleText`), not its source.
         if props["markup"] == "markdown", props["text"] != nil { return accessibleText }
         guard !inlineText.isEmpty else { return paragraphText }
-        return inlineText.filter { $0.paints && ($0.lightRun.box != nil || !$0.run(dark: drawsDark).hidden) }.map(\.spoken).joined()
+        return inlineText.filter { $0.paints && ($0.lightRun.box != nil || !$0.run(dark: drawsDark).hidden) && !omitting($0) }
+            .map(\.spoken).joined()
     }
 
     /// `text`, the slice of this paragraph's shaped text (`paragraphSpec`)
@@ -159,12 +173,7 @@ extension NodeView {
         // UIKit does not visit a container's children when it is itself an
         // accessibility element. Expose the paragraph plus its link/atom targets.
         // An image in the text is read in its words (LLP 1011.002 D4): no run of its own.
-        let hasInline = inlineText.contains { run in
-            run.lightRun.box == nil && (!(run.props["href"] ?? "").isEmpty || !run.handlers.isEmpty || run.props["accessibilityLabel"] != nil
-                || ["link", "button"].contains(run.props["accessibilityRole"] ?? "")
-                || run.props["accessibilityActions"] != nil && hasReferencedAction(from: run.id))
-        }
-        isAccessibilityElement = !hasInline && !hasReaderAtoms
+        isAccessibilityElement = interactiveRuns.isEmpty && !hasReaderAtoms
         accessibilityTraits.insert(.staticText)
         // A heading says so, as on the web and macOS (found by `tree --ax` parity, LLP 1080.002).
         if headingLevel != nil { accessibilityTraits.insert(.header) } else { accessibilityTraits.remove(.header) }
@@ -199,8 +208,10 @@ extension NodeView {
         return [paragraph] + children
         #endif
     }
+    /// The runs that are elements of their own: shown, pressing or named, and not taken out by
+    /// `aria-hidden` on the run or on a run around it.
     private var interactiveRuns: [InlineText] {
-        inlineText.filter { !$0.run(dark: drawsDark).hidden && (!($0.props["href"] ?? "").isEmpty || !$0.handlers.isEmpty || $0.props["accessibilityLabel"] != nil || $0.props["accessibilityActions"] != nil && hasReferencedAction(from: $0.id) || ["link", "button"].contains($0.props["accessibilityRole"] ?? "") || ownsMenu($0)) }
+        inlineText.filter { !$0.run(dark: drawsDark).hidden && (!($0.props["href"] ?? "").isEmpty || !$0.handlers.isEmpty || $0.props["accessibilityLabel"] != nil || $0.props["accessibilityActions"] != nil && hasReferencedAction(from: $0.id) || ["link", "button"].contains($0.props["accessibilityRole"] ?? "") || ownsMenu($0)) && presenter?.inlineHiddenFromAccessibility($0) != true }
     }
     /// A run with its own `contextPopover` is an element on macOS, whose
     /// show menu opens it (X77), as one with its own `contextmenu` is.

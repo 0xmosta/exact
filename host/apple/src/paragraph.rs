@@ -305,6 +305,12 @@ impl<D: DataSource> Host<D> {
                 }
                 let mut props = props_for(&run);
                 if let Some(b) = inline {
+                    // `props_for` takes the image's own view out of the accessibility tree. Its
+                    // run is out only where the author wrote `aria-hidden`: its label is read in
+                    // its paragraph's words (LLP 1011.002 D4).
+                    if run.props.bool(PropId::AccessibilityElementsHidden) != Some(true) {
+                        props.remove(PropId::AccessibilityElementsHidden.name());
+                    }
                     props.insert(PropId::Text.name(), exact_kernel::INLINE_BOX_TEXT.into());
                     // Its own `visibility`: its style here is its paragraph's.
                     if run
