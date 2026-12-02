@@ -55,6 +55,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     override var bounds: CGRect {
         get { super.bounds }
         set {
+            // An offset given since the layout dropped its heights, by a reader or a write, is the one kept
+            if heldOffset != nil, !laying, newValue.origin != super.bounds.origin { heldOffset = newValue.origin }
             guard Presenter.animationMayBeOpen, let node = owner, let presenter = node.presenter else { return super.bounds = newValue }
             presenter.moveOrPlace(node) { super.bounds = newValue }
         }
@@ -108,10 +110,16 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// (`bounds`) and any view no frame has shown are placed (`Presenter.moveOrPlace`): animated, its self-sizing cells
     /// would grow from their estimated size down the list. A list that showed moves its cells with the animation.
     override func layoutSubviews() {
-        if UIView.inheritedAnimationDuration > 0, let node = owner, let presenter = node.presenter, !presenter.showed(node) {
-            UIView.performWithoutAnimation { super.layoutSubviews() }
-        } else {
-            super.layoutSubviews()
+        layOut()
+        // UIKit's list layout dropped the heights its cells gave and moved the offset while they were estimates
+        // (`GroupedLayout`): they are given back, the list laid out with them, and the offset put back
+        if let held = heldOffset {
+            heldOffset = nil
+            if (collectionViewLayout as? GroupedLayout)?.giveHeights() == true {
+                layOut()
+                let kept = PixelGrid.offset(held, in: self)
+                if !PixelGrid.same(kept, contentOffset, in: self) { UIView.performWithoutAnimation { contentOffset = kept } }
+            }
         }
         if rewriteOwed { rewriteOwed = false; rewrite?() }
         var paintsShadows = hasCardShadowStyle
@@ -120,6 +128,35 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         paintsShadows = paintsShadows || (contact != nil && reorderList?.movingRow != nil)
         #endif
         if paintsShadows { paintCardShadows() }
+    }
+    private func layOut() {
+        laying = true
+        defer { laying = false }
+        if UIView.inheritedAnimationDuration > 0, let node = owner, let presenter = node.presenter, !presenter.showed(node) {
+            UIView.performWithoutAnimation { super.layoutSubviews() }
+        } else {
+            super.layoutSubviews()
+        }
+    }
+    /// The offset as it stood when UIKit's layout dropped the heights its cells gave (`GroupedLayout`), which the next
+    /// layout pass gives back with them; that pass lets it go.
+    private var heldOffset: CGPoint?
+    /// In UIKit's own pass, whose moves of the offset are not a reader's.
+    private var laying = false
+    override init(frame: CGRect, collectionViewLayout layout: UICollectionViewLayout) {
+        super.init(frame: frame, collectionViewLayout: layout)
+        // A size class sets a list section's margins, and the layout measures its rows again: in the background UIKit
+        // flips it for the system's snapshots, the width unchanged (a hand-built list, iPhone Duo simulator, iOS 27.1)
+        registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (view: GroupedCollectionView, _: UITraitCollection) in
+            view.heightsDropped()
+        }
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// UIKit's layout is dropping its heights.
+    func heightsDropped() {
+        if heldOffset == nil { heldOffset = contentOffset }
     }
     /// The safe area at the sides the collection reaches over: the kernel's
     /// side reach once it has given one (LLP 1123 D13), else the list's own
@@ -173,94 +210,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         marginsChanged(); placementChanged()
         #if os(iOS)
         scrollingNode?.writeKeptTerms() // the writer skipped it out of a window
-        observeScene()
         #endif
     }
-
-    #if os(iOS)
-    /// Where the reader left the list as its scene left the foreground: at its end, or with a row first in view, that
-    /// row's top this far below the offset. While the scene is in the background UIKit lays the screen out for the
-    /// system's snapshots at other widths, where the cells measure again and the collection anchors its offset anew at
-    /// each (logged on the iPhone Duo simulator, iOS 27.1), which moves the list from where the reader left it.
-    private enum Reading: Equatable { case end, row(IndexPath, CGFloat) }
-    private var reading: Reading?
-    private var backgrounded = false
-    private var sceneObservers: [NSObjectProtocol] = []
-    private weak var observedScene: UIScene?
-
-    deinit { sceneObservers.forEach(NotificationCenter.default.removeObserver) }
-
-    private func observeScene() {
-        guard let scene = window?.windowScene, scene !== observedScene else { return }
-        sceneObservers.forEach(NotificationCenter.default.removeObserver)
-        observedScene = scene
-        let names = [UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification,
-                     UIScene.didActivateNotification]
-        sceneObservers = names.map { name in
-            NotificationCenter.default.addObserver(forName: name, object: scene, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sceneChanged(name) }
-            }
-        }
-    }
-
-    /// The scene's move. Leaving the foreground notes the reading, before the snapshots UIKit takes once the scene is
-    /// in the background. A return from the background puts it back as the scene enters the foreground and again as
-    /// it is active, which lets it go; a deactivation with no background moves nothing, so nothing is put back.
-    func sceneChanged(_ name: Notification.Name) {
-        switch name {
-        case UIScene.willDeactivateNotification:
-            reading = currentReading()
-            backgrounded = false
-        case UIScene.didEnterBackgroundNotification:
-            backgrounded = true
-        case UIScene.willEnterForegroundNotification:
-            if backgrounded { restoreReading() }
-        case UIScene.didActivateNotification:
-            if backgrounded { restoreReading() }
-            reading = nil
-            backgrounded = false
-        default:
-            break
-        }
-    }
-
-    /// The offset's range: the top inset up to the end.
-    private var offsetRange: ClosedRange<CGFloat> {
-        let i = adjustedContentInset, low = -i.top
-        return low...max(low, contentSize.height + i.bottom - bounds.height)
-    }
-
-    private func currentReading() -> Reading? {
-        let range = offsetRange, y = contentOffset.y
-        guard range.upperBound > range.lowerBound else { return nil }
-        if y >= range.upperBound - 0.5 { return .end }
-        let top = y + adjustedContentInset.top
-        let first = indexPathsForVisibleItems.compactMap { path in layoutAttributesForItem(at: path).map { (path, $0.frame) } }
-            .filter { $0.1.maxY > top }.min { $0.1.minY < $1.1.minY }
-        return first.map { .row($0.0, $0.1.minY - y) }
-    }
-
-    /// The reading put back: the end, whatever the end is now, or its row where it was in view. Each placement lays
-    /// out the cells it shows, which can measure them anew and move the end, so it is placed until it holds.
-    private func restoreReading() {
-        guard let reading else { return }
-        for _ in 0..<3 {
-            layoutIfNeeded()
-            let range = offsetRange, y: CGFloat
-            switch reading {
-            case .end:
-                y = range.upperBound
-            case .row(let path, let below):
-                guard path.section < numberOfSections, path.item < numberOfItems(inSection: path.section),
-                      let frame = layoutAttributesForItem(at: path)?.frame else { return }
-                y = min(max(frame.minY - below, range.lowerBound), range.upperBound)
-            }
-            let target = PixelGrid.offset(CGPoint(x: contentOffset.x, y: y), in: self)
-            guard !PixelGrid.same(target, contentOffset, in: self) else { return }
-            contentOffset = target
-        }
-    }
-    #endif
 
     weak var listNode: NodeView?
     var scrollingNode: NodeView? { listNode?.scrollView === self ? listNode : nil }

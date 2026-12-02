@@ -698,7 +698,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     /// Each section's header and footer exist only where it has the text.
     private func layout() -> UICollectionViewLayout {
-        let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
+        let layout = GroupedLayout { [weak self] index, environment in
             guard let self else { return nil }
             var c = UICollectionLayoutListConfiguration(appearance: listAppearance)
             // Clear where the author wrote one (`writesGround`), else the theme's; nil leaves UIKit's, a sidebar's always.
@@ -772,6 +772,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             return section
         }
         layout.register(CardShadowView.self, forDecorationViewOfKind: CardShadowView.kind)
+        layout.key = { [weak self] in self?.heightKey($0) }
         return layout
     }
 
