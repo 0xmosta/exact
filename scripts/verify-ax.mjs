@@ -4,7 +4,7 @@
 // `verify.accept` takes them as it takes check's: by kind and the testId of the view the element joined. The report's
 // group is verify-findings.mjs `axGroup`.
 import { accepts } from './agent-check.mjs';
-import { axClean } from './agent-ax.mjs';
+import { axClean, axCoverageTruncated } from './agent-ax.mjs';
 import { AX_HOSTS } from './verify-findings.mjs';
 
 const KINDS = new Set(['unnamed', 'exposed-hidden', 'outside-modal']);
@@ -38,7 +38,7 @@ const acceptOf = (accept, f) => accepts(accept, { kind: f.kind, id: 0 }, new Map
  * was out of its reach (a frame; on iOS what the host names, as the native tab bar); null when it can. */
 function incompleteness(reply) {
   if (axClean(reply)) return null;
-  const ax = reply.ax, cut = ax.truncated && (ax.truncated.elements ? 'the reply was cut short' : 'a name or value was cut at 200 characters');
+  const ax = reply.ax, cut = axCoverageTruncated(ax) ? 'the reply was cut short' : null;
   const excluded = (ax.coverage?.excluded ?? []).map((x) => (x.frame != null ? 'a frame is not read' : String(x.reason ?? x.root).split(/[;:]/)[0]));
   return [reply.spanned && 'the screen changed during the read', cut, ...new Set(excluded)].filter(Boolean).join('; ') || 'its coverage is incomplete';
 }

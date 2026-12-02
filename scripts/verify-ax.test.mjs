@@ -82,6 +82,15 @@ test('an incomplete read keeps its findings and says so beside them; with none t
   assert.equal(leaving([{ frame: 'https://x.test/', reason: 'frame-scoped AX tree; the carrier attaches one page target' }]).incomplete, 'a frame is not read');
   const tabs = leaving([{ root: 'tab-bar', reason: 'the native tab bar is excluded by the view walk; its accessibility projection cannot be verified' }], 'uikit');
   assert.deepEqual([tabs.incomplete, tabs.findings.length], ['the native tab bar is excluded by the view walk', 1]);
+  // Shortening a >200-char field alone does not make single-host coverage incomplete (#2970).
+  const longNote = axRead(chrome([el(0, 1, 'main', ''), el(1, 3, 'StaticText', 'a'.repeat(199) + '…')], { truncated: { elements: 0, fields: 1 } }), 'first screen');
+  assert.equal(longNote.incomplete, undefined);
+  assert.deepEqual(longNote.findings, []);
+  const cleanLong = report({ ...base, ax: [longNote], strict: true });
+  assert.deepEqual([cleanLong.lines[1], cleanLong.exit, cleanLong.lines.at(-1), cleanLong.axUnread], ['tree --ax first screen: no findings', 0, 'verify: clean in 1.0 s', 0]);
+  // Dropping excluded frames or ancestors under the byte cap still makes coverage incomplete.
+  const droppedMeta = axRead(chrome(form().slice(0, 1), { truncated: { elements: 0, fields: 0, excluded: 1 } }), 'first screen');
+  assert.equal(droppedMeta.incomplete, 'the reply was cut short');
 });
 
 test('a read UIKit answered without its accessibility runtime is a note with the host\'s fix, and the run is not called clean', () => {

@@ -15,13 +15,22 @@ export function axLimit(limit) {
   return limit;
 }
 
-/** Cut a string field at 200 characters, counting the cut. */
+/** Cut a string field at 200 characters, counting the cut. A whitespace-only
+ * string cuts to empty so an unnamed control cannot masquerade as `"…"`. */
 function cut(value, truncated) {
   if (value == null) return undefined;
   const s = String(value);
   if (s.length <= FIELD) return s;
   truncated.fields++;
+  if (!s.trim()) return '';
   return s.slice(0, FIELD - 1) + '…';
+}
+
+/** Whether truncation dropped elements or coverage metadata rather than only
+ * shortening long string fields (LLP 1080.002 D8). */
+export function axCoverageTruncated(ax) {
+  const t = ax?.truncated;
+  return Boolean(t && (t.elements || t.excluded || t.ancestors));
 }
 
 /** The views' own intent, from the plain `tree` the host already answers:
@@ -401,11 +410,13 @@ export function axParity(web, other, testIds) {
   return { findings, unjoined };
 }
 
-/** Whether a read with no findings means anything (D8): complete, untruncated,
- * unspanned, and every expected testId present and joined self or owner. */
+/** Whether a read with no findings means anything (D8): complete, unspanned,
+ * no elements or coverage metadata dropped, and every expected testId present
+ * and joined self or owner. Shortening a long field at 200 characters does not
+ * make single-host coverage incomplete (`axParity` still refuses it). */
 export function axClean(reply, expected = []) {
   const ax = reply.ax;
-  if (!ax || ax.unavailable || reply.spanned || ax.truncated || !ax.coverage?.complete) return false;
+  if (!ax || ax.unavailable || reply.spanned || axCoverageTruncated(ax) || !ax.coverage?.complete) return false;
   return expected.every(t => ax.elements.some(e => e.testId === t && (e.via === 'self' || e.via === 'owner')));
 }
 

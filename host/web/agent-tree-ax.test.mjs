@@ -75,6 +75,14 @@ test('tree --ax: no findings means clean only with complete coverage and the exp
   const partial = axReply([el(0, 'button', 'Play')], { truncated: { elements: 'unknown', fields: 0 } });
   expect(axClean(partial)).toBe(false);
   expect(renderAx(partial)).toContain('(no findings — coverage incomplete)');
+  // Cutting a long text field at 200 characters keeps single-host coverage clean,
+  // while cross-host parity still refuses truncated fields because names were shortened (#2970).
+  const longText = axFinish(axReply([el(0, 'StaticText', 'x'.repeat(199) + '…')], { truncated: { elements: 0, fields: 1 } }), axPlain, null);
+  expect(axClean(longText, ['play'])).toBe(true);
+  expect(renderAx(longText)).not.toContain('(no findings — coverage incomplete)');
+  expect(() => axParity(longText, axReply([el(0, 'StaticText', 'x'.repeat(199) + '…')], { source: 'uikit' }))).toThrow(/truncated/);
+  const droppedAncestors = axReply([el(0, 'button', 'Play')], { truncated: { elements: 0, fields: 0, ancestors: 2 } });
+  expect(axClean(droppedAncestors)).toBe(false);
 });
 
 test('tree --ax renders each element with its join and frame, then its findings', () => {
@@ -117,6 +125,24 @@ test('tree --ax (web): a depth cutoff is incomplete coverage with an unknown rem
   expect(reply.ax.coverage.complete).toBe(false);
   expect(reply.ax.truncated.elements).toBe('unknown');
   expect(axClean(reply)).toBe(false);
+});
+
+test('tree --ax (web): a >200-char paragraph stays clean and a >200-space button name still flags unnamed', async () => {
+  const paragraph = { nodeId: 'p', ignored: false, role: { value: 'StaticText' }, name: { value: 'a'.repeat(202) }, backendDOMNodeId: 100, childIds: [] };
+  const blankButton = { nodeId: 'b', ignored: false, role: { value: 'button' }, name: { value: ' '.repeat(205) }, backendDOMNodeId: 100, childIds: [] };
+  const stamp = () => ({ nonce: 1, epoch: 1, incarnation: 1, clock: 0 });
+  const plain = { epoch: 1, incarnation: 1, nodes: [{ id: 1, props: { testId: 'body' }, children: [] }] };
+  const f1 = fakeChrome({ nodes: [{ nodeId: 'r', role: { value: 'RootWebArea' }, childIds: ['p'] }, paragraph], stamps: [stamp(), stamp()], plain: [plain] });
+  const res1 = await webAx(f1.carrier, {}, f1.readPlain);
+  const done1 = axFinish(res1.reply, res1.plain, null);
+  expect(done1.ax.truncated).toEqual({ elements: 0, fields: 1 });
+  expect(axClean(done1, ['body'])).toBe(true);
+  expect(done1.ax.findings).toEqual([]);
+  const f2 = fakeChrome({ nodes: [{ nodeId: 'r', role: { value: 'RootWebArea' }, childIds: ['b'] }, blankButton], stamps: [stamp(), stamp()], plain: [plain] });
+  const res2 = await webAx(f2.carrier, {}, f2.readPlain);
+  const done2 = axFinish(res2.reply, res2.plain, null);
+  expect(done2.ax.elements[0].name).toBe('');
+  expect(done2.ax.findings.map(f => f.kind)).toEqual(['unnamed']);
 });
 
 test('tree --ax: a target inside a modal is judged against the whole modal, not reported outside it', () => {

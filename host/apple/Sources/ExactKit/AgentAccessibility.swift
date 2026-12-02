@@ -387,6 +387,7 @@ extension Presenter {
             guard let s else { return nil }
             if s.count <= 200 { return s }
             fields += 1
+            if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "" }
             return String(s.prefix(199)) + "…"
         }
         let i = w.elements.count
