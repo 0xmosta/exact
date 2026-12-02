@@ -173,8 +173,94 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         marginsChanged(); placementChanged()
         #if os(iOS)
         scrollingNode?.writeKeptTerms() // the writer skipped it out of a window
+        observeScene()
         #endif
     }
+
+    #if os(iOS)
+    /// Where the reader left the list as its scene left the foreground: at its end, or with a row first in view, that
+    /// row's top this far below the offset. While the scene is in the background UIKit lays the screen out for the
+    /// system's snapshots at other widths, where the cells measure again and the collection anchors its offset anew at
+    /// each (logged on the iPhone Duo simulator, iOS 27.1), which moves the list from where the reader left it.
+    private enum Reading: Equatable { case end, row(IndexPath, CGFloat) }
+    private var reading: Reading?
+    private var backgrounded = false
+    private var sceneObservers: [NSObjectProtocol] = []
+    private weak var observedScene: UIScene?
+
+    deinit { sceneObservers.forEach(NotificationCenter.default.removeObserver) }
+
+    private func observeScene() {
+        guard let scene = window?.windowScene, scene !== observedScene else { return }
+        sceneObservers.forEach(NotificationCenter.default.removeObserver)
+        observedScene = scene
+        let names = [UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification,
+                     UIScene.didActivateNotification]
+        sceneObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: scene, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sceneChanged(name) }
+            }
+        }
+    }
+
+    /// The scene's move. Leaving the foreground notes the reading, before the snapshots UIKit takes once the scene is
+    /// in the background. A return from the background puts it back as the scene enters the foreground and again as
+    /// it is active, which lets it go; a deactivation with no background moves nothing, so nothing is put back.
+    func sceneChanged(_ name: Notification.Name) {
+        switch name {
+        case UIScene.willDeactivateNotification:
+            reading = currentReading()
+            backgrounded = false
+        case UIScene.didEnterBackgroundNotification:
+            backgrounded = true
+        case UIScene.willEnterForegroundNotification:
+            if backgrounded { restoreReading() }
+        case UIScene.didActivateNotification:
+            if backgrounded { restoreReading() }
+            reading = nil
+            backgrounded = false
+        default:
+            break
+        }
+    }
+
+    /// The offset's range: the top inset up to the end.
+    private var offsetRange: ClosedRange<CGFloat> {
+        let i = adjustedContentInset, low = -i.top
+        return low...max(low, contentSize.height + i.bottom - bounds.height)
+    }
+
+    private func currentReading() -> Reading? {
+        let range = offsetRange, y = contentOffset.y
+        guard range.upperBound > range.lowerBound else { return nil }
+        if y >= range.upperBound - 0.5 { return .end }
+        let top = y + adjustedContentInset.top
+        let first = indexPathsForVisibleItems.compactMap { path in layoutAttributesForItem(at: path).map { (path, $0.frame) } }
+            .filter { $0.1.maxY > top }.min { $0.1.minY < $1.1.minY }
+        return first.map { .row($0.0, $0.1.minY - y) }
+    }
+
+    /// The reading put back: the end, whatever the end is now, or its row where it was in view. Each placement lays
+    /// out the cells it shows, which can measure them anew and move the end, so it is placed until it holds.
+    private func restoreReading() {
+        guard let reading else { return }
+        for _ in 0..<3 {
+            layoutIfNeeded()
+            let range = offsetRange, y: CGFloat
+            switch reading {
+            case .end:
+                y = range.upperBound
+            case .row(let path, let below):
+                guard path.section < numberOfSections, path.item < numberOfItems(inSection: path.section),
+                      let frame = layoutAttributesForItem(at: path)?.frame else { return }
+                y = min(max(frame.minY - below, range.lowerBound), range.upperBound)
+            }
+            let target = PixelGrid.offset(CGPoint(x: contentOffset.x, y: y), in: self)
+            guard !PixelGrid.same(target, contentOffset, in: self) else { return }
+            contentOffset = target
+        }
+    }
+    #endif
 
     weak var listNode: NodeView?
     var scrollingNode: NodeView? { listNode?.scrollView === self ? listNode : nil }
