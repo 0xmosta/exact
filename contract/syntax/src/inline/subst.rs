@@ -10,6 +10,7 @@
 use crate::ast::{Expr, Stmt, TemplatePart};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub(super) enum Replacement<'a> {
     Name(&'a str),
@@ -230,7 +231,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                 _ => Expr::Call(n.clone(), args, *span),
             }
         }
-        Expr::Member(o, f, span) => Expr::Member(Box::new(subst_expr(o, s)), f.clone(), *span),
+        Expr::Member(o, f, span) => Expr::Member(Arc::new(subst_expr(o, s)), f.clone(), *span),
         Expr::Typed(value, ty, span) => {
             Expr::Typed(Box::new(subst_expr(value, s)), ty.clone(), *span)
         }
@@ -239,12 +240,9 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
         }
         Expr::Some(x, span) => Expr::Some(Box::new(subst_expr(x, s)), *span),
         Expr::Unary(op, x, span) => Expr::Unary(*op, Box::new(subst_expr(x, s)), *span),
-        Expr::Binary(op, a, b, span) => Expr::Binary(
-            *op,
-            Box::new(subst_expr(a, s)),
-            Box::new(subst_expr(b, s)),
-            *span,
-        ),
+        Expr::Binary(op, a, b, span) => {
+            Expr::Binary(*op, subst_expr(a, s).into(), subst_expr(b, s).into(), *span)
+        }
         Expr::Ternary(a, b, c, span) => Expr::Ternary(
             Box::new(subst_expr(a, s)),
             Box::new(subst_expr(b, s)),

@@ -6,6 +6,7 @@ use crate::params::{ComponentParam, ParamAttr, ParamValue, Params};
 use crate::parser::SyntaxError;
 use crate::tool::{Consequence, Tool};
 use crate::{ast::*, sequence::Sequence, ModuleDecl, ModuleKind, PlatformWords, Span};
+use std::sync::Arc;
 
 /// Visit every source range, without changing the AST's non-location fields.
 /// Destructuring is exhaustive so new syntax must account for its locations.
@@ -256,9 +257,12 @@ impl VisitSpans for Expr {
                 ty.visit_spans(visit);
                 visit(span);
             }
+            Self::Member(inner, _, span) => {
+                Arc::make_mut(inner).visit_spans(visit);
+                visit(span);
+            }
             Self::NamedArg(_, inner, span)
             | Self::Some(inner, span)
-            | Self::Member(inner, _, span)
             | Self::Unary(_, inner, span) => {
                 inner.visit_spans(visit);
                 visit(span);
@@ -268,8 +272,8 @@ impl VisitSpans for Expr {
                 visit(span);
             }
             Self::Binary(_, lhs, rhs, span) => {
-                lhs.visit_spans(visit);
-                rhs.visit_spans(visit);
+                Arc::make_mut(lhs).visit_spans(visit);
+                Arc::make_mut(rhs).visit_spans(visit);
                 visit(span);
             }
             Self::Ternary(cond, then, otherwise, span) => {
