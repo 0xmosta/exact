@@ -78,16 +78,6 @@ pub(super) fn system_stacks(
     plan: &exact_plan::Plan,
     runtime: &[String],
 ) {
-    const GENERICS: [&str; 8] = [
-        "system-ui",
-        "ui-sans-serif",
-        "sans-serif",
-        "ui-serif",
-        "serif",
-        "ui-monospace",
-        "monospace",
-        "ui-rounded",
-    ];
     let compiled = plan.stacks.iter().map(|stack| {
         plan.stack_members[stack.members.start as usize..][..stack.members.len as usize]
             .first()
@@ -96,7 +86,7 @@ pub(super) fn system_stacks(
     let runtime = runtime.iter().map(|list| {
         crate::bridge::runtime_family_members(list)
             .first()
-            .is_some_and(|m| !m.quoted && GENERICS.contains(&m.name.to_ascii_lowercase().as_str()))
+            .is_some_and(|m| !m.quoted && exact_plan::StackMemberKind::generic(&m.name).is_some())
     });
     kernel.set_system_stacks(compiled.chain(runtime).collect());
 }

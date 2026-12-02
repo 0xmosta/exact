@@ -96,7 +96,11 @@ pub fn runtime_family_members(list: &str) -> Vec<RuntimeFamilyMember> {
                 return None;
             }
             Some(RuntimeFamilyMember {
-                name: name.to_string(),
+                name: if quoted {
+                    name.to_string()
+                } else {
+                    exact_plan::css_family_name(name)
+                },
                 quoted,
             })
         })

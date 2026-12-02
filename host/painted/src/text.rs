@@ -825,6 +825,13 @@ impl TextEngine {
             .declared_face_id(family, weight, italic)
     }
 
+    /// Whether stack `family` is the device's default family alone:
+    /// `system-ui` (stack 0), or a compiled `-apple-system` with no other
+    /// member, which a native host draws as `system-ui`.
+    pub(crate) fn default_family(&self, family: u16) -> bool {
+        family == 0 || self.catalog.borrow().system_alone.contains(&family)
+    }
+
     /// How many font faces are loaded.
     pub fn face_count(&self) -> usize {
         self.catalog.borrow_mut().face_count()

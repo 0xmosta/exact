@@ -124,6 +124,15 @@ pub(crate) fn face(
     multiline: bool,
     scale: f32,
 ) -> FieldFace {
+    // `-apple-system` alone is the default family, as stack 0 is.
+    let style = &exact_kernel::TextStyle {
+        font_family: if engine.default_family(style.font_family) {
+            0
+        } else {
+            style.font_family
+        },
+        ..*style
+    };
     let italic = style.font_style != exact_kernel::FontStyle::Normal;
     let size = style.font_size.max(0.0);
     FieldFace {

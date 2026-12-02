@@ -330,12 +330,14 @@ fn font_tables_round_trip_and_validate_their_identity_graph() {
         })
     );
 
-    let mut not_a_family = plan;
-    not_a_family.stack_members[8].kind = StackMemberKind::Serif;
-    assert_eq!(
-        not_a_family.validate(),
-        Err(PlanError::StackMember { member: 8 })
-    );
+    for generic in [StackMemberKind::Serif, StackMemberKind::AppleSystem] {
+        let mut not_a_family = plan.clone();
+        not_a_family.stack_members[8].kind = generic;
+        assert_eq!(
+            not_a_family.validate(),
+            Err(PlanError::StackMember { member: 8 })
+        );
+    }
 }
 
 #[test]
@@ -1212,13 +1214,35 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
 /// plan-reading host rebuilds for it.
 /// Width media rules (`media` table; LLP 1048.003 D3, expo/exact#2256):
 /// every plan-reading host rebuilds for it.
+/// The `-apple-system` stack member kind (`StackMemberKind`, last;
+/// expo/exact#2626): every plan-reading host rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x0ef3_c85c_ba7b_164a,
+        FORMAT_DIGEST, 0x1601_e11f_5408_83a6,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
+}
+
+/// Only `-apple-system` is drawn as another kind. It follows the kinds an
+/// encoded plan already numbers.
+#[test]
+fn a_native_host_draws_apple_system_as_system_ui() {
+    let apple = StackMemberKind::AppleSystem;
+    assert_eq!(apple.native(), StackMemberKind::SystemUi);
+    for kind in StackMemberKind::ALL {
+        assert_eq!(kind.native() == kind, kind != apple, "{kind:?}");
+    }
+    assert_eq!(
+        StackMemberKind::from_wire(8),
+        Some(StackMemberKind::UiRounded)
+    );
+    assert_eq!(StackMemberKind::from_wire(9), Some(apple));
+    assert_eq!(apple.name(), "-apple-system");
+    assert_eq!(StackMemberKind::generic("-Apple-System"), Some(apple));
+    assert_eq!(StackMemberKind::generic("family"), None);
+    assert_eq!(exact_plan::css_family_name("Fira \t Sans"), "Fira Sans");
 }
 
 #[test]

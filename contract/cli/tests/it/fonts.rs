@@ -345,6 +345,11 @@ fn family_identity_and_sources_fail_closed() {
         "font \"Fixture Sans\" = \"assets/DejaVuSans.ttf\"\nfont \"fixture sans\" = \"assets/DejaVuSans.ttf\"\ncomponent App\n  view\n    text \"x\"\n",
         "lower-font-duplicate",
     );
+    // Unquoted, `-apple-system` is the system face, so no font takes the name.
+    refusal(
+        "font \"-Apple-System\" = \"assets/DejaVuSans.ttf\"\ncomponent App\n  view\n    text \"x\"\n",
+        "lower-font-duplicate",
+    );
 }
 
 #[test]
@@ -815,6 +820,45 @@ fn literal_family_quotes_preserve_the_name_and_fallback() {
         assert_eq!(error.id, "lower-font-family-list", "{error}");
         assert!(error.message.contains("quote"), "{error}");
     }
+}
+
+/// Unquoted, `-apple-system` in any case is a member kind of its own, where
+/// it was written: the web writes it and a native host draws `system-ui`.
+/// Quoted, it is a family's name.
+#[test]
+fn apple_system_is_its_own_stack_member_kind() {
+    use exact_plan::StackMemberKind::{AppleSystem, Family, SansSerif, SystemUi};
+    let members = |family: &str| {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    text \"x\" font-family=`{family}`\n"
+        ))
+        .unwrap();
+        let stack = exact_runner::bridge::plan_stack(&plan, family).expect(family);
+        plan.stack(exact_plan::StacksId(stack.into()))
+            .members
+            .iter()
+            .map(|id| {
+                let member = plan.stack_member(id);
+                let family = member
+                    .family
+                    .map(|f| plan.str(plan.familie(f).name).to_string());
+                (member.kind, family)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        members("-Apple-System, Arial, sans-serif"),
+        [
+            (AppleSystem, None),
+            (Family, Some("Arial".into())),
+            (SansSerif, None)
+        ]
+    );
+    assert_eq!(members("-apple-system"), [(AppleSystem, None)]);
+    assert_eq!(
+        members("'-apple-system', system-ui"),
+        [(Family, Some("-apple-system".into())), (SystemUi, None)]
+    );
 }
 
 #[test]

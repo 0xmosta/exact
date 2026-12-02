@@ -114,6 +114,9 @@ pub(super) struct Catalog {
     slots: HashMap<FaceKey, u32>,
     faces: Vec<(FontData, FaceKey)>,
     pub(super) families: Vec<Vec<FamilyChoice>>,
+    /// The compiled stacks that are `-apple-system` alone: the device's
+    /// default family, as stack 0 (`system-ui`) is.
+    pub(super) system_alone: Vec<u16>,
     pub(super) declared_faces: HashMap<(u16, u16, bool), FaceId>,
     pub(super) sans: String,
 }
@@ -170,7 +173,7 @@ impl Catalog {
             let generic = match name.to_ascii_lowercase().as_str() {
                 "serif" | "ui-serif" => Some(FamilyChoice::Serif),
                 "monospace" | "ui-monospace" => Some(FamilyChoice::Monospace),
-                "system-ui" | "ui-sans-serif" | "sans-serif" | "ui-rounded" => {
+                "system-ui" | "-apple-system" | "ui-sans-serif" | "sans-serif" | "ui-rounded" => {
                     Some(FamilyChoice::SansSerif)
                 }
                 _ => None,
@@ -261,6 +264,7 @@ impl Catalog {
                 vec![FamilyChoice::Monospace],
                 vec![FamilyChoice::SansSerif],
             ],
+            system_alone: Vec::new(),
             declared_faces: HashMap::new(),
             materialized: HashMap::new(),
         }
@@ -318,6 +322,7 @@ impl Catalog {
         #[cfg(target_os = "android")]
         next.use_density(self.density);
         next.families = self.families.clone();
+        next.system_alone = self.system_alone.clone();
         next.declared_faces = self.declared_faces.clone();
         next.materialized = self.materialized.clone();
         next.sans = self.sans.clone();
@@ -383,6 +388,7 @@ impl Catalog {
     pub(super) fn with_assets(self, plan: &Plan, assets: &Assets) -> Self {
         let mut next = self;
         next.families = vec![Vec::new(); plan.stacks.len()];
+        next.system_alone.clear();
         let mut registry = Registry::default();
         // Each declared family: its stack, alias, and faces (weight, italic).
         type Staged = Vec<(u16, bool, fontique::FontInfo)>;
@@ -392,6 +398,9 @@ impl Catalog {
                 let member = plan.stack_member(member_id);
                 if member.kind != StackMemberKind::Family {
                     next.families[stack_index].push(generic_choice(member.kind));
+                    if member.kind == StackMemberKind::AppleSystem && stack.members.len == 1 {
+                        next.system_alone.push(stack_index as u16);
+                    }
                     continue;
                 }
                 let family_id = member.family.expect("validated family member");
@@ -887,11 +896,18 @@ pub(crate) fn scaler_id(font: &FontData) -> [u64; 2] {
     [font.data.id(), u64::from(font.index)]
 }
 
+/// The installed face a generic member is drawn in (a family member is
+/// chosen by its name, before this).
 fn generic_choice(kind: StackMemberKind) -> FamilyChoice {
     match kind {
         StackMemberKind::UiSerif | StackMemberKind::Serif => FamilyChoice::Serif,
         StackMemberKind::UiMonospace | StackMemberKind::Monospace => FamilyChoice::Monospace,
-        _ => FamilyChoice::SansSerif,
+        StackMemberKind::SystemUi
+        | StackMemberKind::AppleSystem
+        | StackMemberKind::UiSansSerif
+        | StackMemberKind::SansSerif
+        | StackMemberKind::UiRounded
+        | StackMemberKind::Family => FamilyChoice::SansSerif,
     }
 }
 

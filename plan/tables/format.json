@@ -141,7 +141,8 @@
       "fields": [
         {
           "name": "kind",
-          "codec": "enum:StackMemberKind"
+          "codec": "enum:StackMemberKind",
+          "_comment": "expo/exact#2626: `-apple-system` is WebKit's name for the system face. The web writes it as the author did, where a browser that does not know it tries the next family; every native host draws it as `system-ui` (`StackMemberKind::native`)."
         },
         {
           "name": "family",
@@ -1311,7 +1312,8 @@
       "serif",
       "ui-monospace",
       "monospace",
-      "ui-rounded"
+      "ui-rounded",
+      "-apple-system"
     ],
     "EventKind": [
       "press",

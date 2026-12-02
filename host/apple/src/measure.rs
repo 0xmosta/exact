@@ -250,7 +250,8 @@ pub fn install_fonts(plan: &Plan, runtime: &[String], callback: FontsFn, ctx: *m
             let (name, family) = if let Some(id) = member.family {
                 (plan.str(plan.familie(id).name), Some(plan.familie(id)))
             } else {
-                (member.kind.name(), None)
+                // The catalogue knows a generic by its native kind's name.
+                (member.kind.native().name(), None)
             };
             if family.is_none_or(|f| f.faces.len == 0) {
                 faces.push(CFontFace {
@@ -296,19 +297,15 @@ pub fn install_fonts(plan: &Plan, runtime: &[String], callback: FontsFn, ctx: *m
         })
         .collect();
     for (member, stack) in &runtime_members {
-        let name = &member.name;
-        let generic = !member.quoted
-            && matches!(
-                name.to_ascii_lowercase().as_str(),
-                "system-ui"
-                    | "ui-sans-serif"
-                    | "sans-serif"
-                    | "ui-serif"
-                    | "serif"
-                    | "ui-monospace"
-                    | "monospace"
-                    | "ui-rounded"
-            );
+        // As a compiled member is sent: `-apple-system` under `system-ui`'s name.
+        let kind = (!member.quoted)
+            .then(|| exact_plan::StackMemberKind::generic(&member.name))
+            .flatten();
+        let generic = kind.is_some();
+        let name = match kind {
+            Some(kind) if kind.native() != kind => kind.native().name(),
+            _ => member.name.as_str(),
+        };
         faces.push(CFontFace {
             family: name.as_ptr(),
             family_len: name.len(),

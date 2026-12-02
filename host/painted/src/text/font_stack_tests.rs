@@ -609,3 +609,52 @@ fn a_font_path_that_is_not_utf8_names_no_file() {
     assert_eq!(file(raw), None);
     assert_eq!(file(lossy).as_deref(), Some("/fonts/\u{fffd}.ttf"));
 }
+
+/// `-apple-system` is the host's sans-serif where it was written, compiled or
+/// set at run time, so a family after it is only its fallback. Quoted, it is
+/// a family's name, here one not installed.
+#[test]
+fn apple_system_is_the_sans_serif_in_its_place() {
+    let plan = contract::compile(
+        "component App\n  view\n    text \"A\" font-family=\"-apple-system, Inter\"\n",
+    )
+    .unwrap();
+    let compiled = exact_runner::bridge::plan_stack(&plan, "-apple-system, Inter").unwrap();
+    let runtime = plan.stacks.len() as u16;
+    let assets = Assets::embedded(Path::new("").into());
+    let mut engine = TextEngine::with_catalog(fixture().with_assets(&plan, &assets));
+    engine.install_runtime(
+        runtime.into(),
+        &[
+            "-Apple-System, Inter".into(),
+            "'-apple-system', Inter".into(),
+        ],
+    );
+    for family in [compiled, runtime] {
+        assert_face(&engine.paragraph(&spec(family, "A"), None), 0, PLATFORM);
+    }
+    assert_face(&engine.paragraph(&spec(runtime + 1, "A"), None), 0, SECOND);
+}
+
+/// A text field in `-apple-system` alone is set in the device's default
+/// family, as one in `system-ui` is: the shell is given no file and no axes.
+#[test]
+fn a_field_in_apple_system_alone_takes_the_default_family() {
+    let plan = contract::compile(
+        "component App\n  view\n    column\n      text \"a\" font-family=\"-apple-system\"\n      text \"b\" font-family=\"-apple-system, Inter\"\n",
+    )
+    .unwrap();
+    let [alone, list] = ["-apple-system", "-apple-system, Inter"]
+        .map(|family| exact_runner::bridge::plan_stack(&plan, family).unwrap());
+    let assets = Assets::embedded(Path::new("").into());
+    let mut engine = TextEngine::with_catalog(fixture().with_assets(&plan, &assets));
+    let mut face = |family: u16| {
+        let rows = StyleProps::default().with_rows(|rows| rows.font_family = family);
+        let style = exact_kernel::TextStyle::from_style(&rows);
+        crate::fields::face(&mut engine, &style, false, 1.0)
+    };
+    assert_ne!(alone, 0);
+    assert_eq!(face(alone), face(0));
+    assert!(face(alone).axes.is_empty());
+    assert!(!face(list).axes.is_empty(), "a list is drawn from a file");
+}

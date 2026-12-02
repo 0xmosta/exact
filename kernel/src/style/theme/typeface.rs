@@ -138,7 +138,7 @@ pub fn entry(
 }
 
 /// The generic families a plan's stack names as such, not as a family.
-const GENERICS: [&str; 8] = [
+const GENERICS: [&str; 9] = [
     "system-ui",
     "ui-sans-serif",
     "sans-serif",
@@ -147,12 +147,15 @@ const GENERICS: [&str; 8] = [
     "ui-monospace",
     "monospace",
     "ui-rounded",
+    "-apple-system",
 ];
 
 /// A family stack's members, split at the commas outside quotes: each a
 /// family (`true`) or a generic family by its name. A member is generic
-/// only unquoted, as the compiler reads it (`-apple-system` is
-/// `system-ui`); a quoted one, or any other name, is a family.
+/// only unquoted, as the compiler reads it; a quoted one, or any other
+/// name, is a family. `-apple-system` is a generic of its own, the plan's
+/// member kind: a native host draws it as `system-ui` and the web writes it
+/// as written.
 pub fn family_members(text: &str) -> Vec<(bool, String)> {
     let (mut members, mut start, mut quote) = (Vec::new(), 0, None);
     for (i, c) in text.char_indices() {
@@ -178,10 +181,12 @@ pub fn family_members(text: &str) -> Vec<(bool, String)> {
                 return (true, m[1..m.len() - 1].to_string());
             }
             let lower = m.to_ascii_lowercase();
-            match lower.as_str() {
-                "-apple-system" => (false, "system-ui".into()),
-                g if GENERICS.contains(&g) => (false, lower),
-                _ => (true, m.to_string()),
+            if GENERICS.contains(&lower.as_str()) {
+                (false, lower)
+            } else {
+                // Its identifiers joined by single spaces (CSS Fonts 4 §2.1).
+                let name = m.split_ascii_whitespace().collect::<Vec<_>>();
+                (true, name.join(" "))
             }
         })
         .collect()
@@ -250,12 +255,20 @@ mod tests {
         assert_ne!(family_key_of("\"serif\""), family_key_of("serif"));
         assert_ne!(family_key_of("\"A,B\""), family_key_of("A, B"));
         assert_eq!(
+            family_key_of("Fira  \tSans"),
+            family_key_of("\"Fira Sans\"")
+        );
+        assert_eq!(
             family_members("\"A,B\", serif"),
             [(true, "A,B".to_string()), (false, "serif".to_string())]
         );
         assert_eq!(
-            family_key_of("-apple-system, Georgia"),
-            family_key_of("system-ui, \"georgia\"")
+            family_key_of("-Apple-System, Georgia"),
+            "-apple-system,\"georgia\""
+        );
+        assert_eq!(
+            family_members("'-apple-system'"),
+            [(true, "-apple-system".to_string())]
         );
     }
 }

@@ -42,9 +42,12 @@ impl Lowerer<'_> {
             })?)
         };
         for font in &file.fonts {
+            // `-apple-system` unquoted is the system face, as a generic is.
             if self
                 .font_stacks
                 .keys()
+                .map(String::as_str)
+                .chain([StackMemberKind::AppleSystem.name()])
                 .any(|name| name.eq_ignore_ascii_case(&font.name))
             {
                 return err(
@@ -315,10 +318,15 @@ impl Lowerer<'_> {
                         {
                             *stack
                         } else {
-                            let family = self.b.font_family(name.trim_matches('"'), &[]);
-                            let stack = self
-                                .b
-                                .font_stack(&[(StackMemberKind::Family, Some(family))]);
+                            // Unquoted, `-apple-system` is its own member kind
+                            // (`family_names` keeps a quoted one's quotes).
+                            let member = if name == StackMemberKind::AppleSystem.name() {
+                                (StackMemberKind::AppleSystem, None)
+                            } else {
+                                let family = self.b.font_family(name.trim_matches('"'), &[]);
+                                (StackMemberKind::Family, Some(family))
+                            };
+                            let stack = self.b.font_stack(&[member]);
                             self.font_stacks.insert(name, stack);
                             stack
                         };

@@ -6,8 +6,9 @@ import { fontFamily } from './font-family.js';
 const cases = readFileSync(new URL('../web/src/font_family_cases.tsv', import.meta.url), 'utf8').split('\n')
   .filter(line => line && !line.startsWith('#')).map(line => line.split('\t'));
 
+// An empty served column is a list the browser refuses.
 test.each(cases)('the runtime list %s is served as %s', (written, served) => {
-  expect(fontFamily(written)).toBe(served);
+  expect(fontFamily(written)).toBe(served || written);
 });
 
 test('a list the browser would refuse is returned as written', () => {

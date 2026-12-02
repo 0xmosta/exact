@@ -637,7 +637,7 @@ impl Painter {
                 node.props.str(PropId::Type),
                 None | Some("text" | "search" | "email" | "url" | "tel")
             )
-            && computed.font_family == 0
+            && self.text.borrow().default_family(computed.font_family)
             && computed.font_weight == 400
             && computed.font_style == exact_kernel::FontStyle::Normal
             && value_ink[3] == 255

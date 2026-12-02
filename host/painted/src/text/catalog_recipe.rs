@@ -19,6 +19,7 @@ pub(crate) struct CatalogSnapshot {
     #[cfg(target_os = "android")]
     density: f32,
     families: Vec<Vec<FamilyChoice>>,
+    system_alone: Vec<u16>,
     declared: HashMap<(u16, u16, bool), catalog::FaceId>,
     sans: String,
 }
@@ -40,6 +41,7 @@ pub(super) struct Recipe {
     #[cfg(target_os = "android")]
     density: f32,
     families: Vec<Vec<FamilyChoice>>,
+    system_alone: Vec<u16>,
     declared: HashMap<(u16, u16, bool), catalog::FaceId>,
     sans: String,
     pub cost: CaptureCost,
@@ -53,6 +55,7 @@ impl CatalogSnapshot {
             #[cfg(target_os = "android")]
             density: catalog.density,
             families: catalog.families.clone(),
+            system_alone: catalog.system_alone.clone(),
             declared: catalog.declared_faces.clone(),
             sans: catalog.sans.clone(),
         })
@@ -80,6 +83,7 @@ impl CatalogSnapshot {
             #[cfg(target_os = "android")]
             density: self.density,
             families: self.families,
+            system_alone: self.system_alone,
             declared: self.declared,
             sans: self.sans,
             cost,
@@ -101,6 +105,7 @@ impl Recipe {
         #[cfg(target_os = "android")]
         catalog.use_density(self.density);
         catalog.families = self.families.clone();
+        catalog.system_alone = self.system_alone.clone();
         catalog.declared_faces = self.declared.clone();
         catalog.sans = self.sans.clone();
         catalog

@@ -26,6 +26,8 @@
 
 mod drag_html;
 mod drag_name;
+mod font_generic;
+pub use font_generic::css_family_name;
 mod http_url;
 pub use drag_html::{
     canonical_html, css_number, css_value, escape_html, read_piece,
@@ -767,11 +769,8 @@ impl Plan {
             }
         }
         for (i, member) in self.stack_members.iter().enumerate() {
-            let valid = match member.kind {
-                StackMemberKind::Family => member.family.is_some(),
-                _ => member.family.is_none(),
-            };
-            if !valid {
+            // A family member names its family; every other kind is a generic.
+            if (member.kind == StackMemberKind::Family) != member.family.is_some() {
                 return Err(PlanError::StackMember { member: i as u32 });
             }
         }

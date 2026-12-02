@@ -19,7 +19,7 @@ impl DataSource for NoData {
 #[test]
 fn bold_text_weights_the_system_font_and_leaves_a_named_family() {
     let plan = contract::compile(
-        "component App\n  view\n    column\n      text testId=\"plain\" \"Plain\"\n      text testId=\"authored\" font-weight=600 \"Authored\"\n      text testId=\"serif\" font-family=\"serif\" \"Serif\"\n      text testId=\"named\" font-family=\"Georgia, serif\" \"Named\"\n      text testId=\"list\" font-family=\"system-ui, sans-serif\" \"List\"\n      text testId=\"para\"\n        text font-weight=500 \"Run\"\n",
+        "component App\n  view\n    column\n      text testId=\"plain\" \"Plain\"\n      text testId=\"authored\" font-weight=600 \"Authored\"\n      text testId=\"serif\" font-family=\"serif\" \"Serif\"\n      text testId=\"named\" font-family=\"Georgia, serif\" \"Named\"\n      text testId=\"list\" font-family=\"system-ui, sans-serif\" \"List\"\n      text testId=\"apple\" font-family=\"-apple-system, Georgia\" \"Apple\"\n      text testId=\"para\"\n        text font-weight=500 \"Run\"\n",
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let mut r = Runner::boot(
@@ -60,6 +60,7 @@ fn bold_text_weights_the_system_font_and_leaves_a_named_family() {
         600,
         "a stack whose first is a generic is the system's"
     );
+    assert_eq!(drawn(&r, "apple"), 600, "`-apple-system` is the system's");
     let sent = {
         let key = r.kernel().find_by_test_id("plain")[0];
         r.kernel()
@@ -97,7 +98,7 @@ fn bold_text_weights_the_system_font_and_leaves_a_named_family() {
 fn bold_text_reaches_button_titles_markdown_and_runtime_stacks() {
     set_column(Column::Neutral);
     let plan = contract::compile(
-        "component App\n  state sys = true\n  view\n    column\n      button appearance=\"auto\" testId=\"plain\"\n        text \"Save\"\n      button appearance=\"auto\" font-weight=600 testId=\"heavy\"\n        text \"Send\"\n      text testId=\"md\" markup=\"markdown\" \"Some **bold**\"\n      text testId=\"bound\" font-family=(sys ? \"system-ui, sans-serif\" : \"'Inter', serif\") \"Bound\"\n",
+        "component App\n  state sys = true\n  state apple = \"-Apple-System, Georgia\"\n  view\n    column\n      button appearance=\"auto\" testId=\"plain\"\n        text \"Save\"\n      button appearance=\"auto\" font-weight=600 testId=\"heavy\"\n        text \"Send\"\n      text testId=\"md\" markup=\"markdown\" \"Some **bold**\"\n      text testId=\"bound\" font-family=(sys ? \"system-ui, sans-serif\" : \"'Inter', serif\") \"Bound\"\n      text testId=\"apple\" font-family=apple \"Apple\"\n",
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let mut r = Runner::boot(
@@ -149,5 +150,14 @@ fn bold_text_reaches_button_titles_markdown_and_runtime_stacks() {
             .font_weight
     };
     assert_eq!(bound, 600, "a runtime stack whose first member is generic");
+    let apple = {
+        let key = r.kernel().find_by_test_id("apple")[0];
+        r.kernel()
+            .node_by_key(key)
+            .unwrap()
+            .text_style()
+            .font_weight
+    };
+    assert_eq!(apple, 600, "a runtime `-apple-system` is the system's too");
     set_column(Column::Web);
 }

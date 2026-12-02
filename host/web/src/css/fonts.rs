@@ -73,8 +73,8 @@ impl FamilyList {
     }
 
     /// Add the family `name`: bare when it is one CSS identifier (ASCII or
-    /// not, no escape) and no keyword, as authors write `-apple-system` and
-    /// `Arial`; else a string.
+    /// not, no escape, not beginning `--`) and no keyword, as authors write
+    /// `-apple-system` and `Arial`; else a string.
     fn family(&mut self, name: &str) {
         let rest = name.strip_prefix('-').unwrap_or(name);
         let start = |c: char| c.is_ascii_alphabetic() || c == '_' || !c.is_ascii();
@@ -141,8 +141,13 @@ pub fn font_family_names(plan: &exact_plan::Plan) -> Vec<String> {
                         out.family(plan.str(plan.familie(family).name))
                     }
                     Some(family) => out.members.push(css_string(&font_alias(plan, family))),
+                    // `-apple-system` is no generic to a browser: a family,
+                    // which one that does not know it passes over.
                     None => {
-                        out.generic(member.kind.name());
+                        let name = member.kind.name();
+                        if !out.generic(name) {
+                            out.family(name);
+                        }
                     }
                 }
             }

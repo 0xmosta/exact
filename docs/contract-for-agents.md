@@ -9266,7 +9266,10 @@ string from state or data also `cursive`, `fantasy`, `math`, `emoji`,
 `ui-monospace`, `serif` for `ui-serif`, and `system-ui, sans-serif` for
 `ui-sans-serif` and `ui-rounded`. So `ui-sans-serif, Inter, ui-rounded` is
 served as `ui-sans-serif, Inter, ui-rounded, system-ui, sans-serif`, and a
-browser that knows no `ui-*` generic tries Inter before the fallback. A literal
-`-apple-system` is `system-ui` on every host, the web included; a string from
-state or data keeps it on the web, where a browser that does not know it tries
-the next family.
+browser that knows no `ui-*` generic tries Inter before the fallback.
+
+An unquoted `-apple-system` is WebKit's name for the system face. It reaches the
+web as written, literal or from state or data, and a browser that does not know
+it tries the next family: `-apple-system, Arial, sans-serif` draws Arial in
+Chrome on Windows. On a native host it is the system face, as `system-ui` is.
+Quoted, it is a family's name, and no `font` declaration may take it.

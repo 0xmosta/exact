@@ -201,7 +201,9 @@ selects another address. Production bakes ignore both variables.
 `font-family` accepts a CSS family-list string from state or data on web,
 macOS, iOS and Linux. A change resolves the new installed or generic family
 and remeasures affected text. Bundled faces are declared at compile time on
-every host; a runtime string does not load a font file.
+every host; a runtime string does not load a font file. An unquoted
+`-apple-system`, literal or in such a string, reaches the web as written and is
+the system face on a native host, as `system-ui` is.
 
 Contract carries `aria-disabled` on controls and elements with a role, including
 groups and inline links. It is a boolean accessibility state: focusable elements

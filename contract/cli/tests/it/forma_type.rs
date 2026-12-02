@@ -182,8 +182,8 @@ fn a_type_token_writes_only_its_longhands() {
 /// A family token resolves to the stack the compiler declared for it, by
 /// its members as the compiler reads them: an undotted name too (never an
 /// installed family named for the token), a quoted generic as a family,
-/// `-apple-system` as `system-ui`. A name computed at run time that varies
-/// is refused on a node whose children would inherit it.
+/// `-apple-system` as its own member kind. A name computed at run time that
+/// varies is refused on a node whose children would inherit it.
 #[test]
 fn a_family_token_is_the_stack_the_compiler_declared() {
     let view = "component App\n  state chosen = \"family.vary\"\n  state choice = \"face\"\n  action flip\n    choice = \"Georgia\"\n  view\n    column\n      button testId=\"flip\" press=flip\n        text \"Flip\"\n      text \"Switch\" testId=\"switch\" color=\"ink2\" font-family=choice\n      text \"Face\" testId=\"face\" font-family=\"face\"\n      text \"Quoted\" testId=\"quoted\" font-family=\"family.quoted\"\n      text \"Apple\" testId=\"apple\" font-family=\"family.apple\"\n      text \"Upper\" testId=\"upper\" font=\"type.upper\"\n      column testId=\"container\" font-family=chosen\n        text \"Inner\"\n      column testId=\"choice\" font-family=chosen\n        if true\n          text \"In a choice\"\n";
@@ -200,7 +200,11 @@ fn a_family_token_is_the_stack_the_compiler_declared() {
         quoted >= 8 && quoted < stacks,
         "a quoted generic is a family: {quoted}"
     );
-    assert_eq!(node(&r, "apple").style.font_family, 0, "system-ui");
+    let apple = node(&r, "apple").style.font_family;
+    assert!(
+        apple >= 8 && apple < stacks && apple != quoted,
+        "`-apple-system` is its own stack: {apple}"
+    );
     assert!(
         node(&r, "upper").style.mask.has(StyleId::FontSize),
         "a text style in capitals"

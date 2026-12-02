@@ -264,11 +264,10 @@ fn a_compiled_font_family_is_written_as_the_shared_cases_say() {
     for case in cases.filter(|line| !line.starts_with('#')) {
         let mut columns = case.split('\t');
         let (written, served) = (columns.next().unwrap(), columns.next().unwrap());
-        let served = columns.next().unwrap_or(served);
         let plan = contract::compile(&format!(
             "component App\n  view\n    text \"x\" font-family=`{written}`\n"
         ));
-        if served == "-" {
+        if columns.next() == Some("-") {
             assert!(plan.is_err(), "{written}");
             continue;
         }

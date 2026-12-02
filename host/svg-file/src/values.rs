@@ -68,7 +68,12 @@ pub(super) fn families(value: &str) -> Option<Vec<(bool, String)>> {
                 return Err(ParseError::custom(()));
             }
             if generic {
-                name = canonical;
+                // Only a native host reads a picture's families, and there
+                // `-apple-system` is `system-ui`.
+                name = match canonical.as_str() {
+                    "-apple-system" => "system-ui".into(),
+                    _ => canonical,
+                };
             }
             Ok((!generic, name))
         })

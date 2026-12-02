@@ -97,3 +97,28 @@ fn a_quoted_generic_is_sent_to_apple_as_an_installed_name() {
         .iter()
         .any(|f| f.family == "monospace" && f.weight == 0));
 }
+
+/// `-apple-system`, compiled or set at run time, reaches the catalogue as the
+/// generic `system-ui`, the name FontFaces.swift knows the system face by.
+/// Quoted, it is an installed family's name.
+#[test]
+fn apple_system_is_sent_to_apple_as_the_generic_system_ui() {
+    let probe = RuntimeFontProbe::default();
+    let ctx = std::ptr::from_ref(&probe).cast_mut().cast();
+    let plan = contract::compile("component App\n  state family = \"-Apple-System, '-apple-system'\"\n  view\n    column\n      text \"a\" font-family=\"-apple-system, Georgia\"\n      text \"b\" font-family=family\n").unwrap();
+    let compiled = exact_runner::bridge::plan_stack(&plan, "-apple-system, Georgia").unwrap();
+    let runtime = plan.stacks.len() as u16;
+    let mut bridge: Bridge<NoData> = Bridge::new();
+    bridge.set_fonts(Some(probe_fonts), ctx);
+    let len = bridge.boot(&plan.encode(), NoData, Hooks::none(), 390.0, 844.0);
+    assert!(String::from_utf8_lossy(bridge.output_bytes(len as usize)).contains("\"error\":null"));
+    let rows = probe.faces.borrow();
+    let members = |stack: u16| {
+        rows.iter()
+            .filter(|f| f.stack == stack)
+            .map(|f| (f.family.as_str(), f.weight))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(members(compiled), [("system-ui", 1), ("Georgia", 0)]);
+    assert_eq!(members(runtime), [("system-ui", 1), ("-apple-system", 0)]);
+}

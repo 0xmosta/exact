@@ -269,19 +269,17 @@ pub(crate) fn family(text: &str, names: &mut dyn Names) -> Result<String, FoldEr
             if member.starts_with(['\'', '"']) {
                 member.to_string()
             } else {
-                member
-                    .split([' ', '\t', '\n', '\r', '\x0c'])
-                    .filter(|word| !word.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ")
+                exact_plan::css_family_name(member)
             }
         })
         .collect::<Vec<_>>()
         .join(", "))
 }
 
-/// Check a CSS family list and return its compiled stack names. Quoted
-/// generics remain quoted so the compiler treats them as named families.
+/// Check a CSS family list and return its compiled stack names. A quoted
+/// generic, or a quoted `-apple-system`, remains quoted so the compiler
+/// treats it as a named family. An unquoted family is its identifiers
+/// joined by single spaces.
 pub fn family_names(value: &str) -> Result<Vec<String>, FoldError> {
     if value.contains('\\') {
         return fail(
@@ -368,6 +366,8 @@ pub fn family_names(value: &str) -> Result<Vec<String>, FoldError> {
                     format!("unquoted font-family name `{name}` is not a sequence of CSS identifiers; quote it"),
                 );
             }
+            // `-apple-system`, WebKit's name for the system face, is a
+            // keyword as the generics are: a family only when quoted.
             let generic = [
                 "system-ui",
                 "ui-sans-serif",
@@ -377,16 +377,19 @@ pub fn family_names(value: &str) -> Result<Vec<String>, FoldError> {
                 "ui-monospace",
                 "monospace",
                 "ui-rounded",
+                "-apple-system",
             ];
             Ok(
-                if quoted && generic.contains(&name.to_ascii_lowercase().as_str()) {
+                if !generic.contains(&name.to_ascii_lowercase().as_str()) {
+                    if quoted {
+                        name.to_string()
+                    } else {
+                        exact_plan::css_family_name(name)
+                    }
+                } else if quoted {
                     format!("\"{name}\"")
-                } else if !quoted && name.eq_ignore_ascii_case("-apple-system") {
-                    "system-ui".into()
-                } else if !quoted && generic.contains(&name.to_ascii_lowercase().as_str()) {
-                    name.to_ascii_lowercase()
                 } else {
-                    name.to_string()
+                    name.to_ascii_lowercase()
                 },
             )
         })
