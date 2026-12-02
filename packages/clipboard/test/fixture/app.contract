@@ -18,6 +18,9 @@ component Fixture
     send pasted = pasteText()
   action edit(value: string)
     body = value
+  state custom = ""
+  action setCustom(value: string)
+    custom = value
   mutation wrote as shape Line
   resource supported = supports() as shape Line
   resource mounted = readOnMount() as shape Line
@@ -45,6 +48,9 @@ component Fixture
       button press=contractCopy testId="contract-copy"
         text "Copy with Contract"
       input aria-label="Paste with Return" submit=openURL testId="paste-key"
+      input aria-label="Kind" value=custom input=setCustom testId="custom"
+      button press=copy(custom) testId="custom-copy"
+        text "Copy the kind typed"
       text mounted.text testId="mount"
       text supported.text testId="supports"
       text probed.text testId="probe"

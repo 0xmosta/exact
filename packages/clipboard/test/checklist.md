@@ -252,3 +252,22 @@ The [Windows formats documentation](https://learn.microsoft.com/windows/win32/da
 describes synthesized bitmap formats. [Chromium's clipboard writer](https://chromium.googlesource.com/chromium/src/+/main/ui/base/clipboard/clipboard_win.cc)
 offers PNG first for consumers including Word. Neither establishes the
 installed consumers' results; record the checks above before landing.
+
+## Android writes (expo/exact#1588)
+
+Boot an emulator (API 29 needs `host.android.minimumOS` `"10"` in the fixture's
+`app.json`; the default `"12"` installs from API 31). With
+`ANDROID_SERIAL=emulator-<port>`:
+
+1. `bun packages/clipboard/test/agent.mjs android`: every write and read under the
+   agent, on the session's clipboard.
+2. `bun packages/clipboard/test/android-device.mjs`: bound to the device's clipboard,
+   plain text, CJK, emoji and text with HTML each at the 256 KiB bound land and
+   read back, one step past it is refused, and a write made while the app is at
+   Home lands.
+3. Paste into another app: open a page with a `contenteditable` in Chrome and
+   paste. The text a write left must appear, and after **html** its formatting.
+4. On API 33 and later the system's copy preview shows the written text.
+
+Android does not write `image/png` or data given as a promise yet (expo/exact#1588
+parts 2 and 3): a write naming either is refused when it is called.
