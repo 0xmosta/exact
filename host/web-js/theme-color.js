@@ -6,6 +6,7 @@
 let Baseline = null;
 let ActiveHeadColor = null;
 let WatchingScheme = false;
+let Declared = null;
 
 function captureBaseline() {
   if (Baseline || typeof document !== 'object' || !document.head) return Baseline;
@@ -51,12 +52,26 @@ function setManifestEnabled(on) {
   }
 }
 
+/** `content` as a computed style gives a colour (`#fff` as `rgb(255, 255, 255)`): CSSOM's form of a declared one,
+ *  read back from an element that is in no document, so the head is not written. */
+function declaredColor(content) {
+  const style = (Declared ??= document.createElement('meta')).style;
+  style.color = '';
+  style.color = content;
+  return style.color;
+}
+
 function writeDynamic(kind, content) {
   const existing = [...document.head.querySelectorAll('meta[name="theme-color"][data-exact-theme]')];
   if (!content) {
     for (const el of existing) el.remove();
     return;
   }
+  // The tags stand while the one the browser takes, the first whose `media` matches, gives this colour: a rendered
+  // page's light and dark pair (render.mjs `themeColorTags`) follows the system's scheme by its `media` alone, and
+  // goes only when `setScheme` or a new colour makes it wrong.
+  const taken = existing.find(el => { const media = el.getAttribute('media'); return !media || (typeof matchMedia === 'function' && matchMedia(media).matches); });
+  if (taken?.dataset.exactTheme === kind && (taken.content === content || declaredColor(taken.content) === content)) return;
   const el = existing[0] ?? document.createElement('meta');
   for (let i = 1; i < existing.length; i++) existing[i].remove();
   el.setAttribute('name', 'theme-color');
@@ -114,4 +129,5 @@ export function resetThemeColor() {
   Baseline = null;
   ActiveHeadColor = null;
   WatchingScheme = false;
+  Declared = null;
 }

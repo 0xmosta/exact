@@ -264,7 +264,7 @@ function meta(key, name, content) {
   if (el.content !== content) el.content = content;
 }
 // Strict LLP 1115 precedence for <meta name="theme-color"> (import-free twin of host/web-js/theme-color.js).
-let themeBaseline = null, activeHeadTheme = null, watchingThemeScheme = false;
+let themeBaseline = null, activeHeadTheme = null, watchingThemeScheme = false, themeDeclared = null;
 function syncThemeColor(headColor) {
   if (headColor !== undefined) activeHeadTheme = headColor;
   if (!document.head) return;
@@ -290,6 +290,17 @@ function syncThemeColor(headColor) {
   const writeDynamic = (kind, content) => {
     const existing = [...document.head.querySelectorAll('meta[name="theme-color"][data-exact-theme]')];
     if (!content) { for (const el of existing) el.remove(); return; }
+    // The tags stand while the one the browser takes, the first whose `media` matches, gives this colour: a rendered
+    // page's light and dark pair follows the system's scheme by its `media` alone. A declared colour is compared in
+    // CSSOM's form of it (`#fff` as `rgb(255, 255, 255)`), read back from an element in no document.
+    const taken = existing.find(el => { const media = el.getAttribute("media"); return !media || matchMedia?.(media)?.matches; });
+    if (taken?.dataset.exactTheme === kind) {
+      if (taken.content === content) return;
+      const style = (themeDeclared ??= document.createElement("meta")).style;
+      style.color = "";
+      style.color = taken.content;
+      if (style.color === content) return;
+    }
     const el = existing[0] ?? document.createElement("meta");
     for (let i = 1; i < existing.length; i++) existing[i].remove();
     el.setAttribute("name", "theme-color");

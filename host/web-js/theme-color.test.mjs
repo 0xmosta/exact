@@ -1,10 +1,16 @@
 import { test, expect, afterEach } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { glueDeclarations } from '../web/tests/glue-fixture.mjs';
 import { syncThemeColor, cssThemeColor, resetThemeColor } from './theme-color.js';
 import { renderer } from './render.mjs';
+import { renderedPages } from './rendered-pages.mjs';
+import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { engineTests } from '../../scripts/coverage.mjs';
+
+const engineTest = await engineTests(['chromium']);
 
 const ROOT = resolve(import.meta.dir, '../..');
 const saved = {
@@ -18,22 +24,32 @@ function makeFakeDom({ manifestTags = [], rootVars = {}, dark = false } = {}) {
   const listeners = [];
   let isDark = dark;
   let scheme = '';
+  // Every write to the head's tags, a probe's included.
+  let writes = 0;
 
   const makeMeta = (attrs = {}) => {
     const map = new Map(Object.entries(attrs));
+    let color = '';
     const el = {
       tagName: 'META',
-      style: { color: '' },
+      // CSSOM gives a concrete colour back in the form a computed style has it, and keeps a function it cannot
+      // resolve without an element.
+      style: {
+        specified: () => color,
+        get color() { return /^(var|light-dark)\(/i.test(color) ? color : resolveExpr(color); },
+        set color(v) { color = String(v); },
+      },
       isConnected: false,
       get dataset() {
         return { exactTheme: map.get('data-exact-theme') };
       },
       get content() { return map.get('content') ?? ''; },
-      set content(v) { map.set('content', String(v)); },
+      set content(v) { writes++; map.set('content', String(v)); },
       getAttribute: k => (map.has(k) ? map.get(k) : null),
-      setAttribute: (k, v) => { map.set(k, String(v)); },
-      removeAttribute: k => { map.delete(k); },
+      setAttribute: (k, v) => { writes++; map.set(k, String(v)); },
+      removeAttribute: k => { writes++; map.delete(k); },
       remove() {
+        writes++;
         const i = headChildren.indexOf(el);
         if (i >= 0) headChildren.splice(i, 1);
         el.isConnected = false;
@@ -50,8 +66,8 @@ function makeFakeDom({ manifestTags = [], rootVars = {}, dark = false } = {}) {
 
   const head = {
     children: headChildren,
-    append(el) { headChildren.push(el); el.isConnected = true; },
-    prepend(el) { headChildren.unshift(el); el.isConnected = true; },
+    append(el) { writes++; headChildren.push(el); el.isConnected = true; },
+    prepend(el) { writes++; headChildren.unshift(el); el.isConnected = true; },
     querySelectorAll(sel) {
       if (sel === 'meta[name="theme-color"]') {
         return headChildren.filter(el => el.getAttribute('name') === 'theme-color');
@@ -66,6 +82,7 @@ function makeFakeDom({ manifestTags = [], rootVars = {}, dark = false } = {}) {
   const resolveExpr = raw => {
     const s = String(raw ?? '').trim();
     if (!s || s === 'not-a-color') return '';
+    if (s.startsWith('resolved(')) return s;
     const mVar = /^var\((--[a-z0-9-]+)\)$/i.exec(s);
     if (mVar) return resolveExpr(rootVars[mVar[1]] ?? '');
     const mLd = /^light-dark\(([^,]+),([^)]+)\)$/i.exec(s);
@@ -98,9 +115,10 @@ function makeFakeDom({ manifestTags = [], rootVars = {}, dark = false } = {}) {
         backgroundColor: canvas ? resolveExpr(canvas) : '',
       };
     }
-    return { color: resolveExpr(el.style.color) };
+    return { color: resolveExpr(el.style.specified()) };
   };
-  globalThis.matchMedia = () => ({
+  globalThis.matchMedia = query => ({
+    get matches() { return query === '(prefers-color-scheme: dark)' ? isDark : query !== 'not all'; },
     addEventListener: (_ev, fn) => listeners.push(fn),
   });
   globalThis.exact = {};
@@ -108,6 +126,8 @@ function makeFakeDom({ manifestTags = [], rootVars = {}, dark = false } = {}) {
   return {
     headChildren,
     rootVars,
+    /** The writes since the last read. */
+    writes() { const n = writes; writes = 0; return n; },
     setDark(next) { isDark = next; for (const fn of listeners) fn(); },
     setScheme(next) { html.style.colorScheme = next === 'system' ? '' : next; globalThis.exact.syncThemeColor?.(); },
   };
@@ -202,6 +222,74 @@ test('level 3 auto-syncs resolved --exact-root-background when manifest omits th
   expect(dom.headChildren.length).toBe(0);
 });
 
+// The wasm host's twin of `syncThemeColor` (document-glue.js), with state of its own.
+const twinDeclarations = glueDeclarations(readFileSync(resolve(ROOT, 'host/web/document-glue.js'), 'utf8'),
+  ['themeBaseline', 'activeHeadTheme', 'watchingThemeScheme', 'themeDeclared', 'syncThemeColor']);
+const hosts = [
+  ['the JS target', () => { resetThemeColor(); return syncThemeColor; }],
+  ['the wasm host', () => new Function(`${twinDeclarations}\nreturn syncThemeColor;`)()],
+];
+
+test.each(hosts)('%s: a served light and dark canvas pair stands until it gives the wrong colour', (_, start) => {
+  let syncThemeColor;
+  const served = () => {
+    const dom = makeFakeDom({
+      manifestTags: [
+        { name: 'theme-color', content: '#14110d', media: '(prefers-color-scheme: dark)', 'data-exact-theme': 'canvas' },
+        { name: 'theme-color', content: '#ffffff', 'data-exact-theme': 'canvas' },
+      ],
+      rootVars: { '--exact-root-background': 'light-dark(#ffffff, #14110d)' },
+    });
+    syncThemeColor = start();
+    return dom;
+  };
+  const tags = dom => dom.headChildren.map(el => [el.content, el.getAttribute('media'), el.getAttribute('data-exact-theme')]);
+  const pair = [['#14110d', '(prefers-color-scheme: dark)', 'canvas'], ['#ffffff', null, 'canvas']];
+
+  // The start and a change of the system's scheme write nothing: the browser takes the right tag by its media.
+  let dom = served();
+  syncThemeColor(null);
+  dom.setDark(true);
+  dom.setDark(false);
+  expect([tags(dom), dom.writes()]).toEqual([pair, 0]);
+
+  // `setScheme` against the system's scheme: the pair's media would give the other half, so one resolved tag
+  // replaces it, and follows the scheme from then on.
+  dom.setScheme('dark');
+  expect(tags(dom)).toEqual([['resolved(#14110d)', null, 'canvas']]);
+  dom.setScheme('system');
+  expect(tags(dom)).toEqual([['resolved(#ffffff)', null, 'canvas']]);
+  dom.setDark(true);
+  expect(tags(dom)).toEqual([['resolved(#14110d)', null, 'canvas']]);
+  // Its own tag, once right, is not written again.
+  dom.writes();
+  syncThemeColor();
+  expect(dom.writes()).toBe(0);
+
+  // `setScheme` to the scheme the system has keeps the pair until the system leaves it.
+  dom = served();
+  dom.setScheme('light');
+  syncThemeColor(null);
+  expect(tags(dom)).toEqual(pair);
+  dom.setDark(true);
+  expect(tags(dom)).toEqual([['resolved(#ffffff)', null, 'canvas']]);
+
+  // A `head themeColor` takes the pair's place; leaving it returns to the canvas in the scheme shown.
+  dom = served();
+  syncThemeColor('#336699');
+  expect(tags(dom)).toEqual([['resolved(#336699)', null, 'head']]);
+  syncThemeColor(null);
+  expect(tags(dom)).toEqual([['resolved(#ffffff)', null, 'canvas']]);
+  dom.setDark(true);
+  expect(tags(dom)).toEqual([['resolved(#14110d)', null, 'canvas']]);
+
+  // A root background the pair does not give replaces it.
+  dom = served();
+  dom.rootVars['--exact-root-background'] = '#f1f0ec';
+  syncThemeColor(null);
+  expect(tags(dom)).toEqual([['resolved(#f1f0ec)', null, 'canvas']]);
+});
+
 test('hydrating from a prerendered head override restores manifest baseline on route leave', () => {
   const dom = makeFakeDom({
     manifestTags: [
@@ -211,8 +299,9 @@ test('hydrating from a prerendered head override restores manifest baseline on r
     ],
   });
 
+  // The served head tag already gives the colour, and stands as written.
   syncThemeColor('#f5e663');
-  expect(dom.headChildren.find(el => el.getAttribute('data-exact-theme') === 'head')?.content).toBe('resolved(#f5e663)');
+  expect(dom.headChildren.find(el => el.getAttribute('data-exact-theme') === 'head')?.content).toBe('#f5e663');
 
   // Navigating away to a route without head themeColor restores the manifest baseline cleanly.
   syncThemeColor(null);
@@ -271,3 +360,65 @@ test('render.mjs complete prerenders obey head themeColor > manifest theme_color
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// The rule on a real page: what a browser gives back for a declared colour is what it computes for the canvas.
+engineTest.chromium('a browser adopts a served canvas pair without writing the head', async () => {
+  await renderedPages(`routes nav
+  home "/" render=build
+
+component App
+  state promo = false
+  action scheme(to: string)
+    setScheme(to)
+  action toggle
+    promo = !promo
+  view
+    column background-color="light-dark(#ffffff, #14110d)"
+      if promo
+        head themeColor="#336699"
+      button "Dark" press=scheme("dark") testId="dark"
+      button "System" press=scheme("system") testId="system"
+      button "Promo" press=toggle testId="promo"
+`, async (_, html, dist) => {
+    // The compiler's form of the two colours, which is not the browser's.
+    const pair = [['rgba(20,17,13,1)', '(prefers-color-scheme: dark)', 'canvas'], ['rgba(255,255,255,1)', null, 'canvas']];
+    expect(html('').match(/<meta name="theme-color"[^>]*>/g)).toEqual([
+      '<meta name="theme-color" content="rgba(20,17,13,1)" media="(prefers-color-scheme: dark)" data-exact-theme="canvas">',
+      '<meta name="theme-color" content="rgba(255,255,255,1)" data-exact-theme="canvas">',
+    ]);
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ colorScheme: 'light' });
+      // Every change to the head's theme-color tags once the parser has written them.
+      await page.addInitScript(() => {
+        const theme = node => node.nodeName === 'META' && node.name === 'theme-color';
+        globalThis.themeWrites = [];
+        new MutationObserver(records => {
+          for (const r of records) {
+            if (document.readyState === 'loading' && r.type === 'childList' && !r.removedNodes.length) continue;
+            if (theme(r.target) || [...r.addedNodes, ...r.removedNodes].some(theme)) themeWrites.push(r.attributeName ?? r.type);
+          }
+        }).observe(document, { subtree: true, childList: true, attributes: true });
+      });
+      const tags = () => page.evaluate(() => [[...document.head.querySelectorAll('meta[name="theme-color"]')].map(el => [el.content, el.getAttribute('media'), el.dataset.exactTheme]), themeWrites.splice(0)]);
+      const press = async (id, content) => {
+        await page.click(`[data-testid="${id}"]`);
+        await page.waitForFunction(content => document.head.querySelector('meta[name="theme-color"]').content === content, content, { timeout: 10000 });
+        return (await tags())[0];
+      };
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.journal?.some(l => l.endsWith('adopted the document')), null, { timeout: 10000 });
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.emulateMedia({ colorScheme: 'light' });
+      expect(await tags()).toEqual([pair, []]);
+      expect(await press('dark', 'rgb(20, 17, 13)')).toEqual([['rgb(20, 17, 13)', null, 'canvas']]);
+      expect(await press('system', 'rgb(255, 255, 255)')).toEqual([['rgb(255, 255, 255)', null, 'canvas']]);
+      expect(await press('promo', 'rgb(51, 102, 153)')).toEqual([['rgb(51, 102, 153)', null, 'head']]);
+      expect(await press('promo', 'rgb(255, 255, 255)')).toEqual([['rgb(255, 255, 255)', null, 'canvas']]);
+    } finally { await browser.close(); server.stop(true); }
+  });
+}, 120000);
