@@ -1114,24 +1114,24 @@ export function webEnvelope(app, bytes, assets, live = {}) {
   };
 }
 
+/** The media type of each extension this server names. The render host names the same (`content_type`, host/render/src/files.rs). */
+export const WEB_CONTENT_TYPES = {
+  '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
+  '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.xml': 'application/xml', '.wasm': 'application/wasm', '.plan': 'application/vnd.exact.plan',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.vtt': 'text/vtt', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.pdf': 'application/pdf',
+  '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wgsl': 'text/wgsl',
+  // A game's baked assets (game/README "Assets"): binary, and compressible. Warming brotli-11 variants of every family (rivals: 43 MiB)
+  // takes CPU time at server start, off the request path; a request before its variant exists gets identity bytes.
+  '.model': 'application/vnd.exact.model', '.tex': 'application/vnd.exact.texture',
+};
 export function webContentType(route) {
   if (route === '/exact.json') return 'application/vnd.exact.envelope+json';
   if (route === '/manifest.json') return 'application/manifest+json';
   if (route === '/.well-known/apple-app-site-association') return 'application/json';
   // The auth callback page (LLP 1069.006 D4): one static page at exactly this path.
   if (route === AUTH_CALLBACK) return 'text/html';
-  return {
-    '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
-    '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.xml': 'application/xml', '.wasm': 'application/wasm', '.plan': 'application/vnd.exact.plan',
-    '.mp4': 'video/mp4', '.webm': 'video/webm', '.vtt': 'text/vtt', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
-    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.pdf': 'application/pdf',
-    '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.wgsl': 'text/wgsl',
-    // A game's baked assets (game/README "Assets"): binary, and compressible.
-    // Warming brotli-11 variants of every family (rivals: 43 MiB) takes CPU
-    // time at server start, off the request path; a request before its
-    // variant exists gets identity bytes.
-    '.model': 'application/vnd.exact.model', '.tex': 'application/vnd.exact.texture',
-  }[extname(route).toLowerCase()] ?? 'application/octet-stream';
+  return WEB_CONTENT_TYPES[extname(route).toLowerCase()] ?? 'application/octet-stream';
 }
 
 /** Cache policy is enforced by the supported origin server, not metadata

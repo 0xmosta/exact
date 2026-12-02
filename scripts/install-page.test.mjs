@@ -15,7 +15,7 @@ import { basename, dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import { sourceProvenance, allowHostArgs, allowHostName, developmentGate, developmentInstallPage, installData, installPage, installProblems, writeInstallPages, installBrowserOrigins, installNetworkPage, localInstallURL } from './install-page.mjs';
 import { readManifest, rustPolicy, rebuildPolicy } from './app.mjs';
-import { compressionCache, developmentOpenPage, listPublicFiles, readStaticFile, serveBuildTree, serveStatic, staticWatchChanges, applyStaticTreeChange, warmCompression } from '../host/web/serve.mjs';
+import { compressionCache, developmentOpenPage, listPublicFiles, readStaticFile, serveBuildTree, serveStatic, staticWatchChanges, applyStaticTreeChange, warmCompression, WEB_CONTENT_TYPES } from '../host/web/serve.mjs';
 import { request as httpRequest } from 'node:http';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { COMPRESSIBLE, bodyDigest } from '../host/web/compression.mjs';
@@ -921,6 +921,14 @@ test('a page takes its language from the manifest, en when it names none', () =>
 test('the render host compresses the media types this server does', () => {
   const list = /const COMPRESSIBLE: &\[&str\] = &\[([^\]]*)\]/.exec(readFileSync(new URL('../host/render/src/encode.rs', import.meta.url), 'utf8'))[1];
   assert.deepEqual([...list.matchAll(/"([^"]+)"/g)].map(m => m[1]).sort(), [...COMPRESSIBLE].sort());
+});
+
+test('the render host names the media type this server does for each extension this server knows', () => {
+  const arms = /fn content_type\(extension: &str\) -> &'static str \{\s*match extension \{([^}]*)\}/.exec(readFileSync(new URL('../host/render/src/files.rs', import.meta.url), 'utf8'))[1];
+  const theirs = Object.fromEntries([...arms.matchAll(/((?:"\w+"(?: \| )?)+) => "([^"]+)"/g)].flatMap(([, extensions, type]) => extensions.match(/\w+/g).map(extension => [`.${extension}`, type])));
+  // The render host says a script's, a sheet's and a page's charset, where this server leaves it to the document.
+  const differ = Object.entries(WEB_CONTENT_TYPES).filter(([extension, type]) => ![type, `${type}; charset=utf-8`].includes(theirs[extension]));
+  assert.deepEqual(differ.map(([extension, type]) => `${extension}: ${type}, not ${theirs[extension]}`), []);
 });
 
 test('the production server sends warm bodies compressed, with validators', async () => {

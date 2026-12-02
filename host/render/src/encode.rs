@@ -502,7 +502,12 @@ mod tests {
         }
         for (extension, expected) in [
             ("txt", true),
+            ("md", true),
+            ("wgsl", true),
             ("xml", true),
+            ("model", true),
+            ("tex", true),
+            ("mp4", false),
             ("ttf", true),
             ("otf", true),
             ("woff", false),

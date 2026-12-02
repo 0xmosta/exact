@@ -81,12 +81,13 @@ pub(crate) fn node_tables(dist: &Path) -> Result<NodeTables, String> {
 }
 
 /// Whether a path names a file (its last segment has an extension the
-/// server knows as a type) rather than a page.
+/// server knows as a type) rather than a page. A Markdown address is a
+/// page's, as Bun's server has it (`FILE_EXTENSIONS`, scripts/origin.mjs).
 pub(crate) fn asset_shaped(path: &str) -> bool {
     let last = path.rsplit('/').next().unwrap_or("");
     last.rsplit_once('.').is_some_and(|(stem, extension)| {
         !stem.is_empty()
-            && extension != "html"
+            && !matches!(extension, "html" | "md")
             && content_type(&extension.to_ascii_lowercase()) != "application/octet-stream"
     })
 }
@@ -197,6 +198,8 @@ pub(crate) fn percent_decode(path: &str, allow_slash: bool) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// The media type of a file with this extension. Bun's server names the same
+/// for each extension it knows (`WEB_CONTENT_TYPES`, host/web/serve.mjs).
 pub(crate) fn content_type(extension: &str) -> &'static str {
     match extension {
         "html" => "text/html; charset=utf-8",
@@ -215,8 +218,22 @@ pub(crate) fn content_type(extension: &str) -> &'static str {
         "otf" => "font/otf",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
-        "txt" | "wgsl" => "text/plain; charset=utf-8",
+        "txt" => "text/plain; charset=utf-8",
+        "md" => "text/markdown; charset=utf-8",
+        "wgsl" => "text/wgsl",
         "xml" => "application/xml",
+        "pdf" => "application/pdf",
+        "plan" => "application/vnd.exact.plan",
+        "model" => "application/vnd.exact.model",
+        "tex" => "application/vnd.exact.texture",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "vtt" => "text/vtt",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "ogg" | "oga" => "audio/ogg",
         _ => "application/octet-stream",
     }
 }
@@ -224,6 +241,22 @@ pub(crate) fn content_type(extension: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_miss_is_a_file_where_its_extension_has_a_type_and_a_page_otherwise() {
+        for (path, file) in [
+            ("/favicon.ico", true),
+            ("/clips/intro.MP4", true),
+            ("/assets/ship.model", true),
+            ("/notes.md", false),
+            ("/old.html", false),
+            ("/post/8", false),
+            ("/v1.2", false),
+            ("/.md", false),
+        ] {
+            assert_eq!(asset_shaped(path), file, "{path}");
+        }
+    }
 
     #[test]
     fn build_intermediates_are_neither_served_nor_compressed() {
