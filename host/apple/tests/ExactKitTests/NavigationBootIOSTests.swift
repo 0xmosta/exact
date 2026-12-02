@@ -720,11 +720,12 @@ final class NavigationBootIOSTests: XCTestCase {
         // the transfer while UIKit's scroll animation is already moving.
         session.activatedGeneration = session.generation
         let scroll = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "list" }?.scrollView)
-        var moving = false, finished = false, checked = false
+        var moving = false, finished = false, checked = false, seen: [CGFloat] = []
         scroll.setContentOffset(CGPoint(x: 0, y: 500), animated: true)
         let link = UIUpdateLink(view: session.view!)
         update = link
         link.addAction(to: .afterCADisplayLinkDispatch) { link, _ in
+            if seen.count < 12 { seen.append(scroll.contentOffset.y) }
             guard !checked, scroll.contentOffset.y > 0, scroll.contentOffset.y < 500 else { return }
             moving = true
             let before = scroll.contentOffset, epoch = route.node.pressEpoch
@@ -743,7 +744,9 @@ final class NavigationBootIOSTests: XCTestCase {
         // Hold the post-commit transfer until the scroll has actually moved.
         if let observer = nav.bootOwnerFallback { CFRunLoopObserverInvalidate(observer) }
         nav.bootOwnerFallback = nil
-        waitFor("the scroll in flight crosses the handoff") { checked }
+        waitFor("the scroll in flight crosses the handoff", facts: {
+            "the offsets the update link saw first \(seen), the offset now \(scroll.contentOffset.y), the scroller in a window \(scroll.window != nil), the session's view in one \(session.view?.window != nil)"
+        }) { checked }
         waitFor("the scroll reaches its animated destination") { finished = abs(scroll.contentOffset.y - 500) < 0.01; return finished }
         XCTAssertTrue(moving && finished)
     }
