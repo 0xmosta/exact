@@ -1730,7 +1730,7 @@
   "name": "href valid punycode label with a soft hyphen",
   "input": "<a href=\"http://xn--mnchen-3ya\u00ad.example/\">x</a>",
   "android": {
-   "html": "<a href=\"http://xn--mnchen-3ya\u00ad.example/\">x</a>",
+   "html": "<a>x</a>",
    "text": "x"
   },
   "web": "<a href=\"http://xn--mnchen-3ya\u00ad.example/\">x</a>",
@@ -1765,5 +1765,85 @@
   },
   "web": "<a href=\"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\">x</a>",
   "apple": "<a href=\"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\">x</a>"
+ },
+ {
+  "name": "href xn-- with a capital sharp s",
+  "input": "<a href=\"http://xn--\u1e9ez/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href xn-- with a capital sharp s after a digit",
+  "input": "<a href=\"http://xn--1\u1e9e/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href xn-- with a capital sharp s after an IDN",
+  "input": "<a href=\"http://\u00e9.xn--\u1e9ez/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href full-width x before n-- with a capital sharp s",
+  "input": "<a href=\"http://\uff58n--\u1e9ez/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href valid label before full-width xn-- with a capital sharp s",
+  "input": "<a href=\"http://xn--ssz.\uff58n--\u1e9ez/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a>x</a>",
+  "apple": "<a>x</a>"
+ },
+ {
+  "name": "href full-width xn-- spelling of a valid label",
+  "input": "<a href=\"http://\uff58\uff4e--mnchen-3ya/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://\uff58\uff4e--mnchen-3ya/\">x</a>",
+  "apple": "<a href=\"http://\uff58\uff4e--mnchen-3ya/\">x</a>"
+ },
+ {
+  "name": "href thirty combining marks",
+  "input": "<a href=\"http://a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301.example/\">x</a>",
+  "android": {
+   "html": "<a href=\"http://a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301.example/\">x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301.example/\">x</a>",
+  "apple": "<a href=\"http://a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301.example/\">x</a>"
+ },
+ {
+  "name": "href thirty-one combining marks",
+  "input": "<a href=\"http://a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301.example/\">x</a>",
+  "android": {
+   "html": "<a>x</a>",
+   "text": "x"
+  },
+  "web": "<a href=\"http://a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301.example/\">x</a>",
+  "apple": "<a href=\"http://a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301.example/\">x</a>"
  }
 ]
