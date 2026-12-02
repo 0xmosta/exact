@@ -4,8 +4,7 @@ import XCTest
 @testable import ExactKit
 @testable import ExactNavigation
 
-/// A header's search field and the keyboard as the search's route is covered and shown again, and as editing ends
-/// (`NavigationHost.searchCovered`, `HeaderSearch.searchBarTextDidEndEditing`).
+/// A header search's keyboard and editor through focus changes, route covers, and app writes to its value.
 final class SearchKeyboardIOSTests: XCTestCase {
     private var session: ExactSession?
     private var window: UIWindow?
@@ -140,6 +139,319 @@ final class SearchKeyboardIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentInset.bottom, 0, "overlays-content releases the inset with the keyboard still present")
     }
 
+    /// A bar's search field shows its bound `value` once its own `input` action assigns what the value reads, the
+    /// text it had included, and otherwise keeps what the person typed, also after another field takes the focus
+    /// (docs/contract-grammar.md, "leave the draft visible"). A value written over marked text waits for the
+    /// composition's end.
+    func testSearchKeepsItsDraftUntilTheAppWritesTheValue() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+
+        XCTAssertEqual(draft.bar.text, "A")
+        typeSearch("xyz", in: draft)
+        XCTAssertEqual(draft.bar.text, "xyz")
+        typeNote("q", in: draft)
+        XCTAssertEqual(draft.input.props["value"], "A")
+        XCTAssertEqual(draft.bar.text, "xyz", "changing focus keeps the unassigned draft")
+
+        for _ in 0..<2 {
+            typeSearch("same", in: draft)
+            XCTAssertEqual(draft.bar.text, "A", "assigning the old value replaces the draft at once")
+        }
+        typeSearch("upper", in: draft)
+        XCTAssertEqual(draft.bar.text, "UPPER")
+
+        typeSearch("", in: draft)
+        XCTAssertEqual(draft.bar.text, "")
+        typeNote("r", in: draft)
+        XCTAssertEqual(draft.input.props["value"], "UPPER")
+        XCTAssertEqual(draft.bar.text, "", "changing focus keeps a field the reader cleared empty")
+
+        typeSearch("none", in: draft)
+        XCTAssertEqual(draft.input.props["value"], "")
+        XCTAssertEqual(draft.bar.text, "", "the app can assign an empty value")
+
+        let editor = draft.editor
+        editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertNotNil(editor.markedTextRange)
+        draft.session.presenter.apply(wireBatch([["op": "props", "id": draft.input.id, "set": ["value": ""]]]))
+        XCTAssertNotNil(editor.markedTextRange)
+        XCTAssertEqual(draft.bar.text, "に", "a same-value patch leaves marked text in place")
+        editor.unmarkText()
+        waitFor("the held value clears the bar once the composition ends") { draft.bar.text == "" }
+        XCTAssertTrue(editor.isFirstResponder)
+    }
+
+    /// An action that echoes marked text leaves the bar nothing to show. Once the text is committed as it stands,
+    /// which UIKit reports with no editing change, the next draft the action does not assign stays.
+    func testEchoedCompositionKeepsTheNextUnassignedDraft() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        let editor = draft.editor
+        XCTAssertTrue(editor.becomeFirstResponder())
+        waitForPresentation(draft)
+        let end = editor.endOfDocument
+        editor.selectedTextRange = editor.textRange(from: end, to: end)
+        editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        waitFor("the app echoes marked text") { draft.input.props["value"] == "Aに" }
+        XCTAssertNotNil(editor.markedTextRange)
+        let edits = draft.slot("edits") as? Int
+        editor.unmarkText()
+        XCTAssertNil(editor.markedTextRange)
+        XCTAssertEqual(draft.slot("edits") as? Int, edits)
+        editor.insertText("x")
+        waitFor("the app hears the next draft") { draft.slot("heard") as? String == "Aにx" }
+        typeNote("q", in: draft)
+        XCTAssertEqual(draft.input.props["value"], "Aに")
+        XCTAssertEqual(draft.bar.text, "Aにx")
+    }
+
+    /// A change to the binding from elsewhere shows over a draft, in a bar that is not editing too.
+    func testLaterBindingChangeReplacesTheUnfocusedDraft() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        typeSearch("xyz", in: draft)
+        typeNote("q", in: draft)
+        XCTAssertEqual(draft.bar.text, "xyz")
+        draft.session.presenter.press(try node(draft.session, "assign").id)
+        waitFor("the app changes the binding") { draft.input.props["value"] == "B" }
+        XCTAssertEqual(draft.bar.text, "B")
+        XCTAssertFalse(draft.editor.isFirstResponder)
+    }
+
+    /// The host's own close keeps the text the bar showed, a draft included, and typing goes on reaching the app.
+    func testHostCloseKeepsTheDraft() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        typeSearch("xyz", in: draft)
+        waitForPresentation(draft)
+        XCTAssertTrue(draft.search.controller.isActive)
+        draft.search.close()
+        waitForDismissal(draft)
+        XCTAssertEqual(draft.input.props["value"], "A")
+        XCTAssertEqual(draft.bar.text, "xyz")
+        typeSearch("xy", in: draft)
+        typeSearch("xyz", in: draft)
+    }
+
+    /// The host's close shows a value the app wrote while the close was in flight, not the draft the bar held.
+    func testHostCloseShowsTheValueWrittenDuringIt() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        typeSearch("xyz", in: draft)
+        waitForPresentation(draft)
+        XCTAssertTrue(draft.search.controller.isActive)
+        draft.search.close()
+        XCTAssertTrue(draft.search.dismissing, "the write lands while the close is in flight")
+        draft.session.presenter.press(try node(draft.session, "assign").id)
+        XCTAssertEqual(draft.input.props["value"], "B")
+        waitForDismissal(draft)
+        XCTAssertEqual(draft.bar.text, "B")
+    }
+
+    /// The host's close shows the value the app wrote over marked text instead of restoring the composed draft.
+    func testHostCloseShowsTheValueHeldOverMarkedText() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        try holdValueOverMarkedText(in: draft)
+        XCTAssertTrue(draft.search.controller.isActive)
+        draft.search.close()
+        waitForDismissal(draft)
+        XCTAssertEqual(draft.bar.text, "B")
+    }
+
+    /// A person's close empties the bar and tells the app. An `input` action that then assigns the value it had
+    /// shows it once the close ends.
+    func testDismissalShowsTheValueWrittenDuringTheClose() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        typeSearch("xyz", in: draft)
+        waitForPresentation(draft)
+        XCTAssertTrue(draft.search.controller.isActive)
+        draft.session.presenter.press(try node(draft.session, "keep").id)
+        draft.search.controller.isActive = false
+        waitForDismissal(draft)
+        XCTAssertEqual(draft.slot("heard") as? String, "")
+        XCTAssertEqual(draft.input.props["value"], "A")
+        XCTAssertEqual(draft.bar.text, "A")
+    }
+
+    /// A person's close leaves the bar empty if the app hears the clear without assigning the value.
+    func testDismissalWithoutAWriteLeavesTheBarEmpty() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        typeSearch("xyz", in: draft)
+        waitForPresentation(draft)
+        XCTAssertTrue(draft.search.controller.isActive)
+        draft.search.controller.isActive = false
+        waitForDismissal(draft)
+        XCTAssertEqual(draft.slot("heard") as? String, "")
+        XCTAssertEqual(draft.input.props["value"], "A")
+        XCTAssertEqual(draft.bar.text, "")
+    }
+
+    /// When a reopen supersedes a close, the value written during the close shows before the person edits again.
+    func testReopenShowsTheValueWrittenDuringTheClose() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        typeSearch("xyz", in: draft)
+        waitForPresentation(draft)
+        let controller = draft.search.controller
+        draft.search.willDismissSearchController(controller)
+        XCTAssertTrue(draft.search.dismissing)
+        draft.session.presenter.press(try node(draft.session, "assign").id)
+        waitFor("the app writes during the close") { draft.input.props["value"] == "B" }
+        XCTAssertNotEqual(draft.bar.text, "B")
+        draft.search.willPresentSearchController(controller)
+        XCTAssertEqual(draft.bar.text, "B")
+    }
+
+    /// The app's write of the text the bar shows over its marked text ends a hold: the value owed before it does not
+    /// come back when the composition ends, and the next draft the action does not assign stays.
+    func testAWriteOfTheMarkedTextEndsTheHold() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        try holdValueOverMarkedText(in: draft)
+        draft.session.presenter.apply(wireBatch([["op": "props", "id": draft.input.id, "set": ["value": "xyzに"]]]))
+        XCTAssertNotNil(draft.editor.markedTextRange)
+        draft.editor.unmarkText()
+        draft.editor.insertText("x")
+        waitFor("the app hears the next draft") { draft.slot("heard") as? String == "xyzにx" }
+        waitForMainQueue()
+        XCTAssertEqual(draft.bar.text, "xyzにx")
+    }
+
+    /// A projection that matches the bar's marked text does not drop a value owed through the composition.
+    func testMatchingProjectionKeepsTheHeldValue() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        typeSearch("", in: draft)
+        waitForPresentation(draft)
+        let editor = draft.editor
+        let caret = NSRange(location: 1, length: 0)
+        editor.setMarkedText("に", selectedRange: caret)
+        draft.session.presenter.press(try node(draft.session, "assign").id)
+        waitFor("the app writes over marked text") { draft.input.props["value"] == "B" }
+        XCTAssertEqual(draft.bar.text, "に")
+        editor.setMarkedText("B", selectedRange: caret)
+        XCTAssertEqual(draft.bar.text, "B")
+        XCTAssertNotNil(editor.markedTextRange)
+        draft.search.setValue("B")
+        editor.setMarkedText("Bx", selectedRange: NSRange(location: 2, length: 0))
+        XCTAssertEqual(draft.bar.text, "Bx")
+        editor.unmarkText()
+        waitFor("the held value shows once the composition ends") { draft.bar.text == "B" }
+    }
+
+    /// A script's replacement drops a value held over marked text, with or without a native undo step.
+    func testScriptReplacementSupersedesAValueHeldOverMarkedText() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        try holdValueOverMarkedText(in: draft)
+        draft.input.replaceFieldValue("script")
+        draft.editor.unmarkText()
+        waitForMainQueue()
+        XCTAssertNil(draft.editor.markedTextRange)
+        XCTAssertEqual(draft.bar.text, "script")
+
+        typeSearch("same", in: draft)
+        try holdValueOverMarkedText(in: draft)
+        draft.editor.unmarkText()
+        draft.input.replaceFieldRange("script", selecting: FieldSelection(start: 6, end: 6),
+                                      fields: draft.session.presenter.fieldSelections)
+        XCTAssertTrue(draft.editor.undoManager?.canUndo == true)
+        waitForMainQueue()
+        XCTAssertEqual(draft.bar.text, "script")
+    }
+
+    /// An edit that ends a composition tells the app its text, then the bar shows the value it owed over the marked
+    /// text, in the same turn.
+    func testCompositionEditReportsTheTextThenShowsTheHeldValue() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        try holdValueOverMarkedText(in: draft)
+        draft.editor.insertText("日")
+        XCTAssertNil(draft.editor.markedTextRange)
+        XCTAssertEqual(draft.slot("heard") as? String, "xyz日")
+        XCTAssertEqual(draft.bar.text, "B", "the held value shows in the edit's turn")
+    }
+
+    /// The bar takes a value that differs from its text only in UTF-16 units (é, and e with U+0301), as a page
+    /// field does.
+    func testValueWriteDistinguishesCanonicallyEquivalentText() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let draft = try draftSearch()
+        typeSearch("\u{e9}", in: draft)
+        let query = "e\u{301}"
+        draft.session.presenter.apply(wireBatch([["op": "props", "id": draft.input.id, "set": ["value": query]]]))
+        XCTAssertEqual(Array((draft.bar.text ?? "").utf16), Array(query.utf16))
+    }
+
+    private struct DraftSearch {
+        let session: ExactSession
+        let search: HeaderSearch
+        let input: NodeView
+        let note: NodeView
+        var bar: UISearchBar { search.controller.searchBar }
+        var editor: UISearchTextField { search.bindEditor() }
+
+        func slot(_ name: String) -> Any? {
+            let json = try? JSONSerialization.jsonObject(with: Data(session.agent(#"{"op":"state"}"#).utf8)) as? [String: Any]
+            return (json?["slots"] as? [String: Any])?[name] ?? json?[name]
+        }
+    }
+
+    private func draftSearch() throws -> DraftSearch {
+        let session = try fixture(plan: try fixturePlan("HEADER_SEARCH_DRAFT"))
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let search = try XCTUnwrap((nav.topViewController as? RouteController)?.search)
+        return try DraftSearch(session: session, search: search, input: node(session, "search"), note: node(session, "note"))
+    }
+
+    private func type(_ text: String, in node: NodeView, of draft: DraftSearch) {
+        waitFor("typing is not held") { !draft.session.presenter.navigation.holdsAgentTargets }
+        let reply = Agent(session: draft.session).type(["id": Int(node.id), "text": text])
+        XCTAssertNil(reply["error"], "\(reply)")
+    }
+
+    private func typeSearch(_ text: String, in draft: DraftSearch) {
+        let before = draft.slot("edits") as? Int
+        type(text, in: draft.input, of: draft)
+        waitFor("the search input action runs for \(text.debugDescription)") {
+            draft.slot("edits") as? Int != before && draft.slot("heard") as? String == text
+        }
+        XCTAssertTrue(draft.editor.isFirstResponder)
+    }
+
+    private func waitForPresentation(_ draft: DraftSearch) {
+        waitFor("the search presentation settles") { !draft.search.presenting && draft.search.controller.transitionCoordinator == nil }
+    }
+
+    private func waitForDismissal(_ draft: DraftSearch) {
+        let controller = draft.search.controller
+        waitFor("the search dismissal settles") { !controller.isActive && !draft.search.dismissing && controller.transitionCoordinator == nil }
+    }
+
+    private func typeNote(_ text: String, in draft: DraftSearch) {
+        // Before search presents, UIKit can still give first responder back to the bar.
+        waitForPresentation(draft)
+        type(text, in: draft.note, of: draft)
+        waitFor("the note receives its edit") { draft.note.props["value"] == text }
+        waitForMainQueue("the search handles its end of editing")
+        XCTAssertTrue(draft.note.field?.isFirstResponder == true)
+        XCTAssertFalse(draft.editor.isFirstResponder)
+    }
+
+    private func holdValueOverMarkedText(in draft: DraftSearch) throws {
+        typeSearch("xyz", in: draft)
+        waitForPresentation(draft)
+        draft.editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        draft.session.presenter.press(try node(draft.session, "assign").id)
+        waitFor("the app writes over marked text") { draft.input.props["value"] == "B" }
+        XCTAssertEqual(draft.bar.text, "xyzに")
+        XCTAssertNotNil(draft.editor.markedTextRange)
+    }
+
     /// The fixture's home route with its header's search open and its field editing.
     private func openSearch() throws -> (ExactSession, UINavigationController, UISearchController) {
         let session = try fixture()
@@ -152,8 +464,8 @@ final class SearchKeyboardIOSTests: XCTestCase {
         return (session, nav, search)
     }
 
-    private func fixture() throws -> ExactSession {
-        let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_FIXTURE_PLAN"])))
+    private func fixture(plan: Data? = nil) throws -> ExactSession {
+        let plan = try plan ?? Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_FIXTURE_PLAN"])))
         let session = ExactApp.shared.makeSession(label: "search-keyboard")
         self.session = session
         let view = ExactView(session: session), host = UIViewController()

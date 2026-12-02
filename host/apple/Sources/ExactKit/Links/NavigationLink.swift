@@ -27,6 +27,10 @@ package protocol BarSearch: AnyObject {
     func keepEditing()
     /// Exact's own end of the field's editing.
     func resign()
+    /// A batch wrote the field's `value`, including the text it already had, which its own `input` action can assign.
+    func valueWritten()
+    /// A script's replacement drops the value the bar owed, with or without a native undo step.
+    func dropHeldValue()
 }
 #endif
 

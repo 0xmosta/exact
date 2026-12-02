@@ -45,7 +45,8 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     /// The field's placeholder is drawn in an authored colour, not UIKit's.
     var paintsPlaceholder = false
-    /// The field's `value` the bar last showed: one that differs is the app's write.
+    /// The field's bound `value` as `setValue` last took it on iOS, shown or still owed (`valueOwed`); on tvOS, the
+    /// value a close restored.
     var value: String?
     /// The search bar's fields whose text Exact drew in the field's own colour or the design's FieldText, and those it
     /// filled with the design's Field over UIKit's capsule: each is reset once the colour goes unsaid, since the search
@@ -106,6 +107,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             if oldValue !== field {
                 #if os(iOS)
                 if oldValue?.headerSearch === self { oldValue?.headerSearch = nil }
+                dropHeldValue()
                 #endif
                 acceptingDismissal = false
             }
@@ -129,8 +131,12 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
     /// The close in flight, from its first report until the controller is inactive and settled (`settlePairedClose`).
     private var pairedClose: Close?
-    /// Counts the query's changes: a close empties only the query it began with.
+    /// Counts the query's changes, the person's edits and the app's writes: a close empties only the query it began with.
     private var queryRevision = 0
+    /// The bar has yet to take `value`: text was marked, or a close was in flight, when the app wrote it.
+    private var valueOwed = false
+    /// Watches the main run loop for a composition's end while `value` is owed over marked text.
+    private var compositionObserver: CFRunLoopObserver?
     #endif
     private var editingCompletion: (value: String, finish: () -> Void)?
     /// The person's close takes UIKit's emptying of the field, the platform's default, to the app.
@@ -204,14 +210,85 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         results.update(self)
     }
 
-    func setValue(_ query: String) {
-        if value != query { queryRevision += 1 }
-        let bar = controller.searchBar
-        let editor = bindEditor()
-        let composing = editor.markedTextRange != nil
-        if !dismissing && bar.text != query && (!editor.isFirstResponder || (value != query && !composing)) { bar.text = query }
-        if !composing { value = query }
+    /// Why the bar takes the field's `value`: the bar's projection, the app's write of it, or the host's restore of a
+    /// bar UIKit emptied.
+    enum ValueSource { case projection, write, restore }
+
+    /// A batch wrote the field's `value`: the bar takes it once the batch is applied, so what UIKit does for the bar's
+    /// new text finds the whole batch in the tree.
+    package func valueWritten() {
+        host?.presenter.afterBatch { [weak self] in
+            guard let self, let field, host?.presenter.views[field.id] === field else { return }
+            setValue(field.props["value"] ?? "", from: .write)
+        }
     }
+
+    /// Shows `query`, the field's bound value, when the app assigned it since the bar last took one: a value that
+    /// differs, or a write of the same text. A restore shows it in any bar that is not editing. Otherwise what the
+    /// person typed stands, in a field that edits or not (docs/contract-grammar.md, "leave the draft visible"). Over
+    /// marked text the value stays owed unless the app writes the text already shown. A close defers writes until
+    /// it ends or a reopen supersedes it.
+    func setValue(_ query: String, from source: ValueSource = .projection) {
+        let wrote = source == .write || value.map { $0.utf16.elementsEqual(query.utf16) } != true
+        if wrote { queryRevision += 1 }
+        value = query
+        if dismissing {
+            if wrote { valueOwed = true }
+            return
+        }
+        let editor = bindEditor()
+        guard wrote || valueOwed || (source == .restore && !editor.isFirstResponder) else { return }
+        let differs = !(controller.searchBar.text ?? "").utf16.elementsEqual(query.utf16)
+        if editor.markedTextRange != nil {
+            if wrote && !differs { dropHeldValue() }
+            else if differs || valueOwed { holdValueDuringComposition() }
+        } else {
+            dropHeldValue()
+            field?.toldText = nil
+            if differs { writeBarText(query) }
+        }
+    }
+
+    /// Writing the bar's text must not report its caret move as the person's selection.
+    private func writeBarText(_ text: String) {
+        if let host {
+            host.presenter.fieldSelections.quietly { controller.searchBar.text = text }
+        } else {
+            controller.searchBar.text = text
+        }
+    }
+
+    /// Owes `value` over marked text and watches the main run loop for the composition's end: UIKit sends no editing
+    /// change when marked text is committed as it stands (`Replacement.swift`, `endComposition`).
+    private func holdValueDuringComposition() {
+        valueOwed = true
+        guard compositionObserver == nil else { return }
+        let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { [weak self] _, _ in
+            self?.flushOwedValue()
+        }
+        compositionObserver = observer
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    /// Clears the hold when the bar takes the value, the field changes, or a script replaces the text.
+    package func dropHeldValue() {
+        valueOwed = false
+        if let compositionObserver { CFRunLoopObserverInvalidate(compositionObserver) }
+        compositionObserver = nil
+    }
+
+    /// Shows an owed `value` once no close is in flight and nothing is marked; while text is still marked, the
+    /// composition's end is watched. A field that has gone is owed nothing.
+    private func flushOwedValue() {
+        guard valueOwed, let value else { return }
+        guard let field, host?.presenter.views[field.id] === field else { return dropHeldValue() }
+        guard !dismissing else { return }
+        if bindEditor().markedTextRange == nil { setValue(value) }
+        else { holdValueDuringComposition() }
+    }
+
+    deinit { if let compositionObserver { CFRunLoopObserverInvalidate(compositionObserver) } }
 
     private func beginClose(_ cause: CloseCause) {
         guard pairedClose == nil else { return } // The first report owns this presentation's close
@@ -254,7 +331,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         }
         // The app's `cancel` and `change` may have run: check again before writing the field's value to the bar
         if presentation == close.presentation, !controller.isActive, self.field === field, host.presenter.views[field.id] === field {
-            setValue(field.props["value"] ?? "")
+            setValue(field.props["value"] ?? "", from: .restore)
             applyHiding()
         }
     }
@@ -312,7 +389,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             // Drop the request when UIKit began no move to carry it
             if !presenting { resignsWhenPresented = false }
         }
-        if let field { setValue(field.props["value"] ?? "") }
+        if let field { setValue(field.props["value"] ?? "", from: .restore) }
     }
 
     func restoreEditingAfterPosture() {
@@ -420,13 +497,15 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             // The older dismissal's final text reset goes with it
             pairedClose = nil
             if placesResultsInDetail { open = true }
-            if let field { setValue(field.props["value"] ?? "") }
+            if let field { setValue(field.props["value"] ?? "", from: .restore) }
             if !placesResultsInDetail || host?.split?.searchState.resultBase == nil && host?.split?.searchState.ownerMoving != true {
                 host?.searchInteracted(self)
             }
             results?.update(self)
             host?.scheduleSplitProjection()
             swapAlongTransition()
+        } else {
+            flushOwedValue()
         }
         #endif
     }
@@ -565,12 +644,23 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
                 // Close also commits its reset when the Search key or a drag already ended editing
                 presenter.commitEdit(field.id, text, change: field.handlers.contains("change"))
             }
-        } else if let field, let value = field.props["value"] ?? kept, search.searchBar.text != value {
+        }
+        #if os(iOS)
+        // UIKit emptied its bar. An owed value takes precedence. Otherwise a close that keeps the text puts back
+        // what the bar showed as it began, a draft included. Restoring text after dismissal leaves the bar closed.
+        if valueOwed {
+            flushOwedValue()
+        } else if !accepts, let kept, !(search.searchBar.text ?? "").utf16.elementsEqual(kept.utf16) {
+            writeBarText(kept)
+        }
+        #else
+        if !accepts, let field, let value = field.props["value"] ?? kept, search.searchBar.text != value {
             // The field keeps its value; UIKit emptied its bar. Written once the search is closed, so the bar stays
             // closed, holding the text, and shows it again when the person opens it.
             search.searchBar.text = value
             self.value = value
         }
+        #endif
         applyHiding()
         #if os(iOS)
         showScopes()
@@ -593,6 +683,9 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         }
         #endif
         field.typedText(text)
+        #if os(iOS)
+        flushOwedValue()
+        #endif
         field.applyFieldDirection() // a `direction` that came while it composed (LLP 1001 §1)
     }
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {

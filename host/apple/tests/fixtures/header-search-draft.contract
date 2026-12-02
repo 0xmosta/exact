@@ -1,0 +1,40 @@
+// SearchKeyboardIOSTests: a route's bar search whose `input` action assigns its `value` for some texts only, over a
+// field of the page that takes the focus from it.
+routes nav
+  start "/"
+
+component HeaderSearchDraft
+  state query = "A"
+  state heard = ""
+  state edits = 0
+  state note = ""
+  state keepOnClear = false
+  action validate(v: string)
+    heard = v
+    edits = edits + 1
+    if keepOnClear && v == ""
+      query = query
+    if v == "Aに"
+      query = v
+    if v == "same"
+      query = "A"
+    if v == "upper"
+      query = "UPPER"
+    if v == "none"
+      query = ""
+  action write(v: string)
+    note = v
+  action assign()
+    query = "B"
+  action keep()
+    keepOnClear = true
+  view
+    main navigationKey=`${top(nav).id}` testId="app" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` testId="route" position="absolute" inset=0 display="flex" flex-direction="column"
+          header
+            text "Chats" role="heading" aria-level=1
+            input type="search" value=query input=validate aria-label="Search chats" testId="search"
+          input value=note input=write aria-label="Note" testId="note"
+          button "Assign B" press=assign testId="assign"
+          button "Keep on clear" press=keep testId="keep"

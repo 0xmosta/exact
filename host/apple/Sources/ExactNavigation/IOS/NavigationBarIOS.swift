@@ -960,10 +960,7 @@ extension NavigationHost {
         search.scope(c.scoped)
         search.dress()
         search.ink()
-        // The Contract's value wins, as an input's does (`writeValue`): a
-        // value the app wrote since the last sync is shown even while the
-        // reader types (a Clear Search button empties the field it is typing
-        // in); between such writes, and while text is marked, the typing stands.
+        // A write of the same text reaches the bar by `valueWritten`.
         search.setValue(field.props["value"] ?? "")
         search.item = c.navigationItem
         if !searching(c) { search.applyHiding() }

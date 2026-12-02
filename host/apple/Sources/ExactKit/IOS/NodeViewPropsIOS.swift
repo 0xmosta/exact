@@ -125,6 +125,9 @@ extension NodeView {
         if materialTouched || materialView != nil { updateMaterial() }
         if kind == "textarea" || textArea != nil { applyTextArea() }
         if let f = field { applyField(f, set: set, clear: clear) }
+        #if os(iOS)
+        if set["value"] != nil || clear.contains("value") { headerSearch?.valueWritten() }
+        #endif
         let notEnabled = disabled || ariaUnavailable
         if a11yTouched || notEnabled {
             if accessibilityTraits.contains(.notEnabled) != notEnabled { a11yTouched = true; accessibilityTraits.formSymmetricDifference(.notEnabled) }

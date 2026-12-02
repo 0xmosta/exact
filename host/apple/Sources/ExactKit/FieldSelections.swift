@@ -140,7 +140,7 @@ package final class FieldSelections {
         #endif
     }
 
-    func quietly<T>(_ work: () -> T) -> T {
+    package func quietly<T>(_ work: () -> T) -> T {
         quiet += 1
         defer { quiet -= 1 }
         return work()
@@ -487,6 +487,9 @@ extension NodeView {
     /// describe this buffer; discard only this field's history.
     func replaceFieldValue(_ value: String) {
         pendingValue = nil
+        #if os(iOS)
+        headerSearch?.dropHeldValue()
+        #endif
         guard !fieldText.utf16.elementsEqual(value.utf16) else { return }
         toldText = nil
         #if os(macOS)
@@ -584,6 +587,7 @@ extension NodeView {
                                       editor: editor, manager: manager, fields: fields)
         }
         pendingValue = nil
+        headerSearch?.dropHeldValue()
         toldText = value
         fields.replacing.insert(id)
         manager.disableUndoRegistration()
