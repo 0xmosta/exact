@@ -151,7 +151,9 @@ virtual clock retains its virtual time.
   (`host/apple/xctest.mjs`). iOS classes share processes: the bare and hosted
   runs each divide their classes between two simulator clones, and the touch
   run's tests share one hosted process, one after another, except a test that
-  says `missing("process", …)`: it runs before them, in a process of its own. A
+  says `missing("process", …)`: it runs before them, in a process of its own.
+  On a simulator with a hinge, the tests that say `missing("hinge", …)` share
+  one hosted process on the simulator itself, opened to 180°. A
   class's tests can fall in more than one run, and the
   classes that precede a class differ from run to run, so a class cannot rely
   on an earlier class. The bundle installs the development composition as it
@@ -327,6 +329,14 @@ snapshot and reports an unqualified interaction as a skip.
 On iPhone 18 Pro with iOS 27.0, the long press performs an adjacent Back in both
 fixtures and exposes no menu. Nonadjacent selection, repeated-URL identity and
 authored navigation through the menu remain unqualified there.
+
+Tests that declare `missing("hinge", …)` need an open iPhone Duo's scene. A Duo
+simulator boots closed, and a clone is a boot. So on a simulator with a hinge the
+runner opens the selected simulator to 180° with the Duo smoke's hinge helper,
+runs these tests on it without clones, and closes it again. In that run
+`missing("hinge", …)` fails its test, as any other missing prerequisite does.
+In every other run it skips, under `EXACT_REQUIRED=1` too.
+
 Tests that declare `missing("touch", …)` run on the selected simulator without
 clones, so their fixture and the touch runner share one screen.
 A touch test whose real touch must reach a window over the keys' picture also

@@ -292,7 +292,7 @@ final class ContentOwnersIOSTests: XCTestCase {
     func testAnArrangementUsesNativeEdgesWhenItsAxisChanges() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "native arrangement axes need a window scene") }
-        let (session, root, _, _, route, controller) = try arrangedPeers(in: scene)
+        guard let (session, root, _, _, route, controller) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, navigation = try XCTUnwrap(route.navigationController)
         let entry = try XCTUnwrap(p.arrangements.entries[root.id])
         controller.updateArrangement(.split.axes(.vertical))
@@ -333,7 +333,7 @@ final class ContentOwnersIOSTests: XCTestCase {
     func testARoutePreservesNativeContentScrollSelections() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "native scroll selection needs a route in a window") }
-        let (session, _, first, second, route, _) = try arrangedPeers(in: scene)
+        guard let (session, _, first, second, route, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, navigation = try XCTUnwrap(route.navigationController)
         let primary = try XCTUnwrap(first.scrollView), secondary = try XCTUnwrap(second.scrollView)
         route.setContentScrollView(primary, for: .bottom)
@@ -409,7 +409,7 @@ final class ContentOwnersIOSTests: XCTestCase {
     func testArrangedPeersScrollUnderTheBarsWithTheirOwnInsets() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        let (session, root, first, second, route, controller) = try arrangedPeers(in: scene)
+        guard let (session, root, first, second, route, controller) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter
         let scrolls = try [first, second].map { try XCTUnwrap($0.scrollView) }
         for (pane, scroll) in zip([first, second], scrolls) {
@@ -570,7 +570,7 @@ final class ContentOwnersIOSTests: XCTestCase {
     func testOwnershipChecksUseTheInsetsAppliedToArrangedPeers() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged inset ownership needs a route in a window") }
-        let (session, root, first, second, route, _) = try arrangedPeers(in: scene)
+        guard let (session, root, first, second, route, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, navigation = p.navigationHost
         session.nativeViews!.hatchesConnected = true
         route.hatched = true
@@ -613,9 +613,9 @@ final class ContentOwnersIOSTests: XCTestCase {
         XCTAssertEqual(RouteGeometry.ownedChanges(scroll, of: second, insetByUIKit: navigation.insetByUIKit(second)), ["contentInsetAdjustmentBehavior"])
     }
 
-    /// The edge-effect fixture's Panes tab, its two peers arranged side by side beneath the route's bars.
+    /// The edge-effect fixture's Panes tab, if UIKit shows both panes side by side.
     @available(iOS 27.1, *)
-    func arrangedPeers(in scene: UIWindowScene) throws -> (ExactSession, NodeView, NodeView, NodeView, RouteController, UIArrangementViewController) {
+    func arrangedPeers(in scene: UIWindowScene) throws -> (ExactSession, NodeView, NodeView, NodeView, RouteController, UIArrangementViewController)? {
         let session = try fixture("arranged-edges", scene.coordinateSpace.bounds.size, plan: "EXACT_EDGE_EFFECT_PLAN")
         let p = session.presenter
         let reply = Agent(session: session).tap(["id": Int(try node(session, "tab-panes").id)])
@@ -631,7 +631,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         until("the native arrangement settles") { self.window?.layoutIfNeeded(); return !Agent(session: session).nativeInFlight() }
         let peers = [controller.viewController(for: .primary), controller.viewController(for: .secondary)]
         if !peers.allSatisfy({ $0.map { visiblePane($0, in: controller) } == true }) {
-            throw XCTSkip("this scene cannot show two horizontal panes; the open Duo smoke exercises both")
+            return nil
         }
         until("the route adopts the named pane and lays both peers beneath its bars") {
             self.window?.layoutIfNeeded()

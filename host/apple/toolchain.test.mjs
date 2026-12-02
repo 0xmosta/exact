@@ -587,6 +587,90 @@ for (const [prior, bootFails, busy] of [['1', false], ['0', false], [null, false
   expect(existsSync(setting) ? readFileSync(setting, 'utf8').trim() : null).toBe(prior);
 }));
 
+for (const [name, deviceType, only, failure, expected] of [
+  ['opens and closes around the serial run', 'iPhone-Duo', null, null, ['bare', 'boot', 'accessibility', 'hosted', 'boot', 180, 'hinge', 0, 'boot', 'touch', 'gpu']],
+  ['closes after a failed test and reports a failed close', 'iPhone-Duo', null, 'test and close', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 180, 'hinge', 0, 'boot', 'touch', 'gpu']],
+  ['reports a failed open', 'iPhone-Duo', null, 'open', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 180, 0, 'boot', 'touch', 'gpu']],
+  ['leaves the hinge as it is while the display is busy', 'iPhone-Duo', null, 'busy', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'boot', 'touch', 'gpu']],
+  ['folds nothing when the simulator does not boot again', 'iPhone-Duo', null, 'boot', ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'boot', 'touch', 'gpu']],
+  ['keeps hinge tests hosted on an iPhone without a hinge', 'iPhone-18-Pro', null, null, ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'touch', 'gpu']],
+  ['skips the hinge run when --only selects other tests', 'iPhone-Duo', ['FixtureTests'], null, ['bare', 'boot', 'accessibility', 'hosted', 'boot', 'touch']],
+  ['enables accessibility when --only selects hinge tests alone', 'iPhone-Duo', ['HingeTests'], null, ['bare', 'boot', 'accessibility', 180, 'hinge', 0]],
+]) test(`the hinge run ${name}`, () => iosRunsFixture(async ({ root, opening, options }) => {
+  // The accessibility setting's read and its restore go to this xcrun, which notes each with the value it writes
+  const defaults = resolve(root, 'defaults');
+  writeFileSync(resolve(root, 'xcrun'), '#!/bin/sh\nif [ "$4" = defaults ]; then echo "$5${9:+ $9}" >> "${0%/*}/defaults"; fi\n');
+  writeFileSync(resolve(options.pkg, 'tests/ExactKitTests/HingeTests.swift'), `class HingeTests: XCTestCase {
+    func testPanes() { throw missing("hinge", "two panes") }
+  }`);
+  opening.mockImplementation(async () => ({ kept: false, handoff: () => ({ port: 1234, token: 'fixture-token' }), end: async () => null }));
+  const events = [], testFailure = new Error('hinge test failed'), foldFailure = new Error('hinge fold failed'), busy = new Error('display busy'), bootFailure = new Error('simulator boot failed');
+  const hingeTest = 'ExactKitTests/HingeTests/testPanes', hostedTest = 'ExactKitTests/FixtureTests/testHosted';
+  const launch = await import('../../scripts/agent-launch.mjs'), acquire = launch.simulatorDisplay;
+  const display = spyOn(launch, 'simulatorDisplay').mockImplementation((udid, fn, held) => {
+    if (failure === 'busy' && events.includes('hosted')) throw busy;
+    return acquire(udid, fn, held);
+  });
+  let reported;
+  try {
+    await iosTestRuns({ ...options, only, deviceType, hingeFactory: udid => {
+      expect(udid).toBe(options.udid);
+      return (command, degrees) => {
+        expect(command).toBe('fold');
+        events.push(degrees);
+        if (failure === (degrees === 180 ? 'open' : 'test and close')) throw foldFailure;
+      };
+    }, run: (command, args) => {
+      if (args[1] === 'bootstatus') {
+        expect([command, ...args]).toEqual(['xcrun', 'simctl', 'bootstatus', options.udid, '-b']);
+        events.push('boot');
+        if (failure === 'boot' && events.filter(e => e === 'boot').length === 2) throw bootFailure;
+      } else if (args[4] === 'write') {
+        expect(args.slice(-2)).toEqual(['-bool', 'true']);
+        events.push('accessibility');
+      }
+    }, runApple: (_command, args, { env } = {}) => {
+      if (args[0] !== 'test-without-building') return;
+      const named = args.filter(a => a.startsWith('-only-testing:')).map(a => a.slice('-only-testing:'.length));
+      const parallel = args[args.indexOf('-parallel-testing-enabled') + 1];
+      if (args[2].endsWith('/exact-tests-hosted.xctestrun')) {
+        if (env.TEST_RUNNER_EXACT_HINGE !== undefined) {
+          events.push('hinge');
+          expect(readFileSync(defaults, 'utf8'), 'the setting is not restored before the hinge run').toBe('read\n');
+          expect([parallel, env.TEST_RUNNER_EXACT_HINGE, env.TEST_RUNNER_EXACT_REQUIRED, named]).toEqual(['NO', '180', '1', [hingeTest]]);
+          if (failure === 'test and close') throw testFailure;
+        } else if (env.TEST_RUNNER_EXACT_TOUCH_PORT) {
+          events.push('touch');
+        } else {
+          events.push('hosted');
+          expect([parallel, named]).toEqual(['YES', deviceType === 'iPhone-Duo' ? [hostedTest] : [hostedTest, hingeTest]]);
+        }
+      } else if (named.includes('ExactKitTests/Canvas2DGpuStressTests')) {
+        events.push('gpu');
+      } else {
+        events.push('bare');
+        expect(named).toEqual((only ?? []).map(c => `ExactKitTests/${c}`));
+        if (!only || only.includes('HingeTests')) expect(args).toContain(`-skip-testing:${hingeTest}`);
+      }
+    } });
+  } catch (error) { reported = error; }
+  finally { display.mockRestore(); }
+  expect(events).toEqual(expected);
+  expect(readFileSync(defaults, 'utf8')).toBe('read\nwrite false\n');
+  if (failure === 'test and close') expect(reported.errors).toEqual([testFailure, foldFailure]);
+  else expect(reported).toBe({ open: foldFailure, busy, boot: bootFailure }[failure]);
+}));
+
+for (const deviceType of ['iPhone-Duo', 'iPhone-18-Pro']) test(`a test that says missing("hinge", …) with missing("touch", …) is refused on an ${deviceType}`, () => iosRunsFixture(async ({ options }) => {
+  writeFileSync(resolve(options.pkg, 'tests/ExactKitTests/BothTests.swift'), `class BothTests: XCTestCase {
+    func testBoth() {
+      throw missing("touch", "a drag")
+      throw missing("hinge", "two panes")
+    }
+  }`);
+  await expect(iosTestRuns({ ...options, deviceType, runApple: () => {} })).rejects.toThrow('BothTests/testBoth: missing("hinge", …) with missing("touch", …)');
+}));
+
 for (const kept of [false, true]) test(`hosted touches keep device ownership through the test and ${kept ? 'leave a reused runner' : 'end their own runner'}`, () => iosRunsFixture(async ({ opening, options }) => {
   const events = [];
   let locked = false;

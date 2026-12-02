@@ -505,7 +505,10 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
  *  always all run; reports their failures together. Most run bare in the xctest agent.
  *  Those that need what only an app gives (a window scene to present in, UIKit's accessibility
  *  runtime; `hostedTests`) run hosted in an app with one scene (`hostSource`, built here) with the
- *  accessibility runtime on for that run alone. Tests needing real touches share one hosted process,
+ *  accessibility runtime on for those runs alone. A simulator with a hinge boots closed, and a clone
+ *  is a boot: the tests that say `missing("hinge", …)` run after that parallel hosted run, on the
+ *  simulator itself, which is opened to 180° for them (`hingeFactory`, the Duo smoke's helper) and
+ *  closed again. Tests needing real touches share one hosted process,
  *  one after another, except a test that says `missing("process", …)`: it runs before them, in a process
  *  of its own, on a touch runner no drive has used. The Canvas 2D GPU module's own run apart with it
  *  loaded (`canvasGpu`): loaded, every canvas draws on the GPU, and the others read the Core
@@ -516,7 +519,8 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
  *  writes its result bundle into `derived`, beside the build. After the last run, the simulator's
  *  clones left over from test runs in the device set `testingDevices` are deleted
  *  (`deleteLeftoverClones`). */
-export async function iosTestRuns({ pkg, derived, destination, udid, env, canvasGpu, hostSource, triple, runApple, run, only = null, testingDevices = TESTING_DEVICES }) {
+export async function iosTestRuns({ pkg, derived, destination, udid, deviceType, env, canvasGpu, hostSource, triple, runApple, run,
+  only = null, testingDevices = TESTING_DEVICES, hingeFactory }) {
   // Build without code coverage, which the package's generated scheme turns on: instrumented tests
   // write tens of megabytes of profiles per run, and nothing in Exact reads them
   runApple('xcodebuild', ['build-for-testing', '-scheme', 'Exact-Package', '-destination', destination, '-derivedDataPath', derived, '-enableCodeCoverage', 'NO'], { cwd: pkg, stdio: 'inherit', env });
@@ -536,11 +540,16 @@ export async function iosTestRuns({ pkg, derived, destination, udid, env, canvas
   const testDir = resolve(pkg, 'tests/ExactKitTests');
   const selected = t => !classes || classes.some(c => t.startsWith(`${c}/`));
   const touchOnly = hostedTests(testDir, 'touch').filter(selected);
-  const hostedOnly = hostedTests(testDir).filter(selected).filter(t => !touchOnly.includes(t));
+  const appOnly = hostedTests(testDir).filter(selected).filter(t => !touchOnly.includes(t));
+  const { hasSimulatorHinge, hingeHelper } = await import('../../scripts/duo/hinge.mjs');
+  const hingeOnly = hasSimulatorHinge({ type: deviceType }) ? hostedTests(testDir, 'hinge').filter(t => appOnly.includes(t)) : [];
+  const hostedOnly = appOnly.filter(t => !hingeOnly.includes(t));
   // A touch test that says missing("process", …) runs in a hosted process of its own, before the touch tests that share one
   const ownProcess = hostedTests(testDir, 'process').filter(selected);
   const untouched = ownProcess.filter(t => !touchOnly.includes(t));
   if (untouched.length) throw new Error(`${untouched.join(', ')}: missing("process", …) without missing("touch", …); only the touch run gives a test a process of its own, so say both in the test`);
+  const closedTouch = hostedTests(testDir, 'hinge').filter(t => touchOnly.includes(t));
+  if (closedTouch.length) throw new Error(`${closedTouch.join(', ')}: missing("hinge", …) with missing("touch", …); the touch run's simulator is closed, so a test says one of them`);
   const failures = [];
   // A test still running at its allowance fails, and the run goes on with the next test in a new
   // process: a test that hangs (as a share sheet waiting on a simulator's `sharingd` can) costs its
@@ -556,10 +565,10 @@ export async function iosTestRuns({ pkg, derived, destination, udid, env, canvas
   };
   const bareClasses = classes?.filter(c => c !== gpuTests);
   if (bareClasses?.length !== 0) testRun(bare, [...(bareClasses ?? []).map(c => `-only-testing:${c}`),
-    ...[gpuTests, ...hostedOnly, ...touchOnly].map(t => `-skip-testing:${t}`)], env);
+    ...[gpuTests, ...appOnly, ...touchOnly].map(t => `-skip-testing:${t}`)], env);
   // UIKit loads its accessibility code only for an assistive technology or automation
-  // (AgentAccessibility.axRuntimeLoaded): on for the hosted run, then as it was.
-  if (hostedOnly.length) {
+  // (AgentAccessibility.axRuntimeLoaded): on for the hosted and hinge runs, then as it was.
+  if (hostedOnly.length || hingeOnly.length) {
     const ax = ['com.apple.Accessibility', 'ApplicationAccessibilityEnabled'];
     const { markHostedAccessibility, withAccessibilityLock } = await import('./touches.mjs');
     let before, unmark;
@@ -571,7 +580,25 @@ export async function iosTestRuns({ pkg, derived, destination, udid, env, canvas
         unmark = markHostedAccessibility(udid, before.status === 0 ? '0' : undefined);
         run('xcrun', ['simctl', 'spawn', udid, 'defaults', 'write', ...ax, '-bool', 'true']);
       });
-      testRun(hosted, hostedOnly.map(t => `-only-testing:${t}`), env);
+      if (hostedOnly.length) testRun(hosted, hostedOnly.map(t => `-only-testing:${t}`), env);
+      if (hingeOnly.length) {
+        // xcodebuild shut the simulator down to test on its clones
+        if (hostedOnly.length) run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
+        const { simulatorDisplay } = await import('../../scripts/agent-launch.mjs');
+        const hinge = (hingeFactory ?? hingeHelper)(udid);
+        let folded = false;
+        const fold = degrees => simulatorDisplay(udid, () => { folded = true; hinge('fold', degrees); });
+        try {
+          await fold(180);
+          // The simulator was opened for these tests, so a prerequisite one lacks fails it (EXACT_REQUIRED)
+          testRun(hosted, hingeOnly.map(t => `-only-testing:${t}`), { ...env, TEST_RUNNER_EXACT_HINGE: '180', TEST_RUNNER_EXACT_REQUIRED: '1' }, false);
+        } catch (error) { failures.push(error); }
+        finally {
+          // With the display busy at the open, the hinge is another drive's and stays as it is
+          try { if (folded) await fold(0); }
+          catch (error) { failures.push(error); }
+        }
+      }
     } catch (error) { failures.push(error); }
     finally {
       if (unmark) {
@@ -869,13 +896,14 @@ function declarations(dir, platform) {
 
 /** The tests in `dir` that need what only an app gives them, `ExactKitTests/<Class>/<test>`:
  *  those that throw `missing("scene", …)` (a presentation completes only in a scene's
- *  window) or `missing("accessibility", …)` (UIKit's accessibility runtime), which run
- *  hosted. `missing("touch", …)` selects tests that need the XCTest touch runner too, and
+ *  window), `missing("accessibility", …)` (UIKit's accessibility runtime), or
+ *  `missing("hinge", …)` (a scene on the unfolded display), which run hosted.
+ *  `missing("touch", …)` selects tests that need the XCTest touch runner too, and
  *  `missing("process", …)` those of them that need a hosted process of their own, before any other
  *  touch test.
  *  Each must say so in the test method itself, so a helper's need is not missed. A test method in
  *  an extension of a test class, in any file, is that class's. */
-export function hostedTests(dir, prerequisite = 'scene|accessibility') {
+export function hostedTests(dir, prerequisite = 'scene|accessibility|hinge') {
   const tests = new Set();
   const requirement = new RegExp(`missing\\("(${prerequisite})"`);
   const declaration = /class (\w+)\s*:\s*(XCTestCase|\w+Fixture)\b/;

@@ -9,7 +9,7 @@ extension ContentOwnersIOSTests {
     func testAnAppsOwnInsetOnAnArrangedPaneStaysThroughItsSafeAreaPasses() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged panes take their safe area in a window") }
-        let (session, _, _, _, _, _) = try arrangedPeers(in: scene)
+        guard let (session, _, _, _, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter
         let holder = try XCTUnwrap(p.arrangements.entries.values.first?.holders.first)
         holder.additionalSafeAreaInsets.left += 6
@@ -23,7 +23,7 @@ extension ContentOwnersIOSTests {
     func testAnArrangedPanesContentReadsThePanesOwnInsets() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged panes take their safe area in a window") }
-        let (session, root, first, second, _, _) = try arrangedPeers(in: scene)
+        guard let (session, root, first, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, holders = try XCTUnwrap(p.arrangements.entries[root.id]).holders
         let rows = try (node(session, "first-row-1"), node(session, "second-row-1"))
         // Each row's text starts past its padding by the right inset it reads

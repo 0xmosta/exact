@@ -7,15 +7,20 @@ import XCTest
 /// lane sets (scripts/coverage.mjs; forwarded by build.mjs as
 /// TEST_RUNNER_EXACT_REQUIRED), a failure, so a lane run cannot pass having
 /// skipped what it tests. A test that does not apply here (an OS version)
-/// still throws `XCTSkip` itself.
+/// still throws `XCTSkip` itself. A missing `hinge` is a failure only in the
+/// run `iosTestRuns` opens a simulator's hinge for (EXACT_HINGE=180), and a
+/// skip in every other, under EXACT_REQUIRED too.
 func missing(_ kind: String, _ why: String) -> Error {
     let message = "missing \(kind): \(why)"
-    return ProcessInfo.processInfo.environment["EXACT_REQUIRED"] == "1" ? MissingPrerequisite(message: message) : XCTSkip(message)
+    let (key, value) = kind == "hinge" ? ("EXACT_HINGE", "180") : ("EXACT_REQUIRED", "1")
+    return ProcessInfo.processInfo.environment[key] == value
+        ? MissingPrerequisite(message: message, requirement: "\(key)=\(value)") : XCTSkip(message)
 }
 
 struct MissingPrerequisite: Error, CustomStringConvertible {
     let message: String
-    var description: String { "\(message) (EXACT_REQUIRED=1)" }
+    let requirement: String
+    var description: String { "\(message) (\(requirement))" }
 }
 
 /// For a test that needs Caltrain's archive: its plan calls Caltrain's data

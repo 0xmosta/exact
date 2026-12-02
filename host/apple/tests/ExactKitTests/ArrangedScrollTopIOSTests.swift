@@ -10,7 +10,7 @@ extension ContentOwnersIOSTests {
     func testAnArrangedPaneKeepsItsScrollTopThroughADeeperSafeAreaAndAKeyboardReveal() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        let (session, _, first, _, route, _) = try arrangedPeers(in: scene)
+        guard let (session, _, first, _, route, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, scroll = try XCTUnwrap(first.scrollView)
         let top = { scroll.contentOffset.y + first.scrollTopInset(scroll) }
         let (joined, inset) = (top(), scroll.adjustedContentInset.top)
@@ -34,7 +34,7 @@ extension ContentOwnersIOSTests {
     func testAnAuthoredScrollTopInAnArrangedPaneStandsThroughPasses() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        let (session, _, first, _, _, _) = try arrangedPeers(in: scene)
+        guard let (session, _, first, _, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, scroll = try XCTUnwrap(first.scrollView)
         let top = { scroll.contentOffset.y + first.scrollTopInset(scroll) }
         p.apply(wireBatch([["op": "props", "id": Int(first.id), "set": ["scrollTop": "120"]]]))
@@ -47,7 +47,7 @@ extension ContentOwnersIOSTests {
     func testAnArrangedPaneKeepsItsScrollTopAsABatchSwitchesItsInsetPolicy() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        let (session, _, _, second, _, _) = try arrangedPeers(in: scene)
+        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, scroll = try XCTUnwrap(second.scrollView)
         let top = { scroll.contentOffset.y + second.scrollTopInset(scroll) }
         // A list that follows its end, mid-list: each batch restores the position it captured
@@ -70,7 +70,7 @@ extension ContentOwnersIOSTests {
     func testAnArrangedListAtItsEndKeepsItAsAPassSwitchesItsInsetPolicy() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        let (session, _, _, second, _, _) = try arrangedPeers(in: scene)
+        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, scroll = try XCTUnwrap(second.scrollView as? ScrollView)
         let end = { scroll.end(under: scroll.adjustedContentInset) }
         p.apply(wireBatch([["op": "props", "id": Int(second.id), "set": ["scrollFollowEnd": "true"]]]))
@@ -94,7 +94,7 @@ extension ContentOwnersIOSTests {
     func testAnArrangedListAtItsEndKeepsItThroughASwitchUnderAStaleRevealRecord() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        let (session, _, _, second, _, _) = try arrangedPeers(in: scene)
+        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, scroll = try XCTUnwrap(second.scrollView as? ScrollView)
         let end = { scroll.end(under: scroll.adjustedContentInset) }
         p.apply(wireBatch([["op": "props", "id": Int(second.id), "set": ["scrollFollowEnd": "true"]]]))
@@ -115,7 +115,7 @@ extension ContentOwnersIOSTests {
     func testAPaneNearItsEndIsInItsRangeOnceABatchSwitchesItsInsetPolicy() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        let (session, _, _, second, _, _) = try arrangedPeers(in: scene)
+        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, scroll = try XCTUnwrap(second.scrollView as? ScrollView)
         let end = { scroll.end(under: scroll.adjustedContentInset) }
         // 10 points short of its end, it keeps `scrollTop` past the end without the bar's inset until the batch ends
@@ -129,7 +129,7 @@ extension ContentOwnersIOSTests {
     func testANativeScrollInAnArrangedPaneStandsThroughAnInsetChangeAndPasses() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        let (session, _, _, second, _, _) = try arrangedPeers(in: scene)
+        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, scroll = try XCTUnwrap(second.scrollView)
         let top = { scroll.contentOffset.y + second.scrollTopInset(scroll) }
         // A position no writer tells Exact of, then an inset change before the next pass: the newer position stands
@@ -144,7 +144,7 @@ extension ContentOwnersIOSTests {
     func testAnArrangedListAtItsEndKeepsItThroughADeeperBottomInset() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        let (session, _, _, second, _, _) = try arrangedPeers(in: scene)
+        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, scroll = try XCTUnwrap(second.scrollView as? ScrollView)
         let end = { scroll.end(under: scroll.adjustedContentInset) }
         second.props["scrollFollowEnd"] = "true"

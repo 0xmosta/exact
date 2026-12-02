@@ -44,15 +44,13 @@ final class ArrangementSizingIOSTests: XCTestCase {
         return (session, controller, pane)
     }
 
-    /// Put the fixture in `scene`'s window, its panes side by side. UIKit hides one in a closed iPhone Duo's scene.
+    /// Put the fixture in the scene's window and report whether UIKit shows both panes.
     @available(iOS 27.1, *)
-    private func showAcross(_ controller: UIArrangementViewController, in scene: UIWindowScene) throws {
+    private func showAcross(_ controller: UIArrangementViewController, in scene: UIWindowScene) -> Bool {
         window?.windowScene = scene
         controller.updateArrangement(across(.automatic))
         window?.layoutIfNeeded(); controller.view.layoutIfNeeded()
-        guard controller.viewController(for: .secondary)?.viewIfLoaded?.window != nil else {
-            throw XCTSkip("this scene cannot show two horizontal panes; an open iPhone Duo's can")
-        }
+        return controller.viewController(for: .secondary)?.viewIfLoaded?.window != nil
     }
 
     private func node(_ name: String) throws -> NodeView {
@@ -417,7 +415,7 @@ final class ArrangementSizingIOSTests: XCTestCase {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a frame that shows the pane needs a scene") }
         let (session, controller, pane) = try fixture(CGSize(width: 1000, height: 600))
         let primary = try node("primary")
-        try showAcross(controller, in: scene)
+        guard showAcross(controller, in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         controller.updateArrangement(across(.absolute(300)))
         waitFor("a frame shows the pane's content 300 points wide", cap: 5, facts: { "pane \(pane.bounds), content \(primary.frame)" }) {
             self.window?.layoutIfNeeded(); controller.view.layoutIfNeeded()
@@ -439,7 +437,7 @@ final class ArrangementSizingIOSTests: XCTestCase {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a frame that shows the pane needs a scene") }
         let (session, controller, pane) = try fixture(CGSize(width: 1000, height: 600))
         let primary = try node("primary"), message = try node("message")
-        try showAcross(controller, in: scene)
+        guard showAcross(controller, in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         controller.updateArrangement(across(.absolute(300)))
         waitFor("a frame shows the pane's content 300 points wide", cap: 5, facts: { "pane \(pane.bounds), content \(primary.frame)" }) {
             self.window?.layoutIfNeeded(); controller.view.layoutIfNeeded()
