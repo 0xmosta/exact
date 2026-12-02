@@ -1101,6 +1101,43 @@ test('a game\'s generated-product inventory omits tool directories as freshness 
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 
+test('a Linux drive accepts the GPU module its build linked and refuses an edit to the module\'s source', async () => {
+  const {packageDirectories} = await import('./cargo-dep-info.mjs');
+  const {depInfoChanges} = await import('./agent-launch.mjs');
+  const previous = process.env.EXACT_BAKE_OUTPUT;
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'linux-module-')));
+  try {
+    const id = 'com.exact.plain', now = Date.now();
+    const [bin, module, archive, source] = ['plain-linux', 'libplain_gpu.so', 'libplain_gpu.rlib', 'gpu.rs'].map(name => resolve(dir, name));
+    const write = (path, text, seconds) => { const time = new Date(now + seconds * 1000); writeFileSync(path, text); utimesSync(path, time, time); };
+    write(source, '', -30); write(archive, 'archive', -25); write(module, 'linked', -20); write(bin, 'binary', -10);
+    // Names relative to the workspace, which hold no space where the temporary directory's path may.
+    writeFileSync(`${bin}.d`, 'plain-linux: libplain_gpu.so\n');
+    writeFileSync(resolve(dir, 'libplain_gpu.d'), 'libplain_gpu.rlib: gpu.rs\n');
+    const product = path => ({path, sha256:createHash('sha256').update(readFileSync(path)).digest('hex')});
+    // The module's change time follows the build's start, so the inventory holds it `unconfirmed`. On macOS Cargo
+    // copies the module beside the binary on every build, which renews that time though the bytes are the same.
+    const watchedDirectories = packageDirectories([module], [], now - 60_000);
+    expect(watchedDirectories[0].unconfirmed).toBe(true);
+    writeFileSync(resolve(dir, 'linux.build.json'), JSON.stringify({version:1, compat:{inputs:{app:id}}, watchedDirectories, binary:{watchOutputs:[]}, products:[module, archive, bin].map(product)}));
+    process.env.EXACT_BAKE_OUTPUT = dir;
+    const changed = () => depInfoChanges(bin, {id, dir, workspace:dir, target:resolve(dir, 'target')}).map(path => resolve(import.meta.dir, '..', path));
+    expect(changed()).toEqual([]);
+    // A source edited after the first of the module's products was written, though before the binary was linked.
+    write(source, '', -22);
+    expect(changed()).toEqual([source]);
+    write(source, '', -30);
+    // The module linked again without the binary: not the bytes this binary was built beside.
+    write(module, 'relinked', -20);
+    expect(changed()).toEqual([module]);
+    rmSync(module);
+    expect(changed()).toEqual([module]);
+  } finally {
+    if (previous === undefined) delete process.env.EXACT_BAKE_OUTPUT; else process.env.EXACT_BAKE_OUTPUT = previous;
+    rmSync(dir, {recursive:true, force:true});
+  }
+});
+
 test.skipIf(process.platform === 'win32')('a linked inventory excludes a Cargo build directory set by configuration', async () => {
   const {recordRustBake, linkedInputs} = await import('./linked-plan.mjs');
   const {watchedNewer} = await import('./agent-launch.mjs');

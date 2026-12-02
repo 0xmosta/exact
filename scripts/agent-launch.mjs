@@ -821,8 +821,21 @@ export function depInfoChanges(bin, app = null) {
   const products = new Map((build?.products ?? []).map(product => [resolve(product.path), product.sha256]));
   const outputs = build?.binary?.watchOutputs ?? (app ? [app.target, bakeOutput(app)] : []);
   const sources = build?.typescriptSources ?? boundSettings(bin)?.typescriptSources;
-  return [...new Set([...depInfoNewer(statSync(bin).mtimeMs, bin, undefined, app?.workspace, directories, products, outputs),
-    ...sourceInputChanges(sources).map(shown)])];
+  // A product linked on its own (the GPU module) names its sources in the dep-info beside it, not in the binary's:
+  // they are read against the oldest product that dep-info describes.
+  const built = new Map([[`${resolve(bin)}.d`, statSync(bin).mtimeMs]]);
+  for (const path of products.keys()) {
+    let linked; try { linked = statSync(path).mtimeMs; } catch { continue; }
+    const info = `${path.replace(/\.[^./\\]+$/, '')}.d`;
+    if (path !== resolve(bin)) built.set(info, Math.min(linked, built.get(info) ?? Infinity));
+  }
+  // A product the build wrote and then read (the module, which the binary's build script reads) postdates the build's
+  // start, so its inventory row cannot vouch for it. The bytes the record holds decide, as in `receiptChanges`.
+  const newer = [...built].flatMap(([info, since]) => depInfoNewer(since, null, info, app?.workspace, directories, products, outputs))
+    .filter(path => !products.has(resolve(ROOT, path)));
+  const replaced = [...built.keys()].flatMap(info => depInfoInputs(null, info, app?.workspace))
+    .filter(path => products.has(path) && fileDigest(path) !== products.get(path)).map(shown);
+  return [...new Set([...newer, ...replaced, ...sourceInputChanges(sources).map(shown)])];
 }
 
 /** A packaged Windows app keeps compiler provenance in the private bake cache.
