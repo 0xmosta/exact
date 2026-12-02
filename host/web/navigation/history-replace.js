@@ -48,3 +48,29 @@ export function replaces(op, { written, cursor, memory, traversing }, canonicalO
   if (memory) return shown.nid !== undefined && beneath.nid !== undefined;
   return listed !== null && listed[index]?.id === (shown.nid ?? NaN) && listed[index - 1]?.id === (beneath.nid ?? NaN);
 }
+
+// What the history owner (routes.js) tells the JS target's runtime about the page's place in each entry (LLP 1048.003
+// D4; host/web-js/document-scroll.js `Places`). The wasm host gives the owner no `places`, so these do nothing there.
+
+/** A location without its query and fragment: the page an entry holds. */
+const pathOf = (url) => url.split(/[?#]/)[0];
+
+/** Whether `next` holds another page than an entry at `url`. */
+const anotherPage = (url, next) => pathOf(url) !== pathOf(next);
+
+/** Entry `at`, at `url`, is written again at `next`: one at another path is a new page, which goes back to no place
+ * of the old one's. */
+export function restamped(places, at, url, next) {
+  if (anotherPage(url, next)) places?.renewed(at, at);
+}
+
+/** The history has come back to entry `j`, `record` as this document wrote it, now at `url`, by a Back or Forward whose
+ * tree update has run (`now`) or by the app's own `back`, whose echo comes later: the page goes back to its place there,
+ * or, where `url` holds another page than the entry did, as a navigation that replaced it with the Back
+ * (`replace(back(r), u)`), stays where its app has put it. An entry this document has not written, such as one a reload
+ * left ahead of it, is the browser's to place. */
+export function landed(places, record, j, url, now) {
+  if (!record) return places?.arrived(j);
+  if (anotherPage(record.url, url)) places?.replaced(j, now);
+  else places?.arrived(j);
+}

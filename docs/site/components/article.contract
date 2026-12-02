@@ -3,6 +3,7 @@ use Blocks, tabShown from "./blocks.contract"
 use Rail, PageActions, Helpful from "./toc.contract"
 use Footer from "./footer.contract"
 use Home from "./home.contract"
+use wideFrom, roomyFrom, below from "./widths.contract"
 
 style Eyebrow
   text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" color="var(--color-text-secondary)" margin-bottom=8
@@ -134,7 +135,8 @@ component Article
     theme: string
     chooseTheme: action
   view
-    row justify-content="center" padding="clamp(24px, 5vw, 64px) clamp(20px, 3vw, 32px) 24px"
+    // In the wide layout the sidebar or its rail lies over the left safe area, so the article adds it only without them
+    row justify-content="center" padding=`clamp(24px, 5vw, 64px) calc(clamp(20px, 3vw, 32px) + var(--exact-safe-area-inset-right)) max(24px, var(--exact-safe-area-inset-bottom)) calc(clamp(20px, 3vw, 32px) + ${below(wideFrom(), "var(--exact-safe-area-inset-left)")})`
       main flex=1 min-width=0 max-width=(page.slug == "home" ? "60rem" : "48rem") testId="page"
         // Not shown, but in the page's text: an agent that reads the HTML learns where the Markdown is.
         text position="absolute" width="0.0625rem" height="0.0625rem" overflow="hidden" white-space="nowrap" data-markdown-ignore="true" testId="agent-note"
@@ -165,7 +167,7 @@ component Article
             for b in page.blocks key=b.id
               view display=((b.group == "" or tabShown(b.group, opened)) ? "block" : "none") padding-left=((b.group != "" and not b.group.startsWith("tabs-")) ? 16 : 0) testId=((b.group != "" and tabShown(b.group, opened)) ? `open-${b.group}` : `block-${b.id}`)
                 Blocks(block=b, path=page.path, opened=opened, toggle=toggle, pick=pick, seen=seen, copiedId=copiedId, copyBlock=copyBlock)
-            view overflow="hidden" inert=roomy max-height="clamp(0px, (1280px - 100vw) * 1000, 400px)" margin-top="clamp(0px, (1280px - 100vw) * 1000, 48px)"
+            view overflow="hidden" inert=roomy max-height=below(roomyFrom(), "400px") margin-top=below(roomyFrom(), "48px")
               Helpful(href=page.feedbackUrl, voted=voted, vote=vote, place="-end")
             view height=1 background-color="var(--color-border-secondary)" margin="48px 0 24px"
             row flex-wrap="wrap" gap=16 data-markdown-ignore="true"

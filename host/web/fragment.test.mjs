@@ -14,6 +14,8 @@ class El {
   }
   get id() { return this.attrs.get('id') ?? ''; }
   getAttribute(k) { return this.attrs.get(k) ?? null; }
+  // As an element's: its `data-*` attributes by camel-cased name
+  get dataset() { return Object.fromEntries([...this.attrs].filter(([k]) => k.startsWith('data-')).map(([k, v]) => [k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v])); }
   hasAttribute(k) { return this.attrs.has(k); }
   setAttribute(k, v) { this.attrs.set(k, v); }
   removeAttribute(k) { this.attrs.delete(k); }
@@ -82,7 +84,7 @@ test("the hold while pictures load ends at the app's own scroll, a newer navigat
 test('a page that arrives with no fragment starts each scroller over, and leaves a manual one', () => {
   const r = new El({ navigationKey: '9' }, root);
   r.querySelector = () => null;
-  const plain = new El({}, r), authored = new El({}, r), kept = new El({ scrollRestoration: 'manual' }, r), list = new El({}, r);
+  const plain = new El({}, r), authored = new El({}, r), kept = new El({ 'data-scrollrestoration': 'manual' }, r), list = new El({}, r);
   for (const e of [plain, authored, kept, list]) Object.assign(e, { scrollHeight: 2000, clientHeight: 400, scrollTop: 700 });
   authored.$scrollTop = 120;
   list.$list = { manual: false, opensAtEnd: true };

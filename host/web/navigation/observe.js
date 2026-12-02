@@ -14,6 +14,8 @@
 import { drop, own, register } from "./inputs.js";
 import { liveChildren } from "./lists.js";
 import { keyboardInset, keyboardPolicy } from "./environment.js";
+import { containsFixed, topLayer } from "./facts.js";
+const TOP = topLayer();
 
 const EDGES = ["top", "right", "bottom", "left"];
 /** Each input, by its property's family, in the order a reader's inputs are kept. */
@@ -437,10 +439,6 @@ export function shaping(held) {
   return [...found];
 }
 const TRANSPARENT = '[data-navigationbar="transparent"]';
-/** A box in the top layer, which lies in the document's space whatever its ancestors (CSS Position 4, "Top Layer"): of
- * the pseudo-classes that find one, those the browser knows, as a selector list with one it does not know matches
- * nothing and throws. */
-const TOP = [":popover-open", ":modal", ":fullscreen"].filter((p) => globalThis.CSS?.supports?.(`selector(${p})`) ?? true).join(", ");
 /** A reader whose classes read an input, as the JS compiler marks it. */
 const CLASS_READER = '[data-exact-safe-area~="reader"]';
 /** A box whose inline style declares a reservation, as the emitter writes one. */
@@ -579,7 +577,7 @@ export function styles() {
     if (!b) {
       const s = getComputedStyle(el);
       let fixed, scrolls, scrollView, transitions, borders, stops, drawn, top, turned;
-      b = { position: s.position, display: s.display, get fixed() { return fixed ??= fixedContainer(s); },
+      b = { position: s.position, display: s.display, get fixed() { return fixed ??= containsFixed(s); },
         get top() { return top ??= !!TOP && el.matches(TOP); },
         get turned() { return turned ??= ["transform", "rotate", "scale"].some((p) => (s[p] ?? "none") !== "none" && s[p] !== ""); },
         get scrollView() { return scrollView ??= [s.overflowX, s.overflowY].some((o) => o === "auto" || o === "scroll"); },
@@ -640,12 +638,6 @@ function stopping(s, borders) {
   const y = drawn || clips(s.overflowY), x = drawn || clips(s.overflowX);
   return [y || borders[0] > 0, x || borders[1] > 0, y || borders[2] > 0, x || borders[3] > 0];
 }
-
-/** Whether a box with the computed style `s` is the containing block of its fixed descendants, and so of its absolute
- * ones (CSS Transforms 2, Filter Effects 1, CSS Containment 2, CSS Will Change 1). */
-const fixedContainer = (s) => ["transform", "translate", "rotate", "scale", "perspective", "filter", "backdropFilter"].some((p) => (s[p] ?? "none") !== "none")
-  || s.transformStyle === "preserve-3d" || s.contentVisibility === "auto" || /\b(layout|paint|strict|content)\b/.test(s.contain ?? "")
-  || /\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/.test(s.willChange ?? "");
 
 /** Whether a box's width can follow its content: an inline-level or table box, or any other whose width is not its
  * parent's content box's, narrower or wider (a float, a positioned box or a block of its content's width, as one that

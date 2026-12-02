@@ -20,3 +20,16 @@ function transformed(el) {
   }
   return false;
 }
+
+let TopLayer;
+/** The boxes in the top layer, which the viewport contains whatever their ancestors (CSS Position 4, "Top layer"), as a
+ * selector of the pseudo-classes this browser knows: a list with one it does not know matches nothing and throws. */
+export const topLayer = () => TopLayer ??= [":popover-open", ":modal", ":fullscreen"].filter((p) => globalThis.CSS?.supports?.(`selector(${p})`) ?? true).join(", ");
+
+/** Whether a box with the computed style `s` is the containing block of its fixed descendants, and so of its absolute
+ * ones (CSS Transforms 2, Filter Effects 1 and 2, CSS Containment 2, CSS Will Change 1). */
+export const containsFixed = (s) => ["transform", "translate", "rotate", "scale", "perspective", "filter", "backdropFilter"].some((p) => (s[p] ?? "none") !== "none")
+  || s.transformStyle === "preserve-3d" || ["auto", "hidden"].includes(s.contentVisibility) || /\b(layout|paint|strict|content)\b/.test(s.contain ?? "")
+  || (s.willChange ?? "").split(",").some((name) => WILL_CONTAIN.has(name.trim()));
+/** The properties `will-change` names that make a box contain its fixed descendants, as each would set otherwise. */
+const WILL_CONTAIN = /* @__PURE__ */ new Set(["transform", "translate", "rotate", "scale", "perspective", "transform-style", "filter", "backdrop-filter", "contain"]);

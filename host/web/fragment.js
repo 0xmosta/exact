@@ -123,6 +123,8 @@ export function scroll(root, visit, fragment, log, activation) {
       if (!r.isConnected || entry() !== at || !shows(visit, fragment) || was.person?.personScrolls !== since) { h.abort(); return false; }
       for (const [ref, [top, left]] of place) {
         const el = ref.deref();
+        // Skip the page's own place where the JS target's runtime puts it back (document-scroll.js `Places`)
+        if (el === document.scrollingElement && was.person?.places?.owns()) continue;
         if (el?.isConnected && (el === document.scrollingElement || r.contains(el) || el.contains(r))) el.scrollTo({ top, left, behavior: "instant" });
       }
       return true;
@@ -166,7 +168,7 @@ export function scroll(root, visit, fragment, log, activation) {
  * way; any other route is brought into view, as for `#top`. A JS target's list says its options on `$list`, the wasm
  * host's on its attributes. */
 function arrive(r) {
-  const manual = el => (el.$list ? el.$list.manual : el.getAttribute("scrollRestoration") === "manual");
+  const manual = el => (el.$list ? el.$list.manual : el.dataset?.scrollrestoration === "manual");
   const atEnd = el => (el.$list ? el.$list.opensAtEnd : el.getAttribute("scrollStart") === "end");
   for (const el of inside(r)) {
     if (manual(el)) continue;

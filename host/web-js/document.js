@@ -183,6 +183,7 @@ export function navigationRoots(history, traversal = () => history.traversing?.u
  * modal route presses its back, and `navigate` takes a popstate's location (unheard, `hostBack` and `hostGo` are the
  * router's own). The page's marks follow each projection, which may offer another scroller. */
 export function projectRoots(history, navigate, log, after, hostBack, hostGo, routeMatches, canonical) {
+  Hooks.documentScroll.connect(history);
   const root = document.getElementById("exact-root"), project = () => history.project(root, log);
   history.connect(root, navigate, log, hostBack, hostGo, routeMatches, true, canonical);
   before(after, project, Hooks.documentScroll.mark);

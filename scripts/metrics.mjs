@@ -126,12 +126,15 @@ if (process.argv.includes('--stress-url')) {
 // player's two were raised by 429 and 427 B, where its select links the check of its action's writes (events.js
 // `filterInput`, tree.js `controlValue`), and RealWorld's by 11 and 9 B for the argument that tells that check a
 // control from a text field. No other row links any of it. These four moved by that change's own difference too.
+// The starter's, RealWorld's and Caltrain's were raised the same day by 1,233, 1,278 and 1,278 B (entry) and 1,255,
+// 1,296 and 1,312 B (eager closure): a plan with a navigation root keeps the page's place in each history entry and
+// puts it back on Back and Forward (document-scroll.js `Places`, LLP 1048.003 D4). Hello and the video player link none.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10750, eager: 10750 },
-  starter: { target: 45 * 1024, entry: 56744, eager: 70590 },
-  realworld: { target: 45 * 1024, entry: 77060, eager: 100060 },
+  starter: { target: 45 * 1024, entry: 57977, eager: 71845 },
+  realworld: { target: 45 * 1024, entry: 78338, eager: 101356 },
   'video-player': { target: 17 * 1024, entry: 35082, eager: 43899 },
-  caltrain: { target: 25 * 1024, entry: 72636, eager: 110281 },
+  caltrain: { target: 25 * 1024, entry: 73914, eager: 111593 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

@@ -405,3 +405,38 @@ export function slidesEnd(parent) {
     }
   }
 }
+
+// @ref LLP 1115.000 D4.8 (amended 2026-11-12) — a narrow sheet opens at the height iOS opens it at: the detent
+// `navigationInitialDetent` names, else the first, among the detents UIKit keeps (ModalIOS.swift `keptDetents`: a
+// word it cannot read, and one out of order, are dropped). neutral.css sizes it from `data-exact-detent` and
+// `--exact-sheet-detent`: `medium` is half the tallest sheet and a percentage that share, as UIKit's are, a point
+// height that many pixels, `fit-content` the route's content; `large`, or no detent, is the tallest. The detent is
+// chosen as the sheet is presented and when its detents change, as UIKit selects one, so a change to the initial
+// detent alone does not move an open sheet; it is written again at every projection, since the wasm target's
+// style op replaces a route's whole inline style.
+const sheetDetents = new WeakMap(), TALLEST = "(100% - env(safe-area-inset-top, 0px) - 12px - env(safe-area-inset-bottom, 0px))";
+function keptDetents(said) {
+  const kept = [];
+  for (const word of said.split(" ").filter(Boolean)) {
+    const share = word.endsWith("%") ? Number(word.slice(0, -1)) : NaN, points = Number(word);
+    const [kind, height] = word === "large" ? ["large", 100] : word === "medium" ? ["share", 50] : word === "fit-content" ? ["content", 0]
+      : word.endsWith("%") ? share > 0 && share <= 100 ? share === 100 ? ["large", 100] : ["share", share] : []
+      : Number.isFinite(points) && points > 0 ? ["points", points] : [];
+    const last = kept.at(-1);
+    if (kind && (!last || last.kind !== "large" && (kind === "large" ? !(last.kind === "content" && kept.length > 1) : kind === "content" ? last.kind !== "content" : last.kind === kind && height > last.height))) kept.push({ word, kind, height });
+  }
+  return kept;
+}
+export function selectedDetent(route) {
+  const said = route.getAttribute("data-navigationdetent") ?? "";
+  let chosen = sheetDetents.get(route);
+  if (chosen?.said !== said) {
+    const kept = keptDetents(said), initial = route.getAttribute("data-navigationinitialdetent");
+    const { kind = "large", height = 100, word } = kept.find((d) => d.word === initial) ?? kept[0] ?? {};
+    const css = kind === "share" ? `calc(${TALLEST} * ${word === "medium" ? ".5" : height / 100})` : kind === "points" ? `${height}px` : "";
+    const kindAttr = kind === "content" ? "fit-content" : kept.length > 1 && kept.at(-1)?.kind === "content" && css ? "fit-capped" : css ? "height" : null;
+    sheetDetents.set(route, chosen = { said, canGrow: word !== kept.at(-1)?.word, kind: kindAttr, css });
+  }
+  return chosen;
+}
+export const forgetDetent = (route) => sheetDetents.delete(route);

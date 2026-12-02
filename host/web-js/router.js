@@ -1,8 +1,9 @@
 // The router on the JS target (LLP 1038; route/src), re-exported by rt.js: the verbs and reads, the route table, and the
 // router slot's changes to the browser's history.
-import { Refusal, effect, After, journal, clock, commit, W, fact, Hosts, Resources, Assigned, refused, useRouterValidation, launchVisits, Origin } from "./rt.js";
+import { Refusal, effect, After, Before, journal, clock, commit, W, fact, Hosts, Resources, Assigned, refused, useRouterValidation, launchVisits, Origin } from "./rt.js";
 import { Counting } from "./held.js";
 import { navigationRoots, History, Navigate, dispatchNavigation, useExternalNavigation } from "./document.js";
+import { sampleBefore, putBack, waitFor, projected, fragmentPlaced } from "./document-scroll.js";
 import { canonical, fragmentOf, dec, matchPattern, segmentOf } from "./route-pattern.js";
 import { loadOnce } from '../web/load-once.js';
 
@@ -248,11 +249,17 @@ function assigned() {
   return found ?? null;
 }
 const shows = ({ visit, fragment }) => { const r = RouterSlot?.n?.v, t = r && validRouter(r) && top_(r); return !!t && t[0] === visit && t[5] === fragment; };
+/** Whether the route's data has arrived: no resource waiting for its source and no owned request in flight, a
+ * mutation's included and a held or forgotten one not (held.js `Counting`, the runner's `has_pending`). */
+function arrived() {
+  for (const t of Counting) if (t.held() && !t.r?.gone) return false;
+  return !Resources.some(r => !r.gone && r.waiting);
+}
 function fragmentDue() {
   if (Due && !shows(Due)) Due = null;
-  if (!Due || [...Counting].some(t => t.held() && !t.r?.gone) || Resources.some(r => !r.gone && r.waiting)) return;
+  if (!Due || !arrived()) return;
   const due = Scheduled = Due; Due = null;
-  fragments().then(f => { if (Scheduled !== due || !shows(due)) return; Scheduled = null; f.scroll(pageRoot(), due.visit, due.fragment, say, due.activation); }, e => say(`fragment: ${e.message}`));
+  fragments().then(f => { if (Scheduled !== due || !shows(due)) return; Scheduled = null; fragmentPlaced(); f.scroll(pageRoot(), due.visit, due.fragment, say, due.activation); }, e => say(`fragment: ${e.message}`));
 }
 /** The scroll `op` asks for, armed now: a scroll by the person from here cancels it (navigation.js `personScrolls`). */
 function wantScroll(op) {
@@ -261,13 +268,24 @@ function wantScroll(op) {
   fragments().then(f => f.arm(pageRoot(), op, History)); queueMicrotask(fragmentDue);
 }
 const changeOf = (r, top, scroll, removed = []) => ({ top: top[0], url: top[5] ? `${top[2]}#${top[5]}` : top[2], fragment: top[5], scroll, removed, visits: r[1].flatMap(t => t[1].map(e => [e[0], e[2]])), roots: r[1].flatMap(t => t[1].slice(0, 1).map(e => e[0])), tab: r[0], chain: chain(top[2]).map(d => [d.url, d.tab]) });
+/** Tells page scrolling the visit on top of `r` and its location, which a tree update has shown (document-scroll.js
+ * `showing`): the launched router's, then each commit's that changed it. */
+let Projecting;
+function project(r) {
+  if (!r || r === Projecting) return;
+  Projecting = r;
+  const top = top_(r);
+  projected(top[0], top[5] ? `${top[2]}#${top[5]}` : top[2]);
+}
 /** After a commit's tree update: a navigation to the fragment the top already shows changes no value, and scrolls
  * again, a change of its own to the history as the runner's (a Back or Forward to it restores its place, fragment.js).
  * The check waits a microtask, for the commit's requests to go out and its commands to run. */
 function afterCommit() {
   const n = assigned(), r = RouterSlot?.n?.v, t = n && r && validRouter(r) && top_(r);
+  project(r);
   if (t && t[0] === n[1] && t[5] === n[2]) { const op = changeOf(r, t, true); History.apply(op); wantScroll(op); }
   queueMicrotask(fragmentDue);
+  queueMicrotask(putBack);
 }
 /** The router's value `r`, to the history: the op it applied. */
 function mirror(r) {
@@ -292,7 +310,11 @@ function traversal() {
 }
 export function router(slot, history) {
   RouterSlot = slot; Assigned.n = slot.n; useRouterValidation(routerValid);
-  navigationRoots(history, traversal, hostBack, hostGo, routeMatches); After.push(afterCommit);
+  navigationRoots(history, traversal, hostBack, hostGo, routeMatches); After.push(afterCommit); waitFor(arrived); project(slot.n?.v);
+  // The page's place as it shows another visit, taken before the tree changes (document-scroll.js `sampleBefore`), read only
+  // when the router has a new value, which its commit has checked (rt.js `routerValid`)
+  let seen;
+  Before.push(() => { const r = RouterSlot.n?.v; if (r === seen) return; seen = r; if (r) sampleBefore(top_(r)[0]); });
   // An author's own `scrollIntoView` wins over a fragment's scroll not yet made, or held while pictures load; its
   // `scrollBy` over one held.
   const own = Hosts.scrollIntoView; Hosts.scrollIntoView = (...a) => { const d = Due ?? Scheduled; if (d) { say(`fragment #${d.fragment}: the app's own scrollIntoView took its place`); Due = Scheduled = null; } globalThis.exact?.fragment?.cancel(); return own(...a); };

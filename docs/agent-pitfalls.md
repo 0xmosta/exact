@@ -365,6 +365,14 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   `background-color` to choose it. In a split, the detail's bar colors the toolbar above both columns, so give the
   list's bar the same ground. A header with `backgroundMaterial` lets the page show through it and the toolbar
   alike. (UI Gallery on the iPhone Duo simulator, iOS 27.1, 2026-12-01.)
+- **On the web, a bar fixed to the window's top that pads by the top safe-area inset jumps as Safari's toolbar
+  collapses.** Where Safari's toolbar runs along the window's top, as on an open iPhone Duo, it collapses to a small
+  field over the page as the reader scrolls, and reports a top inset only while collapsed: 31 points under
+  `viewport-fit="cover"`, and 0 expanded. A fixed bar whose padding or height reads `env(safe-area-inset-top)` or
+  `var(--exact-safe-area-inset-top)` grows by that much at once, partway through the toolbar's animation, and its
+  content jumps. Leave the top inset out of such a bar and of what is placed below it (the content's top padding, a
+  menu's top, `scroll-padding-top`): the collapsed field lies over the bar's middle, clear of its controls at either
+  end. The sides and the bottom keep their insets. (The docs site on the iPhone Duo simulator, iOS 27.1, 2026-12-01.)
 
 - Bind both `pinchrelease` and `wheel` on a grid that changes columns, and keep
   column buttons for hosts where `pinchrelease` is silent (Android, Web, desktop).

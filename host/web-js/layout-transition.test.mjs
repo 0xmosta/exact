@@ -1257,3 +1257,50 @@ test('text selection scopes release removed nodes and the document listener has 
     expect(result).toEqual({ retired: 0, idle: 0, heard: 1, active: 1, remaining: 0, listeners: 0 });
   } finally { await browser?.close(); server.stop(true); }
 }, 30000);
+
+// A box fixed to the window stays where it is when a commit scrolls the page, so its layout transition plays nothing:
+// one inside a box whose `will-change` names a property that contains nothing (`transform-origin`), and one the
+// commit makes absolute at the place it had, whose two measures are in different points (presence-glue.js `shift`),
+// also while the commit scrolls the page. One whose containing block is a box the page scrolls, the root element under
+// a transform or a parent whose `will-change` names `transform-style`, moves with the page and plays nothing either.
+// Measuring reads no window scroll offset (#2647).
+test('a commit that scrolls the page, or makes a fixed box absolute where it was, moves no box fixed to the window', async () => {
+  const root = resolve(import.meta.dir, '../..');
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    return path.endsWith('.js') ? new Response(Bun.file(resolve(root, path.slice(1))), { headers: { 'content-type': 'text/javascript' } })
+      : new Response('<!doctype html><meta charset="utf-8"><body style="margin:0">', { headers: { 'content-type': 'text/html' } });
+  } });
+  let browser;
+  try {
+    browser = await suiteBrowser(); const page = await browser.newPage(); await page.goto(server.url.href);
+    const results = await page.evaluate(async () => {
+      globalThis.exact = {};
+      await import('/host/web/presence-glue.js');
+      const out = {};
+      let reads = 0;
+      for (const name of ['scrollX', 'scrollY', 'pageXOffset', 'pageYOffset']) {
+        const own = Object.getOwnPropertyDescriptor(window, name);
+        Object.defineProperty(window, name, { ...own, get() { reads++; return own.get.call(this); } });
+      }
+      for (const kind of ['scrolled', 'will-change: transform-origin', 'made absolute', 'made absolute as it scrolls', 'root transformed', 'will-change: transform-style']) {
+        document.body.innerHTML = '<main style="position:relative;height:3000px"><div id="parent"><div id="box" style="position:fixed;top:100px;width:100px;height:50px;--exact-layout-transition:2000 0 linear"></div></div></main>';
+        const main = document.querySelector('main'), box = document.getElementById('box');
+        if (kind === 'will-change: transform-origin') box.parentElement.style.willChange = 'transform-origin';
+        if (kind === 'will-change: transform-style') box.parentElement.style.willChange = 'transform-style';
+        document.documentElement.style.transform = kind === 'root transformed' ? 'translateZ(0)' : '';
+        scrollTo(0, 500);
+        const live = exact.presence(main), views = new Map([['box', box]]), batch = { still: false, ops: [{ op: 'style', id: 'box' }] };
+        reads = 0;
+        live.before(batch, views);
+        if (kind === 'made absolute') Object.assign(box.style, { position: 'absolute', top: '600px' });
+        else if (kind === 'made absolute as it scrolls') { Object.assign(box.style, { position: 'absolute', top: '400px' }); scrollTo(0, 300); }
+        else scrollTo(0, 300);
+        live.after(batch, views);
+        out[kind] = [box.getBoundingClientRect().y, box.getAnimations().length, reads];
+      }
+      return out;
+    });
+    expect(results).toEqual({ scrolled: [100, 0, 0], 'will-change: transform-origin': [100, 0, 0], 'made absolute': [100, 0, 0], 'made absolute as it scrolls': [100, 0, 0], 'root transformed': [-200, 0, 0], 'will-change: transform-style': [-200, 0, 0] });
+  } finally { await browser?.close(); server.stop(true); }
+}, 30000);

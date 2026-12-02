@@ -24,7 +24,7 @@
 // while) grows or shrinks from its top-left corner; an element that clips its
 // children clips them to the shown box. A native button, whose chrome the
 // browser draws, keeps its laid-out size and moves by its centre.
-import { unwrapListItem, viewParent } from './navigation.js';
+import { containsFixed, topLayer, unwrapListItem, viewParent } from './navigation.js';
 import { translation } from './motion-glue.js';
 const LAYOUT = '--exact-layout-transition';
 const PAINT = ['backgroundColor', 'backgroundImage', 'backgroundSize', 'backgroundPosition', 'backgroundRepeat', 'backgroundOrigin', 'backgroundClip',
@@ -227,13 +227,22 @@ function size(cs) {
 // transform, and the linear map its ancestors draw it with, each read once.
 function measure() {
   const known = new Map();
+  // Whether the fixed boxes inside the box `m` records stay put as the page scrolls: their containing block is the
+  // viewport (unless the root element contains fixed boxes), the top layer, or a box that stays put
+  let rootPins;
+  const pins = m => !m ? rootPins ??= !containsFixed(getComputedStyle(document.documentElement)) : (m.pins ??= m.cs.display !== 'contents' && containsFixed(m.cs) ? m.pinned : m.top || pins(m.parent));
   const of = el => {
     let m = known.get(el);
     if (m) return m;
     const cs = getComputedStyle(el), [w, h] = size(cs) ?? [0, 0], parent = el.parentElement;
     const above = parent && parent !== document.documentElement ? of(parent) : null;
     // (A box `display: contents` makes none of paints no transform of its own)
-    m = { cs, w, h, own: cs.display === 'contents' ? new DOMMatrix() : own(el, cs), above: above ? above.above.multiply(linear(above.own)) : new DOMMatrix() };
+    m = { cs, w, h, parent: above, own: cs.display === 'contents' ? new DOMMatrix() : own(el, cs), above: above ? above.above.multiply(linear(above.own)) : new DOMMatrix() };
+    // Whether the page's scroll leaves it where it is: a fixed box the viewport contains, one in the top layer, which the
+    // viewport contains where it is fixed (CSS Position 4, "Top layer"), or a box inside one of those
+    const fixed = cs.position === 'fixed';
+    m.top = !!topLayer() && el.matches(topLayer());
+    m.pinned = m.top ? fixed : fixed ? pins(above) : !!above?.pinned;
     // Where its untransformed top-left lands on the page: its bounding rect
     // is the box of its corners through its own and its ancestors' maps.
     const r = el.getBoundingClientRect(), map = m.above.multiply(m.own);
@@ -247,13 +256,17 @@ function measure() {
   // points: sub-pixel and free of ancestral transforms. Row wrappers only
   // position virtual rows (`data-listitemkey`) or supply semantics without
   // a box (`data-exact-list-item`), so measure a row in the list content.
+  // `[x, y, w, h, viewportX, viewportY, crossed]`: the place in the parent, the top-left's viewport point, and whether
+  // the page's scroll moves one of the box and its parent but not the other, which places the box by that viewport
+  // point (`shift`)
   const measured = (el, parent = measuredIn(el)) => {
     if (!parent || !el.isConnected || !size(getComputedStyle(el))) return null;
     const e = of(el), p = of(parent);
+    if (e.pinned !== p.pinned) return [e.at.x, e.at.y, e.w, e.h, e.at.x, e.at.y, true];
     // The page point of its top-left is the parent's local point through
     // the parent's map: undo that map, then the parent's scroll.
     const d = p.map.inverse().transformPoint({ x: e.at.x - p.at.x, y: e.at.y - p.at.y });
-    return [d.x + parent.scrollLeft, d.y + parent.scrollTop, e.w, e.h];
+    return [d.x + parent.scrollLeft, d.y + parent.scrollTop, e.w, e.h, e.at.x, e.at.y, false];
   };
   // The linear map from `parent`'s points to the points a translate on `el` moves it by: the maps of the boxes between
   // them, which a box moved under a scaled one within `parent` has
@@ -279,7 +292,14 @@ function measuredIn(el) {
 
 // What a layout transition moves: an element's box, or a native button's centre with no size, as the kernel's
 // `layout_box` gives it. The browser draws its chrome at its laid-out size, so only its place moves (LLP 1069.011 D6).
-const moving = (el, at) => at && el.matches('button[data-button-style]') ? [at[0] + at[2] / 2, at[1] + at[3] / 2, 0, 0] : at;
+const moving = (el, at) => at && el.matches('button[data-button-style]') ? [at[0] + at[2] / 2, at[1] + at[3] / 2, 0, 0, at[4] + at[2] / 2, at[5] + at[3] / 2, at[6]] : at;
+// How far a box measured at `at` moved from `was` (`measure`), `[dx, dy, dw, dh]`: in the points of its measure when
+// the page's scroll treats the box and the one it is measured in the same way in both, else by its viewport point, as
+// for a box made fixed or no longer fixed between them. No measure reads the window's scroll offset (#2647).
+const shift = (was, at) => {
+  const [x, y] = was[6] === at[6] ? [0, 1] : [4, 5];
+  return [was[x] - at[x], was[y] - at[y], was[2] - at[2], was[3] - at[3]];
+};
 
 // Whether a batch changes no tree: the JS target says so (`still`, rt.js `commit`); the wasm host's holds only its clock
 // stamp (`at`).
@@ -761,7 +781,7 @@ function createPresence(root) {
         if (!local || !el.hasAttribute('data-exiting') || block === el.offsetParent) continue;
         const at = locate(el, root);
         // Carry the difference from the root's points into the points `left` and `top` move the ghost by
-        const [dx, dy] = at ? locate.carry(el, root, [local[0] - at[0], local[1] - at[1]]) : [];
+        const [dx, dy] = at ? locate.carry(el, root, shift(local, at)) : [];
         if (at) corrections.push([el.style, parseFloat(el.style.left) + dx, parseFloat(el.style.top) + dy]);
       }
       for (const [style, x, y] of corrections) { style.left = `${x}px`; style.top = `${y}px`; }
@@ -810,8 +830,8 @@ function createPresence(root) {
         if (!parent?.contains(el) || getComputedStyle(parent).display === 'contents') { stop(el); continue; }
         const at = el.isConnected && el.getClientRects().length ? moving(el, place(el, parent)) : null;
         if (at && map) remaps.push([el, map, place.linear(el, parent)]);
-        if (at && at.some((x, i) => Math.abs(x - was[i]) >= 0.01)) {
-          const [dx, dy, dw, dh] = at.map((x, i) => was[i] - x);
+        const [dx, dy, dw, dh] = at ? shift(was, at) : [];
+        if (at && [dx, dy, dw, dh].some(d => Math.abs(d) >= 0.01)) {
           moves.push([el, [...place.carry(el, parent, [dx, dy]), dw, dh]]);
         }
       }

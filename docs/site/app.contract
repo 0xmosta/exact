@@ -5,6 +5,7 @@
 use Page, Nav, Moved, Markdown, Address, Viewport, ToolAnswer, ToolDestination, SearchSection, SearchHit, SearchPart, Hit, Key from "./components/shapes.contract"
 use Sidebar, Tabs from "./components/sidebar.contract"
 use Article from "./components/article.contract"
+use wideFrom, roomyFrom, below, atLeast from "./components/widths.contract"
 
 font "Inter"
   400 = "assets/fonts/Inter-Regular.ttf"
@@ -227,9 +228,9 @@ routes nav
   // routes: end
   notfound render=build activate=idle
 
-// One layout for every width, made at build: CSS clamp() against 100vw shows the sidebar from 960px,
-// "On this page" from 1280px, and the top bar with its Menu below 960px, so the page needs no runtime
-// to fit its window. The not-found page resolves its URL through constants/redirects.ts (app.ts) and
+// One layout for every width, made at build: CSS clamp() against 100vw shows the sidebar, "On this page" and the
+// top bar with its Menu at the widths in components/widths.contract, so the page needs no runtime to fit its window.
+// The not-found page resolves its URL through constants/redirects.ts (app.ts) and
 // replaces it once the page shows, so a moved page and a trailing slash land on their page.
 fn inSidebar(nav: Nav, route: string): bool = nav.groups.filter(g => g.items.filter(i => i.route == route).length > 0).length > 0
 
@@ -239,10 +240,10 @@ component App
   // Which chrome a reader can reach: the CSS clamp() layout draws it, and these keep what it hides
   // out of the tab order and the accessibility tree.
   resource viewport = exactViewport() as shape Viewport
-  derive wide = viewport.width >= 960
+  derive wide = viewport.width >= wideFrom()
   // The tab that holds the page; a route no tab holds (the not-found page) is shown under Home.
   derive tab = site.tabs.filter(t => t.routes.includes(top(nav).name)).map(t => t.id).concat(["home"]).slice(0, 1).join("")
-  derive roomy = viewport.width >= 1280
+  derive roomy = viewport.width >= roomyFrom()
   resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url : "") as shape Moved else empty()
   mutation markdown as shape Markdown then copyFetched
   mutation address as shape Address then copyAddress
@@ -259,6 +260,9 @@ component App
   state menu = false
   state theme = "system" persist
   state sidebar = true persist
+  // True while the sidebar shows or hides, the only time the article's layout transition runs: the article is as tall
+  // as its content, so at any other time it would animate each new page's height
+  state sliding = false
   state opened: string[] = []
   state navToggled: string[] = []
   state copied = false
@@ -460,27 +464,47 @@ component App
           chosen = 0
   action toggleSidebar
     sidebar = not sidebar
+    sliding = true
+  task slid when sliding key=sidebar
+    after(300, endSlide)
+  action endSlide
+    sliding = false
   action toggleMenu
     menu = not menu
   action redirect(entry: IntersectionObserverEntry)
     if entry.isIntersecting and destination != ""
       nav = replace(nav, destination)
   view
-    view navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" background-color="var(--color-background-screen)" font-family="var(--font-sans)" color="var(--color-text-default)"
+    view navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow viewport-fit="cover" width="100%" height="100%" background-color="var(--color-background-default)" font-family="var(--font-sans)" color="var(--color-text-default)"
       for e in stack(nav).slice(-1) key=e.id
-        column navigationKey=`${e.id}` navigationScroll=`page-${e.id}` navigationBar="none" position="absolute" inset=0 overflow-x="clip"
-          padding-top="clamp(0px, (960px - 100vw) * 1000, 57px)" padding-left=(sidebar ? "calc(258px - clamp(0px, (960px - 100vw) * 1000, 258px))" : "calc(48px - clamp(0px, (960px - 100vw) * 1000, 48px))") -exact-layout-transition="220ms ease"
+        // Under `viewport-fit="cover"` the backgrounds reach the screen's edges, beside the sensor housing and under the
+        // home indicator. The route clears no safe area: each box that holds text or controls pads by its own inset.
+        // `border-box` keeps the route's padding for the top bar inside the window's height where the shell gives a
+        // document-scrolled route `min-height: 100%`.
+        column navigationKey=`${e.id}` navigationScroll=`page-${e.id}` navigationBar="none" position="absolute" inset=0 box-sizing="border-box" overflow-x="clip" inert=(menu and not wide) -exact-safe-area="none"
+          padding-top=below(wideFrom(), "57px") padding-left=atLeast(wideFrom(), sidebar ? "calc(266px + var(--exact-safe-area-inset-left))" : "calc(56px + var(--exact-safe-area-inset-left))")
           if e.name == "notfound"
             head title=`${page.title} - ${site.siteName}` description=page.description image=site.shareImage status=404
             if destination != ""
               view intersect=redirect height=1 testId="redirect"
           else
             head title=(page.path == "/" ? site.homeTitle : `${page.headTitle} - ${site.siteName}`) description=page.description image=site.shareImage canonical=page.canonical
-          scroll id=`page-${e.id}` flex=1 min-width=0 -exact-layout-transition="220ms ease" background-color="var(--color-background-default)"
-            margin="calc(4px - clamp(0px, (960px - 100vw) * 1000, 5px)) calc(16px - clamp(0px, (960px - 100vw) * 1000, 17px)) calc(16px - clamp(0px, (960px - 100vw) * 1000, 17px)) calc(8px - clamp(0px, (960px - 100vw) * 1000, 9px))" border="1px solid var(--color-border-secondary)" border-radius="var(--radius-xl)"
+          // A heading a link scrolls to, and the focused control, stop below the top bar, or in the wide layout below the frame
+          scroll document id=`page-${e.id}` flex=1 min-width=0 -exact-layout-transition=(sliding ? "220ms ease" : "none")
+            scroll-padding-top=`max(5px, ${below(wideFrom(), "58px")})`
+            margin=`${atLeast(wideFrom(), "4px")} ${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} 0`
             Article(page=page, nav=site, missing=(e.name == "notfound"), failed=failed(page), retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, year=site.year, theme=theme, chooseTheme=chooseTheme)
-      header appearance="none" inert=wide display="flex" align-items="center" justify-content="space-between" flex-shrink=0 overflow="hidden" position="absolute" top=0 left=0 right=0
-        height="clamp(0px, (960px - 100vw) * 1000, 57px)" padding="0 16px" border-bottom="1px solid var(--color-border-secondary)" background-color="var(--color-background-default)"
+      // The article's border and corners, and the screen's background outside them, fixed over the page. The page's
+      // background is the article's, so scrolling past either end moves only the article's text. In the narrow layout
+      // the box is larger than the window, so its edges, and what lies outside them, are off-screen.
+      view pointer-events="none" position="fixed" border="1px solid var(--color-border-secondary)" border-radius="var(--radius-xl)" box-shadow="0 0 0 10000px var(--color-background-screen)" -exact-layout-transition="220ms ease"
+        top=`calc(4px - ${below(wideFrom(), "100vh")})` right=`calc(16px - ${below(wideFrom(), "100vw")})` bottom=`calc(16px - ${below(wideFrom(), "100vh")})`
+        left=`calc(${sidebar ? 266 : 56}px + var(--exact-safe-area-inset-left) - ${below(wideFrom(), "100vw")})`
+      // The bar pads no top inset: Safari reports one only while its toolbar along the window's top is collapsed over
+      // the page (31 points on an open iPhone Duo), so a bar padded by it would grow and jump as the reader scrolls. The
+      // collapsed toolbar is a small field over the bar's middle, clear of its controls.
+      header appearance="none" inert=wide display="flex" align-items="center" justify-content="space-between" overflow="hidden" position="fixed" top=0 left=0 right=0
+        height=below(wideFrom(), "57px") padding="0 calc(16px + var(--exact-safe-area-inset-right)) 0 calc(16px + var(--exact-safe-area-inset-left))" border-bottom="1px solid var(--color-border-secondary)" background-color="var(--color-background-default)"
         link href="/" class=Hit testId="home-bar"
           row align-items="center" gap=8
             image "symbol:icon.exactmark" aria-hidden=true width="1.625rem" height="1rem" color="var(--color-text-default)"
@@ -492,7 +516,8 @@ component App
             row gap=6 align-items="center"
               image (menu ? "symbol:close" : "symbol:menu") aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
               text (menu ? "Close" : "Menu") font-size="var(--text-sm)"
-      column width=(sidebar ? "calc(266px - clamp(0px, (960px - 100vw) * 1000, 266px))" : "0px") -exact-layout-transition="220ms ease" flex-shrink=0 overflow="hidden" inert=(not wide or not sidebar) testId=(sidebar ? "sidebar-shown" : "sidebar-hidden") position="absolute" top=0 bottom=0 left=0
+      // The sidebar and the rail keep their controls clear of the left safe area, beside the sensor housing in landscape
+      column width=(sidebar ? atLeast(wideFrom(), "calc(266px + var(--exact-safe-area-inset-left))") : "0px") box-sizing="border-box" padding-left=(sidebar ? atLeast(wideFrom(), "var(--exact-safe-area-inset-left)") : "0px") -exact-layout-transition="220ms ease" overflow="hidden" inert=(not wide or not sidebar) testId=(sidebar ? "sidebar-shown" : "sidebar-hidden") position="fixed" top=0 bottom=0 left=0
         row align-items="center" justify-content="space-between" padding="16px 24px 12px" width=266 box-sizing="border-box"
           link href="/" class=Hit testId="home"
             row align-items="center" gap=8
@@ -507,18 +532,19 @@ component App
             text "Search" flex=1 text-align="left" font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
             text "⌘K" aria-hidden=true font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
         row width=266 box-sizing="border-box"
-          Tabs(nav=site, tab=tab, prefix="")
-        scroll flex=1 min-height=0 min-width=266 box-sizing="border-box"
+          Tabs(nav=site, tab=tab, prefix="", raised=true)
+        scroll flex=1 min-height=0 min-width=266 box-sizing="border-box" overscroll-behavior="contain" padding-bottom="var(--exact-safe-area-inset-bottom)"
           Sidebar(nav=site, current=top(nav).name, tab=tab, toggled=navToggled, toggle=toggleNav, prefix="")
-      column width=(sidebar ? "0px" : "calc(48px - clamp(0px, (960px - 100vw) * 1000, 48px))") -exact-layout-transition="220ms ease" flex-shrink=0 overflow="hidden" inert=(not wide or sidebar) padding-top=18 align-items="center" testId=(sidebar ? "sidebar-rail" : "sidebar-rail-shown") position="absolute" top=0 bottom=0 left=0
+      column width=(sidebar ? "0px" : atLeast(wideFrom(), "calc(48px + var(--exact-safe-area-inset-left))")) box-sizing="border-box" padding-left=(sidebar ? "0px" : atLeast(wideFrom(), "var(--exact-safe-area-inset-left)")) -exact-layout-transition="220ms ease" overflow="hidden" inert=(not wide or sidebar) padding-top=18 align-items="center" testId=(sidebar ? "sidebar-rail" : "sidebar-rail-shown") position="fixed" top=0 bottom=0 left=0
         button press=toggleSidebar appearance="none" aria-label="Show the sidebar" title="Show the sidebar" padding=6 border-radius="var(--radius-lg)" testId="sidebar-show"
           image "symbol:icon.panelopen" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
         button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" aria-label="Search the docs" title="Search" padding=6 margin-top=8 border-radius="var(--radius-lg)" testId="search-rail"
           image "symbol:search" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
-      if menu
-        scroll id="site-menu" flex=1 min-width=0 background-color="var(--color-background-screen)" testId="site-menu" position="absolute" top="clamp(0px, (960px - 100vw) * 1000, 57px)" left=0 right=0 bottom=0
+      if menu and not wide
+        scroll id="site-menu" background-color="var(--color-background-screen)" testId="site-menu" position="fixed" top=below(wideFrom(), "57px") left=0 right=0 bottom=0
+          overscroll-behavior="contain" padding="0 var(--exact-safe-area-inset-right) var(--exact-safe-area-inset-bottom) var(--exact-safe-area-inset-left)"
           row padding-top=10
-            Tabs(nav=site, tab=tab, prefix="menu-")
+            Tabs(nav=site, tab=tab, prefix="menu-", raised=false)
           Sidebar(nav=site, current=top(nav).name, tab=tab, toggled=navToggled, toggle=toggleNav, prefix="menu-")
       dialog id="search" close=searchClosed closedby="any" aria-label="Search the docs" padding=0 margin=0 left="50%" transform="translate(-50%, -50%)"
         top="calc(45vh + clamp(0px, (789px - 100vw) * 1000, 5vh))" height="calc(75vh + clamp(0px, (789px - 100vw) * 1000, 21vh))" width="calc(max(40vw, 680px) + clamp(0px, (789px - 100vw) * 1000, max(0px, 96vw - max(40vw, 680px))) - clamp(0px, (789px - 100vw) * 1000, max(0px, max(40vw, 680px) - 96vw)))" max-width="none" max-height="none" overflow="hidden"

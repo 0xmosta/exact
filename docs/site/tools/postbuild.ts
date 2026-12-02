@@ -73,9 +73,14 @@ const FAVICON = [
 ].join('');
 
 // apply stored preferences before first paint; sidebar overrides expire when the runtime has mounted.
-// the keys are persisted state's (host/web-js/persist.js); theme follows `setScheme`.
+// the keys are persisted state's (host/web-js/persist.js); theme follows `setScheme`. The rail shows from the width
+// at which the app shows the sidebar, `wideFrom` in components/widths.contract. The viewport's scroll padding is the
+// article scroller's in app.contract, which the runtime gives the viewport (host/web-js/document.js `padViewport`), so
+// that a fragment opened before or without JavaScript stops below the top bar too.
+const WIDE = Number(/^fn wideFrom\(\): number = (\d+)$/m.exec(readFileSync(join(SITE, 'components/widths.contract'), 'utf8'))?.[1]);
+if (!WIDE) throw new Error('components/widths.contract has no line `fn wideFrom(): number = <width>`, which the pre-paint sidebar rule reads: restore that form or update tools/postbuild.ts.');
 const BASE = '<base href="/">';
-const PREPAINT = `${BASE}<script>try{let g=k=>JSON.parse(localStorage.getItem("exact.state."+k)),t=g("theme"),e=document.documentElement;if(t=="light"||t=="dark")e.style.colorScheme=t;if(g("sidebar")===false)e.dataset.sidebar="hidden"}catch{}</script><style>[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{width:0!important;visibility:hidden}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{width:calc(48px - clamp(0px,(960px - 100vw)*1000,48px))!important}</style>`;
+const PREPAINT = `${BASE}<script>try{let g=k=>JSON.parse(localStorage.getItem("exact.state."+k)),t=g("theme"),e=document.documentElement;if(t=="light"||t=="dark")e.style.colorScheme=t;if(g("sidebar")===false)e.dataset.sidebar="hidden"}catch{}</script><style>html{scroll-padding-top:max(5px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{width:0!important;visibility:hidden}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{width:calc(48px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,calc(48px + var(--exact-safe-area-inset-left))))!important;padding-left:calc(var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,var(--exact-safe-area-inset-left)))!important}</style>`;
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 const EXPO = {

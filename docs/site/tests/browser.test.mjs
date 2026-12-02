@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { networkInterfaces } from 'node:os';
-import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
+import { pollUntil, suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { serveBuildTree } from '../../../host/web/serve.mjs';
 import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
@@ -62,6 +62,76 @@ test('a fragment survives initial page activation', () => withPage({}, async pag
   await headingInView(page);
 }));
 
+// The article is the document's scroller, so the browser's scroll bar and toolbars follow it. The browser restores a
+// Back's place before the page returned to has its article, which would cut a deep place on a long page, returned to
+// from a short one, to the short one's end: the runtime puts it back once the article is in.
+test('the document scrolls the article under the fixed sidebar, a page opened from it starts at its top, and Back and Forward return to their places', () => withPage({}, async page => {
+  await visit(page, '/recipes/combobox');
+  const sidebar = await page.getByTestId('sidebar-shown').boundingBox();
+  await page.mouse.move(700, 500);
+  await page.mouse.wheel(0, 1500);
+  await page.waitForFunction(() => scrollY === 1500);
+  expect(await page.getByTestId('sidebar-shown').boundingBox()).toEqual(sidebar);
+  await page.getByTestId('nav-recipeFloatingWindow').click();
+  await page.waitForURL('**/recipes/floating-window');
+  await page.getByTestId('crumb-current').filter({ hasText: 'floating Mac window' }).waitFor();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await page.evaluate(() => scrollTo(0, 60));
+  await page.waitForFunction(() => scrollY === 60);
+  await page.goBack();
+  await page.waitForFunction(() => location.pathname === '/recipes/combobox' && scrollY === 1500);
+  await page.goForward();
+  await page.waitForFunction(() => location.pathname === '/recipes/floating-window' && scrollY === 60);
+}));
+
+// A page opened at a fragment and left in the task that scrolled it: Back returns to where it was left, not to the
+// place fragment.js last heard from a scroll event.
+test('Back to a page opened at a fragment returns to where it was left', () => withPage({}, async page => {
+  await visit(page, '/recipes/website#a-deep-link');
+  await page.waitForFunction(() => !!globalThis.exact?.fragment);
+  // Scrolled to 300 and its scroll event heard, which comes with the next frame
+  await page.evaluate(async () => {
+    scrollTo(0, 300);
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+  });
+  await page.evaluate(() => { scrollTo(0, 650); document.querySelector('[data-testid="nav-recipeWebsiteHosting"]').click(); });
+  await page.waitForURL('**/recipes/website-hosting');
+  await page.getByTestId('crumb-current').filter({ hasText: 'serving and hosting' }).waitFor();
+  await page.goBack();
+  await page.waitForFunction(() => location.hash === '#a-deep-link' && scrollY === 650);
+  // Still there once fragment.js, which puts its own places back two frames after a traversal, has had its turn
+  expect(await page.evaluate(async () => {
+    for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame);
+    return scrollY;
+  })).toBe(650);
+}));
+
+for (const interactive of [true, false]) test(`at a phone's width a fragment opens its heading below the top bar ${interactive ? 'after activation' : 'without JavaScript'}`, () => withPage({ viewport: { width: 390, height: 844 }, javaScriptEnabled: interactive }, async page => {
+  await visit(page, '/recipes/website#a-deep-link', interactive);
+  // Boxes read through the protocol, which needs no script in the page; with JavaScript the runtime scrolls once the
+  // page's data has arrived
+  const below = async () => {
+    const bar = await page.locator('header').boundingBox(), heading = await page.getByTestId('h-a-deep-link').boundingBox();
+    return [Math.round(heading.y - (bar.y + bar.height)) >= 0, heading.y < bar.y + bar.height + 8];
+  };
+  expect(await pollUntil(below, ([clear, close]) => clear && close, { bound: 5000 })).toEqual([true, true]);
+}));
+
+// An iPhone in landscape, its sensor housing on the left (insets emulated through the Chrome DevTools Protocol): the
+// sidebar's links and the rail's Show control lie clear of the left inset, and the article beside them does not add it.
+test('in landscape the sidebar and its rail keep their controls clear of the left safe area', () => withPage({ viewport: { width: 874, height: 390 } }, async page => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 60, right: 60, top: 0, bottom: 21 } });
+  await visit(page, '/recipes/combobox');
+  const sidebar = await page.getByTestId('sidebar-shown').boundingBox();
+  const link = await page.locator('[data-testid="sidebar-shown"] a[href="/recipes/combobox"]').boundingBox();
+  const heading = await page.locator('h1').boundingBox();
+  expect([link.x >= 60, Math.round(sidebar.width), heading.x - (sidebar.x + sidebar.width) < 60]).toEqual([true, 266 + 60, true]);
+  await page.getByTestId('sidebar-hide').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="sidebar-rail-shown"]')?.getBoundingClientRect().width >= 48 + 60);
+  expect((await page.getByTestId('sidebar-show').boundingBox()).x >= 60).toBe(true);
+}));
+
 test('the sidebar can be shown after a full reload with it hidden', () => withPage({}, async page => {
   await visit(page, '/start');
   await page.getByTestId('sidebar-hide').click();
@@ -86,20 +156,23 @@ test("a sidebar group's chevron sits at the right end of its row, after a one-li
   expect(rows).toEqual(rows.map(([title]) => [title, 0]));
 }));
 
+// The sidebar shows from `WIDE` and "On this page" beside the article from `ROOMY` (components/widths.contract)
+const widths = readFileSync(resolve(import.meta.dir, '../components/widths.contract'), 'utf8');
+const [WIDE, ROOMY] = ['wideFrom', 'roomyFrom'].map(name => Number(new RegExp(`^fn ${name}\\(\\): number = (\\d+)$`, 'm').exec(widths)?.[1]));
 for (const interactive of [false, true]) {
-  for (const width of [959, 960, 961, 1279, 1280, 1281]) {
+  for (const width of [WIDE - 1, WIDE, WIDE + 1, ROOMY - 1, ROOMY, ROOMY + 1]) {
     test(`navigation and page actions are visible at ${width}px ${interactive ? 'after activation' : 'before JavaScript'}`, () =>
       withPage({ viewport: { width, height: 900 }, javaScriptEnabled: interactive }, async page => {
         await visit(page, '/recipes/website', interactive);
-        const nav = page.getByTestId(width >= 960 ? 'sidebar-shown' : 'menu');
-        const actions = page.getByTestId(width >= 1280 ? 'toc' : 'page-actions');
+        const nav = page.getByTestId(width >= WIDE ? 'sidebar-shown' : 'menu');
+        const actions = page.getByTestId(width >= ROOMY ? 'toc' : 'page-actions');
         for (const control of [nav, actions]) {
           const box = await control.boundingBox();
           expect(box?.width).toBeGreaterThan(30);
           expect(box?.height).toBeGreaterThan(20);
           if (interactive) expect(await control.evaluate(e => !!e.closest('[inert]'))).toBe(false);
         }
-        if (interactive && width < 960) {
+        if (interactive && width < WIDE) {
           await nav.click();
           await page.getByTestId('menu-nav-startHere').click();
           expect(new URL(page.url()).pathname).toBe('/start');
@@ -195,6 +268,8 @@ test('a late Copy markdown answer copies nothing after a later copy or a page ch
     held = Promise.withResolvers();
     await page.getByTestId('actions').click();
     await page.getByTestId('copy-markdown').click();
+    // The menu stays open to show its tick, over the prompt's Copy button: a reader closes it first
+    await page.keyboard.press('Escape');
     return held.promise;
   };
   const release = async route => {

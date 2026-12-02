@@ -1,21 +1,23 @@
 import { test, expect } from 'bun:test';
-import { resolve } from 'node:path';
-import { need } from '../../scripts/coverage.mjs';
+import { createServer } from 'node:http';
+import { drivable, need } from '../../scripts/coverage.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { serveBuildTree } from '../web/serve.mjs';
 import { renderedPages } from './rendered-pages.mjs';
 
 const chromeTest = need('chrome', chromium().unavailable);
 
-function serveDist(dist, routes = {}) {
-  return Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch(req) {
-      const path = new URL(req.url).pathname;
-      const file = routes[path] ?? (path === '/' ? 'index.html' : path.slice(1));
-      return new Response(Bun.file(resolve(dist, file)));
+// Serves the build at `dist` as a site's server does (serve.mjs `serveBuildTree`)
+async function serve(dist) {
+  const server = createServer((request, response) => serveBuildTree(dist, request, response));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: new URL(`http://127.0.0.1:${server.address().port}/`),
+    stop: () => {
+      server.closeAllConnections();
+      return new Promise(resolve => server.close(resolve));
     },
-  });
+  };
 }
 
 // #2258: on a `scroll document` page, the browser scrolls `document.scrollingElement`
@@ -92,7 +94,7 @@ component App
               column height=2500
 `;
   await renderedPages(source, async (_, _html, dist) => {
-    const server = serveDist(dist, { '/': 'index.html', '/detail': 'detail/index.html' });
+    const server = await serve(dist);
     const browser = await suiteBrowser();
     try {
       const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
@@ -192,7 +194,44 @@ component App
       expect([countAfterUnmount, endsAfterUnmount]).toEqual([countBeforeUnmount, endsBeforeUnmount]);
     } finally {
       await browser.close();
-      server.stop(true);
+      await server.stop();
+    }
+  }, {}, {}, 'js');
+}, 120000);
+
+// LLP 1048.003 D4: the viewport takes the scroll padding of the page's scroller while the document scrolls the page,
+// so that a fragment and the focus stop clear of a fixed bar, and gives it up when that scroller stops scrolling the
+// document, the same element still in the page.
+chromeTest('the viewport has the scroll padding of the page\'s scroller while the document scrolls it, and none after', async () => {
+  const source = `component App
+  state page = true
+  action toggle
+    page = not page
+  view
+    scroll document=page scroll-padding-top=25 height="100%"
+      button "Toggle" press=toggle testId="toggle"
+      column height=2000
+`;
+  await renderedPages(source, async (_, _html, dist) => {
+    const server = await serve(dist);
+    try {
+      for (const engine of await drivable(['chromium', 'webkit'])) {
+        const browser = await suiteBrowser(engine);
+        try {
+          const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+          await page.goto(server.url.href);
+          await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+          const padding = () => page.evaluate(() => getComputedStyle(document.documentElement).scrollPaddingTop);
+          expect([engine, await padding()]).toEqual([engine, '25px']);
+          await page.click('[data-testid="toggle"]');
+          await page.waitForFunction(() => getComputedStyle(document.documentElement).scrollPaddingTop === 'auto', null, { timeout: 5000 }).catch(() => {});
+          expect([engine, await padding()]).toEqual([engine, 'auto']);
+        } finally {
+          await browser.close();
+        }
+      }
+    } finally {
+      await server.stop();
     }
   }, {}, {}, 'js');
 }, 120000);
@@ -242,7 +281,7 @@ component App
                   column height=2000
 `;
   await renderedPages(source, async (_, _html, dist) => {
-    const server = serveDist(dist, { '/': 'index.html', '/b': 'b/index.html' });
+    const server = await serve(dist);
     const browser = await suiteBrowser();
     try {
       const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
@@ -272,7 +311,7 @@ component App
       expect([bAfter, bEndsAfter]).toEqual([bBefore, bEndsBefore]);
     } finally {
       await browser.close();
-      server.stop(true);
+      await server.stop();
     }
   }, {}, {}, 'js');
 }, 120000);
@@ -338,7 +377,7 @@ component App
               column height=1200
 `;
   await renderedPages(source, async (_, _html, dist) => {
-    const server = serveDist(dist, { '/': 'index.html', '/sheet': 'sheet/index.html' });
+    const server = await serve(dist);
     const browser = await suiteBrowser();
     try {
       const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
@@ -489,7 +528,7 @@ component App
       expect(Math.round(await page.evaluate(() => window.scrollY))).toBe(820);
     } finally {
       await browser.close();
-      server.stop(true);
+      await server.stop();
     }
   }, {}, {}, 'js');
 }, 120000);
@@ -509,7 +548,7 @@ component App
       button "Bump" press=bump testId="bump"
       text \`\${n}\` testId="count"
 `, async (_, html, dist) => {
-    const server = serveDist(dist), browser = await suiteBrowser();
+    const server = await serve(dist), browser = await suiteBrowser();
     try {
       const page = await browser.newPage();
       await page.goto(server.url.href);
@@ -528,7 +567,7 @@ component App
       expect(await page.evaluate(() => [document.documentElement.getAttribute('data-scrolldocument'), scrollReads])).toEqual(['', 0]);
     } finally {
       await browser.close();
-      server.stop(true);
+      await server.stop();
     }
   }, {}, {}, 'js');
 }, 120000);
@@ -545,7 +584,7 @@ chromeTest('a page with no routes marks its scroll document and follows a bound 
       scroll document=on flex=1 min-height=0 testId="page"
         column height=3000
 `, async (_, _html, dist) => {
-    const server = serveDist(dist), browser = await suiteBrowser();
+    const server = await serve(dist), browser = await suiteBrowser();
     try {
       const page = await browser.newPage();
       await page.goto(server.url.href);
@@ -557,7 +596,7 @@ chromeTest('a page with no routes marks its scroll document and follows a bound 
       await marked(true);
     } finally {
       await browser.close();
-      server.stop(true);
+      await server.stop();
     }
   }, {}, {}, 'js');
 }, 120000);
