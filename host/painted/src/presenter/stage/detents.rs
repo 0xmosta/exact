@@ -14,6 +14,14 @@ pub(crate) fn sheet_handle(route: &exact_kernel::NodeRef<'_>) -> f32 {
         SHEET_HANDLE
     }
 }
+/// Whether a `navigationPresentation="modal"` route opts into running its
+/// sheet surface behind the status bar to `y = 0` (LLP 1115.001 D10).
+/// Popover routes adapted to a sheet never opt in here: their
+/// `navigationFullSizeContent` belongs to macOS `NSPopover.hasFullSizeContent`.
+pub(crate) fn sheet_full_size(route: &exact_kernel::NodeRef<'_>) -> bool {
+    route.props.presentation() == Some(exact_kernel::props::Presentation::Sheet)
+        && route.props.str(PropId::NavigationFullSizeContent) == Some("true")
+}
 /// The laid-out height of a sheet's `HostBlock`: its current visible height
 /// (`viewport_h - top`), clamped to `[shortest, tallest]` so pinned footers
 /// and scroll bounds fit at lower detents (matching iOS `UISheetPresentationController`;
@@ -29,16 +37,19 @@ pub(super) fn sheet_layout_height(viewport_h: f32, top: f32, heights: &[f32]) ->
 pub(super) const SHEET_CORNER: f32 = 28.0;
 
 /// Corner radii `[tl, tr, br, bl]` for a Material 3 modal bottom sheet:
-/// `[28, 28, 0, 0]` by default, or the modal route's authored top corner
-/// `border-radius` when written (matching iOS `ModalIOS.cornerRadius`).
+/// `[default_corner, default_corner, 0, 0]` (`28` normally, `0` when a
+/// full-width `navigationFullSizeContent="true"` sheet rests flush at `y = 0`),
+/// or the modal route's authored top corner `border-radius` when written
+/// (matching iOS `ModalIOS.cornerRadius`).
 pub(super) fn sheet_corners(
     kernel: &exact_kernel::Kernel,
     modal: Option<exact_kernel::NodeRef<'_>>,
     width: f32,
     height: f32,
+    default_corner: f32,
 ) -> [f32; 4] {
     let Some(node) = modal else {
-        return [SHEET_CORNER, SHEET_CORNER, 0.0, 0.0];
+        return [default_corner, default_corner, 0.0, 0.0];
     };
     let wrote_tl = node
         .style
@@ -49,7 +60,7 @@ pub(super) fn sheet_corners(
         .written
         .has(exact_kernel::StyleId::BorderRadiusTopRight);
     if !wrote_tl && !wrote_tr {
-        return [SHEET_CORNER, SHEET_CORNER, 0.0, 0.0];
+        return [default_corner, default_corner, 0.0, 0.0];
     }
     let env = kernel.env_of(node.id);
     let resolved = crate::paint::border::resolve_radii(
@@ -68,12 +79,12 @@ pub(super) fn sheet_corners(
         if wrote_tl {
             resolved[0].0
         } else {
-            SHEET_CORNER
+            default_corner
         },
         if wrote_tr {
             resolved[1].0
         } else {
-            SHEET_CORNER
+            default_corner
         },
         0.0,
         0.0,
@@ -221,7 +232,7 @@ pub(super) struct FitBounds {
 pub(super) fn fit_bounds(
     h: f32,
     tallest: f32,
-    status: f32,
+    ceiling: f32,
     foot: f32,
     lift: f32,
     keyboard_height: f32,
@@ -229,7 +240,7 @@ pub(super) fn fit_bounds(
     measured: Option<f32>,
 ) -> FitBounds {
     let unobscured_h = h + (keyboard_height - lift).max(0.0);
-    let natural_tallest = (unobscured_h - status).max(1.0);
+    let natural_tallest = (unobscured_h - ceiling).max(1.0);
     let natural_foot = match window_bottom {
         Some((frame_top, bottom)) => (frame_top + unobscured_h - bottom)
             .max(0.0)
@@ -364,6 +375,187 @@ pub(super) fn reconcile_index(
 }
 
 impl<D: DataSource> Presenter<D> {
+    /// The page's height, the status bar's room at its top and the
+    /// system's bar's at its foot, points.
+    pub(super) fn sheet_room(&self) -> (f32, f32, f32) {
+        let h = self.viewport.1;
+        match self.window() {
+            Some(window) => {
+                let frame = self.chrome().frame;
+                let status = (window.bars[0].max(window.cutout[0]) - frame[1]).max(0.0);
+                let bottom = window.size.1 - window.bars[2].max(window.cutout[2]);
+                let foot = (frame[1] + frame[3] - bottom).max(0.0);
+                (h, status.min(h), foot.min(h))
+            }
+            None => (h, 0.0, 0.0),
+        }
+    }
+
+    /// A sheet's left edge and width.
+    pub(super) fn sheet_span(&self) -> (f32, f32) {
+        sheet_span(self.viewport.0)
+    }
+
+    /// Where the stage shows the sheet `modal` opened, its left edge and top
+    /// in the page, points, while it shows one.
+    pub(in crate::presenter) fn sheet_origin(&self, modal: NodeKey) -> Option<(f32, f32)> {
+        let sheet = self.stage.sheets.iter().find(|s| s.modal == modal)?;
+        Some((self.sheet_span().0, self.sheet_top_now(sheet)))
+    }
+
+    /// Where a route in the sheet `modal` has its block's origin in the page: the sheet's where the stage presents
+    /// sheets, else the box the sheet's own route was laid out in, which a route pushed inside it takes.
+    pub(super) fn sheet_block_origin(&self, modal: NodeKey) -> Option<(f32, f32)> {
+        match self.stage_presents() {
+            true => self.sheet_origin(modal),
+            false => (self.host.kernel().node_by_key(modal))
+                .map(|n| (n.frame.x - self.page.0, n.frame.y - self.page.1)),
+        }
+    }
+
+    /// The window's top system-bar / cutout / overscan band in points.
+    pub(super) fn window_status_bar(&self) -> f32 {
+        self.window().map_or(0.0, |w| {
+            w.bars[0].max(w.cutout[0]).max(self.tv_margin(w.size)[0])
+        })
+    }
+
+    /// Top of the page frame inside the window, points (`0` under `viewport-fit="cover"`).
+    pub(super) fn page_window_top(&self) -> f32 {
+        self.page_origin().1
+    }
+
+    /// Status-bar overlap for a sheet positioned at page coordinate `top`.
+    pub(super) fn sheet_top_overlap(&self, full_size: bool, top: f32) -> f32 {
+        if !full_size {
+            return 0.0;
+        }
+        let status = self.window_status_bar();
+        let sheet_window_top = self.page_window_top() + top;
+        (status - sheet_window_top).clamp(0.0, status)
+    }
+
+    /// Whether a full-size sheet is full-width and flush with the window top (`y = 0`).
+    pub(super) fn sheet_flush_top(&self, full_size: bool, top: f32, width: f32) -> bool {
+        full_size && width >= self.viewport.0 - 0.5 && self.page_window_top() + top <= 0.5
+    }
+
+    /// Recompute each sheet's status-bar overlap and resting corner radii, and
+    /// push changed sheet top insets into `Host::set_sheet_top_insets` so
+    /// `HostCover::Edges`, `local_insets`, and `OwnerUpdate.band` stay exact.
+    pub(super) fn sync_sheet_top_insets(&mut self) {
+        let (_, width) = self.sheet_span();
+        let h = self.viewport.1;
+        let mut insets = BTreeMap::new();
+        let updates: Vec<(usize, f32, [f32; 4])> = self
+            .stage
+            .sheets
+            .iter()
+            .enumerate()
+            .map(|(idx, sheet)| {
+                let top = self.sheet_top_now(sheet);
+                let layout_top = h - sheet_layout_height(h, top, &sheet.heights);
+                let overlap = self.sheet_top_overlap(sheet.full_size, layout_top);
+                if overlap > 0.0 {
+                    insets.insert(sheet.modal, overlap);
+                }
+                let default_corner = if self.sheet_flush_top(sheet.full_size, top, width) {
+                    0.0
+                } else {
+                    SHEET_CORNER
+                };
+                let tallest = sheet.heights[sheet.heights.len() - 1];
+                let corners = sheet_corners(
+                    self.host.kernel(),
+                    self.host.kernel().node_by_key(sheet.modal),
+                    width,
+                    tallest,
+                    default_corner,
+                );
+                (idx, overlap, corners)
+            })
+            .collect();
+        for (idx, overlap, corners) in updates {
+            self.stage.sheets[idx].top_inset = overlap;
+            self.stage.sheets[idx].corners = corners;
+        }
+        match self.host.set_sheet_top_insets(insets) {
+            Ok(true) => self.dirty = true,
+            Ok(false) => {}
+            Err(e) => self.host.log(e),
+        }
+    }
+
+    /// The frontmost full-size modal sheet currently covering the status bar,
+    /// returning `(modal_route, shown_route)` (LLP 1115.001 D10).
+    pub(in crate::presenter) fn covering_full_size_sheet(&self) -> Option<(ViewId, ViewId)> {
+        if !self.stage_presents() {
+            return None;
+        }
+        let sheet = self.front_sheets().last()?;
+        if !sheet.full_size {
+            return None;
+        }
+        let sheet_window_top = self.page_window_top() + self.sheet_top_now(sheet);
+        let threshold = self.window_status_bar().max(1.0) - 0.5;
+        if sheet_window_top >= threshold {
+            return None;
+        }
+        let kernel = self.host.kernel();
+        let modal = kernel.node_by_key(sheet.modal)?.id;
+        let shown = kernel.node_by_key(sheet.shown)?.id;
+        Some((modal, shown))
+    }
+
+    /// Derive status-bar icon polarity (`true` = light icons) from a covering
+    /// full-size sheet's rendered surface when no explicit `status-bar-style`
+    /// overrides it (LLP 1115.001 D10).
+    pub(in crate::presenter) fn sheet_surface_light_icons(
+        &self,
+        modal: ViewId,
+        shown: ViewId,
+    ) -> bool {
+        let kernel = self.host.kernel();
+        let dark = self
+            .scheme_of(shown)
+            .or_else(|| self.scheme_of(modal))
+            .unwrap_or_else(|| self.dark());
+        let base = super::super::top::look::Role::SurfaceContainerLow.color(dark);
+        let paint_of = |id: ViewId| -> Option<[u8; 4]> {
+            let node = kernel.node(id)?;
+            if !node
+                .style
+                .written
+                .has(exact_kernel::StyleId::BackgroundColor)
+            {
+                return None;
+            }
+            let _accent = crate::paint::accent_scope(&node);
+            let node_dark = self.scheme_of(id).unwrap_or(dark);
+            Some(crate::paint::rgba(
+                node.style
+                    .background_color
+                    .unwrap_or_else(|| node.text_color())
+                    .resolve(node_dark),
+            ))
+        };
+        let modal_fill = match paint_of(modal) {
+            Some(paint) if paint[3] == 255 => paint,
+            Some(paint) => super::super::bars::look::ink::over(paint, self.window_background()),
+            None => base,
+        };
+        let surface = if shown != modal {
+            match paint_of(shown) {
+                Some(paint) if paint[3] == 255 => paint,
+                Some(paint) => super::super::bars::look::ink::over(paint, modal_fill),
+                None => modal_fill,
+            }
+        } else {
+            modal_fill
+        };
+        crate::paint::look::ink_on(surface)[0] == 255
+    }
+
     /// The routes in each sheet laid out in its block: the sheet's width
     /// and visible detent height (on a shell with no bars, the box its own
     /// route was laid out in); the rest given back theirs.

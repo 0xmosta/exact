@@ -138,8 +138,28 @@ impl<D: DataSource> Host<D> {
         self.navigation.bars.room = room;
         self.navigation.bars.subtitled_above = subtitled_above;
         self.navigation.bars.sheet_above = sheet_above;
+        if room.is_none() {
+            self.navigation.bars.sheet_top_insets.clear();
+        }
         match self.project_bars() {
             true => self.layout().map(|_| true),
+            false => Ok(false),
+        }
+    }
+
+    /// Update each open modal sheet's top status-bar overlap for
+    /// `navigationFullSizeContent="true"` (LLP 1115.001 D10) and re-project
+    /// bars when any sheet's overlap changed.
+    pub(crate) fn set_sheet_top_insets(
+        &mut self,
+        insets: BTreeMap<exact_kernel::NodeKey, f32>,
+    ) -> Result<bool, String> {
+        if self.navigation.bars.sheet_top_insets == insets {
+            return Ok(false);
+        }
+        self.navigation.bars.sheet_top_insets = insets;
+        match self.project_bars() {
+            true => self.layout_unauthored().map(|_| true),
             false => Ok(false),
         }
     }
@@ -299,8 +319,15 @@ impl<D: DataSource> Host<D> {
                                 sheet: true,
                             });
                         }
+                        let top_inset = self
+                            .navigation
+                            .bars
+                            .sheet_top_insets
+                            .get(&modal.key)
+                            .copied()
+                            .unwrap_or(0.0);
                         let cover = [
-                            crate::presenter::sheet_handle(&modal) + bar_top,
+                            top_inset + crate::presenter::sheet_handle(&modal) + bar_top,
                             (env.right - sheet_margin).max(0.0),
                             foot,
                             (env.left - sheet_margin).max(0.0),

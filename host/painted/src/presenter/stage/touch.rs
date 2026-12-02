@@ -347,7 +347,7 @@ impl<D: DataSource> Presenter<D> {
             return false;
         };
         let modal = sheet.modal;
-        let handle = y < top + sheet.handle;
+        let handle = sheet.handle > 0.0 && y < top + sheet.top_inset + sheet.handle;
         let (left, width) = self.sheet_span();
         let contact = Contact {
             at: (x, y),

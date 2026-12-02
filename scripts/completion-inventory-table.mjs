@@ -1336,8 +1336,8 @@ export const classifications = [
   group("navigation", ["subscription"], "current router, visit, tab or navigation operation", "UI-owned",
     "The named painted adapter reads or updates the current Presenter through the runner or its Host forwarding API. runner/src/runner/router.rs validates visits against the live router; replacement/retirement changes that owner.", [
     ["painted:host/painted/src/presenter/history.rs", "Presenter::history_action"],
-    ["painted:host/painted/src/presenter/stage.rs", "Presenter::back_sheets Presenter::desktop_stage Presenter::posed_size Presenter::sheet_block_origin Presenter::shift_poses Presenter::stage_page_route Presenter::stage_paint Presenter::stage_sheets Presenter::stage_shows Presenter::sync_shift Presenter::sync_stage Presenter::top_sheet"],
-    ["painted:host/painted/src/presenter/stage/detents.rs", "Presenter::place_sheets"],
+    ["painted:host/painted/src/presenter/stage.rs", "Presenter::back_sheets Presenter::desktop_stage Presenter::posed_size Presenter::shift_poses Presenter::stage_page_route Presenter::stage_paint Presenter::stage_sheets Presenter::stage_shows Presenter::sync_shift Presenter::sync_stage Presenter::top_sheet"],
+    ["painted:host/painted/src/presenter/stage/detents.rs", "Presenter::covering_full_size_sheet Presenter::place_sheets Presenter::sheet_block_origin Presenter::sheet_surface_light_icons Presenter::sync_sheet_top_insets"],
     ["painted:host/painted/src/presenter/stage/flights.rs", "Presenter::pairs Presenter::remember_pops Presenter::settle_shift Presenter::unpose_flights"],
   ]),
   group("picture results", ["one-shot"], "pending image/picture source, decode generation and current presentation consumers", "UI-owned",

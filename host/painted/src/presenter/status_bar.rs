@@ -23,6 +23,7 @@ struct Generation {
     roles: u64,
     bar_root: Option<ViewId>,
     sheet_open: bool,
+    sheet_covers_status: Option<(ViewId, ViewId)>,
     dark: bool,
     viewport: exact_runner::Viewport,
     split: Option<(ViewId, bool)>,
@@ -52,6 +53,7 @@ impl<D: DataSource> Presenter<D> {
             roles: exact_kernel::style::roles::generation(),
             bar_root: self.host.bars().root,
             sheet_open: self.sheet_open(),
+            sheet_covers_status: self.covering_full_size_sheet(),
             host: self.hosts,
             epoch: self.host.kernel().epoch(),
             dark: self.dark(),
@@ -83,10 +85,15 @@ impl<D: DataSource> Presenter<D> {
             .set(self.window.status_bar.resolutions.get() + 1);
         let kernel = self.host.kernel();
         let [status, navigation] = self.bar_icon_appearance();
+        let covering_sheet = self.covering_full_size_sheet();
+        let default_status_light = match covering_sheet {
+            Some((modal, shown)) => self.sheet_surface_light_icons(modal, shown),
+            None => status.unwrap_or_else(|| self.dark()),
+        };
         let mut choice = Choice {
             style: "default",
             source: None,
-            light_icons: status.unwrap_or_else(|| self.dark()),
+            light_icons: default_status_light,
             navigation_light_icons: navigation.unwrap_or_else(|| self.dark()),
             hidden: false,
             hidden_source: None,
@@ -118,10 +125,11 @@ impl<D: DataSource> Presenter<D> {
             pending.extend(children.into_iter().rev());
         }
         // A full-screen route covers the bar. A modal one does where it is
-        // a page; where the stage shows it as a sheet (`stage.rs`) the sheet
-        // rests below the bar, which stays the page's.
+        // a page, or where a `navigationFullSizeContent="true"` sheet reaches
+        // behind the status bar (LLP 1115.001 D10); otherwise the sheet rests
+        // below the bar, which stays the page's.
         let sheets = self.stage_presents();
-        let covering: Vec<_> = self
+        let mut covering: Vec<_> = self
             .host
             .navigation
             .shown_stacks(kernel)
@@ -139,6 +147,14 @@ impl<D: DataSource> Presenter<D> {
                     && self.status_bar_in_page(*id)
             })
             .collect();
+        if let Some((_, shown)) = covering_sheet {
+            if !covering.contains(&shown)
+                && !self.host.navigation.visibility_of(kernel, shown, false).0
+                && self.status_bar_in_page(shown)
+            {
+                covering.push(shown);
+            }
+        }
         // Unlike UIKit's separate presentation view, Android paints root
         // overlays in this tree. Declarations above the covering page compete;
         // neither its ancestors nor the branches behind it can supply a fallback.

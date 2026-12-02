@@ -2205,7 +2205,7 @@
       "id": 341,
       "name": "navigationFullSizeContent",
       "kind": "str",
-      "_comment": "@ref LLP 1123 D7, D16: `true` or `false`: whether AppKit's content runs under its chrome. On a popover route, `NSPopover.hasFullSizeContent` (default `false`); on the window's root route, the window's `.fullSizeContentView` (unsaid, the host's own choice)."
+      "_comment": "@ref LLP 1123 D7, D16, LLP 1115.001 D10: `true` or `false`: whether a route's surface runs under platform chrome. On macOS, a popover route's `NSPopover.hasFullSizeContent` (default `false`) or the window's root route `.fullSizeContentView`; on Android/painted hosts, a `modal` route extends its full-height sheet behind the status bar to `y = 0` with real top safe-area clearance."
     },
     {
       "id": 342,

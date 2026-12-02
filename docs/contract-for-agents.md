@@ -5387,6 +5387,13 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   iOS draws one on a sheet with several detents, which it resizes, and none on a
   sheet of one height; `"visible"` or `"hidden"` says otherwise (UIKit's
   `prefersGrabberVisible`). Draw no grabber of your own.
+- On Android, `navigationFullSizeContent="true"` on a `navigationPresentation="modal"`
+  route lets a full-height sheet extend to the top of the screen behind the status bar
+  (flushing unauthored top corners on full-width phones, offsetting the grabber and
+  projected top bar by the status-bar overlap, supplying 1× safe-area clearance, and
+  tracking status-bar icon polarity from the sheet's surface; LLP 1115.001 D10). Unset
+  or `"false"` keeps the sheet below the status bar. UIKit sheets on iOS and modal
+  sheets on the web ignore it.
 - Without tabs, the routes are the root's own children, laid out the same way.
 - Tests reach a tab by `tap`, or deliver a location as `type <root> "/saved"` (LLP
   1038 D11), which calls the root's `navigate`. `back`, an operation and a test
