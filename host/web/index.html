@@ -270,6 +270,8 @@
   #exact-root :is([data-exact-tab-navigation="sidebar"], [data-exact-tab-navigation="sidebar"] > :where([data-exact-list-item])) > [data-exact-sidebar-tabs]:not([data-exiting]) { flex: 1 1 0% !important; min-height: 0; width: 100% !important; }
   #exact-root :is([data-exact-tab-navigation="sidebar"], [data-exact-tab-navigation="sidebar"] > :where([data-exact-list-item])) > footer { flex-shrink: 0; }
   #exact-root [data-exact-tab-navigation="hidden"], #exact-root :is([data-exact-tab-navigation="bar"], [data-exact-tab-navigation="bar"] > :where([data-exact-list-item])) > footer { display: none !important; }
+  /* The root's bar along the bottom while a software keyboard covers it (tab-bar.js `placeTabBar`). */
+  #exact-root [data-exact-under-keys] { display: none !important; }
   /* A tab's symbol is in its ink as the page lays it out now (the runtimes copy the title's at a commit, and a resize is none). */
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls] > img { color: inherit !important; }
   @media not (forced-colors: active) {

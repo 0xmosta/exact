@@ -116,28 +116,64 @@ test('keyboardHeight under resizes-content without the VirtualKeyboard API is 0'
 }), 180000);
 
 // Safari ignores `interactive-widget` and has no VirtualKeyboard API: its keys shrink only the visual viewport. Under
-// `resizes-content` the root then takes the visual viewport's height, so a box at its bottom stays above the keys, as
-// in Chromium's resized page, and `keyboardHeight` is the keys', which still cover the layout viewport.
-test('under resizes-content keys that shrink only the visual viewport shorten the root and read as keyboardHeight', () => served([
+// `resizes-content` the root then takes the visual viewport's height, so its panels end above the keys, and its tab bar
+// along the bottom is hidden, as the keys cover UIKit's; `keyboardHeight` is the keys', which still cover the layout
+// viewport. Each route's scroller fills it, so it would scroll the page if the route showed alone in the window
+// (page-scroll.js): the covered bar still stands under it, so a route pushed while the keys are up leaves the root fitted.
+test('under resizes-content keys that shrink only the visual viewport shorten the root, cover its tab bar and read as keyboardHeight', () => served([
+  'routes nav',
+  '  tab home "/"',
+  '    detail "/detail"',
+  '  tab saved "/saved"',
+  '',
   'shape Viewport',
   '  keyboardHeight: number',
   '  height: number',
   'component App',
   '  resource viewport = exactViewport() as shape Viewport',
+  '  action pick(name: string)',
+  '    nav = select(nav, name)',
+  '  action open',
+  '    nav = push(nav, path("detail"))',
   '  view',
-  '    column interactive-widget="resizes-content" position="relative" height="100%"',
-  '      column testId="end" position="absolute" bottom=0 left=0 right=0 height=10',
+  '    main navigationKey=`${top(nav).id}` navigationBack="back" interactive-widget="resizes-content" width="100%" height="100%" display="flex" flex-direction="column"',
+  '      column testId="panels" flex=1 min-height=0 position="relative"',
+  '        for t in nav.tabs key=t.name',
+  '          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0',
+  '            for e in t.stack key=e.id',
+  '              column navigationKey=`${e.id}` position="absolute" inset=0',
+  '                scroll width="100%" height="100%"',
+  '                  button press=open testId=`open-${e.name}`',
+  '                    text `${viewport.keyboardHeight}`',
+  '      row role="tablist" testId="bar" position="sticky" bottom=0',
+  '        for t in nav.tabs key=t.name',
+  '          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)',
+  '            text t.name',
   '',
 ].join('\n'), async ({ page, until }) => {
-  const full = await page.evaluate(() => innerHeight);
-  const ends = bottom => page.waitForFunction(bottom => Math.round(document.querySelector('[data-testid="end"]').getBoundingClientRect().bottom) === bottom, bottom, { timeout: 5000 });
-  await ends(full);
-  await page.evaluate(() => { window.keys = 300; visualViewport.dispatchEvent(new Event('resize')); });
-  await ends(full - 300);
-  await until(v => v.keyboardHeight === 300 && v.height === full, 'the keys over the layout viewport');
-  await page.evaluate(() => { window.keys = 0; visualViewport.dispatchEvent(new Event('resize')); });
-  await ends(full);
-}, {}, () => {
+  const read = height => page.evaluate(height => new Promise(done => requestAnimationFrame(() => {
+    window.keys = height;
+    visualViewport.dispatchEvent(new Event('resize'));
+    requestAnimationFrame(() => {
+      const bar = document.querySelector('[data-testid="bar"]'), panels = document.querySelector('[data-testid="panels"]');
+      done([bar.getClientRects().length, bar.getBoundingClientRect().bottom, panels.getBoundingClientRect().bottom,
+        visualViewport.height, innerHeight]);
+    });
+  })), height);
+  const full = await read(0);
+  expect(full[0]).toBe(1);
+  expect(full[1]).toBe(full[4]);
+  expect(full[2]).toBeLessThan(full[1]);
+  expect(await read(300)).toEqual([0, 0, full[4] - 300, full[4] - 300, full[4]]);
+  const layoutHeight = full[4];
+  await until(v => v.keyboardHeight === 300 && v.height === layoutHeight, 'the keys over the layout viewport');
+  await page.click('[data-testid="open-home"]');
+  await page.waitForSelector('[data-testid="open-detail"]');
+  expect(await page.evaluate(() => [document.documentElement.hasAttribute('data-scrolldocument'),
+    document.querySelector('[data-testid="panels"]').getBoundingClientRect().bottom])).toEqual([false, layoutHeight - 300]);
+  expect(await read(0)).toEqual(full);
+  expect(await page.evaluate(() => document.documentElement.hasAttribute('data-scrolldocument'))).toBe(false);
+}, { viewport: { width: 390, height: 800 } }, () => {
   if (navigator.virtualKeyboard) Object.defineProperty(navigator, 'virtualKeyboard', { configurable: true, value: undefined });
   const read = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height').get;
   Object.defineProperty(VisualViewport.prototype, 'height', { configurable: true, get() { return read.call(this) - (window.keys ?? 0); } });

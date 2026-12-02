@@ -5,6 +5,7 @@
 // scrolls, and Safari shows HDR pictures, which it shows in standard range inside an inner scroller. The projection
 // offers that scroller here; the runtime's marker makes it the page's unless the app writes or follows its own offsets
 // (host/web-js/document.js `markDocument`).
+import { barUnderKeys } from "./tab-bar.js";
 
 /** Marks the scroller that is the page's in place of an authored `scroll document`. */
 export const PAGE = "data-exact-page-scroller";
@@ -86,7 +87,9 @@ export function offerPage(nav, route, start = 0) {
     watching = true;
     addEventListener("scroll", (event) => event.target.nodeType === 1 && !event.target.hasAttribute(PAGE) && places.set(event.target, [event.target.scrollLeft, event.target.scrollTop]), { capture: true, passive: true });
   }
-  const scroller = route && routeScroller(route), was = offers.get(nav);
+  // The keys cover the root's bar where it stands in the window, under the route (tab-bar.js), so no route shows alone;
+  // one that does fill the window is offered by the first projection after the keys go
+  const scroller = route && !barUnderKeys(nav) && routeScroller(route), was = offers.get(nav);
   // A scroller the author marked, `scroll document` or not, is the author's
   if (!scroller || scroller.hasAttribute("data-scrolldocument")) {
     changed ||= !!was;

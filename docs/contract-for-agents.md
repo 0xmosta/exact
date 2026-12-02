@@ -6644,8 +6644,11 @@ it, so the shortfall is what the zoomed visual viewport leaves of that height,
 itself (its `height` is the shorter one) and nothing covers it: 0. Safari's keys
 shrink only the visual viewport, so there `keyboardHeight` is that shortfall, and
 a root that says `resizes-content` takes the visual viewport's height while the
-page is unzoomed and the document does not scroll. It is 0 with no
-keyboard, and on macOS, desktop Linux and Windows. On a native host it changes in
+page is unzoomed and the document does not scroll. While Safari's keys are up over
+such a root, its tab bar along the bottom is hidden, as the keys cover a tab bar on
+iOS, and the box above it ends at the keys; Chromium's resized page keeps the bar
+above them. `keyboardHeight` is 0 with no keyboard, and
+on macOS, desktop Linux and Windows. On a native host it changes in
 the commit that shrinks the viewport, so `height + keyboardHeight` holds still
 while the keys move; on the web the sum moves with the keys.
 With a hardware keyboard iOS still shows a short bar of its own, and this is

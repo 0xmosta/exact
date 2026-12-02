@@ -81,12 +81,14 @@ export function keyboardPolicy(platform = globalThis) {
 export function onKeyboard(changed, platform = globalThis) {
   platform.navigator?.virtualKeyboard?.addEventListener?.("geometrychange", changed);
 }
-/** The root's height under `interactive-widget=resizes-content` (`resizes`), which Safari ignores: its keys shrink only the visual viewport. The root then takes the visual viewport's height while the page is at its own scale and does not scroll itself, so what ends at the root's bottom stays above the keys. Each target calls it as the visual viewport resizes (`onVisualViewport`). */
+/** The root's height under `interactive-widget=resizes-content` (`resizes`), which Safari ignores: its keys shrink only the visual viewport. The root then takes the visual viewport's height while the page is at its own scale, does not scroll itself and has no VirtualKeyboard overlaying it (the page's policy is then `overlays-content`, `keyboardPolicy`), so what ends at the root's bottom stays above the keys. While the visual viewport is so a pixel or more shorter than the layout viewport's client box, keys cover what the root gave up and the root is marked `data-exact-above-keys`: its tab bar along the bottom is hidden, as the keys cover UIKit's (tab-bar.js). A pan of the visual viewport returns none of that height, so the mark stays through one. Chromium's keys resize the layout viewport as well and leave nothing below the root, so no mark. Each target calls it as the visual viewport resizes (`onVisualViewport`). */
 export function fitVisualViewport(root, resizes) {
   const vv = globalThis.visualViewport;
-  root.style.height = resizes && vv?.scale === 1 && !document.documentElement.hasAttribute("data-scrolldocument") ? `${Math.min(innerHeight, vv.height)}px` : "";
+  const fit = !!resizes && vv?.scale === 1 && !document.documentElement.hasAttribute("data-scrolldocument") && globalThis.navigator?.virtualKeyboard?.overlaysContent !== true;
+  root.toggleAttribute("data-exact-above-keys", fit && document.documentElement.clientHeight - vv.height >= 1);
+  root.style.height = fit ? `${Math.min(innerHeight, vv.height)}px` : "";
 }
-/** Calls `fit` as the visual viewport resizes, and as the window does, whose `resize` comes before the visual viewport's: both listeners are made before the route projection's, so a projection measures the root at its new height. */
+/** Calls `fit` as the visual viewport resizes, and as the window does, whose `resize` comes before the visual viewport's: both listeners are made before the route projection's own, so that projection measures the root at its new height. A commit made in an earlier listener's turn, as the JS target's viewport resource makes one, projects before the fit. */
 export function onVisualViewport(fit) {
   globalThis.visualViewport?.addEventListener("resize", fit);
   addEventListener("resize", fit);

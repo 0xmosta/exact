@@ -160,6 +160,143 @@ check('the root bar along the bottom follows its edges and leaves the window its
   }, 390);
 }, 60000);
 
+// Safari's keys shrink only the visual viewport, which the fitted root follows (`fitVisualViewport`); here a visual
+// viewport shorter by `window.keys` stands in for them. While they are up the bar along the fitted root's bottom has no
+// box, one shown, replaced or wrapped meanwhile included, and the panels end at the keys with a zero bottom inset. A
+// sidebar and a bar off the bottom show. A fixed overlay, a sheet and a top-layer dialog keep the window's inset, an
+// overlaying keyboard changes nothing, and Chromium's page, resized with both viewports, keeps its bar.
+check('keys that shorten the fitted root cover the bar along its bottom, and each inset follows its box', () => {
+  const overlay = '<div id="overlay" style="position:fixed;inset:0;pointer-events:none"></div>';
+  return inChrome(page(tabs(overlay + BAR)), async (evaluate, size, click, call) => {
+    await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 34 } });
+    await evaluate(`import('./navigation.js').then(({ fitVisualViewport, onVisualViewport }) => {
+      const el = id => document.getElementById(id), root = el('exact-root');
+      const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height').get;
+      Object.defineProperty(VisualViewport.prototype, 'height', { get() { return height.call(this) - (window.keys ?? 0); } });
+      Object.defineProperty(VisualViewport.prototype, 'offsetTop', { get() { return window.panned ?? 0; } });
+      Object.defineProperty(VisualViewport.prototype, 'scale', { get() { return window.zoomed ?? 1; } });
+      Object.defineProperty(navigator, 'virtualKeyboard', { configurable: true, value: undefined });
+      const fit = () => fitVisualViewport(root, !window.resizesVisual);
+      onVisualViewport(fit);
+      fit();
+      window.resizeErrors = [];
+      addEventListener('error', e => { if (e.message.includes('ResizeObserver loop')) resizeErrors.push(e.message); });
+      window.setKeys = height => new Promise(done => requestAnimationFrame(() => {
+        window.keys = height;
+        visualViewport.dispatchEvent(new Event('resize'));
+        requestAnimationFrame(done);
+      }));
+      window.tabState = () => {
+        const bar = el('bar'), panels = el('panels'), rect = bar.getBoundingClientRect();
+        return { bar: bar.getClientRects().length ? rect.bottom : null, padding: getComputedStyle(bar).paddingBottom,
+          marked: bar.hasAttribute('data-exact-tab-bar'), panels: panels.getBoundingClientRect().bottom,
+          inset: getComputedStyle(panels).getPropertyValue('--exact-safe-area-inset-bottom').trim() };
+      };
+      window.surface = id => [el(id).getBoundingClientRect().bottom, getComputedStyle(el(id)).getPropertyValue('--exact-safe-area-inset-bottom').trim()];
+      select(3);
+      const dialog = Object.assign(document.createElement('dialog'), {
+        id: 'dialog', style: 'position:fixed;inset:auto 0 0;margin:0'
+      });
+      el('panels').append(dialog);
+      dialog.showModal();
+      for (const animation of el('r3').getAnimations()) animation.finish();
+    })`);
+    const frame = height => evaluate(`setKeys(${height}).then(tabState)`);
+    const shownAt = bottom => ({ bar: bottom, padding: '34px', marked: true, inset: '0px' });
+    const hidden = { bar: null, padding: '34px', marked: true, panels: 500, inset: '0px' };
+    const riding = { bar: 500, padding: '0px', marked: false, panels: 443, inset: '34px' };
+    const surfaces = () => evaluate(`['overlay','r3','dialog'].map(surface)`);
+    const full = await frame(0);
+    expect(full).toMatchObject(shownAt(800));
+    expect(full.panels).toBeLessThan(800);
+    expect(await surfaces()).toEqual([[800, '34px'], [800, '34px'], [800, '34px']]);
+    const firstFrame = await frame(300);
+    expect(await surfaces()).toEqual([[800, '34px'], [800, '34px'], [800, '34px']]);
+    // A visual viewport panned to the layout viewport's end leaves the root as short, and a projection finds it marked
+    const panned = await evaluate(`window.panned = 300; setKeys(300).then(() => { select(3); return tabState(); })`);
+    // A zoomed page, and a root under another policy, are not fitted
+    const zoomed = await evaluate(`window.panned = 0; window.zoomed = 2; setKeys(300).then(tabState)`);
+    const otherPolicy = await evaluate(`window.zoomed = 1; window.resizesVisual = true; setKeys(300).then(tabState)`);
+    await evaluate(`window.resizesVisual = false; setKeys(300)`);
+    await evaluate(`document.getElementById('dialog').close(); select(2)`);
+
+    // A bar its author hides is hidden by its author alone
+    const authoredHidden = await evaluate(`{ const bar = document.getElementById('bar'); bar.style.display = 'none'; select(2); [bar.getClientRects().length, bar.hasAttribute('data-exact-under-keys')] }`);
+    const newlyShown = await evaluate(`document.getElementById('bar').style.display = 'flex'; select(2); tabState()`);
+    const replacement = await evaluate(`{ const bar = document.getElementById('bar'), next = bar.cloneNode(true);
+      for (const a of [...next.attributes]) if (a.name.startsWith('data-exact-')) next.removeAttribute(a.name);
+      bar.replaceWith(next); select(2); tabState() }`);
+
+    await size(1280);
+    const sidebar = await evaluate(`[box('bar'), box('panels')[0]]`);
+    await size(390);
+    const backToBottom = await evaluate(`tabState()`);
+    await evaluate(`{ const after = Object.assign(document.createElement('footer'), { id: 'after', style: 'height:0' });
+      document.getElementById('nav').append(after); select(2) }`);
+    await frame(300);
+    // With no commit: the observer hears the box alone, and places the bar in the frame after
+    const settled = `new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done(tabState())))))`;
+    const offBottom = await evaluate(`document.getElementById('after').style.height = '36px'; ${settled}`);
+    const onBottomAgain = await evaluate(`document.getElementById('after').style.height = '0'; ${settled}`);
+    await evaluate(`document.getElementById('after').remove(); select(2)`);
+    await evaluate(`document.getElementById('bar').style.position = 'relative'; select(2)`);
+    const offset = await evaluate(`document.getElementById('bar').style.bottom = '20px'; select(2); tabState()`);
+    await evaluate(`{ const bar = document.getElementById('bar'); bar.style.position = bar.style.bottom = ''; select(2) }`);
+
+    // A navigation root that keeps its height hears the fitted root's, and one that ends below the fitted root, as a
+    // sheet's does, keeps the window's bottom
+    await frame(0);
+    await evaluate(`document.getElementById('nav').style.height = '500px'`);
+    const shorter = await frame(0), shorterCovered = await frame(300), shorterBack = await frame(0);
+    await evaluate(`document.getElementById('nav').style.height = '100vh'`);
+    const taller = await frame(0), tallerUnderKeys = await frame(300);
+    await evaluate(`document.getElementById('nav').style.height = '100%'`);
+
+    const wrap = async () => evaluate(`{ const bar = document.getElementById('bar'), wrapper = document.getElementById('rail');
+      [wrapper.getAttribute('data-exact-tab-navigation'), wrapper.getClientRects().length, bar.getClientRects().length, box('foot')[3]] }`);
+    await frame(0);
+    await evaluate(`{ const bar = document.getElementById('bar'), wrapper = document.createElement('nav');
+      wrapper.id = 'rail'; bar.before(wrapper);
+      wrapper.append(bar, Object.assign(document.createElement('footer'), { id: 'foot', textContent: 'Account' })); select(2) }`);
+    const wrapped = await wrap();
+    const wrappedHidden = await frame(300);
+    const hiddenWrapper = await wrap();
+    const dismissed = await frame(0);
+    const restoredWrapper = await wrap();
+
+    const overlaying = await evaluate(`{ const keyboard = Object.assign(new EventTarget(), {
+      overlaysContent: true, boundingRect: new DOMRect(0, 500, 390, 300)
+    });
+    Object.defineProperty(navigator, 'virtualKeyboard', { configurable: true, value: keyboard });
+    keyboard.dispatchEvent(new Event('geometrychange'));
+    setKeys(0).then(tabState) }`);
+    // The page's policy is then `overlays-content`, which fits no root, whatever the visual viewport's height
+    const overlaidShorter = await frame(300);
+    await evaluate(`delete navigator.virtualKeyboard`);
+    await frame(0);
+    await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 500, deviceScaleFactor: 1, mobile: false });
+    const resized = await evaluate(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() =>
+      done({ ...tabState(), viewport: [innerHeight, visualViewport.height] }))))`);
+
+    expect({ firstFrame, panned, zoomed, otherPolicy, authoredHidden, newlyShown, replacement, sidebar, backToBottom,
+      offBottom, onBottomAgain, offset, shorter, shorterCovered, shorterBack, taller, tallerUnderKeys, wrapped,
+      wrappedHidden, hiddenWrapper, dismissed, restoredWrapper, overlaying, overlaidShorter, resized,
+      resizeErrors: await evaluate('resizeErrors') })
+      .toEqual({
+        firstFrame: hidden, panned: hidden, zoomed: full, otherPolicy: full,
+        authoredHidden: [0, false], newlyShown: hidden, replacement: hidden,
+        sidebar: [[0, 0, 240, 500], 240], backToBottom: hidden,
+        offBottom: { bar: 464, padding: '0px', marked: false, panels: 407, inset: '34px' }, onBottomAgain: hidden,
+        offset: { bar: 480, padding: '0px', marked: false, panels: 443, inset: '34px' },
+        shorter: riding, shorterCovered: hidden, shorterBack: riding, taller: full, tallerUnderKeys: full,
+        wrapped: ['bar', 1, 1, 0], wrappedHidden: hidden, hiddenWrapper: ['bar', 0, 0, 0],
+        dismissed: full, restoredWrapper: wrapped, overlaying: full, overlaidShorter: full,
+        resized: { ...full, ...shownAt(500), panels: full.panels - 300, viewport: [500, 500] },
+        resizeErrors: [],
+      });
+  }, 390);
+}, 60000);
+
 // In the root's bar along the bottom the look's tab is as much shorter as the inset covers of its bottom padding and
 // keeps the rest of its padding even above and below, its face centred, so its label ends half that much nearer the
 // inset. A face that fits a tab held at a height fits it as on main, the height the tab's or the bar's, and a tab whose
