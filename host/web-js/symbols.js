@@ -46,6 +46,7 @@ const iconForm = name => {
 };
 const draw = (e, name) => {
   image(e);
+  if (e.$appPending < 0) e.$appPending = 0;
   // A form that is no icon draws nothing: no path, viewBox or rule.
   const form = name.startsWith("icon|") ? iconForm(name) : undefined;
   const [path, flags = 0, box, file, evenOdd] = form === undefined ? (Object.hasOwn(Table, name) ? Table[name] : [""]) : form ?? ["", 0, "", "", 0];
@@ -69,7 +70,7 @@ function everyRole() {
   inflight.n++;
   loadOnce(loads, "All", () => import("./symbol-roles.js").then(m => {
     Table = { ...m.default, ...Table };
-    for (const e of Images) if (e.hasAttribute("data-symbol-source")) draw(e, e.getAttribute("data-symbol-source").slice(7));
+    for (const e of Images) if (e.hasAttribute("data-symbol-source")) { template(e, null); draw(e, e.getAttribute("data-symbol-source").slice(7)); }
     rolesReady = true;
     runFullRefresh();
   }), error => journal.push(`t=${clock.now} symbol roles: unavailable: ${error.message}`)).finally(() => inflight.n--);
@@ -86,6 +87,8 @@ const sheet = () => { if (!Styled) { Styled = true; document.head.append(Object.
 /** What this module does once for a page whatever its state, its sheet and the tint-rule scan: the entry runs it in a
  * task before the first render's (build.mjs). */
 export const prepare = () => { sheet(); tints(); };
+/** The load of every role, once a source has asked for it: image-source.js's wait for a symbol lasts until it lands. */
+export const roles = () => loads.All;
 /** `table`: role → [path, filled], for sources a binding names. Answers the refresh of every image it keeps. */
 export function symbols(table) {
   Table = table;
@@ -104,14 +107,16 @@ export function symbols(table) {
     // A `data:` source past its bound shows nothing, as on every host (LLP 1011 §2; exact_raster::MAX_DATA_URL_BYTES).
     if (e.localName === "img" && v?.startsWith("data:") && v.length > DATA_LIMIT) { journal.push(`t=${clock.now} image refused: a data: source is over ${DATA_LIMIT} bytes`); e.removeAttribute("src"); return true; }
     if (e.localName !== "img" || !v?.startsWith("symbol:")) { template(e, v); return false; }
-    template(e, null);
     const known = Object.hasOwn(Table, v.slice(7)) || v.startsWith("symbol:icon|");
     if (!known && !loads.All) everyRole();
     e.$unsymbol = () => unsymbol(e);
-    // Until every role is here, a role the table has not got keeps the marks it has for this source: a renderer's,
-    // which drew it from every role.
-    if (!known && !rolesReady && e.getAttribute("data-symbol-source") === v) image(e);
-    else { e.setAttribute("data-symbol-source", v); draw(e, v.slice(7)); }
+    // Until every role is here, a role the table has not got keeps what its picture shows: the marks a renderer gave
+    // this source, drawn from every role, or the picture before it, a file or another symbol, which `everyRole`
+    // draws over in one step. That file is its source no longer, so its `load` and `error` are unsaid (elements.js
+    // `settle`). A picture that showed nothing is the role's empty box.
+    const src = e.getAttribute("src"), same = e.getAttribute("data-symbol-source") === v;
+    if (!known && !rolesReady && (same || e.getAttribute("data-symbol-path") || (src && src !== e.symbolPlaceholder))) { if (!same) e.setAttribute("data-symbol-source", v); e.$appPending = -1; image(e); }
+    else { template(e, null); e.setAttribute("data-symbol-source", v); draw(e, v.slice(7)); }
     // Decorative unless its author named it (`alt`, `aria-label`), as the template writes it.
     if (!e.getAttribute("alt")) e.alt = "";
     return true;
@@ -122,6 +127,7 @@ function unsymbol(e) {
   if (!e.hasAttribute?.("data-symbol-source") && !e.hasAttribute?.("data-symbol-path")) return;
   for (const a of ["data-symbol-path", "data-symbol-fill", "data-symbol-mirror", "data-symbol-source", "data-symbol-viewbox", "data-symbol-nonzero", "data-symbol-evenodd", "data-symbol-file"]) e.removeAttribute(a);
   e.style.removeProperty("--exact-symbol-mask"); e.style.removeProperty("--exact-symbol-fit"); e.style.removeProperty("--exact-symbol-position");
+  if (e.$appPending < 0) e.$appPending = 0;
   if (e.getAttribute("src") === e.symbolPlaceholder) e.removeAttribute("src");
   e.symbolKey = e.symbolMask = e.symbolPlaceholder = e.symbolRefusal = null;
 }

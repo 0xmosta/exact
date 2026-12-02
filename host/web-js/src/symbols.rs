@@ -145,10 +145,10 @@ impl Use {
     /// file links symbols.js. One that only binds sources links
     /// image-source.js, which runs symbols.js as a chunk when a source first
     /// names a symbol or a file. Where the plan can name one itself, the
-    /// module exports `first`, which the entry waits for before a first
-    /// render that adopts nothing (build.mjs): a bound source's code starts
-    /// one, the plan has an icon token, or a string anywhere is a whole one,
-    /// which a source may read. A
+    /// module exports `first`, the wait its first render began, and a
+    /// document served nothing asks for symbols.js beside its entry
+    /// (build.mjs): a bound source's code starts one, the plan has an icon
+    /// token, or a string anywhere is a whole one, which a source may read. A
     /// string that only starts one elsewhere is the tint's own test of its
     /// source (contract/lower/src/symbols/ink.rs). A tinted raster's
     /// template is image-pass.js's, alone or handed to image-source.js for
