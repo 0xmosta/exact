@@ -250,9 +250,10 @@ pub(super) fn check_authored_root(
         super::component::check_component(
             &root,
             types,
-            expanded.owners.get(..root.states.len()),
-            &[],
-            &[],
+            &super::component::Expansion {
+                owners: expanded.owners.get(..root.states.len()),
+                ..Default::default()
+            },
             &types.components[0].actions,
             &mut source,
         );

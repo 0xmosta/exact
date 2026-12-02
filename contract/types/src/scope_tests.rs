@@ -215,9 +215,7 @@ fn a_parameter_shadows_a_state_in_a_large_component() {
     let ct = crate::component::check_component(
         &file.components[0],
         &Types::default(),
-        None,
-        &[],
-        &[],
+        &crate::component::Expansion::default(),
         &[],
         &mut sink,
     );
@@ -751,9 +749,7 @@ fn a_derive_dependency_in_a_let_initializer_is_outside_its_binding() {
         crate::component::check_component(
             &file.components[0],
             &Types::default(),
-            None,
-            &[],
-            &[],
+            &crate::component::Expansion::default(),
             &[],
             &mut sink,
         );

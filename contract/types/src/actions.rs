@@ -248,7 +248,9 @@ impl Cx<'_, '_> {
                 }
                 return checks::check_command(name, args, scope, shapes, &c.name, *span);
             }
-            Stmt::Call { .. } => return calls::check(stmt, self.lifted, c, scope, shapes),
+            Stmt::Call { .. } => {
+                return calls::check(stmt, self.lifted, self.names, self.ct, scope, shapes)
+            }
             Stmt::Send {
                 target,
                 source,

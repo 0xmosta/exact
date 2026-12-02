@@ -1445,9 +1445,7 @@ fn check_root(
     types.components[0] = component::check_component(
         &expanded.root,
         types,
-        Some(&expanded.owners),
-        &expanded.resource_owners,
-        &expanded.task_owners,
+        &component::Expansion::of(expanded),
         &[],
         sink,
     );

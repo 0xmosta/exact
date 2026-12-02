@@ -73,7 +73,7 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
     })
 }
 
-fn contains_action(ty: &Ty) -> bool {
+pub(super) fn contains_action(ty: &Ty) -> bool {
     match ty {
         Ty::Action(_) => true,
         Ty::Option(inner) | Ty::List(inner) => contains_action(inner),
@@ -171,7 +171,8 @@ pub(super) fn prop_args(
 pub(super) fn check(
     stmt: &Stmt,
     lifted: bool,
-    c: &Component,
+    names: &crate::actions::Names<'_>,
+    ct: &ComponentTypes,
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<(), TypeError> {
@@ -191,16 +192,18 @@ pub(super) fn check(
     if action.starts_with(MARK) || (lifted && binding.is_none()) {
         return Ok(());
     }
-    let (Some(callee), Some((Ref::Action(_), Ty::Action(types)))) = (
-        c.actions.iter().find(|a| &a.name == action),
-        scope.lookup(action),
-    ) else {
+    // Look up the callee action directly rather than through `scope.lookup`:
+    // before `calls::hygiene` renames locals apart, a lifted child action's
+    // own `let`, parameter, or `match` binding may share a root action's name.
+    let Some(ci) = names.actions.get(action.as_str()).copied() else {
         return err(
             "syntax-call-target",
             format!("`{}` is not an action", shown(action)),
             *span,
         );
     };
+    let callee = &names.c.actions[ci];
+    let types = &ct.actions[ci];
     let name = shown(action);
     let given = &args[args.len().saturating_sub(*authored)..];
     action_arg(name, given, scope, shapes)?;

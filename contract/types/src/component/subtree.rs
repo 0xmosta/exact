@@ -5,7 +5,7 @@
 //! component it uses is expanded as the root of its own subtree, and
 //! checked again from the types that expansion's check gives its actions.
 
-use super::check_component;
+use super::{check_component, Expansion};
 use crate::{ComponentTypes, Sink, Ty, Types};
 use contract_syntax::{Binding, Component, Expr, File, Param, RoutesDecl};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,7 +27,7 @@ pub(crate) fn check(
     // What a second check of the child must not find the first one left.
     let before = sink.errors.len();
     let lengths = unannotated.then(|| types.shapes.length_reads());
-    let standalone = check_component(child, types, None, &[], &[], &[], sink);
+    let standalone = check_component(child, types, &Expansion::default(), &[], sink);
     // A child that annotates every parameter has none to seed, and one
     // whose own handlers and calls type them all hands no untyped action on.
     let Some(lengths) = lengths else {
@@ -51,7 +51,7 @@ pub(crate) fn check(
     // parameter the subtree leaves untyped is refused at its declaration.
     sink.errors.truncate(before);
     types.shapes.set_length_reads(lengths);
-    check_component(child, types, None, &[], &[], &seed, sink)
+    check_component(child, types, &Expansion::default(), &seed, sink)
 }
 
 /// The types the expanded root's check gives the parameters of the child's
@@ -135,9 +135,7 @@ fn expanded_parameters(file: &File, index: usize, types: &mut Types) -> Option<V
     let mut expanded_types = check_component(
         &expanded.root,
         types,
-        Some(&expanded.owners),
-        &expanded.resource_owners,
-        &expanded.task_owners,
+        &Expansion::of(&expanded),
         &[],
         &mut Sink::default(),
     );

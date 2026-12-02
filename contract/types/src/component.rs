@@ -11,8 +11,32 @@ pub(super) mod subtree;
 
 use crate::calls::CAPTURE;
 use contract_syntax::inline::calls::shown;
-use contract_syntax::{Binding, Component, Expr, Node, Owner, Param, Span, Stmt};
+use contract_syntax::{Binding, Component, Expanded, Expr, Node, Owner, Param, Span, Stmt};
 use std::{collections::BTreeMap, sync::Arc};
+
+/// Ownership and captured trigger arguments produced by expanding a root.
+#[derive(Default)]
+pub(crate) struct Expansion<'a> {
+    pub(crate) owners: Option<&'a [Owner]>,
+    pub(crate) resource_owners: &'a [Owner],
+    pub(crate) mutation_owners: &'a [Owner],
+    pub(crate) mutation_then_args: &'a [Vec<Expr>],
+    pub(crate) task_owners: &'a [Owner],
+    pub(crate) task_args: &'a [Vec<Expr>],
+}
+
+impl<'a> Expansion<'a> {
+    pub(crate) fn of(expanded: &'a Expanded) -> Self {
+        Self {
+            owners: Some(&expanded.owners),
+            resource_owners: &expanded.resource_owners,
+            mutation_owners: &expanded.mutation_owners,
+            mutation_then_args: &expanded.mutation_then_args,
+            task_owners: &expanded.task_owners,
+            task_args: &expanded.task_args,
+        }
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -32,7 +56,7 @@ fn action_checks_reuse_declarations_and_observe_prior_writes() {
     let c = &file.components[0];
     let mut sink = Sink::default();
     SCOPE_BUILDS.with(|count| count.set(0));
-    let ct = check_component(c, &Types::default(), None, &[], &[], &[], &mut sink);
+    let ct = check_component(c, &Types::default(), &Expansion::default(), &[], &mut sink);
     assert!(sink.errors.is_empty(), "{:?}", sink.errors);
     assert_eq!(ct.slots, vec![Ty::Option(Box::new(Ty::Number)); 2]);
     // Call-parameter refinement still has one scope per action; body checks
@@ -77,12 +101,13 @@ fn expression_let_protects_calls_from_a_prop_named_like_an_app_fn() {
 pub(crate) fn check_component(
     c: &Component,
     types: &Types,
-    owners: Option<&[Owner]>,
-    resource_owners: &[Owner],
-    task_owners: &[Owner],
+    expansion: &Expansion<'_>,
     inferred_params: &[Vec<Ty>],
     sink: &mut Sink,
 ) -> ComponentTypes {
+    let owners = expansion.owners;
+    let resource_owners = expansion.resource_owners;
+    let task_owners = expansion.task_owners;
     let shapes = &types.shapes;
     let mut ct = ComponentTypes {
         name: c.name.clone(),
@@ -256,16 +281,18 @@ pub(crate) fn check_component(
     // Row initializers have just resolved the lifted child slots. Curried
     // action-prop arguments must see those types too, not the earlier scope.
     let scope = types.component_scope(c, &ct);
+    let names = crate::actions::Names::new(c);
     let mut miscounted = Vec::new();
     sink.keep_unit(refine_params_from_view(
         &c.view,
         &scope,
         c,
-        &crate::actions::Names::new(c),
+        &names,
         &mut ct,
         shapes,
         &mut miscounted,
     ));
+    refine_params_from_captures(c, expansion, &scope, &names, &mut ct, types);
     // Then the calls in action bodies (LLP 1089 D8), before any body is checked.
     crate::calls::refine(c, &mut ct, types);
     share_captures(c, &mut ct);
@@ -287,7 +314,6 @@ pub(crate) fn check_component(
         }
     }
     let mut scope = types.component_scope(c, &ct);
-    let names = crate::actions::Names::new(c);
     for (ai, a) in c.actions.iter().enumerate() {
         scope.push(
             a.params
@@ -959,6 +985,79 @@ fn refine_params_from_view(
         }
     }
     Ok(())
+}
+
+/// Lifted tasks and mutation `then` hooks call their action with captured
+/// props evaluated at the use site (`Expanded::task_args`,
+/// `mutation_then_args`). Refine untyped capture parameters from those
+/// arguments, matching view handler refinement.
+fn refine_params_from_captures(
+    c: &Component,
+    expansion: &Expansion<'_>,
+    scope: &Scope,
+    names: &crate::actions::Names<'_>,
+    ct: &mut ComponentTypes,
+    types: &Types,
+) {
+    let shapes = &types.shapes;
+    let refine = |ai: usize, args: &[Expr], arg_scope: &Scope, ct: &mut ComponentTypes| {
+        for (j, arg) in args.iter().enumerate() {
+            if j >= ct.actions[ai].len() || ct.actions[ai][j].is_complete() {
+                continue;
+            }
+            if let Ok(t) = infer(arg, arg_scope, shapes) {
+                if !crate::calls::contains_action(&t) {
+                    if let Some(u) = ct.actions[ai][j].unify(&t) {
+                        ct.actions[ai][j] = u;
+                    }
+                }
+            }
+        }
+    };
+    if c.tasks
+        .iter()
+        .zip(expansion.task_args)
+        .any(|(_, args)| !args.is_empty())
+    {
+        let arms = super::checks::owned_scopes(c, ct, types, expansion.task_owners);
+        for (i, (t, args)) in c.tasks.iter().zip(expansion.task_args).enumerate() {
+            if args.is_empty() {
+                continue;
+            }
+            let Some(ai) = names.actions.get(t.timer.1.as_str()).copied() else {
+                continue;
+            };
+            if let Some(arg_scope) = resource_scope(expansion.task_owners, &arms, i, scope) {
+                refine(ai, args, arg_scope, ct);
+            }
+        }
+    }
+    if c.mutations
+        .iter()
+        .zip(expansion.mutation_then_args)
+        .any(|(m, args)| m.then.is_some() && !args.is_empty())
+    {
+        let arms = super::checks::owned_scopes(c, ct, types, expansion.mutation_owners);
+        for (i, (m, args)) in c
+            .mutations
+            .iter()
+            .zip(expansion.mutation_then_args)
+            .enumerate()
+        {
+            let Some((action, _)) = &m.then else {
+                continue;
+            };
+            if args.is_empty() {
+                continue;
+            }
+            let Some(ai) = names.actions.get(action.as_str()).copied() else {
+                continue;
+            };
+            if let Some(arg_scope) = resource_scope(expansion.mutation_owners, &arms, i, scope) {
+                refine(ai, args, arg_scope, ct);
+            }
+        }
+    }
 }
 
 /// Every lifted action of one use takes the same hidden captures, of the
