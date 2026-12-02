@@ -1124,8 +1124,8 @@ public final class ExactSession {
     func oweColorsForTests() { colorsOwed = true }
     #endif
 
-    /// Batches that reached `apply` (`IdleTickTests` read it, and painted popovers keep their measures for one: `PositionArea.MeasureCache`).
-    private(set) var appliedBatches = 0
+    /// Batches that reached `apply` (`IdleTickTests` read it, and painted popovers keep their measures for one: `PositionArea.MeasureCache`), and the operations they carried: the batch that ends a person's act (`endIfLanded`) carries none, and lands as soon as the act's owner sample is told.
+    private(set) var appliedBatches = 0, appliedOps = 0
     var missingCapabilities: Set<String> = []
 
     /// `apply`'s work; `plan` is the stage the batch passes, if one is open.
@@ -1148,7 +1148,7 @@ public final class ExactSession {
         defer { MediaLink.audioSession?.endPresentation() }
         #endif
         defer { app.replacements.changed() }
-        appliedBatches += 1
+        appliedBatches += 1; appliedOps += batch.ops.count
         // Land earlier owner slices first; ask what they leave owed after this batch (LLP 1034 T4).
         // At a reveal they came after it.
         if !applying, !landing, !presenter.revealsStage, ownerInFlight, hasPublished() {

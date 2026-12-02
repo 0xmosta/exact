@@ -184,9 +184,10 @@ final class PageEdgesIOSTests: XCTestCase {
         XCTAssertEqual(margins, UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0))
         XCTAssertEqual(list.pageBand.bottom, 0)
         for height: CGFloat in [100, 300] {
-            let applied = session.appliedBatches
+            // The resize is the person's act, whose end lands a batch with no operations, during the resize or after
+            let applied = session.appliedOps
             resize(height)
-            XCTAssertEqual(session.appliedBatches, applied, "the fixed root produces no runtime operations")
+            XCTAssertEqual(session.appliedOps, applied, "the fixed root produces no runtime operations")
             XCTAssertEqual(p.pageMargins, margins, "the margins did not change")
             XCTAssertEqual(p.root.bounds.size, CGSize(width: 200, height: height))
             XCTAssertEqual(p.viewport.contentSize, view.bounds.size)
