@@ -82,8 +82,11 @@ strip = false
 # except the crates LLP 1167's chat replay spent the most time in, plus
 # tiny-skia (2026-12-02, #2804: ARM64 845×845 radial-gradient Canvas 2D
 # 49.8 → 20.5 ms vs speed 19.2 ms, +75.3 KiB / +0.36% on arm64-v8a
-# libcaltrain_android.so, 0 B on Apple), at opt-level 3; ExactKit builds
-# with -O. A crate joins the list only with a measurement.
+# libcaltrain_android.so, 0 B on Apple) and exact-painted (2026-12-02:
+# 801-node card list paint, 390×844 @2x CPU Raster, 2.20 → 1.24 ms, −44%;
+# +2.37 MiB / +13.0% on stripped arm64-v8a libcaltrain_android.so and
+# +984 KiB / +6.3% on caltrain app-release.apk, 0 B on Apple), at opt-level 3;
+# ExactKit builds with -O. A crate joins the list only with a measurement.
 [profile.balanced]
 inherits = "size"
 
@@ -96,6 +99,8 @@ opt-level = 3
 [profile.balanced.package.taffy]
 opt-level = 3
 [profile.balanced.package.exact-apple]
+opt-level = 3
+[profile.balanced.package.exact-painted]
 opt-level = 3
 [profile.balanced.package.exact-data]
 opt-level = 3

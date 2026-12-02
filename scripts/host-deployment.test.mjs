@@ -32,6 +32,7 @@ test('pinned stable toolchain requests llvm-tools and balanced exact-kernel keep
   expect(pin.components).toContain('llvm-tools');
   const cargo = Bun.TOML.parse(readFileSync(resolve(root, 'Cargo.toml'), 'utf8'));
   expect(cargo.profile.balanced.package['exact-kernel'].strip).toBe(false);
+  expect(cargo.profile.balanced.package['exact-painted']['opt-level']).toBe(3);
   expect(cargo.profile.balanced.package['tiny-skia']['opt-level']).toBe(3);
   const sysroot = mkdtempSync(resolve(tmpdir(), 'exact-llvm-tools-'));
   try {
