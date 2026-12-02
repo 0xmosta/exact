@@ -171,7 +171,8 @@ function fireKey(target, type, key) {
     }
   }
 }
-const fire = (e, type) => { for (const f of [...(e.$listeners?.[type] ?? [])]) f({ type, target: e, currentTarget: e, composedPath() { const path = []; for (let n = e; n; n = n.parentNode) path.push(n); return path; }, stopPropagation() {}, preventDefault() {}, key: '' }); };
+// A click, an input or a change at `e` alone: its capture listeners, then its others, as a browser runs them at a target.
+export const fire = (e, type) => { for (const f of [...(e.$captures?.[type] ?? []), ...(e.$listeners?.[type] ?? [])]) f({ type, target: e, currentTarget: e, composedPath() { const path = []; for (let n = e; n; n = n.parentNode) path.push(n); return path; }, stopPropagation() {}, preventDefault() {}, key: '' }); };
 
 // ---------------------------------------------------------------- the runtime
 // Every file the bundle may reach, as host/web-js/build.mjs lays them out.
@@ -506,17 +507,19 @@ async function drive(code, c, hostSources, css = '') {
   return { lines: [...out, ...notes], asked: [...asked] };
 }
 
-// A loaded piece the drive does not carry (the Markdown wasm, a fetch)
-// fails after its case: never the process.
-process.on('unhandledRejection', () => {});
 const quiet = process.env.DIFFTEST_JS_DEBUG ? console : { ...console, error() {}, warn() {} };
-const batch = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-await runtime(batch.work);
-for (const c of batch.cases) {
-  let result;
-  try {
-    const b = await build(batch.compiler, batch.work, c.file);
-    result = b.outside !== undefined ? b : await drive(b.code, c, c.hostSources, b.css);
-  } catch (e) { result = { error: String(e?.stack ?? e) }; }
-  process.stdout.write(JSON.stringify(result) + '\n');
+if (import.meta.main) {
+  // A loaded piece the drive does not carry (the Markdown wasm, a fetch)
+  // fails after its case: never the process.
+  process.on('unhandledRejection', () => {});
+  const batch = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+  await runtime(batch.work);
+  for (const c of batch.cases) {
+    let result;
+    try {
+      const b = await build(batch.compiler, batch.work, c.file);
+      result = b.outside !== undefined ? b : await drive(b.code, c, c.hostSources, b.css);
+    } catch (e) { result = { error: String(e?.stack ?? e) }; }
+    process.stdout.write(JSON.stringify(result) + '\n');
+  }
 }
