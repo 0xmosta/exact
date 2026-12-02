@@ -18,7 +18,7 @@ import { linkedSourcesChanged } from '../../scripts/web-build.mjs';
 import { canonicalBytes, readAssetIndex } from '../../scripts/deploy-signing.mjs';
 import { copyShaders, developmentURLScheme, resolveApp, webDist, webHostFiles } from '../../scripts/app.mjs';
 import { settingChanges } from '../../js/bake/src/__exact_env.mjs';
-import { acceptsHTML, appDocumentPath, prefersMarkdown, webRequestURL, parseWebRoot, sha256, webReleasePath, webRootPath } from '../../scripts/origin.mjs';
+import { acceptsHTML, appDocumentPath, hasOriginStreams, prefersMarkdown, webRequestURL, parseWebRoot, sha256, webReleasePath, webRootPath } from '../../scripts/origin.mjs';
 import { canonical, filePathOf, matchPattern, withoutBase, withBase } from '../web-js/route-pattern.js';
 import { guardFlags } from '../../scripts/help.mjs';
 import { slashRelative, within } from '../../scripts/paths.mjs';
@@ -1278,7 +1278,7 @@ export async function serve(args = process.argv.slice(2), { js = null, workerPag
   // A JS-target build (LLP 1071) is served as its tree. A published root is its pointer's release, whose page is the
   // JS target's or the wasm's.
   js ??= jsTargetBuild(dist);
-  if (!js && !await readStaticFileAsync(dist, origin && existsSync(resolve(dist, webRootPath)) ? '/index.html' : '/app.wasm')) {
+  if (!js && !await readStaticFileAsync(dist, origin && existsSync(resolve(dist, webRootPath)) ? '/index.html' : '/app.wasm') && !(origin && !existsSync(resolve(dist, webRootPath)) && await hasOriginStreams(dist))) {
     // A build that is there but unreadable says why: the reader is a Cargo-built
     // helper, and "build first" misled when cargo was not on PATH (LLP 1054 O5).
     let why = null;

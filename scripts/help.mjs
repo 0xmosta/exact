@@ -151,7 +151,7 @@ Ports    none. Runs to completion: exit 0 when it built. test web and agent web 
     flags: [
       ['--port <n>', 'listen on <n> (default: PORT from the environment, else 8765)'],
       ['--lan', 'bind every interface, so another device on this network opens it'],
-      ['--origin <dir>', 'a directory deploy published to, in place of a build'],
+      ['--origin <dir>', 'a directory deploy or push published to, in place of a build'],
     ],
     internal: ['--loopback'],
     body: `Serves <dir> (default target/web-dist, web-build's) and prints its URL. For a request: the

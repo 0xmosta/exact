@@ -249,7 +249,7 @@ test('help is the one read: the verbs and the forms a build uses, in one screen,
   // What builders used across rounds 10 and 11: verify's platform and `--shots`, test's platform, agent's `--storage`, `--size`
   // and its common operations, web and ios `--run`, contract's build and vocab, pattern.
   for (const form of [
-    /^ {2}verify \[ios\] \[--shots <dir>\]/m, /^ {2}test \[web\|ios\]/m, /^ {2}agent \[web\|ios\] \[--storage <name>\] \[--size <w>x<h>\]/m,
+    /^ {2}verify \[ios\] \[--shots <dir>\]/m, /^ {2}test \[web\|ios\|rust\]/m, /^ {2}agent \[web\|ios\] \[--storage <name>\] \[--size <w>x<h>\]/m,
     /"tap <target>"/, /"type <target> <text>"/, /"clock data\|settle\|\+<ms>"/, /"state \[<name>\]"/, /"screenshot <png>"/, /"check \[both\]"/, /"resize <w>x<h>"/, /"prefer <feature> <value>"/,
     /^ {2}web \[--port <n>\]/m, /^ {2}ios \[--run\]/m, /^ {2}contract build <file> --json · contract vocab <name>/m, /^ {2}pattern \[<name>\]/m,
   ]) assert.match(text, form);

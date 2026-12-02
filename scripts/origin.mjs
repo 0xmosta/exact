@@ -581,3 +581,21 @@ export class ObjectStoreOrigin {
 
   async withLock(stream, fn) { return fn(); }
 }
+
+/** Whether `dir` holds a published native update stream under `.exact/<channel>/<compat>/exact.json`
+ * (a `push`-only origin with no web root, #2902). */
+export async function hasOriginStreams(dir) {
+  const origin = new DirectoryOrigin(dir);
+  let channels;
+  try { channels = await origin.list('.exact'); } catch { return false; }
+  if (!channels?.length) return false;
+  for (const ch of channels) {
+    if (ch === 'blobs' || ch === 'root') continue;
+    let streams;
+    try { streams = await origin.list(`.exact/${ch}`); } catch { continue; }
+    for (const id of streams ?? []) {
+      try { if (await origin.get(`.exact/${ch}/${id}/exact.json`)) return true; } catch { /* skip unreadable */ }
+    }
+  }
+  return false;
+}
