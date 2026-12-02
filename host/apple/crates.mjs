@@ -247,9 +247,13 @@ export function keptCrates({ root, env, profile, app = null }) {
             if (resolve(output) !== path) invalid.add(hashOf(file) ?? unitOf(file.split('/')[1])?.[2]);
           }
           // A copied unit may retain another target's output path. Removing its
-          // fingerprint makes Cargo regenerate the unit and its source evidence.
+          // fingerprint and deps artifacts makes Cargo regenerate the unit cleanly
+          // instead of leaving stale .rmeta/.rlib files beside a rebuild (#2694).
           for (const unit of names(resolve(here, '.fingerprint'))) {
             if (invalid.has(undefined) || invalid.has(unitOf(unit)?.[2])) rmSync(resolve(here, '.fingerprint', unit), { recursive: true, force: true });
+          }
+          for (const file of names(resolve(here, 'deps'))) {
+            if (invalid.has(undefined) || invalid.has(hashOf(file))) rmSync(resolve(here, 'deps', file), { force: true });
           }
           units += names(resolve(here, '.fingerprint')).length;
         }

@@ -122,9 +122,14 @@ fn main() {
     shim.compile("exact_js_shim");
     println!("cargo:rustc-cfg=exact_js_engine");
 
-    // The bake's flags (`compile_bytecode`, js/bake/src/lib.rs).
+    // The bake's flags (`compile_bytecode`, js/bake/src/lib.rs). Pass the script
+    // relative to its directory so hermesc never embeds an absolute OUT_DIR path
+    // in the bytecode, keeping exact-js reproducible across app targets (#2694).
     let compile = |script: &Path, bytecode: &Path| {
+        let dir = script.parent().expect("hermesc script parent");
+        let name = script.file_name().expect("hermesc script name");
         let status = Command::new(&hermesc)
+            .current_dir(dir)
             .args([
                 "-O",
                 "-emit-async-break-check",
@@ -133,7 +138,7 @@ fn main() {
                 "-out",
             ])
             .arg(bytecode)
-            .arg(script)
+            .arg(name)
             .status()
             .unwrap_or_else(|error| panic!("exact-js: cannot run {}: {error}", hermesc.display()));
         assert!(

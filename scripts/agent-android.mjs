@@ -28,7 +28,7 @@ import { packageDirectories } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 import { missingDependencies } from './package-libraries.mjs';
 import { withSeedTempFile } from './agent-secrets.mjs';
-import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, claimLive, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
+import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, claimLive, developmentBuildEnv, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
 import { ANDROID_MIN_API } from './hermes-android.mjs';
 import { ANDROID_TARGET, ANDROID_ABIS, ANDROID_RELEASE_PROFILES, androidAbis, androidLocaleFilterArgs, androidProduction, androidSdk, androidToolchainEnv, androidHermesDir, androidBakeLibraryName, stageAndroidBake, stageSoundLibrary } from './android-abi.mjs';
 export { ANDROID_TARGET, ANDROID_RELEASE_PROFILES, androidLocaleFilterArgs, androidProduction, androidSdk, androidToolchainEnv, androidHermesDir } from './android-abi.mjs';
@@ -1472,8 +1472,8 @@ if (import.meta.main && process.argv[2] === 'reverse') {
   // An executable resolves every symbol at its link, so the headless host with Hermes links at the bundle's API level
   // when that is above `API`. The APK's library is a shared object, whose symbols the device resolves when it loads it.
   const linkApi = !apkWanted && typescript.get(targets[0]) ? Math.max(API, hermesApi(hermes) ?? API) : API;
-  // With what the bake watches named (`bakeWatchEnv`), as every baking build.
-  const env = { ...androidToolchainEnv(process.env, process.platform, linkApi, targets[0]), ...bakeWatchEnv(app), CARGO_TARGET_DIR: app.target };
+  // With what the bake watches named (`bakeWatchEnv`), and the same Bun/Cargo env (`developmentBuildEnv`) as Apple builds.
+  const env = { ...androidToolchainEnv(developmentBuildEnv(), process.platform, linkApi, targets[0]), ...bakeWatchEnv(app), CARGO_TARGET_DIR: app.target };
   if (apkWanted) {
     const trust = process.env.EXACT_UPDATE_TRUST ?? 'development', install = !bundle && !args.includes('--no-install') && (args.includes('--install') || args.includes('--run'));
     // What needs no compile to know is refused before it (LLP 1156.006.000 D8): a dependency the bake would miss after

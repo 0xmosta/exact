@@ -245,3 +245,28 @@ test('a checkout scope whose checkout is gone, or unused for 14 days, is removed
     assert.equal(scopes(home).length, 1, 'the live checkout keeps its scope');
   } finally { rmSync(run, { recursive: true, force: true }); }
 }, 120_000);
+
+test('take removes deps artifacts alongside the fingerprint of an invalidated unit (#2694)', () => {
+  const run = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-kept-invalid-'))), home = resolve(run, 'home');
+  try {
+    const root = checkout(resolve(run, 'checkout'));
+    const first = appOf(resolve(run, 'first'), root), second = appOf(resolve(run, 'second'), root);
+    build(first);
+    keeper(home, root, first).keep(first.target, 'app', resolve(first.dir, 'Cargo.lock'));
+    const [scope] = scopes(home);
+    const gen = readdirSync(scope).filter(name => name.startsWith('gen-')).sort().at(-1);
+    const deps = resolve(scope, gen, profile, 'deps');
+    const depFile = readdirSync(deps).find(name => name.startsWith('exact_proof_base-') && name.endsWith('.d'));
+    assert.ok(depFile, 'kept generation contains base dep-info');
+    const hash = /-([0-9a-f]{16})\.d$/.exec(depFile)?.[1];
+    assert.ok(hash);
+    // Simulate a copied unit whose dep-info retained another target's output path.
+    writeFileSync(resolve(deps, depFile), readFileSync(resolve(deps, depFile), 'utf8').replace('@exact-target@', '/unrelated/target'));
+    keeper(home, root, second).take(second.target, 'app');
+    const restoredDeps = readdirSync(resolve(second.target, profile, 'deps'));
+    const restoredPrints = readdirSync(resolve(second.target, profile, '.fingerprint'));
+    assert.ok(!restoredPrints.some(name => name.endsWith(`-${hash}`)), 'invalidated fingerprint is removed');
+    assert.ok(!restoredDeps.some(name => name.includes(`-${hash}.`)), 'invalidated deps artifacts are removed');
+    assert.deepEqual(build(second), { cfg_if: true, exact_proof_base: false, exact_proof_kit: false, chat: false });
+  } finally { rmSync(run, { recursive: true, force: true }); }
+}, 120_000);
