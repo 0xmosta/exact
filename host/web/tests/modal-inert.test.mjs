@@ -1,10 +1,11 @@
 import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 import { test, expect } from 'bun:test';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
-import { glueDeclarations, glueNode } from './glue-fixture.mjs';
+import { glueClosure, glueDeclarations, glueNode } from './glue-fixture.mjs';
 
 const glue = readFileSync(new URL('../glue.js', import.meta.url), 'utf8');
-const gpuListen = glueDeclarations(readFileSync(new URL('../gpu-glue.js', import.meta.url), 'utf8'), ['listen', 'editable']);
+const gpuListen = glueClosure(readFileSync(new URL('../gpu-glue.js', import.meta.url), 'utf8'), ['listen'],
+  ['live', 'exact', 'gpu', 'messages', 'schedule', 'inertAncestor']);
 // Execute the wasm host's actual entry points with only the runner and unrelated
 // presenters stubbed. The browser owns dialog, popover, inert and scrolling behavior.
 const shown = glueNode(glue, node => node.type === 'Property' && node.key.name === 'shown' && node.value);
@@ -56,7 +57,7 @@ const html = `<style>dialog { max-height: 240px; overflow: auto; }</style>
   applyProps(views.get('inside'), { contextpopover: 'inner-pop' }, []);
   window.listenGPU = (host, canvas) => {
     const entry = { host, el: canvas, view: 1, id: 1 }, events = [];
-    const live = () => entry, recoveringDevice = null, exact = { now: () => 0 };
+    const live = () => entry, exact = { now: () => 0 };
     const gpu = { gpu_input: (_, json) => { events.push(JSON.parse(json)); return true; } };
     const messages = () => {}, schedule = () => {};
     ${gpuListen}
@@ -79,7 +80,7 @@ async function inBrowser(run) {
     const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     const failed = new Promise((_, reject) => page.on('pageerror', reject));
     await Promise.race([page.goto(server.url.href).then(() => page.waitForFunction(() => window.ready)), failed]);
-    await run(page);
+    await Promise.race([run(page), failed]);
   } finally { await browser?.close(); server.stop(true); }
 }
 

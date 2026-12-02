@@ -1,4 +1,4 @@
-import { hostFixtureFile, hostFixtureModule, wasmSource, glueDeclarations } from './tests/glue-fixture.mjs';
+import { hostFixtureFile, hostFixtureModule, wasmSource, glueClosure, glueDeclarations } from './tests/glue-fixture.mjs';
 // @ref LLP 1043.000 §3 D7/D8 — browser flow and its optional walker.
 import { test, expect } from 'bun:test';
 import { baselineIn, fragmentBaseline, fragmentDiff, framePhases, fontStyle, forgetTextBoxEdges, measurementCache, textBoxCut } from './textflow-glue.js';
@@ -604,6 +604,9 @@ test('a batch that wants frames presents every animation frame and keeps timer t
   agent.update(null, true); expect(frames.size).toBe(0);
 });
 
+const gpuListen = glueClosure(hostFixtureFile(new URL('./gpu-glue.js', import.meta.url), 'utf8'), ['listen'],
+  ['live', 'exact', 'gpu', 'messages', 'schedule', 'inertAncestor']);
+
 // A real DOM is needed here: document capture runs before the clone forwards
 // its event to the detached original. A mock dispatch misses the double route.
 // Run an in-page fixture (a function) in headless Chrome over these glue modules; its result by value.
@@ -613,6 +616,7 @@ async function inChrome(fixture, { files = {}, runtime = false, drive } = {}) {
     const path = new URL(req.url).pathname;
     if (path === '/') return new Response('<!doctype html><body><main id="root"></main>', { headers: { 'content-type': 'text/html' } });
     if (path === '/wasm-input.js') return js(glueDeclarations(wasmSource, ['attach']));
+    if (path === '/gpu-listen.js') return js(gpuListen);
     if (files[path]) return new Response(hostFixtureFile(files[path]), { headers: { 'content-type': path.endsWith('.wasm') ? 'application/wasm' : 'text/javascript' } });
     if (runtime && path === '/names.js') return js('export const sourceTypes = {};');
     if (runtime && path.endsWith('.js')) {
@@ -623,14 +627,22 @@ async function inChrome(fixture, { files = {}, runtime = false, drive } = {}) {
     const module = hostFixtureModule(path.slice(1));
     return module ? js(module) : new Response(null, { status: 404 });
   }});
-  const suite = await cdpBrowser(), { cdp } = suite;
+  const suite = await cdpBrowser(), { cdp } = suite, thrown = [];
+  let heard;
   try {
     const { sessionId } = await suite.page();
+    // A page listener's uncaught error does not stop the fixture, whose result would hide it.
+    heard = msg => { if (msg.sessionId === sessionId && msg.method === 'Runtime.exceptionThrown') thrown.push(msg.params.exceptionDetails); };
+    cdp.listeners.push(heard);
+    await cdp.send('Runtime.enable', {}, sessionId);
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${server.port}` }, sessionId);
     const result = await cdp.send('Runtime.evaluate', { expression: `(${fixture})()`, awaitPromise: true, returnByValue: true }, sessionId);
-    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-    return drive ? await drive(cdp, sessionId, result.result.value) : result.result.value;
+    if (result.exceptionDetails) thrown.push(result.exceptionDetails);
+    const value = !thrown.length && drive ? await drive(cdp, sessionId, result.result.value) : result.result.value;
+    if (thrown.length) throw Error(thrown.map(details => details.exception?.description ?? details.text).join('\n'));
+    return value;
   } finally {
+    if (heard) cdp.listeners.splice(cdp.listeners.indexOf(heard), 1);
     await suite.close();
     server.stop(true);
   }
@@ -854,8 +866,7 @@ async function flowKeyFixture() {
   const { createInputHandlers } = await import('/input-glue.js');
   const { createFrameSampler } = await import('/frames.js');
   const { groupController } = await import('/group-glue.js');
-  const gpuSource = await fetch('/gpu-glue.js').then(r => r.text());
-  const gpuListen = gpuSource.slice(gpuSource.indexOf('function listen('), gpuSource.indexOf('function agent('));
+  const gpuListen = await fetch('/gpu-listen.js').then(r => r.text());
   const { on, onKey, Hosts, useCommands, act, sig, W, Before, After } = await import('/rt.js');
   const { preventDefault, stopPropagation } = await import('/commands.js');
   useCommands({ preventDefault, stopPropagation });
@@ -973,7 +984,7 @@ async function flowKeyFixture() {
     host.innerHTML = '<canvas></canvas><button data-action="jump">Jump</button>';
     const entry = { host, el: host.firstElementChild, id: 1, view: 1 }, controls = [];
     new Function('entry', 'controls', `
-      const live = () => entry, recoveringDevice = null, exact = { now: () => 0 };
+      const live = () => entry, exact = { now: () => 0 };
       const inertAncestor = () => false, messages = () => {}, schedule = () => {};
       const gpu = { gpu_input: (_, json) => { controls.push(JSON.parse(json)); return true; } };
       ${gpuListen}

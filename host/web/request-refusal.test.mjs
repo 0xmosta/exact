@@ -898,7 +898,6 @@ test('rust-data decodes an ABI child scope before the production executor refuse
 
 test('ts-data installs the native Store facade and a later gpu-glue shader uses browser fetch', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-ts-gpu-'));
-  const set = normalized('secret.keep token');
   const app = resolve(dir, 'source.js');
   writeFileSync(app, `export const appId='test.ts';export const grants='secret.keep token';export function answer(name,args,store){return name==='kept'?String(store.get('exact.kept.answer')):store.get('token')}\n`);
   writeFileSync(resolve(dir, 'ts-data.js'), runtimeSource('ts-data.js')
@@ -908,12 +907,12 @@ test('ts-data installs the native Store facade and a later gpu-glue shader uses 
   writeFileSync(resolve(dir, 'rt-link.js'), "import * as stub from './rt-stub.js'; export const rt = { ...stub };\n");
   writeFileSync(resolve(dir, 'names.js'), `export const sourceTypes={read:[[],'s'],kept:[[],'s']};\n`);
   writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(ROOT, 'host/web-js/admission.js'), 'utf8')));
-  writeFileSync(resolve(dir, 'admission-data.js'), `import {createGrantSet} from './admission.js';export const tsGrantSet=createGrantSet(${JSON.stringify(set)});\n`);
+  writeFileSync(resolve(dir, 'admission-data.js'), `import {createGrantSet} from './admission.js';export const tsGrantSet=createGrantSet(${JSON.stringify(normalized('secret.keep token'))});\n`);
   stageHostHelpers(dir);
   for (const name of ['grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
   writeFileSync(resolve(dir, 'gpu-glue.js'), await bundleHostModule(ROOT, 'gpu-glue.js'));
   writeFileSync(resolve(dir, 'ts-fetch.js'), runtimeSource('ts-fetch.js')); writeFileSync(resolve(dir, 'shape.js'), runtimeSource('shape.js')); writeFileSync(resolve(dir, 'uploads.js'), runtimeSource('uploads.js'));
-  writeFileSync(resolve(dir, 'gpu.js'), `export default async()=>{};export const gpu_load=async()=>{},gpu_shader_names=()=> '["shader"]',gpu_shaders_clear=()=>{},gpu_shader=()=>true,gpu_unload=()=>{},gpu_child_view=()=>{};\n`);
+  writeFileSync(resolve(dir, 'gpu.js'), `export default async()=>{};export const gpu_load=async()=>{},gpu_shader_names=()=> '["shader"]',gpu_shaders_clear=()=>{},gpu_shader=()=>true,gpu_unload=()=>{},gpu_child_view=()=>{},gpu_reduced_motion=()=>{};\n`);
   const descriptors = Object.fromEntries(['fetch', 'document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', 'devicePixelRatio'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   const shaderFetches = [], browserFetch = async input => { shaderFetches.push(String(input)); return new Response('shader'); };
   const document = { baseURI: pathToFileURL(resolve(dir, 'index.html')).href, hidden: false,
@@ -934,7 +933,8 @@ test('ts-data installs the native Store facade and a later gpu-glue shader uses 
     expect(data.answer('read', [], new Map([['token', 'value']]))).toEqual({ v: 'value', store: true, clock: false, effects: undefined, watches: new Set(), madeBy: expect.objectContaining({ name: 'read', origin: 'app', settled: true }) });
     expect(data.answer('kept', [], new Map([['exact.kept.answer', 'private']]))).toEqual({ v: 'null', store: false, clock: false, effects: undefined, watches: new Set(), madeBy: expect.objectContaining({ name: 'kept', origin: 'app', settled: true }) });
     expect(data.grantSet).toBeUndefined();
-    await import(`${pathToFileURL(resolve(dir, 'gpu-glue.js')).href}?late=${Date.now()}`);
+    await import(`${pathToFileURL(resolve(dir, 'gpu-glue.js')).href}?late=${Date.now()}`); // waits for the glue's boot, which keeps its own failure in `recovery`
+    expect({ recovery: globalThis.exact.gpu.recovery, loaded: 'gpuMs' in globalThis.exact.root.dataset }).toEqual({ recovery: undefined, loaded: true });
     expect(shaderFetches.some(url => url.endsWith('/shaders/shader.wgsl'))).toBe(true);
     expect(globalThis.fetch).toBe(browserFetch);
   } finally {

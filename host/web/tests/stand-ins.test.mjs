@@ -70,3 +70,22 @@ test('extracted declarations and script VMs retain pure imports and supplied wra
     expect(calls).toBe(1);
   }
 });
+
+test('the declaration closure retains state and follows only free references', () => {
+  const source = `
+    import { driver } from './driver.js';
+    const local = unexpected(), parameter = unexpected(), member = unexpected(), key = unexpected();
+    const hidden = unexpected(), supplied = () => hidden;
+    export const seed = 2, counter = { value: seed };
+    function next() { return ++counter.value; }
+    export function run(parameter) {
+      const { local = next() } = parameter;
+      return { key: local + parameter.member + supplied() };
+    }
+    function missing() { return driver(); }
+  `;
+  const script = glue.glueClosure(source, ['run'], ['supplied']);
+  const run = new Function('supplied', script + '\nreturn run;')(() => 10);
+  expect([run({ member: 5 }), run({ member: 5 })]).toEqual([{ key: 18 }, { key: 19 }]);
+  expect(() => glue.glueClosure(source, ['missing'])).toThrow('glue.js fixture: missing reads the import driver: supply it');
+});

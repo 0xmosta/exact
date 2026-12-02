@@ -71,27 +71,169 @@ export async function inputFixtureSource() {
   return bundle.outputs[0].text();
 }
 
+function walkPattern(pattern, bind, read) {
+  if (!pattern) return;
+  switch (pattern.type) {
+    case 'Identifier': bind(pattern.name); break;
+    case 'RestElement': walkPattern(pattern.argument, bind, read); break;
+    case 'ArrayPattern':
+      for (const element of pattern.elements) walkPattern(element, bind, read);
+      break;
+    case 'ObjectPattern':
+      for (const property of pattern.properties) {
+        if (property.computed) read?.(property.key);
+        walkPattern(property.type === 'RestElement' ? property : property.value, bind, read);
+      }
+      break;
+    case 'AssignmentPattern':
+      walkPattern(pattern.left, bind, read);
+      read?.(pattern.right);
+      break;
+  }
+}
+
+function declarationMap(source) {
+  const parsed = parseSync('glue.js', source);
+  if (parsed.errors.length) throw new Error(`glue.js fixture: ${JSON.stringify(parsed.errors)}`);
+  const declarations = new Map(), imports = new Set(), destructured = new Set();
+  for (const entry of parsed.program.body) {
+    const statement = entry.type === 'ExportNamedDeclaration' || entry.type === 'ExportDefaultDeclaration' ? entry.declaration : entry;
+    if (!statement) continue;
+    if (statement.type === 'ImportDeclaration') for (const specifier of statement.specifiers) imports.add(specifier.local.name);
+    if ((statement.type === 'FunctionDeclaration' || statement.type === 'ClassDeclaration') && statement.id) {
+      declarations.set(statement.id.name, { node: statement, code: source.slice(statement.start, statement.end) });
+    }
+    if (statement.type === 'VariableDeclaration') for (const declaration of statement.declarations) {
+      if (declaration.id.type === 'Identifier') declarations.set(declaration.id.name, {
+        node: declaration.init, code: `${statement.kind} ${source.slice(declaration.start, declaration.end)};`,
+      });
+      else walkPattern(declaration.id, name => destructured.add(name));
+    }
+  }
+  return { declarations, imports, destructured };
+}
+
+function requireDeclaration(declarations, name) {
+  if (!declarations.has(name)) throw new Error(`glue.js fixture: missing declaration ${name}`);
+  return declarations.get(name);
+}
+
 // Select declarations, not text between neighbouring functions: a new neighbour
 // must not silently become part of a fixture's scope.
 export function glueDeclarations(source, names) {
-  const parsed = parseSync('glue.js', source);
-  if (parsed.errors.length) throw new Error(`glue.js fixture: ${JSON.stringify(parsed.errors)}`);
-  const declarations = new Map();
-  for (const entry of parsed.program.body) {
-    const statement = entry.type === 'ExportNamedDeclaration' ? entry.declaration : entry;
-    if (!statement) continue;
-    if (statement.type === 'FunctionDeclaration' || statement.type === 'ClassDeclaration') declarations.set(statement.id.name, source.slice(statement.start, statement.end));
-    if (statement.type === 'VariableDeclaration') for (const declaration of statement.declarations) {
-      if (declaration.id.type === 'Identifier') declarations.set(declaration.id.name, `${statement.kind} ${source.slice(declaration.start, declaration.end)};`);
-    }
-  }
+  const { declarations } = declarationMap(source);
   const geometry = names.includes('refresh') || names.includes('refreshSymbols')
     ? readFileSync(resolve(root, 'host/web/symbol-geometry.js'), 'utf8').replaceAll('export function ', 'function ') : '';
-  const selected = names.map(name => {
-    if (!declarations.has(name)) throw new Error(`glue.js fixture: missing declaration ${name}`);
-    return declarations.get(name);
-  }).join('\n');
+  const selected = names.map(name => requireDeclaration(declarations, name).code).join('\n');
   return geometry + pureDependencies(selected, names) + selected;
+}
+
+function freeReferences(root) {
+  const references = [];
+  function scope(parent, variable = false) {
+    const bindings = new Set();
+    return { parent, bindings, vars: variable ? bindings : parent.vars };
+  }
+  function bind(pattern, frame, bindings = frame.bindings) {
+    walkPattern(pattern, name => bindings.add(name), expression => visit(expression, frame));
+  }
+  function visit(node, frame) {
+    if (!node?.type) return;
+    switch (node.type) {
+      case 'Identifier': references.push({ name: node.name, frame }); return;
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression': {
+        if (node.type === 'FunctionDeclaration') frame.bindings.add(node.id.name);
+        const params = scope(frame);
+        if (node.id) params.bindings.add(node.id.name);
+        if (node.type !== 'ArrowFunctionExpression') params.bindings.add('arguments');
+        for (const param of node.params) bind(param, params);
+        visit(node.body, scope(params, true));
+        return;
+      }
+      case 'ClassDeclaration':
+      case 'ClassExpression':
+        if (node.type === 'ClassDeclaration') frame.bindings.add(node.id.name);
+        frame = scope(frame);
+        if (node.id) frame.bindings.add(node.id.name);
+        visit(node.superClass, frame);
+        visit(node.body, frame);
+        return;
+      case 'VariableDeclaration':
+        for (const declaration of node.declarations) {
+          bind(declaration.id, frame, node.kind === 'var' ? frame.vars : frame.bindings);
+          visit(declaration.init, frame);
+        }
+        return;
+      case 'CatchClause':
+        frame = scope(frame);
+        bind(node.param, frame);
+        visit(node.body, frame);
+        return;
+      case 'SwitchStatement':
+        visit(node.discriminant, frame);
+        frame = scope(frame);
+        for (const branch of node.cases) visit(branch, frame);
+        return;
+      case 'BlockStatement':
+      case 'ForStatement':
+      case 'ForInStatement':
+      case 'ForOfStatement': frame = scope(frame); break;
+      case 'StaticBlock': frame = scope(frame, true); break;
+      case 'MemberExpression':
+        visit(node.object, frame);
+        if (node.computed) visit(node.property, frame);
+        return;
+      case 'Property':
+      case 'MethodDefinition':
+      case 'PropertyDefinition':
+      case 'AccessorProperty':
+        if (node.computed) visit(node.key, frame);
+        visit(node.value, frame);
+        return;
+      case 'LabeledStatement': visit(node.body, frame); return;
+      case 'BreakStatement':
+      case 'ContinueStatement':
+      case 'MetaProperty': return;
+    }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) for (const child of value) visit(child, frame);
+      else visit(value, frame);
+    }
+  }
+  visit(root, scope(null, true));
+  const free = new Set();
+  // Resolve after the walk so that declarations later in a scope also bind earlier references.
+  for (const { name, frame } of references) {
+    let owner = frame;
+    while (owner && !owner.bindings.has(name)) owner = owner.parent;
+    if (!owner) free.add(name);
+  }
+  return free;
+}
+
+// `names`' declarations with every module declaration they read, in source order, so a fixture runs them over the
+// module's own state and guards, and a name they come to read needs no teaching. `supplied`: the bindings the fixture
+// declares around them, its doubles and what its page imports; a read of an import outside it throws, naming the reader.
+export function glueClosure(source, names, supplied = []) {
+  const { declarations, imports, destructured } = declarationMap(source);
+  const selected = new Set(), external = new Set(supplied);
+  function select(name) {
+    if (external.has(name) || selected.has(name)) return;
+    selected.add(name);
+    for (const read of freeReferences(declarations.get(name).node)) {
+      if (external.has(read)) continue;
+      if (imports.has(read)) throw new Error(`glue.js fixture: ${name} reads the import ${read}: supply it`);
+      else if (destructured.has(read)) throw new Error(`glue.js fixture: ${name} reads the destructured binding ${read}: supply it`);
+      else if (declarations.has(read)) select(read);
+    }
+  }
+  for (const name of names) {
+    requireDeclaration(declarations, name);
+    select(name);
+  }
+  return [...declarations].filter(([name]) => selected.has(name)).map(([, declaration]) => declaration.code).join('\n');
 }
 
 // Inert stand-ins for the module bindings of glue.js that `names`' declarations read, for a page that runs them: the
