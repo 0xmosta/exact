@@ -82,8 +82,10 @@ pub(crate) fn asset_shaped(path: &str) -> bool {
     let last = path.rsplit('/').next().unwrap_or("");
     last.rsplit_once('.').is_some_and(|(stem, extension)| {
         !stem.is_empty()
-            && !matches!(extension, "html" | "md")
-            && content_type(&extension.to_ascii_lowercase()) != "application/octet-stream"
+            && !["html", "md"]
+                .iter()
+                .any(|page| extension.eq_ignore_ascii_case(page))
+            && content_type(extension) != "application/octet-stream"
     })
 }
 
@@ -151,7 +153,7 @@ pub(crate) fn static_file(dist: &Path, path: &str) -> Option<(PathBuf, &'static 
         return None;
     }
     let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if extension == "html" && !exact {
+    if extension.eq_ignore_ascii_case("html") && !exact {
         return None;
     }
     // The auth callback page (LLP 1069.006 D4): one page at exactly this path.
@@ -193,10 +195,11 @@ pub(crate) fn percent_decode(path: &str, allow_slash: bool) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// The media type of a file with this extension. Bun's server names the same
-/// for each extension it knows (`WEB_CONTENT_TYPES`, host/web/serve.mjs).
+/// The media type of a file with this extension, in any letter case. Bun's
+/// server names the same for each extension it knows (`WEB_CONTENT_TYPES`,
+/// host/web/serve.mjs).
 pub(crate) fn content_type(extension: &str) -> &'static str {
-    match extension {
+    match extension.to_ascii_lowercase().as_str() {
         "html" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "wasm" => "application/wasm",
@@ -244,13 +247,22 @@ mod tests {
             ("/clips/intro.MP4", true),
             ("/assets/ship.model", true),
             ("/notes.md", false),
+            ("/notes.MD", false),
             ("/old.html", false),
+            ("/old.Html", false),
             ("/post/8", false),
             ("/v1.2", false),
             ("/.md", false),
         ] {
             assert_eq!(asset_shaped(path), file, "{path}");
         }
+    }
+
+    #[test]
+    fn an_extension_names_its_type_in_any_letter_case() {
+        assert_eq!(content_type("MP4"), content_type("mp4"));
+        assert_eq!(content_type("Svg"), content_type("svg"));
+        assert_ne!(content_type("MP4"), "application/octet-stream");
     }
 
     #[test]
