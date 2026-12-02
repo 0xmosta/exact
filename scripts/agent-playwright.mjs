@@ -129,16 +129,16 @@ const init = `
   });
 `;
 
-/** The page's boot time once its runtime is ready. A page that has not booted within `timeout` fails with `what`, the
- * wait's own error (a timeout, a closed target), the page's state and the last of its `lines`. */
+/** The page's boot time once its runtime is ready. A page that has not booted and become ready within `timeout` fails
+ * with `what`, the wait's own error (a timeout, a closed target), the page's state and the last of its `lines`. */
 export async function waitForBoot(page, what = 'the page never booted', { lines = [], timeout = 30000 } = {}) {
-  try { await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null, null, { timeout }); }
+  // The first frame precedes the runtime's readiness, which a deferred module's fetch can hold: one limit covers both.
+  try { await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null && globalThis.exact.ready.then(() => true), null, { timeout }); }
   catch (cause) {
     // `waitForFunction` has a limit where `evaluate` has none: a page whose script never yields cannot hold the error back.
     const state = await pageStateLine(page.waitForFunction(unbootedPage, null, { timeout: 1000 }).then(seen => seen.jsonValue()));
     throw new Error([what, `wait: ${String(cause?.message ?? cause).split('\n')[0]}`, state, ...lines.slice(-20)].join('\n'), { cause });
   }
-  await page.evaluate(() => globalThis.exact.ready);
   return Number(await page.locator('#exact-root').getAttribute('data-boot-ms'));
 }
 

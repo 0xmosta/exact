@@ -546,7 +546,9 @@ async function openWebUnlocked({
     await call('Page.resetNavigationHistory');
     await evaluate(`location.replace(${JSON.stringify(page.href)})`);
     // A page whose script never yields answers no evaluation, so the read of its state has a limit of its own.
-    const neverBooted = async what => new Error([what, await pageStateLine(evaluate(unbootedPage, 1000)), ...hostLines].join('\n'));
+    const neverBooted = async (what, cause) => new Error([what, ...(cause ? [`wait: ${String(cause?.message ?? cause).split('\n')[0]}`] : []), await pageStateLine(evaluate(unbootedPage, 1000)), ...hostLines].join('\n'), { cause });
+    // The first frame precedes the runtime's readiness, which a deferred module's fetch can hold: the boot's deadline covers both.
+    const ready = (what, deadline) => evaluate('exact.ready', Math.max(1, deadline - Date.now())).catch(async cause => { throw await neverBooted(what, cause); });
     // The first frame: the glue stamps the root when it is in the DOM. A fresh profile's first launch can be slow.
     const t = Date.now();
     let boot = null;
@@ -559,7 +561,7 @@ async function openWebUnlocked({
       await call('Page.removeScriptToEvaluateOnNewDocument', { identifier: seedScript.identifier });
       if (await evaluate('!!globalThis.__exactSeedStored')) throw new Error('stored: the web build did not load the initial persisted state');
     }
-    await evaluate('exact.ready'); // First pixel precedes deferred module readiness.
+    await ready('the page never booted', t + 30000);
     if (plan && !js) {
       const carry = world
         ? `exact.worldCarry = Uint8Array.from(atob(${JSON.stringify(worldFile(world).toString('base64'))}), c => c.charCodeAt(0));`
@@ -691,7 +693,7 @@ async function openWebUnlocked({
           if (Date.now() > deadline) throw await neverBooted('the reused page never booted');
           await sleep(15);
         }
-        await evaluate('exact.ready');
+        await ready('the reused page never booted', deadline);
         this.boot = Number(boot);
       },
       ask,
