@@ -173,7 +173,10 @@ globalThis.exact.nativeHost = ({ dispatch, log, packages = null }) => {
 //                                                   // `agent`: substitute device
 //                                                   // input (LLP 1067.000 Q7);
 //                                                   // `now()`: the page's clock,
-//                                                   // the agent's under the agent
+//                                                   // the agent's under the agent,
+//                                                   // the time since navigation
+//                                                   // until a rendered page's
+//                                                   // runtime has loaded
 //
 // Connected after first paint, independently of whether anything calls later.
 globalThis.exact.pageNative = async (present, { changed, ready, generation, agent = false, now = () => performance.now() }) => {

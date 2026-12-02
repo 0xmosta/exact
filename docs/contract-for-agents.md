@@ -6381,11 +6381,16 @@ See the [native module recipe](recipes/native-module.md).
 On the web the page module, `modules/web/index.js`, answers. It exports `later(request)` for
 `native.later` (the web has no `call`) and may export `connect({ changed, agent, now })`.
 `connect` runs once for each page load, when the browser is idle after first paint. A page
-rendered ahead connects it without loading the runtime, whatever the route's `activate=`,
+rendered ahead connects it without waiting for the runtime, whatever the route's `activate=`,
 so it is where to record a page view or web vitals. `changed(topic)` refreshes
-`native.watch(topic)`; a topic announced before the runtime loads is kept for it. Under
-the agent, `connect` runs once the runtime has loaded, with `agent` true and `now()` the
-driver's clock. A press or an edit the reader makes before the runtime loads is replayed
+`native.watch(topic)`. A topic announced before the runtime loads is told to the runtime
+when it has loaded: the answers watching then are asked again, and an answer asked later
+reads the module as it is. `now()` is the page's clock, which starts with the runtime.
+Until then it is the time since navigation
+([`performance.now()`](https://developer.mozilla.org/en-US/docs/Web/API/Performance/now)),
+so it steps back once, when the runtime loads. Under the agent, `connect` runs once the
+runtime has loaded, with `agent` true and `now()` the driver's clock. A press or an edit
+the reader makes before the runtime loads is replayed
 when it has. A listener the module added hears both, and the replay is a synthetic event:
 its [`isTrusted`](https://developer.mozilla.org/en-US/docs/Web/API/Event/isTrusted) is false.
 

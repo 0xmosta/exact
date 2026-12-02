@@ -82,10 +82,12 @@ export const answer: Answer = (_source, _args, _store, _storage, native) => {
 };
 `,
   'modules/web/index.js': `globalThis.loaded = performance.now();
-export function connect({ changed, agent }) {
+export function connect({ changed, agent, now }) {
   globalThis.connected = (globalThis.connected ?? 0) + 1;
   globalThis.agent = agent;
   globalThis.announce = changed;
+  globalThis.now = now;
+  if (globalThis.early) changed('reading');
   addEventListener('click', event => (globalThis.clicks ??= []).push(event.isTrusted), true);
 }
 `,
@@ -97,11 +99,16 @@ test('a rendered page connects its page module once after first paint, and its r
   const engines = await drivable(['chromium', 'webkit']);
   await renderedPages(withModule, async (_, html, dist) => {
     const asked = [];
-    let fail = 0;
+    // `fail`: how many answers for the module are a 500. `held`: what a request waits for, the module's (`module`) or
+    // the plan's sheet's (`sheet`), with `arrived` called as the request comes.
+    let fail = 0, held = {};
+    const hold = name => { let release, arrived; const came = new Promise(r => { arrived = r; }); held[name] = { arrived, until: new Promise(r => { release = r; }) }; return { came, release }; };
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
       const { pathname, search } = new URL(req.url);
       if (pathname === '/' || pathname === '/idle') return new Response(html(pathname.slice(1)), { headers: { 'Content-Type': 'text/html' } });
       if (pathname.endsWith('.js')) asked.push(pathname + search);
+      const waits = held[pathname === '/modules/index.js' ? 'module' : /^\/style-.*\.css$/.test(pathname) ? 'sheet' : ''];
+      if (waits) { waits.arrived(); await waits.until; }
       if (pathname === '/modules/index.js' && fail-- > 0) return new Response(null, { status: 500 });
       const file = Bun.file(resolve(dist, pathname.slice(1)));
       return await file.exists() ? new Response(file, { headers: { 'Cache-Control': 'no-store' } }) : new Response(null, { status: 404 });
@@ -122,7 +129,10 @@ test('a rendered page connects its page module once after first paint, and its r
             const painted = await page.evaluate(() => Math.min(...performance.getEntriesByType('paint').map(e => e.startTime)) <= globalThis.loaded);
             // The page that waits has asked for no script but the module.
             if (path === '/') expect([engine, asked, await page.evaluate(() => !!self.exact.ready)]).toEqual([engine, ['/modules/index.js'], false]);
+            // Until the runtime has a clock the module's is the time since navigation, then it is the page's.
+            if (path === '/') expect([engine, await page.evaluate(() => { const from = performance.now(), now = globalThis.now(); return from <= now && now <= performance.now(); })]).toEqual([engine, true]);
             await press(page);
+            expect([engine, path, await page.evaluate(() => globalThis.now() === self.exact.clock.now)]).toEqual([engine, path, true]);
             // The module heard the reader's press, then the runtime's replay of it, which is no browser event.
             if (path === '/') expect([engine, await page.evaluate(() => globalThis.clicks)]).toEqual([engine, [true, false]]);
             // The connection made before the runtime loaded reaches it: the answer that watched the topic is asked again.
@@ -145,6 +155,37 @@ test('a rendered page connects its page module once after first paint, and its r
           await press(page);
           await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
           expect([engine, asked.filter(p => p.startsWith('/modules/'))]).toEqual([engine, ['/modules/index.js', '/modules/index.js?exact-native-retry=1']]);
+          // The reader presses while the page's own load of the module is out. The runtime's load shares that fetch,
+          // so its failure is both's, and the runtime asks again.
+          asked.length = 0;
+          fail = 1;
+          const module = hold('module');
+          await page.goto(server.url.href);
+          await module.came;
+          await press(page);
+          await page.waitForFunction(() => self.exact.nativeAttempt === 1, null, { timeout: 5000 });
+          held = {};
+          module.release();
+          await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
+          expect([engine, asked.filter(p => p.startsWith('/modules/'))]).toEqual([engine, ['/modules/index.js', '/modules/index.js?exact-native-retry=1']]);
+          // A topic the module announced before the runtime loaded reaches the runtime before its first render, where
+          // no answer watches it. The answer asked afterwards reads the module as it is then, and is not asked again
+          // for that topic: the next announcement gives its second answer.
+          const sheet = hold('sheet');
+          await page.addInitScript(() => { globalThis.early = true; });
+          await page.goto(server.url.href);
+          await page.waitForFunction(() => self.exact.nativeTopics?.size === 1, null, { timeout: 5000 });
+          await page.getByRole('button', { name: 'Count 0' }).click();
+          await sheet.came;
+          await page.waitForFunction(() => self.exact.nativeChanged && !self.exact.nativeTopics.size, null, { timeout: 5000 });
+          // The runtime tells the topic in a task of its own, queued before this one.
+          await page.evaluate(() => new Promise(done => setTimeout(done)));
+          held = {};
+          sheet.release();
+          await page.getByRole('button', { name: 'Count 1' }).waitFor({ timeout: 5000 });
+          await page.getByText('Read 1').waitFor({ timeout: 5000 });
+          await page.evaluate(() => globalThis.announce('reading'));
+          await page.getByText('Read 2').waitFor({ timeout: 5000 });
         } finally { await browser.close(); }
       }
     } finally { server.stop(true); }
