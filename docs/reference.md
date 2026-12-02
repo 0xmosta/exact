@@ -1162,8 +1162,9 @@ list keeps what WidgetKit listed then until the next read:
 
 A read holds the configuration of the timeline it was started for, even when
 WidgetKit's list lacks it, and leaves out a placement whose settings do not
-decode. Other hosts have no implementation, and the resource keeps its
-`else`.
+decode. Other hosts have no implementation and answer the declared default,
+an empty list with `readAt` `none`. Under the agent iOS and macOS answer it
+too, unless the drive binds the package (`--bind widgets`).
 
 The configuration, labels included, is generated Swift and so a binary
 compatibility input; Live Activities have none. Keep kind, parameter and value

@@ -16,7 +16,11 @@
       },
       "answers": "WidgetPlacements",
       "substitute": {
-        "answersWidget": "kind"
+        "answersWidget": "kind",
+        "default": {
+          "readAt": null,
+          "placements": []
+        }
       }
     }
   ]

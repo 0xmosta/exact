@@ -3,7 +3,7 @@
 //! second source file of the app.
 
 use crate::scratch::Scratch;
-use crate::source::{boxed, NoData};
+use crate::source::{boxed, NoData, Source};
 use exact_runner::{Outcome, Reply, Response, Runner};
 use serde_json::{json, Value as Json};
 use std::path::Path;
@@ -241,59 +241,76 @@ component Progress
     text "progress"
 "#;
 
+const LIBRARY: &str =
+    "resource library = placedWidgets(kind=\"library\") as shape PlacedLibrary else empty()";
+const PROGRESS: &str =
+    "resource progress = placedWidgets(kind=\"progress\") as shape PlacedProgress else empty()";
+
+/// `TWO_KINDS` with `first` in `App` and `second` in `Other`, booted on iOS
+/// with no implementation bound, in a directory `name` makes its own.
+fn two_kinds(name: &str, first: &str, second: &str) -> (Scratch, Runner<Source>) {
+    let dir = Scratch::new(format!("exact-placed-{name}-{}", std::process::id()));
+    let package = dir.join("node_modules/@exact/widgets");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/widgets");
+    for file in ["package.json", "exact.json", "apple/exact.json"] {
+        std::fs::create_dir_all(package.join(file).parent().unwrap()).unwrap();
+        std::fs::copy(source.join(file), package.join(file)).unwrap();
+    }
+    let row = |name: &str| json!({"name":name,"title":name,"type":"entity","entity":name});
+    let widget = |kind: &str, component: &str, rows: Json| {
+        json!({"kind":kind,"families":["systemSmall"],
+        "component":component,"props":"Props","refresh":format!("refresh{component}"),"preview":{"title":"Preview"},
+        "configuration":{"title":kind,"parameters":rows}})
+    };
+    let manifest = json!({"name":"T","app":{"id":"com.example.t","name":"T"},
+        "intents":{"entities":{"shelf":{"title":"Shelf"},"book":{"title":"Book"}}},
+        "widgets":[widget("library", "Library", json!([row("book")])),
+            widget("progress", "Progress", json!([row("shelf"), row("book")]))]});
+    std::fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        TWO_KINDS.replace("FIRST", first).replace("SECOND", second),
+    )
+    .unwrap();
+    let (plan, _) = contract::compile_path_all(&dir.join("app.contract"), false)
+        .unwrap_or_else(|e| panic!("{first} / {second}: {e:?}"));
+    let mut r = Runner::boot(
+        plan,
+        boxed(NoData),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.set_module_target("ios");
+    (dir, r)
+}
+
+/// What resource `name` holds, as the agent's `state` reads it.
+fn held(r: &Runner<Source>, name: &str) -> Json {
+    let state: Json =
+        serde_json::from_str(&exact_runner::agent::handle(r, r#"{"op":"state"}"#)).unwrap();
+    let resources = state["resources"].as_object().unwrap();
+    let (_, value) = (resources.iter())
+        .find(|(key, _)| key.split('#').next() == Some(name))
+        .unwrap();
+    value.clone()
+}
+
 /// One app reads the placements of two kinds whose configurations differ
 /// (LLP 1126.005 D4), in one component or in two, and each resource holds
 /// the answer for its own kind.
 #[test]
 fn placed_widgets_of_two_kinds_each_answer_their_own_configuration() {
-    let library =
-        "resource library = placedWidgets(kind=\"library\") as shape PlacedLibrary else empty()";
-    let progress =
-        "resource progress = placedWidgets(kind=\"progress\") as shape PlacedProgress else empty()";
-    for (first, second) in [
-        (format!("{library}\n  {progress}"), String::new()),
-        (library.to_owned(), progress.to_owned()),
+    for (name, first, second) in [
+        (
+            "one-reader",
+            format!("{LIBRARY}\n  {PROGRESS}"),
+            String::new(),
+        ),
+        ("two-readers", LIBRARY.to_owned(), PROGRESS.to_owned()),
     ] {
-        let dir = Scratch::new(format!(
-            "exact-placed-two-{}-{}",
-            std::process::id(),
-            second.len()
-        ));
-        let package = dir.join("node_modules/@exact/widgets");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/widgets");
-        for file in ["package.json", "exact.json", "apple/exact.json"] {
-            std::fs::create_dir_all(package.join(file).parent().unwrap()).unwrap();
-            std::fs::copy(source.join(file), package.join(file)).unwrap();
-        }
-        let row = |name: &str| json!({"name":name,"title":name,"type":"entity","entity":name});
-        let widget = |kind: &str, component: &str, rows: Json| {
-            json!({"kind":kind,"families":["systemSmall"],
-            "component":component,"props":"Props","refresh":format!("refresh{component}"),"preview":{"title":"Preview"},
-            "configuration":{"title":kind,"parameters":rows}})
-        };
-        let manifest = json!({"name":"T","app":{"id":"com.example.t","name":"T"},
-            "intents":{"entities":{"shelf":{"title":"Shelf"},"book":{"title":"Book"}}},
-            "widgets":[widget("library", "Library", json!([row("book")])),
-                widget("progress", "Progress", json!([row("shelf"), row("book")]))]});
-        std::fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-        std::fs::write(
-            dir.join("app.contract"),
-            TWO_KINDS
-                .replace("FIRST", &first)
-                .replace("SECOND", &second),
-        )
-        .unwrap();
-        let (plan, _) = contract::compile_path_all(&dir.join("app.contract"), false)
-            .unwrap_or_else(|e| panic!("{first} / {second}: {e:?}"));
-        let mut r = Runner::boot(
-            plan,
-            boxed(NoData),
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        r.set_module_target("ios");
+        let (_dir, mut r) = two_kinds(name, &first, &second);
         r.bind_extensions(&["widgets"], &[]);
         r.native_slot().host(Some(Arc::new(move |body: Vec<u8>, reply: Reply| {
             let asked: Json = serde_json::from_slice(&body).unwrap();
@@ -305,22 +322,27 @@ fn placed_widgets_of_two_kinds_each_answer_their_own_configuration() {
             reply.send(Outcome::Response(Response { status: 200, headers: Vec::new(), body: answer.to_string().into_bytes() }));
         })));
         crate::module_seam::pump(&mut r, &mut Vec::new());
-        let state: Json =
-            serde_json::from_str(&exact_runner::agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
-        let held = |name: &str| {
-            let resources = state["resources"].as_object().unwrap();
-            let (_, value) = (resources.iter())
-                .find(|(key, _)| key.split('#').next() == Some(name))
-                .unwrap();
-            value.clone()
-        };
         assert_eq!(
-            held("library"),
+            held(&r, "library"),
             json!({"readAt":1764374400000_i64,"placements":[{"book":"b1"}]})
         );
         assert_eq!(
-            held("progress"),
+            held(&r, "progress"),
             json!({"readAt":null,"placements":[{"shelf":"reading","book":null},{"shelf":"done","book":"b2"}]})
         );
     }
+}
+
+/// With no implementation bound (a host that has none, or a drive that binds
+/// none), each kind's resource holds the package's default, an empty list
+/// never read, and neither has failed.
+#[test]
+fn placed_widgets_with_no_implementation_answer_an_empty_list_never_read() {
+    let (_dir, mut r) = two_kinds("unbound", &format!("{LIBRARY}\n  {PROGRESS}"), "");
+    crate::module_seam::pump(&mut r, &mut Vec::new());
+    for name in ["library", "progress"] {
+        assert_eq!(held(&r, name), json!({"readAt":null,"placements":[]}));
+    }
+    assert_eq!(r.failed_resources(), []);
+    assert_eq!(r.journal().find(|l| l.contains("refused")), None);
 }
