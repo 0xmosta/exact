@@ -175,7 +175,7 @@ final class TextRasterizer {
     /// painted in bands of the view's rows.
     /// `urgent`: the band is painted on the main thread now, so it is no
     /// taller than it must be; a worker's band leads the scroll instead.
-    private func key(_ node: NodeView, urgent: () -> Bool) -> TextRasterKey {
+    private func key(_ node: NodeView, urgent: () -> Bool) -> TextRasterKey? {
         let scale = max(1, node.window?.screen.scale ?? node.traitCollection.displayScale)
         let box = node.paragraphBox(), room = node.textRasterRoom(box)
         var key = TextRasterKey(spec: node.paragraphSpec(), size: box.size, box: CGRect(origin: .zero, size: box.size), scale: scale, room: room)
@@ -184,7 +184,11 @@ final class TextRasterizer {
         if room.height > 4096 || room.width * room.height * scale * scale * 4 > Self.maximumBytes {
             // `band` and `keeps` measure from the view's top left.
             let inView = { (r: CGRect) in r.offsetBy(dx: -room.minX, dy: -room.minY) }
-            let port = (node.presenter?.textPreparationRect(node) ?? node.bounds).offsetBy(dx: -box.minX, dy: -box.minY)
+            let prepared = node.presenter?.textPreparationRect(node) ?? node.bounds
+            // An offscreen tall paragraph past reach has no band to paint yet;
+            // submitting a zero-height clip would fail and latch `textRasterFailed`.
+            guard !prepared.isEmpty else { return nil }
+            let port = prepared.offsetBy(dx: -box.minX, dy: -box.minY)
             let down = node.textMore.bandTravel.follow(port)
             // Kept until the port nears its edge ahead; then a worker paints the next.
             if let old = node.textRasterKey, var clip = old.clip, clip.minY <= port.minY, clip.maxY >= port.maxY,
@@ -241,7 +245,7 @@ final class TextRasterizer {
         guard node.canRasterText else { return true }
         // Asked once, and only when needed: it walks the clipping ancestors.
         lazy var urgent = isUrgent()
-        let key = key(node, urgent: { urgent })
+        guard let key = key(node, urgent: { urgent }) else { return true }
         // Pixels that hold what `key`'s would are its own (`TextRasterKey.serves`).
         if node.textRasterKey != key, node.textRasterServes(key) { node.adoptTextRaster(key) }
         if node.textRasterKey == key && node.textRasterReady { return true }
@@ -872,6 +876,7 @@ final class TextClips {
     /// No reach, the travel the next frames will show, and the lead's.
     let reaches: [CGFloat]
     var soon: CGFloat { reaches[1] }
+    var reach: CGFloat { reaches[2] }
     package init(_ viewport: UIView, soon: CGFloat, reach: CGFloat) {
         self.viewport = viewport; reaches = [0, soon, reach]
     }
@@ -954,7 +959,16 @@ extension Presenter {
     func textIsVisible(_ node: NodeView) -> Bool { !textScrollportRect(node).isEmpty }
     func textPreparationRect(_ node: NodeView) -> CGRect {
         let visible = textScrollportRect(node)
-        return visible.isEmpty ? textBand(node, reach: viewport.bounds.height) : visible
+        guard visible.isEmpty else { return visible }
+        let reach = max(viewport.bounds.height, textClips?.reach ?? 0)
+        let prepared = textBand(node, reach: reach)
+        let limit = viewport.bounds.height
+        guard !prepared.isEmpty, limit > 0, prepared.height > limit else { return prepared }
+        // Fast travel discovers paragraphs more than a viewport ahead; clamp to one
+        // viewport at the edge the reader reaches first so the band stays bounded.
+        let frame = textClips?.frame(node) ?? node.convert(node.bounds, to: viewport)
+        let y = frame.maxY <= viewport.bounds.minY ? prepared.maxY - limit : prepared.minY
+        return CGRect(x: prepared.minX, y: y, width: prepared.width, height: limit)
     }
 
     /// Before the frame commits (the scroll callback, a rescue): a paragraph
