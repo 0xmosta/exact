@@ -970,4 +970,97 @@ class ActivitiesTest {
             File(root, "activities/remote.schema.json").delete()
         }
     }
+
+    @Test fun staleGenerationSettleAndSettlePushAbortAndExpiredKeptEndCancelsOngoingSummary() {
+        Activities.rows = mapOf(
+            "remote" to Activities.Row(
+                kind = "remote", channel = "trips", title = "title", text = "detail", push = true,
+            ),
+        )
+        AssetRoot.prepare(context)
+        val root = AssetRoot.of(context)
+        val digest = "c".repeat(64)
+        File(root, "plans").mkdirs(); File(root, "activities").mkdirs()
+        File(root, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digest"}]""")
+        File(root, "activities/remote.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
+        )
+        try {
+            // 1. Stale accountGen during settle() (own != null, e.g. sign-out bumped generation before main-thread cleanup)
+            // must NOT reply 200 or commit state; it cancels and replies 400.
+            val id = send("startActivity", "remote", JSONObject().put("title", "Before").put("detail", "A")).getJSONObject("body").getString("id")
+            val metaPrefs = context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE)
+            val beforeGen = metaPrefs.getLong("_account_generation", 0L)
+            val pendingClass = Class.forName("dev.exact.canvas.Activities\$Pending")
+            val pendingCtor = pendingClass.declaredConstructors.first { it.parameterCount == 9 }.apply { isAccessible = true }
+            val settleMethod = Activities::class.java.getDeclaredMethod(
+                "settle", Context::class.java, Long::class.javaPrimitiveType, String::class.java,
+                pendingClass, Int::class.javaPrimitiveType,
+            ).apply { isAccessible = true }
+            val settlePushMethod = Activities::class.java.getDeclaredMethod(
+                "settlePush", Context::class.java, String::class.java,
+                pendingClass, Int::class.javaPrimitiveType,
+            ).apply { isAccessible = true }
+            val pendingField = Activities::class.java.getDeclaredField("pending").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val pendingMap = pendingField.get(Activities) as MutableMap<String, Any>
+
+            // Put an unsettled in-flight op for accountGen = beforeGen in pending[id], then simulate onSignOut()
+            // bumping _account_generation before its main-thread cleanup runs.
+            val liveExtras1 = android.os.Bundle(posts(id).single { !it.summary() }.notification.extras)
+            val opOwn = pendingCtor.newInstance(
+                liveExtras1.getLong("dev.exact.activity.post"), liveExtras1, beforeGen, 9001L,
+                """{"title":"Stale","detail":"B"}""", null, null, null, false,
+            )
+            pendingMap[id] = opOwn
+            metaPrefs.edit().putLong("_account_generation", beforeGen + 1).commit()
+            Exact.live = true
+            Host.reports.clear()
+            settleMethod.invoke(Activities, context, 9001L, id, opOwn, 5)
+            val replyOwn = Host.reports.single { it.optLong("ticket") == 9001L }
+            assertEquals("stale-generation own settle must reply 400, never 200", 400, replyOwn.getInt("status"))
+            assertTrue("stale-generation own post must be cancelled", posts(id).isEmpty())
+            assertFalse("stale-generation settle must not emit activity list", Host.reports.any { it.has("activities") })
+
+            // Superseded pre-sign-out op (own == null) must also reply 400 rather than leaking ticket.
+            Host.reports.clear()
+            val staleSuperseded = pendingCtor.newInstance(1L, null, beforeGen, 9002L, null, null, null, null, false)
+            settleMethod.invoke(Activities, context, 9002L, id, staleSuperseded, 5)
+            val replySuperseded = Host.reports.single { it.optLong("ticket") == 9002L }
+            assertEquals("superseded stale-generation settle must reply 400 instead of dropping ticket", 400, replySuperseded.getInt("status"))
+
+            // 2. Stale accountGen during settlePush() must abort without committing or calling report().
+            val id2 = send("startActivity", "remote", JSONObject().put("title", "PushStart").put("detail", "1")).getJSONObject("body").getString("id")
+            val gen2 = metaPrefs.getLong("_account_generation", 0L)
+            val liveExtras2 = android.os.Bundle(posts(id2).single { !it.summary() }.notification.extras)
+            val opPush = pendingCtor.newInstance(
+                liveExtras2.getLong("dev.exact.activity.post"), liveExtras2, gen2, null,
+                """{"title":"PushStale","detail":"2"}""", null, null, null, false,
+            )
+            pendingMap[id2] = opPush
+            metaPrefs.edit().putLong("_account_generation", gen2 + 1).commit()
+            Host.reports.clear()
+            settlePushMethod.invoke(Activities, context, id2, opPush, 5)
+            assertTrue("stale-generation settlePush must cancel post", posts(id2).isEmpty())
+            assertTrue("stale-generation settlePush must not call report()", Host.reports.isEmpty())
+
+            // 3. Kept-end whose ended timestamp has already elapsed (ended <= now) must cancel BOTH child and ongoing summary in report().
+            val id3 = send("startActivity", "remote", JSONObject().put("title", "Short").put("detail", "Live")).getJSONObject("body").getString("id")
+            val endAt = System.currentTimeMillis() + 5_000L
+            send("endActivity", id3, JSONObject().put("title", "Ended").put("detail", "Done"), endAt)
+            assertEquals(2, posts(id3).size)
+            // Simulate an already-expired child whose ongoing summary was never replaced (e.g., settled after ended).
+            val child = posts(id3).single { !it.summary() }.notification
+            child.extras.putLong("dev.exact.activity.ended", System.currentTimeMillis() - 1_000L)
+            val sum = posts(id3).single { it.summary() }.notification
+            sum.flags = sum.flags or Notification.FLAG_ONGOING_EVENT
+            Host.reports.clear()
+            Activities.resumed()
+            assertTrue("expired kept-end and its ongoing summary must both be cancelled on report()", posts(id3).isEmpty())
+            assertEquals(0, Host.reports.last { it.has("activities") }.getJSONArray("activities").length())
+        } finally {
+            File(root, "plans/activities.json").delete()
+            File(root, "activities/remote.schema.json").delete()
+        }
+    }
 }

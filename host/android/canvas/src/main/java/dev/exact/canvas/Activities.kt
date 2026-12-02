@@ -593,6 +593,20 @@ object Activities {
         }
     }
 
+    private fun abortIfSignedOut(context: Context, id: String, op: Pending, own: Pending?): Boolean {
+        if (op.accountGen >= currentAccountGeneration(context)) return false
+        op.cancelledBySignOut = true
+        if (own != null) {
+            pending.remove(id)
+            if (own.extras != null) {
+                own.extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() }?.let { markDismissed(context, id, it) }
+                cancel(context, id)
+                forget(context, id)
+            }
+        }
+        return true
+    }
+
     /**
      * Answer [ticket] once the shade shows [id]'s post [op], or no longer shows [id] for a cancel, then list. A
      * later send to [id] settles this one. A post the shade has not shown after [SHOWN_TRIES] reads is refused, and a
@@ -601,7 +615,10 @@ object Activities {
     private fun settle(context: Context, ticket: Long, id: String, op: Pending, tries: Int) {
         if (op.cancelledBySignOut) return
         val own = pending[id]?.takeIf { it === op }
-        if (own == null && op.accountGen < currentAccountGeneration(context)) return
+        if (abortIfSignedOut(context, id, op, own)) {
+            if (Exact.live) Exact.activities(JSONObject().put("ticket", ticket).put("status", 400).put("error", "activity cancelled on sign-out").toString())
+            return
+        }
         val posted = if (own?.extras == null) rawActive(context, id) else active(context, id)
         val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == op.mark
         if (!shown && tries > 0) {
@@ -613,7 +630,6 @@ object Activities {
         if (own != null) {
             pending.remove(id)
             if (shown && own.extras != null) {
-                // Commit deferred state, metadata, and kept-end summary only after Android confirms this post is live.
                 own.stateJson?.let { states(context).edit().putString(id, it).apply() }
                 own.commitMeta?.let { writeMeta(context, id, it) }
                 own.summaryUpdate?.invoke()
@@ -637,6 +653,7 @@ object Activities {
     private fun settlePush(context: Context, id: String, op: Pending, tries: Int) {
         if (op.cancelledBySignOut) return
         val own = pending[id]?.takeIf { it === op }
+        if (abortIfSignedOut(context, id, op, own)) return
         val posted = if (own?.extras == null) rawActive(context, id) else active(context, id)
         val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == op.mark
         if (!shown && tries > 0) {
@@ -1237,9 +1254,8 @@ object Activities {
         val keptEndSummary: (() -> Unit)? = if (ended != null) {
             {
                 val settleNow = System.currentTimeMillis()
-                if (ended > settleNow) {
-                    summary(context, row.channel, id, group, visibility, smallIcon, summaryTitle, ended, settleNow, instance, accountGen)
-                }
+                if (ended > settleNow) summary(context, row.channel, id, group, visibility, smallIcon, summaryTitle, ended, settleNow, instance, accountGen)
+                else { cancel(context, id); forget(context, id) }
             }
         } else null
         if (first) {
@@ -1399,6 +1415,10 @@ object Activities {
             val savedState = states.getString(posted.tag, null) ?: return@forEach
             val stale = extras.getLong(STALE, 0)
             val ended = extras.getLong(ENDED, 0)
+            if (ended != 0L && ended <= now) {
+                if (pending[posted.tag] == null) { cancel(context, posted.tag); forget(context, posted.tag) }
+                return@forEach
+            }
             for (at in listOf(stale, ended)) if (at > now) next = minOf(next, at)
             val state = when {
                 ended != 0L -> "ended"
@@ -1411,19 +1431,7 @@ object Activities {
             val inst = extras.getString(INSTANCE).orEmpty()
             val group = posted.notification.group ?: groupKey(posted.tag, inst)
             if (pending[posted.tag] == null && ended > now && head != null && head.flags and Notification.FLAG_ONGOING_EVENT != 0) {
-                summary(
-                    context,
-                    posted.notification.channelId,
-                    posted.tag,
-                    group,
-                    posted.notification.visibility,
-                    icon(context, rows(context)[kind]?.icon),
-                    extras.getCharSequence(Notification.EXTRA_TITLE),
-                    ended,
-                    now,
-                    inst,
-                    currentGen,
-                )
+                summary(context, posted.notification.channelId, posted.tag, group, posted.notification.visibility, icon(context, rows(context)[kind]?.icon), extras.getCharSequence(Notification.EXTRA_TITLE), ended, now, inst, currentGen)
             }
             val meta = readMeta(context, posted.tag, inst)
             val tokenValue: Any = if (ended == 0L && meta?.token != null && meta.accountGen == currentGen) meta.token else JSONObject.NULL
@@ -1447,6 +1455,7 @@ object Activities {
             val kind = extras.getString(KIND) ?: return@forEach
             val savedState = states.getString(id, null) ?: op.stateJson ?: return@forEach
             val ended = extras.getLong(ENDED, 0L)
+            if (ended != 0L && ended <= now) return@forEach
             val meta = readMeta(context, id, inst)
             val tokenValue: Any = if (ended == 0L && meta?.token != null && meta.accountGen == currentGen) meta.token else JSONObject.NULL
             reportedIds.add(id)
