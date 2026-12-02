@@ -323,7 +323,7 @@ function appSource(e, v) {
   }, (e.$appMountKey ??= {}));
 }
 // A raster with a `-exact-tint-color` is a template (element_symbol.rs `tinted_raster`, LLP 1011 §3): its alpha masks
-// the tint, by the page's rule for `data-exact-tinted` (neutral.css). A source that becomes a raster takes the mark and
+// the tint, by the page's rule for `data-exact-tinted` (index.html). A source that becomes a raster takes the mark and
 // its file as the mask; one that becomes a symbol (or no tint) drops them, and what `tintFit` wrote.
 const TEMPLATE = ["mask-image", "mask-size", "mask-position", "--exact-tint-fit"];
 // The selectors whose rules declare `--exact-tint` (the class rules nest under the root's selector, as `& .c1`), read

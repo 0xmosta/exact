@@ -1,4 +1,4 @@
-// A tinted raster (LLP 1011 §3) under the page's rule for `data-exact-tinted` (neutral.css): what its style computes
+// A tinted raster (LLP 1011 §3) under the page's rule for `data-exact-tinted` (index.html): what its style computes
 // to beside a build's class, that a picture which is no longer a template has its own paint again, and that forced
 // colours leave its ink the colour of the text around it. The page's stylesheet is a default build's (look.mjs).
 import { afterAll, describe, expect } from 'bun:test';

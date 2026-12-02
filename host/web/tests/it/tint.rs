@@ -61,7 +61,7 @@ fn a_tinted_raster_is_its_alpha_masking_the_tint() {
     };
     let mark = create("mark");
     assert!(mark.contains("--exact-tint:light-dark("), "{mark}");
-    // Its style holds its file alone: the page's rule for the mark holds the rest (neutral.css).
+    // Its style holds its file alone: the page's rule for the mark holds the rest (index.html).
     assert!(mark.contains("\"data-exact-tinted\":\"\""), "{mark}");
     // Its own fetch is in the mask's mode, CORS, unless its author chose one.
     assert!(mark.contains("\"crossorigin\":\"\""), "{mark}");

@@ -5,7 +5,7 @@ use exact_kernel::{PropId, SortedMap, StyleId};
 
 /// The source of a raster image with a `-exact-tint-color`, a template
 /// (LLP 1011 §3): its alpha masks the tint. The page's sheet holds what every
-/// such picture shares, keyed on `data-exact-tinted` (neutral.css), and the
+/// such picture shares, keyed on `data-exact-tinted` (index.html), and the
 /// picture's style holds its file as `mask-image`.
 pub(super) fn tinted_raster<'a>(node: &super::NodeFacts<'a>) -> Option<&'a str> {
     (node.node_type == exact_kernel::NodeType::Image && node.style.mask.has(StyleId::TintColor))

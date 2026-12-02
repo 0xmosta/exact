@@ -133,7 +133,7 @@ pub(crate) fn css_text_in(
         }
         let value = style.get(id);
         // The raster tint mask shares the replaced object's authored placement;
-        // the page's rule moves its picture out of view (neutral.css).
+        // the page's rule moves its picture out of view (index.html).
         if id == StyleId::ObjectPosition {
             out.push_str("--exact-object-position:");
             declared(&mut out, id, &value);

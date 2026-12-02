@@ -91,7 +91,7 @@ const rasterMaskSize = {
 
 // A tinted raster's mask follows the computed fit and position, using the decoded size for scale-down: its computed
 // `object-fit`, and each declaration its own style needs for that, none where its style or the page's rule
-// (neutral.css) already gives the value. Reads only, so a pass over many pictures reads them all before it writes.
+// (index.html) already gives the value. Reads only, so a pass over many pictures reads them all before it writes.
 export function tintFits(el) {
   if (!globalThis.CSS?.supports || !el.hasAttribute('data-exact-tinted')) return [null, []];
   const cs = getComputedStyle(el), fit = cs.objectFit, writes = [];
