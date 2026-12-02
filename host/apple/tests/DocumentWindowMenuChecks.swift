@@ -20,8 +20,9 @@ func finishMenuChecks() {
             // AppKit's search header is presented before NSMenu.items.
             let shown = help.accessibilityAttributeValue(.children) as? [NSMenuItem] ?? []
             check(shown.first?.view != nil, "Help: AppKit search field leads")
-            check(shown.dropFirst().first?.title == "Documentation", "Help: app command below search")
-            check(shown.last?.action == #selector(NSApplication.showHelp(_:)), "Help: host command follows app command")
+            // AppKit's own items, such as Send Feedback to Apple, come between the field and these.
+            check(shown.suffix(2).first?.action == #selector(NSApplication.showHelp(_:)), "Help: host command ends the menu's own items")
+            check(shown.last?.title == "Documentation" && shown.filter { $0.title == "Documentation" }.count == 1, "Help: app command once, after the host command")
         }
         help.cancelTracking()
         for failure in failures { print("FAIL: \(failure)") }

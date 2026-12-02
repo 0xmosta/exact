@@ -1,11 +1,17 @@
 // AppKit integration: compile the actual standalone adapter against already-built
 // Swift products, replacing only its final app.run() with the focus assertions.
 // No facsimile window delegate and no per-window test menu installation.
-// Build ExactMac and --test first; EXACT_MAC_TEST_PRODUCTS names the Debug products.
+// `bun host/apple/build.mjs --test` builds those products, the app's archive and the Contract
+// compiler; EXACT_MAC_TEST_PRODUCTS names the products' directory, the
+// `tests/out/Products/Debug` that build leaves under `target/clients`.
+// A window becomes key only in an active app, and macOS decides whether an app becomes active
+// (cooperative activation, macOS 14): when this one does not, the FOCUS lines read `active false`.
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { swiftPMImports } from '../intents.mjs';
+import { bakeTarget } from '../../../scripts/app.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const products = process.env.EXACT_MAC_TEST_PRODUCTS;
@@ -14,10 +20,11 @@ check(process.env.EXACT_MENU_HELP_ONLY === '1' ? 'AppKit Help search stays first
   : 'DocumentWindows switch menu actions, validation and removal policy with key focus', () => {
   const dir = mkdtempSync(join(root, 'target/menu-focus-'));
   try {
+    const contract = process.env.EXACT_CONTRACT ?? join(root, 'target', bakeTarget('macos'), 'debug/contract');
     for (const [name, removal] of [['removed', ' -exact-menu-remove="enter-full-screen"'], ['plain', '']]) {
       const source = `component App\n  state count = 0\n  action check\n    count = count + 1\n  view\n    column${removal}\n      button "Check for Updates…" -exact-menu="app" press=check testId="updates"\n      button "Documentation" -exact-menu="help" press=check\n      text "Ready"\n`;
       writeFileSync(join(dir, name + '.contract'), source);
-      const result = spawnSync(process.env.EXACT_CONTRACT ?? join(root, 'target/debug/contract'), ['build', join(dir, name + '.contract'), '-o', join(dir, name + '.plan')], { encoding: 'utf8' });
+      const result = spawnSync(contract, ['build', join(dir, name + '.contract'), '-o', join(dir, name + '.plan')], { encoding: 'utf8' });
       expect(result.status, result.stderr).toBe(0);
     }
     const source = readFileSync(process.env.EXACT_MAC_TEST_SOURCE ?? join(root, 'host/apple/Sources/ExactMac/main.swift'), 'utf8');
@@ -28,11 +35,15 @@ check(process.env.EXACT_MENU_HELP_ONLY === '1' ? 'AppKit Help search stays first
     mkdirSync(join(bundle, 'MacOS'), { recursive: true });
     const binary = join(bundle, 'MacOS/ExactMac');
     writeFileSync(join(bundle, 'Info.plist'), `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>ExactMac</string><key>CFBundleIdentifier</key><string>com.exact.menu-focus-test</string><key>CFBundleName</key><string>Menu Focus</string><key>CFBundlePackageType</key><string>APPL</string><key>ExactLaunchMode</key><string>navigate-new</string></dict></plist>`);
-    const objects = ['ExactKit', 'ExactComposition', 'ExactGroupedLists', 'ExactMarkdown', 'ExactCollections', 'ExactSurfaces', 'ExactDrag', 'ExactEffects', 'ExactSvg', 'ExactImages']
-      .map(name => join(products, name + '.o')).filter(existsSync);
-    const build = spawnSync('xcrun', ['swiftc', '-I', products, '-I', join(root, 'host/apple/Sources/CExact'),
+    // Every module's object as one archive: the linker loads the modules the adapter reaches and
+    // leaves out the ones only the test bundle links.
+    const modules = join(dir, 'modules.a');
+    const archive = spawnSync('xcrun', ['libtool', '-static', '-o', modules, ...readdirSync(products).filter(name => name.endsWith('.o')).map(name => join(products, name))], { encoding: 'utf8' });
+    expect(archive.status, archive.stderr).toBe(0);
+    // The real path: the module maps are found beside it, and SwiftPM's `debug` is a link to it.
+    const build = spawnSync('xcrun', ['swiftc', ...swiftPMImports({ pkg: join(root, 'host/apple'), binDir: realpathSync(products), sdkName: 'macosx' }),
       '-L', process.env.EXACT_LIB_DIR ?? join(root, 'target/host-dev'), '-l' + (process.env.EXACT_LIB ?? 'caltrain_apple'), '-lc++', '-lsqlite3',
-      join(dir, 'main.swift'), ...objects, '-o', binary], { encoding: 'utf8' });
+      join(dir, 'main.swift'), modules, '-o', binary], { encoding: 'utf8' });
     expect(build.status, build.stderr).toBe(0);
     const output = join(dir, 'result.log'), errors = join(dir, 'errors.log');
     const run = spawnSync('/usr/bin/open', ['-W', '-n', '-a', resolve(bundle, '..'), '--stdout', output, '--stderr', errors,
