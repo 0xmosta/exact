@@ -669,8 +669,9 @@ test('a new game names its Rust type after the game, everywhere the template doe
   try {
     createGame(app);
     assert.equal(gameDefaults(app).game.type,'My2dGame');
-    const files=readdirSync(app,{recursive:true}).filter(file=>statSync(resolve(app,file)).isFile());
-    for(const file of files) assert.doesNotMatch(readFileSync(resolve(app,file),'utf8'),/SmallGame|small[-_]game|Small game/,file);
+    // The game's own files, following no link: `.exact/checkout` is the SDK, whose generator names the template.
+    const files=dir=>readdirSync(dir,{withFileTypes:true}).flatMap(entry=>entry.isDirectory()?files(resolve(dir,entry.name)):entry.isFile()?[resolve(dir,entry.name)]:[]);
+    for(const file of files(app)) assert.doesNotMatch(readFileSync(file,'utf8'),/SmallGame|small[-_]game|Small game/,file);
     assert.match(readFileSync(resolve(app,'logic/tests/sim.rs'),'utf8'),/use my_2d_game_logic::My2dGame;\nuse my_2d_game_logic::\{shop_rows, Beacon, Critter, Options, Shop, FEED_PRICE\};/);
     assert.match(readFileSync(resolve(app,'app.contract'),'utf8'),/^component My2dGame$/m);
   } finally {rmSync(parent,{recursive:true,force:true});}
