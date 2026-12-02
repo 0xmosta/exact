@@ -55,6 +55,8 @@ const page = `<style>${withLook(read('../index.html')).match(/<style>([\s\S]*?)<
   document.getElementById('row').addEventListener('contextmenu', (event) => { event.preventDefault(); contextAt(event, () => [menu, event.target]); });
   // What the runtimes answer when the node left, was disabled or names no popover by then: nothing to open.
   document.getElementById('gone').addEventListener('contextmenu', (event) => { event.preventDefault(); contextAt(event, () => undefined); });
+  // The wasm host's \`style\` op: the node's whole inline style, replaced.
+  window.restyle = (text) => { menu.style.cssText = carry(menu, text); };
   window.ready = true;
 </script>`;
 
@@ -75,10 +77,13 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
     // Open once, after the release, which therefore dismissed nothing. The press's point is on the popover, with its mark.
     expect([engine, await open(), await tab.evaluate(() => [toggles.splice(0), document.getElementById('menu').style.getPropertyValue('--exact-context-x'), document.getElementById('menu').style.getPropertyValue('--exact-context-y'), document.getElementById('menu').hasAttribute('data-exact-context-point')])])
       .toEqual([engine, true, [['open'], '120px', '30px', true]]);
+    // A style commit on the open menu replaces its inline style and keeps the point.
+    expect([engine, await tab.evaluate(() => { restyle('min-width: 90px'); const menu = document.getElementById('menu'); return [menu.style.minWidth, menu.style.getPropertyValue('--exact-context-x'), menu.style.getPropertyValue('--exact-context-y')]; })])
+      .toEqual([engine, ['90px', '120px', '30px']]);
     // Closed, the point and its mark are gone, so a button that opens the same popover finds none.
     await tab.keyboard.press('Escape');
     await tab.waitForFunction(() => toggles.includes('closed'));
-    expect([engine, await tab.evaluate(() => [document.getElementById('menu').getAttribute('style') ?? '', document.getElementById('menu').hasAttribute('data-exact-context-point')])]).toEqual([engine, ['', false]]);
+    expect([engine, await tab.evaluate(() => [document.getElementById('menu').style.cssText, document.getElementById('menu').hasAttribute('data-exact-context-point')])]).toEqual([engine, ['min-width: 90px;', false]]);
     // Nothing to open: nothing opens, and nothing is left listening for a release.
     await tab.mouse.click(120, 90, { button: 'right' });
     await tab.evaluate(() => new Promise((done) => setTimeout(done))); // a task after the one the release queued
@@ -268,9 +273,9 @@ engineTest.webkit('webkit: a page with a closed popover paints before its last i
     await held;
     response.writeHead(200, { 'content-type': 'image/png' }).end(PIXEL);
   });
-  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const browser = await suiteBrowser('webkit');
   try {
+    await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
     const tab = await browser.newPage({ viewport: { width: 600, height: 400 } });
     await tab.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'commit' });
     // Polled on a timer, which needs no frame.

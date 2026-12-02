@@ -1,5 +1,6 @@
 import { pop, liveById, root } from "./routes.js";
 import { syncDocumentScrollLock } from "./scroll.js";
+import { drop, own } from "./inputs.js";
 /** A context menu's popover, opened for the `contextmenu` event `e` (LLP 1021 §5.1): `find` answers `[popover, source]` when there is still one to open. It opens once the press that asked is over: a Mac's `contextmenu` comes with the button still down, and Firefox and WebKit take the release that follows, outside a popover just opened, for its light dismiss, so the menu never showed there. And it opens at the pointer (LLP 1115.000 D4.7): where the press was is left on the popover (`--exact-context-x`, `-y`) until it closes, for the page's sheet to place it by (neutral.css; the shell's own reads neither), and `data-exact-context-point` with it, which that sheet finds the popover by: a selector on `style` text is matched again at every inline style change. A menu key has no point, and its menu opens at its row. */
 export function contextAt(e, find) {
   const open = () => {
@@ -8,14 +9,15 @@ export function contextAt(e, find) {
       return;
     }
     if (e.clientX || e.clientY) {
-      p.style.setProperty("--exact-context-x", `${e.clientX}px`);
-      p.style.setProperty("--exact-context-y", `${e.clientY}px`);
+      // Owned, so the wasm host's `style` op, which replaces the inline style, keeps the point.
+      own(p, "--exact-context-x", `${e.clientX}px`);
+      own(p, "--exact-context-y", `${e.clientY}px`);
       p.setAttribute("data-exact-context-point", "");
       p.toggleAttribute("data-exact-popover-lower", e.clientY > innerHeight / 2);
       p.exactAt ??= (p.addEventListener("toggle", (t) => {
         if (t.newState === "closed") {
           for (const axis of "xy") {
-            p.style.removeProperty(`--exact-context-${axis}`);
+            drop(p, `--exact-context-${axis}`);
           }
           p.removeAttribute("data-exact-context-point");
           p.removeAttribute("data-exact-popover-lower");
@@ -176,9 +178,9 @@ function insetAt(p, open) {
     p.toggleAttribute("data-exact-inset-author", edge);
     return;
   }
-  const computed = getComputedStyle(p), own = (side) => p.style[side] || "auto";
+  const computed = getComputedStyle(p), written = (side) => p.style[side] || "auto";
   const { left, top, right, bottom } = computed.position !== "static" && p.checkVisibility()
-    ? { left: own("left"), top: own("top"), right: own("right"), bottom: own("bottom") } : computed;
+    ? { left: written("left"), top: written("top"), right: written("right"), bottom: written("bottom") } : computed;
   const uaZero = left === "0px" && top === "0px" && right === "0px" && bottom === "0px"
     && !has(p.style.left) && !has(p.style.top) && !has(p.style.right) && !has(p.style.bottom);
   p.exactInsetAuthor = !uaZero && (right !== "auto" || bottom !== "auto") && !hasArea;

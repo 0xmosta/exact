@@ -432,9 +432,12 @@ engineTest.chromium('a pressed row that writes its own press is marked and takes
       results.released = marks(plain);
       pointer(own, 'pointerdown');
       results.own = marks(own);
+      // The sheet reads the mark, not the style's text: without the mark the row washes, its press property still written.
+      own.removeAttribute('data-exact-press-own');
+      results.unmarked = marks(own);
       pointer(own, 'pointerup');
       return results;
     });
-    expect(seen).toEqual({ plain: [true, false, true], added: [true, true, false], removed: [true, false, true], released: [false, false, false], own: [true, true, false] });
+    expect(seen).toEqual({ plain: [true, false, true], added: [true, true, false], removed: [true, false, true], released: [false, false, false], own: [true, true, false], unmarked: [true, false, true] });
   } finally { await browser.close(); }
 }, 30_000);
