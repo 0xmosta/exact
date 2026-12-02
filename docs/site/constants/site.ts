@@ -11,5 +11,5 @@ export const site = {
   shareImage: '/assets/exact-og-image.png',
   description:
     'Exact is an all-platform framework for real apps on the web, iOS, macOS, Android, Linux, and more.',
-  keywords: 'Expo Exact',
+  keywords: 'all-platform app framework, Expo Exact, Rust',
 };
