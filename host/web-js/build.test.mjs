@@ -650,11 +650,14 @@ test('the web build refuses undrawn surfaces and routes primary and declared GPU
     rmSync(resolve(dir, 'app.ts'));
     r = build();
     expect(r.status, r.stderr).toBe(0);
-    expect([r.status, /gs\(e\d+,"repel"/.test(readFileSync(resolve(dir, 'dist/.gen/app.js'), 'utf8'))], r.stderr).toEqual([0, true]);
+    // The generator names a canvas's element by how it mounts it (`e0` at the root, `v0` in a shared mount), so the
+    // pattern takes the name `cv` was given.
+    const routes = surface => new RegExp(`cv\\((\\w+)\\);gs\\(\\1,"${surface}"`).test(readFileSync(resolve(dir, 'dist/.gen/app.js'), 'utf8'));
+    expect([r.status, routes('repel')], r.stderr).toEqual([0, true]);
     writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    column\n      canvas surface=repel(1) width=10 height=10\n      canvas surface=spark(1) width=10 height=10\n');
     r = build();
     expect(r.status, r.stderr).toBe(0);
-    expect(readFileSync(resolve(dir, 'dist/.gen/app.js'), 'utf8')).toMatch(/gs\(e\d+,"spark"/);
+    expect([routes('repel'), routes('spark')]).toEqual([true, true]);
     expect(readFileSync(resolve(dir, 'dist/.gen/main.js'), 'utf8')).toContain('gpuModules: {"world":["spark"]}');
     const shipped = readdirSync(resolve(dir, 'dist'));
     expect(shipped).toContain('gpu-glue.js');
