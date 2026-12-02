@@ -61,7 +61,7 @@ package final class DialogSheet {
     /// header they show (LLP 1141.004 D6). Nil for any other dialog's.
     package let chrome: (any SheetChrome)?
     /// The page's window, or the sheet this one stands on.
-    private(set) weak var over: NSWindow?
+    fileprivate(set) weak var over: NSWindow?
     var begun = false
     /// The author's `::backdrop` colour laid over the window it is a sheet
     /// on (LLP 1035.001 D11); nil where none is written, as AppKit lays none.
@@ -221,7 +221,8 @@ extension Presenter {
     /// rest inert (LLP 1123 D2).
     package var openTopLayer: TopLayerGeometry {
         navigation.stackSplit.samplePlacement()
-        let sheets = dialogs.presented, popovers = menus.presented
+        let sheets = dialogs.presented
+        let popovers = menus.entries.filter { $0.menu == nil && !$0.waitingForSheet }.map(\.popover)
         func depth(_ view: NodeView) -> Int {
             if view.window !== viewport.window {
                 let front = viewport.subviews.count
@@ -237,6 +238,8 @@ extension Presenter {
         // in by its own frame (LLP 1123 D2); one in the page by its block
         // too, the viewport's (stage 14 B), or else its border box
         func shown(_ view: NodeView) -> CGRect {
+            // A prepared sheet keeps the page modal before AppKit places its window.
+            if dialogs.isPreparingSheet(view.window) { return .zero }
             guard blocks.owns(view), let container = view.superview else { return clip.convertAcross(blocks.rects[view.id] ?? view.bounds, from: view) }
             let size = blocks.used[view.id] ?? container.bounds.size
             return clip.convertNativePresentation(CGRect(origin: .zero, size: size), from: container)
@@ -258,6 +261,11 @@ extension Presenter {
 }
 
 extension DialogHost {
+    func isPreparingSheet(_ window: NSWindow?) -> Bool {
+        guard let window = window as? SheetWindow, window.sheetParent == nil else { return false }
+        return entries.contains { $0.sheet?.window === window }
+    }
+
     /// A sheet's maximum: the content area of the window the page is in.
     var maximum: CGSize? {
         guard let window = presenter?.viewport.window else { return nil }
@@ -267,16 +275,12 @@ extension DialogHost {
     /// Make `entry`'s sheet and move the dialog into it, laid out there.
     func prepare(_ entry: Entry, over front: NSWindow) {
         guard let presenter, maximum != nil else { return }
-        // On top of whatever is attached already: AppKit holds a second
-        // sheet on one window back until the first has gone.
-        var over = front
-        while let top = over.attachedSheet { over = top }
         // A dialog whose header the sheet's rows show has the rows a modal route's sheet has; one
         // that paints its own surface is the author's box, its header its own.
         let painted = entry.dialog.wrote("background_color") || entry.dialog.wrote("background_image")
         if !entry.route, !painted { entry.header = presenter.navigation.dialogSheetHeader(entry.dialog) }
         let rows = entry.route || entry.header != nil
-        let sheet = DialogSheet(over: over, size: entry.frame.size, chrome: rows ? presenter.navigation.makeRouteChrome() : nil)
+        let sheet = DialogSheet(over: front, size: entry.frame.size, chrome: rows ? presenter.navigation.makeRouteChrome() : nil)
         sheet.rootEdits.presenter = presenter
         sheet.rootEdits.join(sheet.window)
         sheet.content.pointerTracking = { [weak presenter] in presenter?.trackPointer($0) }
@@ -293,7 +297,15 @@ extension DialogHost {
     /// Attach the sheet. AppKit returns when it has arrived; false when the
     /// dialog closed meanwhile.
     func begin(_ entry: Entry) -> Bool {
-        guard let sheet = entry.sheet, let over = sheet.over, !sheet.begun else { return false }
+        guard entries.contains(where: { $0 === entry }), let sheet = entry.sheet,
+              var over = sheet.over, !sheet.begun else { return false }
+        // An alert may have attached since preparation. AppKit queues a
+        // second sheet on one window, so use the top of the attached chain.
+        while let top = over.attachedSheet { over = top }
+        if sheet.over !== over {
+            sheet.over = over
+            sheet.window.appearanceSource = over
+        }
         sheet.begun = true
         // The focus this host chose is the window's first, or AppKit picks
         // its own first key view as the sheet comes in.
@@ -303,6 +315,9 @@ extension DialogHost {
         over.beginSheet(sheet.window) { _ in }
         guard entries.contains(where: { $0 === entry }) else { return false }
         if let focus, focus.window === sheet.window, focusOwner(sheet.window) !== focus { sheet.window.makeFirstResponder(focus) }
+        // The owner's presenter relation uses sheetParent, which AppKit sets on attachment.
+        sheet.content.laidOut?()
+        if let toolbar = presenter?.toolbar, toolbar.inputsChanged() { toolbar.sync() }
         return true
     }
 
@@ -313,8 +328,10 @@ extension DialogHost {
         let key = sheet.window.isKeyWindow
         sheet.rootEdits.leave(sheet.window)
         sheet.paintDim(nil, shown: false)
-        if let over, over.sheets.contains(sheet.window) { over.endSheet(sheet.window) }
-        sheet.window.orderOut(nil)
+        if sheet.begun {
+            if let over, over.sheets.contains(sheet.window) { over.endSheet(sheet.window) }
+            sheet.window.orderOut(nil)
+        }
         if sheet.chrome != nil { presenter?.navigation.releaseRouteSheet(entry) }
         if live(dialog) { dialog.frame = entry.frame }
         presenter?.blocks.release(dialog)

@@ -165,11 +165,12 @@ package final class DialogHost {
         presenter.shortcuts.sync()
         // The focus is in the sheet before it shows: it arrives with it.
         enterFocus()
-        // AppKit brings the sheet in before `begin` returns, and the main
-        // queue turns meanwhile: the dialog may have closed in it. A default
-        // button arrives without its key equivalent (`DefaultButtonSheetMacTests`
-        // holds that it has one), so it is given again.
-        if entry.sheet != nil, begin(entry) { syncDefaultButton() }
+        if let sheet = entry.sheet {
+            presenter.afterSheetBatch(over: sheet.over) { [weak self, weak entry] in
+                // AppKit takes the default button's key equivalent during arrival.
+                if let self, let entry, self.begin(entry) { self.syncDefaultButton() }
+            }
+        }
     }
     package func close(_ dialog: NodeView, restoreFocus: Bool = true, notify: Bool = true) {
         if presenter?.alerts.close(dialog) == true { return }

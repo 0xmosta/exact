@@ -830,6 +830,9 @@ package final class Presenter {
         collections.endBatch()
         return true
     }
+    static func beginBatchTransaction() { CATransaction.begin() }
+    static func commitBatchTransaction() { CATransaction.commit() }
+
     func apply(_ batch: Batch) {
         NodeView.scrollLayoutEpoch &+= 1
         defer { NodeView.scrollLayoutEpoch &+= 1 }

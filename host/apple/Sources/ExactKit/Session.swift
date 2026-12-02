@@ -1140,7 +1140,7 @@ public final class ExactSession {
             drained = true; insideApply = false
             if !landing, !pending.isEmpty { landFill() }
             runWaitingWork()
-            if transaction { CATransaction.commit() }
+            if transaction { Presenter.commitBatchTransaction() }
         }
         defer { drain() }
         #if os(iOS) || os(tvOS)
@@ -1157,7 +1157,7 @@ public final class ExactSession {
             // A slice it landed staged: this batch, made after that slice, passes or waits (LLP 1072 T13).
             guard stage === plan else { return apply(batch, barrier: barrier, onLanded: landed, onDropped: dropped) }
         }
-        if entering { CATransaction.begin(); transaction = true }
+        if entering { Presenter.beginBatchTransaction(); transaction = true }
         let outputs = SessionBatchOps(batch.ops)
         if let revision = outputs.routers.last?.payload["revision"] as? String, let count = UInt64(revision) {
             routerRevision = count

@@ -1034,12 +1034,49 @@ package final class Presenter {
         if !order.isEmpty { onIntrinsic?(order.map { ($0, latest[$0]!) }) }
     }
 
+    // Both session and presenter applies can nest on the main thread.
+    private static var batchTransactionDepth = 0
+    private static var sheetBegins: [() -> Void] = []
+    private static var beginningSheets = false
+
+    static func beginBatchTransaction() {
+        CATransaction.begin()
+        batchTransactionDepth += 1
+    }
+
+    static func commitBatchTransaction() {
+        CATransaction.commit()
+        batchTransactionDepth -= 1
+        beginReadySheets()
+    }
+
+    private static func beginReadySheets() {
+        guard batchTransactionDepth == 0, !beginningSheets, !sheetBegins.isEmpty else { return }
+        beginningSheets = true
+        defer { beginningSheets = false }
+        // beginSheet turns the main queue. A reentrant batch can add to this queue.
+        while !sheetBegins.isEmpty { sheetBegins.removeFirst()() }
+    }
+
+    // AppKit animates inside beginSheet. On macOS 27.2.1 the window server
+    // held a sheet ordered in during a transaction for the whole 0.27 s call.
+    func afterSheetBatch(over window: NSWindow?, _ work: @escaping () -> Void) {
+        let enqueue = {
+            Self.sheetBegins.append(work)
+            Self.beginReadySheets()
+        }
+        if let session, Self.batchTransactionDepth > 0 || dialogs.isPreparingSheet(window) {
+            // The block's size report waits on the batch and can wait through an owner landing.
+            session.whenIdle(bound: true) { [weak session] in session?.afterApplying(enqueue) }
+        } else { enqueue() }
+    }
+
     func apply(_ batch: Batch) {
         let pressChanged = pressPaintChanges(batch)
         // Keep the surface's explicit transactions inside the batch: a top-level
         // commit can submit its size before the following sibling transforms.
-        CATransaction.begin()
-        defer { CATransaction.commit() }
+        Self.beginBatchTransaction()
+        defer { Self.commitBatchTransaction() }
         session?.fieldChrome.presented(batch.layoutProvisional)
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); toolbar.languageApplied(batch); applyWakeLock(batch); applyOrientationLock(batch) }

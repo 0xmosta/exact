@@ -206,14 +206,24 @@ package final class AlertHost {
         if source == nil { menus.reset() }
         presented = owner
         presenter.popoverEvents.changed(pop, open: true)
+        if presenter.dialogs.isPreparingSheet(window) {
+            presenter.afterSheetBatch(over: window) { [weak self, weak owner] in
+                guard let self, let owner else { return }
+                self.begin(owner)
+            }
+        } else { begin(owner) }
+        return true
+    }
+
+    private func begin(_ owner: Presented) {
+        guard presented === owner, let window = owner.window else { return }
         owner.alert.beginSheetModal(for: window) { [weak self, owner] response in
             // Off the window now, before the press's batch (Apple's own
             // advice for work in this handler).
             owner.alert.window.orderOut(nil)
             self?.ended(owner, response)
         }
-        presenter.shortcuts.sync()
-        return true
+        presenter?.shortcuts.sync()
     }
 
     /// The sheet ended. A button of it presses its authored button on the

@@ -48,6 +48,7 @@ package final class MenuHost: NSObject {
         var menu: NSMenu?
         /// AppKit's popover, while one shows it (PopoversMac.swift).
         var native: NativePopover?
+        var waitingForSheet = false
         var hasFallbacks: Bool
         var focusedItem: NSMenuItem?
         var tracking = false
@@ -363,8 +364,26 @@ package final class MenuHost: NSObject {
         }
         entries.append(entry)
         // A menu's shape under the driver stays the painted menu it was.
-        let windowed = wantsWindow(pop)
+        entry.waitingForSheet = presenter.dialogs.isPreparingSheet(window) && (entry.menu != nil || source != nil && wantsWindow(pop))
         presenter.popoverEvents.changed(pop, open: true)
+        if entry.waitingForSheet {
+            // AppKit needs the anchor's window on screen before it can show a popover.
+            presenter.afterSheetBatch(over: window) { [weak self, weak entry, weak window] in
+                guard let self, let entry, self.entries.contains(where: { $0 === entry }) else { return }
+                guard let window, let source = entry.source, source.window === window, self.presenter?.hosts(window) == true else {
+                    self.close(entry.popover, restoreFocus: false)
+                    return
+                }
+                entry.waitingForSheet = false
+                entry.hasFallbacks = entry.popover.style["position_try_fallbacks"] != nil
+                self.showPresentation(entry, from: source, in: window)
+            }
+        } else { showPresentation(entry, from: source, in: window) }
+    }
+
+    private func showPresentation(_ entry: Entry, from source: NodeView?, in window: NSWindow) {
+        guard let presenter else { return }
+        let pop = entry.popover
         if let menu = entry.menu {
             // Leave native tracking until the click and its app batch finish.
             RunLoop.main.perform(inModes: [.common]) { [weak self, weak source, weak entry] in
@@ -387,7 +406,7 @@ package final class MenuHost: NSObject {
                 }
                 if let owner = entry.confirmation { DispatchQueue.main.async { owner.finished = true } }
             }
-        } else if windowed, let source, present(entry, from: source, in: window) {
+        } else if wantsWindow(pop), let source, present(entry, from: source, in: window) {
             refresh()
         } else {
             paint(entry, in: window)
@@ -482,7 +501,7 @@ package final class MenuHost: NSObject {
         guard let index = entries.firstIndex(where: { $0.popover === pop }) else { return }
         // AppKit's popover held the keyboard in its own window, and the
         // window under it kept its first responder: nothing to give back.
-        let entry = entries[index], window = entry.native == nil ? presenter?.viewport.window : nil
+        let entry = entries[index], window = entry.native == nil && !entry.waitingForSheet ? presenter?.viewport.window : nil
         let hadFocus = window.flatMap(focusOwner).map { contains(pop, $0) } ?? false
         // Opened by VO-Space, which moves no focus, and closed with the focus
         // where it was: VoiceOver goes back to the trigger it pressed, as
@@ -520,7 +539,7 @@ package final class MenuHost: NSObject {
         if let native = entry.native {
             dismiss(native)
             refresh()
-        } else if entry.menu == nil {
+        } else if entry.menu == nil, !entry.waitingForSheet {
             restore(entry)
             refresh()
         }
@@ -576,7 +595,7 @@ package final class MenuHost: NSObject {
                   entry.menu == nil || (entry.confirmation.map(valid) ?? isMenuShaped(entry.popover))
             else { close(entry.popover); continue }
             if entry.menu != nil { rejectActiveMenuProperties(in: entry.popover) }
-            syncPresentation(entry)
+            if !entry.waitingForSheet { syncPresentation(entry) }
             entry.native?.repoint()
         }
         revalidate()
@@ -590,6 +609,7 @@ package final class MenuHost: NSObject {
         popovers = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
         for pop in current {
             let hidden = (!owns(pop) && !presenter.dialogs.owns(pop)) || pop.style["display"]?.string == "none"
+                || entries.contains { $0.popover === pop && $0.waitingForSheet }
             if pop.isHidden != hidden { pop.isHidden = hidden; changed = true }
         }
         if changed { refresh() }
@@ -601,7 +621,7 @@ package final class MenuHost: NSObject {
         // they opened: a layer moved to a new owner (a split ending), or a
         // route mounted after it in the pane, is put back on top, and ranked
         // among its owner's (its depth was its old owner's).
-        let painted = entries.filter { $0.menu == nil && $0.native == nil }
+        let painted = entries.filter { $0.menu == nil && $0.native == nil && !$0.waitingForSheet }
         // One opened with no invoker (`showPopover(id)`) stays where it is.
         let owner = { (e: Entry) in self.layerHost(e, in: e.source?.window ?? e.layer.window) ?? e.layer.superview }
         for entry in painted {
