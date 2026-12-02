@@ -397,7 +397,7 @@ pub trait Backend {
     /// The frame's pixels.
     fn finish(&mut self) -> Result<Pixmap, String>;
     /// Rotate a retained GPU target before readback, when this backend supports it.
-    /// Other backends return pixels for the output's GPU blit.
+    /// The output turns another backend's finished pixels.
     fn finish_rotated(&mut self, _rotation: exact_ink::Rotation) -> Option<Result<Pixmap, String>> {
         None
     }

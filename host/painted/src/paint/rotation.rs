@@ -1,27 +1,12 @@
 //! Rotate the completed output, leaving paint geometry in logical coordinates.
 use super::*;
-#[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
-use exact_ink::device::{Device, TextureDesc};
-#[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
-use exact_ink::instance::TextureId;
 use exact_ink::Rotation;
-#[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
-use exact_ink::Wgpu;
 
 #[derive(Default)]
 pub(crate) struct Output {
     pub rotation: Rotation,
     #[cfg(target_os = "linux")]
     scanout: Option<(wgpu::TextureView, Rotation)>,
-    #[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
-    fallback: Option<Pixels>,
-}
-
-#[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
-struct Pixels {
-    device: Wgpu,
-    source: TextureId,
-    target: TextureId,
 }
 
 impl Output {
@@ -63,61 +48,38 @@ impl Output {
         self.rotate(&pixels).map(Some)
     }
 
-    #[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
-    fn rotate(&mut self, pixels: &Pixmap) -> Result<Pixmap, String> {
-        let size = [pixels.width(), pixels.height()];
-        let rotated = self.rotation.size(size);
-        let result = (|| {
-            if self.fallback.is_none() {
-                let mut device = Wgpu::new()?;
-                let source = device.create_texture(TextureDesc::rgba(size[0], size[1]))?;
-                let target = device.create_target(rotated[0], rotated[1])?;
-                self.fallback = Some(Pixels {
-                    device,
-                    source,
-                    target,
-                });
-            }
-            let p = self.fallback.as_mut().unwrap();
-            p.source = p.device.resize_target(p.source, size[0], size[1])?;
-            p.target = p.device.resize_target(p.target, rotated[0], rotated[1])?;
-            p.device
-                .upload_texture(p.source, [0, 0], size, pixels.data())?;
-            self.rotation
-                .blit(&mut p.device, p.source, size, p.target)?;
-            p.device.readback(p.target)
-        })()
-        .map_err(|e: exact_ink::device::Error| e.to_string())?;
-        Pixmap::from_vec(
-            result,
-            tiny_skia::IntSize::from_wh(rotated[0], rotated[1]).unwrap(),
-        )
-        .ok_or_else(|| "invalid rotated pixels".into())
-    }
-    #[cfg(any(windows, target_os = "android"))]
-    fn rotate(&mut self, pixels: &Pixmap) -> Result<Pixmap, String> {
-        // Ink rotates on its own device before readback; Android's Canvas host never opens wgpu.
-        let size = [pixels.width(), pixels.height()];
-        let [width, height] = self.rotation.size(size);
-        let [a, b, c, d, tx, ty] = self.rotation.affine(size);
+    /// A quarter turn copies whole pixels, so it resamples nothing and opens no GPU device.
+    fn rotate(&self, pixels: &Pixmap) -> Result<Pixmap, String> {
+        let (w, h) = (pixels.width() as usize, pixels.height() as usize);
+        let [width, height] = self.rotation.size([pixels.width(), pixels.height()]);
         let mut output = Pixmap::new(width, height).ok_or("invalid rotated pixels")?;
-        output.draw_pixmap(
-            0,
-            0,
-            pixels.as_ref(),
-            &tiny_skia::PixmapPaint {
-                blend_mode: tiny_skia::BlendMode::Source,
-                ..Default::default()
-            },
-            tiny_skia::Transform::from_row(a, b, c, d, tx, ty),
-            None,
-        );
+        let from = pixels.pixels();
+        let to = output.pixels_mut();
+        match self.rotation {
+            Rotation::R0 => to.copy_from_slice(from),
+            Rotation::R180 => {
+                for (to, from) in to.iter_mut().zip(from.iter().rev()) {
+                    *to = *from;
+                }
+            }
+            // A turned row is a logical column: bottom to top at 90; at 270 top to bottom,
+            // last column first.
+            Rotation::R90 => {
+                for (x, row) in to.chunks_exact_mut(h).enumerate() {
+                    for (y, to) in row.iter_mut().rev().enumerate() {
+                        *to = from[y * w + x];
+                    }
+                }
+            }
+            Rotation::R270 => {
+                for (x, row) in to.chunks_exact_mut(h).rev().enumerate() {
+                    for (y, to) in row.iter_mut().enumerate() {
+                        *to = from[y * w + x];
+                    }
+                }
+            }
+        }
         Ok(output)
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn rotate(&mut self, _: &Pixmap) -> Result<Pixmap, String> {
-        Err("panel rotation requires a native GPU device".into())
     }
 }
 
@@ -138,7 +100,8 @@ impl<D: exact_runner::DataSource> crate::presenter::Presenter<D> {
     pub(crate) fn set_output_rotation(&mut self, rotation: Rotation) {
         self.brush.output = Output {
             rotation,
-            ..Default::default()
+            #[cfg(target_os = "linux")]
+            scanout: None,
         };
         self.repaint();
     }
@@ -227,10 +190,6 @@ mod tests {
                     assert_eq!(reply["w"], rw as f32 / scale);
                     assert_eq!(reply["h"], rh as f32 / scale);
                     assert_eq!(reply["rotation"], degrees);
-                    #[cfg(not(any(windows, target_os = "android", target_arch = "wasm32")))]
-                    if matches!(choice, PainterChoice::Ink) {
-                        assert!(p.brush.output.fallback.is_none());
-                    }
                 }
             }
         }

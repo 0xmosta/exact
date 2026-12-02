@@ -181,8 +181,9 @@ Settings portal. A change updates the window decorations and the app’s
 On Linux KMS, `EXACT_ROTATE=0|90|180|270` turns the completed image clockwise.
 Without it, the connector's `panel orientation` property chooses the angle; an
 absent property means 0. At 90 or 270 degrees layout uses the swapped mode size.
-The GPU rotates the image before display. Absolute evdev and VNC coordinates use
-the inverse transform; relative mouse movement and scrolling keep the user's axes.
+Ink turns the image on its GPU device; another painter's finished pixels are turned
+on the CPU, so rotation needs no GPU. Absolute evdev and VNC coordinates use the
+inverse transform; relative mouse movement and scrolling keep the user's axes.
 Agent screenshots show the rotated framebuffer, at the panel mode's size. Their
 replies give that image's point dimensions and clockwise `rotation` in degrees;
 comparison maps layout boxes onto those axes. Agent layout and target coordinates
