@@ -133,7 +133,7 @@ pub use exact_canvas;
 pub use exact_plan::{Items, Str, Value};
 pub use format::formatting;
 pub use head::Head;
-pub use instance::{DocNode, DocTree, DocTreeError, ListLinks, SurfaceUpdate, LISTS};
+pub use instance::{Anchors, DocNode, DocTree, DocTreeError, ListLinks, SurfaceUpdate, LISTS};
 pub use list_api::{set_bootstrap_extent, set_lead_scale};
 pub use list_api::{
     Align, AnchorCorrection, CollectionFeedback, CollectionFill, CollectionFixed, CollectionRow,

@@ -1,5 +1,5 @@
 // A served document is the runtime's own form, so adopting it writes nothing to it (LLP 1048.000 D6), as
-// `host/web/tests/document.test.mjs` checks for the wasm host. `LEFT` lists what each renderer still leaves.
+// `host/web/tests/document.test.mjs` checks for the wasm host.
 import { beforeAll, expect } from 'bun:test';
 import { resolve } from 'node:path';
 import { need } from '../../scripts/coverage.mjs';
@@ -9,8 +9,8 @@ import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
 const chromeTest = need('chrome', chromium().unavailable);
 beforeAll(warmRustRenderer, 1_800_000);
 
-// Every kind of write the renderers once left for adoption: region and row anchors, a static class
-// beside bound rows, a paint summary, a bound `autofocus`, state looks and an authored `opacity`.
+// What adoption would otherwise write: region and row anchors, a static class beside bound rows, a paint summary,
+// a bound `autofocus`, state looks and an authored `opacity`.
 const SOURCE = `routes nav
   home "/" render=build activate=idle
 
@@ -78,17 +78,13 @@ function watch() {
   });
 }
 
-// What each renderer's page gives without the runtime and still leaves for it (expo/exact#2645): the field the
-// served page focuses, and adoption's writes.
-const LEFT = {
-  js: ['field', { '+<!---->': 10 }],
-  rust: ['field', { '+<!---->': 10 }],
-};
-
-for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes only what is listed`, async () => {
+for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
   await renderedPages(SOURCE, async (_, html, dist) => {
+    // `anchored` false serves the page as a build that served no region anchors wrote it.
+    let anchored = true;
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
       const path = new URL(req.url).pathname;
+      if (path === '/' && !anchored) return new Response(html('').replaceAll('<!---->', ''), { headers: { 'content-type': 'text/html' } });
       return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
     } });
     const browser = await suiteBrowser();
@@ -97,16 +93,24 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
       // The served field takes the focus with no runtime to give it.
       const still = await browser.newPage({ viewport: { width: 390, height: 600 }, javaScriptEnabled: false });
       await still.goto(server.url.href);
-      expect([how, await still.evaluate(focused)]).toEqual([how, LEFT[how][0]]);
+      expect([how, await still.evaluate(focused)]).toEqual([how, 'field']);
       await still.close();
-      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
-      await page.addInitScript(watch);
-      await page.goto(server.url.href);
-      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
-      // Two frames: the commit's paint decisions and after-updates have run.
-      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      const seen = await page.evaluate(() => ({ startedBefore: __startedBefore, writes: __writes }));
-      expect([how, seen, await page.evaluate(focused)]).toEqual([how, { startedBefore: false, writes: LEFT[how][1] }, 'field']);
+      // The page once adopted, having written only the `made` region anchors it was served without.
+      const adopted = async made => {
+        anchored = !made;
+        const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+        await page.addInitScript(watch);
+        await page.goto(server.url.href);
+        await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+        // Two frames: the commit's paint decisions and after-updates have run.
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const seen = await page.evaluate(() => ({ startedBefore: __startedBefore, writes: __writes }));
+        const writes = made ? { '+<!---->': made } : {};
+        expect([how, made, seen, await page.evaluate(focused)]).toEqual([how, made, { startedBefore: false, writes }, 'field']);
+        return page;
+      };
+      await (await adopted(10)).close();
+      const page = await adopted(0);
       // The pointer mark is on the page before its first element, and only a change between a finger and any other
       // pointer writes it: a finger's lift, which also shows the input piece has loaded, then a mouse, and no pen.
       const cdp = await page.context().newCDPSession(page), at = { x: 380, y: 590 };

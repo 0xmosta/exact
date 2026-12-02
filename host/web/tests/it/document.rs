@@ -430,6 +430,60 @@ component App
     assert!(!document(src).contains("autofocus"), "{}", document(src));
 }
 
+/// The JavaScript runtime's document carries the anchors that runtime keeps (mount.js `range`, `each`): around the
+/// nodes of an `if`, a `match` and a `for`, and around a row of anything but one element. The wasm glue's document
+/// has none.
+#[test]
+fn a_javascript_document_carries_its_region_anchors() {
+    let src = r#"
+component App
+  state shown = true
+  state hidden = false
+  state picked = some("a")
+  state rows = ["a", "b"]
+  view
+    column
+      if shown
+        column
+          if hidden
+            text "never"
+          text "first"
+          match picked
+            case some(p)
+              text p
+            case none
+              text "none"
+          for r in rows key=r
+            text r
+            text "after"
+          for r in rows key=r
+            text r
+"#;
+    let host = host(src, Says(""), "/");
+    let tables = exact_web::document::NodeTables::default();
+    let js = exact_web::document::project_for_js_with(host.runner(), Some(&tables)).unwrap();
+    // Each element as `e`, each anchor as `c`.
+    let mut shape = String::new();
+    let mut rest = js.root.as_str();
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at..];
+        match rest.as_bytes()[1] {
+            b'!' => shape.push('c'),
+            b'/' => shape.push(')'),
+            _ => shape.push_str("e("),
+        }
+        rest = &rest[1..];
+    }
+    assert_eq!(
+        shape,
+        // The outer `if`; the empty one; the `match`; the two-element rows in their list; the one-element rows.
+        "e(ce(cc e() ce()c c ce()e()c ce()e()c c c e()e() c)c)".replace(' ', ""),
+        "{}",
+        js.root
+    );
+    assert!(!document(src).contains("<!--"), "{}", document(src));
+}
+
 #[test]
 fn properties_become_the_attributes_and_text_the_glue_gives_them() {
     let src = r#"

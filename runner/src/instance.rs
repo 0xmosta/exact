@@ -12,6 +12,7 @@
 //! preserves its views across reorders.
 
 /// Variable-height viewport collections and their portable host feedback seam.
+mod anchors;
 mod bound;
 mod children;
 pub mod collection;
@@ -41,6 +42,7 @@ use trapped::Evaluated;
 
 use crate::bridge;
 use crate::vm::{self, Env, Frame, RowSlots, Trap};
+pub use anchors::Anchors;
 use children::{update_all, Children};
 use deps::{Bits, Reads, Seen};
 pub(crate) use deps::{Deps, Reads as DepReads};

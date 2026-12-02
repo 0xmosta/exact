@@ -111,7 +111,8 @@ pub(super) fn navigate(addr: std::net::SocketAddr, target: &str) -> (String, Opt
         let text = String::from_utf8_lossy(&bytes);
         if boot.is_none() {
             if let Some(at) = text.find("data-boot=\"\"") {
-                if text[at..].contains("Loading cards</div></div></div>") {
+                // The placeholder, then the anchors of its `if` and of the empty `for`.
+                if text[at..].contains("Loading cards</div><!----><!----><!----></div></div>") {
                     boot = Some(started.elapsed());
                 }
             }

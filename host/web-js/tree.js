@@ -135,9 +135,15 @@ function adopt(p, tag, cls, attrs) {
   Paint?.list(e);
   return e;
 }
+// A region's anchor while adopting: the served comment at the cursor, or one made there for a page served without.
 export function mark(p) {
+  const n = at(p);
+  if (n?.nodeType === 8) {
+    p.$n = n.nextSibling;
+    return n;
+  }
   const c = document.createComment('');
-  p.insertBefore(c, at(p));
+  p.insertBefore(c, n);
   return c;
 }
 // Present means true: a bound `autofocus` false is no attribute (rows.rs writes the static one so).

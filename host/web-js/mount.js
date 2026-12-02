@@ -335,11 +335,14 @@ export function each(p, list, key, row, pure, _region, sh) {
           } else {
             const next = at(p),
               last = next ? next.previousSibling : p.lastChild;
+            // A served row of anything but one element begins at its own anchor.
+            const served = next?.nodeType === 8 ? mark(p) : null;
             r.s = scope(() => row(p, r.item, r.index, r.k), own);
             // A row of one element is that element, as a fresh build keeps it
             // (a region at its top would have put its own anchors beside it).
             const first = last ? last.nextSibling : p.firstChild;
-            if (first && first.nodeType === 1 && first.nextSibling === at(p)) r.start = r.end = first;
+            if (served) [r.start, r.end] = [served, mark(p)];
+            else if (first && first.nodeType === 1 && first.nextSibling === at(p)) r.start = r.end = first;
             else {
               r.start = document.createComment('');
               p.insertBefore(r.start, first ?? at(p));

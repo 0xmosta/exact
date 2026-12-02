@@ -82,6 +82,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
                 sink: None,
                 prioritize_image: true,
                 tables,
+                anchors: None,
             };
             let Ok((document, _)) = project_tree(&tree, runner, writing) else {
                 return;
@@ -229,6 +230,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
                 sink: Some(&mut sink),
                 prioritize_image: true,
                 tables,
+                anchors: None,
             },
         )
     };

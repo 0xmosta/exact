@@ -249,6 +249,8 @@ pub struct Writing<'w> {
     pub prioritize_image: bool,
     /// Build-time `data-exact-media` and media asset hash tables for JS-runtime pages.
     pub tables: Option<&'w NodeTables>,
+    /// The JavaScript runtime's region anchors, written as the empty comments that runtime keeps there.
+    pub anchors: Option<exact_runner::Anchors>,
 }
 
 /// How an inline style is written in the runtime's form ([`Writing::style`]).
@@ -279,6 +281,8 @@ pub fn project_tree<D: DataSource>(
             .is_some_and(|site| exact_runner::rows::repeated(runner.plan(), site))
     };
     let site_of = |id: ViewId| tree.node(id).and_then(|n| n.site);
+    let anchors = writing.tables.map(|_| runner.anchors());
+    let writing = Writing { anchors, ..writing };
     let (out, keyframes, scroll_document, _, sent, hero_image, controls) = write(
         tree,
         tree.roots(),
@@ -396,6 +400,7 @@ fn walk<D: DataSource>(
         Writing {
             prioritize_image: !bare,
             tables,
+            anchors: tables.map(|_| runner.anchors()),
             ..Default::default()
         },
     )?;
@@ -478,6 +483,7 @@ fn write<S: Source>(
         css: std::collections::HashMap::new(),
         style: writing.style,
         tables: writing.tables,
+        anchors: writing.anchors,
         sink: writing.sink,
         sent: 0,
         controls: Vec::new(),
@@ -731,6 +737,8 @@ struct Walk<'r, 'w, S: Source> {
     style: Option<StyleRewrite<'w>>,
     /// [`Writing::tables`].
     tables: Option<&'w NodeTables>,
+    /// [`Writing::anchors`].
+    anchors: Option<exact_runner::Anchors>,
     /// [`Writing::sink`], and how much of `out` it has been handed.
     sink: Option<&'w mut dyn FnMut(&str)>,
     sent: usize,
@@ -1133,6 +1141,7 @@ impl<S: Source> Walk<'_, '_, S> {
         let list = node.node_type == exact_kernel::NodeType::List
             && node.props.bool(PropId::Virtualized) != Some(true);
         for child in children.iter().copied() {
+            self.anchor(|anchors| anchors.before(child));
             let item = if list {
                 src.facts(child)
                     .filter(|c| !c.node_type.is_metadata())
@@ -1172,6 +1181,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 self.out.push_str("</div>");
             }
         }
+        self.anchor(|anchors| anchors.after(id));
         if let Some(outer) = outer {
             self.select = outer;
         }
@@ -1184,6 +1194,12 @@ impl<S: Source> Walk<'_, '_, S> {
         self.out.push('>');
         self.stream();
         Ok(())
+    }
+
+    /// The region anchors at one place among a parent's children ([`Writing::anchors`]).
+    fn anchor(&mut self, count: impl Fn(&exact_runner::Anchors) -> u32) {
+        let count = self.anchors.as_ref().map_or(0, count);
+        (0..count).for_each(|_| self.out.push_str("<!---->"));
     }
 
     /// Hand the sink what has been written since, once it is a chunk.

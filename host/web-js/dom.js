@@ -75,7 +75,8 @@ class Node {
   addEventListener() {} removeEventListener() {} dispatchEvent() {}
 }
 class Text extends Node { constructor(t) { super(3); this.data = String(t); } get textContent() { return this.data; } html() { return esc(this.data); } }
-class Comment extends Node { constructor() { super(8); } get textContent() { return ''; } html() { return ''; } }
+// A comment is a region's anchor (mount.js `range`): served, so adopting the page makes none.
+class Comment extends Node { constructor() { super(8); } get textContent() { return ''; } html() { return '<!---->'; } }
 class Fragment extends Node { constructor() { super(11); } }
 // CSS Animations 1 §4.2: extract the `animation-name` list from an `animation` shorthand.
 const ANIM_TIMING = new Set(['ease', 'linear', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end']);

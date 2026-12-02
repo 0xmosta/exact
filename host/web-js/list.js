@@ -1258,14 +1258,14 @@ export function vl(el, subject, key, row, o) {
     for (const n of el.children) { const k = n.getAttribute("data-listitemkey"); if (k !== null && n.getAttribute("role") === "listitem") c.served.set(k, n); }
   } else while (el.firstChild) el.firstChild.remove();
   if (o.fixed) {
-    const a = document.createComment(''), b = document.createComment('');
-    o.fixed[0](el);
+    let a, b; o.fixed[0](el);
     if (adopting()) {
-      let at = el.$n === undefined ? el.firstChild : el.$n;
-      el.insertBefore(a, at);
+      // Each anchor is the served comment where it goes, or one made there for a page served without.
+      const anchor = at => at?.nodeType === 8 ? [at, at.nextSibling] : [el.insertBefore(document.createComment(''), at), at];
+      let at; [a, at] = anchor(el.$n === undefined ? el.firstChild : el.$n);
       while (at && (at.hasAttribute?.('data-listitemkey') || at.hasAttribute?.('data-exact-list-spacer'))) at = at.nextSibling;
-      el.insertBefore(b, at); el.$n = at;
-    } else el.append(a, b);
+      [b, at] = anchor(at); el.$n = at;
+    } else el.append(a = document.createComment(''), b = document.createComment(''));
     o.fixed[1](el); c.fixed = { a, b, views: [reserveViewId(), reserveViewId()] };
   }
   el.$n = null;
