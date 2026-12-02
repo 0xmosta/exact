@@ -7,8 +7,10 @@ import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbo
 // dynamic source names a role from `table`, the plan's own strings that are
 // roles, or, for one its data names (ledger diary F10), from every role,
 // loaded once (`symbol-roles.js`, the build's). Imported by an app's module
-// only when its plan draws a symbol or a tinted raster, binds an image's
-// source, or names an `app:/` file (below).
+// only when its plan draws a symbol or a tinted raster or names an `app:/`
+// file (below), or binds an image's source and can name a symbol or a file
+// itself; a plan that only binds sources loads it when data first names one
+// (image-source.js).
 import { After, PropHooks, Hooks, inflight, journal, clock, data, onEnd, onMount } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 
@@ -214,7 +216,7 @@ const sheet = () => { if (!Styled) { Styled = true; document.head.append(Object.
 /** What this module does once for a page whatever its state, its sheet and the tint-rule scan: the entry runs it in a
  * task before the first render's (build.mjs). */
 export const prepare = () => { sheet(); tints(); };
-/** `table`: role → [path, filled], for sources a binding names. */
+/** `table`: role → [path, filled], for sources a binding names. Answers the refresh of every image it keeps. */
 export function symbols(table) {
   Table = table;
   AppURLs.clear();
@@ -234,9 +236,13 @@ export function symbols(table) {
     if (e.localName === "img" && v?.startsWith("data:") && v.length > DATA_LIMIT) { journal.push(`t=${clock.now} image refused: a data: source is over ${DATA_LIMIT} bytes`); e.removeAttribute("src"); return true; }
     if (e.localName !== "img" || !v?.startsWith("symbol:")) { template(e, v); return false; }
     template(e, null);
-    if (!Object.hasOwn(Table, v.slice(7)) && !loads.All && !v.startsWith("symbol:icon|")) everyRole();
+    const known = Object.hasOwn(Table, v.slice(7)) || v.startsWith("symbol:icon|");
+    if (!known && !loads.All) everyRole();
     e.$unsymbol = () => unsymbol(e);
-    e.setAttribute("data-symbol-source", v); draw(e, v.slice(7));
+    // Until every role is here, a role the table has not got keeps the marks it has for this source: a renderer's,
+    // which drew it from every role.
+    if (!known && !rolesReady && e.getAttribute("data-symbol-source") === v) image(e);
+    else { e.setAttribute("data-symbol-source", v); draw(e, v.slice(7)); }
     // Decorative unless its author named it (`alt`, `aria-label`), as the template writes it.
     if (!e.getAttribute("alt")) e.alt = "";
     return true;
@@ -264,6 +270,7 @@ export function symbols(table) {
       childList: true, subtree: true, characterData: true,
     });
   }
+  return schedule;
 }
 function unsymbol(e) {
   if (!e.hasAttribute?.("data-symbol-source") && !e.hasAttribute?.("data-symbol-path")) return;

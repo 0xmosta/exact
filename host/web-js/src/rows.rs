@@ -88,20 +88,27 @@ impl Em<'_> {
     }
 
     /// Whether image `i` needs symbols.js for a symbol, tint, bound source or
-    /// `app:/` file (`data-app-src`, LLP 1069.002 D7), and whether its source is bound.
-    pub(super) fn image_piece(&self, i: u32, parts: &Parts) -> Option<bool> {
+    /// `app:/` file (`data-app-src`, LLP 1069.002 D7): whether its source is
+    /// bound, and whether it needs the module from the start. A bound source
+    /// alone does not: symbols.js can come when the source first names a
+    /// symbol or a file. One on a picture with a tint does, since its first
+    /// raster is a template (symbols.js `template`).
+    pub(super) fn image_piece(&self, i: u32, parts: &Parts) -> Option<(bool, bool)> {
         let plan = self.plan;
         let row = plan.node(NodesId(i));
-        let bound = row.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+        let rows = || row.bindings.iter().map(|b| plan.binding(b));
+        let bound = rows().any(|b| {
             b.kind == BindingKind::Prop
                 && b.id == PropId::ImageSource as u16
                 && style::literal(plan, plan.code(b.expr)).is_none()
         });
+        let tinted = parts.css.contains("--exact-tint:")
+            || rows().any(|b| b.kind == BindingKind::Style && b.id == StyleId::TintColor as u16);
         let src = parts.props.get("src");
         let app = src.is_some_and(|s| s.starts_with("app:/"));
         let symbol = parts.props.contains_key("data-symbol-path");
         let tint = parts.props.contains_key("data-exact-tinted");
-        (bound || app || symbol || tint).then_some(bound)
+        (bound || app || symbol || tint).then_some((bound, app || symbol || tint || tinted))
     }
 
     /// @ref LLP 1055.002 — a synced animation: the web host's clocks

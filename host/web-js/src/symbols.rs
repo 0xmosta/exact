@@ -99,6 +99,53 @@ pub(crate) fn table(plan: &Plan, bound: bool) -> String {
     format!("{{{}}}", out.join(","))
 }
 
+/// What the plan's images ask of symbols.js (rows.rs `image_piece`).
+#[derive(Default)]
+pub(crate) struct Use {
+    /// An image has a symbol, a tint, a bound source or an `app:/` file.
+    any: bool,
+    /// An image's source is bound: its roles are then the plan's strings.
+    bound: bool,
+    /// An image needs the module before its source can change.
+    start: bool,
+}
+
+impl Use {
+    /// An image's piece: whether its source is bound, and whether it needs
+    /// the module from the start.
+    pub(crate) fn image(&mut self, piece: Option<(bool, bool)>) {
+        if let Some((bound, start)) = piece {
+            self.any = true;
+            self.bound |= bound;
+            self.start |= start;
+        }
+    }
+
+    /// The module the app imports and its call in the app's body. A plan
+    /// with a symbol, an `app:/` file or a tinted picture, or one whose
+    /// strings or icon tokens can name a symbol or a file, links symbols.js.
+    /// Any other only binds sources that data alone can make one, and links
+    /// image-source.js, which loads symbols.js when data first does.
+    pub(crate) fn link(&self, plan: &Plan) -> Option<(&'static str, String)> {
+        let named = plan.icons.iter().next().is_some()
+            || plan
+                .strings
+                .iter()
+                .any(|s| s.starts_with("symbol:") || s.starts_with("app:/"));
+        match (self.any, self.start || named) {
+            (false, _) => None,
+            (true, true) => Some((
+                "import{symbols as $symbols}from\"./symbols.js\";",
+                format!("$symbols({});", table(plan, self.bound)),
+            )),
+            (true, false) => Some((
+                "import{sources as $sources}from\"./image-source.js\";",
+                "$sources();".into(),
+            )),
+        }
+    }
+}
+
 /// Every role, which symbols.js loads when a bound source names one the
 /// plan's strings don't (`symbol-roles.js`).
 pub(crate) fn every() -> String {
@@ -158,6 +205,38 @@ mod tests {
             "{t}"
         );
         assert!(!t.contains("icon.odd") && !t.contains("evenodd:"), "{t}");
+    }
+
+    /// Which module a plan links for its images: symbols.js where an image
+    /// needs it from the start or the plan can name a symbol or a file,
+    /// image-source.js where only data can, and neither without a piece.
+    #[test]
+    fn a_plan_links_symbols_from_the_start_only_where_it_can_name_one() {
+        const HEAD: &str =
+            "component App\n  state s = \"a\"\n  state on = false\n  view\n    column\n";
+        const SOURCE: &str = "(on ? `assets/${s}.png` : \"assets/a.png\")";
+        let linked = |node: &str| {
+            let plan = contract::compile(&format!("{HEAD}      {node}\n")).unwrap();
+            let js = crate::emit::emit(&plan, false, false).unwrap().js;
+            (
+                js.contains("from\"./symbols.js\";") && js.contains("$symbols({"),
+                js.contains("from\"./image-source.js\";") && js.contains("$sources();"),
+            )
+        };
+        for (node, expected) in [
+            ("image \"assets/a.png\" width=16 height=16".into(), (false, false)),
+            (format!("image {SOURCE} width=16 height=16"), (false, true)),
+            // The plan names a symbol, which the source may be when the page starts.
+            ("image (on ? \"symbol:share\" : \"assets/a.png\") width=16 height=16".into(), (true, false)),
+            (format!("image {SOURCE} width=16 height=16 alt=(on ? \"app:/data/a.png\" : \"\")"), (true, false)),
+            // A bound source on a picture with a tint is a template from its first raster.
+            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=\"#FF0000\""), (true, false)),
+            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=(on ? \"#FF0000\" : \"#00FF00\")"), (true, false)),
+            ("image \"assets/a.png\" width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), (true, false)),
+            ("image \"symbol:share\" width=16 height=16".into(), (true, false)),
+        ] {
+            assert_eq!(linked(&node), expected, "{node}");
+        }
     }
 
     #[test]
