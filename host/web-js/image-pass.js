@@ -1,8 +1,11 @@
 import { symbolPlaceholder, tintPass } from "../web/symbol-geometry.js";
 // The pass over the pictures a page keeps, on the JS target: a tinted raster's template (LLP 1011 §3), and, where
 // symbols.js is on the page, its symbols and `app:/` files. Imported by an app's module whose plan tints a raster and
-// draws no symbol (symbols.rs `Use::link`), and by symbols.js.
-import { After, Hooks, clock, onEnd } from "./rt.js";
+// draws no symbol (symbols.rs `Use::link`), and by symbols.js. The app fills the runtime link through image-link.js
+// before this module runs.
+import { rt } from "./rt-link.js";
+
+const { After, Hooks, clock, onEnd } = rt;
 
 // The commit pass visits symbols, app:/ images and tinted rasters until their
 // scope ends, in place of document-wide queries (LLP 1071.001 A7).

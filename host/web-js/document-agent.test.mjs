@@ -938,9 +938,10 @@ component SplitDocumentAgent
   }
 }, 30000);
 
-// @ref LLP 1075.003 §9.14 — a page rendered ahead holds every tab panel, and the boot that adopts it builds
-// every one over what was rendered, wiring each panel's presses; none waits on that page.
-test('an adopted page builds every tab over the rendered ones', async () => {
+// @ref LLP 1075.003 §9.14, LLP 1038 D5 — a `render=build` page holds every tab panel, an
+// unselected tab's route in it left unbuilt. The boot that adopts it builds every panel over what was rendered, so
+// none waits on that page, and builds that route in the commit that first selects its tab; each tab's presses work.
+test('an adopted page builds every tab panel over the rendered ones, and an unselected tab\'s route when it is first selected', async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/tabs-document-agent-test-'));
   let browser, server;
@@ -978,8 +979,8 @@ component TabsDocument
     const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
     expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
     const html = readFileSync(resolve(dist, 'index.html'), 'utf8');
-    expect(html).toContain('data-testid="bump-a"');
-    expect(html).toContain('data-testid="bump-b"');
+    const rendered = id => html.includes(`data-testid="${id}"`);
+    expect([rendered('bump-a'), rendered('panel-b'), rendered('bump-b'), /\sdata-exact-unbuilt(?=[\s>=])/.test(html)]).toEqual([true, true, false, true]);
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
       const path = new URL(req.url).pathname;
       const file = Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1)));
@@ -989,10 +990,14 @@ component TabsDocument
     browser = await open({ host: 'web', url: server.url.href, size: [420, 900] });
     expect(await browser.carrier.evaluate('exact.journal.some(l => l.endsWith("adopted the document"))')).toBe(true);
     const panels = async () => Object.fromEntries((await browser.tree()).nodes.filter(n => n.props.accessibilityRole === 'tabpanel').map(n => [n.props.testId, !!n.unopened]));
-    expect(await panels()).toEqual({ 'panel-a': false, 'panel-b': false });
+    // The routes still unbuilt, and whether the other tab's button is in the document.
+    const tabB = () => browser.carrier.evaluate('[document.querySelectorAll("[data-exact-unbuilt]").length, !!document.querySelector(\'[data-testid="bump-b"]\')]');
+    expect([await panels(), await tabB()]).toEqual([{ 'panel-a': false, 'panel-b': false }, [1, false]]);
     await browser.tap('bump-a');
-    expect((await browser.state()).slots).toMatchObject({ n: 1 });
+    // A commit that selects no tab builds none.
+    expect([(await browser.state()).slots, await tabB()]).toMatchObject([{ n: 1 }, [1, false]]);
     await browser.tap('tab-b');
+    expect(await tabB()).toEqual([0, true]);
     await browser.tap('bump-b');
     expect((await browser.state()).slots).toMatchObject({ n: 2 });
     expect(await panels()).toEqual({ 'panel-a': false, 'panel-b': false });

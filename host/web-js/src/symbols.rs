@@ -139,7 +139,9 @@ impl Use {
         }
     }
 
-    /// The modules the app imports and their call in the app's body.
+    /// The modules the app imports and their call in the app's body. A link
+    /// module comes first: symbols.js and image-pass.js read the runtime's
+    /// objects off the link as they start (symbols-link.js, image-link.js).
     ///
     /// A plan with an image whose written source is a symbol or an `app:/`
     /// file links symbols.js. One that only binds sources links
@@ -154,6 +156,8 @@ impl Use {
     /// tinted raster's template is image-pass.js's, alone or handed to
     /// image-source.js for the files a bound source names.
     pub(crate) fn link(&self, plan: &Plan) -> Option<(String, String)> {
+        const SYMBOLS_LINK: &str = "import\"./symbols-link.js\";";
+        const PASS_LINK: &str = "import\"./image-link.js\";";
         const SOURCE: &str = "import{sources as $sources}from\"./image-source.js\";export{first}from\"./image-source.js\";";
         const PASS: &str = "import{rasters as $rasters}from\"./image-pass.js\";";
         let whole = |s: &str| named(s) && s != "symbol:" && s != "app:/";
@@ -163,7 +167,7 @@ impl Use {
         match (self.any, self.start, self.bound) {
             (false, ..) => None,
             (true, true, _) => Some((
-                "import{symbols as $symbols}from\"./symbols.js\";".into(),
+                format!("{SYMBOLS_LINK}import{{symbols as $symbols}}from\"./symbols.js\";"),
                 format!("$symbols({});", table(plan, self.bound)),
             )),
             (true, false, true) => {
@@ -174,11 +178,14 @@ impl Use {
                     _ => format!("{rasters},{table}"),
                 };
                 Some((
-                    format!("{SOURCE}{}", if self.tinted { PASS } else { "" }),
+                    format!(
+                        "{SYMBOLS_LINK}{SOURCE}{}",
+                        if self.tinted { PASS } else { "" }
+                    ),
                     format!("$sources({arguments});"),
                 ))
             }
-            (true, false, false) => Some((PASS.into(), format!("{rasters};"))),
+            (true, false, false) => Some((format!("{PASS_LINK}{PASS}"), format!("{rasters};"))),
         }
     }
 }
@@ -250,14 +257,23 @@ mod tests {
         const HEAD: &str =
             "component App\n  state s = \"a\"\n  state on = false\n  view\n    column\n";
         const SOURCE: &str = "(on ? `assets/${s}.png` : \"assets/a.png\")";
-        const MODULES: [&str; 3] = ["symbols", "image-source", "image-pass"];
+        // In the order the app imports them: a link module is first.
+        const MODULES: [&str; 5] = [
+            "symbols-link",
+            "image-link",
+            "symbols",
+            "image-source",
+            "image-pass",
+        ];
         let linked = |node: &str| {
             let plan = contract::compile(&format!("{HEAD}      {node}\n")).unwrap();
             let js = crate::emit::emit(&plan, false, false).unwrap().js;
-            let modules: Vec<&str> = MODULES
+            let mut modules: Vec<(usize, &str)> = MODULES
                 .into_iter()
-                .filter(|m| js.contains(&format!("from\"./{m}.js\";")))
+                .filter_map(|m| Some((js.find(&format!("\"./{m}.js\";"))?, m)))
                 .collect();
+            modules.sort_unstable();
+            let modules: Vec<&str> = modules.into_iter().map(|(_, m)| m).collect();
             let call = ["$symbols(", "$sources(", "$rasters()"]
                 .into_iter()
                 .find_map(|f| js.find(f))
@@ -272,17 +288,17 @@ mod tests {
         let table = format!("{{\"share\":[{share:?},0]}}");
         for (node, modules, call, first) in [
             ("image \"assets/a.png\" width=16 height=16".to_string(), "", String::new(), false),
-            (format!("image {SOURCE} width=16 height=16"), "image-source", "$sources()".into(), true),
+            (format!("image {SOURCE} width=16 height=16"), "symbols-link image-source", "$sources()".into(), true),
             // The plan names a symbol or a file, whose role is in the table.
-            ("image (on ? \"symbol:share\" : \"assets/a.png\") width=16 height=16".into(), "image-source", format!("$sources(null,{table})"), true),
-            (format!("image {SOURCE} width=16 height=16 alt=(on ? \"app:/data/a.png\" : \"\")"), "image-source", "$sources()".into(), true),
-            ("image `symbol:${s}` width=16 height=16".into(), "image-source", "$sources()".into(), true),
+            ("image (on ? \"symbol:share\" : \"assets/a.png\") width=16 height=16".into(), "symbols-link image-source", format!("$sources(null,{table})"), true),
+            (format!("image {SOURCE} width=16 height=16 alt=(on ? \"app:/data/a.png\" : \"\")"), "symbols-link image-source", "$sources()".into(), true),
+            ("image `symbol:${s}` width=16 height=16".into(), "symbols-link image-source", "$sources()".into(), true),
             // A bound source on a picture with a tint is a template from its first raster.
-            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=\"#FF0000\""), "image-source image-pass", "$sources($rasters())".into(), true),
-            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=(on ? \"#FF0000\" : \"#00FF00\")"), "image-source image-pass", "$sources($rasters())".into(), true),
-            ("image (on ? \"symbol:share\" : \"assets/a.png\") width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "image-source image-pass", format!("$sources($rasters(),{table})"), true),
-            ("image \"assets/a.png\" width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "image-pass", "$rasters()".into(), false),
-            ("image \"symbol:share\" width=16 height=16".into(), "symbols", "$symbols({})".into(), false),
+            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=\"#FF0000\""), "symbols-link image-source image-pass", "$sources($rasters())".into(), true),
+            (format!("image {SOURCE} width=16 height=16 -exact-tint-color=(on ? \"#FF0000\" : \"#00FF00\")"), "symbols-link image-source image-pass", "$sources($rasters())".into(), true),
+            ("image (on ? \"symbol:share\" : \"assets/a.png\") width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "symbols-link image-source image-pass", format!("$sources($rasters(),{table})"), true),
+            ("image \"assets/a.png\" width=16 height=16 -exact-tint-color=\"#FF0000\"".into(), "image-link image-pass", "$rasters()".into(), false),
+            ("image \"symbol:share\" width=16 height=16".into(), "symbols-link symbols", "$symbols({})".into(), false),
         ] {
             assert_eq!(linked(&node), (modules.to_string(), call, first), "{node}");
         }

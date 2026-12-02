@@ -767,9 +767,9 @@ if (import.meta.main) {
         // Write no page whose render drew randomness or read the ambient clock (LLP 1048.000 D7, LLP 1069.005 D2, LLP 1195.000 D2.4)
         if (page.drew || page.clocked) {
           failed = true;
-          const why = page.drew && page.clocked ? 'drew randomness and read the ambient clock'
-            : page.drew ? 'drew randomness' : 'read the ambient clock';
-          console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
+          // A draw is LLP 1069.005 D2's to refuse; `Math.random()`, which is one, and the clock are LLP 1195.000 D2.4's.
+          const why = [page.drew && 'drew randomness', page.clocked && 'read the ambient clock'].filter(Boolean).join(' and ');
+          console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (${page.drew ? 'LLP 1069.005 D2, ' : ''}LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
           continue;
         }
         const routeName = pageRoute(p, routes)?.name ?? p.location;

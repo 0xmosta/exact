@@ -4,7 +4,8 @@
 // held to as well. Without the fixture's drag timeline the plan has none, so every name is CSS's own row and no motion
 // piece is needed; the recording itself is of the fixture whole, where the motion piece hands each name that finds a
 // scroll or view timeline to the browser (motion-glue.js `followTimelines`). A browser with no scroll-driven animations
-// (Firefox's) shows each consumer's own values. Build exact-web-js once before running this test (docs/testing.md).
+// (Firefox with them turned off) shows each consumer's own values. Build exact-web-js once before running this test
+// (docs/testing.md).
 import { afterAll, expect } from 'bun:test';
 import { EXE } from '../../scripts/paths.mjs';
 import { spawnSync } from 'node:child_process';
@@ -25,8 +26,8 @@ const noDrag = readFileSync(resolve(fixtures, 'timelines.contract'), 'utf8').rep
 const browsers = new Set();
 afterAll(async () => { for (const b of browsers) await b.close(); });
 
-/** `source` built by this target and opened in `engine`; `close` ends it. */
-async function open(source, engine, ready) {
+/** `source` built by this target and opened in `engine`, launched with `launch`; `close` ends it. */
+async function open(source, engine, ready, launch) {
   mkdirSync(target, { recursive: true });
   const dir = mkdtempSync(resolve(target, 'scroll-timelines-'));
   const style = withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
@@ -42,7 +43,7 @@ async function open(source, engine, ready) {
     const file = bases.map(base => resolve(base, path)).find(existsSync);
     return file ? new Response(Bun.file(file)) : new Response('Not found', { status: 404 });
   } });
-  const browser = await suiteBrowser(engine);
+  const browser = await suiteBrowser(engine, launch);
   browsers.add(browser);
   const context = await browser.newContext({ viewport: { width: 420, height: 900 } });
   const page = await context.newPage();
@@ -363,12 +364,14 @@ engineTest.chromium('drag-timeline motion glue preserves authored pauses, detach
   }
 }, 120000);
 
+// The pinned Firefox runs scroll-driven animations, so the test turns them off by Firefox's own preference.
+const NO_TIMELINES = { firefoxUserPrefs: { 'layout.css.scroll-driven-animations.enabled': false } };
 engineTest.firefox('a browser with no scroll-driven animations shows every consumer its own values', async () => {
   for (const [source, ready, groups] of [
     [noDrag, 'vsub', steps],
     [DYNAMIC, 'c', [{ scroller: 's', axis: 'x', at: [0, 150, 300], read: ['c'], toggle: true }]],
   ]) {
-    const { page, close } = await open(source, 'firefox', ready);
+    const { page, close } = await open(source, 'firefox', ready, NO_TIMELINES);
     try {
       expect(await page.evaluate(() => CSS.supports('animation-timeline', 'scroll()'))).toBe(false);
       const wrong = [];

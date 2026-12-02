@@ -16,7 +16,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 for (const file of ['symbols.js', 'image-pass.js']) writeFileSync(resolve(dir, file), localImports(readFileSync(resolve(import.meta.dir, '../../web-js', file), 'utf8')));
 copyFileSync(resolve(import.meta.dir, '../symbol-geometry.js'), resolve(dir, 'symbol-geometry.js'));
 copyFileSync(resolve(import.meta.dir, '../load-once.js'), resolve(dir, 'load-once.js'));
-writeFileSync(resolve(dir, 'rt.js'), 'export const { After, PropHooks, Hooks, inflight, journal, clock, data, onEnd, onMount } = globalThis.rtStandIn;\n');
+writeFileSync(resolve(dir, 'rt-link.js'), 'export const rt = globalThis.rtStandIn;\n');
 writeFileSync(resolve(dir, 'picker-glue.js'), '');
 const After = [], PropHooks = {}, inflight = { n: 0 };
 globalThis.rtStandIn = { After, PropHooks, Hooks: {}, inflight, journal: [], clock: { now: 0 }, data: { appId: 'com.example' }, onEnd() {}, onMount: f => f() };
@@ -63,6 +63,7 @@ function symbolServer(content, boot) {
     .replace('<div id="exact-root"></div>', `<div id="exact-root">${content}</div>`)
     // Register static images as rt.js does when it adopts a page.
     .replace('<script type="module" src="./glue.js"></script>', `<script type="module">
+      import '/symbols-link.js';
       import { Hooks } from '/rt.js';
       for (const e of document.querySelectorAll('#exact-root img[data-symbol-source]')) Hooks.image(e);
       ${boot}</script>`);

@@ -56,6 +56,7 @@ const { P } = await stagedImport('tree.js');
 const { packagePictures } = await stagedImport('pictures.js');
 const { endFollow } = await stagedImport('follow.js');
 const { media, mediaProp } = await stagedImport('media.js');
+await stagedImport('symbols-link.js');
 const { symbols } = await stagedImport('symbols.js');
 const { imageEvent } = await stagedImport('elements.js');
 const { gsc } = await stagedImport('pieces.js');

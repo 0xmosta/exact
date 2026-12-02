@@ -117,12 +117,17 @@ if (process.argv.includes('--stress-url')) {
 // All ten were raised by 42 to 178 B the same day, the shared core by 129 B: the commit that follows a store write
 // outside one, and a reader in flight, take the writer's cause (rt.js `Store.set`, resources.js `lateReaders`). Every
 // entry links that path, and only a plan with a data module reaches it.
+// symbols.js and image-pass.js read the runtime off the link that symbols-link.js and image-link.js fill, so that
+// symbols.js is a chunk that imports no rt.js (dynamic-chunks.test.js): the starter's two were raised by 115 and 112 B
+// and Caltrain's by 208 and 227 B. While that chunk imported rt.js, Rolldown split navigation.js and rt-link.js out of
+// RealWorld's entry. They are the entry's again: 8,046 B more in it, and 1,353 B and two files fewer in its closure.
+// These six moved by that change's own difference. Main was over all ten when it landed, which they do not take in.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10750, eager: 10750 },
-  starter: { target: 45 * 1024, entry: 56629, eager: 70478 },
-  realworld: { target: 45 * 1024, entry: 69003, eager: 101404 },
+  starter: { target: 45 * 1024, entry: 56744, eager: 70590 },
+  realworld: { target: 45 * 1024, entry: 77049, eager: 100051 },
   'video-player': { target: 17 * 1024, entry: 34653, eager: 43472 },
-  caltrain: { target: 25 * 1024, entry: 72428, eager: 110054 },
+  caltrain: { target: 25 * 1024, entry: 72636, eager: 110281 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

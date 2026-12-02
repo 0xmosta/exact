@@ -9,11 +9,12 @@ import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbo
 // loaded once (`symbol-roles.js`, the build's). Imported by an app's module
 // only when an image's written source is a symbol or an `app:/` file
 // (below); a plan that only binds sources loads it when one first names a
-// symbol or a file (image-source.js).
-import { PropHooks, Hooks, inflight, journal, clock, data, onMount } from "./rt.js";
+// symbol or a file (image-source.js). The app fills the runtime link through symbols-link.js before this module runs.
+import { rt } from "./rt-link.js";
 import { loadOnce } from '../web/load-once.js';
 import { Images, ScaleDown, image, template, tints, taken, runFullRefresh, watch } from "./image-pass.js";
 
+const { PropHooks, Hooks, inflight, journal, clock, data, onMount } = rt;
 const loads = {}, AppURLs = new Map();
 Hooks.image = e => {
   const s = e.getAttribute("data-symbol-source");
