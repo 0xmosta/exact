@@ -80,6 +80,12 @@ fn finish(
         headers: reply.headers.entries().to_vec(),
         body: reply.body,
     };
+    if response.headers.iter().any(|(name, _)| {
+        name.eq_ignore_ascii_case("set-cookie") || name.eq_ignore_ascii_case("set-cookie2")
+    }) {
+        drop_held(cache, index, Event::Refused);
+        return;
+    }
     let bytes = response_bytes(&response)
         + visited.capacity() * std::mem::size_of::<String>()
         + visited.iter().map(String::capacity).sum::<usize>()

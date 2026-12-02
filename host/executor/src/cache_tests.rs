@@ -1458,5 +1458,27 @@ fn a_redirected_writes_outcome_does_not_resolve_the_last_heads_locations_again()
     }
 }
 
+#[test]
+fn set_cookie_responses_are_never_stored_in_the_private_cache() {
+    for (asynchronous, header) in [
+        (false, "Set-Cookie"),
+        (true, "Set-Cookie"),
+        (false, "Set-Cookie2"),
+    ] {
+        let server = Server::new();
+        let (core, woke) = server.core(asynchronous, true);
+        let headers = [("Cache-Control", "max-age=60"), (header, "sid=secret")];
+        server.plan("/auth", Plan::new(200, &headers, b"first"));
+        server.plan("/auth", Plan::new(200, &headers, b"second"));
+        let (first, cached1) = read(&core, &woke, &server, 1, "/auth");
+        assert!(!cached1);
+        assert_eq!(first.body, b"first");
+        let (second, cached2) = read(&core, &woke, &server, 2, "/auth");
+        assert!(!cached2);
+        assert_eq!(second.body, b"second");
+        assert_eq!(server.count(), 2);
+    }
+}
+
 #[path = "cache_order_tests.rs"]
 mod order;

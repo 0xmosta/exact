@@ -117,14 +117,21 @@ fn a_last_event_stream_content_type_removes_body_deadlines() {
 }
 
 #[test]
-fn repeated_locations_and_cookies_keep_the_last_value() {
+fn repeated_locations_keep_last_and_set_cookies_stay_separate() {
     let (url, peer) = server(move |mut socket| {
         socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nLocation: /first\r\nLocation: /last\r\nSet-Cookie: session=abc\r\nSet-Cookie: theme=dark\r\n\r\n").unwrap();
     });
     let (transport, _) = transport_with_context();
     let response = transport.send(&Request::get(&url)).unwrap();
     assert_eq!(response.headers.get("location"), Some("/last"));
-    assert_eq!(response.headers.get("set-cookie"), Some("theme=dark"));
+    assert_eq!(
+        response.headers.get_set_cookie(),
+        vec!["session=abc", "theme=dark"]
+    );
+    assert_eq!(
+        response.headers.get_combined("set-cookie").as_deref(),
+        Some("session=abc, theme=dark")
+    );
     peer.join().unwrap();
 }
 

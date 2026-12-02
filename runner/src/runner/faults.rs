@@ -8,7 +8,10 @@
 //! `EXACT_AGENT_FAIL_FETCH` at launch under the agent, or by the agent's
 //! `faults` operation.
 
-use super::stream_fixture_spec::{parse_stream_fixture, stream_fixture_json, StreamFixture};
+use super::stream_fixture_spec::{
+    headers_to_json, parse_fixture_headers, parse_stream_fixture, stream_fixture_json,
+    StreamFixture,
+};
 use super::Runner;
 use crate::{
     Advanced, DataSource, Dispatch, FailureKind, Outcome, Request, RequestOut, Response, Timed,
@@ -139,7 +142,7 @@ pub(crate) enum SourceFault {
 
 fn response_json(response: &Response, after_ms: u32) -> serde_json::Value {
     let mut value = serde_json::json!({"status": response.status,
-        "headers": response.headers.iter().cloned().collect::<std::collections::BTreeMap<_, _>>(),
+        "headers": headers_to_json(&response.headers),
         "body": String::from_utf8_lossy(&response.body)});
     if after_ms != 0 {
         value["afterMs"] = after_ms.into();
@@ -170,32 +173,7 @@ fn parse_response(value: &serde_json::Value) -> Result<(Response, u32), String> 
     if body.len() > 64 * 1024 || ([204, 205, 304].contains(&status) && !body.is_empty()) {
         return Err(bad());
     }
-    let headers = value["headers"].as_object().ok_or_else(bad)?;
-    if headers.len() > 1024 {
-        return Err("answer fetch: at most 1024 response headers".into());
-    }
-    let headers = headers
-        .iter()
-        .map(|(name, value)| {
-            let value = value.as_str().ok_or_else(bad)?;
-            if name.eq_ignore_ascii_case("set-cookie")
-                || name.eq_ignore_ascii_case("set-cookie2")
-                || name.is_empty()
-                || !name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
-                || value.chars().any(|c| {
-                    c != '\t' && !((' '..='~').contains(&c) || ('\u{80}'..='\u{ff}').contains(&c))
-                })
-            {
-                return Err(bad());
-            }
-            Ok((
-                name.to_ascii_lowercase(),
-                value.trim_matches([' ', '\t']).to_string(),
-            ))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let headers = parse_fixture_headers(value.get("headers"), "answer fetch")?;
     let after_ms = value
         .get("afterMs")
         .map(|v| {
@@ -1181,20 +1159,42 @@ mod tests {
     }
 
     #[test]
-    fn response_fixtures_refuse_oversized_bodies_and_cookie_headers() {
+    fn response_fixtures_refuse_oversized_bodies_and_preserve_duplicate_set_cookie_headers() {
         let faults = Faults::default();
-        for bad in [
-            serde_json::json!({"status":200,"headers":{},"body":"a".repeat(70 * 1024)}),
-            serde_json::json!({"status":200,"headers":{"Set-Cookie":"sid=1"},"body":""}),
-            serde_json::json!({"status":200,"headers":{"SET-cookie2":"sid=1"},"body":""}),
-        ] {
-            assert!(
-                faults.answer("https://api.test/", &bad).is_err(),
-                "accepted invalid fixture"
-            );
-            assert!(Faults::parse(&format!("https://api.test/\t-\t-\t0\t1\t{bad}")).is_err());
-            assert!(faults.is_empty());
-        }
+        let oversized = serde_json::json!({"status":200,"headers":{},"body":"a".repeat(70 * 1024)});
+        assert!(
+            faults.answer("https://api.test/", &oversized).is_err(),
+            "accepted oversized fixture"
+        );
+        assert!(Faults::parse(&format!("https://api.test/\t-\t-\t0\t1\t{oversized}")).is_err());
+        assert!(faults.is_empty());
+
+        let with_cookies = serde_json::json!({
+            "status": 200,
+            "headers": [
+                ["Set-Cookie", "sid=1; HttpOnly"],
+                ["Set-Cookie", "csrf=2; SameSite=Strict"],
+                ["Set-Cookie2", "old=3"],
+                ["Content-Type", "application/json"]
+            ],
+            "body": "{}"
+        });
+        faults.answer("https://api.test/", &with_cookies).unwrap();
+        let reloaded = Faults::parse(&faults.spec()).unwrap();
+        assert_eq!(reloaded.json(), faults.json());
+        let answer = reloaded
+            .take_response("https://api.test/login", true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            answer.headers,
+            vec![
+                ("set-cookie".into(), "sid=1; HttpOnly".into()),
+                ("set-cookie".into(), "csrf=2; SameSite=Strict".into()),
+                ("set-cookie2".into(), "old=3".into()),
+                ("content-type".into(), "application/json".into()),
+            ]
+        );
     }
 
     #[test]

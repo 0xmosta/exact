@@ -1034,7 +1034,7 @@ impl Transport for RustlsHttpTransport {
             let value = value.to_str().map_err(failed)?;
             if matches!(
                 name.as_str(),
-                "content-type" | "content-length" | "location" | "set-cookie"
+                "content-type" | "content-length" | "location"
             ) {
                 headers.set(name.as_str(), value);
             } else {

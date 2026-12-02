@@ -114,6 +114,91 @@ impl StreamFixture {
     }
 }
 
+/// Parse fixture headers from either a JSON object `{name: value}` or a JSON
+/// array of `[name, value]` pairs (LLP 1158.000 D3, #2721).
+pub(crate) fn parse_fixture_headers(
+    value: Option<&serde_json::Value>,
+    verb: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let bad = |msg: &str| format!("{verb}: {msg}");
+    let raw_pairs: Vec<(&str, &str)> = match value {
+        Some(serde_json::Value::Object(map)) => {
+            if map.len() > 1024 {
+                return Err(bad("at most 1024 response headers"));
+            }
+            let mut pairs = Vec::with_capacity(map.len());
+            for (name, val) in map {
+                let val = val
+                    .as_str()
+                    .ok_or_else(|| bad("header values must be strings"))?;
+                pairs.push((name.as_str(), val));
+            }
+            pairs
+        }
+        Some(serde_json::Value::Array(items)) => {
+            if items.len() > 1024 {
+                return Err(bad("at most 1024 response headers"));
+            }
+            let mut pairs = Vec::with_capacity(items.len());
+            for item in items {
+                let pair = item.as_array().filter(|p| p.len() == 2).ok_or_else(|| {
+                    bad("headers must be an object of strings or [name, value] pairs")
+                })?;
+                let name = pair[0]
+                    .as_str()
+                    .ok_or_else(|| bad("header names must be strings"))?;
+                let val = pair[1]
+                    .as_str()
+                    .ok_or_else(|| bad("header values must be strings"))?;
+                pairs.push((name, val));
+            }
+            pairs
+        }
+        _ => {
+            return Err(bad(
+                "headers must be an object of strings or [name, value] pairs",
+            ))
+        }
+    };
+    let mut headers = Vec::with_capacity(raw_pairs.len());
+    for (name, val) in raw_pairs {
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
+            || val.chars().any(|c| {
+                c != '\t' && !((' '..='~').contains(&c) || ('\u{80}'..='\u{ff}').contains(&c))
+            })
+        {
+            return Err(bad("invalid header name or value"));
+        }
+        headers.push((
+            name.to_ascii_lowercase(),
+            val.trim_matches([' ', '\t']).to_string(),
+        ));
+    }
+    Ok(headers)
+}
+
+/// Serialize fixture headers as a JSON object when names are unique, or as
+/// ordered `[name, value]` pairs when any header repeats.
+pub(crate) fn headers_to_json(headers: &[(String, String)]) -> serde_json::Value {
+    let has_dup = headers
+        .iter()
+        .enumerate()
+        .any(|(i, (k, _))| headers[..i].iter().any(|(prev, _)| prev == k));
+    if has_dup {
+        serde_json::Value::Array(
+            headers
+                .iter()
+                .map(|(k, v)| serde_json::json!([k, v]))
+                .collect(),
+        )
+    } else {
+        serde_json::json!(headers.iter().cloned().collect::<BTreeMap<_, _>>())
+    }
+}
+
 /// Parse and validate a stream fixture from JSON (`answer stream` or `prefer.faults`).
 pub fn parse_stream_fixture(value: &serde_json::Value) -> Result<StreamFixture, String> {
     let bad = |msg: &str| format!("answer stream: {msg}");
@@ -129,38 +214,11 @@ pub fn parse_stream_fixture(value: &serde_json::Value) -> Result<StreamFixture, 
         return Err(bad("redirect and 3xx statuses other than 304 are refused"));
     }
 
-    let raw_headers = value
-        .get("headers")
-        .and_then(|v| v.as_object())
-        .ok_or_else(|| bad("headers must be an object of strings"))?;
-    if raw_headers.len() > 1024 {
-        return Err(bad("at most 1024 response headers"));
-    }
-    let mut headers = Vec::with_capacity(raw_headers.len());
-    let mut explicit_ct: Option<String> = None;
-    for (name, val) in raw_headers {
-        let val = val
-            .as_str()
-            .ok_or_else(|| bad("header values must be strings"))?;
-        if name.eq_ignore_ascii_case("set-cookie")
-            || name.eq_ignore_ascii_case("set-cookie2")
-            || name.is_empty()
-            || !name
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
-            || val.chars().any(|c| {
-                c != '\t' && !((' '..='~').contains(&c) || ('\u{80}'..='\u{ff}').contains(&c))
-            })
-        {
-            return Err(bad("invalid header name or value"));
-        }
-        let lower = name.to_ascii_lowercase();
-        let trimmed = val.trim_matches([' ', '\t']).to_string();
-        if lower == "content-type" {
-            explicit_ct = Some(media_type(&trimmed));
-        }
-        headers.push((lower, trimmed));
-    }
+    let mut headers = parse_fixture_headers(value.get("headers"), "answer stream")?;
+    let explicit_ct = headers
+        .iter()
+        .rfind(|(name, _)| name == "content-type")
+        .map(|(_, val)| media_type(val));
 
     if buffered {
         if value.get("steps").is_some() || value.get("mode").is_some() {
@@ -321,7 +379,7 @@ pub fn stream_fixture_json(fixture: &StreamFixture) -> serde_json::Value {
         StreamFixture::Buffered { response, after_ms } => {
             let mut value = serde_json::json!({
                 "status": response.status,
-                "headers": response.headers.iter().cloned().collect::<BTreeMap<_, _>>(),
+                "headers": headers_to_json(&response.headers),
                 "body": String::from_utf8_lossy(&response.body),
             });
             if *after_ms != 0 {
@@ -377,7 +435,7 @@ pub fn stream_fixture_json(fixture: &StreamFixture) -> serde_json::Value {
                 .collect();
             serde_json::json!({
                 "status": status,
-                "headers": headers.iter().cloned().collect::<BTreeMap<_, _>>(),
+                "headers": headers_to_json(headers),
                 "mode": mode.as_str(),
                 "steps": encoded_steps,
             })

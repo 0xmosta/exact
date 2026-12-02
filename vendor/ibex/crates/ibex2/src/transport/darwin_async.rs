@@ -227,7 +227,13 @@ extern "C" fn ibex2_async_head(
     }
     for line in block.lines() {
         if let Some((name, value)) = line.split_once(": ") {
-            parsed.set_response(name, value);
+            if name.eq_ignore_ascii_case("set-cookie") {
+                for cookie in crate::stdlib::fetch::split_set_cookie_header(value) {
+                    parsed.append(name, cookie);
+                }
+            } else {
+                parsed.set_response(name, value);
+            }
         }
     }
     let head = Head {

@@ -271,6 +271,8 @@ fn candidate(
     now: f64,
 ) -> Option<Candidate> {
     if response.redirected
+        || response.headers.has("set-cookie")
+        || response.headers.has("set-cookie2")
         || !matches!(
             response.status,
             200 | 203 | 204 | 404 | 405 | 410 | 414 | 501

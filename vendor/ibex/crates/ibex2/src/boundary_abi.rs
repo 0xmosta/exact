@@ -814,8 +814,8 @@ pub unsafe extern "C" fn ibex2_response_field(
                 Some(HostArg::Str(text)) => text.to_string(),
                 _ => return Err(HostError::InvalidArgument("header name expected".into())),
             };
-            Ok(match response.headers.get(&wanted) {
-                Some(value) => HostValue::Str(value.to_string()),
+            Ok(match response.headers.get_combined(&wanted) {
+                Some(value) => HostValue::Str(value.into_owned()),
                 None => HostValue::Null,
             })
         }

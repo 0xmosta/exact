@@ -841,7 +841,11 @@ fn freshness(
     received: Duration,
 ) -> Option<(Duration, Duration, bool)> {
     let directives = Directives::of(headers);
-    if directives.no_store || values(headers, "vary").any(|v| list(v).any(|n| n.trim() == "*")) {
+    if directives.no_store
+        || first(headers, "set-cookie").is_some()
+        || first(headers, "set-cookie2").is_some()
+        || values(headers, "vary").any(|v| list(v).any(|n| n.trim() == "*"))
+    {
         return None;
     }
     let date = first(headers, "date")

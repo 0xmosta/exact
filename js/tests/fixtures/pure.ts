@@ -452,6 +452,19 @@ export function exercise(source: string): string {
     started.text();
     const startedNow=[started.bodyUsed,said(()=>started.clone())];
     const nameOf=(e:unknown)=>(e as Error).name, lengthOr=(v:unknown)=>typeof v==='string'?v:(v as ArrayBuffer).byteLength;
+    const cookieHeaders = new Headers();
+    cookieHeaders.append('X-A', '1');
+    cookieHeaders.append('Set-Cookie', 'a=1; Path=/');
+    cookieHeaders.append('x-a', '2');
+    cookieHeaders.append('set-cookie', 'b=2; HttpOnly');
+    const cookieCopy = new Headers(cookieHeaders);
+    const cookieForEach: string[] = [];
+    cookieHeaders.forEach((v, k) => cookieForEach.push(`${k}:${v}`));
+    const cookieBefore = [cookieHeaders.getSetCookie(), cookieHeaders.get('set-cookie'), [...cookieHeaders], cookieForEach, cookieCopy.getSetCookie()];
+    cookieHeaders.set('Set-Cookie', 'c=3');
+    const cookieAfterSet = [cookieHeaders.getSetCookie(), cookieHeaders.get('set-cookie')];
+    cookieHeaders.delete('set-cookie');
+    const setCookies = [cookieBefore, cookieAfterSet, cookieHeaders.getSetCookie(), said(() => Headers.prototype.getSetCookie.call({}))];
     // The BOM's JSON, the view's and the form's bytes from clones made before the bodies below are read
     return Promise.all([made[0].json(),made[8].clone().json(),bytesOf(made[5].clone()),bytesOf(made[6].clone()),bytesOf(made[3].clone()),...made.slice(1).map(r=>r.text()),
       bytesOf(new Response('hé')),bytesOf(new Response(new Uint8Array([1,2,255]).buffer)),copy.text(),bytesOf(snapshot),readOnce,changed.text(),ownJson,
@@ -466,7 +479,7 @@ export function exercise(source: string): string {
       Promise.race([new Response('{"a":1}').json(),Promise.resolve('fallback')]),Promise.race([new Response().json(),Promise.resolve('fallback')]).then(v=>v,nameOf),
       Promise.race([(()=>{const used=new Response('u');used.text();return used.json();})(),Promise.resolve('fallback')]).then(v=>v,nameOf),
       Promise.race([Response.prototype.json.call({}),Promise.resolve('fallback')]).then(v=>v,nameOf),bytesOf(extracted)])
-      .then(bodies=>JSON.stringify({shapes,bodies,statuses,refused,guards,clones,converted,ownHeaders,startedNow,steps,headers:[original.headers.get('x-a'),copy.headers.get('x-a')]})) as unknown as string;
+      .then(bodies=>JSON.stringify({shapes,bodies,statuses,refused,guards,clones,converted,ownHeaders,startedNow,steps,setCookies,headers:[original.headers.get('x-a'),copy.headers.get('x-a')]})) as unknown as string;
   }
   if(source==='abort') {
     // A fetch's `signal`, before and after the request starts; the reply of

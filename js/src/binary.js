@@ -798,7 +798,7 @@
   // redirect's and a fetched reply's take no change ("immutable"). `to` is the
   // fetch's `exactBodyTo` path; the reply's `exactBodyTo` is `{path, bytes}`
   // once the host wrote the body there.
-  function responses(blob) {
+  function responses(blob, isNativeHost) {
     // ibex2's Headers takes Fetch's guard, through the hooks the runtime publishes for this prelude alone; a browser
     // realm's (the wasm target's module-glue.js and module-worker.js) are the platform's, which take none from data
     // code, so there they go unguarded
@@ -835,9 +835,9 @@
       if (!s) throw new TypeError("not a Response");
       return s;
     }
-    function headersOf(init, kind) {
+    function headersOf(init, kind, keepSetCookie) {
       var headers = new Headers(init);
-      if (kind === "immutable") {
+      if (kind === "immutable" && !keepSetCookie) {
         // Forbidden response-header names (WHATWG Fetch §2.2.2), matching Response().
         headers["delete"]("set-cookie");
         headers["delete"]("set-cookie2");
@@ -1191,11 +1191,12 @@
     // Fetch has a null body for HEAD, 204, 205 and 304 (RFC 9110 §§9.3.2, 15.3.5, 15.3.6 and 15.4.5).
     function reply(r, to, head, text) {
       var written = to === undefined ? undefined : bodyWritten(r),
-        empty = head || r.status === 204 || r.status === 205 || r.status === 304;
+        empty = head || r.status === 204 || r.status === 205 || r.status === 304,
+        keepCookies = !isNativeHost || isNativeHost();
       return made({
         status: r.status,
         statusText: "",
-        headers: headersOf(r.headers, "immutable"),
+        headers: headersOf(r.headers, "immutable", keepCookies),
         guard: "immutable",
         used: false,
         body: empty ? null : hostBody(r, text),
@@ -1206,7 +1207,7 @@
       Response: Response,
       reply: reply,
       headers: function (pairs) {
-        return headersOf(pairs, "immutable");
+        return headersOf(pairs, "immutable", !isNativeHost || isNativeHost());
       },
     };
   }

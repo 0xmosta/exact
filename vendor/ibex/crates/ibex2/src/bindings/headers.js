@@ -180,6 +180,17 @@
     return h.get(handle, name);
   };
 
+  Headers.prototype.getSetCookie = function () {
+    var handle = requireHandle(this);
+    var out = [];
+    for (var index = 0; index < h.count(handle); index++) {
+      if (h.nameAt(handle, index) === "set-cookie") {
+        out[out.length] = h.valueAt(handle, index);
+      }
+    }
+    return out;
+  };
+
   Headers.prototype.has = function (name) {
     var handle = requireHandle(this);
     name = String(name);

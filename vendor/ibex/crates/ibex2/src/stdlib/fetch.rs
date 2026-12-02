@@ -129,6 +129,61 @@ pub fn normalize_value(value: &str) -> &str {
     value.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
 }
 
+/// Split a `Set-Cookie` header value that Apple's `NSHTTPURLResponse.allHeaderFields`
+/// joined with `", "` back into individual RFC 6265 cookie strings.
+///
+/// Commas inside `Expires=Wed, 21 Oct 2026 07:28:00 GMT` (no `=` before the next
+/// `;` or `,`) and inside balanced double-quoted strings do not split; a comma
+/// followed by optional whitespace and `<valid-token>=` starts the next cookie.
+pub fn split_set_cookie_header(value: &str) -> Vec<&str> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut in_quotes = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                if in_quotes {
+                    in_quotes = false;
+                } else if bytes[i + 1..].contains(&b'"') {
+                    in_quotes = true;
+                }
+            }
+            b',' if !in_quotes => {
+                let mut next = i + 1;
+                while next < bytes.len() && matches!(bytes[next], b' ' | b'\t') {
+                    next += 1;
+                }
+                let mut scan = next;
+                while scan < bytes.len()
+                    && bytes[scan] != b'='
+                    && bytes[scan] != b';'
+                    && bytes[scan] != b','
+                {
+                    scan += 1;
+                }
+                if scan < bytes.len() && bytes[scan] == b'=' && is_valid_name(&value[next..scan]) {
+                    let piece = normalize_value(&value[start..i]);
+                    if !piece.is_empty() {
+                        out.push(piece);
+                    }
+                    start = next;
+                    i = next;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let tail = normalize_value(&value[start..]);
+    if !tail.is_empty() || out.is_empty() {
+        out.push(tail);
+    }
+    out
+}
+
 impl Headers {
     pub fn new() -> Self {
         Self::default()
@@ -138,7 +193,8 @@ impl Headers {
         name.to_ascii_lowercase()
     }
 
-    /// Set a header, replacing any existing value.
+    /// Set a header, replacing any existing values (removing duplicates such as
+    /// multiple `Set-Cookie` entries, per WHATWG Fetch).
     ///
     /// **No forbidden-header filtering happens here**, and that is the spec's
     /// design, not an omission: filtering is a property of the header list's
@@ -149,9 +205,22 @@ impl Headers {
     pub fn set(&mut self, name: &str, value: &str) {
         let folded = Self::fold(name);
         let value = normalize_value(value).to_string();
-        match self.entries.iter_mut().find(|(k, _)| *k == folded) {
-            Some(entry) => entry.1 = value,
-            None => self.add(folded, value),
+        if let Some(first) = self.entries.iter().position(|(k, _)| *k == folded) {
+            self.entries[first].1 = value;
+            let before = self.entries.len();
+            let mut i = first + 1;
+            while i < self.entries.len() {
+                if self.entries[i].0 == folded {
+                    self.entries.remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+            if self.entries.len() != before {
+                self.order.take();
+            }
+        } else {
+            self.add(folded, value);
         }
     }
 
@@ -160,10 +229,15 @@ impl Headers {
         self.order.take();
     }
 
-    /// Append, combining with any existing value as `a, b` per the spec.
+    /// Append, combining with any existing value as `a, b` per WHATWG Fetch,
+    /// except `Set-Cookie`, which is stored as separate entries in insertion order.
     pub fn append(&mut self, name: &str, value: &str) {
         let folded = Self::fold(name);
         let value = normalize_value(value).to_string();
+        if folded == "set-cookie" {
+            self.add(folded, value);
+            return;
+        }
         match self.entries.iter_mut().find(|(k, _)| *k == folded) {
             Some(entry) => {
                 entry.1.push_str(", ");
@@ -196,9 +270,8 @@ impl Headers {
         }
     }
 
-    /// Entries in the order the iterator must yield them: sorted by name.
-    ///
-    /// The spec sorts; insertion order is not observable through `Headers`.
+    /// Entries in the order the iterator must yield them: sorted by name,
+    /// preserving insertion order among repeated `Set-Cookie` entries.
     pub fn sorted_entries(&self) -> Vec<(String, String)> {
         let mut sorted = self.entries.clone();
         sorted.sort_by(|a, b| a.0.cmp(&b.0));
@@ -210,8 +283,8 @@ impl Headers {
     pub fn sorted_entry(&self, index: usize) -> Option<(&str, &str)> {
         let order = self.order.get_or_init(|| {
             let mut order: Box<[usize]> = (0..self.entries.len()).collect();
-            // Names are unique, so an unstable sort orders them as a stable one.
-            order.sort_unstable_by(|&a, &b| self.entries[a].0.cmp(&self.entries[b].0));
+            // Stable sort preserves insertion order among repeated Set-Cookie entries (WHATWG Fetch).
+            order.sort_by(|&a, &b| self.entries[a].0.cmp(&self.entries[b].0));
             order
         });
         let (name, value) = &self.entries[*order.get(index)?];
@@ -224,6 +297,41 @@ impl Headers {
             .iter()
             .find(|(k, _)| *k == folded)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// Return the combined value of all entries matching `name`, joined with `", "`
+    /// per WHATWG Fetch's `Headers.prototype.get()`.
+    pub fn get_combined(&self, name: &str) -> Option<std::borrow::Cow<'_, str>> {
+        let folded = Self::fold(name);
+        let mut iter = self
+            .entries
+            .iter()
+            .filter(|(k, _)| *k == folded)
+            .map(|(_, v)| v.as_str());
+        let first = iter.next()?;
+        match iter.next() {
+            None => Some(std::borrow::Cow::Borrowed(first)),
+            Some(second) => {
+                let mut joined = String::with_capacity(first.len() + 2 + second.len());
+                joined.push_str(first);
+                joined.push_str(", ");
+                joined.push_str(second);
+                for next in iter {
+                    joined.push_str(", ");
+                    joined.push_str(next);
+                }
+                Some(std::borrow::Cow::Owned(joined))
+            }
+        }
+    }
+
+    /// Return every `Set-Cookie` value in insertion order (WHATWG Fetch `getSetCookie()`).
+    pub fn get_set_cookie(&self) -> Vec<&str> {
+        self.entries
+            .iter()
+            .filter(|(k, _)| k == "set-cookie")
+            .map(|(_, v)| v.as_str())
+            .collect()
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -1307,5 +1415,70 @@ mod tests {
         }
         // Not a URL: left for the hop's checks.
         assert_eq!(sent("not a url >"), "not a url >");
+    }
+
+    #[test]
+    fn headers_keep_multiple_set_cookie_entries_separately() {
+        let mut h = Headers::new();
+        h.append("X-Note", "one");
+        h.append("Set-Cookie", "sid=abc; HttpOnly; Path=/");
+        h.append("x-note", "two");
+        h.append("set-cookie", "csrf=xyz; SameSite=Strict");
+        assert_eq!(
+            h.get_set_cookie(),
+            vec!["sid=abc; HttpOnly; Path=/", "csrf=xyz; SameSite=Strict"]
+        );
+        assert_eq!(
+            h.get_combined("set-cookie").as_deref(),
+            Some("sid=abc; HttpOnly; Path=/, csrf=xyz; SameSite=Strict")
+        );
+        assert_eq!(h.get_combined("x-note").as_deref(), Some("one, two"));
+        assert_eq!(
+            h.sorted_entry(0),
+            Some(("set-cookie", "sid=abc; HttpOnly; Path=/"))
+        );
+        assert_eq!(
+            h.sorted_entry(1),
+            Some(("set-cookie", "csrf=xyz; SameSite=Strict"))
+        );
+        assert_eq!(h.sorted_entry(2), Some(("x-note", "one, two")));
+
+        h.set("Set-Cookie", "only=1");
+        assert_eq!(h.get_set_cookie(), vec!["only=1"]);
+        assert_eq!(h.get_combined("set-cookie").as_deref(), Some("only=1"));
+
+        h.delete("set-cookie");
+        assert!(h.get_set_cookie().is_empty());
+        assert_eq!(h.get_combined("set-cookie"), None);
+    }
+
+    #[test]
+    fn split_set_cookie_header_preserves_expires_dates_and_quotes() {
+        assert_eq!(
+            split_set_cookie_header(
+                "sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Path=/, csrf=xyz; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax"
+            ),
+            vec![
+                "sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Path=/",
+                "csrf=xyz; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax",
+            ]
+        );
+        assert_eq!(
+            split_set_cookie_header(
+                "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT, b=2; Expires=Wednesday, 21-Oct-26 07:28:00 GMT"
+            ),
+            vec![
+                "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT",
+                "b=2; Expires=Wednesday, 21-Oct-26 07:28:00 GMT",
+            ]
+        );
+        assert_eq!(
+            split_set_cookie_header("prefs=\"x=1, y=2\"; Path=/, __Host-s=tok==; Secure"),
+            vec!["prefs=\"x=1, y=2\"; Path=/", "__Host-s=tok==; Secure"]
+        );
+        assert_eq!(
+            split_set_cookie_header("a=\"unclosed; Path=/, b=3"),
+            vec!["a=\"unclosed; Path=/", "b=3"]
+        );
     }
 }

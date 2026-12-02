@@ -216,7 +216,6 @@ impl Transport for DevTcpTransport {
                 if name.eq_ignore_ascii_case("content-type")
                     || name.eq_ignore_ascii_case("content-length")
                     || name.eq_ignore_ascii_case("location")
-                    || name.eq_ignore_ascii_case("set-cookie")
                 {
                     headers.set_response(name, value);
                 } else {

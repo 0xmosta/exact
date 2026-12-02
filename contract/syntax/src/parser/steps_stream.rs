@@ -85,7 +85,7 @@ impl Parser {
             );
         }
 
-        let mut headers = Vec::new();
+        let mut headers: Vec<(String, String)> = Vec::new();
         let mut explicit_content_type: Option<String> = None;
         while self.at_ident("header") {
             self.next();
@@ -110,16 +110,10 @@ impl Parser {
                     "answer stream: header value contains invalid control characters",
                 );
             }
-            if matches!(name.as_str(), "set-cookie" | "set-cookie2") {
-                return self.err(
-                    "syntax-expected-step",
-                    "answer stream cannot expose set-cookie or set-cookie2 headers on every host",
-                );
-            }
             if name == "content-type" {
                 explicit_content_type = Some(media_type(&value));
             }
-            headers.push(format!("{}:{}", json_string(&name), json_string(&value)));
+            headers.push((name, value));
         }
 
         let stream = if streaming {
@@ -164,7 +158,7 @@ impl Parser {
                 }
             };
             if explicit_content_type.is_none() {
-                headers.push(format!("\"content-type\":{}", json_string(default_ct)));
+                headers.push(("content-type".into(), default_ct.into()));
             }
             let delay = if self.at_ident("after") {
                 let ms = self.parse_after_ms("answer stream")?;
@@ -189,8 +183,8 @@ impl Parser {
                 });
             }
             format!(
-                "{{\"status\":{status},\"headers\":{{{}}},\"body\":{}{delay}}}",
-                headers.join(","),
+                "{{\"status\":{status},\"headers\":{},\"body\":{}{delay}}}",
+                encode_fixture_headers(&headers),
                 json_string(&body)
             )
         };
@@ -354,7 +348,7 @@ impl Parser {
 
 fn encode_stream_schedule(
     status: u16,
-    mut headers: Vec<String>,
+    mut headers: Vec<(String, String)>,
     explicit_content_type: Option<&str>,
     rows: &[StreamRow],
 ) -> R<String> {
@@ -443,7 +437,7 @@ fn encode_stream_schedule(
         } else {
             "text/event-stream"
         };
-        headers.push(format!("\"content-type\":{}", json_string(default_ct)));
+        headers.push(("content-type".into(), default_ct.into()));
     }
 
     let mut steps = Vec::with_capacity(rows.len());
@@ -491,10 +485,32 @@ fn encode_stream_schedule(
     }
 
     Ok(format!(
-        "{{\"status\":{status},\"headers\":{{{}}},\"mode\":\"{mode}\",\"steps\":[{}]}}",
-        headers.join(","),
+        "{{\"status\":{status},\"headers\":{},\"mode\":\"{mode}\",\"steps\":[{}]}}",
+        encode_fixture_headers(&headers),
         steps.join(",")
     ))
+}
+
+/// Encode fixture response headers as a JSON object when names are unique, or as
+/// ordered `[name, value]` pairs when any name repeats (LLP 1158.000 D3, #2721).
+pub(super) fn encode_fixture_headers(headers: &[(String, String)]) -> String {
+    let has_dup = headers
+        .iter()
+        .enumerate()
+        .any(|(i, (k, _))| headers[..i].iter().any(|(prev, _)| prev == k));
+    if has_dup {
+        let items: Vec<String> = headers
+            .iter()
+            .map(|(k, v)| format!("[{},{}]", json_string(k), json_string(v)))
+            .collect();
+        format!("[{}]", items.join(","))
+    } else {
+        let items: Vec<String> = headers
+            .iter()
+            .map(|(k, v)| format!("{}:{}", json_string(k), json_string(v)))
+            .collect();
+        format!("{{{}}}", items.join(","))
+    }
 }
 
 fn media_type(value: &str) -> String {

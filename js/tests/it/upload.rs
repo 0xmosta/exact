@@ -393,7 +393,7 @@ fn stream_open_and_terminal_response_headers_through_hermes() {
     let sse = run("stream-open-sse", "/sse", true);
     assert_eq!(
         sse[0],
-        format!("head 200 sid=mcp-99 dup=a, b cookie=null imm={imm}"),
+        format!("head 200 sid=mcp-99 dup=a, b cookie=sid=secret imm={imm}"),
         "{sse:?}"
     );
     assert!(
@@ -415,7 +415,7 @@ fn stream_open_and_terminal_response_headers_through_hermes() {
     assert_eq!(
         err,
         [format!(
-            "err Response 401 www=Bearer realm=\"mcp\" sid=err-5 cookie=null imm={imm} body=nope"
+            "err Response 401 www=Bearer realm=\"mcp\" sid=err-5 cookie=sid=secret imm={imm} body=nope"
         )]
     );
 
@@ -423,12 +423,11 @@ fn stream_open_and_terminal_response_headers_through_hermes() {
     assert_eq!(
         err_optin,
         [format!(
-            "err Response 401 www=Bearer realm=\"mcp\" sid=err-5 cookie=null imm={imm} body=nope"
+            "err Response 401 www=Bearer realm=\"mcp\" sid=err-5 cookie=sid=secret imm={imm} body=nope"
         )]
     );
 
-    // Direct Message::http_open with duplicate header pairs combines them via Headers.get()
-    // and strips forbidden Set-Cookie response headers.
+    // Direct Message::http_open preserves duplicate headers and Set-Cookie on native hosts.
     let root = Root::new();
     let mut m = root.module();
     m.activate().unwrap();
@@ -452,6 +451,105 @@ fn stream_open_and_terminal_response_headers_through_hermes() {
     };
     assert_eq!(
         text(v),
-        format!("head 200 sid=dup-1 dup=first, second cookie=null imm={imm}")
+        format!("head 200 sid=dup-1 dup=first, second cookie=sid=secret imm={imm}")
     );
+}
+
+#[test]
+fn native_fetch_exposes_set_cookie_and_get_set_cookie_while_ssr_strips_them() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(2) {
+            let Ok(mut stream) = stream else { return };
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\n\
+                 Set-Cookie: sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Path=/\r\n\
+                 Set-Cookie: csrf=xyz; SameSite=Strict; Path=/\r\n\
+                 Set-Cookie2: old=1\r\n\
+                 Content-Length: 2\r\n\
+                 Connection: close\r\n\r\n\
+                 ok"
+            );
+            let _ = stream.flush();
+        }
+    });
+
+    let drive = |render_ssr: bool| -> serde_json::Value {
+        let root = Root::new();
+        let mut m = root.module();
+        if render_ssr {
+            m.render_web();
+        }
+        m.activate().unwrap();
+        let mut s = Store::new(super::storage::GRANTS, Vec::<(String, Vec<u8>)>::new());
+        let url = format!("http://127.0.0.1:{port}/login");
+        let executor = exact_render::Executor::start(&format!("net.fetch http://127.0.0.1:{port}"));
+        let a = args("fetch-cookies", &url);
+        let Answer::Later(request) = m.answer(&mut s, "work", &a).unwrap() else {
+            panic!("fetch is a request");
+        };
+        executor
+            .run(
+                RequestOut {
+                    completion: None,
+                    class: exact_runner::RequestClass::Ordered,
+                    ticket: 1,
+                    target: "fetch-cookies".into(),
+                    request,
+                    forced: false,
+                },
+                None,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(Instant::now() < deadline, "fetch timed out");
+            let ready = executor.drain();
+            if ready.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            let (_, outcome, _) = ready.into_iter().next().unwrap();
+            let Answer::Now(v) = m.parse(&mut s, "work", &a, outcome).unwrap() else {
+                panic!("fetch settles");
+            };
+            return serde_json::from_str(&text(v)).unwrap();
+        }
+    };
+
+    let native = drive(false);
+    let expected = serde_json::json!([
+        "sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Path=/",
+        "csrf=xyz; SameSite=Strict; Path=/"
+    ]);
+    assert_eq!(native["list"], expected);
+    assert_eq!(native["cloned"], expected);
+    assert_eq!(
+        native["combined"],
+        "sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Path=/, csrf=xyz; SameSite=Strict; Path=/"
+    );
+    assert_eq!(native["cookie2"], "old=1");
+    assert_eq!(
+        native["entries"],
+        serde_json::json!([
+            "set-cookie=sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Path=/",
+            "set-cookie=csrf=xyz; SameSite=Strict; Path=/",
+            "set-cookie2=old=1"
+        ])
+    );
+    assert_eq!(native["imm"], "TypeError");
+    assert_eq!(native["cloneImm"], "TypeError");
+    assert_eq!(native["body"], "ok");
+
+    let ssr = drive(true);
+    assert_eq!(ssr["list"], serde_json::json!([]));
+    assert_eq!(ssr["cloned"], serde_json::json!([]));
+    assert!(ssr["combined"].is_null());
+    assert!(ssr["cookie2"].is_null());
+    assert_eq!(ssr["entries"], serde_json::json!([]));
+    assert_eq!(ssr["body"], "ok");
 }

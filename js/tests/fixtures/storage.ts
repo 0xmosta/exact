@@ -706,6 +706,28 @@ async function work(_source:string, args:unknown[], store:Store, storage:Storage
       }
     } as any);
   }
+  if (op === "fetch-cookies") {
+    const res = await fetch(value);
+    const cloned = res.clone();
+    let imm = "ok";
+    try { res.headers.set("set-cookie", "tampered=1"); } catch (e: any) { imm = e.name; }
+    let cloneImm = "ok";
+    try { cloned.headers.append("set-cookie", "tampered=2"); } catch (e: any) { cloneImm = e.name; }
+    const entries: string[] = [];
+    res.headers.forEach((v, k) => { if (k === "set-cookie" || k === "set-cookie2") entries.push(`${k}=${v}`); });
+    return {
+      text: JSON.stringify({
+        list: res.headers.getSetCookie(),
+        combined: res.headers.get("set-cookie"),
+        cookie2: res.headers.get("set-cookie2"),
+        cloned: cloned.headers.getSetCookie(),
+        entries,
+        imm,
+        cloneImm,
+        body: await res.text(),
+      }),
+    };
+  }
   if (op === "own-uncaught") throw new TypeError("the source's own");
   // The source's own error, and an option of a fetch that is no stream, are never marked.
   if (op === "own-error") {

@@ -1115,3 +1115,57 @@ fn distinct_wire_targets_do_not_share_answers() {
     }
     assert_eq!(server.count(), paths.len());
 }
+
+#[test]
+fn set_cookie_responses_are_never_stored_or_renewed_in_the_shared_cache() {
+    for header in ["set-cookie", "set-cookie2"] {
+        let f = Fixture::new(
+            Limits {
+                entries: 4,
+                bytes: 4096,
+                entry: 1024,
+            },
+            move |r, n, _, signal| {
+                let reply = response(
+                    r,
+                    n,
+                    &[
+                        ("cache-control", "public, max-age=60"),
+                        (header, "sid=secret"),
+                    ],
+                );
+                Ok(reply.into_stream(r.body_limit(), signal.clone()))
+            },
+        );
+        assert_eq!(f.get("/a").body, b"answer 1");
+        assert_eq!(f.get("/a").body, b"answer 2");
+        assert_eq!(f.count(), 2);
+    }
+    // A 304 carrying Set-Cookie evicts the stored entry instead of renewing it.
+    let f = Fixture::new(
+        Limits {
+            entries: 4,
+            bytes: 4096,
+            entry: 1024,
+        },
+        move |r, n, _, signal| {
+            let mut reply = response(
+                r,
+                n,
+                &[("cache-control", "max-age=3600"), ("etag", "\"v1\"")],
+            );
+            if r.headers.has("if-none-match") {
+                reply.status = 304;
+                reply.body.clear();
+                reply.headers.set("set-cookie", "sid=rotated");
+            }
+            Ok(reply.into_stream(r.body_limit(), signal.clone()))
+        },
+    );
+    assert_eq!(f.get("/a").body, b"answer 1");
+    let mut conditional = f.request("/a");
+    conditional.headers.set("if-none-match", "\"v1\"");
+    assert_eq!(f.ask(conditional, CacheMode::Default).status, 304);
+    assert_eq!(f.get("/a").body, b"answer 3");
+    assert_eq!(f.count(), 3);
+}

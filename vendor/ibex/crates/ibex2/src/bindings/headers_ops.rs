@@ -81,8 +81,8 @@ fn run(op: u32, args: &[HostArg], state: Option<&RuntimeState>) -> Result<HostVa
                     if op == 44 {
                         HostValue::Bool(h.has(&name))
                     } else {
-                        match h.get(&name) {
-                            Some(value) => HostValue::Str(value.to_string()),
+                        match h.get_combined(&name) {
+                            Some(value) => HostValue::Str(value.into_owned()),
                             None => HostValue::Null,
                         }
                     }

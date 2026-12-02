@@ -61,7 +61,8 @@
 /// 21: `acknowledgeShare(id)` (LLP 1133.024 D3), which an older prelude does not expose.
 /// 22: `exactProcess()` (LLP 1133.000 §2, #2380), which an older prelude does not expose.
 /// 23: `TextDecoderStream`, `TextEncoderStream`, `Symbol.dispose`, and `Symbol.asyncDispose` (#2759).
-pub(crate) const TYPESCRIPT_RUNTIME: u32 = 23;
+/// 24: `Headers.prototype.getSetCookie()` and native `fetch` `Set-Cookie` response headers (LLP 1195.000 D5, #2721).
+pub(crate) const TYPESCRIPT_RUNTIME: u32 = 24;
 
 /// What each runtime past the first added that a bundle names to use (see
 /// [`TYPESCRIPT_RUNTIME`]): a `fetch` option an older prelude would ignore,
@@ -72,7 +73,8 @@ pub(crate) const TYPESCRIPT_RUNTIME: u32 = 23;
 /// `Response` now needs 8, as do constructors whose readable side can become
 /// a request body. `structuredClone` names none of them. 10 is read from the
 /// grants, not the bundle.
-const RUNTIME_OPTIONS: [(u32, &str); 43] = [
+const RUNTIME_OPTIONS: [(u32, &str); 44] = [
+    (24, "getSetCookie"),
     (23, "TextDecoderStream"),
     (23, "TextEncoderStream"),
     (23, "Symbol.dispose"),

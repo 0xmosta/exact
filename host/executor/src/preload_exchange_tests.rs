@@ -1200,3 +1200,33 @@ fn cancelling_an_unsafe_hold_invalidates_before_its_failure_message_is_processed
         }
     }
 }
+
+#[test]
+fn set_cookie_preload_replies_are_not_held_or_stored_in_cache() {
+    for asynchronous in [false, true] {
+        let server = Server::new();
+        server.plan(
+            "/session",
+            Plan::new(
+                200,
+                &[("Cache-Control", "max-age=60"), ("Set-Cookie", "sid=1")],
+                b"preloaded",
+            ),
+        );
+        let set = launch(&server, vec![definition(&server, "/session")]);
+        server.seen(1);
+        complete_set(&set);
+        let journal = set.take_journal();
+        assert!(
+            journal.iter().any(|f| f.outcome == Event::Refused),
+            "expected Refused in preload journal, got {journal:?}"
+        );
+        let (core, woke) = server.core(asynchronous, true);
+        adopt(&core, set);
+        server.plan("/session", Plan::new(200, &[], b"live"));
+        let (reply, cached) = read(&core, &woke, &server, 1, "/session");
+        assert!(!cached);
+        assert_eq!(reply.body, b"live");
+        assert_eq!(server.count(), 2);
+    }
+}

@@ -62,9 +62,9 @@ replay it on a refresh unless upstream carries the same check.
 ## Repeated portable HTTP response fields
 
 `transport/rustls_http.rs` combines repeated `Cache-Control` and `Vary` fields
-in wire order, preserving every restriction and selector. Other fields keep
-their last value, including `Content-Type` for stream classification,
-`Location` for redirects and `Set-Cookie`. Exact's
+in wire order, preserving every restriction and selector. Repeated `Set-Cookie`
+headers stay separate entries in insertion order (`Headers::append`), and
+`Content-Type`, `Content-Length`, and `Location` keep their last value. Exact's
 `host/executor/src/stream_tests.rs` checks event delivery before connection close
 (off Apple, where URLSession joins repeated fields).
 `host/executor/src/shared_cache_tests.rs` exercises repeated
@@ -1410,3 +1410,17 @@ URL Standard setters with their state overrides, checked against WPT's
 crate and, with `panic = "abort"`, ended the app. A refusal still leaves the
 URL unchanged and only `href` throws. `url.rs` tests the WPT cases that
 differed. Replay on a refresh unless upstream calls `url::quirks` itself.
+
+## Local patch 57, `Set-Cookie` preservation and `Headers.prototype.getSetCookie()`
+
+`stdlib/fetch.rs` keeps repeated `Set-Cookie` entries separate inside `Headers`
+(with stable sorting in `sorted_entry`, `get_combined()` for WHATWG `get()`,
+`get_set_cookie()`, and `set()` deduplicating repeated entries).
+`bindings/headers.js` adds `Headers.prototype.getSetCookie()`, and
+`bindings/headers_ops.rs` and `boundary_abi.rs` use `get_combined()`.
+`transport/rustls_http.rs` and `transport/dev_tcp.rs` append repeated
+`Set-Cookie` headers instead of overwriting; `transport/darwin.rs` and
+`transport/darwin_async.rs` split `NSHTTPURLResponse.allHeaderFields`'s
+comma-joined `Set-Cookie` string with RFC-6265-aware `split_set_cookie_header`
+(using Apple public API only). Replay on refresh unless upstream adopts it
+(LLP 1195.000 D5, LLP 1162, expo/exact#2721).

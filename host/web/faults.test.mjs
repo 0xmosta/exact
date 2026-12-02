@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkpointFaults, drivenCheckpoint, faultSpecOf, faultMatches, faultOp, faultsJson, parseFaults, setFaultLog, takeFault, takeSourceFault } from './faults.js';
+import { answeredFetch, checkpointFaults, drivenCheckpoint, faultSpecOf, faultMatches, faultOp, faultsJson, parseFaults, setFaultLog, takeFault, takeSourceFault } from './faults.js';
 import { request } from './http-body.js';
 import { fetchWith } from '../web-js/admission.js';
 import { rt } from '../web-js/rt-link.js';
@@ -350,10 +350,18 @@ for (const [name, response] of [
   ['large body', { status: 200, headers: {}, body: 'a'.repeat(70 * 1024) }],
   ['set-cookie', { status: 200, headers: { 'Set-Cookie': 'sid=1' }, body: '' }],
   ['set-cookie2', { status: 200, headers: { 'SET-cookie2': 'sid=1' }, body: '' }],
+  ['set-cookie pair array', { status: 200, headers: [['Set-Cookie', 'sid=1'], ['Set-Cookie', 'csrf=2']], body: '' }],
 ]) test(`invalid fixture: ${name} is refused before arming`, () => {
   expect(faultOp({ answer: 'https://api.test/', response }).malformed).toBe(true);
   expect(faultsJson()).toEqual([]);
   expect(() => parseFaults(`https://api.test/\t-\t-\t0\t1\t${JSON.stringify(response)}`)).toThrow('answer fetch');
+});
+
+test('web fetch fixtures accept duplicate non-cookie header pair arrays', () => {
+  const response = { status: 200, headers: [['x-dup', 'a'], ['x-dup', 'b']], body: 'ok' };
+  expect(faultOp({ answer: 'https://api.test/', response }).error).toBeUndefined();
+  const res = answeredFetch(faultsJson()[0].response, { url: 'https://api.test/x', method: 'GET' });
+  expect(res.headers.get('x-dup')).toBe('a, b');
 });
 
 test('web reload validates the entire carried fixture table before navigation', async () => {

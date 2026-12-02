@@ -8,19 +8,47 @@
 // operation, and a production bake has neither.
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
 
+function parseWebFixtureHeaders(raw, verb) {
+  const bad = msg => { throw new Error(`${verb}: ${msg}`); };
+  let pairs;
+  if (Array.isArray(raw)) {
+    if (raw.length > 1024) bad('at most 1024 response headers');
+    pairs = raw.map(item => {
+      if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== 'string' || typeof item[1] !== 'string')
+        bad('headers must be an object of strings or [name, value] pairs');
+      return item;
+    });
+  } else if (raw && typeof raw === 'object') {
+    pairs = Object.entries(raw);
+    if (pairs.length > 1024) bad('at most 1024 response headers');
+  } else {
+    bad('headers must be an object of strings');
+  }
+  const seen = new Set();
+  let hasDup = false;
+  const checked = [];
+  for (const [name, value] of pairs) {
+    const lower = name.toLowerCase();
+    if (['set-cookie', 'set-cookie2'].includes(lower))
+      bad('set-cookie and set-cookie2 headers cannot be exposed on the web host; scope cookie tests to native hosts');
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) || typeof value !== 'string' || /[^\t\x20-\x7e\x80-\xff]/.test(value))
+      bad('invalid header name or value');
+    if (seen.has(lower)) hasDup = true;
+    seen.add(lower);
+    checked.push([name, value]);
+  }
+  return { checked, hasDup };
+}
+
 export function fixtureResponse(response) {
   if (!response || !Number.isInteger(response.status) || response.status < 200 || response.status > 599 || [301, 302, 303, 307, 308].includes(response.status)) throw new Error('answer fetch: status must be 200 through 599, excluding redirects');
   if (typeof response.body !== 'string' || new TextEncoder().encode(response.body).length > 64 * 1024) throw new Error('answer fetch: body must be text of at most 64 KiB');
   if ([204, 205, 304].includes(response.status) && response.body) throw new Error('answer fetch: this status takes no body');
-  if (!response.headers || typeof response.headers !== 'object' || Array.isArray(response.headers)) throw new Error('answer fetch: headers must be an object of strings');
-  if (Object.keys(response.headers).length > 1024) throw new Error('answer fetch: at most 1024 response headers');
-  for (const [name, value] of Object.entries(response.headers)) {
-    if (['set-cookie', 'set-cookie2'].includes(name.toLowerCase())) throw new Error('answer fetch: set-cookie and set-cookie2 headers are not exposed on every host');
-    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) || typeof value !== 'string' || /[^\t\x20-\x7e\x80-\xff]/.test(value)) throw new Error('answer fetch: invalid header name or value');
-  }
+  const { checked, hasDup } = parseWebFixtureHeaders(response.headers, 'answer fetch');
+  const headers = hasDup ? checked.map(([k, v]) => [k, v]) : Object.fromEntries(checked);
   const after = response.afterMs;
   if (after !== undefined && (!Number.isInteger(after) || after < 0 || after > 0xffffffff)) throw new Error('answer fetch: invalid delay in milliseconds');
-  return { status: response.status, headers: { ...response.headers }, body: response.body, ...(after ? {afterMs: after} : {}) };
+  return { status: response.status, headers, body: response.body, ...(after ? {afterMs: after} : {}) };
 }
 
 /** Once the body is ready, its owner waits on the session clock. Other fetches by the same
@@ -146,17 +174,15 @@ export function fixtureStream(stream) {
   const streaming = status >= 200 && status <= 299 && status !== 204 && status !== 205;
   const buffered = [204, 205, 304].includes(status) || (status >= 400 && status <= 599);
   if (!streaming && !buffered) bad('redirect and 3xx statuses other than 304 are refused');
-  if (!stream.headers || typeof stream.headers !== 'object' || Array.isArray(stream.headers)) bad('headers must be an object of strings');
-  if (Object.keys(stream.headers).length > 1024) bad('at most 1024 response headers');
-  const headers = {};
+  const { checked, hasDup } = parseWebFixtureHeaders(stream.headers, 'answer stream');
+  const normPairs = [];
   let explicitCt = null;
-  for (const [name, value] of Object.entries(stream.headers)) {
-    if (['set-cookie', 'set-cookie2'].includes(name.toLowerCase()) || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) || typeof value !== 'string' || /[^\t\x20-\x7e\x80-\xff]/.test(value))
-      bad('invalid header name or value');
+  for (const [name, value] of checked) {
     const lower = name.toLowerCase(), trimmed = value.replace(/^[ \t]+|[ \t]+$/g, '');
     if (lower === 'content-type') explicitCt = trimmed.split(';')[0].trim().toLowerCase();
-    headers[lower] = trimmed;
+    normPairs.push([lower, trimmed]);
   }
+  const toHeaders = () => hasDup ? normPairs : Object.fromEntries(normPairs);
   const parseAfter = v => {
     if (v === undefined || v === null) return 0;
     if (!Number.isInteger(v) || v < 0 || v > 0xffffffff) bad('invalid delay in milliseconds');
@@ -167,7 +193,7 @@ export function fixtureStream(stream) {
     if (typeof stream.body !== 'string' || new TextEncoder().encode(stream.body).length > 64 * 1024) bad('buffered reply requires a string body');
     if ([204, 205, 304].includes(status) && stream.body) bad('invalid buffered body for status');
     const afterMs = parseAfter(stream.afterMs);
-    return { status, headers, body: stream.body, ...(afterMs ? { afterMs } : {}) };
+    return { status, headers: toHeaders(), body: stream.body, ...(afterMs ? { afterMs } : {}) };
   }
   if (stream.body !== undefined || stream.afterMs !== undefined) bad('streaming 2xx schedule takes steps, not inline body or afterMs');
   if (stream.mode !== 'events' && stream.mode !== 'bytes') bad('mode must be "events" or "bytes"');
@@ -207,8 +233,8 @@ export function fixtureStream(stream) {
   }
   if (stream.mode === 'events' && explicitCt !== null && explicitCt !== 'text/event-stream') bad('event schedule requires content-type text/event-stream');
   if (stream.mode === 'bytes' && explicitCt === 'text/event-stream') bad('bytes schedule cannot use content-type text/event-stream');
-  if (explicitCt === null) headers['content-type'] = stream.mode === 'events' ? 'text/event-stream' : 'application/octet-stream';
-  return { status, headers, mode: stream.mode, steps };
+  if (explicitCt === null) normPairs.push(['content-type', stream.mode === 'events' ? 'text/event-stream' : 'application/octet-stream']);
+  return { status, headers: toHeaders(), mode: stream.mode, steps };
 }
 
 const isFailureResponse = response => !response || response.status >= 400;

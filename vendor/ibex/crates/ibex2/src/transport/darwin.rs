@@ -385,7 +385,13 @@ impl Transport for DarwinTransport {
             let mut headers = Headers::new();
             for line in text.lines() {
                 if let Some((name, value)) = line.split_once(": ") {
-                    headers.set_response(name, value);
+                    if name.eq_ignore_ascii_case("set-cookie") {
+                        for cookie in crate::stdlib::fetch::split_set_cookie_header(value) {
+                            headers.append(name, cookie);
+                        }
+                    } else {
+                        headers.set_response(name, value);
+                    }
                 }
             }
             headers
@@ -556,6 +562,63 @@ mod tests {
         unsafe { ibex2_darwin_session_has_state(session, &mut cookies, &mut cache) };
         assert_eq!(cookies, 0, "the session has a cookie jar");
         assert_eq!(cache, 0, "the session has a URL cache");
+    }
+
+    #[test]
+    fn urlsession_preserves_multiple_set_cookie_headers_without_a_cookie_jar() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let seen_requests = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_peer = Arc::clone(&seen_requests);
+        let peer = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req = Vec::new();
+                let mut byte = [0u8; 1];
+                while stream.read_exact(&mut byte).is_ok() {
+                    req.push(byte[0]);
+                    if req.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                seen_peer
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&req).into_owned());
+                let reply = concat!(
+                    "HTTP/1.1 200 OK\r\n",
+                    "Set-Cookie: sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Path=/\r\n",
+                    "Set-Cookie: csrf=xyz; SameSite=Lax; Path=/\r\n",
+                    "Content-Length: 2\r\n",
+                    "Connection: close\r\n\r\n",
+                    "ok"
+                );
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        let transport = DarwinTransport::new();
+        let first = transport.send(&Request::get(&url)).unwrap();
+        assert_eq!(
+            first.headers.get_set_cookie(),
+            vec![
+                "sid=abc; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Path=/",
+                "csrf=xyz; SameSite=Lax; Path=/"
+            ]
+        );
+        let second = transport.send(&Request::get(&url)).unwrap();
+        assert_eq!(second.body, b"ok");
+        peer.join().unwrap();
+        let requests = seen_requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            !requests[1].to_ascii_lowercase().contains("\r\ncookie:"),
+            "NSURLSession must not attach ambient cookies: {}",
+            requests[1]
+        );
     }
 }
 
