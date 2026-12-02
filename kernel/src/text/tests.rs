@@ -436,3 +436,57 @@ fn a_hidden_run_makes_no_run_and_no_width() {
     let shown = k.node(2).unwrap().frame.width;
     assert!((shown / hidden - 1.5).abs() < 1e-3, "{hidden} {shown}");
 }
+
+#[test]
+fn text_leaves_follow_paragraph_run_order() {
+    use crate::{Kernel, NodeType, Op, PropId, StyleId, StyleValue};
+    let mut ops: Vec<_> = [
+        (10, NodeType::Text),
+        (20, NodeType::Text),
+        (30, NodeType::Text),
+        (40, NodeType::Image),
+        (50, NodeType::Text),
+    ]
+    .into_iter()
+    .map(|(id, node_type)| Op::CreateView { id, node_type })
+    .collect();
+    ops.extend(
+        [(50, "before"), (30, "hidden"), (20, "after")].map(|(id, text)| Op::SetProp {
+            id,
+            prop: PropId::Text,
+            value: text.into(),
+        }),
+    );
+    let mut hidden = StyleProps::default();
+    hidden
+        .set_dynamic(StyleId::Display, &StyleValue::Text("none".into()))
+        .unwrap();
+    ops.extend([
+        Op::SetStyle {
+            id: 30,
+            patch: Box::new(hidden),
+        },
+        Op::SetChildren {
+            id: 10,
+            children: vec![50, 40, 30, 20],
+        },
+        Op::AttachRoot { id: 10 },
+    ]);
+    let mut k = Kernel::with_monospace();
+    k.apply(0, 1, &ops).unwrap();
+    let paragraph = k.node(10).unwrap();
+    assert_eq!(paragraph.text_leaves(), [50, 40, 20]);
+    let runs = paragraph.text_runs();
+    let runs: Vec<_> = runs
+        .iter()
+        .map(|run| (run.text.as_ref(), run.inline.is_some()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            ("before", false),
+            (inline_box::INLINE_BOX_TEXT, true),
+            ("after", false),
+        ]
+    );
+}

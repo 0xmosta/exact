@@ -728,50 +728,44 @@ impl<D: DataSource> Presenter<D> {
                 _ => kernel.bar_text(node.id).unwrap_or_default(),
             };
         }
-        type RunLabel<'a> = (bool, Option<(ViewId, &'a str)>);
-        fn collect<'a>(
-            kernel: &Kernel,
-            node: &NodeRef<'a>,
-            hidden: bool,
-            include_hidden: bool,
-            label: Option<(ViewId, &'a str)>,
-            out: &mut Vec<RunLabel<'a>>,
-        ) {
-            let hidden = hidden
-                || node.style.display == Display::None
-                || node.props.bool(PropId::AccessibilityElementsHidden) == Some(true);
-            let visible = include_hidden || crate::paint::paints(kernel, node.id, None);
-            let label = label.or_else(|| {
-                visible
-                    .then(|| node.props.str(PropId::AccessibilityLabel))
-                    .flatten()
-                    .filter(|s| !s.is_empty())
-                    .map(|s| (node.id, s))
-            });
-            if node.props.str(PropId::Text).is_some() {
-                out.push((hidden || !visible, label));
-            } else {
-                let children = node.child_nodes();
-                for child in children.filter(|n| n.node_type == NodeType::Text && n.is_shown_run())
-                {
-                    collect(kernel, &child, hidden, include_hidden, label, out);
-                }
-            }
-        }
-        let mut semantics = Vec::new();
-        collect(kernel, node, false, include_hidden, None, &mut semantics);
+        // Each run with the node it is made from: silent when that node or a
+        // box around it is hidden, else the outermost label around it, said
+        // once, else its text. Without a label an image's run reads as
+        // nothing (LLP 1011.002 D4).
+        let visible = |id| include_hidden || crate::paint::paints(kernel, id, None);
         let runs = node.text_runs();
         let mut said = BTreeSet::new();
         let words: Vec<&str> = runs
             .iter()
-            .zip(semantics)
-            .map(|(run, (hidden, label))| {
-                if hidden {
+            .zip(node.text_leaves())
+            .map(|(run, leaf)| {
+                if !visible(leaf) {
                     return "";
+                }
+                let mut label = None;
+                let mut at = Some(leaf);
+                while let Some(current) = at.and_then(|id| kernel.node(id)) {
+                    if current.style.display == Display::None
+                        || current.props.bool(PropId::AccessibilityElementsHidden) == Some(true)
+                    {
+                        return "";
+                    }
+                    if let Some(text) = current
+                        .props
+                        .str(PropId::AccessibilityLabel)
+                        .filter(|text| !text.is_empty() && visible(current.id))
+                    {
+                        label = Some((current.id, text));
+                    }
+                    if current.id == node.id {
+                        break;
+                    }
+                    at = current.parent;
                 }
                 match label {
                     Some((id, label)) if said.insert(id) => label,
                     Some(_) => "",
+                    None if run.inline.is_some() => "",
                     None => &run.text,
                 }
             })

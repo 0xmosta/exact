@@ -329,18 +329,16 @@ impl<'a> NodeRef<'a> {
         runs
     }
 
-    /// Whether this is an image in a paragraph's text (LLP 1011.002): its
-    /// paragraph measures and places it.
-    pub fn is_inline_image(&self) -> bool {
-        self.arena.is_inline_image(self.slot)
-    }
-
-    /// The box an image in a paragraph's text reserves there, as its run
-    /// carries it (LLP 1011.002); `None` for any other node.
-    pub fn inline_box(&self) -> Option<crate::InlineBox> {
-        self.arena
-            .is_run_image(self.slot)
-            .then(|| crate::text::inline_box::inline_image(self.arena, self.slot).reserved)
+    /// The node each of a paragraph's [`Self::text_runs`] is made from, in
+    /// their order: a text leaf, or an image in the text (LLP 1011.002).
+    /// Empty for a text input, whose runs are its own.
+    pub fn text_leaves(&self) -> Vec<ViewId> {
+        let mut leaves = Vec::new();
+        self.arena.text_leaves(self.slot, &mut leaves);
+        for leaf in &mut leaves {
+            *leaf = self.arena.local_id(*leaf);
+        }
+        leaves
     }
 
     /// [`Self::text_runs`]' text as it is read and copied (LLP 1011.002

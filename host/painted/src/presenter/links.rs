@@ -69,7 +69,7 @@ impl<D: DataSource> Presenter<D> {
             let href = &self.paragraph(id)?.runs().get(run)?.href;
             return (!href.is_empty()).then(|| Some(href.clone()));
         }
-        let mut at = inline_sources(&node).get(run).copied();
+        let mut at = node.text_leaves().get(run).copied();
         while let Some(leaf) = at.filter(|leaf| *leaf != id) {
             let leaf = kernel.node(leaf)?;
             if let Some(href) = leaf.props.link() {
@@ -152,7 +152,7 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         let run = self.inline_run_at(id, x, y)?;
-        let mut at = inline_sources(&node).get(run).copied();
+        let mut at = node.text_leaves().get(run).copied();
         while let Some(leaf) = at.filter(|leaf| *leaf != id) {
             let leaf = kernel.node(leaf)?;
             if leaf.computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
@@ -376,22 +376,6 @@ impl<D: DataSource> Presenter<D> {
     }
 }
 
-fn inline_sources(node: &exact_kernel::NodeRef<'_>) -> Vec<ViewId> {
-    fn collect(node: &exact_kernel::NodeRef<'_>, out: &mut Vec<ViewId>) {
-        if node.props.str(PropId::Text).is_some() {
-            out.push(node.id);
-        } else {
-            let children = node.child_nodes();
-            for child in children.filter(|n| n.node_type == NodeType::Text && n.is_shown_run()) {
-                collect(&child, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    collect(node, &mut out);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,10 +499,10 @@ component App
         }
     }
 
-    /// A `display: none` run makes no run: the run after it is its own
-    /// link's, not the hidden one's.
+    /// A `display: none` run makes no run, and an image in the text makes one
+    /// (LLP 1011.002): a link after either is hit as itself.
     #[test]
-    fn a_link_after_a_hidden_run_is_hit_as_itself() {
+    fn links_after_a_hidden_run_and_an_image_are_hit_as_themselves() {
         let (mut p, error) = Presenter::boot_with_fixture_fonts(
             &crate::test_plan(
                 r#"component App
@@ -528,6 +512,9 @@ component App
         text "A " href="/first"
         text "gone " href="/hidden" display="none"
         text "B" href="/second" testId="second"
+        image "app:/x.png" width=16 height=8
+        text "C" href="/third" testId="third"
+        text "D" href="/fourth"
 "#,
             ),
             (),
@@ -541,13 +528,20 @@ component App
         p.frame();
         let k = p.host.kernel();
         let node = k.node_by_key(k.find_by_test_id("line")[0]).unwrap();
-        let second = k.node_by_key(k.find_by_test_id("second")[0]).unwrap().id;
         let paragraph = p.paragraph(node.id).unwrap();
         let line = paragraph.layout_runs().next().unwrap();
-        let g = line.glyphs.iter().find(|g| g.run(line.run_base) == 1);
-        let g = g.unwrap();
-        let (x, y) = (g.x + g.w / 2., paragraph.baselines()[0] - 4.);
-        assert_eq!(p.hit(node.frame.x + x, node.frame.y + y), Some(second));
+        let (line_id, y) = (node.id, node.frame.y + paragraph.baselines()[0] - 4.);
+        // The image is run 2.
+        let links = [(1, "second"), (3, "third")].map(|(run, name)| {
+            let g = line.glyphs.iter().find(|g| g.run(line.run_base) == run);
+            let g = g.unwrap();
+            let id = k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id;
+            (name, id, node.frame.x + g.x + g.w / 2.)
+        });
+        for (name, id, x) in links {
+            assert_eq!(p.hit(x, y), Some(id), "{name}");
+            assert_eq!(p.run_link(line_id, x, y), Some(format!("/{name}")));
+        }
     }
 
     #[test]
