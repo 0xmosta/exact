@@ -218,6 +218,18 @@ fn the_lint_binds_a_token_named_like_a_role_as_written() {
         lint(&format!("{inline}{view}"), None),
         [("forma-unknown-token", 10)]
     );
+    // A mix the build folds over the token, named as written and by the
+    // role's row spelling.
+    for name in ["background", "-exact-background"] {
+        let mixed = format!(
+            "component App\n  view\n    text \"a\" color=\"color-mix(in srgb, {name} 50%, black)\"\n"
+        );
+        let found = [
+            lint(&mixed, Some(design)),
+            lint(&format!("{inline}{mixed}"), None),
+        ];
+        assert!(found.iter().all(Vec::is_empty), "{name}: {found:?}");
+    }
 }
 
 /// A role the theme replaces is replaced where the kernel resolves it: its
