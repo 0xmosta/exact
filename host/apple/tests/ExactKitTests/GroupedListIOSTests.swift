@@ -1474,7 +1474,7 @@ final class GroupedListIOSTests: GroupedListFixture {
             spin(0.3)
         }
         spin(0.3)
-        _ = Agent(session: session).tap(["id": Int(try node("start-open-rows").id)])
+        XCTAssertNil(Agent(session: session).tap(["id": Int(try node("start-open-rows").id)])["error"], "the opener for rows is tapped")
         settle(2, "the list's route pushed")
         let list = try XCTUnwrap(host(p).lists[try node("rows-list").id], "the route's grouped list")
         list.collection.layoutIfNeeded()
