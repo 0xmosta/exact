@@ -172,7 +172,7 @@ extension NodeView {
             l.masksToBounds = false
             return
         }
-        let content = contentBox()
+        let content = drawnContentBox()
         let fit = style["object_fit"]?.string ?? "fill"
         let rect = RasterGeometry.rect(natural: bitmap.naturalSize, content: content, fit: fit, position: style["object_position"]?.array)
         let pixels = ImageLink.animated?.frame(for: self) ?? bitmap.image
@@ -183,11 +183,9 @@ extension NodeView {
             && radius <= min(bounds.width, bounds.height) / 2 + 0.01
         // A shape the layer's radius cannot say draws (LLP 1077 D1).
         let shape = CornerShape(style["corner_shape"])
-        // The content box is the whole box: no border or padding. Laid out,
-        // not drawn: the drawn bounds are on the pixel grid, and an image
-        // whose `aspect-ratio` sizes it off the grid (most do) is still whole.
-        let layout = layoutBounds
-        let entire = [content.minX - layout.minX, content.minY - layout.minY, content.maxX - layout.maxX, content.maxY - layout.maxY].allSatisfy { abs($0) < 0.01 }
+        // The content box is the whole box: no border or padding, both as drawn.
+        let box = laidOutBox
+        let entire = [content.minX - box.minX, content.minY - box.minY, content.maxX - box.maxX, content.maxY - box.maxY].allSatisfy { abs($0) < 0.01 }
         let fits = radius == 0 || (oneRadius && entire && (shape == nil || shape?.isAppleContinuous == true))
         // Rounded, the clip is the whole drawn box, whose corners round the
         // fitted image wherever it reaches them: a `contain` image a hair

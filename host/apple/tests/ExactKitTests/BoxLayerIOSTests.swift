@@ -399,6 +399,34 @@ final class BoxLayerIOSTests: XCTestCase {
     /// of the fitted image (`contentsRect`), carrying the radius, with no
     /// bitmap painted for the view. An image whose clip the sublayer cannot
     /// say (padding under a radius) draws as before.
+    /// A photo the pixel grid draws a device pixel wider than layout's box
+    /// fills the drawn box: clipped at layout's width, its last column was
+    /// bare, a hairline between two photos that meet.
+    func testAnImageFillsItsBoxAsTheGridDrawsIt() throws {
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 60, height: 40)).image { context in
+            UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        }.pngData())
+        let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: URL(fileURLWithPath: NSTemporaryDirectory()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        defer { loader.shutdown(); window.isHidden = true }
+        p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
+        p.viewport.traitOverrides.displayScale = 3
+        p.viewport.updateTraitsIfNeeded(); p.root.updateTraitsIfNeeded()
+        let image = NodeView(id: 1, kind: "image", presenter: p)
+        p.views[1] = image; p.viewport.addSubview(image)
+        image.applyStyle(["object_fit": .string("cover")])
+        // 6 to 81.5 points is 18 to 244.5 device pixels, drawn as 18 to 245
+        p.applyFrame(image, CGRect(x: 6, y: 6, width: 75.5, height: 75.5))
+        XCTAssertEqual(image.bounds.width, 227.0 / 3, accuracy: 1e-9)
+        image.loadGeneration = 1
+        loader.load(image, source: "data:image/png;base64," + png.base64EncodedString(), resolver: resolver)
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while image.raster == nil, Date() < deadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        image.layer.displayIfNeeded()
+        let clip = try XCTUnwrap(image.imageLayer)
+        XCTAssertEqual(clip.frame, image.bounds, "the picture's clip is the drawn box, not layout's 75.5 points")
+    }
+
     func testAnImagesPixelsAreASublayersContents() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("exact-image-layer-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

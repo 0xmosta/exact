@@ -194,6 +194,35 @@ final class BoxLayerMacTests: XCTestCase {
         XCTAssertNil(FlatPaint(style), "percentage geometry cannot use a fixed-radius flat leaf")
     }
 
+    /// A photo the pixel grid draws larger or smaller than layout's box fills
+    /// the drawn box: clipped at layout's size, a larger box left its last
+    /// device pixel bare, a hairline between two photos that meet.
+    func testAnImageFillsItsBoxAsTheGridDrawsIt() throws {
+        _ = NSApplication.shared
+        let context = try XCTUnwrap(CGContext(data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 240,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage())).representation(using: .png, properties: [:]))
+        let p = Presenter(), loader = RasterLoader(), resolver = AssetResolver(root: URL(fileURLWithPath: NSTemporaryDirectory()))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = p.viewport
+        let n = NodeView(id: 1, kind: "image", presenter: p)
+        defer { loader.shutdown(); n.raster = nil; window.close(); withExtendedLifetime(resolver) {} }
+        p.views[1] = n; p.viewport.addSubview(n)
+        n.applyStyle(["object_fit": .string("cover")])
+        // 37.3 points is no whole number of device pixels at any scale
+        p.applyFrame(n, CGRect(x: 0.25, y: 0.25, width: 37.3, height: 37.3))
+        XCTAssertNotEqual(n.bounds.width, 37.3, accuracy: 1e-6)
+        n.loadGeneration = 1
+        loader.load(n, source: "data:image/png;base64," + png.base64EncodedString(), resolver: resolver)
+        let end = Date(timeIntervalSinceNow: 30)
+        while n.raster == nil && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+        n.display()
+        let clip = try XCTUnwrap(n.imageLayer)
+        XCTAssertEqual(clip.frame, n.bounds, "the picture's layer is the drawn box, not layout's 37.3 points")
+    }
+
     /// A content box layout sends with no frame or style change (a
     /// percentage padding whose containing block widened) repaints an
     /// image by the new one: a radius over a padded content box draws, so

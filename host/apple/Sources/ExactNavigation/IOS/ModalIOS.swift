@@ -689,7 +689,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         let box = target.convert(target.bounds, to: zoomed)
         guard let image = zoomImage(target),
               let natural = image.raster?.image.naturalSize ?? fallbackNatural, natural.width > 0, natural.height > 0 else { return box }
-        let content = image.contentBox()
+        let content = image.drawnContentBox()
         let drawn = RasterGeometry.rect(natural: natural, content: content, fit: image.style["object_fit"]?.string ?? "fill", position: image.style["object_position"]?.array)
         return image.convert(drawn.intersection(content), to: zoomed)
     }

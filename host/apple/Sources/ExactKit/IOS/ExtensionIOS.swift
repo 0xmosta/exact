@@ -262,7 +262,7 @@ extension NodeView {
         guard surface == nil, flightLook == nil, let image = raster?.image else { imageLayer?.isHidden = false; return }
         if imageLayer?.isHidden == false { imageLayer?.isHidden = true }
         // At `shown`, the content box keeps its insets from the border box
-        let laid = contentBox(), edge = CGRect(origin: .zero, size: shown ?? bounds.size)
+        let laid = drawnContentBox(), edge = CGRect(origin: .zero, size: shown ?? bounds.size)
         let inner = shown == nil ? laid : CGRect(x: laid.minX, y: laid.minY, width: max(0, edge.width - laid.minX - (bounds.width - laid.maxX)),
                                                  height: max(0, edge.height - laid.minY - (bounds.height - laid.maxY)))
         let fit = style["object_fit"]?.string ?? "fill"

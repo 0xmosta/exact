@@ -41,6 +41,18 @@ extension NodeView {
         contentBox(in: layoutBounds)
     }
 
+    /// The content box as drawn: each edge on the device pixel its absolute
+    /// position rounds to, as the box's own edges are (Chromium paints an
+    /// image into its content box snapped so). A picture placed at layout's
+    /// size leaves the last device pixel bare wherever the grid draws the box
+    /// a pixel larger: a hairline of the page between two photos that meet.
+    package func drawnContentBox() -> CGRect {
+        let content = contentBox()
+        guard let place = grid else { return content }
+        let o = laidOutBox.origin
+        return PixelGrid.place(content.offsetBy(dx: -o.x, dy: -o.y), in: place.origin, scale: CGFloat(place.origin.scale)).drawn.offsetBy(dx: o.x, dy: o.y)
+    }
+
     private func contentBox(in layout: CGRect) -> CGRect {
         if !isNativeTextControl {
             return kernelContentBox?.offsetBy(dx: layout.minX, dy: layout.minY) ?? layout
