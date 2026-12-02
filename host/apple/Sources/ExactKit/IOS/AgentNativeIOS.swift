@@ -411,7 +411,8 @@ extension Presenter {
     /// for there is a stray. `owner` is the nearest node view at or above `v`.
     private func inspectionJudges(_ v: UIView, owner: NodeView?) -> Bool {
         if let n = liveView(v) { return !Self.platformKinds.contains(n.kind) && n.props["hatch"] == nil }
-        if v === viewport || v === documentMount || v === fixedOverlay.viewportHolder || v === root || v === session?.view { return true }
+        if v === viewport || v === documentMount || v === root || v === session?.view { return true }
+        if fixedOverlay.inspectionOwns(v, under: owner) { return true }
         if let o = owner {
             let containers: [UIView?] = [o.clipBox, o.scroll, o.overlay, o.materialView?.contentView,
                                          o.glassGroupView?.contentView, o.glassSlot?.contentView]
@@ -423,7 +424,10 @@ extension Presenter {
     /// What accounts for `sub`, a subview of `parent` under node `owner`, by
     /// identity: its role and the node it belongs to; nil when nothing does.
     private func inspectionAccount(_ sub: UIView, in parent: UIView, owner: NodeView?) -> (role: String, owner: UInt32?)? {
-        if let o = owner {
+        // A `position: fixed` holder (`FixedOverlayIOS.swift`). Nothing of its owner's hangs
+        // in it, so a hatched or platform owner excuses no view there.
+        if fixedOverlay.inspectionOwns(sub, under: owner) { return ("fixed", owner?.id) }
+        if let o = owner, !fixedOverlay.inspectionOwns(parent, under: o) {
             let id = o.id
             if sub === o.symbolView { return ("glyph", id) }
             // A paragraph's painted words (`NodeView.hostText`).
@@ -451,7 +455,7 @@ extension Presenter {
         // A grouped list's background past the viewport's edge, beside it (LLP 1116.004 D2).
         if owner == nil, groupedLists?.inspectionOwns(sub) == true { return ("grouped-list", nil) }
         if sub === viewport { return ("viewport", nil) }
-        if sub === documentMount || sub === fixedOverlay.viewportHolder { return ("document mount", nil) }
+        if sub === documentMount { return ("document mount", nil) }
         if sub === root { return ("document", nil) }
         if session?.view?.inspectionOwned.contains(where: { $0 === sub }) == true { return ("probe", nil) }
         #if os(iOS)
@@ -484,6 +488,8 @@ extension Presenter {
     /// The host that hid `n`, when one may (D3's hiders).
     private func inspectionHider(_ n: NodeView) -> String? {
         if n.placementHidden { return "placement" }
+        // Lifted out of a hidden ancestor's view, so hidden itself (`fixedHidden`, LLP 1083.001 D4).
+        if n.props["fixedHidden"] == "true" { return "fixed" }
         if segments.hides(n) { return "segments" }
         if menus.hides(n) { return "menus" }
         if navigation.routeSurfaces.values.contains(where: { $0.lifted === n }) { return "navigation" }

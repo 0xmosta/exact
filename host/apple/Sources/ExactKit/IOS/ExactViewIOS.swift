@@ -78,7 +78,7 @@ public final class ExactView: UIView {
     private var keyboardProbe: UIView?
     var hasKeyboardGuide: Bool { keyboardProbe != nil }
     /// What this view adds beside the viewport, for `layout agree` (LLP 1080.001 D3).
-    var inspectionOwned: [UIView] { (keyboardProbe.map { [$0] } ?? []) + [session.presenter.fixedOverlay.viewportHolder] }
+    var inspectionOwned: [UIView] { keyboardProbe.map { [$0] } ?? [] }
     private var editingObservers: [NSObjectProtocol] = []
     private var sceneGeometry: NSKeyValueObservation?
     private var sceneObservers: [NSObjectProtocol] = []

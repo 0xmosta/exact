@@ -79,6 +79,13 @@ package final class FixedOverlay {
         return clip.isDescendant(of: owner)
     }
 
+    /// Whether `view` is a holder this overlay mounted: the viewport's under no node, or a
+    /// containing block's under its node `owner`.
+    package func inspectionOwns(_ view: NSView, under owner: NodeView?) -> Bool {
+        guard let owner else { return view === viewportHolder }
+        return holderOwners[ObjectIdentifier(view)]?.view === owner
+    }
+
     func noteHost(_ id: UInt32) { pending.insert(id) }
     func noteRank(_ id: UInt32) { if mountedIn[id] != nil { pending.insert(id) } }
 

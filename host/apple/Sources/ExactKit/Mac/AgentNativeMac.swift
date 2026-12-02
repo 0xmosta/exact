@@ -72,6 +72,7 @@ extension Presenter {
     private func inspectionJudges(_ v: NSView, owner: NodeView?) -> Bool {
         if let n = liveView(v) { return !Self.platformKinds.contains(n.kind) && n.props["hatch"] == nil }
         if v === root || v === session?.view { return true }
+        if fixedOverlay.inspectionOwns(v, under: owner) { return true }
         if let o = owner {
             let containers: [NSView?] = [o.clipBox, o.scroll?.documentView, o.overlay, o.materialContent, o.glassGroupContent]
             if containers.contains(where: { $0 === v }) { return true }
@@ -80,7 +81,10 @@ extension Presenter {
     }
 
     private func inspectionAccount(_ sub: NSView, in parent: NSView, owner: NodeView?) -> (role: String, owner: UInt32?)? {
-        if let o = owner {
+        // A `position: fixed` holder (`FixedOverlayMac.swift`). Nothing of its owner's hangs
+        // in it, so a hatched or platform owner excuses no view there.
+        if fixedOverlay.inspectionOwns(sub, under: owner) { return ("fixed", owner?.id) }
+        if let o = owner, !fixedOverlay.inspectionOwns(parent, under: o) {
             let id = o.id
             if sub === o.symbolClip || sub === o.symbolView || sub === o.symbolShape { return ("glyph", id) }
             if sub === o.materialView || sub === o.glassGroupView || sub === o.glassIsolation || sub === o.materialContent { return ("material", id) }
@@ -108,6 +112,8 @@ extension Presenter {
 
     private func inspectionHider(_ n: NodeView) -> String? {
         if n.placementHidden { return "placement" }
+        // Lifted out of a hidden ancestor's view, so hidden itself (`fixedHidden`, LLP 1083.001 D4).
+        if n.props["fixedHidden"] == "true" { return "fixed" }
         if segments.hides(n) { return "segments" }
         if menus.hides(n) { return "menus" }
         if navigation.hides(n) { return "navigation" }

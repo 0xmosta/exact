@@ -6,7 +6,8 @@ import XCTest
 
 /// `layout agree` on AppKit (LLP 1080.001 D3): a content region's surface,
 /// this session's by its controller, is accounted for and its interior is
-/// the region's; an unrelated view beside it is still a stray.
+/// the region's; an unrelated view beside it is still a stray. A
+/// `position: fixed` holder is accounted for and its interior is judged.
 final class AgreementMacTests: XCTestCase {
     func testOnlyTheParagraphsOwnInlineKeyViewsAreAccountedFor() throws {
         _ = NSApplication.shared
@@ -65,6 +66,65 @@ final class AgreementMacTests: XCTestCase {
         let r = agree()
         XCTAssertEqual(r.counts["stray"], 1, "\(r.found)")
         XCTAssertEqual(r.found.first?["class"] as? String, "NSView")
+        XCTAssertEqual(r.found.first?["under"] as? Int, 2)
+    }
+
+    /// LLP 1083.001 D4: a fixed node hangs in a holder for its containing
+    /// block (the viewport's `3`, a host-given block's `4`, an ancestor's `5`),
+    /// and is hidden there when an ancestor it left is.
+    func testAFixedHolderIsWalkedAndAForeignViewInItIsAStray() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "agreement-fixed")
+        defer { session.destroy() }
+        let view = ExactView(session: session), p = session.presenter
+        func box(_ id: Int, _ host: String? = nil, style: [String: Any] = [:]) -> [String: Any] {
+            ["op": "create", "id": id, "kind": "view", "props": host.map { ["fixedHost": $0] } ?? [:], "style": style]
+        }
+        p.apply(wireBatch([
+            box(1), box(2, style: ["overflow_y": "scroll"]), box(3, "viewport:1"), box(4, "block:2:2"), box(5, "cb:2:2"),
+            ["op": "children", "id": 2, "ids": [4, 5]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+        ] + (1...5).map { ["op": "frame", "id": $0, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0] }))
+        let block = try XCTUnwrap(p.views[2])
+        let holders = try [3, 4, 5].map { try XCTUnwrap(p.views[$0]?.superview as? FixedHolder, "#\($0) hangs in a holder") }
+        XCTAssertTrue(holders[0] === p.fixedOverlay.viewportHolder && holders[0].superview === view)
+        XCTAssertTrue(holders[1].superview === block && holders[2].superview === block.container && block.container !== block)
+        let kernel = KernelFrames([(1, nil), (2, 1), (3, 1), (4, 2), (5, 2)].map {
+            KernelFrame(id: $0.0, parent: $0.1, rect: CGRect(x: 0, y: 0, width: 400, height: 400), bits: 0)
+        })
+        func agree() -> AgreementReport {
+            let report = AgreementReport(tolerance: 1)
+            p.inspectAgreement(roots: [(view, "ExactView")], kernel: kernel, inFlight: false, report: report) { $0.frame }
+            return report
+        }
+        let clean = agree()
+        XCTAssertEqual(clean.counts, [:], "each holder is accounted for: \(clean.found)")
+        XCTAssertEqual(clean.hiddenCompared, 5, "the fixed nodes are matched in their holders")
+        for (holder, under) in zip(holders, [nil, 2, 2] as [Int?]) {
+            let foreign = NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+            holder.addSubview(foreign)
+            let r = agree()
+            XCTAssertEqual(r.counts, ["stray": 1], "\(r.found)")
+            XCTAssertEqual(r.found.first?["class"] as? String, "NSView")
+            XCTAssertEqual(r.found.first?["under"] as? Int, under)
+            foreign.removeFromSuperview()
+        }
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["fixedHidden": "true"]]]))
+        let hidden = agree()
+        XCTAssertEqual(hidden.counts, [:], "\(hidden.found)")
+        XCTAssertEqual(hidden.claimed, ["fixed": 1])
+        let unmounted = FixedHolder(frame: block.bounds)
+        block.addSubview(unmounted)
+        var r = agree()
+        XCTAssertEqual(r.counts, ["stray": 1], "a holder the overlay did not mount is no one's: \(r.found)")
+        XCTAssertEqual(r.found.first?["class"] as? String, "FixedHolder")
+        unmounted.removeFromSuperview()
+        // A hatched block's own subviews are its hatch's; its holder's are not.
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["hatch": "x"]]]))
+        holders[1].addSubview(NSView())
+        r = agree()
+        XCTAssertEqual(r.counts, ["stray": 1], "\(r.found)")
         XCTAssertEqual(r.found.first?["under"] as? Int, 2)
     }
 }
