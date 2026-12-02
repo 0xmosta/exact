@@ -9,6 +9,8 @@ export type Env = { ASSETS: { fetch(request: Request): Promise<Response> } };
 
 const HOST = site.origin && new URL(site.origin).host;
 const MARKDOWN = 'text/markdown; charset=utf-8';
+const JSON_TYPE = 'application/json; charset=utf-8';
+const PLAIN = 'text/plain; charset=utf-8';
 const UTF8 = 'charset=utf-8';
 // Product names and versions are HTTP tokens (RFC 9110 §§5.6.2, 10.1.5).
 const AI_USER_AGENTS = /(?<![\w!#$%&'*+.^`|~/-])(?:ChatGPT-User|Claude-User|Perplexity-User)(?![\w!#$%&'*+.^`|~-])/i;
@@ -43,6 +45,7 @@ function preferences(accept: string) {
     markdown: markdown > 0 && markdown >= html,
     // HTML wins a tie when the client accepts JSON through */* alone.
     json: json > 0 && json > markdown && (jsonRange === undefined ? json > html : json >= html),
+    servable: html > 0 || markdown > 0,
   };
 }
 
@@ -52,6 +55,17 @@ function withHeaders(response: Response, status: number, headers: Record<string,
   const out = new Response(response.body, { status, headers: response.headers });
   for (const [name, value] of Object.entries(headers)) name === 'Vary' ? out.headers.append(name, value) : out.headers.set(name, value);
   return out;
+}
+
+// Keep what Pages and _headers add to every answer (CORS, caching, discovery); only the body is new.
+async function withBody(page: Response, request: Request, status: number, type: string, body: string, vary: string): Promise<Response> {
+  const headers = new Headers(page.headers);
+  for (const name of ['Content-Length', 'Content-Encoding', 'ETag', 'Last-Modified']) headers.delete(name);
+  headers.set('Content-Type', type);
+  headers.append('Vary', vary);
+  // A body that already failed has nothing left to release.
+  await page.body?.cancel().catch(() => {});
+  return new Response(request.method === 'HEAD' ? null : body, { status, headers });
 }
 
 async function answer(request: Request, env: Env, url: URL, canonical: boolean): Promise<Response> {
@@ -70,28 +84,30 @@ async function answer(request: Request, env: Env, url: URL, canonical: boolean):
   if (/\.[^/]+$/.test(url.pathname)) return env.ASSETS.fetch(request);
 
   const vary = { Vary: canonical ? 'Accept, User-Agent' : 'Accept' };
-  const { markdown: asked, json: wantsJson } = preferences(request.headers.get('Accept') ?? '');
+  const accept = request.headers.get('Accept') ?? '';
+  const { markdown: asked, json: wantsJson, servable } = preferences(accept);
   const offered = canonical && !asked && AI_USER_AGENTS.test(request.headers.get('User-Agent') ?? '');
+  const markdownPath = `${url.pathname.replace(/\/+$/, '') || '/index'}.md`;
   if (asked || offered) {
-    const markdown = await asset(`${url.pathname.replace(/\/+$/, '') || '/index'}.md`);
+    const markdown = await asset(markdownPath);
     // 304 answers a conditional request for the Markdown.
     if (markdown.ok || markdown.status === 304) return withHeaders(markdown, markdown.status, vary);
   }
   const page = await env.ASSETS.fetch(request);
+  if (canonical && page.status !== 404 && !offered && !servable && accept.trim()) {
+    const links = { html: `${url.origin}${url.pathname}`, markdown: `${url.origin}${markdownPath}` };
+    const message = 'This page is available as text/html and text/markdown only. Send an Accept header that includes one of them.';
+    return wantsJson
+      ? withBody(page, request, 406, JSON_TYPE, JSON.stringify({ error: { status: 406, code: 'not_acceptable', message }, links }), vary.Vary)
+      : withBody(page, request, 406, PLAIN, `${message}\n\ntext/html: ${links.html}\ntext/markdown: ${links.markdown}\n`, vary.Vary);
+  }
   if (page.status === 404) {
     if (wantsJson) {
-      // Keep what Pages and _headers add to every answer (CORS, caching, discovery); only the body is new.
-      const headers = new Headers(page.headers);
-      for (const name of ['Content-Length', 'Content-Encoding', 'ETag', 'Last-Modified']) headers.delete(name);
-      headers.set('Content-Type', 'application/json; charset=utf-8');
-      headers.append('Vary', vary.Vary);
-      // A body that already failed has nothing left to release.
-      await page.body?.cancel().catch(() => {});
       const body = {
         error: { status: 404, code: 'not_found', message: 'No documentation page exists at this path. Find a valid path in the documentation index or the sitemap.' },
         links: { index: `${url.origin}/llms.txt`, sitemap: `${url.origin}/sitemap.md`, home: `${url.origin}/` },
       };
-      return new Response(request.method === 'HEAD' ? null : JSON.stringify(body), { status: 404, headers });
+      return withBody(page, request, 404, JSON_TYPE, JSON.stringify(body), vary.Vary);
     }
     if (asked) return missing(vary);
   }

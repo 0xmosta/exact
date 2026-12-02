@@ -105,7 +105,7 @@ test('a path nothing answers gets a JSON 404 where JSON was asked for', async ()
   expect(await get('/nope', { Accept: 'text/html, application/json;q=0.9' })).toMatchObject(html);
   expect(await get('/nope', { Accept: '*/*' })).toMatchObject(html);
   expect(await get('/nope', { Accept: 'application/json, text/markdown' })).toMatchObject({ status: 404, type: MARKDOWN['Content-Type'], body: '# Page not found' });
-  expect(await get('/start', asksJson)).toMatchObject({ status: 200, type: HTML['Content-Type'], body: 'start page' });
+  expect(await get('/start', asksJson)).toMatchObject({ status: 406, type: JSON_TYPE });
 });
 
 test('a JSON HEAD 404 carries the discovery headers and has an empty body', async () => {
@@ -167,6 +167,42 @@ test('a request that is not a GET or a HEAD is not negotiated', async () => {
   expect([response.status, response.headers.get('Vary'), await response.text()]).toEqual([200, null, 'start page']);
   const missing = await worker.fetch(new Request('https://docs.example.com/nope', { method: 'POST', headers: asksJson }), env);
   expect([missing.status, missing.headers.get('Content-Type'), missing.headers.get('Vary'), await missing.text()]).toEqual([404, HTML['Content-Type'], null, 'not found page']);
+});
+
+test('a page answers 406 with its HTML and Markdown URLs when Accept names no type the site serves', async () => {
+  for (const accept of ['application/x-content-negotiation-probe', 'image/png', 'text/plain', 'text/html;q=0, */*;q=0']) {
+    expect(await get('/start', { Accept: accept })).toEqual({
+      status: 406,
+      type: 'text/plain; charset=utf-8',
+      vary: 'Accept, User-Agent',
+      location: null,
+      robots: 'noindex',
+      body: 'This page is available as text/html and text/markdown only. Send an Accept header that includes one of them.\n\ntext/html: https://docs.example.com/start\ntext/markdown: https://docs.example.com/start.md\n',
+    });
+  }
+  expect((await get('/', { Accept: 'image/png' })).body).toContain('text/html: https://docs.example.com/\ntext/markdown: https://docs.example.com/index.md\n');
+  const json = await get('/start', asksJson);
+  expect([json.status, json.type, JSON.parse(json.body)]).toEqual([406, JSON_TYPE, {
+    error: { status: 406, code: 'not_acceptable', message: 'This page is available as text/html and text/markdown only. Send an Accept header that includes one of them.' },
+    links: { html: 'https://docs.example.com/start', markdown: 'https://docs.example.com/start.md' },
+  }]);
+  const head = await worker.fetch(new Request('https://docs.example.com/start', { method: 'HEAD', headers: asksJson }), env);
+  expect([head.status, head.headers.get('Content-Type'), await head.text()]).toEqual([406, JSON_TYPE, '']);
+});
+
+test('a page still answers no Accept, a wildcard, a browser, and a chat fetcher that asks for another type', async () => {
+  for (const accept of [undefined, '', ' ', '*/*', 'text/*', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'application/json, */*;q=0.1']) {
+    expect([accept, await get('/start', accept === undefined ? {} : { Accept: accept })]).toMatchObject([accept, { status: 200, body: 'start page' }]);
+  }
+  expect(await get('/start', { ...asksJson, ...fetcher })).toMatchObject({ status: 200, type: MARKDOWN['Content-Type'], body: '# Start' });
+});
+
+test('files, Markdown URLs, other paths and missing pages ignore an Accept the site cannot serve', async () => {
+  expect(await get('/app.plan', asksJson)).toMatchObject({ status: 200, body: 'plan' });
+  expect(await get('/start.md', asksJson)).toMatchObject({ status: 200, body: '# Start' });
+  expect(await get('/.exact/install/', { Accept: 'image/png' })).toMatchObject({ status: 200, body: 'install page' });
+  expect(await get('/nope', { Accept: 'image/png' })).toMatchObject({ status: 404, type: HTML['Content-Type'], body: 'not found page' });
+  expect(await get('/nope', asksJson)).toMatchObject({ status: 404, type: JSON_TYPE });
 });
 
 test('the worker and the server read Accept alike', () => {

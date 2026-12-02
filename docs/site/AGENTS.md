@@ -50,7 +50,9 @@ Pages' 100 rules, and the worker. It sets `SITE_PUBLISH=1`, so `tools/gen.ts` le
 `constants/navigation.ts` marks `hidden`: `/_components`, which only the tests open. `bun run build`
 keeps them: run it, not `build:pages`, before `bun exact.mjs test web`. The worker (`worker/index.ts`) answers a request that prefers
 `text/markdown` as `bun start` does, sends the Markdown to `ChatGPT-User`, `Claude-User` and
-`Perplexity-User` when they do not ask for it, and marks every host but the site's origin `noindex`. `bun
+`Perplexity-User` when they do not ask for it, and marks every host but the site's origin `noindex`. At a
+page's path, an `Accept` header that gives HTML and Markdown a quality of 0 gets a 406 that lists both
+URLs (RFC 9110 §15.5.7). A request with no `Accept` header gets the HTML. `bun
 run test:worker` tests the worker, and `bun run test:pages` the tree under `wrangler pages dev`.
 
 `constants/redirects.ts` holds the redirects. A moved page goes in `redirects`. A page split from a

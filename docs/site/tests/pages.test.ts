@@ -145,6 +145,14 @@ test('a JSON HEAD 404 carries the Pages discovery headers', async () => {
   expect(await response.text()).toBe('');
 });
 
+test('a page answers 406 with the Pages discovery headers when Accept names no type the site serves', async () => {
+  const response = await fetch(`${origin}/start`, { headers: { Accept: 'application/x-content-negotiation-probe' } });
+  expect([response.status, response.headers.get('Content-Type'), response.headers.get('Vary'), response.headers.get('X-Llms-Txt'), response.headers.get('Access-Control-Allow-Origin')])
+    .toEqual([406, 'text/plain; charset=utf-8', 'Accept, User-Agent', '/llms.txt', '*']);
+  expect(response.headers.get('Link')).toContain('</llms.txt>; rel="llms-txt"');
+  expect(await response.text()).toContain(`text/markdown: ${origin}/start.md`);
+});
+
 test('Markdown, the worker and the files it does not see', async () => {
   const response = await fetch(`${origin}/start`, { headers: { Accept: 'text/markdown' } });
   // The build writes sitemap.xml only with an origin, and names it only then.
