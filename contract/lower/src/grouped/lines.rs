@@ -28,6 +28,7 @@ pub(super) fn stack_of_lines(node: &Node, sheet: Vec<Attr>) -> Node {
             span,
             instance,
             place,
+            panel,
             ..
         } => Node::Element {
             tag,
@@ -37,6 +38,7 @@ pub(super) fn stack_of_lines(node: &Node, sheet: Vec<Attr>) -> Node {
             span,
             instance,
             place,
+            panel,
         },
         other => other,
     }
@@ -54,6 +56,7 @@ pub(super) fn subtitle(node: &Node, padding: Expr) -> Node {
         span,
         instance,
         place,
+        panel,
     } = node
     else {
         return node.clone();
@@ -77,6 +80,7 @@ pub(super) fn subtitle(node: &Node, padding: Expr) -> Node {
         span: at,
         instance: *instance,
         place: *place,
+        panel: *panel,
     }
 }
 

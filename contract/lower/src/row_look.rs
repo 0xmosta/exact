@@ -29,6 +29,7 @@ pub(crate) fn yielded(node: &Node) -> Option<Node> {
         span,
         instance,
         place,
+        panel,
     } = node
     else {
         return None;
@@ -48,5 +49,6 @@ pub(crate) fn yielded(node: &Node) -> Option<Node> {
         span: *span,
         instance: *instance,
         place: *place,
+        panel: *panel,
     })
 }

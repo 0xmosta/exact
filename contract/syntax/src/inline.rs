@@ -893,6 +893,7 @@ fn inline_nodes(
                     span: *span,
                     instance: ctx.instance,
                     place,
+                    panel: None,
                 })
             }
             Node::When {
@@ -1023,6 +1024,7 @@ fn rename_nodes(
                 span,
                 instance,
                 place,
+                panel,
             } => Node::Element {
                 tag: tag.clone(),
                 positional: positional
@@ -1042,6 +1044,7 @@ fn rename_nodes(
                 span: *span,
                 instance: *instance,
                 place: *place,
+                panel: *panel,
             },
             Node::Use {
                 name,

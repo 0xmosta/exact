@@ -126,6 +126,7 @@ impl Lowerer<'_> {
         children: &[Node],
         span: Span,
         scope: &Scope,
+        panel: bool,
     ) -> Result<(), LowerError> {
         let virtualized = tag == "list"
             && attrs
@@ -202,6 +203,14 @@ impl Lowerer<'_> {
         }
         if !virtualized {
             if reorder.is_some() {
+                let mut inner;
+                let scope = if panel {
+                    inner = scope.clone();
+                    inner.push_none();
+                    &inner
+                } else {
+                    scope
+                };
                 self.check_grouped_reorder_keys(attrs, children, scope)?;
             }
             return Ok(());
@@ -381,7 +390,8 @@ impl Lowerer<'_> {
                         (Place::Section, "column") => Place::Card(None),
                         _ => return [None, None],
                     };
-                    return [Some((scope.clone(), next)), None];
+                    let [inner, _] = contract_types::view_frames(node, scope, shapes);
+                    return [inner.map(|inner| (inner, next)), None];
                 }
                 contract_types::view_frames(node, scope, shapes).map(|inner| {
                     inner.map(|inner| {

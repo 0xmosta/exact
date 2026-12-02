@@ -157,6 +157,7 @@ impl Node {
                 span: Span,
                 instance: u32,
                 place: Option<u32>,
+                panel: Option<u32>,
             },
             Use {
                 name: String,
@@ -261,6 +262,7 @@ impl Node {
                                 span,
                                 instance,
                                 place,
+                                panel,
                             } => Node::Element {
                                 tag,
                                 positional,
@@ -269,6 +271,7 @@ impl Node {
                                 span,
                                 instance,
                                 place,
+                                panel,
                             },
                             Parent::Use { name, args, span } => Node::Use {
                                 name,
@@ -339,6 +342,7 @@ impl Node {
                         span,
                         instance,
                         place,
+                        panel,
                     } => stack.push(Frame {
                         pending: reversed(children),
                         out: Vec::new(),
@@ -349,6 +353,7 @@ impl Node {
                             span,
                             instance,
                             place,
+                            panel,
                         },
                     }),
                     Node::Use {

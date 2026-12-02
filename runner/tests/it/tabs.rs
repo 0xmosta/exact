@@ -260,6 +260,9 @@ component Editor
     r.act("pick", vec![Value::str("b")]).unwrap();
     let tree = agent::tree(&r);
     assert!(tree.contains("\"text\":\"b:later\""), "{tree}");
+    r.act("pick", vec![Value::str("a")]).unwrap();
+    let tree = agent::tree(&r);
+    assert!(tree.contains("\"text\":\"a:boot\""), "{tree}");
 }
 
 /// A virtualized list may itself be a tab panel: it compiles as before, and

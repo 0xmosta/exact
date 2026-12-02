@@ -330,6 +330,7 @@ impl Parser {
                     span,
                     instance: 0,
                     place: None,
+                    panel: None,
                 },
             );
         }
@@ -342,6 +343,7 @@ impl Parser {
             span,
             instance: 0,
             place: None,
+            panel: None,
         })
     }
 }

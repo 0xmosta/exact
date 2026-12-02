@@ -326,6 +326,7 @@ mod symbol_roles;
 mod symbol_tint;
 mod symbols;
 mod tab_accessory;
+mod tab_panel_children;
 mod tables;
 mod target_names;
 mod tests_decl;

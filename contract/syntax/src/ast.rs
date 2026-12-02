@@ -955,6 +955,10 @@ pub enum Node {
         instance: u32,
         /// The local source step in the expansion, absent on a generated element.
         place: Option<u32>,
+        /// Lowering's (LLP 1075.003 §9.14): the tag of the arm a tab panel's
+        /// children are lowered in, taken from the `if true` the inliner
+        /// wrapped them in; `None` as parsed and as expanded.
+        panel: Option<u32>,
     },
     /// `Name(arg=expr, …)`, with the nodes indented under it filling the
     /// component's `slot` (LLP 1017 P4b).

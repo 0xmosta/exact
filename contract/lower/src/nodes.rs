@@ -48,6 +48,114 @@ pub(super) fn builder(places: Option<&contract_syntax::Expanded>) -> PlanBuilder
 }
 
 impl Lowerer<'_> {
+    /// Lowers `step`'s children under its element. A tab panel's (`panel`,
+    /// its arm's tag and the element's span) are lowered in that arm's
+    /// region, the element's one child, which the runner makes when the tab
+    /// is first selected (LLP 1075.003 §9.14).
+    pub(super) fn lower_element_children(
+        &mut self,
+        step: ElementStep<'_>,
+        panel: Option<(u32, Span)>,
+        arm: Option<ArmsId>,
+        scope: &Scope,
+        locals: u16,
+        parent_tag: Option<&str>,
+    ) -> Result<(), LowerError> {
+        self.svg_depth += step.enters as u32;
+        let parent_positioned = std::mem::replace(&mut self.parent_positioned, step.positioned);
+        let new_button_context = step.button_context.or(self.button_context);
+        let button_context = std::mem::replace(&mut self.button_context, new_button_context);
+        let menu_parent = std::mem::replace(&mut self.menu_parent, step.menu_parent);
+        let bounded = std::mem::replace(&mut self.parent_bounded_column, step.bounded);
+        let stacks = std::mem::replace(&mut self.parent_stacks, step.stacks);
+        let nav_place = std::mem::replace(&mut self.nav_place, step.nav_place);
+        let bar_context = std::mem::replace(&mut self.bar_context, step.bar_context);
+        let parent_axis = std::mem::replace(&mut self.parent_horizontal_flex, step.horizontal_flex);
+        // A grouped list's rows are its sections' group's (a
+        // `column`), not a header's or footer's text.
+        let below = match step.rows {
+            0 if self.row_depth == 2 && step.tag != "column" => 0,
+            0 => self.row_depth.saturating_sub(1),
+            n => n,
+        };
+        let row_depth = std::mem::replace(&mut self.row_depth, below);
+        let site_parent = self.site_parent.replace(step.id.0);
+        let group = parent_tag == Some("dl") && tables::is_div(step.tag);
+        let in_dl_group = std::mem::replace(&mut self.in_dl_group, group);
+        let lowered = match panel {
+            Some((tag, span)) => {
+                let instance = self.sharing.instance;
+                self.sharing.instance = self.sharing.region_instance(tag, instance);
+                let lowered = self.lower_when(
+                    tag,
+                    &Expr::Bool(true, span),
+                    Some(step.id),
+                    arm,
+                    0,
+                    scope,
+                    locals,
+                    |l, arm, inner, index| {
+                        let children = [step.children.as_ref(), &[]][index];
+                        l.nodes(children, None, Some(arm), inner, locals, Some(step.tag))
+                    },
+                );
+                self.sharing.instance = instance;
+                lowered
+            }
+            None => self.nodes(
+                step.children.as_ref(),
+                Some(step.id),
+                arm,
+                scope,
+                locals,
+                Some(step.tag),
+            ),
+        };
+        self.site_parent = site_parent;
+        self.in_dl_group = in_dl_group;
+        self.parent_horizontal_flex = parent_axis;
+        self.bar_context = bar_context;
+        self.nav_place = nav_place;
+        self.row_depth = row_depth;
+        self.parent_bounded_column = bounded;
+        self.parent_stacks = stacks;
+        self.button_context = button_context;
+        self.menu_parent = menu_parent;
+        self.parent_positioned = parent_positioned;
+        self.svg_depth -= step.enters as u32;
+        lowered
+    }
+
+    /// Opens an `if`'s region and lowers its arms with `lower`, which takes
+    /// the arm, its scope and its index.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lower_when(
+        &mut self,
+        tag: u32,
+        cond: &Expr,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        scope: &Scope,
+        locals: u16,
+        mut lower: impl FnMut(&mut Self, ArmsId, &Scope, usize) -> Result<(), LowerError>,
+    ) -> Result<(), LowerError> {
+        let subject = self.expr_code(cond, scope, locals)?;
+        let unit = self.b.constant(&Value::Unit);
+        let (_, arms) = self
+            .b
+            .region(RegionKind::When, parent, arm, order, subject, unit, 2);
+        if let Some(sites) = &mut self.sites {
+            sites.region(tag);
+        }
+        let mut inner = scope.clone();
+        inner.push_none();
+        self.arm_scopes.insert((tag, 0), (arms[0], inner.clone()));
+        self.arm_scopes.insert((tag, 1), (arms[1], inner.clone()));
+        self.under_guard(cond, |l| lower(l, arms[0], &inner, 0))?;
+        lower(self, arms[1], &inner, 1)
+    }
+
     /// A tag's fixed row value as a constant body, built once per compile.
     pub(super) fn fixed(&mut self, style: bool, value: &'static str) -> Code {
         if let Some(code) = self.fixed.get(&(style, value)) {
@@ -83,6 +191,7 @@ impl Lowerer<'_> {
             span,
             instance,
             place,
+            panel,
         } = n
         else {
             unreachable!("prepare_element only receives elements")
@@ -386,7 +495,7 @@ impl Lowerer<'_> {
             None => (expanded, children),
         };
         tags::validate_list(tag, expanded, *span)?;
-        self.check_collection(tag, expanded, children, *span, scope)?;
+        self.check_collection(tag, expanded, children, *span, scope, panel.is_some())?;
         // @ref LLP 1115.000 D16 — whether this list's rows are cells.
         let cells = cells::rows(tag, expanded, children, grouped.is_some());
         let grouped_list = grouped.is_some();

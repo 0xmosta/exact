@@ -272,15 +272,16 @@ impl<'c> Held<'c> {
     /// Whether any descendant keeps state or another instance-owned value.
     fn holds<'a>(&self, mut body: impl Iterator<Item = contract_checking::Visit<'a>>) -> bool {
         body.any(|node| {
+            if node.region().is_some_and(|tag| self.owning.contains(&tag)) {
+                return true;
+            }
             if let Some((tag, _, attrs)) = node.element() {
                 !PLAIN.contains(&tag)
                     || attrs.iter().any(|a| {
                         holding_attr(&a.name) || a.name == "class" && self.class_holds(&a.value)
                     })
             } else {
-                node.region().is_some_and(|tag| self.owning.contains(&tag))
-                    || node.component_use().is_some()
-                    || node.is_slot()
+                node.component_use().is_some() || node.is_slot()
             }
         })
     }

@@ -78,11 +78,15 @@ pub(super) struct Sharing {
     pub root_scope: Scope,
     pub arm: Option<ArmsId>,
     pub instance: u32,
-    pub regions: BTreeMap<u32, u32>,
+    regions: BTreeMap<u32, u32>,
     parents: Vec<Option<u32>>,
 }
 
 impl Sharing {
+    pub(super) fn region_instance(&self, tag: u32, inherited: u32) -> u32 {
+        self.regions.get(&tag).copied().unwrap_or(inherited)
+    }
+
     pub fn new(ex: &contract_syntax::Expanded) -> Self {
         let thunks = &ex.thunks;
         let mut by_span = BTreeMap::<_, BTreeMap<_, Vec<usize>>>::new();
@@ -136,7 +140,7 @@ impl Lowerer<'_> {
             self.sharing.instance = match n {
                 Node::Element { instance, .. } => *instance,
                 Node::When { tag, .. } | Node::Each { tag, .. } | Node::Match { tag, .. } => {
-                    self.sharing.regions.get(tag).copied().unwrap_or(outer.1)
+                    self.sharing.region_instance(*tag, outer.1)
                 }
                 _ => outer.1,
             };

@@ -99,7 +99,8 @@ pub(crate) fn folds(c: &Node) -> bool {
 /// attributes, is that one `text` with its words chosen by the same
 /// conditions in order. A `match` among them is read as an `if` is, its
 /// words chosen by a `match` expression. `None` leaves the label to its
-/// refusal.
+/// refusal. A `text` that carries a tab panel's arm is not folded away:
+/// the arm would go with it.
 pub(super) fn fold_label(label: &Node) -> Option<Node> {
     let Node::Element {
         tag,
@@ -109,6 +110,7 @@ pub(super) fn fold_label(label: &Node) -> Option<Node> {
         span,
         instance,
         place,
+        panel,
     } = label
     else {
         return None;
@@ -129,10 +131,12 @@ pub(super) fn fold_label(label: &Node) -> Option<Node> {
             span: text_span,
             instance: *instance,
             place: None,
+            panel: None,
         }],
         span: *span,
         instance: *instance,
         place: *place,
+        panel: *panel,
     })
 }
 
@@ -146,6 +150,7 @@ fn fold(node: &Node) -> Option<(Expr, Vec<Attr>, contract_syntax::Span)> {
                 attrs,
                 children,
                 span,
+                panel: None,
                 ..
             }] if tag == "text" && positional.len() == 1 && children.is_empty() => {
                 Some((positional[0].clone(), attrs.clone(), *span))

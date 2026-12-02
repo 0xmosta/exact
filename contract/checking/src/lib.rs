@@ -463,9 +463,10 @@ impl<'a> Visit<'a> {
         }
     }
 
-    /// A conditional or repetition's state-owner region identity.
+    /// The state-owner region identity of a conditional, repetition or tab panel.
     pub fn region(self) -> Option<u32> {
         match self.node {
+            Node::Element { panel, .. } => *panel,
             Node::When { tag, .. } | Node::Each { tag, .. } | Node::Match { tag, .. } => Some(*tag),
             _ => None,
         }

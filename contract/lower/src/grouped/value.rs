@@ -165,6 +165,7 @@ pub(super) fn boxed(
             span,
             instance,
             place: None,
+            panel: None,
         },
     );
     parts

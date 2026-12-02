@@ -136,6 +136,7 @@ impl Lowerer<'_> {
             span,
             instance,
             place: None,
+            panel: None,
         };
         let mut out = Vec::new();
         if let Some(title) = title {

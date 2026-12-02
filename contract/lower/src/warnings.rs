@@ -95,6 +95,8 @@ impl WarningSelection {
 
 /// Warnings from a checked file when analysis refused it.
 pub fn warnings(checked: &Checked<'_>, selection: &WarningSelection) -> Vec<LowerError> {
+    let lifted = crate::panels::lift_checked(checked, None);
+    let checked = lifted.as_ref().unwrap_or(checked);
     crate::control_roles::unlowered();
     crate::icons::clear(None);
     with_text_styles(checked, &TextStyles::new(), true, Vec::new(), selection)

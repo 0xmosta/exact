@@ -7,10 +7,9 @@
 //! functions, or `exactPage().platform`.
 //!
 //! Synthetic lazy `tabpanel` `Node::When` regions (`Expanded::lazy_panels`,
-//! LLP 1075.003 §9.14) are preserved verbatim so tab panels still build on
-//! first selection. Any lifted child state, resource, mutation, task, action,
-//! or thunk owned by a pruned dead arm (or a region inside it) is dropped in
-//! lockstep with its dead view subtree.
+//! LLP 1075.003 §9.14) keep their tags for lowering. Any lifted child
+//! state, resource, mutation, task, action or thunk owned by a pruned dead arm
+//! (or a region inside it) is dropped with its dead view subtree.
 
 use contract_syntax::class::eval_const_bool;
 use contract_syntax::{Expanded, Expr, Node, Owner, Rewrite};

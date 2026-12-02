@@ -364,6 +364,7 @@ impl Read {
                     attrs: a,
                     children,
                     span,
+                    panel,
                     ..
                 } => {
                     attrs(a);
@@ -628,7 +629,11 @@ impl Read {
                     let inner = Around {
                         svg: inside,
                         parent: Some(tag.as_str()),
-                        typing: here,
+                        typing: if panel.is_some() {
+                            here.as_ref().map(|t| t.pushed(|s| s.push_none()))
+                        } else {
+                            here
+                        },
                         left,
                         within,
                         grouped,

@@ -124,7 +124,10 @@ impl<'a> Walk<'a> {
         for node in nodes {
             match node {
                 Node::Element {
-                    attrs, children, ..
+                    attrs,
+                    children,
+                    panel,
+                    ..
                 } => {
                     let rows =
                         width::rows(attrs, self.styles).unwrap_or_else(|| attrs.iter().collect());
@@ -172,7 +175,12 @@ impl<'a> Walk<'a> {
                         });
                         self.next += 1;
                     }
-                    self.nodes(children);
+                    // A tab panel's children are an arm, which owns the state
+                    // of the components used in it (LLP 1075.003 §9.14).
+                    match panel {
+                        Some(tag) => self.arm(*tag, false, children, false, None),
+                        None => self.nodes(children),
+                    }
                     if id.is_some() {
                         self.ancestors.pop();
                     }

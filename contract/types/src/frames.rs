@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// Kept below checking because action parameter inference needs it before `Checked` exists.
 pub fn view_frames(node: &Node, scope: &Arc<Scope>, shapes: &Shapes) -> [Option<Arc<Scope>>; 2] {
     match node {
-        Node::When { .. } => {
+        Node::When { .. } | Node::Element { panel: Some(_), .. } => {
             let mut inner = (**scope).clone();
             inner.push_none();
             let inner = Arc::new(inner);
@@ -72,7 +72,7 @@ impl Scope {
     }
 
     /// A region's frame that binds nothing: an `if`'s arms, a `match`'s
-    /// `none` arm.
+    /// `none` arm, or a tab panel's children.
     pub fn push_none(&mut self) {
         self.push_region(None);
     }

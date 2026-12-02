@@ -322,6 +322,7 @@ fn section(
         span,
         instance,
         place,
+        panel,
     } = node
     else {
         unreachable!("`over` passes elements")
@@ -528,6 +529,7 @@ fn section(
             span,
             instance,
             place,
+            panel,
         } = node
         else {
             unreachable!("a header or footer is an element")
@@ -593,6 +595,7 @@ fn section(
             span,
             instance: *instance,
             place: *place,
+            panel: *panel,
         }
     };
     // Plain rows use the list's ground, as UIKit's plain cells and AppKit's table rows do.
@@ -670,6 +673,7 @@ fn section(
         span,
         instance: *instance,
         place: None,
+        panel: None,
     });
     out.extend(
         children[children.len() - tail..]
@@ -684,6 +688,7 @@ fn section(
         span,
         instance: *instance,
         place: *place,
+        panel: *panel,
     })
 }
 
@@ -827,6 +832,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         attrs,
         children,
         span,
+        panel,
         ..
     } = node
     else {
@@ -903,7 +909,9 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     // line). One or two texts are the subtitle cell's lines, which the kernel
     // reads as one; anything else is the author's own layout.
     let column = column_row(tag, attrs);
-    let subtitle = cell::has_subtitle(attrs, children, column, class);
+    // A row that is a tab panel is no subtitle cell: its padding would be
+    // read from its child, which is in the panel's arm (`panels`).
+    let subtitle = panel.is_none() && cell::has_subtitle(attrs, children, column, class);
     let row_minimum = if subtitle {
         "stack-min-height"
     } else {
@@ -933,6 +941,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
             positional,
             instance,
             place,
+            panel,
             ..
         } = node
         else {
@@ -950,6 +959,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
             span,
             instance: *instance,
             place: *place,
+            panel: *panel,
         };
     }
     let content = cell::texts(children.iter().filter(|c| !hidden(c)).collect(), false);
@@ -959,7 +969,9 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
             attrs,
             children,
             ..
-        }] if tag == "column" && standard_text_lines(children) => Some(attrs.as_slice()),
+        }] if panel.is_none() && tag == "column" && standard_text_lines(children) => {
+            Some(attrs.as_slice())
+        }
         _ => None,
     };
     let stack = subtitle_column.is_some();
@@ -1107,6 +1119,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         span,
         instance,
         place,
+        panel,
         ..
     } = node
     else {
@@ -1123,6 +1136,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         span: *span,
         instance: *instance,
         place: *place,
+        panel: *panel,
     }
 }
 
