@@ -12,7 +12,7 @@ extension Presenter {
             if name == "showModal" { session?.log("showModal \(id) refused: no dialog has that id") }
             return
         }
-        if name == "showModal", dialogs.owns(dialog) || alerts.isOpen(dialog) {
+        if name == "showModal", dialogs.isOpen(dialog) || alerts.shows(dialog) {
             session?.log("showModal \(id) ignored: dialog is already open")
         } else if name == "showModal" { dialogs.show(dialog) } else { dialogs.close(dialog) }
     }

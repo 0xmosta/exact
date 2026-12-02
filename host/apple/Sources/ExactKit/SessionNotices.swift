@@ -62,11 +62,22 @@ extension ExactSession {
         runtime.later(calls) { [weak self] batch in self?.publish(.notice, batch) }
     }
 
+    private var postsViewReports: Bool {
+        guard ExactEnv.postsLiveWork, clock == nil, !Owner.shared.isServingMain else { return false }
+        #if os(macOS)
+        // A sheet is begun at the size its layout answers, and the runner reads its place from that layout
+        // (LLP 1115.002 D7.5): the reports its making sends are answered in order before its block's, which waits
+        // for the owner as every block's report does.
+        if presenter.dialogs.preparingSheet { return false }
+        #endif
+        return ownerInFlight || dataPreparing
+    }
+
     /// Report native bar or tab covers without blocking main while owner work
     /// or startup data activation is in flight (#1375).
     func tellCovers(_ covers: [(UInt32, HostCover?)]) {
         whenIdle(bound: true) { [unowned self] in
-            if ExactEnv.postsLiveWork, clock == nil, ownerInFlight || dataPreparing, !Owner.shared.isServingMain {
+            if postsViewReports {
                 guard !runtime.holds("coversAsync(_:done:)") else { return }
                 let cause = coversCause
                 coversInFlight += 1
@@ -81,7 +92,7 @@ extension ExactSession {
     /// work or startup data activation is in flight (#1375).
     func tellLocalInsets(_ changes: [(UInt32?, [CGFloat]?)]) {
         whenIdle(bound: true) { [unowned self] in
-            if ExactEnv.postsLiveWork, clock == nil, ownerInFlight || dataPreparing, !Owner.shared.isServingMain {
+            if postsViewReports {
                 guard !runtime.holds("localInsetsAsync(_:done:)") else { return }
                 let cause = coversCause
                 coversInFlight += 1

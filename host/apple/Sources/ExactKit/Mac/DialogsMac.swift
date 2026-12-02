@@ -24,6 +24,10 @@ package final class DialogHost {
         let backdrop = DialogBackdrop(frame: .zero)
         /// Its sheet, while AppKit presents it; nil while it is painted.
         package var sheet: DialogSheet?
+        /// Closed, with its sheet still to leave in its turn among AppKit's sheet calls (LLP 1115.002 D7.5).
+        package var leaving = false
+        /// A batch closed it, taking its node or its place: its app hears no `close`.
+        var silent = false
         /// A modal route in its sheet, not a `dialog`: what its sheet shows
         /// of its header, and the header's nodes hidden while it does.
         package let route: Bool
@@ -49,6 +53,26 @@ package final class DialogHost {
     var downBehind = false
     /// The routes' sheets are being reconciled, and a batch asked again meanwhile (RouteSheetMac.swift).
     package var routeSync = (running: false, again: false)
+    /// A modal route waits for the session to be idle to arrive in its sheet (`syncRoutes`).
+    package var routeArrivalPending = false
+    /// A sheet is being made: the reports that makes are answered before `prepare` returns (`postsViewReports`).
+    var preparingSheet = false
+    /// What waits for the session to be idle, in the order asked: a sheet to open (`sheet`), or what an action
+    /// asked after one.
+    private final class Arrival {
+        let work: () -> Void
+        let sheet: Bool
+        /// A wait for the session to be idle is asked for it.
+        var waits = false
+        init(_ work: @escaping () -> Void, sheet: Bool) {
+            self.work = work
+            self.sheet = sheet
+        }
+    }
+    private var arrivals: [Arrival] = []
+    /// The head of `arrivals`, while its work runs, and how many it has put behind itself.
+    private weak var running: Arrival?
+    private var asked = 0
     private var accessibilityBlocker: ObjectIdentifier?
     /// The native button drawn as the open dialog's default (DefaultButtonMac.swift).
     weak var drawnDefault: NativeButtonMac?
@@ -69,6 +93,10 @@ package final class DialogHost {
     package init(_ presenter: Presenter) { self.presenter = presenter }
 
     package func owns(_ node: NodeView) -> Bool { entries.contains { $0.dialog === node } }
+    /// Open as its app sees it: in the top layer, and not on its way out of it.
+    func isOpen(_ dialog: NodeView) -> Bool { entries.contains { $0.dialog === dialog && !$0.leaving } }
+    /// A sheet stands over the modal segment whose first route is `base`.
+    package func hasSheet(over base: NodeView) -> Bool { entries.contains { $0.route && $0.routeBase === base } }
     /// A presented dialog's authored parent, painted over its backdrop or in
     /// its sheet; nil for any other node. A modal route's is navigation's.
     func authoredParent(of node: NodeView) -> NSView? { entries.first { $0.dialog === node && !$0.route }?.parent }
@@ -117,7 +145,9 @@ package final class DialogHost {
             if invocation.action == .showModal { self.show(invocation.target) }
             // HTML's `close` does nothing to a dialog showing as a popover.
             else if self.presenter?.menus.showsAsPopover(invocation.target) == false {
-                self.close(invocation.target)
+                self.afterArrivals { [weak self, weak target = invocation.target] in
+                    if let target { self?.close(target) }
+                }
             }
         }
     }
@@ -126,7 +156,79 @@ package final class DialogHost {
               invocation.action == .showModal || invocation.action == .close else { return nil }
         return invocation
     }
+    /// @ref LLP 1115.002 D7.5 — `showModal()`. The dialog is in no sheet, and the page is as it was, until the
+    /// session is idle: its sheet is then made, sized by the layout that answers in that turn, and begun.
     func show(_ dialog: NodeView) {
+        if painted { return showNow(dialog) }
+        arrive { [weak self, weak dialog] in
+            if let dialog { self?.showNow(dialog) }
+        }
+    }
+
+    /// What the running work asks for goes behind it, ahead of what was asked before it ran: a second
+    /// `showModal`, and what the same action asks after that.
+    private func queue(_ item: Arrival) {
+        if let running, arrivals.first === running, SheetTransitions.isBetweenAnimations {
+            arrivals.insert(item, at: min(1 + asked, arrivals.count))
+            asked += 1
+        } else { arrivals.append(item) }
+    }
+
+    /// `work` opens a sheet: it runs when the session is idle, in its turn among every session's sheets.
+    package func arrive(_ work: @escaping () -> Void) {
+        let item = Arrival(work, sheet: true)
+        queue(item)
+        admit(item)
+    }
+
+    /// `work` now, or after the sheets that wait to arrive: what an action asks after its `showModal`
+    /// (a `focus`, a popover, a `close`) finds the sheet up. What such work asks in its own turn runs with it,
+    /// unless it has asked for a sheet first.
+    package func afterArrivals(_ work: @escaping () -> Void) {
+        let inItsTurn = running.map { !$0.sheet } == true && asked == 0 && SheetTransitions.isBetweenAnimations
+        if arrivals.isEmpty || inItsTurn { work() }
+        else if running?.sheet == false { queue(Arrival(work, sheet: false)) }
+        else { arrivals.append(Arrival(work, sheet: false)) }
+    }
+
+    /// `sheet`'s turn among AppKit's sheet calls, taken when it is asked for. It runs there if it is the head of
+    /// what waits and the session is idle, and what an action asked after it follows; a slice or a cover report
+    /// in flight is waited for, and the turn asked for again.
+    private func admit(_ sheet: Arrival) {
+        SheetTransitions.run { [weak self, weak sheet] in
+            guard let self, let sheet, arrivals.first === sheet else { return }
+            if let session = presenter?.session, !session.isIdle {
+                guard !sheet.waits else { return }
+                sheet.waits = true
+                return session.whenIdle(bound: true) { [weak self, weak session, weak sheet] in
+                    session?.afterApplying { [weak self, weak sheet] in
+                        sheet?.waits = false
+                        if let sheet { self?.admit(sheet) }
+                    }
+                } cancelled: { [weak self, weak sheet] in
+                    if let sheet, self?.arrivals.first === sheet { self?.dropArrivals() }
+                }
+            }
+            while let item = arrivals.first, item === sheet || !item.sheet {
+                // It stays the head while it runs, so what is asked during its sheet's arrival waits behind it;
+                // a reset in that time empties the queue.
+                (running, asked) = (item, 0)
+                item.work()
+                running = nil
+                guard arrivals.first === item else { return }
+                arrivals.removeFirst()
+            }
+            // The next sheet has its own turn, which came while one before it waited: asked for again.
+            if let next = arrivals.first { admit(next) }
+        }
+    }
+
+    private func dropArrivals() {
+        arrivals.removeAll()
+        routeArrivalPending = false
+    }
+
+    private func showNow(_ dialog: NodeView) {
         guard let presenter, !owns(dialog), live(dialog), let window = presenter.viewport.window,
               let parent = dialog.superview, parent.isDescendant(of: presenter.root) || parent === presenter.root
                 || entries.contains(where: { parent.isDescendant(of: $0.dialog) || parent === $0.dialog }) else { return }
@@ -140,7 +242,9 @@ package final class DialogHost {
     }
     /// `entry` joins the top layer: a dialog painted or in its sheet, a
     /// modal route in its sheet.
-    package func present(_ entry: Entry, over front: NSWindow) {
+    /// `wanted`: asked once the sheet is laid out, since that layout can land a batch that takes a route away again;
+    /// a sheet no longer wanted goes back unseen.
+    package func present(_ entry: Entry, over front: NSWindow, wanted: () -> Bool = { true }) {
         guard let presenter else { return }
         let dialog = entry.dialog
         presenter.menus.reset()
@@ -152,6 +256,9 @@ package final class DialogHost {
             presenter.viewport.addSubview(entry.backdrop)
             entry.backdrop.addSubview(dialog)
         } else { prepare(entry, over: front) }
+        // The layout that sized it can land a batch that closes it: it is then never begun.
+        guard entries.contains(where: { $0 === entry }), !entry.leaving else { return }
+        guard wanted() else { return closeNow(dialog, restoreFocus: false, notify: false) }
         dialog.isHidden = false
         layout()
         presenter.mouseSwipe.cancel(); presenter.mouseDrags.height.cancel()
@@ -171,8 +278,21 @@ package final class DialogHost {
         // holds that it has one), so it is given again.
         if entry.sheet != nil, begin(entry) { syncDefaultButton() }
     }
+    /// A dialog in its sheet closes in its turn among AppKit's sheet calls (`SheetTransitions`): at once, unless a
+    /// batch is being applied or another sheet is arriving or leaving.
     package func close(_ dialog: NodeView, restoreFocus: Bool = true, notify: Bool = true) {
         if presenter?.alerts.close(dialog) == true { return }
+        guard let entry = entries.first(where: { $0.dialog === dialog }) else { return }
+        if entry.sheet == nil { return closeNow(dialog, restoreFocus: restoreFocus, notify: notify) }
+        entry.leaving = true
+        if !notify { entry.silent = true }
+        SheetTransitions.perform { [weak self, weak entry] in
+            guard let self, let entry, entries.contains(where: { $0 === entry }) else { return }
+            closeNow(entry.dialog, restoreFocus: restoreFocus, notify: notify && !entry.silent)
+        }
+    }
+
+    func closeNow(_ dialog: NodeView, restoreFocus: Bool, notify: Bool) {
         guard entries.contains(where: { $0.dialog === dialog }) else { return }
         presenter?.mouseChain.bubbledPress?.cancel(in: dialog)
         // What stands on its sheet leaves first: an alert, a dialog opened over it.
@@ -186,10 +306,20 @@ package final class DialogHost {
         // The window the focus goes back to: the page's, or the one a sheet stood on.
         let window = entries[i].sheet?.over ?? presenter?.viewport.window
         let hadFocus = window.map { ownsFocus($0) } ?? false
-        let entry = entries.remove(at: i)
-        let wasTop = i == entries.count
+        let entry = entries[i]
+        let key = entry.sheet?.window.isKeyWindow == true
         // Its sheet leaves with the dialog still in it, as a person watches it go.
-        if let sheet = entry.sheet { end(entry, sheet) }
+        if let sheet = entry.sheet {
+            entry.leaving = true
+            end(sheet)
+        }
+        guard let at = entries.firstIndex(where: { $0 === entry }) else { return }
+        entries.remove(at: at)
+        let wasTop = at == entries.count
+        if let sheet = entry.sheet {
+            release(entry, from: sheet)
+            if key, let window, window.isVisible { window.makeKey() }
+        }
         // A route is shown and hidden by navigation.
         if !entry.route { dialog.isHidden = true }
         if entry.sheet == nil {
@@ -221,12 +351,25 @@ package final class DialogHost {
         if notify, !entry.route { dialog.queueDialogClose() }
         presenter?.afterBatch { [weak presenter] in presenter?.toolbar.sync() }
     }
+    /// Everything presented goes, in its turn among AppKit's sheet calls: a sheet AppKit is bringing in cannot be
+    /// ended until that call returns, and none is ended inside a batch.
     func reset() {
+        dropArrivals()
+        guard entries.contains(where: { $0.sheet != nil }) || presenter?.alerts.presented != nil else { return resetPresented() }
+        // A sheet that must wait for its turn is closed from here and keeps what it shows: the reset goes on to
+        // empty it.
+        if SheetTransitions.defers {
+            for entry in entries { (entry.leaving, entry.silent) = (true, true); entry.sheet?.freeze() }
+        }
+        SheetTransitions.perform { [weak self] in self?.resetPresented() }
+    }
+
+    private func resetPresented() {
         presenter?.alerts.reset()
         // A route's sheet is not brought back by the batch its leaving sends: navigation still names its route.
         let was = routeSync.running
         routeSync.running = true
-        while let dialog = active { close(dialog, restoreFocus: false, notify: false) }
+        while let dialog = active { closeNow(dialog, restoreFocus: false, notify: false) }
         routeSync = (was, false)
         downBehind = false
         accessibilityBlocker = nil
@@ -235,11 +378,39 @@ package final class DialogHost {
     /// A children op still addresses the authored parent, even while a dialog
     /// is in the top layer. Removing that edge retires its presentation.
     func children(_ parent: NSView, _ wanted: [NodeView]) {
+        // A leaving sheet still holds its dialog: where the batch puts the dialog is where it goes back to.
+        for entry in entries where !entry.route && entry.leaving {
+            moveSheetHome(entry, in: parent, wanted)
+        }
         // A route's sheet leaves after the batch (`syncRoutes`), never inside it.
-        for entry in entries where !entry.route {
+        for entry in entries where !entry.route && !entry.leaving {
             let index = wanted.firstIndex(where: { $0 === entry.dialog })
-            if (entry.parent === parent) != (index != nil) { close(entry.dialog, notify: false) }
+            if (entry.parent === parent) != (index != nil) {
+                if entry.sheet != nil { moveSheetHome(entry, in: parent, wanted) }
+                leave(entry)
+            }
             else if let index { entry.index = index }
+        }
+    }
+
+    /// `parent`'s children are now `wanted`: the place a dialog in its sheet returns to, when the sheet has gone.
+    private func moveSheetHome(_ entry: Entry, in parent: NSView, _ wanted: [NodeView]) {
+        guard let blocks = presenter?.blocks else { return }
+        if let index = wanted.firstIndex(where: { $0 === entry.dialog }) {
+            blocks.moveHome(of: entry.dialog, to: parent, after: wanted[..<index])
+        } else if blocks.parent(of: entry.dialog) === parent {
+            blocks.moveHome(of: entry.dialog, to: nil)
+        }
+    }
+
+    /// A batch closed `entry`'s dialog. Its sheet ends once the batch has committed, over the whole page the
+    /// batch left (LLP 1115.002 D7.5); one painted in the page goes at once.
+    private func leave(_ entry: Entry) {
+        if entry.sheet == nil { return close(entry.dialog, notify: false) }
+        (entry.leaving, entry.silent) = (true, true)
+        SheetTransitions.run { [weak self, weak entry] in
+            guard let self, let entry, entries.contains(where: { $0 === entry }) else { return }
+            close(entry.dialog, notify: false)
         }
     }
     package func frame(_ node: NodeView, _ frame: NSRect) -> Bool {
@@ -253,16 +424,16 @@ package final class DialogHost {
     func sync() {
         guard let presenter else { return }
         presenter.alerts.sync()
-        for entry in entries where !entry.route {
+        for entry in entries where !entry.route && !entry.leaving {
             let parent = entry.parent
             let connected = parent === presenter.root || parent?.isDescendant(of: presenter.root) == true
                 || entries.contains { other in other !== entry && (parent === other.dialog || parent?.isDescendant(of: other.dialog) == true) }
             if !live(entry.dialog) || entry.dialog.props["semanticTag"] != "dialog" || !connected || presenter.viewport.window == nil {
-                close(entry.dialog, notify: false)
+                leave(entry)
             }
         }
         // A `::backdrop` colour that changed while it is open, and the header its sheet's rows show.
-        for entry in entries where !entry.route {
+        for entry in entries where !entry.route && !entry.leaving {
             if let sheet = entry.sheet, sheet.chrome != nil { presenter.navigation.syncDialogSheet(entry) }
             if let sheet = entry.sheet, sheet.begun { sheet.paintDim(entry.dialog.backdropColor, shown: true) }
             else { entry.backdrop.needsDisplay = true }
@@ -428,6 +599,7 @@ package final class DialogHost {
     /// `closedby="any"` sheet): a dialog closes; a modal route goes back as
     /// its stack goes, which the app decides (BackMac.swift).
     private func dismiss(_ dialog: NodeView) {
+        guard isOpen(dialog) else { return }
         guard entry(ofRoute: dialog) != nil else {
             close(dialog)
             if live(dialog), dialog.handlers.contains("cancel") { presenter?.onCancel?(dialog.id) }

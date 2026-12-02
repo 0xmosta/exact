@@ -1041,8 +1041,8 @@ package final class Presenter {
         let pressChanged = pressPaintChanges(batch)
         // Keep the surface's explicit transactions inside the batch: a top-level
         // commit can submit its size before the following sibling transforms.
-        CATransaction.begin()
-        defer { CATransaction.commit() }
+        SheetTransitions.batchBegan()
+        defer { SheetTransitions.batchEnded() }
         session?.fieldChrome.presented(batch.layoutProvisional)
         let languageChanged = takeLanguage(batch)
         defer { applyLanguage(batch, documentChanged: languageChanged); toolbar.languageApplied(batch); applyWakeLock(batch); applyOrientationLock(batch) }

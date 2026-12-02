@@ -304,7 +304,12 @@ package final class MenuHost: NSObject {
         for pick in picking where !valid(pick) { pick.cancelled = true }
         picking.removeAll { $0.cancelled }
     }
+    /// In its turn among AppKit's sheet calls, as `show` is: a `hidePopover` asked after a `showPopover` that
+    /// waits there follows it.
     func action(_ name: String, _ args: [Any]) {
+        SheetTransitions.perform { [weak self] in self?.actionNow(name, args) }
+    }
+    private func actionNow(_ name: String, _ args: [Any]) {
         guard let presenter, let id = args.first as? String,
               let pop = presenter.carrying("popover").first(where: { $0.props["id"] == id }) else {
             self.presenter?.session?.log("\(name) refused: no popover has that id"); return
@@ -318,7 +323,18 @@ package final class MenuHost: NSObject {
         else if name == "hidePopover" || name == "togglePopover" && open { close(pop) }
         else if !open { show(pop, from: source) }
     }
+    /// A popover, a menu or an alert opens in its turn among AppKit's sheet calls, after the sheets that wait to
+    /// arrive (LLP 1115.002 D7.5): asked for while a sheet comes or goes, it opens over what is then there.
     func show(_ pop: NodeView, from row: NodeView?, run: UInt32? = nil, contextMenu: Bool = false, bubbled: Bool = false) {
+        let invoked = row != nil
+        SheetTransitions.perform { [weak self, weak pop, weak row] in
+            self?.presenter?.dialogs.afterArrivals { [weak self, weak pop, weak row] in
+                guard let self, let pop, !invoked || row != nil else { return }
+                showNow(pop, from: row, run: run, contextMenu: contextMenu, bubbled: bubbled)
+            }
+        }
+    }
+    private func showNow(_ pop: NodeView, from row: NodeView?, run: UInt32?, contextMenu: Bool, bubbled: Bool) {
         // A row of a menu opens a popover that is no menu as the menu's own invoker would (LLP 1021's
         // menu rule): an open menu's, or the native menu's it was chosen from, which has closed by now.
         let menuRow = { (menu: NodeView?) in menu?.props["accessibilityRole"] == "menu" && row.map { self.contains(menu!, $0) } == true }

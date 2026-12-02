@@ -47,6 +47,64 @@
 #if os(macOS)
 import AppKit
 
+/// @ref LLP 1115.002 D7.5 — AppKit's sheet calls, one at a time and outside
+/// every batch. `beginSheet`, `endSheet` and an alert's `beginSheetModal`
+/// each animate for about 270 ms before they return, and the window server
+/// shows nothing of a window ordered in or out inside an open
+/// `CATransaction` until it commits: begun in a batch's transaction a sheet
+/// appears whole after the call, and ended there it vanishes whole. AppKit
+/// turns the run loop inside each call, so a batch can land in it; what
+/// that batch asks waits for the call to return.
+package enum SheetTransitions {
+    private enum State { case idle, draining, animating }
+    private static var batches = 0
+    private static var state = State.idle
+    private static var waiting: [() -> Void] = []
+    /// Inside a turn of `run`, between its calls: work asked here is part of that turn.
+    static var isBetweenAnimations: Bool { batches == 0 && state == .draining }
+    /// A batch is being applied or AppKit is inside a call: work asked now waits.
+    static var defers: Bool { batches > 0 || state == .animating }
+
+    /// A batch's own transaction (`Presenter.apply`), counted for every presenter on the main thread.
+    static func batchBegan() {
+        CATransaction.begin()
+        batches += 1
+    }
+
+    static func batchEnded() {
+        CATransaction.commit()
+        batches -= 1
+        drain()
+    }
+
+    /// `work` in its turn: now, or when the batches being applied have committed and the turns before it have ended.
+    package static func run(_ work: @escaping () -> Void) {
+        waiting.append(work)
+        drain()
+    }
+
+    private static func drain() {
+        guard batches == 0, state == .idle, !waiting.isEmpty else { return }
+        state = .draining
+        while !waiting.isEmpty { waiting.removeFirst()() }
+        state = .idle
+    }
+
+    /// `work` as part of the turn that asks for it (a sheet ends what stands on it before it ends), else in a turn of its own.
+    static func perform(_ work: @escaping () -> Void) {
+        if isBetweenAnimations { work() } else { run(work) }
+    }
+
+    /// One of AppKit's three calls, made inside a turn: what is asked while it animates waits for the turn to end.
+    static func animate(_ call: () -> Void) {
+        assert(isBetweenAnimations)
+        let before = state
+        state = .animating
+        defer { state = before }
+        call()
+    }
+}
+
 /// A sheet's window. Titled, which is what takes the keyboard.
 package final class SheetWindow: ExactDrivenWindow {}
 
@@ -68,6 +126,7 @@ package final class DialogSheet {
     private var dim: NSView?
     /// The content's size as layout last returned it.
     private var used = CGSize.zero
+    private var frozen: NSImageView?
     init(over: NSWindow, size: CGSize, chrome: (any SheetChrome)? = nil) {
         self.over = over
         self.chrome = chrome
@@ -92,6 +151,25 @@ package final class DialogSheet {
     }
     /// The rows round the content changed: the window is the same content and the new rows.
     package func refit() { fit(used) }
+
+    /// A picture of what the sheet shows, over its content. Taken as the content's root is destroyed, its subtree
+    /// still whole, or as a reset empties it: the sheet leaves showing what it showed.
+    func freeze() {
+        guard frozen == nil, content.bounds.width > 0, content.bounds.height > 0,
+              let pixels = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
+        content.cacheDisplay(in: content.bounds, to: pixels)
+        let image = NSImage(size: content.bounds.size)
+        image.addRepresentation(pixels)
+        let view = NSImageView(frame: content.bounds)
+        view.image = image
+        view.imageScaling = .scaleNone
+        view.autoresizingMask = [.width, .height]
+        view.setAccessibilityElement(false)
+        content.addSubview(view, positioned: .above, relativeTo: nil)
+        frozen = view
+    }
+
+    package func thaw() { frozen?.removeFromSuperview(); frozen = nil }
 
     /// The dialog's `::backdrop` colour over the window beneath, again after
     /// a batch. It comes in and goes with the sheet, over the quarter of a
@@ -267,6 +345,8 @@ extension DialogHost {
     /// Make `entry`'s sheet and move the dialog into it, laid out there.
     func prepare(_ entry: Entry, over front: NSWindow) {
         guard let presenter, maximum != nil else { return }
+        preparingSheet = true
+        defer { preparingSheet = false }
         // On top of whatever is attached already: AppKit holds a second
         // sheet on one window back until the first has gone.
         var over = front
@@ -281,6 +361,9 @@ extension DialogHost {
         sheet.rootEdits.join(sheet.window)
         sheet.content.pointerTracking = { [weak presenter] in presenter?.trackPointer($0) }
         entry.sheet = sheet
+        presenter.blocks.onDestroyed = { [weak self] node in
+            self?.entries.first(where: { $0.dialog === node })?.sheet?.freeze()
+        }
         if sheet.chrome != nil { presenter.navigation.adoptRouteSheet(entry, sheet) }
         guard let block = block(of: entry) else { return }
         presenter.blocks.show(entry.dialog, in: sheet.content, block: block) { [weak sheet] size in sheet?.fit(size) }
@@ -300,26 +383,28 @@ extension DialogHost {
         let focus = focusOwner(sheet.window)
         sheet.window.initialFirstResponder = focus
         sheet.paintDim(entry.dialog.backdropColor, shown: true)
-        over.beginSheet(sheet.window) { _ in }
+        SheetTransitions.animate { over.beginSheet(sheet.window) { _ in } }
         guard entries.contains(where: { $0 === entry }) else { return false }
         if let focus, focus.window === sheet.window, focusOwner(sheet.window) !== focus { sheet.window.makeFirstResponder(focus) }
         return true
     }
 
-    /// The sheet leaves and the dialog goes back under its authored parent,
-    /// where the kernel lays it out again.
-    func end(_ entry: Entry, _ sheet: DialogSheet) {
-        let dialog = entry.dialog, over = sheet.over
-        let key = sheet.window.isKeyWindow
+    func end(_ sheet: DialogSheet) {
         sheet.rootEdits.leave(sheet.window)
         sheet.paintDim(nil, shown: false)
-        if let over, over.sheets.contains(sheet.window) { over.endSheet(sheet.window) }
+        if let over = sheet.over, over.sheets.contains(sheet.window) {
+            SheetTransitions.animate { over.endSheet(sheet.window) }
+        }
         sheet.window.orderOut(nil)
+    }
+
+    /// Return the dialog to its authored parent once the sheet has gone.
+    func release(_ entry: Entry, from sheet: DialogSheet) {
+        let dialog = entry.dialog
         if sheet.chrome != nil { presenter?.navigation.releaseRouteSheet(entry) }
         if live(dialog) { dialog.frame = entry.frame }
         presenter?.blocks.release(dialog)
         if live(dialog) { dialog.sheetGroundChanged() }
-        if key, let over, over.isVisible { over.makeKey() }
     }
 
     /// What stands on `dialog`'s sheet goes before it does: an alert shown
@@ -328,14 +413,14 @@ extension DialogHost {
         guard let window = entries.first(where: { $0.dialog === dialog })?.sheet?.window else { return }
         if presenter?.alerts.presented?.window === window { presenter?.alerts.reset() }
         while let top = entries.last, top.dialog !== dialog, top.sheet != nil, entries.contains(where: { $0.dialog === dialog }) {
-            close(top.dialog, restoreFocus: false)
+            closeNow(top.dialog, restoreFocus: false, notify: !top.silent)
         }
     }
 
     /// The window changed size: a sheet's maximum is its content area.
     func fitSheets() {
         guard let presenter else { return }
-        for entry in entries where entry.sheet != nil { if let block = block(of: entry) { presenter.blocks.resize(entry.dialog, block) } }
+        for entry in entries where entry.sheet != nil && !entry.leaving { if let block = block(of: entry) { presenter.blocks.resize(entry.dialog, block) } }
     }
 
     /// A click on the window behind the open dialog's sheet. AppKit gives

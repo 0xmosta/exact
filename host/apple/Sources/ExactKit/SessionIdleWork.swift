@@ -2,6 +2,18 @@
 import Foundation
 
 extension ExactSession {
+    package var isIdle: Bool {
+        !fillInFlight && !fillLanding && coversInFlight == 0 && coversLanding == 0 && !insideApply && !landing && !draining && afterFill.isEmpty
+    }
+
+    func deliverCommand(_ work: @escaping () -> Void) {
+        #if os(macOS)
+        app.deliver { [weak self] in self?.presenter.dialogs.afterArrivals(work) }
+        #else
+        app.deliver(work)
+        #endif
+    }
+
     /// A native report runs between batches and outside in-flight slices or cover reports so its answer can apply before
     /// the next report reads the view. View reports expire after reset; executor work survives a plan commit.
     package func whenIdle(bound: Bool = false, _ work: @escaping () -> Void, cancelled: (() -> Void)? = nil) {
@@ -12,8 +24,7 @@ extension ExactSession {
         #if os(iOS) || os(tvOS)
         landInsideAnimation()
         #endif
-        if fillInFlight || fillLanding || coversInFlight > 0 || coversLanding > 0 || insideApply || landing || draining || !afterFill.isEmpty { afterFill.append(item) }
-        else { item.work() }
+        if isIdle { item.work() } else { afterFill.append(item) }
     }
 
     #if os(iOS) || os(tvOS)

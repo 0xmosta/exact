@@ -353,6 +353,7 @@ final class RouteSheetMacTests: XCTestCase {
         XCTAssertEqual(chrome.frame.height, used.height + 42 + rows)
 
         // Save's row: the authored Save is pressed, and the sheet leaves with the route, showing what it showed.
+        let content = try XCTUnwrap(route.superview)
         chrome.confirm.performClick(nil)
         f.settle()
         XCTAssertTrue(f.status.contains("saved 1 cancelled 0"), f.status)
@@ -360,7 +361,7 @@ final class RouteSheetMacTests: XCTestCase {
         XCTAssertNil(p.dialogs.active)
         XCTAssertNil(p.openTopLayer.modal)
         XCTAssertNil(p.views[route.id], "the app took the route away")
-        XCTAssertTrue(chrome.subviews.contains { $0 is NSImageView }, "the leaving sheet kept its picture")
+        XCTAssertTrue(content.subviews.contains { $0 is NSImageView }, "the leaving sheet kept its picture")
         XCTAssertEqual(p.covers.delivered, [:])
         XCTAssertFalse(try f.node("page-field").inert)
         // Cancel's row.

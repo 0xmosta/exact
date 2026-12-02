@@ -164,7 +164,6 @@ final class RouteChrome: NSView, SheetChrome {
     private let above = RouteChromeLine(soft: true), below = RouteChromeLine(soft: false)
     /// A row's press: the authored button's id.
     var onPress: ((UInt32) -> Void)?
-    private var frozen: NSImageView?
 
     /// The title row and the button row, each with a line on its content's side; a button's inset from the
     /// sheet's edges and from its neighbour; and the title's label, its words' ink starting 49 points in on a
@@ -251,7 +250,6 @@ final class RouteChrome: NSView, SheetChrome {
             above.frame = NSRect(x: 0, y: Self.titleRow, width: size.width, height: 2)
         }
         content?.frame = NSRect(x: 0, y: top, width: size.width, height: max(0, size.height - rows))
-        frozen?.frame = content?.frame ?? .zero
         guard !buttons.isEmpty else { return }
         below.frame = NSRect(x: 0, y: size.height - bottom, width: size.width, height: 1)
         let each = buttonSize
@@ -267,24 +265,6 @@ final class RouteChrome: NSView, SheetChrome {
     @objc private func wentBack() { onBack?() }
 
     @objc private func pressed(_ sender: NSButton) { onPress?(UInt32(sender.tag)) }
-
-    /// The route is being destroyed with its sheet still up: the sheet
-    /// leaves showing what it showed, as a person watches a sheet go.
-    func thaw() { frozen?.removeFromSuperview(); frozen = nil }
-
-    func freeze() {
-        guard frozen == nil, let content, content.bounds.width > 0, content.bounds.height > 0,
-              let pixels = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
-        content.cacheDisplay(in: content.bounds, to: pixels)
-        let image = NSImage(size: content.bounds.size)
-        image.addRepresentation(pixels)
-        let view = NSImageView(frame: content.frame)
-        view.image = image
-        view.imageScaling = .scaleNone
-        view.setAccessibilityElement(false)
-        addSubview(view, positioned: .above, relativeTo: content)
-        frozen = view
-    }
 }
 
 extension NavigationHost {
@@ -321,19 +301,20 @@ extension NavigationHost {
 
 extension DialogHost {
 
-    /// After a batch, never inside one (AppKit turns the main queue while a
-    /// sheet arrives or leaves): the modal routes navigation shows as
-    /// sheets are sheets, and one it no longer shows leaves, the top first.
-    func syncRoutes() {
+    /// @ref LLP 1115.002 D7.5 — once a batch has committed: a sheet whose modal route navigation no longer
+    /// shows leaves, the top first, and a route that needs a new sheet asks for one (`arrive`). `asArrival`:
+    /// the session is idle, and that sheet is made and begun.
+    func syncRoutes(asArrival: Bool = false) {
         guard let presenter else { return }
         // A batch that lands while a sheet arrives or leaves is read when it has.
         if routeSync.running { routeSync.again = true; return }
         routeSync.running = true
         defer { routeSync.running = false }
+        var arrived = false
         repeat {
             routeSync.again = false
             var left = false
-            for entry in entries.reversed() where entry.route {
+            for entry in entries.reversed() where entry.route && !entry.leaving {
                 if presenter.isLeaving(entry.routeBase ?? entry.dialog) || presenter.isLeaving(entry.dialog) { continue }
                 let wanted = presenter.navigationHost.sheets.contains { $0.base === entry.routeBase }
                 if !wanted || !live(entry.routeBase ?? entry.dialog) { close(entry.dialog); left = true }
@@ -344,26 +325,43 @@ extension DialogHost {
             let read = presenter.navigationHost.sheetsRead
             presenter.navigationHost.sheetsRead = false
             for wanted in presenter.navigationHost.sheets {
+                guard presenter.navigationHost.sheets.contains(where: { $0.base === wanted.base && $0.route === wanted.route }) else { break }
                 if let entry = entries.first(where: { $0.route && $0.routeBase === wanted.base }) {
+                    if entry.leaving { continue }
                     if presenter.isLeaving(entry.routeBase ?? entry.dialog) || presenter.isLeaving(entry.dialog) { continue }
                     if entry.dialog !== wanted.route { replace(entry, with: wanted.route, header: wanted.header) }
                     else if read { project(entry, wanted.header) }
                     continue
                 }
                 guard live(wanted.route), let page = presenter.viewport.window else { continue }
+                // One new sheet a turn: the next keeps its place among what was asked meanwhile.
+                guard asArrival, !arrived, presenter.session?.isIdle != false else { routesArrive(); break }
+                arrived = true
                 let front = window ?? page
                 let entry = Entry(wanted.route, previous: focusOwner(front), route: true)
                 entry.routeBase = wanted.base
                 entry.header = wanted.header
-                present(entry, over: front)
+                // Still a sheet over this base: a route pushed inside it meanwhile replaces this one once it is up.
+                present(entry, over: front) { [weak presenter] in presenter?.navigationHost.sheets.contains { $0.base === wanted.base } == true }
             }
         } while routeSync.again
+    }
+
+    /// A modal route needs a new sheet: asked for once, it is made when the session is idle.
+    func routesArrive() {
+        guard !routeArrivalPending else { return }
+        routeArrivalPending = true
+        arrive { [weak self] in
+            guard let self else { return }
+            routeArrivalPending = false
+            syncRoutes(asArrival: true)
+        }
     }
 
     private func replace(_ entry: Entry, with route: NodeView, header: SheetHeader?) {
         guard let presenter, let sheet = entry.sheet else { return }
         sheet.window.makeFirstResponder(nil)
-        sheet.routeChrome?.thaw()
+        sheet.thaw()
         let previous = entry.dialog
         release(entry)
         presenter.blocks.release(previous)
@@ -389,7 +387,6 @@ extension DialogHost {
                   let node = self.presenter?.views[id], node === entry.header?.cancel || node === entry.header?.confirm else { return }
             self.presenter?.press(id, fromNativeMenu: true)
         }
-        presenter?.blocks.onDestroyed = { [weak self] node in self?.entry(ofRoute: node)?.sheet?.routeChrome?.freeze() }
         project(entry, entry.header as? SheetHeader, fits: false)
     }
 

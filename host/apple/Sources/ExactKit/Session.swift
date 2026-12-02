@@ -1273,76 +1273,76 @@ public final class ExactSession {
                 if name == "reload" && args.isEmpty {
                     // The dev menu's Reload, from the app, in a release build too (a Mac one has no menu, LLP 1115.000 D7.8); `EXACT_DEV_MENU=0`, at build or launch, refuses it.
                     guard ExactEnv.devMenu != false else { fputs("exact: reload: no dev menu in this build\n", stderr); continue }
-                    app.deliver { DevMenu.reload() }
+                    deliverCommand { DevMenu.reload() }
                     continue
                 }
-                if ["navigate", "traverseHistory", "reload", "stopLoading", "captureScreenshot", "openDevTools"].contains(name) { app.deliver { [weak self] in self?.webviews.command(name, args) }; continue } // an iframe's, by id (LLP 1020.002 D3, D7, D11)
-                if name == "relaunch" || name == "setPageZoom" { app.deliver { [weak self] in if name == "relaunch" { self?.relaunch() } else { self?.setPageZoom(args) } }; continue } // `setPageZoom`: LLP 1021 §5.3.1 (ZoomMac.swift)
+                if ["navigate", "traverseHistory", "reload", "stopLoading", "captureScreenshot", "openDevTools"].contains(name) { deliverCommand { [weak self] in self?.webviews.command(name, args) }; continue } // an iframe's, by id (LLP 1020.002 D3, D7, D11)
+                if name == "relaunch" || name == "setPageZoom" { deliverCommand { [weak self] in if name == "relaunch" { self?.relaunch() } else { self?.setPageZoom(args) } }; continue } // `setPageZoom`: LLP 1021 §5.3.1 (ZoomMac.swift)
                 if name.hasPrefix("observe") { ExactEvents.hostCommand(name, args); continue }
-                if name == "startTrace_EXPERIMENTAL" || name == "stopTrace_EXPERIMENTAL" { app.deliver { [weak self] in self?.trace(name, args) }; continue }
+                if name == "startTrace_EXPERIMENTAL" || name == "stopTrace_EXPERIMENTAL" { deliverCommand { [weak self] in self?.trace(name, args) }; continue }
                 if name == "haptic" {
                     // @ref LLP 1077 D14 — feedback from app logic.
-                    app.deliver { Haptics.play(args.first as? String ?? "") }
+                    deliverCommand { Haptics.play(args.first as? String ?? "") }
                     continue
                 }
-                if name == "share" { app.deliver { [weak self] in if let self { shareHost.share(self, args, source: source) } }; continue }
-                if name == "showFile" { app.deliver { [weak self] in if let self { showFileHost.showFile(self, args, source: source) } }; continue }
+                if name == "share" { deliverCommand { [weak self] in if let self { shareHost.share(self, args, source: source) } }; continue }
+                if name == "showFile" { deliverCommand { [weak self] in if let self { showFileHost.showFile(self, args, source: source) } }; continue }
                 if name == "postMessage" {
                     let text = args.first as? String ?? "", surface = args.count > 1 ? args[1] as? String ?? "" : "", iframe = args.count > 2 && args[2] as? String == "iframe"
-                    app.deliver { [weak self] in self?.post(text, to: surface, iframe: iframe) }
+                    deliverCommand { [weak self] in self?.post(text, to: surface, iframe: iframe) }
                     continue
                 }
                 if (name == "focus" && !args.isEmpty) || name == "selectText" { // bare `focus()` is the window's: the delegate's (LLP 1133.025 §8)
-                    app.deliver { [weak self] in self?.presenter.focusElement(args, selectText: name == "selectText") }
+                    deliverCommand { [weak self] in self?.presenter.focusElement(args, selectText: name == "selectText") }
                     continue
                 }
                 if name == "removeAllRanges" {
                     #if os(macOS)
-                    app.deliver { [weak self] in self?.presenter.selection.clear() }
+                    deliverCommand { [weak self] in self?.presenter.selection.clear() }
                     #elseif os(iOS)
-                    app.deliver { [weak self] in self?.presenter.textSelection.clear() }
+                    deliverCommand { [weak self] in self?.presenter.textSelection.clear() }
                     #else
                     log("removeAllRanges refused: reader selection commands are not supported on this platform")
                     #endif
                     continue
                 }
                 if name == "setSelectionRange" || name == "setRangeText" {
-                    app.deliver { [weak self] in if name == "setRangeText" { self?.presenter.fieldSelections.setRangeText(args) } else { self?.presenter.fieldSelections.setSelectionRange(args) } }
+                    deliverCommand { [weak self] in if name == "setRangeText" { self?.presenter.fieldSelections.setRangeText(args) } else { self?.presenter.fieldSelections.setSelectionRange(args) } }
                     continue
                 }
-                if name == "panel" { app.deliver { [weak self] in self?.presentRoutePanel(args) }; continue }
-                if name == "blur" { app.deliver { [weak self] in self?.presenter.blurElement(args) }; continue }
-                if name == "cancelReorder", let id = args.first as? String { app.deliver { [weak self] in self?.presenter.reorders.cancel(id) }; continue }
-                if ["showPopover", "hidePopover", "togglePopover"].contains(name) { app.deliver { [weak self] in self?.presenter.menus.action(name, args) }; continue }
-                if name == "showModal" || (name == "close" && args.first is String) { let id = args.first as? String ?? ""; app.deliver { [weak self] in self?.presenter.dialogCommand(name, id) }; continue } // a dialog's, by id (LLP 1115 D6); bare `close()` is the window's
+                if name == "panel" { deliverCommand { [weak self] in self?.presentRoutePanel(args) }; continue }
+                if name == "blur" { deliverCommand { [weak self] in self?.presenter.blurElement(args) }; continue }
+                if name == "cancelReorder", let id = args.first as? String { deliverCommand { [weak self] in self?.presenter.reorders.cancel(id) }; continue }
+                if ["showPopover", "hidePopover", "togglePopover"].contains(name) { deliverCommand { [weak self] in self?.presenter.menus.action(name, args) }; continue }
+                if name == "showModal" || (name == "close" && args.first is String) { let id = args.first as? String ?? ""; deliverCommand { [weak self] in self?.presenter.dialogCommand(name, id) }; continue } // a dialog's, by id (LLP 1115 D6); bare `close()` is the window's
                 if name == "scrollIntoView" {
-                    app.deliver { [weak self] in self?.presenter.scrollElementIntoView(args) }
+                    deliverCommand { [weak self] in self?.presenter.scrollElementIntoView(args) }
                     continue
                 }
-                if name == "scrollToFragment" { app.deliver { [weak self] in self?.presenter.scrollToFragment(args) }; continue }
+                if name == "scrollToFragment" { deliverCommand { [weak self] in self?.presenter.scrollToFragment(args) }; continue }
                 if ["fastSeek", "load", "requestFullscreen", "requestPictureInPicture", "exitPictureInPicture"].contains(name) {
-                    app.deliver { [weak self] in self?.presenter.mediaCommand(name, args) }
+                    deliverCommand { [weak self] in self?.presenter.mediaCommand(name, args) }
                     continue
                 }
                 if name == "showPicker" {
-                    app.deliver { [weak self] in self?.picker.show(args) }
+                    deliverCommand { [weak self] in self?.picker.show(args) }
                     continue
                 }
                 if name == "saveFile" {
-                    app.deliver { [weak self] in self?.picker.save(args) }
+                    deliverCommand { [weak self] in self?.picker.save(args) }
                     continue
                 }
                 if ["showOpenFilePicker", "showDirectoryPicker", "showSaveFilePicker", "requestPermission"].contains(name) {
-                    app.deliver { [weak self] in if name == "requestPermission" { self?.requestPermission(args) } else { self?.picker.document(name, args) } }
+                    deliverCommand { [weak self] in if name == "requestPermission" { self?.requestPermission(args) } else { self?.picker.document(name, args) } }
                     continue
                 }
                 if name == "format" {
-                    app.deliver { [weak self] in self?.presenter.formatElement(args) }
+                    deliverCommand { [weak self] in self?.presenter.formatElement(args) }
                     continue
                 }
                 if ["playSound", "playSounds", "stopSounds", "setSounds", "sendMIDI", "requestMIDIAccess", "setRootFontSize", "startViewTransition"].contains(name) { continue } // the runner's own: its voice table's `sound` op plays them (LLP 1096 D8), its MIDI queue's `midi` op sends (LLP 1125 D7); the root font size is laid out already (LLP 1069.000 D3); the view transition played as its batch landed (`crossFade`)
                 if app.handleCommand(name) { continue }
-                app.deliver { [weak self] in guard let self else { return }; delegate?.exactSession(self, command: name, args: args) }
+                deliverCommand { [weak self] in guard let self else { return }; delegate?.exactSession(self, command: name, args: args) }
             }
         }
     }

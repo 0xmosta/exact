@@ -133,6 +133,15 @@ package final class BlockHost {
         return entry.home
     }
 
+    /// The authored parent of a subtree in a container changed while it was there: `release` puts it under
+    /// `home`, after `siblings`.
+    func moveHome(of node: NodeView, to home: NSView?, after siblings: ArraySlice<NodeView> = []) {
+        guard owns(node) else { return }
+        entries[node.id]?.home = home
+        entries[node.id]?.before = siblings.map { Sibling(node: $0) }
+        entries[node.id]?.next = nil
+    }
+
     /// The node children `home` holds, with the subtrees that left it for a
     /// container of their own back in their places: its authored children,
     /// for a reader of the tree's shape (a stack's routes). Each goes after
@@ -271,8 +280,8 @@ package final class BlockHost {
     }
 
     /// A subtree's root is being destroyed, its view still in its container:
-    /// a sheet keeps what it showed while it leaves (RouteSheetMac.swift).
-    package var onDestroyed: ((NodeView) -> Void)?
+    /// a sheet keeps what it showed while it leaves (SheetsMac.swift).
+    var onDestroyed: ((NodeView) -> Void)?
 
     /// The runtime is replaced: every hosted block leaves its container and no state carries over.
     func reset() {
