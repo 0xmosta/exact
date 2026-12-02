@@ -56,12 +56,14 @@ const draw = (e, name) => {
     e.style.removeProperty("--exact-symbol-mask"); e.symbolKey = e.symbolMask = null;
     e.src = `assets/${file}`; return;
   }
-  e.setAttribute("data-symbol-path", path); e.toggleAttribute("data-symbol-fill", !!(flags & 1)); e.toggleAttribute("data-symbol-mirror", !!(flags & 2));
+  // An adopted symbol has its path, and writing it again is a mutation the pass's observer reads.
+  if (e.getAttribute("data-symbol-path") !== path) e.setAttribute("data-symbol-path", path);
+  e.toggleAttribute("data-symbol-fill", !!(flags & 1)); e.toggleAttribute("data-symbol-mirror", !!(flags & 2));
   // An icon's paths are each filled nonzero under its own viewBox (`d`s joined by `;`), or
   // even-odd where its SVG says so (the mask's `fill-rule`, `refresh`).
   e.toggleAttribute("data-symbol-nonzero", (!!form || !!box) && !evenOdd);
   e.toggleAttribute("data-symbol-evenodd", (!!form || !!box) && !!evenOdd);
-  if (box) e.setAttribute("data-symbol-viewbox", box); else e.removeAttribute("data-symbol-viewbox");
+  if (!box) e.removeAttribute("data-symbol-viewbox"); else if (e.getAttribute("data-symbol-viewbox") !== box) e.setAttribute("data-symbol-viewbox", box);
 };
 function everyRole() {
   inflight.n++;

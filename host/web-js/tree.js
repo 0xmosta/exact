@@ -122,11 +122,14 @@ function adopt(p, tag, cls, attrs) {
     // A served link's `rel` and `target` are links.js's to write, once its bound props have their first values: after
     // this construction, which is synchronous.
     const link = Links && tag === 'a';
+    // A served symbol's `src` is the placeholder its renderer sized by its font. The plan's is one size for every
+    // symbol, and the picture pass writes the computed font's where the served one differs (symbols.js `refresh`).
+    const symbol = tag === 'img' && attrs['data-symbol-source'] !== undefined;
     for (const k in attrs) {
       const v = assetUrl(tag, k, rel(k, attrs[k]), e);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
-      else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target'))) e.setAttribute(k, v);
+      else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src')) e.setAttribute(k, v);
     }
     if (link) Links.made(e, attrs, queueMicrotask);
     if ('data-scrolldocument' in attrs) trackDoc(e);

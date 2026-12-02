@@ -10,9 +10,10 @@ export function symbolSize(text, point, source) {
   return [point * (w / Math.max(w, h)), point * (h / Math.max(w, h))];
 }
 
+// Spelled as document.rs writes a served symbol's, so the pass finds a served source of its size already there.
 export function symbolPlaceholder(width, height) {
-  const ratio = width === height ? '' : ` viewBox="0 0 ${width} ${height}"`;
-  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"${ratio}/>`)}`;
+  const ratio = width === height ? '' : ` viewBox='0 0 ${width} ${height}'`;
+  return `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${width}' height='${height}'${ratio}/%3E`;
 }
 
 export function symbolMask(path, filled, nonzero, box, width, height, weight, mirror) {

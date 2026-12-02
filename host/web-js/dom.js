@@ -254,7 +254,10 @@ class Element extends Node {
   set alt(v) { this.setAttribute('alt', v); }
   html(inheritedFont = 16) {
     // Symbol images need a real natural size before adoption: the element's
-    // font size, from its static class or live inline row, else inherited.
+    // font size, from its static class or live inline row, else inherited,
+    // times the look's `symbol-scale` for one drawn for an SF Symbol. That is
+    // the source document.rs writes and the one the page's pass asks for
+    // (symbols.js `refresh`), which then writes none.
     let font = inheritedFont;
     for (const cls of (this.getAttribute('class') ?? '').split(/\s+/)) if (this.fonts?.has(cls)) font = fontPx(this.fonts.get(cls), inheritedFont);
     const ownFont = this.style.getPropertyValue('font-size');
@@ -263,7 +266,8 @@ class Element extends Node {
     // An icon's file keeps its own source (LLP 1121 D10).
     if (this.localName === 'img' && source !== null && !this.hasAttribute('data-symbol-file')) {
       const box = this.getAttribute('data-symbol-viewbox') || '0 0 24 24';
-      this.setAttribute('src', symbolPlaceholder(...symbolSize(box, font, source)));
+      const drawn = this.getAttribute('data-symbol-path') && !source.startsWith('symbol:icon||');
+      this.setAttribute('src', symbolPlaceholder(...symbolSize(box, font * (drawn ? this.fonts?.symbolScale ?? 1 : 1), source)));
     }
     // A head is the page's <head>, never an element in the root (as document.rs).
     if (this.localName === 'template') return '';
@@ -539,6 +543,8 @@ export function createDocument(shell = '') {
     const visibility = /(?:^|;)visibility:(visible|hidden|collapse)(?:;|$)/.exec(rule[2]);
     if (visibility) visibilities.set(rule[1], visibility[1]);
   }
+  // The look's `symbol-scale`, from its rule for a symbol outside a button (neutral.css).
+  fonts.symbolScale = Number(/img\[data-symbol-path\]:not\(\[data-symbol-path=""\][^{}]*button\[data-button-style\]\s*>\s*\*\)\)\s*\{\s*--exact-symbol-scale:\s*([\d.]+)/.exec(shell)?.[1]) || 1;
   // `el`'s own value for `property`: its inline value, else its class's in `byClass` (a rendered element's one class
   // is its static style's: tree.js).
   const own = (el, property, byClass) => el.style.getPropertyValue(property) || byClass.get(el.getAttribute('class')) || '';

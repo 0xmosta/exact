@@ -330,7 +330,7 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`a symbol is red
     globalThis.grow = () => commit(() => W(size, size() + 4));
     document.getElementById('grow').onclick = () => { reads = 0; grow(); seen.push([reads, drawn()]); };
     // The font size the symbol is drawn for (its placeholder is 1.2 em wide), and the reads of an image's computed style.
-    globalThis.drawn = () => Math.round(/width="([\\d.]+)"/.exec(decodeURIComponent(document.getElementById('symbol').getAttribute('src')))[1] / 1.2);
+    globalThis.drawn = () => Math.round(/width='([\\d.]+)'/.exec(document.getElementById('symbol').getAttribute('src'))[1] / 1.2);
     globalThis.reads = 0; globalThis.seen = [];
     const read = window.getComputedStyle;
     window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img') reads++; return read.call(this, el, ...rest); };
