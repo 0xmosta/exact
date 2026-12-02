@@ -1,6 +1,6 @@
 export const proofSDK = import.meta.dir + "/..";
 import {refusalMessage} from '../scripts/agent-keys.mjs';
-import {releasePinGaps, statKey, proofInputs, proofInputReader, proofInputFiles, proofInputExcluded, executionInputFiles} from './inputs.mjs';
+import {releasePinGaps, statKey, proofInputs, proofInputReader, proofInputFiles, proofInputExcluded, executionInputFiles, proofInputBytes} from './inputs.mjs';
 export {proofInputs, proofInputReader, proofInputFiles, proofInputExcluded} from './inputs.mjs';
 // Shared lifecycle for game proofs: operations and assertions stay in the game.
 import { createHash } from 'node:crypto';
@@ -593,7 +593,7 @@ export function copyProofProducts(root, app, artifacts, destination, expected = 
     copied[kind] = to; products[to] = hash;
     if (existsSync(path+'.proof.json')) { copyFileSync(path+'.proof.json',to+'.proof.json'); products[to+'.proof.json'] = createHash('sha256').update(readFileSync(to+'.proof.json')).digest('hex'); }
   }
-  const inputs = Object.fromEntries(executionInputFiles(root,app).map(file => [file,createHash('sha256').update(readFileSync(resolve(root,file))).digest('hex')]));
+  const inputs = Object.fromEntries(executionInputFiles(root,app).map(file => [file,createHash('sha256').update(proofInputBytes(resolve(root,file), app)).digest('hex')]));
   const receipt = resolve(destination,'products.json');
   writeFileSync(receipt,JSON.stringify({binary:copied.binary,inputs,products}));
   return {...copied,receipt};

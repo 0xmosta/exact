@@ -2,7 +2,7 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync} from 'node:fs';
 import {dirname, relative, resolve} from 'node:path';
-import {proofInputFiles} from './inputs.mjs';
+import {proofInputBytes, proofInputFiles, proofInputLink} from './inputs.mjs';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export function writeJSON(path, value) {
@@ -17,8 +17,9 @@ export function inventory(sdk, app) {
   const dirty = new Set((status.stdout ?? '').split('\0').filter(row => row && row[1] !== ' ').map(row => row.slice(3)));
   return Object.fromEntries(proofInputFiles(sdk, app).map(file => {
     const path = resolve(sdk, file), own = relative(app, path);
-    let hash = listed.status === 0 && status.status === 0 && !dirty.has(file) ? blobs.get(file) : null;
-    if (!hash) { const bytes = readFileSync(path); hash = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'); }
+    const link = proofInputLink(path);
+    let hash = !link && listed.status === 0 && status.status === 0 && !dirty.has(file) ? blobs.get(file) : null;
+    if (!hash) { const bytes = proofInputBytes(path, app, link); hash = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'); }
     return [!own.startsWith('../') ? `app/${own}` : `sdk/${file}`, hash];
   }).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0));
 }

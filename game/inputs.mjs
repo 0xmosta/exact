@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {readFileSync, existsSync, readdirSync, statSync, mkdirSync, writeFileSync} from 'node:fs';
+import {readFileSync, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync, mkdirSync, writeFileSync} from 'node:fs';
 import {basename, dirname, relative, resolve, sep} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
@@ -38,6 +38,31 @@ export function proofInputExcluded(file, name, appPrefix = `game/games/${name}/`
     || gameParts.some((part, i) => ['tests', 'examples'].includes(part)
       && existsSync(resolve(root, gamePrefix, ...gameParts.slice(0, i), 'Cargo.toml')));
 }
+/// What an input that is a link names: 'file', 'directory', or null for an input
+/// that is no link.
+export const proofInputLink = path => !lstatSync(path).isSymbolicLink() ? null : statSync(path).isDirectory() ? 'directory' : 'file';
+/// Why a proof refuses a link to a directory in its game, and null for one outside
+/// the game: the build reads through the link to files no inventory lists.
+function linkedDirectoryRefusal(path, app) {
+  const game = realpathSync(app) + sep, link = resolve(realpathSync(dirname(path)), basename(path));
+  return link.startsWith(game) ? `${link.slice(game.length).replaceAll('\\', '/')} is a link to a directory, and a proof cannot list the files a build reads through it; copy the directory into the game` : null;
+}
+/// The bytes that identify an input: a link to a directory is its target, as its
+/// Git blob is, and a link to a file is the file.
+export function proofInputBytes(path, app, link = proofInputLink(path)) {
+  const refusal = link === 'directory' ? linkedDirectoryRefusal(path, app) : null;
+  if (refusal) throw new Error(refusal);
+  return link === 'directory' ? readlinkSync(path, {encoding:'buffer'}) : readFileSync(path);
+}
+// An inventory entry is a file, or a link to a file or a directory. Git's index
+// can name a path that is a directory now, whose files it lists on their own.
+function inputEntry(path) {
+  try {
+    const own = lstatSync(path), target = own.isSymbolicLink() ? statSync(path) : own;
+    return target.isFile() || own.isSymbolicLink() && target.isDirectory();
+  } catch { return false; /* Gone, dangling or a loop of links. */ }
+}
+
 export function proofInputFiles(root, app, inventory, ignoredDirectories = new Set()) {
   const top = inventory ? {status:0, stdout:root} : spawnSync('git', ['rev-parse','--show-toplevel'], {cwd:root, encoding:'utf8'});
   const repository = top.status === 0 ? top.stdout.trim() : root;
@@ -45,7 +70,7 @@ export function proofInputFiles(root, app, inventory, ignoredDirectories = new S
   const walk = (dir, prefix = '') => ignoredDirectories.has(resolve(dir)) ? [] : readdirSync(dir, {withFileTypes:true}).flatMap(entry => {
     if (['.git','node_modules'].includes(entry.name) || (!prefix && ['target','.build','.shells','dist','dist.previous','dist-windows','artifacts'].includes(entry.name))) return [];
     const path = prefix + entry.name;
-    return entry.isDirectory() ? walk(resolve(dir,entry.name), path + '/') : entry.isFile() ? [path] : [];
+    return entry.isDirectory() ? walk(resolve(dir,entry.name), path + '/') : entry.isFile() || entry.isSymbolicLink() ? [path] : [];
   });
   // Fleet exports have no Git index; external games are outside exact2's index.
   // Git-ignored files are outputs or private apparatus, never authored inputs.
@@ -62,7 +87,7 @@ export function proofInputFiles(root, app, inventory, ignoredDirectories = new S
   const prefix = relative(repository, app).replaceAll('\\', '/') + '/';
   return [...new Set(sources)].sort().filter(file => !excluded.has(file) &&
     ![...ignoredDirectories].some(dir => resolve(repository, file).startsWith(dir + '/') && (!resolve(repository,file).startsWith(resolve(app) + '/') || dir.startsWith(resolve(app) + '/'))) &&
-    !proofInputExcluded(file, basename(app), prefix, repository) && existsSync(resolve(repository, file))).map(file => relative(root, resolve(repository, file)).replaceAll('\\', '/')).sort();
+    !proofInputExcluded(file, basename(app), prefix, repository) && inputEntry(resolve(repository, file))).map(file => relative(root, resolve(repository, file)).replaceAll('\\', '/')).sort();
 }
 
 // The level baker records Game::LEVEL; paired filenames alone do not establish
@@ -124,7 +149,8 @@ export function requireReleasePins(app) {
 // Clean tracked bytes are identified by Git blobs. Dirty app inputs and
 // products reuse their digest only while their full stat tuple is unchanged.
 // Nanosecond timestamps and inode identity catch edits restored before the next scan.
-export const statKey = path => { const s=statSync(path, {bigint:true}); return [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':'); };
+const statTuple = s => [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':');
+export const statKey = path => statTuple(statSync(path, {bigint:true}));
 export function proofInputs(root, app, cachePath) {
   const git = args => spawnSync('git',args,{cwd:root,encoding:'utf8',maxBuffer:32*1024*1024});
   const listed=git(['ls-files','-s','-z','--cached','--others','--exclude-standard']);
@@ -154,10 +180,17 @@ export function proofInputs(root, app, cachePath) {
       if (entry.isDirectory() && !['.git', 'node_modules'].includes(entry.name)) sourceDirectories(resolve(dir, entry.name));
   };
   for(const file of files) {
-    const path=resolve(root,file), key=statKey(path); let digest=blobs.get(file);
+    const path=resolve(root,file), own=lstatSync(path,{bigint:true}), link=own.isSymbolicLink() ? proofInputLink(path) : null;
+    // A game's link to a directory has no digest, and so its inputs have none.
+    const refusal=link==='directory' ? linkedDirectoryRefusal(path,app) : null;
+    if(refusal) return {refusal};
+    // Git's blob for a link is the link's text, not the bytes of a file it names, so a
+    // link is read. It is keyed by its own stat, and a link to a file by the file's too:
+    // the stat of a directory it names changes with files that are not this input.
+    const key=statTuple(own)+(link==='file' ? ':'+statKey(path) : ''); let digest=link ? null : blobs.get(file);
     if(!digest || status.status!==0 || dirty.has(file)) {
       digest=cache[file]?.key===key ? cache[file].digest : null;
-      if(!digest) {const bytes=readFileSync(path); reads++; digest=createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');}
+      if(!digest) {const bytes=proofInputBytes(path,app,link); reads++; digest=createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');}
       next[file]={key,digest};
     }
     rows.push([file,digest,key]);
@@ -210,6 +243,7 @@ export function proofInputReader(root, app, cachePath) {
   let previous;
   return () => {
     const inputs = proofInputs(root, app, cachePath);
+    if (inputs.refusal) throw new Error(inputs.refusal);
     // Content identity alone misses an edit that is reverted while the build reads it.
     if (previous && previous.authoredState !== inputs.authoredState)
       throw new Error('authored proof inputs changed during build; rerun the proof');

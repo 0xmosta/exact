@@ -1,8 +1,8 @@
 import {test, expect} from 'bun:test';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, readdirSync, realpathSync, renameSync, chmodSync} from 'node:fs';
-import {resolve, dirname} from 'node:path';
+import {cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, readdirSync, realpathSync, renameSync, chmodSync, symlinkSync} from 'node:fs';
+import {resolve, dirname, relative} from 'node:path';
 import {tmpdir} from 'node:os';
 import {agreePins, pinRecorder, copyProofProducts, withProofBuild, buildInputHash, ensureBuildReceipt, ensureLinuxReceipts, pinInputs, proofInputFiles, proofInputReader, proofInputs} from './proof.mjs';
 import {writeFixtureFile} from './tests/proof-helpers.mjs';
@@ -643,6 +643,103 @@ test('external repositories apply their own ignores and excludes with tracked pr
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 
+
+test.skipIf(process.platform === 'win32')('proof input links keep their inventory and receipt entries with or without Git', async () => {
+  const {inventory} = await import('./proof-snapshot.mjs');
+  const {proofProductChanges} = await import('../scripts/agent-launch.mjs');
+  const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'proof-linked-inputs-')));
+  const app = resolve(root, 'game/games/sample'), cache = resolve(root, 'target/digests.json');
+  const link = 'host/apple/tests/Linked', target = '../../../packages/linked/apple';
+  const fileLink = 'game/games/sample/art/linked.png';
+  const git = (...args) => { const r = spawnSync('git', args, {cwd:root, encoding:'utf8'}); expect(r.status, r.stderr).toBe(0); };
+  const retarget = target => { rmSync(resolve(root, link), {force:true}); symlinkSync(target, resolve(root, link), 'dir'); };
+  const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+  try {
+    const image = writeFixtureFile(root, 'shared-images/real.png', 'pixels');
+    mkdirSync(resolve(app, 'art'), {recursive:true});
+    symlinkSync('../../../../shared-images/real.png', resolve(root, fileLink), 'file');
+    writeFixtureFile(root, 'packages/linked/apple/Fixture.swift', 'apple');
+    writeFixtureFile(root, 'packages/linked/other/Fixture.swift', 'other');
+    mkdirSync(dirname(resolve(root, link)), {recursive:true});
+    retarget(target);
+    const binary = writeFixtureFile(root, 'target/game', 'binary');
+    const copy = () => copyProofProducts(root, app, {binary}, resolve(root, 'target/products'));
+    const expected = {[fileLink]:sha256('pixels'), [link]:sha256(target)};
+    const files = proofInputFiles(root, app);
+    expect(files).toEqual([fileLink, link,
+      'packages/linked/apple/Fixture.swift', 'packages/linked/other/Fixture.swift']);
+    expect(JSON.parse(readFileSync(copy().receipt)).inputs).toMatchObject(expected);
+    const untracked = proofInputs(root, app, cache).all;
+    const untrackedSnapshot = inventory(root, app);
+
+    git('init', '-q');
+    git('add', '--', fileLink, link);
+    expect(proofInputFiles(root, app)).toEqual(files);
+    const tracked = proofInputs(root, app, cache).all, trackedSnapshot = inventory(root, app);
+    expect(tracked).toBe(untracked);
+    expect(trackedSnapshot).toEqual(untrackedSnapshot);
+    const products = copy();
+    const changes = () => proofProductChanges(products.receipt, products.binary, {dir:app}, root);
+    expect(JSON.parse(readFileSync(products.receipt)).inputs).toMatchObject(expected);
+    expect(changes()).toEqual([]);
+
+    writeFileSync(image, 'new pixels');
+    expect(changes()).toEqual([fileLink]);
+    const edited = proofInputs(root, app, cache).all;
+    expect(edited).not.toBe(tracked);
+    expect(inventory(root, app)['app/art/linked.png']).not.toBe(trackedSnapshot['app/art/linked.png']);
+
+    const otherTarget = '../../../packages/linked/other';
+    retarget(otherTarget);
+    expect(changes()).toEqual([fileLink, link]);
+    const dirty = proofInputs(root, app, cache).all;
+    expect(dirty).not.toBe(edited);
+    expect(inventory(root, app)[`sdk/${link}`]).not.toBe(untrackedSnapshot[`sdk/${link}`]);
+    expect(proofInputs(root, app, cache).reads).toBe(0);
+    retarget(otherTarget + '/.');
+    expect(proofInputs(root, app, cache).all).not.toBe(dirty);
+  } finally { rmSync(root, {recursive:true, force:true}); }
+});
+
+test.skipIf(process.platform === 'win32').each(['git', 'no index', 'external'])('a proof refuses a directory link in its game (%s)', async index => {
+  const {inventory} = await import('./proof-snapshot.mjs');
+  const {proofProductChanges} = await import('../scripts/agent-launch.mjs');
+  const {warmGameInputs} = await import('../host/web-js/module.mjs');
+  const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'proof-game-link-')));
+  const sdk = index === 'external' ? resolve(root, 'sdk') : root;
+  const app = resolve(root, index === 'external' ? 'external' : 'game/games/sample');
+  const git = (...args) => { const r = spawnSync('git', args, {cwd:sdk, encoding:'utf8'}); expect(r.status, r.stderr).toBe(0); };
+  try {
+    const image = writeFixtureFile(root, 'shared-images/real.png', 'pixels');
+    mkdirSync(resolve(app, 'art'), {recursive:true});
+    const binary = writeFixtureFile(sdk, 'target/game', 'binary');
+    if (index !== 'no index') git('init', '-q');
+    if (index === 'external') {
+      writeFixtureFile(sdk, 'engine/lib.rs', 'sdk');
+      git('add', '--', 'engine/lib.rs');
+    }
+    const copy = destination => copyProofProducts(sdk, app, {binary}, resolve(sdk, 'target', destination));
+    const products = copy('products');
+    const link = resolve(app, 'art/shared');
+    symlinkSync(relative(dirname(link), dirname(image)), link, 'dir');
+    if (index === 'git') git('add', '--', relative(sdk, link));
+    const message = 'art/shared is a link to a directory, and a proof cannot list the files a build reads through it; copy the directory into the game';
+    expect(proofInputFiles(sdk, app)).toContain(relative(sdk, link));
+    expect(proofInputs(sdk, app).refusal).toBe(message);
+    expect(proofInputReader(sdk, app)).toThrow(message);
+    expect(() => inventory(sdk, app)).toThrow(message);
+    expect(() => copy('next-products')).toThrow(message);
+    expect(() => proofProductChanges(products.receipt, products.binary, {dir:app}, sdk)).toThrow(message);
+    // warmGameInputs scans this checkout, the root its module holds, so one case asks.
+    const env = {...process.env, EXACT_GAME_PROOF_PROFILE:'gpu-dev', EXACT_UPDATE_TRUST:'development'};
+    if (index === 'external') expect(warmGameInputs({dir:app, target:resolve(root, 'target'), id:'sample', manifest:{game:{}}}, env)).toBe(null);
+
+    // The index still names the link once the directory is copied in.
+    rmSync(link); writeFixtureFile(link, 'real.png', 'pixels');
+    expect(proofInputFiles(sdk, app)).toEqual(expect.not.arrayContaining([relative(sdk, link)]));
+    expect(Object.keys(JSON.parse(readFileSync(copy('copied-products').receipt)).inputs)).toContain(relative(sdk, resolve(link, 'real.png')));
+  } finally { rmSync(root, {recursive:true, force:true}); }
+}, 30000);
 
 test('two snapshots execute their private validated products while shared builds change', async () => {
   const {snapshot} = await import('./proof-snapshot.mjs');

@@ -905,6 +905,8 @@ export function warmGameInputs(app, env = process.env) {
       || (env.EXACT_UPDATE_TRUST ?? 'development') !== 'development') return null;
   env = warmGameEnvironment(env);
   const inputs = proofInputs(root, app.dir, resolve(app.target, 'proof-web-inputs.json'));
+  // No key names what a build reads through a game's link to a directory.
+  if (inputs.refusal) return null;
   const flags = Object.entries(env).filter(([key]) => /^(RUST|CARGO_PROFILE_|CARGO_ENCODED_|CARGO_TARGET_.*_(RUSTFLAGS|LINKER)$|EXACT_GAME_PARANOID_COMPARE$)/.test(key)).sort();
   const configuration = JSON.stringify([app.id, app.manifest, env.EXACT_GAME_PARANOID ?? '0', env.EXACT_UPDATE_ORIGIN ?? null, env.EXACT_BACKEND_ORIGIN ?? null, env.EXACT_WEB_LINK, env.EXACT_WEB_NAMES ?? null, flags]);
   return {...inputs, configuration, key:createHash('sha256').update(inputs.all + configuration).digest('hex')};

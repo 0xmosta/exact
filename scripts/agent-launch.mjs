@@ -1,7 +1,7 @@
 import { AGENT_EPOCH, AGENT_PLATFORMS, agentPage, faultSpec, launchEnvironment, launchFacts, withEpoch, withFaults } from './agent-launch-facts.mjs';
 export { AGENT_EPOCH, AGENT_PLATFORMS, agentPage, faultSpec, launchEnvironment, launchFacts, unsupportedPlatformView, withEpoch, withFaults } from './agent-launch-facts.mjs';
 export { faultSpecOf } from '../host/web/faults.js';
-import {gameNonInput, proofInputFiles, executionInputFiles} from '../game/inputs.mjs';
+import {gameNonInput, proofInputFiles, executionInputFiles, proofInputBytes} from '../game/inputs.mjs';
 export {gameNonInput} from '../game/inputs.mjs';
 import {readStatus, formatStatus} from '../game/status.mjs';
 // Session setup shared by the agent CLI and its programmatic driver.
@@ -1402,7 +1402,7 @@ export function proofProductChanges(receipt, bin, app, root = ROOT) {
   const files = executionInputFiles(root,app.dir);
   for (const file of new Set([...files,...Object.keys(record.inputs)])) {
     const path = resolve(root,file);
-    if (!files.includes(file) || !existsSync(path) || createHash('sha256').update(readFileSync(path)).digest('hex') !== record.inputs[file]) changed.push(file);
+    if (!files.includes(file) || !existsSync(path) || createHash('sha256').update(proofInputBytes(path, app.dir)).digest('hex') !== record.inputs[file]) changed.push(file);
   }
   for (const [path,hash] of Object.entries(record.products))
     if (!existsSync(path) || createHash('sha256').update(readFileSync(path)).digest('hex') !== hash) changed.push(path);
