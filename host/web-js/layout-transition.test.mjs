@@ -5,7 +5,7 @@
 import { test as bunTest, expect } from 'bun:test';
 import { EXE } from '../../scripts/paths.mjs';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { open } from '../../scripts/agent.mjs';
@@ -896,7 +896,7 @@ test('a resizing box\'s stand-in paints at its translate, resolved in the box\'s
 
 // The JS target's agent reads presence through the module's `observation`, by its own view ids: a resizing box at its
 // stand-in's shown box, and the stand-in as no view (the shared native timeline, `host/web/parity.mjs --presence`)
-test('the agent reads a resizing box at its stand-in and the stand-in as no view', async () => {
+test('a build with only a layout transition has no shared chunk, and the agent reads its resizing box at its stand-in and the stand-in as no view', async () => {
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/presence-agent-'));
   const dist = resolve(dir, 'dist');
   let server;
@@ -916,6 +916,8 @@ test('the agent reads a resizing box at its stand-in and the stand-in as no view
       cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
     });
     expect(build.status, build.stdout + build.stderr).toBe(0);
+    // shared.js runs commits in a view transition, which a layout transition alone never asks for (pieces.js `useShared`).
+    expect(readdirSync(dist).flatMap(file => /^(presence-glue|shared)-/.exec(file)?.[1] ?? [])).toEqual(['presence-glue']);
     server = createServer((req, res) => serveBuildTree(dist, req, res));
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const s = await open({ host: 'web', url: `http://127.0.0.1:${server.address().port}/` });

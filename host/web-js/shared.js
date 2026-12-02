@@ -1,8 +1,9 @@
 // Shared elements on the web (LLP 1013.000 D7): CSS View Transitions, the
 // browser's own, for the commits that hand a `sharedElement` name from one
 // element to another. Loaded after first paint with presence-glue.js, by a
-// plan with a `-exact-layout-transition` (rt.js `pr`), which a pair needs at one
-// end at least; until then a commit cuts.
+// plan that names a `sharedElement`, declares a route's own entrance or exit,
+// or calls `startViewTransition()` (pieces.js `useShared`); until then a
+// commit cuts.
 //
 // Before a commit's flush, the named elements inside each region or list
 // about to rerun are the possible leavers. If there are any, the commit's
