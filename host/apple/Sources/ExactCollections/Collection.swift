@@ -379,12 +379,14 @@ final class CollectionHost: ListHosting {
                 guard let self, self.animationSerial[view] == serial, self.animating.remove(view) != nil else { return }
                 self.animationTargets[view] = nil; self.animationSerial[view] = nil
                 self.landAnimation(view)
+                self.presenter?.views[view]?.finishPendingSnap()
                 self.dirty.insert(view)
                 self.schedule()
             }
             return
         }
         stopAnimation(view)
+        if !dragging { presenter?.views[view]?.finishPendingSnap() }
         dirty.insert(view)
         schedule()
     }

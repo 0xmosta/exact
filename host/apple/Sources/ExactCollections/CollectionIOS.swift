@@ -344,6 +344,7 @@ extension CollectionHost {
             } else {
                 // Stopped short (its view left the window): it reports where it is.
                 self.stopAnimation(id)
+                self.presenter?.views[id]?.finishPendingSnap()
                 self.reportAgain(id)
             }
         } reclamp: { [weak self] reached in

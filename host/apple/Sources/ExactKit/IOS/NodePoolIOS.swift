@@ -542,6 +542,7 @@ extension NodeView {
     /// Parked (`NodePool`): what `forget` drops, except the view's presenter
     /// and its empty text hierarchy or symbol glyph view, which the next row reuses.
     func recycle() {
+        resetScrollSnap()
         layoutHits = nil
         ControlBars.detach(self)
         trackClipboardHandlers(false)
@@ -604,6 +605,7 @@ extension NodeView {
     /// list's scroll, with its delegate detached while it resets.
     func recycleScroll() {
         guard let sv = scroll else { return }
+        resetScrollSnap()
         dropZoom()
         let delegate = sv.delegate
         sv.delegate = nil

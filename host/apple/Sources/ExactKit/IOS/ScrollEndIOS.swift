@@ -13,12 +13,14 @@ extension NodeView {
         pagedDragEnded(scrollView)
         guard scrollView === self.scrollView else { return }
         // A follow of the end that animates ends with its animation.
-        if !decelerate, !followEndIfOwed() { endScroll() }
+        if !decelerate, !followEndIfOwed() {
+            if scrollSnap?.typeChangeOwed == true { scrollDelegateEnded(scrollView) } else { endScroll() }
+        }
     }
     package func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         presenter?.session?.frameHealth.endScroll(scrollView)
         presenter?.scrollPump.scrollEnded()
-        if scrollView === self.scrollView, !followEndIfOwed() { scrollMayHaveEnded(scrollView) }
+        if scrollView === self.scrollView, !followEndIfOwed() { scrollDelegateEnded(scrollView) }
     }
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         guard scrollView === self.scrollView, presenter?.elementScrolls.cutting !== scrollView else { return }
@@ -44,7 +46,18 @@ extension NodeView {
         // a UIKit animation's end is not its end.
         if let c = presenter?.collections, c.drivesOffset(id) || c.startOwed.contains(id) { return }
         presenter?.collections.animationEnded(id, atTarget: endedAtTarget(scrollView))
-        scrollMayHaveEnded(scrollView)
+        scrollDelegateEnded(scrollView)
+    }
+
+    /// UIKit reported the end of a scroll it ran. A snap the scroll held
+    /// (`ScrollSnap.State.typeChangeOwed`) is judged a turn later: inside
+    /// the callback UIKit still reports the scroll as under way.
+    func scrollDelegateEnded(_ sv: UIScrollView) {
+        guard let state = scrollSnap, state.typeChangeOwed else { return scrollMayHaveEnded(sv) }
+        DispatchQueue.main.async { [weak self, weak sv] in
+            guard let self, let sv, self.scrollView === sv, self.scrollSnap === state else { return }
+            self.scrollMayHaveEnded(sv)
+        }
     }
     /// Whether it started an animation.
     @discardableResult private func followEndIfOwed() -> Bool {
@@ -100,6 +113,7 @@ extension NodeView {
     /// `scrollIntoView` stops ends with that scroll, where it rests, not
     /// where the fling stopped (LLP 1070.000 §15).
     func scrollMayHaveEnded(_ sv: UIScrollView) {
+        finishPendingSnap()
         if scrollEnd?.live == true || sv.isTracking || sv.isDragging || sv.isZooming || sv.isZoomBouncing || authorOwnsScroll(sv) { settleScrollEnd() } else { endScroll() }
     }
 
@@ -123,6 +137,7 @@ extension NodeView {
 
     /// The scroll is over: its last `scroll` first, then `scrollend`, once.
     func endScroll() {
+        finishPendingSnap()
         guard presenter?.views[id] === self, let end = scrollEnd, !end.live, end.take(), hasScrollLayoutBox else { return }
         // The last `scroll` may run its handler at once, and a batch it
         // commits may give this view to another node.

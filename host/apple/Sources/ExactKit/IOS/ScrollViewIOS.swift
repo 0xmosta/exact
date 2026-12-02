@@ -194,8 +194,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
         if content != nil, subview is NodeView { assertionFailure("node \((subview as! NodeView).id) was added to a scroll view, not its content view") }
     }
     #endif
-    /// Where it last came to rest along x and y, and on which snap area (`ScrollSnapIOS.swift`).
-    var snapRested = [ScrollSnap.Rested(), ScrollSnap.Rested()]
+    /// Where it last came to rest, and a re-snap it owes (`ScrollSnapIOS.swift`).
+    var snap = ScrollSnap.State()
     /// UIKit's paging is on because its snap is a pager's (`ScrollSnapIOS.swift`).
     package internal(set) var snapPages = false
     package override func layoutSubviews() {
@@ -793,10 +793,12 @@ extension NodeView {
             more.nativeScrollContentInsets = view == nil ? .zero : contentInsets
         }
         guard extras?.nativeScrollView !== view else { return }
+        resetScrollSnap()
         if pageBand != .zero { setPageBand(.zero) } // the scroll view leaving gives its band back (LLP 1130 D3)
         setSideReach(.zero)
         if reach != .zero || reachGiven { more.reach = .zero; more.reachGiven = false } // and its reach, which its successor takes anew (LLP 1123 D13)
         more.nativeScrollView = view
+        more.nativeScrollSnap = view.map { _ in ScrollSnap.State() }
         more.nativeScrollDelegate = view?.delegate
         if scrollView == nil { presenter?.scrollers.remove(id) }
         else { presenter?.scrollers.insert(id) }
@@ -1121,6 +1123,7 @@ extension NodeView {
     func endScrollToTop(dragging: Bool = false) {
         toTopBegan = nil
         releaseSize(dragging: dragging)
+        finishPendingSnap()
     }
 
     /// `instant`: a page that arrived (LLP 1153 D5.1), which `scroll-behavior: smooth` does not animate.
@@ -1158,6 +1161,11 @@ extension NodeView {
         // reader's own scroll. Under the agent's frozen clock it lands at once
         // (as a modal presents, LLP 1035.003 D5), so `layout` reads the target.
         let smooth = !instant && extras?.pendingScrollTransfer != true && style["scroll_behavior"]?.string == "smooth" && !ExactEnv.agentFreezes
+        // An authored offset is not snapped: along an axis it moves, the scroller rests on no snap area (`ScrollSnap.resnap`).
+        // An offset Exact carries to a scroll view is where the reader was, and keeps it.
+        let to = scrollTarget(in: sv, left: pendingScrollLeft, top: pendingScrollTop), authored = extras?.pendingScrollTransfer != true
+        if authored, abs(to.x - sv.contentOffset.x) > 0.5 { scrollSnap?.rested[0] = .init() }
+        if authored, abs(to.y - sv.contentOffset.y) > 0.5 { scrollSnap?.rested[1] = .init() }
         writeScrollPosition(in: sv, left: pendingScrollLeft, top: pendingScrollTop, animated: smooth)
     }
 

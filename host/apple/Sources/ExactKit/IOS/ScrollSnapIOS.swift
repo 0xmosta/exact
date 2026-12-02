@@ -5,6 +5,18 @@
 import UIKit
 
 extension NodeView {
+    /// Its scroll view's snapping: the node's own scroller's, or that of a
+    /// platform scroll view it scrolls in.
+    var scrollSnap: ScrollSnap.State? {
+        extras?.nativeScrollView == nil ? scroll?.snap : extras?.nativeScrollSnap
+    }
+
+    /// The scroll view leaves the node: its snapping is not the next node's.
+    func resetScrollSnap() {
+        scroll?.snap = ScrollSnap.State()
+        if extras?.nativeScrollSnap != nil { extras?.nativeScrollSnap = ScrollSnap.State() }
+    }
+
     package func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard scrollView === self.scrollView else { return }
         var listVelocity = velocity
@@ -138,14 +150,43 @@ extension NodeView {
         return snapped ? result : nil
     }
 
-    /// CSS Scroll Snap 1 §5.5: a mandatory scroller at rest on a snap area
-    /// follows it when a batch moves it, and when it went, rests on the
-    /// position nearest (`ScrollSnap.resnap`).
-    func resnap() {
-        guard let sv = scrollView, !sv.isTracking, !sv.isDecelerating, ScrollSnap.Kind(style["scroll_snap_type"]?.string)?.mandatory == true,
-              let to = snapTarget(sv.contentOffset, in: sv, keeping: true).map({ PixelGrid.offset($0, in: sv) }),
-              abs(to.x - sv.contentOffset.x) > 0.5 || abs(to.y - sv.contentOffset.y) > 0.5 else { return }
+    /// CSS Scroll Snap 1 §4.1.3: after a batch whose `layout` may have moved
+    /// the areas, a mandatory scroller at rest on one follows it, and when it
+    /// went, rests on the position nearest (`ScrollSnap.resnap`). §4.1.2: one
+    /// whose type a commit turned mandatory is re-snapped, from the area it
+    /// rested on or to the position nearest, once no scroll holds it and it
+    /// has a layout box (`ScrollSnap.State.typeChangeOwed`).
+    func resnap(layout: Bool = true) {
+        guard let sv = scrollView, let state = scrollSnap else { return }
+        let owed = state.typeChangeOwed
+        // The owed re-snap is the outermost batch's to judge, or a scroll's end (`Presenter.settleOwedSnaps`).
+        guard owed != layout else { return }
+        guard ScrollSnap.Kind(style["scroll_snap_type"]?.string)?.mandatory == true else { return state.finishTypeChange() }
+        if owed {
+            // Not while a finger, UIKit, the app's own scroll or a zoom moves it, nor before it has a box or a held offset is written.
+            guard hasScrollLayoutBox, hiddenScroll == nil, pendingScrollTop == nil, pendingScrollLeft == nil, !sv.bounds.isEmpty,
+                  !scrollUnderWay(sv), !authorOwnsScroll(sv), !sv.isZooming, !sv.isZoomBouncing, !followingEndAnimated, toTopBegan == nil,
+                  scrollEnd?.live != true else { return }
+        } else {
+            guard sv is ScrollView, !sv.isTracking, !sv.isDecelerating else { return }
+        }
+        let at = sv.contentOffset, target = snapTarget(at, in: sv, keeping: true)
+        if owed { state.finishTypeChange() }
+        guard let target else { return }
+        var to = PixelGrid.offset(target, in: sv)
+        if owed {
+            // An axis that does not snap is not moved to the pixel grid.
+            if target.x == at.x { to.x = at.x }
+            if target.y == at.y { to.y = at.y }
+        }
+        guard abs(to.x - at.x) > 0.5 || abs(to.y - at.y) > 0.5 else { return }
         sv.contentOffset = to
+    }
+
+    /// A scroll ended, outside a batch: the re-snap it held, if one is owed.
+    package func finishPendingSnap() {
+        guard scrollSnap?.typeChangeOwed == true, let presenter, !presenter.applying, !presenter.resetting, presenter.views[id] === self else { return }
+        resnap(layout: false)
     }
 
     private func rest(_ vertical: Bool, _ kind: ScrollSnap.Kind, _ proposed: CGFloat, in scrollView: UIScrollView, revealing target: UIView?, release: CGFloat,
@@ -172,14 +213,19 @@ extension NodeView {
                 minimum: Double(range.lowerBound), maximum: Double(range.upperBound), distance: Double(distance)) {
             areas.append(ScrollSnap.Area(from: CGFloat(position), to: CGFloat(position), stop: false))
         }
-        let axis = vertical ? 1 : 0, sv = scrollView as? ScrollView
+        let axis = vertical ? 1 : 0, state = scrollSnap
         func pick() -> CGFloat? {
             keeping
-                ? ScrollSnap.resnap(areas, rested: sv?.snapRested[axis] ?? .init(), current: wanted, mandatory: kind.mandatory, port: port)
+                ? ScrollSnap.resnap(areas, rested: state?.rested[axis] ?? .init(), current: wanted, mandatory: kind.mandatory, port: port,
+                                    typeChanged: state?.typeChangeOwed == true)
                 : ScrollSnap.rest(held.isEmpty ? areas : held, projected: wanted, release: release + shift, start: flick.map { $0.start + shift },
                                   way: flick?.way ?? 0, mandatory: kind.mandatory || !held.isEmpty, port: port)
         }
-        guard var rest = pick() else { return nil }
+        guard var rest = pick() else {
+            // A proximity release the rule leaves where it is rests on no area.
+            if !keeping, !kind.mandatory { state?.rested[axis] = .init() }
+            return nil
+        }
         // An unmounted `always` row between the release and the rest holds it too.
         if held.isEmpty, !keeping, abs(rest - release - shift) > 0.5, presenter?.collections.snapshot(id)?.horizontal == !vertical,
            let stop = presenter?.session?.runtime.collectionSnapStop(id, release: Double(release + shift), rest: Double(rest), port: Double(port),
@@ -187,7 +233,7 @@ extension NodeView {
             areas.append(ScrollSnap.Area(from: CGFloat(stop), to: CGFloat(stop), stop: true))
             rest = pick() ?? rest
         }
-        sv?.snapRested[axis] = ScrollSnap.Rested(rest, in: areas)
+        if let state { state.rested[axis] = ScrollSnap.Rested(rest, in: areas, kept: keeping ? state.rested[axis].id : 0) }
         return rest - shift
     }
 

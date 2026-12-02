@@ -11,6 +11,7 @@ extension NodeView {
     func cancelElementScroll() {
         guard let end = scrollEnd, end.elementAnimation != nil, let clip = scroll?.contentView else { return }
         end.elementAnimation = nil
+        scroll?.snapSettling = false
         let at = clip.bounds.origin
         NSAnimationContext.runAnimationGroup({ c in c.duration = 0; clip.animator().setBoundsOrigin(at) })
         end.settle { [weak self] in if self?.scrollEnd?.live == false { self?.endScroll() } }
@@ -24,6 +25,7 @@ extension NodeView {
             NotificationCenter.default.removeObserver(self, name: NSScrollView.didEndLiveScrollNotification, object: old)
             NotificationCenter.default.removeObserver(self, name: NSScrollView.didLiveScrollNotification, object: old)
             scrollEnd?.reset()
+            (old as? ChainingScrollView)?.snap = ScrollSnap.State()
         }
         guard let sv else { return }
         NotificationCenter.default.addObserver(self, selector: #selector(liveScrollStarted(_:)), name: NSScrollView.willStartLiveScrollNotification, object: sv)
@@ -35,14 +37,17 @@ extension NodeView {
     @objc func liveScrollMoved() { presenter?.personScrolls += 1 }
     @objc func liveScrollStarted(_ note: Notification) {
         presenter?.personScrolls += 1 // a trackpad's or a scroller's: a fragment's scroll not yet made stays unmade (Fragment.swift)
-        guard (handlers.contains("scrollend") || presenter?.session?.timerAdmissions.enabled == true), note.object as AnyObject? === scroll else { return }
+        guard let sv = scroll, note.object as AnyObject? === sv else { return }
+        sv.liveScrolling = true
+        guard handlers.contains("scrollend") || presenter?.session?.timerAdmissions.enabled == true else { return }
         let end = scrollEnd ?? ScrollEnd()
         scrollEnd = end
         end.live = true
         end.hold()
     }
     @objc func liveScrollEnded(_ note: Notification) {
-        guard note.object as AnyObject? === scroll else { return }
+        guard let sv = scroll, note.object as AnyObject? === sv else { return }
+        sv.liveScrolling = false
         scrollEnd?.live = false
         // After the other observers of this end: a collection's knob drag
         // puts back the origin it refused (`KnobDrag.ended`) first.
@@ -62,6 +67,7 @@ extension NodeView {
 
     /// The scroll is over: its last `scroll` first, then `scrollend`, once.
     func endScroll() {
+        finishPendingSnap()
         guard (handlers.contains("scrollend") || presenter?.session?.timerAdmissions.enabled == true), presenter?.views[id] === self, let end = scrollEnd, end.elementAnimation == nil, end.take(), hasScrollLayoutBox else { return }
         // The last `scroll` may run its handler at once; this view may be gone after.
         sendScrollEvent()

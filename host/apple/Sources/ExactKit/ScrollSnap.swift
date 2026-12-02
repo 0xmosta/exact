@@ -5,6 +5,7 @@
 // (`Mac/ScrollSnapMac.swift`). The Linux family's is
 // `host/painted/src/presenter/snap.rs`, Android's `Scrolling.kt`'s `snapRest`.
 import CoreGraphics
+import ExactCore
 
 enum ScrollSnap {
     /// `scroll-snap-type`, as the row spells it: which axes snap, and whether
@@ -65,23 +66,52 @@ enum ScrollSnap {
     struct Rested: Equatable {
         var id: UInt32 = 0, at: CGFloat = 0
         init(id: UInt32 = 0, at: CGFloat = 0) { self.id = id; self.at = at }
-        /// Resting at `position` among `areas`.
-        init(_ position: CGFloat, in areas: [Area]) {
-            self.init(id: areas.first { position >= $0.from - 0.5 && position <= $0.to + 0.5 }?.id ?? 0, at: position)
+        /// Resting at `position` among `areas`: on the area `kept` names where it rests there too, else on the first that does.
+        init(_ position: CGFloat, in areas: [Area], kept: UInt32 = 0) {
+            func on(_ area: Area) -> Bool { position >= area.from - 0.5 && position <= area.to + 0.5 }
+            self.init(id: (areas.first { kept != 0 && $0.id == kept && on($0) } ?? areas.first(where: on))?.id ?? 0, at: position)
         }
     }
 
-    /// CSS Scroll Snap 1 §5.5, a re-snap after layout changes: a scroller
+    /// One scroll view's snapping: where it rests, and a re-snap it owes.
+    /// A scroll view that replaces it, or goes to another node, starts anew.
+    final class State {
+        /// Where it last came to rest along x and y.
+        var rested = [Rested(), Rested()]
+        /// A commit turned `scroll-snap-type` mandatory, and the scroller
+        /// has not been re-snapped since: a mandatory scroller is snapped
+        /// whenever no scroll is under way (CSS Scroll Snap 1 §4.1.2). It
+        /// is owed past the commit while a scroll holds the scroller or it
+        /// has no layout box.
+        private(set) var typeChangeOwed = false
+
+        /// A commit changed the type to `kind`. An axis that no longer
+        /// snaps rests on no area.
+        func kindChanged(to kind: Kind?) {
+            if kind?.x != true { rested[0] = Rested() }
+            if kind?.y != true { rested[1] = Rested() }
+            typeChangeOwed = kind?.mandatory == true
+        }
+
+        /// The re-snap was judged.
+        func finishTypeChange() { typeChangeOwed = false }
+    }
+
+    /// CSS Scroll Snap 1 §4.1.3, a re-snap after layout changes: a scroller
     /// that `rested` on an area and is now at `current` goes where that area
     /// now rests, when layout moved it; when the area went and the scroller is
-    /// still where it rested, to the position nearest. `nil`: it stays.
-    static func resnap(_ areas: [Area], rested: Rested, current: CGFloat, mandatory: Bool, port: CGFloat) -> CGFloat? {
-        guard rested.id != 0 else { return nil }
-        let kept = areas.filter { $0.id == rested.id }
-        guard !kept.isEmpty else {
-            return abs(current - rested.at) < 0.5 ? rest(areas, projected: current, release: current, mandatory: mandatory, port: port) : nil
+    /// still where it rested, to the position nearest. `typeChanged`, a
+    /// commit turned the type mandatory, which is always snapped (§4.1.2):
+    /// unless the area it rested on moved, it goes to the position nearest.
+    /// `nil`: it stays.
+    static func resnap(_ areas: [Area], rested: Rested, current: CGFloat, mandatory: Bool, port: CGFloat,
+                       typeChanged: Bool = false) -> CGFloat? {
+        func nearest() -> CGFloat? { rest(areas, projected: current, release: current, mandatory: mandatory, port: port) }
+        let kept = rested.id == 0 ? [] : areas.filter { $0.id == rested.id }
+        guard !kept.isEmpty else { return typeChanged || (rested.id != 0 && abs(current - rested.at) < 0.5) ? nearest() : nil }
+        guard let at = rest(kept, projected: current, release: current, mandatory: true, port: port), abs(at - rested.at) > 0.5 else {
+            return typeChanged ? nearest() : nil
         }
-        guard let at = rest(kept, projected: current, release: current, mandatory: true, port: port), abs(at - rested.at) > 0.5 else { return nil }
         return at
     }
 
@@ -136,3 +166,43 @@ enum ScrollSnap {
         return rest
     }
 }
+
+#if os(macOS) || os(iOS) || os(tvOS)
+extension Presenter {
+    typealias SnapKinds = [UInt32: (state: ScrollSnap.State, kind: ScrollSnap.Kind?)]
+
+    /// The `scroll-snap-type` of each scroller whose style `batch` changes
+    /// it in, read before the batch applies. Its state identifies the scroll
+    /// view: one made or renewed in the batch has no earlier type to change.
+    func snapKindsBefore(_ batch: Batch) -> SnapKinds {
+        guard !scrollers.isEmpty else { return [:] }
+        var before: SnapKinds = [:]
+        for op in batch.ops where op.op == .style && scrollers.contains(op.id) {
+            guard let node = views[op.id], let state = node.scrollSnap,
+                  node.style["scroll_snap_type"]?.string != op.style["scroll_snap_type"]?.string else { continue }
+            before[op.id] = (state, ScrollSnap.Kind(node.style["scroll_snap_type"]?.string))
+        }
+        return before
+    }
+
+    /// Once the batch has applied: each scroller whose type differs from `before` (`ScrollSnap.State.kindChanged`).
+    func noteSnapTypeChanges(_ before: SnapKinds) {
+        for (id, previous) in before {
+            guard let node = views[id], node.scrollSnap === previous.state else { continue }
+            let kind = ScrollSnap.Kind(node.style["scroll_snap_type"]?.string)
+            if kind != previous.kind { previous.state.kindChanged(to: kind) }
+            if previous.state.typeChangeOwed { snapOwed.insert(id) }
+        }
+    }
+
+    /// As the `outermost` batch ends, once its offsets are written: the
+    /// re-snaps owed (`ScrollSnap.State.typeChangeOwed`), each where its
+    /// scroller can be judged. One a scroll or a missing layout box holds
+    /// stays for a later batch, or the scroll's end (`NodeView.finishPendingSnap`).
+    func settleOwedSnaps(_ outermost: Bool = true) {
+        guard outermost, !snapOwed.isEmpty else { return }
+        for id in snapOwed { views[id]?.resnap(layout: false) }
+        snapOwed = snapOwed.filter { views[$0]?.scrollSnap?.typeChangeOwed == true }
+    }
+}
+#endif

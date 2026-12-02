@@ -590,6 +590,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
 
     /// The view is gone: no load in flight may report for it.
     package func forget() {
+        resetScrollSnap()
         layoutHits = nil
         if let outer = pageScroller { KeyboardDrag.bind(outer, to: nil) } // the scroller that scrolled for it is no longer its
         ControlBars.detach(self)
@@ -1214,7 +1215,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // Neither axis scrolls any more: the children come back out.
             GlassGroups.moving(in: self) {
                 for child in sv.content?.subviews ?? [] where child is NodeView { addSubview(child) }
-                scroll = nil
+                scroll = nil; sv.snap = ScrollSnap.State()
                 if presenter?.navigation.container === self { presenter?.navigation.fitOwner() }
                 sv.removeFromSuperview()
             }

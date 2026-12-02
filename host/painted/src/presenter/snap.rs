@@ -235,7 +235,7 @@ pub fn flicked(
     (mandatory || (rest - projected).abs() <= port * PROXIMITY).then_some(rest)
 }
 
-/// CSS Scroll Snap 1 §5.5, a re-snap after layout changes: a scroller that
+/// CSS Scroll Snap 1 §4.1.3, a re-snap after layout changes: a scroller that
 /// `rested` on an area (its node and the position) and is now at `current`
 /// goes where that area now rests, when layout moved it; when the area went
 /// and the scroller is still where it rested, to the position nearest.

@@ -9,6 +9,8 @@
 import AppKit
 
 extension NodeView {
+    var scrollSnap: ScrollSnap.State? { scroll?.snap }
+
     /// Where the clip's origin rests instead of `proposed`, on each axis
     /// `scroll-snap-type` names, the scroll released at `release`; `nil`
     /// when it rests where it would. A `drag` that began at `start` and
@@ -59,11 +61,16 @@ extension NodeView {
             let axis = vertical ? 1 : 0
             func pick() -> CGFloat? {
                 keeping
-                    ? ScrollSnap.resnap(areas, rested: sv.snapRested[axis], current: wanted, mandatory: kind.mandatory, port: port)
+                    ? ScrollSnap.resnap(areas, rested: sv.snap.rested[axis], current: wanted, mandatory: kind.mandatory, port: port,
+                                        typeChanged: sv.snap.typeChangeOwed)
                     : ScrollSnap.rest(areas, projected: wanted, release: release, start: drag.map { (vertical ? $0.start.y : $0.start.x) + shift },
                                       way: drag.map { ScrollSnap.way(vertical ? $0.velocity.y : $0.velocity.x) } ?? 0, mandatory: kind.mandatory, port: port)
             }
-            guard var rest = pick() else { continue }
+            guard var rest = pick() else {
+                // A proximity release the rule leaves where it is rests on no area.
+                if !keeping, !kind.mandatory { sv.snap.rested[axis] = .init() }
+                continue
+            }
             // An unmounted `always` row between the release and the rest holds it too.
             if !keeping, abs(rest - release) > 0.5, presenter?.collections.snapshot(id)?.horizontal == !vertical,
                let stop = presenter?.session?.runtime.collectionSnapStop(id, release: Double(release + toBox), rest: Double(rest + toBox), port: Double(port),
@@ -71,27 +78,48 @@ extension NodeView {
                 areas.append(ScrollSnap.Area(from: CGFloat(stop) - toBox, to: CGFloat(stop) - toBox, stop: true))
                 rest = pick() ?? rest
             }
-            sv.snapRested[axis] = ScrollSnap.Rested(rest, in: areas)
+            sv.snap.rested[axis] = ScrollSnap.Rested(rest, in: areas, kept: keeping ? sv.snap.rested[axis].id : 0)
             if vertical { result.y = rest - shift } else { result.x = rest - shift }
             snapped = true
         }
         return snapped ? result : nil
     }
 
-    /// CSS Scroll Snap 1 §5.5: a mandatory scroller at rest on a snap area
-    /// follows it when a batch moves it, and when it went, rests on the
-    /// position nearest (`ScrollSnap.resnap`).
-    func resnap() {
+    /// CSS Scroll Snap 1 §4.1.3: after a batch whose `layout` may have moved
+    /// the areas, a mandatory scroller at rest on one follows it, and when it
+    /// went, rests on the position nearest (`ScrollSnap.resnap`). §4.1.2: one
+    /// whose type a commit turned mandatory is re-snapped, from the area it
+    /// rested on or to the position nearest, once no scroll holds it and it
+    /// has a layout box (`ScrollSnap.State.typeChangeOwed`).
+    func resnap(layout: Bool = true) {
+        guard let sv = scroll else { return }
+        let owed = sv.snap.typeChangeOwed
+        // The owed re-snap is the outermost batch's to judge, or a scroll's end (`Presenter.settleOwedSnaps`).
+        guard owed != layout else { return }
+        guard ScrollSnap.Kind(style["scroll_snap_type"]?.string)?.mandatory == true else { return sv.snap.finishTypeChange() }
         // Not while a gesture, a wheel, an animation or the snap's own ease moves it.
-        guard let sv = scroll, ScrollSnap.Kind(style["scroll_snap_type"]?.string)?.mandatory == true, scrollEnd?.live != true,
-              ProcessInfo.processInfo.systemUptime - sv.wheelAt > 0.3,
-              !sv.snapSettling, scrollEnd?.elementAnimation == nil, sv.snapWheel == nil else { return }
+        guard scrollEnd?.live != true, !sv.snapSettling, scrollEnd?.elementAnimation == nil, sv.snapWheel == nil else { return }
         let clip = sv.contentView, at = clip.bounds.origin
-        guard let rest = snappedOrigin(at, release: at, keeping: true) else { return }
+        if owed {
+            // Nor while AppKit's live scroll, a zoom or a list's own scroll moves it, nor before it has a box.
+            guard hasScrollLayoutBox, hiddenScroll == nil, !clip.bounds.isEmpty, !sv.liveScrolling, sv.zoom?.magnifying != true,
+                  presenter?.collections.animating.contains(id) != true, presenter?.collections.snapshot(id)?.underWay != true else { return }
+        } else {
+            guard ProcessInfo.processInfo.systemUptime - sv.wheelAt > 0.3 else { return }
+        }
+        let target = snappedOrigin(at, release: at, keeping: true)
+        if owed { sv.snap.finishTypeChange() }
+        guard let rest = target else { return }
         let to = clip.constrainBoundsRect(NSRect(origin: rest, size: clip.bounds.size)).origin
         guard abs(to.x - at.x) > 0.5 || abs(to.y - at.y) > 0.5 else { return }
         clip.scroll(to: to)
         sv.reflectScrolledClipView(clip)
+    }
+
+    /// A scroll ended, outside a batch: the re-snap it held, if one is owed.
+    package func finishPendingSnap() {
+        guard scrollSnap?.typeChangeOwed == true, let presenter, !presenter.applying, !presenter.resetting, presenter.views[id] === self else { return }
+        resnap(layout: false)
     }
 
     /// A trackpad's fingers lifted from this scroller at `velocity` (points
@@ -126,10 +154,13 @@ extension NodeView {
             return
         }
         let work = DispatchWorkItem { [weak self, weak sv] in
-            sv?.snapWheel = nil
-            guard let self, let at = sv?.contentView.bounds.origin,
-                  let rest = self.snappedOrigin(at, release: start, drag: (start, CGPoint(x: at.x - start.x, y: at.y - start.y))) else { return }
-            self.ease(to: rest)
+            guard let self, let sv, self.scroll === sv else { return }
+            sv.snapWheel = nil
+            defer { self.finishPendingSnap() }
+            let at = sv.contentView.bounds.origin
+            if let rest = self.snappedOrigin(at, release: start, drag: (start, CGPoint(x: at.x - start.x, y: at.y - start.y))) {
+                self.ease(to: rest)
+            }
         }
         sv.snapWheel = (start, work)
         DispatchQueue.main.asyncAfter(deadline: .now() + ScrollEnd.quiet, execute: work)

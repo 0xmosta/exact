@@ -286,6 +286,14 @@ package final class ElementScrolls {
         cutting = scroll
         defer { cutting = nil }
         scroll.setContentOffset(scroll.contentOffset, animated: false)
+        if !presenter.applying, !presenter.resetting,
+           let node = presenter.scrollers.lazy.compactMap({ self.presenter.views[$0] }).first(where: { $0.scrollView === scroll }),
+           let state = node.scrollSnap, state.typeChangeOwed {
+            // Let a replacement reveal start before deciding where the scroll rests.
+            DispatchQueue.main.async { [weak node] in
+                if node?.scrollSnap === state { node?.finishPendingSnap() }
+            }
+        }
     }
 }
 

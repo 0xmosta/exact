@@ -143,6 +143,7 @@ extension NodeView {
     /// `scroll` and `scrollend` its move would send the new item.
     private func renewScroll() {
         guard let sv = scroll else { return }
+        let clip = sv.contentView, easing = sv.snapSettling
         cancelElementScroll()
         scrollEnd?.reset()
         pendingScrollTop = nil; pendingScrollLeft = nil
@@ -151,9 +152,9 @@ extension NodeView {
         // Its snapping is a new scroller's: rested on no area (a mandatory
         // one would follow the old item's), no wheel's snap waiting, no ease.
         sv.snapWheel?.work.cancel(); sv.snapWheel = nil
-        sv.snapRested = [ScrollSnap.Rested(), ScrollSnap.Rested()]
+        sv.snap = ScrollSnap.State()
+        sv.liveScrolling = false
         sv.snapDropsMomentum = false; sv.wheelAt = 0
-        let clip = sv.contentView, easing = sv.snapSettling
         sv.snapSettling = false
         sv.contentShift = .zero
         contentOrigin = .zero

@@ -77,8 +77,11 @@ extension NodeView {
         cancelElementScroll()
         let y = pendingScrollTop.map { let v = CGFloat($0) + sv.contentShift.y; return v == sv.contentView.bounds.minY ? sv.contentView.bounds.minY : min(max(v, 0), max(0, doc.bounds.height - sv.contentView.bounds.height)) } ?? sv.contentView.bounds.minY
         let x = pendingScrollLeft.map { let v = CGFloat($0) + sv.contentShift.x; return v == sv.contentView.bounds.minX ? sv.contentView.bounds.minX : min(max(v, 0), max(0, doc.bounds.width - sv.contentView.bounds.width)) } ?? sv.contentView.bounds.minX
-        let target = NSPoint(x: x, y: y)
-        guard sv.contentView.bounds.origin != target else { return }
+        let target = NSPoint(x: x, y: y), at = sv.contentView.bounds.origin
+        guard at != target else { return }
+        // An authored offset is not snapped: along an axis it moves, the scroller rests on no snap area (`ScrollSnap.resnap`).
+        if abs(target.x - at.x) > 0.5 { sv.snap.rested[0] = .init() }
+        if abs(target.y - at.y) > 0.5 { sv.snap.rested[1] = .init() }
         // `scroll-behavior: smooth` (CSS) animates a prop write, never a
         // reader's own scroll. Under the agent's frozen clock it lands at once,
         // so `layout` reads the target.

@@ -93,6 +93,8 @@ package final class Presenter {
     let glassGroups = GlassGroups()
     /// Views with an authored offset waiting for their frames.
     var pendingScrolls: Set<UInt32> = []
+    /// Scrollers that may owe a re-snap (`settleOwedSnaps`).
+    var snapOwed: Set<UInt32> = []
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     /// Transform and height drag handles, which the Drag module keeps.
@@ -1054,6 +1056,7 @@ package final class Presenter {
         let keepFit = preservesDocumentFit(batch) && viewport.hasCurrentDocumentFit
         if !keepFit { viewport.invalidateDocumentFit() }
         collections.beginBatch(batch)
+        let snapKinds = snapKindsBefore(batch)
         let stage = revealing?.revealCount == batch.ops.count ? revealing : nil
         let bulkRetired = stage?.retiredPlainSet
         // The window's bar is read again only by a batch that touches what it read (`WindowToolbarHost.concerns`),
@@ -1084,7 +1087,7 @@ package final class Presenter {
         // What may now lie under a resting pointer: boxes made, moved, gone or transformed.
         let relaid = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.create, .renew, .frame, .children, .roots, .destroy, .present, .style, .props, .rank, .sticky, .fragments, .exit].contains($0.op) }
         defer {
-            collections.endBatch()
+            collections.endBatch(); settleOwedSnaps(outermost)
             collections.observeKnobDrags()
             collections.limitPrepared()
             PaintOrder.end()
@@ -1255,6 +1258,7 @@ package final class Presenter {
         let names = Set(session?.pendingElementScrolls ?? [])
         let authored = (names.isEmpty ? [] : views.values.filter { $0.props["id"].map(names.contains) == true })
             + scrollers.union(pendingScrolls).compactMap { views[$0] }.filter { $0.pendingScrollTop != nil || $0.pendingScrollLeft != nil }
+        noteSnapTypeChanges(snapKinds)
         for id in scrollers.union(pendingScrolls) {
             guard let node = views[id] else { continue }
             if !collections.owns(node.id) { node.restoreScrollPosition(authored: authored.contains { $0.isDescendant(of: node) }) }

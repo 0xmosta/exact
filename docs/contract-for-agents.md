@@ -2917,7 +2917,9 @@ snapport, page as UIKit's `isPagingEnabled` (SwiftUI's `.paging`) does. An overs
 Nested scroll containers own their descendants' snap areas: `hidden` is a
 boundary; `clip` is not. When a commit moves the area a mandatory scroller rests
 on, the scroller follows it (iOS, macOS, Linux and Windows; on Android the
-reader keeps its offset). A virtualized list also reads at most 64 unmounted row
+reader keeps its offset). A commit that turns a scroller's `scroll-snap-type`
+mandatory snaps it: with the area it rested on if that area moved, otherwise to
+the nearest position (iOS, macOS, Linux and Windows). A virtualized list also reads at most 64 unmounted row
 roots near the projection (iOS, macOS; on Android around its offset when a touch
 lands and around the projection at the release), from their measured or
 estimated sizes, and an unmounted `always` row between the release and the rest

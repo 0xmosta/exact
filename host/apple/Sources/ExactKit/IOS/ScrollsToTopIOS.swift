@@ -71,7 +71,9 @@ extension NodeView {
 
     /// The status bar's scroll to the top is over (`scrollsToTop`).
     @objc package func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
-        if scrollView === self.scrollView { endScrollToTop() }
+        guard scrollView === self.scrollView else { return }
+        endScrollToTop()
+        if scrollSnap?.typeChangeOwed == true { scrollDelegateEnded(scrollView) }
     }
 }
 #endif

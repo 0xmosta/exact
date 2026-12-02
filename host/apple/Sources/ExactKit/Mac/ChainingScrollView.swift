@@ -406,8 +406,10 @@ package final class ChainingScrollView: NSScrollView {
     /// A lift snapped: the momentum AppKit sends after it is not the
     /// scroll's, until that momentum ends or another gesture begins.
     var snapDropsMomentum = false
-    /// Where it last came to rest along x and y, and on which snap area (`ScrollSnapMac.swift`).
-    var snapRested = [ScrollSnap.Rested(), ScrollSnap.Rested()]
+    /// Where it last came to rest, and a re-snap it owes (`ScrollSnapMac.swift`).
+    var snap = ScrollSnap.State()
+    /// Between AppKit's live scroll notifications: a gesture or its momentum moves it.
+    var liveScrolling = false
     /// When it last saw a wheel event (system uptime): a re-snap waits for its gesture.
     var wheelAt: TimeInterval = 0
     /// Mouse-wheel notches waiting to snap: where the first found it, and the snap.

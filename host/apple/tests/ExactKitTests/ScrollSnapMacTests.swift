@@ -118,7 +118,7 @@ final class ScrollSnapMacTests: XCTestCase {
         XCTAssertEqual(sv.contentView.bounds.minX, 300, accuracy: 0.01)
     }
 
-    /// CSS Scroll Snap 1 §5.5: a batch that moves the areas keeps the
+    /// CSS Scroll Snap 1 §4.1.3: a batch that moves the areas keeps the
     /// scroller on the area it rested on.
     func testALayoutChangeKeepsTheAreaItRestedOn() throws {
         let (node, sv) = try strip((0..<8).map { ("start", Double($0) * 150, 150.0) })
@@ -129,6 +129,95 @@ final class ScrollSnapMacTests: XCTestCase {
         presenter?.apply(wireBatch((0..<8).map { ["op": "frame", "id": 10 + $0, "x": Double($0) * 200, "y": 0.0, "w": 200.0, "h": 100.0] }
             + [["op": "content", "id": 1, "w": 1600.0, "h": 100.0]]))
         XCTAssertEqual(sv.contentView.bounds.minX, 400, accuracy: 0.01, "the third card, where it now is")
+    }
+
+    private func snapType(_ type: String, both: Bool = false, smooth: Bool = false, display: String? = nil) -> [String: Any] {
+        var style = ["overflow_x": "scroll", "overflow_y": both ? "scroll" : "hidden", "scroll_snap_type": type]
+        if smooth { style["scroll_behavior"] = "smooth" }
+        if let display { style["display"] = display }
+        return ["op": "style", "id": 1, "style": style]
+    }
+
+    private func scrollLeft(_ offset: Int) -> [String: Any] {
+        ["op": "props", "id": 1, "set": ["scrollLeft": String(offset)]]
+    }
+
+    func testEnablingMandatorySnapSettlesAndDisablingItForgetsTheArea() throws {
+        let (_, sv) = try strip((0..<4).map { ("start", Double($0) * 300, 300) }, type: "none")
+        let p = try XCTUnwrap(presenter)
+        p.apply(wireBatch([scrollLeft(260)]))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 260, accuracy: 0.01)
+        p.apply(wireBatch([snapType("x mandatory")]))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 300, accuracy: 0.01, "the nearest page")
+        p.apply(wireBatch([snapType("none")]))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 300, accuracy: 0.01)
+        sv.contentView.scroll(to: NSPoint(x: 260, y: 0))
+        p.apply(wireBatch([snapType("x")]))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 260, accuracy: 0.01, "neither `none` nor proximity snaps it")
+        p.apply(wireBatch([snapType("x mandatory"), ["op": "frame", "id": 11, "x": 580, "y": 0, "w": 300, "h": 100]]))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 0, accuracy: 0.01, "nearest, not the page it rested on before `none`, which moved")
+        p.apply(wireBatch([snapType("x")]))
+        sv.contentView.scroll(to: NSPoint(x: 510, y: 0))
+        p.apply(wireBatch([snapType("x mandatory"), ["op": "style", "id": 10, "style": ["scroll_snap_align": "none"]]]))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 580, accuracy: 0.01, "nearest when the page it rested on is gone")
+    }
+
+    func testTurningProximityMandatoryKeepsTheMovedAreaUntilAFreeRelease() throws {
+        let (node, sv) = try strip((0..<6).map { ("start", Double($0) * 150, 150) }, type: "x")
+        let p = try XCTUnwrap(presenter)
+        func cards(_ step: Double) -> [[String: Any]] {
+            (0..<6).map { ["op": "frame", "id": 10 + $0, "x": Double($0) * step, "y": 0, "w": 200, "h": 100] }
+                + [["op": "content", "id": 1, "w": 6 * step, "h": 100]]
+        }
+        sv.contentView.scroll(to: try XCTUnwrap(node.snappedOrigin(CGPoint(x: 280, y: 0), release: .zero)))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 300, accuracy: 0.01)
+        p.apply(wireBatch([snapType("x mandatory")] + cards(200)))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 400, accuracy: 0.01, "the third card")
+        p.apply(wireBatch([snapType("x"), scrollLeft(590)]))
+        p.apply(wireBatch([snapType("x mandatory"), ["op": "frame", "id": 12, "x": 450, "y": 0, "w": 200, "h": 100]]))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 600, accuracy: 0.01, "nearest to an authored offset, not the card it had rested on, which moved")
+        p.apply(wireBatch([snapType("x")] + cards(600)))
+        sv.contentView.scroll(to: NSPoint(x: 290, y: 0))
+        XCTAssertNil(node.snappedOrigin(CGPoint(x: 290, y: 0), release: .zero), "a free release")
+        p.apply(wireBatch([snapType("x mandatory")]))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 0, accuracy: 0.01, "nearest to the free release, not the card it rested on before it")
+    }
+
+    func testATypeChangeSettlesTheAxesItsTypeNames() throws {
+        let (_, sv) = try strip((0..<4).map { ("start", Double($0) * 300, 300) })
+        let p = try XCTUnwrap(presenter)
+        p.apply(wireBatch([snapType("x mandatory", both: true),
+                           ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 300],
+                           ["op": "content", "id": 1, "w": 1200, "h": 900],
+                           ["op": "frame", "id": 11, "x": 300, "y": 300, "w": 300, "h": 300],
+                           ["op": "props", "id": 1, "set": ["scrollLeft": "260", "scrollTop": "260"]]]))
+        XCTAssertEqual(sv.contentView.bounds.origin, CGPoint(x: 260, y: 260))
+        p.apply(wireBatch([snapType("none", both: true), snapType("x mandatory", both: true)]))
+        XCTAssertEqual(sv.contentView.bounds.origin, CGPoint(x: 260, y: 260))
+        p.apply(wireBatch([snapType("y mandatory", both: true)]))
+        XCTAssertEqual(sv.contentView.bounds.origin, CGPoint(x: 260, y: 300))
+        p.apply(wireBatch([snapType("both mandatory", both: true)]))
+        XCTAssertEqual(sv.contentView.bounds.origin, CGPoint(x: 300, y: 300))
+    }
+
+    func testEnablingMandatorySnapWaitsForTheAuthoredAnimation() throws {
+        let (node, sv) = try strip((0..<4).map { ("start", Double($0) * 300, 300) }, type: "none")
+        let p = try XCTUnwrap(presenter)
+        p.apply(wireBatch([snapType("x mandatory", smooth: true), scrollLeft(260)]))
+        XCTAssertNotNil(node.scrollEnd?.elementAnimation)
+        XCTAssertTrue(node.scrollSnap?.typeChangeOwed == true)
+        waitFor("the scroll animation and re-snap") { node.scrollEnd?.elementAnimation == nil && sv.contentView.bounds.origin.x == 300 }
+        XCTAssertFalse(node.scrollSnap?.typeChangeOwed == true)
+    }
+
+    func testEnablingMandatorySnapWaitsForTheLayoutBox() throws {
+        let (node, sv) = try strip((0..<4).map { ("start", Double($0) * 300, 300) }, type: "none")
+        let p = try XCTUnwrap(presenter)
+        p.apply(wireBatch([scrollLeft(260)]))
+        p.apply(wireBatch([snapType("x mandatory", display: "none")]))
+        XCTAssertTrue(node.scrollSnap?.typeChangeOwed == true)
+        p.apply(wireBatch([snapType("x mandatory")]))
+        XCTAssertEqual(sv.contentView.bounds.origin.x, 300, accuracy: 0.01)
     }
 
     /// LLP 1008 §9 as amended for #219: a flick, or a wheel's notch, reaches
