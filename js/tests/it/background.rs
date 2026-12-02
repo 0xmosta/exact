@@ -101,7 +101,7 @@ pub(crate) fn drive(
 }
 
 fn read_file(root: &Root, name: &str) -> String {
-    std::fs::read_to_string(root.0.join("data").join(name)).unwrap_or_default()
+    std::fs::read_to_string(root.0.join("data").join(name)).unwrap()
 }
 
 #[test]
@@ -278,7 +278,8 @@ fn background_rounds_equal_deliveries_and_an_idle_module_hands_out_none() {
 
 /// D1: an answer that starts a write and does not await it replies in its
 /// own turn; the write lands under the background round. One that awaits
-/// its write replies after it.
+/// its write replies after it. Landing is the write's completion reaching
+/// the module: the store may write the file before the reply.
 #[test]
 fn an_unawaited_write_lands_after_the_reply_and_an_awaited_one_before() {
     let root = Root::new();
@@ -290,8 +291,8 @@ fn an_unawaited_write_lands_after_the_reply_and_an_awaited_one_before() {
         matches!(m.answer(&mut s, "work", &a).unwrap(), Answer::Now(_)),
         "replied in its own turn"
     );
-    assert_eq!(read_file(&root, "song"), "", "not yet written");
-    assert_eq!(m.background_state().unwrap().in_flight, 1);
+    let state = m.background_state().unwrap();
+    assert_eq!((state.in_flight, state.done), (1, 0), "not yet landed");
     assert_eq!(rounds(&mut m, &s), 1);
     assert_eq!(read_file(&root, "song"), "first");
     assert_eq!(m.background_state().unwrap().done, 1);
