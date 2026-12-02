@@ -631,7 +631,7 @@ impl<D: DataSource> Tools<D> for LinkedTools {
                 }
                 continue;
             }
-            if r.calls.waiting.is_empty() || r.wake_running() || !r.data.ready() {
+            if r.calls.waiting.is_empty() || r.wake_running() || !r.data_source_ready() {
                 break;
             }
             let call = r.calls.waiting.pop_front().expect("front");
@@ -689,7 +689,7 @@ impl<D: DataSource> Tools<D> for LinkedTools {
             return Some(waited.map_or(due, |w| due.min(w)));
         }
         let waited = waited?;
-        Some(match r.wake_running() || !r.data.ready() {
+        Some(match r.wake_running() || !r.data_source_ready() {
             true => waited,
             false => r.now_ms,
         })

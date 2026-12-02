@@ -3,8 +3,11 @@
 //! implementation the test plays as the host's native slot (LLP 1133.002
 //! D14; LLP 1133.008 D8; LLP 1133.009 D10).
 
-use crate::source::{boxed, Source};
-use exact_runner::{CallOrigin, Dispatch, Outcome, Reply, Response, Runner, Work};
+use crate::source::{boxed, Read, Source};
+use exact_runner::{
+    Answer, CallOrigin, DataError, DataSource, Dispatch, Event, Outcome, Reply, Request, Response,
+    Runner, Store, Value, Work,
+};
 use serde_json::{json, Value as Json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -128,6 +131,155 @@ const LISTENER_APP: Fixture = Fixture {
     app: LISTENING,
     grants: "device.microphone purpose.microphone\ndevice.speech-recognition purpose.transcribe\n",
 };
+
+const SHOP: Fixture = Fixture {
+    package: "@fixture/browser",
+    grants: "net.fetch https:",
+    interface: r#"{
+      "kind": "interface",
+      "name": "@fixture/browser",
+      "version": "1.0.0",
+      "substitute": "implementation",
+      "shapes": { "BrowserResult": { "action": "enum<dismissed|opened>" } },
+      "names": [
+        { "send": "openBrowser", "request": true, "origin": "app", "foreground": true,
+          "options": { "url": "string" }, "answers": "BrowserResult" }
+      ]
+    }"#,
+    app: r#"use openBrowser, BrowserResult from "@fixture/browser"
+
+shape Endpoint
+  url: string
+
+shape Home
+  loaded: bool
+
+component App
+  mutation configured as shape Endpoint
+  derive api = match configured { case some(e) => e.url, case none => "" }
+  resource home = loadHome(api) as shape Home else empty(loaded=false)
+  mutation browsed as shape BrowserResult
+  task configure mount
+    after(1, configure)
+  action configure
+    send configured = shopEndpoint()
+  action checkout
+    send browsed = openBrowser(url=api)
+  view
+    column
+      text `${home.loaded}`
+      button "Check out" press=checkout testId="checkout"
+"#,
+};
+
+const SHOP_ENDPOINT: &str = "https://shop.example.test";
+
+#[derive(Default)]
+struct ShopSource {
+    ready: bool,
+    asks: Vec<String>,
+}
+
+impl DataSource for ShopSource {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+
+    fn answer(&mut self, _: &mut Store, source: &str, args: &[Value]) -> Result<Answer, DataError> {
+        let arg = args.first().map(|arg| arg.as_str().unwrap()).unwrap_or("");
+        self.asks.push(format!("{source}({arg})"));
+        match source {
+            "shopEndpoint" => Ok(Answer::Now(Value::record(vec![Value::str(SHOP_ENDPOINT)]))),
+            "loadHome" => Ok(Answer::Later(Request::get(arg))),
+            _ => self.query(source, args).map(Answer::Now),
+        }
+    }
+
+    fn parse(
+        &mut self,
+        _: &mut Store,
+        _: &str,
+        args: &[Value],
+        _: Outcome,
+    ) -> Result<Answer, DataError> {
+        Ok(Answer::Now(Value::record(vec![Value::Bool(
+            !args[0].as_str().unwrap().is_empty(),
+        )])))
+    }
+
+    fn grants(&self) -> &str {
+        SHOP.grants
+    }
+
+    fn ready(&self) -> bool {
+        self.ready
+    }
+}
+
+#[test]
+fn a_held_source_sends_and_loads_home_once_at_activation() {
+    let app = App::new("shop", &SHOP);
+    let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), false).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        boxed(ShopSource::default()),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let calls: Calls = Arc::default();
+    let seen = calls.clone();
+    r.native_slot().host(Some(Arc::new(move |body, reply| {
+        seen.lock()
+            .unwrap()
+            .push(serde_json::from_slice(&body).unwrap());
+        reply.send(Outcome::Response(Response {
+            status: 200,
+            headers: Vec::new(),
+            body: br#"{"action":"opened"}"#.to_vec(),
+        }));
+    })));
+
+    r.hold_source();
+    r.source::<ShopSource>().ready = true;
+    r.advance(2.0).unwrap();
+    let asks = &r.source_ref::<ShopSource>().asks;
+    assert!(asks.is_empty(), "asks before activation: {asks:?}");
+    assert!(r.take_requests().is_empty());
+
+    r.data_ready().unwrap();
+    assert_eq!(
+        r.source_ref::<ShopSource>().asks,
+        ["shopEndpoint()", &format!("loadHome({SHOP_ENDPOINT})")],
+    );
+    let requests = r.take_requests();
+    let [home] = requests.as_slice() else {
+        panic!("expected one request for home, journal: {}", logs(&r));
+    };
+    assert_eq!(home.target, "home");
+    assert_eq!(home.request.url, SHOP_ENDPOINT);
+    r.fulfill(
+        home.ticket,
+        Outcome::Response(Response {
+            status: 200,
+            headers: Vec::new(),
+            body: Vec::new(),
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        r.resource("home"),
+        Some(&Value::record(vec![Value::Bool(true)]))
+    );
+
+    r.bind_extensions(&["browser"], &[]);
+    let k = r.kernel();
+    let view = k.node_by_key(k.find_by_test_id("checkout")[0]).unwrap().id;
+    r.dispatch(view, Event::Press).unwrap();
+    pump(&mut r, &mut Vec::new());
+    assert_eq!(sent(&calls, "openBrowser"), 1, "{}", logs(&r));
+}
 
 struct App(PathBuf);
 impl App {

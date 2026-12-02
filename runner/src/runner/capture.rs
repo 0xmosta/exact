@@ -48,7 +48,7 @@ impl<D: DataSource> Runner<D> {
     /// After draining draws, fail a capture that has no executor or drawing left to wait for.
     pub fn fail_stalled_canvas_capture(&self, request: &crate::Request) {
         if request.canvas_capture_pending()
-            && self.data.ready()
+            && self.data_source_ready()
             && !self.canvas_owed(&|_| true)
             && !self.canvases.as_ref().is_some_and(|c| c.in_flight())
         {

@@ -347,10 +347,16 @@ impl<D: DataSource> Runner<D> {
             final_of,
             effects: false,
         };
-        let answer = self.as_cause(cause, |r| {
-            r.sync_store_clock();
-            (r.data).answer(&mut r.store, &run.source, std::slice::from_ref(&run.args))
-        });
+        // A source its host holds answers no handler, as one not loaded.
+        let answer = match self.source_held() {
+            true => Err(DataError::Unavailable(
+                "the data source is not active yet".into(),
+            )),
+            false => self.as_cause(cause, |r| {
+                r.sync_store_clock();
+                (r.data).answer(&mut r.store, &run.source, std::slice::from_ref(&run.args))
+            }),
+        };
         self.tool_step(run, answer);
     }
 

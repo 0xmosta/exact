@@ -1118,7 +1118,7 @@ impl<D: DataSource> Runner<D> {
             return;
         }
         let authored = self.commands.iter().any(|c| c.name == "scrollIntoView");
-        if !authored && (!self.data.ready() || self.has_pending()) {
+        if !authored && (!self.data_source_ready() || self.has_pending()) {
             return;
         }
         let Some((visit, fragment, activation)) =

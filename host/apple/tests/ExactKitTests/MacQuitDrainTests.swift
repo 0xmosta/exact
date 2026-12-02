@@ -164,7 +164,7 @@ final class MacQuitDrainTests: XCTestCase {
         // session still finishing work after its window closed and left routes.
         ModuleQuitHoldTests.asked = 0
         ModuleQuitHoldTests.done = nil
-        ModuleQuitHoldTests.table(size: 216).withUnsafeBytes { NativeViews.install(table: $0.baseAddress!) }
+        ModuleQuitHoldTests.installTable(size: 216)
         try XCTUnwrap(closed.natives as? NativeViews).install(module: UnsafeMutableRawPointer(bitPattern: 1)!)
         closed.willQuit()
         XCTAssertTrue(closed.quitWorkPending)
@@ -262,7 +262,7 @@ final class MacQuitDrainTests: XCTestCase {
         let b = try bootSession(Self.queueContract, label: "b", frozenClock: 0)
         ModuleQuitHoldTests.asked = 0
         ModuleQuitHoldTests.done = nil
-        ModuleQuitHoldTests.table(size: 216).withUnsafeBytes { NativeViews.install(table: $0.baseAddress!) }
+        ModuleQuitHoldTests.installTable(size: 216)
         try XCTUnwrap(a.natives as? NativeViews).install(module: UnsafeMutableRawPointer(bitPattern: 1)!)
         a.willQuit()
 

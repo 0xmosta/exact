@@ -1323,7 +1323,7 @@ impl<D: DataSource> Runner<D> {
     /// lists and retired generations waiting. A host that runs its draws
     /// in a turn of their own (LLP 1072 §8.5) asks after every other turn.
     pub fn canvas_owed(&self, on_screen: &dyn Fn(ViewId) -> bool) -> bool {
-        let (ready, dark) = (self.data.ready(), self.page_dark());
+        let (ready, dark) = (self.data_source_ready(), self.page_dark());
         let style = |view: ViewId| canvas_node_style(&self.kernel, view, dark);
         self.canvases
             .as_ref()
@@ -1335,7 +1335,8 @@ impl<D: DataSource> Runner<D> {
     pub fn retire_canvas_generations(&mut self) {
         if let Some(canvases) = self.canvases.as_mut() {
             let retired = canvases.take_retired(&|view| self.kernel.node(view).is_some());
-            if !retired.is_empty() {
+            // (a held source drew none of them)
+            if !retired.is_empty() && !self.source_held() {
                 self.data.canvases_retired(&retired);
             }
         }
@@ -1347,10 +1348,10 @@ impl<D: DataSource> Runner<D> {
     pub fn draw_canvases(&mut self, on_screen: &dyn Fn(ViewId) -> bool) {
         self.retire_canvas_generations();
         let (kernel, dark) = (&self.kernel, self.page_dark());
+        let ready = self.data_source_ready();
         let Some(c) = self.canvases.as_mut() else {
             return;
         };
-        let ready = self.data.ready();
         let now = self.now_ms;
         let identity = self
             .completion_identity

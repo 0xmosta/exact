@@ -361,10 +361,10 @@ impl<D: DataSource> PresenceSecrets<D> for LinkedPresence {
     /// `keystore`: where the platform's keystore keeps the items, when the
     /// vault is it, so a check the host makes reads the item itself.
     fn install_presence(&self, r: &mut Runner<D>, backend: Backend, keystore: Option<String>) {
+        r.presence.moves = r.data_source_ready();
         let p = &mut r.presence;
         p.keystore = keystore;
         p.capable = r.store.presence_capable();
-        p.moves = r.data.ready();
         p.backend = Some(backend);
         r.pump_presence();
     }

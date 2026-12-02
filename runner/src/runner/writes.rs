@@ -387,9 +387,11 @@ impl<D: DataSource> Runner<D> {
                 answered: answered(w),
             })
             .collect();
-        let result = self
-            .data
-            .overlay(&source, args, answer.get(&self.plan), &list);
+        // A source its host holds overlays nothing yet, as one not loaded.
+        let result = match self.source_held() {
+            true => Ok(None),
+            false => (self.data).overlay(&source, args, answer.get(&self.plan), &list),
+        };
         drop(list);
         self.take_data_logs();
         let (shown, keep) = match result {

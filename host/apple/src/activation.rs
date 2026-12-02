@@ -35,8 +35,10 @@ impl<D: DataSource> Host<D> {
     /// Activate the source (a TypeScript module evaluates its top level
     /// here) without committing, so the presenter can run this on the owner
     /// thread while its own thread stays free, then commit with
-    /// `activate_data`. Does nothing once activated, or while the source is
-    /// still loading its image: `activate_data` answers pending then.
+    /// `activate_data`. A source this makes able to answer is held until
+    /// that commit (`Runner::hold_source`). Does nothing once activated, or
+    /// while the source is still loading its image: `activate_data` answers
+    /// pending then.
     pub fn prepare_data(&mut self) {
         if self.data_activated || self.source_prepared.is_some() {
             return;
@@ -44,8 +46,12 @@ impl<D: DataSource> Host<D> {
         if !matches!(self.runner.data_ref().preload(), Ok(true)) {
             return;
         }
-        self.source_prepared =
-            Some(Self::activate_source(self.runner.data()).map_err(|e| format!("{e:?}")));
+        let answered = self.runner.data_ref().ready();
+        let prepared = Self::activate_source(self.runner.data()).map_err(|e| format!("{e:?}"));
+        if !answered && prepared.is_ok() {
+            self.runner.hold_source();
+        }
+        self.source_prepared = Some(prepared);
     }
 
     /// Whether `prepare_data` evaluates a TypeScript module on this thread,

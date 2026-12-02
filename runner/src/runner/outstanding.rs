@@ -78,7 +78,7 @@ impl<D: DataSource> Runner<D> {
     /// What the app is still doing, as of the last commit.
     pub fn outstanding(&self) -> Outstanding {
         let mut out = Outstanding {
-            data_ready: self.data.ready(),
+            data_ready: self.data_source_ready(),
             poisoned: self.poisoned,
             ..Outstanding::default()
         };

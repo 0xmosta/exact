@@ -33,6 +33,9 @@ pub(crate) const KEPT_TOTAL_BYTES: usize = 2 * MAX_KEPT_BYTES;
 /// Whether answers are kept, and the resources an answer too big to keep was said of, once each
 #[derive(Debug, Default)]
 pub(super) struct Keeping {
+    /// The host evaluated the data source and has not activated it
+    /// ([`Runner::hold_source`]): nothing asks it until `data_ready`.
+    source_held: bool,
     pub(super) on: bool,
     pub(super) too_big: Vec<usize>,
     /// The resources said to be kept under an argument of this launch's own, once each
@@ -842,6 +845,27 @@ impl<D: DataSource> Runner<D> {
             .collect()
     }
 
+    /// The host evaluated a data source that could not answer before, and
+    /// will activate it with `data_ready`: nothing asks the source until
+    /// then. Apple evaluates the data module on the owner thread and
+    /// activates a main-thread turn later, after preparing the app's native
+    /// module (LLP 1027 D4, LLP 1027.008, LLP 1067.000 D8). A source that
+    /// answered already (a Rust crate's, from boot) is not one to hold.
+    pub fn hold_source(&mut self) {
+        self.keeping.source_held = true;
+    }
+
+    /// Whether the host holds the data source ([`Self::hold_source`]): its
+    /// logic is loaded, and runs nothing until `data_ready`.
+    pub(super) fn source_held(&self) -> bool {
+        self.keeping.source_held
+    }
+
+    /// Whether the data source can be asked now: ready, and not held.
+    pub(super) fn data_source_ready(&self) -> bool {
+        !self.source_held() && self.data.ready()
+    }
+
     /// The data source is ready — a host loaded its TypeScript module after
     /// the first pixel (LLP 1027 D4): every deferred resource shown
     /// from a placeholder is asked again, and every send made before now
@@ -874,6 +898,7 @@ impl<D: DataSource> Runner<D> {
             self.log("data_ready: the data source is not ready");
             return Ok(None);
         }
+        self.keeping.source_held = false;
         // A pending presence move runs once the source has loaded (LLP
         // 1133.010 D4), so the store's readers see it from this commit on.
         self.presence_ready();
