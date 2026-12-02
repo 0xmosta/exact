@@ -1,0 +1,38 @@
+component GroupedRowMargins
+  state style = "inset-grouped"
+  action pick(next: string)
+    style = next
+  view
+    column height="100%" padding-top="env(safe-area-inset-top)"
+      row
+        button testId="inset-grouped" press=pick("inset-grouped")
+          text "Inset"
+        button testId="grouped" press=pick("grouped")
+          text "Grouped"
+        button testId="plain" press=pick("plain")
+          text "Plain"
+      if style == "grouped"
+        list appearance="auto" listStyle="grouped" flex=1
+          GroupedMarginRows()
+      else
+        if style == "plain"
+          list appearance="auto" listStyle="plain" flex=1
+            GroupedMarginRows()
+        else
+          list appearance="auto" listStyle="inset-grouped" flex=1
+            GroupedMarginRows()
+
+component GroupedMarginRows
+  view
+    section
+      column testId="unsaid"
+        view height=40 testId="unsaid-box"
+      row testId="beside"
+        view width=40 height=40
+      column testId="line"
+        view
+          text "One line" testId="line-text"
+      column testId="short"
+        view height=10
+      column testId="flush" padding-top=0 padding-bottom=0 min-height=0
+        view height=40

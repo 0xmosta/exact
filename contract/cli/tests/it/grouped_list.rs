@@ -530,9 +530,9 @@ fn a_row_holding_its_own_stack_keeps_the_cells_margins() {
     // Two bake-off apps (team-kanban's cards, household-list's items): a
     // `row` around a `column` of a title, a second line and a row of
     // buttons had no space above or below, so its title touched the card
-    // and its buttons the separator, on every host. A hand-built cell keeps
-    // its content inside the content view's margins: 15 above and below, as
-    // a `column` row has them.
+    // and its buttons the separator, on every host. A standard UIKit cell,
+    // a `UIHostingConfiguration` cell and a SwiftUI `List` row leave 15 pt
+    // above and below, as a `column` row does.
     let r = boot("list appearance=\"auto\" testId=\"list\" flex=1\n  section\n    row testId=\"card\"\n      column flex=1 min-width=0 gap=8 testId=\"stack\"\n        text \"Ada task one\" testId=\"title\"\n        text \"Ada\" testId=\"by\"\n        row gap=8 testId=\"actions\"\n          button press=go\n            text \"To Doing\"\n          button press=go\n            text \"Delete\"\n    row testId=\"item\"\n      input type=\"checkbox\" checked=on input=flip\n      if on\n        column flex=1 min-width=0 testId=\"lines\"\n          text \"Milk\"\n          text \"Added by Alice\"\n          text \"Checked by Bob\"\n      button press=go\n        text \"Delete\"\n    row testId=\"one\"\n      text \"No cards yet.\"\n    row testId=\"field\"\n      input value=\"\" placeholder=\"Card title\" flex=1\n      button press=go\n        text \"Add\"\n    row testId=\"pair\"\n      column\n        text \"Title\"\n        text \"Detail\"\n    row testId=\"cover\"\n      column width=44 height=66\n      text \"Untitled\"\n    button press=go testId=\"profile\"\n      row width=56 height=56 margin-top=10 margin-bottom=10\n      column\n        text \"Maya Chen\"\n        text \"+1 415 555 0134\"");
     let k = r.kernel();
     let frame = |t: &str| k.node(id(&r, t)).unwrap().frame;

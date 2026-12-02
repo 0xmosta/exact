@@ -26,15 +26,16 @@ from `uikit/App.swift` with `swiftc`, installs both, and writes everything to a 
 the text, and the pictures `fixture/pictures.swift` makes into `assets/pictures/` when they are missing or older
 than it, the same bytes on every run. The UIKit twin is built as a hand-built app would be: a plain `scroll` is a
 `UIScrollView` of views, a virtualized list a `UICollectionView` list whose cells are reused by kind of row, an
-inset-grouped list one that spans the window with its rows in the cells' layout margins, a material a
-`UIVisualEffectView`, a text shadow an `NSShadow`, and each picture is loaded once and shared by the rows that show
-it. Its other screens lie within the safe area's sides, as Exact's root does. A twin may build fewer layers; that
-difference is what the bench exists to show. Each launch gets its case from the bench: Exact reads
+inset-grouped list one that spans the window with its rows in the cells' side margins and 15 pt from their top and
+bottom, where the list's own cells put their content, a material a `UIVisualEffectView`, a text shadow an `NSShadow`,
+and each picture is loaded once and shared by the rows that show it. Its other screens lie within the safe area's
+sides, as Exact's root does. A twin may build fewer layers; that difference is what the bench exists to show. Each
+launch gets its case from the bench: Exact reads
 `app:/data/case.json`, which the bench writes into its container, and the twin reads `SCROLL_RENDER_CASE` from its
 environment. The twins compare the same screen only where they lay it out alike, so a run fails where a row's text at
 the top of a case has another x or width in one app than in the other. Heights are not compared: Exact sets a wrapped
-paragraph's lines closer together than UIKit does, and its inset-grouped rows stand 15 pt further from their cells'
-top and bottom (QUEUE.md), which are Exact's differences to show, not the twin's to copy.
+paragraph's lines closer together than UIKit does (QUEUE.md), which is Exact's difference to show, not the twin's to
+copy.
 
 ## The cases
 

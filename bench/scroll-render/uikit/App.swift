@@ -436,13 +436,15 @@ final class ScreenController: UIViewController, UIScrollViewDelegate, UICollecti
                 let v = RowView(spec: spec, inks: inks)
                 v.translatesAutoresizingMaskIntoConstraints = false
                 contentView.addSubview(v)
-                // Within the cell's layout margins in an inset-grouped list, as a list cell's content is; edge to edge in
-                // a plain one, whose rows draw no list chrome
-                let edges: (leading: NSLayoutXAxisAnchor, trailing: NSLayoutXAxisAnchor, top: NSLayoutYAxisAnchor, bottom: NSLayoutYAxisAnchor) = spec.container == "grouped"
-                    ? (contentView.layoutMarginsGuide.leadingAnchor, contentView.layoutMarginsGuide.trailingAnchor, contentView.layoutMarginsGuide.topAnchor, contentView.layoutMarginsGuide.bottomAnchor)
-                    : (contentView.leadingAnchor, contentView.trailingAnchor, contentView.topAnchor, contentView.bottomAnchor)
-                NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: edges.leading), v.trailingAnchor.constraint(equalTo: edges.trailing),
-                    v.topAnchor.constraint(equalTo: edges.top), v.bottomAnchor.constraint(equalTo: edges.bottom)])
+                // In an inset-grouped list, within the cell's side margins and 15 pt from its top and bottom, where a
+                // standard cell, a `UIHostingConfiguration` cell and SwiftUI's `List` put a row's content (the margins
+                // guide has no top or bottom margin); edge to edge in a plain one, whose rows draw no list chrome
+                let grouped = spec.container == "grouped", room: CGFloat = grouped ? 15 : 0
+                let sides: (leading: NSLayoutXAxisAnchor, trailing: NSLayoutXAxisAnchor) = grouped
+                    ? (contentView.layoutMarginsGuide.leadingAnchor, contentView.layoutMarginsGuide.trailingAnchor)
+                    : (contentView.leadingAnchor, contentView.trailingAnchor)
+                NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: sides.leading), v.trailingAnchor.constraint(equalTo: sides.trailing),
+                    v.topAnchor.constraint(equalTo: contentView.topAnchor, constant: room), v.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -room)])
                 row = v
             }
             self.index = index

@@ -558,8 +558,8 @@ final class GroupedListIOSTests: GroupedListFixture {
     /// A carried row of stacked lines keeps the cell's margins (team-kanban's
     /// cards and household-list's items, 2026-10-10, whose titles touched the
     /// card and buttons the separator): the sheet keeps the stack 15 under the
-    /// row's top and 15 over its separator, as a hand-built cell pinned to its
-    /// content view's margins has it, and the cell shows the row so,
+    /// row's top and 15 over its separator, as in standard UIKit cells,
+    /// `UIHostingConfiguration` cells and SwiftUI `List` rows. The cell is
     /// as tall as the row.
     func testACarriedStackKeepsTheCellsMargins() throws {
         let p = presenter { self.model(custom: true) }
