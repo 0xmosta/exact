@@ -454,10 +454,31 @@ private fun whatwgHost(authority: String): Boolean {
     // Bounded before ICU, whose UTS 46 is super-linear in a long label or many marks. The bound, a DNS name's 253
     // characters, is Android's own: Chromium and WebKit keep longer hosts, so Android refuses more than the web here.
     // Also in its decomposition: UTS 46 composes `<` or `>` with U+0338 into U+226E or U+226F, which the web refuses.
-    if (decoded.length > MOST_HOST || decoded.any(::forbiddenInDomain) ||
+    // A run of more than 30 combining marks (UAX #15's stream-safe bound) is refused before any normalization, whose
+    // canonical reordering is quadratic in a run.
+    if (decoded.length > MOST_HOST || decoded.any(::forbiddenInDomain) || markRun(decoded) > MOST_MARKS ||
         java.text.Normalizer.normalize(decoded, java.text.Normalizer.Form.NFD).any(::forbiddenInDomain)) return false
     val ascii = asciiDomain(decoded) ?: return false
     return ascii.length <= MOST_HOST && domain(ascii)
+}
+
+/** The longest run of combining marks a host may hold: UAX #15's stream-safe bound of 30 non-starters. */
+private const val MOST_MARKS = 30
+
+/** The longest run of combining marks in [s]. */
+private fun markRun(s: String): Int {
+    var longest = 0
+    var run = 0
+    var i = 0
+    while (i < s.length) {
+        val c = s.codePointAt(i)
+        val type = Character.getType(c)
+        run = if (type == Character.NON_SPACING_MARK.toInt() || type == Character.COMBINING_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt()) run + 1 else 0
+        longest = maxOf(longest, run)
+        i += Character.charCount(c)
+    }
+    return longest
 }
 
 /** The longest host kept: DNS's 253 characters, checked before and after UTS 46. */
@@ -508,12 +529,19 @@ private val uts46: Pair<android.icu.text.IDNA, Set<android.icu.text.IDNA.Error>>
 
 /** [domain] as WHATWG's domain-to-ASCII gives it, by the device's ICU, or null where it fails, where ICU is missing
  * or throws, or where an `xn--` label of the input or the result is not one ([punycodeLabel]). ICU 63 and 66 (API 29
- * and 30) map a bare `xn--` to an empty label, so the input's labels are checked too, as UTS 46 maps them (`。` to `.`,
- * full-width and compatibility letters to ASCII) before it splits them. */
+ * and 30) map a bare `xn--` to an empty label, so the input's labels are checked too, split at the four full stops UTS 46
+ * splits at: one whose mapping starts `xn--` must be spelled so in ASCII already, since a device's mapping differs
+ * between Unicode versions (U+1E9E maps to `ss` up to Unicode 15.0, to `ß` from 15.1). */
 private fun asciiDomain(domain: String): String? {
     fun punycodes(name: String) = name.asciiLower().split('.').all { label -> !label.startsWith("xn--") || punycodeLabel(label) }
-    val mapped = try { uts46Mapping?.normalize(domain) } catch (_: Throwable) { null } ?: return null
-    if (!punycodes(mapped)) return null
+    val mapping = uts46Mapping ?: return null
+    // A label is Punycode only where the input spells it so in ASCII: what the device's mapping alone turns into an
+    // `xn--` label (full-width letters, a letter another Unicode version maps otherwise) is refused, not decoded.
+    for (label in domain.split('.', '\u3002', '\uff0e', '\uff61')) {
+        val mapped = try { mapping.normalize(label) } catch (_: Throwable) { return null }
+        if ('.' in mapped) return null
+        if (mapped.startsWith("xn--") && (mapped != label.asciiLower() || !punycodeLabel(mapped))) return null
+    }
     val ascii = toAscii(domain) ?: return null
     return ascii.takeIf(::punycodes)
 }

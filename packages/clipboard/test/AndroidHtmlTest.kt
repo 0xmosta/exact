@@ -106,6 +106,43 @@ class AndroidHtmlTest {
         }
     }
 
+    @Test fun aMegabyteOfMappedPunycodeLinksIsRefusedInOnePass() {
+        // Each host `xn--ksa` and 246 letters UTS 46 maps to several: 3.3–5.1 s at 1 MiB before an input label had to be
+        // spelled `xn--` in ASCII.
+        for (letter in listOf("\u2167", "\u2177", "\u3389")) {
+            val link = "<a href=\"http://xn--ksa${letter.repeat(246)}/\">x</a>"
+            val input = link.repeat((1 shl 20) / link.length)
+            val start = System.nanoTime()
+            val out = sanitizeHtml(input).html
+            val seconds = (System.nanoTime() - start) / 1e9
+            assertTrue("$letter: $seconds s", seconds < 1)
+            assertEquals("<a>x</a>".repeat((1 shl 20) / link.length), out)
+        }
+    }
+
+    @Test fun theSlowestKnownLinkShapesStayUnderASecond() {
+        // Hosts up to the 253 cap, repeated to 1 MiB. `a` and 126 pairs of U+0F73 U+0316 took 3.0–3.6 s here while it
+        // was normalized; it is now refused for its run of marks. Runs of 30 marks, the slowest kept, take about 0.6 s.
+        val marks = "a" + "\u0f73\u0316".repeat(15)
+        val shapes = mapOf(
+            "a + (U+0F73 U+0316)×126" to "a" + "\u0f73\u0316".repeat(126),
+            "a + (U+0344 U+0316)×126" to "a" + "\u0344\u0316".repeat(126),
+            "runs of 30 marks to 253" to marks.repeat(253 / marks.length),
+            "253 letters" to "a".repeat(253),
+            "253 Han characters" to "\u4f8b".repeat(253),
+            "xn--ksa + 246 of U+2167" to "xn--ksa" + "\u2167".repeat(246),
+            "valid punycode labels to 253" to "xn--mnchen-3ya.".repeat(253 / 15),
+        )
+        for ((shape, host) in shapes) {
+            val link = "<a href=\"http://$host/\">x</a>"
+            val input = link.repeat((1 shl 20) / link.length)
+            val start = System.nanoTime()
+            sanitizeHtml(input)
+            val seconds = (System.nanoTime() - start) / 1e9
+            assertTrue("$shape: $seconds s", seconds < 1)
+        }
+    }
+
     @Test fun aCancelledSanitizeStops() {
         var checks = 0
         try {
