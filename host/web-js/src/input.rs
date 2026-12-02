@@ -48,6 +48,26 @@ pub(super) fn text_field(parts: &exact_web::host::template::Parts) -> bool {
 }
 
 impl Em<'_> {
+    /// Whether node `i` is a select, a range or a date or time input whose
+    /// `input` or `change` action writes state: its `value` is checked
+    /// against that action's writes (events.js `filterInput`).
+    pub(super) fn acted_control(&self, i: u32, parts: &exact_web::host::template::Parts) -> bool {
+        let valued = parts.tag == "select"
+            || parts.tag == "input"
+                && matches!(
+                    parts.props.get("type").map(String::as_str),
+                    Some("range" | "date" | "time" | "datetime-local")
+                );
+        let plan = self.plan;
+        valued
+            && (plan.node(exact_plan::NodesId(i)).handlers.iter())
+                .map(|h| plan.handler(h))
+                .any(|h| {
+                    matches!(h.event, EventKind::Input | EventKind::Change)
+                        && plan.action(h.action).writes.len != 0
+                })
+    }
+
     pub(super) fn field_value(&mut self, i: u32, expr: exact_plan::Code, e: &str, f: &str) -> bool {
         use std::fmt::Write as _;
         let plan = self.plan;

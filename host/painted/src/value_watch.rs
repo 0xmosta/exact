@@ -24,7 +24,7 @@ impl ValueWatch {
             .reconcile_field
             .and_then(|key| kernel.node_by_key(key))
         {
-            self.fields.insert(field.key);
+            self.field(&field);
             self.committed(field.id, None);
         }
         for key in &receipt.destroyed {
@@ -53,6 +53,11 @@ impl ValueWatch {
             Some(at) => self.watched.insert(view, at),
             None => self.watched.remove(&view),
         };
+    }
+
+    /// Whether `view` is watched: no commit has replaced its value since.
+    pub(crate) fn watching(&self, view: ViewId) -> bool {
+        self.watched.contains_key(&view)
     }
 
     /// A commit left `view` with `value`, or removed or renewed it (`None`).

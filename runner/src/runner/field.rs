@@ -299,9 +299,10 @@ impl<D: DataSource> Runner<D> {
         frames: &[crate::vm::Frame],
         composing: bool,
     ) -> Result<exact_kernel::CommitReceipt, super::RunnerError> {
+        // A range's value is a number.
         let edit = args
             .get(handler.args.len as usize)
-            .filter(|v| v.is_str())
+            .filter(|v| v.is_str() || matches!(v, Value::Number(_)))
             .map(|v| InputEdit {
                 view,
                 node,
@@ -318,6 +319,23 @@ impl<D: DataSource> Runner<D> {
         result
     }
 
+    /// Whether `view` is a control that shows a `value`: a select, a range
+    /// or a date or time input. Its `change` is reconciled as its `input` is.
+    pub(super) fn valued_control(&self, view: ViewId) -> bool {
+        self.kernel.node(view).is_some_and(|n| {
+            matches!(
+                ControlKind::of(n.node_type, n.props),
+                Some(
+                    ControlKind::Select
+                        | ControlKind::Range
+                        | ControlKind::Date
+                        | ControlKind::Time
+                        | ControlKind::DateTimeLocal
+                )
+            )
+        })
+    }
+
     /// Only an equal binding needs a value op that the normal prop diff cannot emit.
     pub(super) fn reconciled_input(
         &self,
@@ -329,9 +347,9 @@ impl<D: DataSource> Runner<D> {
             return None;
         }
         let node = self.kernel.node(edit.view)?;
-        if node.node_type != exact_kernel::NodeType::TextInput
-            || !exact_kernel::control::is_text_input_type(node.props)
-        {
+        let text = node.node_type == exact_kernel::NodeType::TextInput
+            && exact_kernel::control::is_text_input_type(node.props);
+        if !text && !self.valued_control(edit.view) {
             return None;
         }
         let old = exact_kernel::control::bound_field_value(node.props);
@@ -515,6 +533,67 @@ component Child
                 receipt.reconcile_field,
                 reconciled.then_some(key),
                 "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_control_receipt_names_the_control_whose_action_assigned_its_value() {
+        let plan = contract::compile(
+            r#"component App
+  state level = 40
+  state pick = "a"
+  state due = "2026-11-25"
+  state seen = ""
+  action cap(v: number)
+    level = min(v, 40)
+  action keep(v: string)
+    pick = pick
+  action refuse(v: string)
+    due = due
+  action note(v: string)
+    seen = v
+  view
+    column
+      input type="range" value=level input=cap testId="level"
+      select value=pick change=keep testId="pick"
+        option "A" value="a"
+        option "B" value="b"
+      input type="date" value=due input=note change=refuse testId="due"
+      input type="time" value="11:00" change=note testId="literal"
+"#,
+        )
+        .unwrap();
+        let mut runner = Runner::boot(
+            plan,
+            (),
+            exact_kernel::Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        for (control, value, change, reconciled) in [
+            ("level", "41", false, true),
+            // The action took the value: the prop changed.
+            ("level", "30", false, false),
+            ("pick", "b", true, true),
+            // Its `input` action assigns another slot.
+            ("due", "2026-12-01", false, false),
+            ("due", "2026-12-01", true, true),
+            ("literal", "13:30", true, false),
+        ] {
+            let key = runner.kernel().find_first_by_test_id(control).unwrap();
+            let id = runner.kernel().node_by_key(key).unwrap().id;
+            let event = if change {
+                Event::Change(value.into())
+            } else {
+                Event::Input(value.into())
+            };
+            let receipt = runner.dispatch(id, event).unwrap();
+            assert_eq!(
+                receipt.reconcile_field,
+                reconciled.then_some(key),
+                "{control} {value}"
             );
         }
     }

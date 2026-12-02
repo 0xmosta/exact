@@ -174,7 +174,7 @@ export function filterInput(e, action) {
     return commit(() => {
       const first = Writes.length;
       action(...args);
-      if (first === Writes.length || e.localName === 'input' && !/^(text|search|url|tel|email|password)$/.test(e.type)) return;
+      if (first === Writes.length || e.localName === 'input' && !/^(text|search|url|tel|email|password|range|date|time|datetime-local)$/.test(e.type)) return;
       const { binding, show } = e.$field;
       const assigned = new Set();
       for (let i = first; i < Writes.length; i++) assigned.add(Writes[i][0]);

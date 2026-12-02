@@ -261,9 +261,9 @@ export function P(e, name, f) {
     } else if (name === 'value') {
       if (e.localName === 'select') {
         onMount(() => Selects.add(e), (e.$selectMountKey ??= {}));
-        e.$value = v ?? '';
         e.$set = true;
       }
+      if (e.$field || e.localName === 'select') e.$value = v ?? '';
       // a cleared option's value is its label again
       if (v == null && e.localName === 'option') e.removeAttribute('value');
       else writeValue(e, v ?? '');
@@ -300,6 +300,17 @@ export function P(e, name, f) {
   else if (name === 'scrollTop' || name === 'scrollLeft') fx.$scroll = e;
   else if (name === 'navigationKey' || name === 'aria-selected' || name === 'aria-controls' || name === 'id')
     fx.$tabAttr = [e, name, f];
+  return fx;
+}
+// The `value` of a select, a range or a date or time input whose `input` or `change` action writes state: the action
+// that assigns what the value reads shows the committed value, an equal one too (events.js `filterInput`).
+export function controlValue(e, f) {
+  e.$field = {
+    show() {
+      if (e.value !== String(e.$value)) e.value = e.$value;
+    },
+  };
+  e.$field.binding = P(e, 'value', f);
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
 export function md(e, f, prepared) {

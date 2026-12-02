@@ -154,6 +154,63 @@ fn a_dragged_range_follows_the_pointer_and_commits_on_the_lift() {
     }
 }
 
+/// The thumb stops where the range's own action caps the value, and follows
+/// the pointer back (LLP 1069.001 D4).
+#[test]
+fn a_range_its_action_caps_stops_there_under_the_drag() {
+    let mut p = boot(&SLIDER.replace("level = v", "level = min(v, 7)"));
+    let r = named(&p, "r");
+    let (x, y, w, h) = p.box_of(r).unwrap().rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    let now = p.host.now();
+    p.pointer_down(x, y, now).unwrap();
+    let mut shown = Vec::new();
+    for dx in [60.0, 120.0, 125.0, 30.0] {
+        p.pointer_move(x + dx, y, now).unwrap();
+        shown.push(p.range_value(r).unwrap());
+    }
+    p.pointer_up(x + 30.0, y, now).unwrap();
+    assert_eq!(shown, [7.0, 7.0, 7.0, 6.0]);
+    assert_eq!(
+        log(&p),
+        "i7 i9 i9 i6 c6 ",
+        "each move past the cap asks again"
+    );
+}
+
+/// A select whose action assigns the option it had shows that option; a
+/// date whose action writes nothing its value reads keeps the choice.
+#[test]
+fn a_choice_shows_what_its_own_action_committed() {
+    let mut p = boot(
+        r#"component App
+  state pick = "a"
+  state due = "2026-11-25"
+  state seen = ""
+  action keep(v: string)
+    pick = pick
+  action note(v: string)
+    seen = v
+  view
+    column width=300
+      select value=pick change=keep testId="pick"
+        option "A" value="a"
+        option "B" value="b"
+      input type="date" value=due change=note testId="due"
+"#,
+    );
+    let (pick, due) = (named(&p, "pick"), named(&p, "due"));
+    let reply = p.set_control_value(pick, "b").unwrap();
+    assert!(reply.contains(r#""value":"a""#), "{reply}");
+    assert_eq!(p.chosen.get(&pick), None);
+    let reply = p.set_control_value(due, "2026-12-01").unwrap();
+    assert!(reply.contains(r#""value":"2026-12-01""#), "{reply}");
+    assert_eq!(
+        p.chosen.get(&due),
+        Some(&("2026-12-01".into(), "2026-11-25".into()))
+    );
+}
+
 #[test]
 fn a_range_follows_a_mouse_that_leaves_it_until_the_up() {
     let (mut p, (x, y)) = slider(PointerKind::Mouse);

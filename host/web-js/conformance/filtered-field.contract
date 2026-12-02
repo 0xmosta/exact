@@ -10,6 +10,11 @@ source save(text: string) as shape Reply
   method "POST"
   body json
 
+source saveDue(date: string) as shape Reply
+  url "https://example.test/filtered-due"
+  method "POST"
+  body json
+
 source lookup(q: string) as shape Reply
   url "https://example.test/field-answer"
 
@@ -24,6 +29,12 @@ component App
     acceptedReply = match saving { case some(reply) => reply.text, case none => acceptedReply }
   action saveDraft(v: string)
     send saving = save(v)
+  state due = "2026-11-25"
+  mutation dueSaving as shape Reply then dueSaved
+  action dueSaved
+    due = match dueSaving { case some(reply) => reply.text, case none => due }
+  action setDue(v: string)
+    send dueSaving = saveDue(v)
   state digits = "40"
   state short = "abc"
   state other = ""
@@ -34,12 +45,10 @@ component App
   state dateValue = "2026-11-25"
   state timeValue = "11:00"
   state checked = false
-  action keepNumber(v: number)
-    numberValue = numberValue
+  action capNumber(v: number)
+    numberValue = min(v, 40)
   action keepDate(v: string)
     dateValue = dateValue
-  action keepTime(v: string)
-    timeValue = timeValue
   action keepChecked(v: bool)
     checked = checked
   state saved = ""
@@ -98,9 +107,10 @@ component App
       select value=pick change=choose testId="pick"
         option "A" value="a"
         option "B" value="b"
-      input type="range" value=numberValue input=keepNumber testId="range"
+      input type="range" value=numberValue input=capNumber testId="range"
       input type="date" value=dateValue input=keepDate testId="date"
-      input type="time" value=timeValue input=keepTime testId="time"
+      input type="time" value=timeValue input=guarded testId="time"
+      input type="date" value=due change=setDue testId="due"
       input type="checkbox" checked=checked change=keepChecked testId="box"
       input type="checkbox" role="switch" checked=checked change=keepChecked testId="toggle"
       input type="radio" name="pick" value="a" checked=(pick == "a") change=choose testId="radio-a"

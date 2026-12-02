@@ -1204,7 +1204,9 @@ impl<D: DataSource> Runner<D> {
             }
         }
         super::lines::ran(what, self.plan.str(self.plan.action(handler.action).name));
-        if kind == EventKind::Input && self.plan.action(handler.action).writes.len != 0 {
+        if self.plan.action(handler.action).writes.len != 0
+            && (kind == EventKind::Input || kind == EventKind::Change && self.valued_control(view))
+        {
             return self.run_input(view, node, &handler, args, &frames, composing);
         }
         self.traced_action("handler", handler.action, args, &frames)

@@ -119,15 +119,22 @@ async function check(dist, serve, plan) {
     expect(await field('quantity').inputValue()).toBe('0');
     await field('commit-only').fill('abcd');
     expect(await field('commit-only').inputValue()).toBe('abcd');
+    // A control's own action that assigns what its value reads shows the committed value.
     await field('pick').selectOption('b');
-    expect(await field('pick').inputValue()).toBe('b');
-    for (const [id, value] of [['date', '2026-12-01'], ['time', '13:30'], ['range', '41']]) {
-      await field(id).evaluate((e, v) => {
-        e.value = v;
-        e.dispatchEvent(new Event('input', { bubbles: true }));
-        e.dispatchEvent(new Event('change', { bubbles: true }));
-      }, value);
-      expect(await field(id).inputValue()).toBe(value);
+    expect(await field('pick').inputValue()).toBe('a');
+    const choose = (id, value) => field(id).evaluate((e, v) => {
+      e.value = v;
+      e.dispatchEvent(new Event('input', { bubbles: true }));
+      e.dispatchEvent(new Event('change', { bubbles: true }));
+    }, value);
+    for (const [id, value, shown] of [
+      ['range', '41', '40'], // capped at the value it had
+      ['range', '30', '30'], // taken
+      ['date', '2026-12-01', '2026-11-25'], // refused with the date it had
+      ['time', '13:30', '13:30'], // an action that writes nothing
+    ]) {
+      await choose(id, value);
+      expect([id, await field(id).inputValue()]).toEqual([id, shown]);
     }
     for (const id of ['box', 'toggle', 'radio-b']) {
       await field(id).click();
@@ -166,6 +173,18 @@ async function check(dist, serve, plan) {
     expect(await saving.inputValue()).toBe('draft');
     deliver();
     await page.waitForFunction(() => document.querySelector('[data-testid="async"]').value === 'saved');
+
+    // A choice whose action only sends shows until the reply writes the value.
+    let deliverDue;
+    const dueReply = new Promise(resolve => { deliverDue = resolve; });
+    await page.route('https://example.test/filtered-due', async route => {
+      await dueReply;
+      await route.fulfill({ json: { text: '2026-12-24' }, headers: { 'access-control-allow-origin': '*' } });
+    });
+    await choose('due', '2026-12-01');
+    expect(await field('due').inputValue()).toBe('2026-12-01');
+    deliverDue();
+    await page.waitForFunction(() => document.querySelector('[data-testid="due"]').value === '2026-12-24');
 
     const cdp = await page.context().newCDPSession(page);
     const mark = text => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });

@@ -889,7 +889,8 @@ impl Em<'_> {
             return Ok(None);
         }
         let parts = self.parts[i as usize].clone().ok_or("no parts")?;
-        let mut filter_input = false;
+        // The events whose action a field or control checks against its `value` (events.js `filterInput`).
+        let mut filtered: &[EventKind] = &[];
         let virtualized = self.virtualized(i)?;
         let element = if parts.tag == "canvas" {
             "div"
@@ -1212,7 +1213,16 @@ impl Em<'_> {
                     self.markdown(i, &e, &f, plan.code(b.expr))
                 }
                 BindingKind::Prop if b.id == PropId::Value as u16 && input::text_field(&parts) => {
-                    filter_input = self.field_value(i, b.expr, &e, &f);
+                    if self.field_value(i, b.expr, &e, &f) {
+                        filtered = &[EventKind::Input];
+                    }
+                }
+                BindingKind::Prop
+                    if b.id == PropId::Value as u16 && self.acted_control(i, &parts) =>
+                {
+                    filtered = &[EventKind::Input, EventKind::Change];
+                    let value = self.uses.rt("controlValue");
+                    let _ = write!(self.out, "{value}({e},{f});");
                 }
                 BindingKind::Prop if b.id == PropId::Dataset as u16 => self.dataset(&e, &f),
                 BindingKind::Prop if self.canvas_setting(&b, &e, &f) => {}
@@ -1442,7 +1452,7 @@ impl Em<'_> {
             }
             // The event family's binder (rt.js), imported only where a plan binds it.
             let bind = crate::events::binder(h.event).map(|b| format!(",{}", self.uses.rt(b)));
-            let handler = if filter_input && h.event == EventKind::Input {
+            let handler = if filtered.contains(&h.event) && plan.action(h.action).writes.len != 0 {
                 format!("{}({e},{handler})", self.uses.rt("filterInput"))
             } else {
                 handler
