@@ -989,18 +989,9 @@ impl Em<'_> {
                 kinds.iter().map(|k| k.name()).collect::<Vec<_>>().join(" "),
             ));
         }
-        // A pressable is focusable too, as natively (chat F14; input-glue.js),
-        // and so is a clipboard listener: the clipboard's events go to the focus.
-        let on = kinds.iter().any(|k| {
-            matches!(
-                k.name(),
-                "focus" | "blur" | "key" | "keyup" | "press" | "copy" | "cut" | "paste"
-            )
-        });
         // An authored `tabindex` is explicit and wins, a negative one
         // included (LLP 1088 D7.3); a bound one `P` sets over this.
-        if on
-            && !["input", "button", "select", "textarea", "a", "summary"].contains(&element)
+        if exact_web::host::template::tab_stop(element, i == self.sites.root, &kinds)
             && !attrs.iter().any(|(k, _)| k == "tabindex")
         {
             attrs.push(("tabindex".into(), "0".into()));

@@ -454,6 +454,7 @@ fn write<S: Source>(
         computed,
         fonts,
         handlers,
+        first_root: roots.first().copied(),
         presses,
         lazy,
         site_of,
@@ -689,6 +690,8 @@ struct Walk<'r, 'w, S: Source> {
     computed: Option<Computed>,
     fonts: Vec<String>,
     handlers: SortedMap<ViewId, Vec<EventKind>>,
+    /// The first root, which hears keys with nothing focused (`tab_stop`).
+    first_root: Option<ViewId>,
     presses: SortedMap<ViewId, bool>,
     /// Whether an image's view is a row's, which loads as the row comes into
     /// view (`loading="lazy"`, LLP 1048.007 D5, as the JS build writes it).
@@ -1044,15 +1047,10 @@ impl<S: Source> Walk<'_, '_, S> {
                 }),
             ));
         }
-        let hears = self.handlers.get(&id).is_some_and(|kinds| {
-            kinds
-                .iter()
-                .any(|k| matches!(k, EventKind::Focus | EventKind::Blur | EventKind::Key))
-        });
+        let hears = self.handlers.get(&id).map_or(&[][..], Vec::as_slice);
         // An authored `tabindex` is explicit and wins, a negative one
-        // included (LLP 1088 D7.3), as `glue.js`'s `hasAttribute` check does.
-        if hears
-            && !matches!(element, "input" | "button")
+        // included (LLP 1088 D7.3), as the runtimes' `hasAttribute` checks do.
+        if super::element::tab_stop(element, self.first_root == Some(id), hears)
             && !attrs.iter().any(|(n, _)| n == "tabindex")
         {
             attrs.push(("tabindex".into(), Some("0".into())));

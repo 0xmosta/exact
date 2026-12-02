@@ -4,6 +4,26 @@
 //! its tag, and the attributes element.rs `props_of` derives.
 
 use exact_kernel::{NodeFacts, NodeType, PropId, PropList, StyleId};
+use exact_plan::EventKind;
+
+/// Whether the page writes `tabindex="0"` on a `tag` element for its
+/// handlers: one that hears the focus, a key, a press or the clipboard takes
+/// the focus, unless the browser focuses its tag already. The first root
+/// hears a key and the clipboard with nothing focused (the runtimes'
+/// `atBody`), so those handlers alone make it no stop: as one it would take
+/// the focus at every click on the page's text, and Tab would start over
+/// from it. An authored `tabindex` decides before this (LLP 1088 D7.3).
+pub fn tab_stop(tag: &str, first_root: bool, hears: &[EventKind]) -> bool {
+    use EventKind::*;
+    !matches!(
+        tag,
+        "input" | "button" | "select" | "textarea" | "a" | "summary"
+    ) && hears.iter().any(|kind| match kind {
+        Focus | Blur | Press => true,
+        Key | Keyup | Copy | Cut | Paste => !first_root,
+        _ => false,
+    })
+}
 
 /// The layout row whose presentation belongs to the HTML element. An option
 /// remains visible in its native menu (LLP 1069.001 D2). A modal dialog's

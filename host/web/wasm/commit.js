@@ -2,7 +2,7 @@ import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, m
 import { prepareContexts, positionContexts } from "./context.js";
 import { carry, pageTitle, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
 import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists } from "./views.js";
-import { attach } from "./input.js";
+import { attach, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
 import { loadOnce } from '../load-once.js';
 
@@ -971,6 +971,7 @@ function apply(batch) {
           if (roots.length !== root.children.length || roots.some((el, i) => root.children[i] !== el)) {
             root.replaceChildren(...roots);
           }
+          roots.forEach((el, i) => rootStop(el, i === 0));
           syncViewportFit();
           break;
         }

@@ -59,6 +59,14 @@ function ensureMessageListener() {
     }
   });
 }
+/** The first root hears a key and the clipboard with nothing focused (`atBody`), so the stop `attach` gave it for those
+ * alone goes: as a stop it would take the focus at every click on the page's text (src/element_semantic.rs `tab_stop`).
+ * A root that is no longer the first has its stop again. */
+export function rootStop(el, first) {
+  if (!el.exactBodyStop || el.exactAuthoredTabIndex != null) return;
+  if (first) el.removeAttribute("tabindex");
+  else el.tabIndex = 0;
+}
 export function attach(el, id, handlers) {
   el.dataset.view = String(id);
   el.exactHandlers = handlers;
@@ -219,6 +227,8 @@ export function attach(el, id, handlers) {
     "paste"
   ].includes(k)) && !el.matches("input, button, select, textarea, a[href], summary") && !el.exactMarkup && !el.hasAttribute("tabindex")) {
     el.tabIndex = 0;
+    // a stop for a key or the clipboard alone, which `rootStop` takes from the first root
+    el.exactBodyStop = !handlers.some((k) => ["focus", "blur", "press"].includes(k));
   }
   for (const kind of handlers) {
     if (kind === "press") {

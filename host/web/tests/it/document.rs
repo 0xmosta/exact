@@ -350,6 +350,45 @@ component App
     assert!(!tag("link").contains("href"), "{}", tag("link"));
 }
 
+/// A served node is a Tab stop where the JavaScript target's emitter makes it one (`tab_stop`), as adoption keeps
+/// the served attribute: a box that hears a press is, a `select` that hears a key is one already, and the first
+/// root, which hears keys with nothing focused, is none for a key (docs/contract-grammar.md, "Keys").
+#[test]
+fn a_served_node_is_a_tab_stop_as_the_emitter_makes_it_one() {
+    let src = r#"
+component App
+  action heard(key: string)
+  action pressed
+  view
+    column key=heard testId="root"
+      column press=pressed testId="pressed"
+        text "Press"
+      column key=heard testId="keyed"
+        text "Keys"
+      select value="one" key=heard testId="pick" aria-label="Pick"
+        option "One" value="one"
+"#;
+    let doc = document(src);
+    let tag = |test_id: &str| {
+        let at = doc.find(&format!("data-testid=\"{test_id}\"")).unwrap();
+        let start = doc[..at].rfind('<').unwrap();
+        doc[start..at + doc[at..].find('>').unwrap() + 1].to_owned()
+    };
+    assert!(!tag("root").contains("tabindex"), "{}", tag("root"));
+    for stop in ["pressed", "keyed"] {
+        assert!(tag(stop).contains(" tabindex=\"0\""), "{}", tag(stop));
+    }
+    assert!(!tag("pick").contains("tabindex"), "{}", tag("pick"));
+    let pressed = document(
+        "component App\n  action pressed\n  view\n    column press=pressed\n      text \"x\"\n",
+    );
+    assert!(
+        pressed.starts_with("<div")
+            && pressed[..pressed.find('>').unwrap()].contains(" tabindex=\"0\""),
+        "{pressed}"
+    );
+}
+
 #[test]
 fn properties_become_the_attributes_and_text_the_glue_gives_them() {
     let src = r#"

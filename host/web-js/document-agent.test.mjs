@@ -30,6 +30,54 @@ test('a kept page is shared across primary inputs unless the plan reads one', as
   }
 });
 
+// The first root hears keys with nothing focused, so its `key` handler makes it no Tab stop (docs/contract-grammar.md,
+// "Keys"): a click on the page's text leaves the focus on `<body>`, and Tab moves on from the click.
+test('a click on the text of a root that hears keys leaves the focus, and Tab moves on from the click', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/root-keys-test-'));
+  let browser, site;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Root Keys', app: { id: 'test.root-keys', name: 'Root Keys' }, host: { web: {} } }));
+    writeFileSync(resolve(dir, 'app.contract'), `routes nav
+  home "/" render=build
+
+component App
+  state heard = ""
+  action down(k: string)
+    heard = \`\${heard}\${k};\`
+  view
+    column key=down
+      button "Before"
+      text "Words"
+      button "After"
+      text heard testId="heard"
+`);
+    const dist = resolve(dir, 'dist');
+    const built = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'root-keys-test', '--out', dist, '--render', 'js'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
+    });
+    const [status, stdout, stderr] = await Promise.all([built.exited, new Response(built.stdout).text(), new Response(built.stderr).text()]);
+    expect(status, stdout + stderr).toBe(0);
+    site = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+      const path = new URL(request.url).pathname, file = Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1)));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+    } });
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(site.url.href);
+    await page.getByText('Words', { exact: true }).click();
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    // The root hears the key all the same, and Tab's own
+    await page.keyboard.press('a');
+    await page.waitForFunction(() => document.querySelector('[data-testid="heard"]')?.textContent === 'a;');
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement.textContent)).toBe('After');
+  } finally {
+    await browser?.close(); site?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
 test('an answered open stream settles its page, and the browser subscribes again and asks nothing else', async () => {
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/stream-document-test-'));
   const streams = new Map(), encoder = new TextEncoder(), connected = Promise.withResolvers();
