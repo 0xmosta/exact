@@ -2,8 +2,14 @@
 // One observer per root/margin preserves the browser's entry order. The
 // mutation observer follows mount/removal and changes of scroll ownership;
 // the browser itself tracks geometry, clipping, transforms and scrolling.
+// Finding a root reads computed style, which brings style up to date with
+// every write before it, so roots are found once a frame for all its changes
+// (`later`): in an animation frame callback, whose style pass is the frame's
+// own and which runs before the browser computes that frame's intersections.
+// A page that gets no frames computes none either.
 const targets = new Map(), groups = new Map();
-let mutations = null;
+let mutations = null, owed = 0;
+const later = () => { owed ||= requestAnimationFrame(() => { owed = 0; sync(); }); };
 
 function rootOf(el) {
   for (let p = el.parentElement; p; p = p.parentElement) {
@@ -70,17 +76,17 @@ export function observeIntersect(el, deliver) {
     targets.delete(el);
     if (!targets.size) {
       mutations?.disconnect(); mutations = null;
-      removeEventListener('resize', sync);
+      removeEventListener('resize', later);
     }
   };
   targets.set(el, t);
   if (!mutations) {
-    mutations = new MutationObserver(sync);
+    mutations = new MutationObserver(later);
     mutations.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
       attributeFilter: ['class', 'style', 'data-intersectmargin'] });
-    addEventListener('resize', sync);
+    addEventListener('resize', later);
   }
-  sync();
+  later();
   return t.stop;
 }
 

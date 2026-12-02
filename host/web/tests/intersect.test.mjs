@@ -105,6 +105,42 @@ engineTest.chromium('intersection matches Chrome for margins, scroll, clipping, 
 }, 120000);
 
 
+// #2647: finding a target's root reads computed style, which brings style up to date with every write before it.
+engineTest.chromium('intersection roots are found once a frame, however many changes it holds', async () => {
+  const source = readFileSync(new URL('../intersect-glue.js', import.meta.url), 'utf8');
+  const browser = await suiteBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 600, height: 500 } });
+    await page.setContent(`<style>body{margin:0} #port{width:200px;height:100px;overflow:auto} .row{width:100px;height:50px}</style>
+      <div id="port"><div id="a" class="row"></div><div id="b" class="row"></div></div><div id="other"></div>`);
+    const reads = await page.evaluate(async source => {
+      const { observeIntersect } = await import(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      globalThis.entries = [];
+      for (const id of ['a', 'b']) observeIntersect(document.getElementById(id), e => entries.push([id, e.isIntersecting]));
+      await frame();
+      let count = 0;
+      const read = window.getComputedStyle;
+      window.getComputedStyle = function (...args) { count++; return read.apply(this, args); };
+      // Each change, then the microtask checkpoint at which a mutation observer hears it.
+      const changes = async n => {
+        count = 0;
+        for (let i = 0; i < n; i++) { document.getElementById('other').style.width = `${i + 1}px`; await Promise.resolve(); }
+        const before = count;
+        await frame();
+        return [before, count];
+      };
+      return [await changes(1), await changes(3)];
+    }, source);
+    expect(reads).toEqual([[0, 2], [0, 2]]);
+    // A root that changes is still followed: the port stops scrolling, so the viewport is the root.
+    await page.waitForFunction(() => entries.length === 2);
+    await page.evaluate(() => { document.getElementById('port').style.cssText = 'overflow:visible;margin-top:600px'; });
+    await page.waitForFunction(() => entries.length === 4);
+    expect(await page.evaluate(() => entries)).toEqual([['a', true], ['b', true], ['a', false], ['b', false]]);
+  } finally { await browser.close(); }
+});
+
 engineTest.chromium('intersection initial entries follow scroll, resize and registration order', async () => {
   const source = readFileSync(new URL('../intersect-glue.js', import.meta.url), 'utf8');
   const browser = await suiteBrowser();
