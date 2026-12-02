@@ -180,9 +180,10 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
  * the same arguments in that turn hears it (`heard`) in place of calling the source again, as the boot does after a
  * refused adoption (mount.js). A refresh calls the source, and so does an ask in a later turn: by then the answer has
  * run on with its ticket let go (ts-fetch.js `letGo`). A stream, an upload and an answer that sent on a socket, which
- * the refusal took back, are not kept. */
+ * the refusal took back, are not kept. A TypeScript answer's own effect (`flight`, ts-data.js) sends nothing: it tells
+ * the call whether the commit that asked it stood, and is told again by the commit that hears the answer. */
 function unheard(r, a, ans) {
-  if (!ans.promise || ans.stream || ans.upload || ans.effects?.length) return;
+  if (!ans.promise || ans.stream || ans.upload || ans.effects?.some(effect => !effect.flight)) return;
   const of = r.family ?? r, kept = [a, ans];
   const refused = () => {
     (of.unheard ??= []).push(kept);

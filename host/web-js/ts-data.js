@@ -725,8 +725,9 @@ export function install(data, rustSources = null, modules = null) {
       // In flight: its later turns may send (ts-stream.js `later`), behind what this source sent, once the commit
       // that asked it stands; a refused commit takes those batches back.
       call.flight = true;
+      // `flight` tells it from what the source sent on a socket: the answer may be heard again (resources.js `unheard`).
       const stood = Object.assign(() => { call.stood = true; for (const go of call.waiting ?? []) go(); call.waiting = null; },
-        { refused: why => { call.stood = false; for (const go of call.waiting ?? []) go.refused(why); call.waiting = null; call.unsent = []; } });
+        { flight: true, refused: why => { call.stood = false; for (const go of call.waiting ?? []) go.refused(why); call.waiting = null; call.unsent = []; } });
       return { promise: r.then(v => (settle(), conv(shaped(v), result, target_)), e => { settle(); leftOpen(); throw e; }), store: seen.read, clock: clocked, effects: [...(effects ?? []), stood], call, watches: call.watches, madeBy: call };
     }
     call.settled = true; dropTimers(call); answering.untraced.delete(call);

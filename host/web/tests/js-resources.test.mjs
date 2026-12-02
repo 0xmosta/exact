@@ -1,9 +1,16 @@
 // A resource's answers on the JS target, over the runtime's own modules in Bun (js-runtime-harness.mjs).
 import { expect, test } from 'bun:test';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runtimeHarness } from './js-runtime-harness.mjs';
+import { runtimeSource } from './stand-ins.mjs';
 
-const { root, freshRuntime } = runtimeHarness();
+const { root, dir, freshRuntime } = runtimeHarness();
+// ts-data.js over a source that answers later and counts its calls, written before anything is imported from here.
+writeFileSync(resolve(dir, 'app.mjs'), `export const appId = 'test'; export const asked = [], waiting = [];
+  export const answer = (source, [x]) => { const v = x + ' #' + asked.push(x); return new Promise(done => waiting.push(() => done(v))); };`);
+writeFileSync(resolve(dir, 'ts-data.js'), "import './ts-link.js';\n" + runtimeSource('ts-data.js').replace("'__APP_TS__'", JSON.stringify(resolve(dir, 'app.mjs')))
+  .replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
 
 // A Rust source's answer at once outside its shape fails the resource with `shape`, as a TypeScript source's reply
 // does: the commit stands and the last answer shows (runner `shaped_answer`). With nothing to show, neither an
@@ -55,7 +62,7 @@ async function refusedAdoption(tag, later, build, refresh) {
   const asked = [], waiting = [];
   rt.data.answer = (_source, [x]) => {
     const v = `${x} #${asked.push(x)}`;
-    return later ? { promise: new Promise(done => waiting.push(() => done(v))) } : { v };
+    return later ? { promise: new Promise(done => waiting.push(() => done(v))), ...(later === 'sent' && { effects: [() => {}] }) } : { v };
   };
   const read = build({ ...rt, ...each });
   expect(rt.commit(() => { read(); throw new rt.Refusal('adoption: expected <div>, found nothing'); }, 'adopt')).toBe(false);
@@ -86,6 +93,28 @@ test.each([
   expect([asked, read.p()]).toEqual([calls, calls.length > 0]);
   await answer();
   expect([asked, read(), read.p()]).toEqual([calls, value, false]);
+});
+
+// The same through a TypeScript module's own answers (ts-data.js `install`), each of which carries the callback that
+// tells its call whether the commit stood.
+test('the boot after a refused adoption hears the answer a TypeScript source is making', async () => {
+  const tag = 'ts-heard', rt = await freshRuntime(tag);
+  (await import(resolve(root, `web-js-${tag}`, 'ts-data.js'))).install(rt.data);
+  const { asked, waiting } = await import(resolve(dir, 'app.mjs'));
+  const read = items('x')(rt);
+  expect(rt.commit(() => { read(); throw new rt.Refusal('adoption: expected <div>, found nothing'); }, 'adopt')).toBe(false);
+  expect(rt.commit(() => read(), 'boot')).toBe(true);
+  expect([asked, read.p()]).toEqual([['x'], true]);
+  for (const done of waiting.splice(0)) done();
+  await new Promise(done => setTimeout(done, 0));
+  expect([asked, read(), read.p()]).toEqual([['x'], 'x #1', false]);
+});
+
+// What a source sent on a socket the refusal took back, so its answer is not the boot's.
+test('the boot after a refused adoption asks again an answer that sent on a socket', async () => {
+  const { read, asked, answer } = await refusedAdoption('sent', 'sent', items('x'));
+  await answer();
+  expect([asked, read()]).toEqual([['x', 'x'], 'x #2']);
 });
 
 const rows = ({ resEach, sig }) => resEach('rows', 'row', (rows.ids = sig(['a', 'b'], '[s')), x => x, x => [x], '[s', 's', '');
