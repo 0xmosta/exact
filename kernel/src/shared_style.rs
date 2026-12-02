@@ -125,6 +125,9 @@ pub(crate) struct SharedStyles {
     wide_all: crate::style::wide::WideMark,
     /// Styles have gone since `wide_all` was built.
     wide_stale: bool,
+    /// Slots whose style the arena wrote in place, held by that slot alone
+    /// and so in no table: the arena marks their colours itself.
+    pub(crate) unshared: crate::sorted::SlotSet,
 }
 
 impl Default for SharedStyles {
@@ -138,6 +141,7 @@ impl Default for SharedStyles {
             wide: HashMap::new(),
             wide_all: Default::default(),
             wide_stale: false,
+            unshared: crate::sorted::SlotSet::default(),
         }
     }
 }
@@ -162,6 +166,12 @@ fn relative_key(relative: &crate::style::relative::Relative, w: &mut Writer) {
 impl SharedStyles {
     /// The initial style, shared by every node that sets no row.
     pub(crate) fn default_style(&self) -> Rc<StyleProps> {
+        Rc::clone(&self.default)
+    }
+
+    /// The initial style, for a slot that no longer holds its own.
+    pub(crate) fn release(&mut self, slot: u32) -> Rc<StyleProps> {
+        self.unshared.remove(slot);
         Rc::clone(&self.default)
     }
 
@@ -472,8 +482,9 @@ impl SharedStyles {
 
     /// Mark the colours the styles hold, the default's and every one in the
     /// table, whoever else holds it (one handed out again later still holds
-    /// its ids). Every node's style is one of these: production writes go
-    /// through `intern`, `patch` and `clear`. A superset between rebuilds,
+    /// its ids). Every node's style is one of these but those in `unshared`:
+    /// other production writes go through `intern`, `patch` and `clear`. A
+    /// superset between rebuilds,
     /// rebuilt once styles have gone.
     pub(crate) fn wide_colors(&mut self, m: &mut crate::style::wide::WideMark) {
         use crate::style::wide::Colors;

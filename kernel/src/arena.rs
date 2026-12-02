@@ -338,6 +338,7 @@ impl NodeArena {
         self.navigation_slots.clear();
         self.toolbar_slots.clear();
         self.timelines = Default::default();
+        self.shared.unshared.clear();
         for slot in 0..self.live.len() {
             self.live[slot] = false;
             self.parents[slot] = None;
@@ -381,6 +382,14 @@ impl NodeArena {
     /// most rows a fling mounts; this is how they come back once it settles.
     /// Below that, a trim changes nothing, so a steady tree never churns.
     pub(crate) fn trim(&mut self) {
+        // A style written in place goes back into the table, so equal ones
+        // share one allocation again and the table marks their colours.
+        let unshared = std::mem::take(&mut self.shared.unshared);
+        for slot in unshared.iter() {
+            let initial = self.shared.default_style();
+            let own = std::mem::replace(&mut self.styles[slot as usize], initial);
+            self.styles[slot as usize] = self.shared.intern(Rc::unwrap_or_clone(own));
+        }
         self.shared.trim();
         if self.live.capacity() <= 2 * self.live_count.max(64) {
             return;
@@ -792,7 +801,7 @@ impl NodeArena {
         self.local_ids[s] = id;
         self.parents[s] = None;
         self.children[s].clear();
-        self.styles[s] = self.shared.default_style();
+        self.styles[s] = self.shared.release(slot);
         self.uncount_props(slot);
         self.props[s].clear();
         self.flags[s] = NodeFlags::CREATED;
@@ -845,7 +854,7 @@ impl NodeArena {
         self.text_revisions[s] = TextRevisions::default();
         self.parents[s] = None;
         self.children[s] = Vec::new();
-        self.styles[s] = self.shared.default_style();
+        self.styles[s] = self.shared.release(slot);
         self.props[s] = PropList::new();
         self.flags[s] = NodeFlags::default();
         self.layout_passes[s] = 0;

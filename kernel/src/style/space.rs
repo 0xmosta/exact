@@ -183,6 +183,21 @@ fn axis_only(text: &str) -> Option<[f32; 3]> {
     }
 }
 
+/// Split up to 3 whitespace-separated tokens on the stack when there are no
+/// parenthesized functions (`calc(...)`). Returns `None` if empty or > 3.
+fn split_three(text: &str) -> Option<([&str; 3], usize)> {
+    let mut parts = [""; 3];
+    let mut n = 0;
+    for tok in text.split_ascii_whitespace() {
+        if n == 3 {
+            return None;
+        }
+        parts[n] = tok;
+        n += 1;
+    }
+    (n > 0).then_some((parts, n))
+}
+
 /// `translate`'s x and y: each a `<length-percentage>` of the node's own
 /// border box (CSS Transforms 2 §5.1), as `(lengths, percentages)`: a
 /// length in px (unitless zero allowed), a percentage, or a math function
@@ -191,6 +206,19 @@ fn axis_only(text: &str) -> Option<[f32; 3]> {
 /// different containing-block and stacking semantics. A third length is z,
 /// its own row (LLP 1077 D8).
 pub fn translate(text: &str) -> Option<(Vec2, Vec2)> {
+    if !text.contains('(') {
+        let (parts, n) = split_three(text)?;
+        let (x, px) = translate_axis(parts[0])?;
+        let (y, py) = if n >= 2 {
+            translate_axis(parts[1])?
+        } else {
+            (0.0, 0.0)
+        };
+        if n == 3 && translate_length(parts[2]).is_none() {
+            return None;
+        }
+        return Some((Vec2 { x, y }, Vec2 { x: px, y: py }));
+    }
     let parts = super::sides::values(text);
     let (x, px) = translate_axis(parts.first()?)?;
     let (y, py) = parts
@@ -204,10 +232,78 @@ pub fn translate(text: &str) -> Option<(Vec2, Vec2)> {
     Some((Vec2 { x, y }, Vec2 { x: px, y: py }))
 }
 
+/// Fast exact ASCII parser for `[-]digits[.digits]px` (up to 9 integer and 3
+/// fractional digits, matching `parse_css_number(s) as f32` bit-for-bit).
+fn parse_px_fast(token: &str) -> Option<f32> {
+    let b = token.as_bytes();
+    let len = b.len();
+    if len < 3 || b[len - 2] != b'p' || b[len - 1] != b'x' {
+        return None;
+    }
+    let b = &b[..len - 2];
+    let mut i = 0;
+    let neg = if b[0] == b'-' {
+        i = 1;
+        true
+    } else {
+        false
+    };
+    if i >= b.len() {
+        return None;
+    }
+    let mut int: u64 = 0;
+    let mut int_digits = 0u32;
+    while i < b.len() {
+        let d = b[i].wrapping_sub(b'0');
+        if d > 9 {
+            break;
+        }
+        int = int * 10 + u64::from(d);
+        int_digits += 1;
+        if int_digits > 9 {
+            return None;
+        }
+        i += 1;
+    }
+    if int_digits == 0 {
+        return None;
+    }
+    let mut scale = 1.0f64;
+    if i < b.len() {
+        if b[i] != b'.' {
+            return None;
+        }
+        i += 1;
+        let mut frac_digits = 0u32;
+        while i < b.len() {
+            let d = b[i].wrapping_sub(b'0');
+            if d > 9 {
+                return None;
+            }
+            int = int * 10 + u64::from(d);
+            frac_digits += 1;
+            if frac_digits > 3 {
+                return None;
+            }
+            scale *= 10.0;
+            i += 1;
+        }
+        if frac_digits == 0 {
+            return None;
+        }
+    }
+    let v = (int as f64) / scale;
+    Some((if neg { -v } else { v }) as f32)
+}
+
 /// One axis of `translate` as its px and its percentage.
 fn translate_axis(token: &str) -> Option<(f32, f32)> {
+    if let Some(l) = parse_px_fast(token) {
+        return Some((l, 0.0));
+    }
     if let Some(n) = token.strip_suffix('%') {
-        return parse_pixel_length(&format!("{n}px")).map(|p| (0.0, p));
+        let p = super::parse_css_number(n).filter(|v| v.abs() <= f32::MAX as f64)?;
+        return Some((0.0, p as f32));
     }
     match parse_pixel_length(token) {
         Some(l) => Some((l, 0.0)),
@@ -231,6 +327,14 @@ fn translate_length(token: &str) -> Option<f32> {
 
 /// `translate`'s z: its third length, 0 when it has two or fewer.
 pub fn translate_z(text: &str) -> Option<f32> {
+    if !text.contains('(') {
+        let (parts, n) = split_three(text)?;
+        return match n {
+            1 | 2 => Some(0.0),
+            3 => translate_length(parts[2]),
+            _ => None,
+        };
+    }
     match super::sides::values(text)[..] {
         [_] | [_, _] => Some(0.0),
         [_, _, z] => translate_length(z),
@@ -444,5 +548,51 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.translate_percent, v(50.0, 0.0));
+    }
+
+    #[test]
+    fn the_fast_px_parse_matches_the_full_one() {
+        let mut tokens = vec![
+            "0px",
+            "-0px",
+            "12.5px",
+            "-345.678px",
+            "999999999px",
+            "1000000000px",
+            "1.2345px",
+            "1e2px",
+            ".5px",
+            "+5px",
+            "10PX",
+            "1.px",
+            "-px",
+            "px",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
+        // Thousandths, which the fast parse takes, each compared below.
+        let generated = (0..20_000)
+            .map(|i| format!("{}px", (i * 7_919 - 50_000_000) as f64 / 1000.))
+            .collect::<Vec<_>>();
+        for t in &generated {
+            assert!(parse_px_fast(t).is_some(), "{t}");
+        }
+        tokens.extend(generated);
+        for t in &tokens {
+            if let Some(fast) = parse_px_fast(t) {
+                assert_eq!(
+                    Some(fast.to_bits()),
+                    parse_pixel_length(t).map(f32::to_bits),
+                    "{t}"
+                );
+            }
+        }
+        let v = |x, y| Vec2 { x, y };
+        assert_eq!(translate("+5px 25%"), Some((v(5.0, 0.0), v(0.0, 25.0))));
+        assert_eq!(translate_z("10px 20px -4.5px"), Some(-4.5));
+        assert_eq!(translate("10px 20px 30px 40px"), None);
+        assert_eq!(translate_z("10px 20px 30px 40px"), None);
+        assert_eq!(translate("10px\u{a0}20px"), None);
     }
 }
