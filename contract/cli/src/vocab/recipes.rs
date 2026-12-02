@@ -57,6 +57,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("floating-window"),
     recipe!("foldables"),
     recipe!("functions"),
+    recipe!("game"),
     recipe!("gpu-module"),
     recipe!("gpu-module-android"),
     recipe!("gpu-shader"),

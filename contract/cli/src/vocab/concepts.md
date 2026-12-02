@@ -1695,7 +1695,7 @@ component App
 - More: docs/contract-grammar.md (host commands), LLP 1125 D12.
 
 ## showFile: open a file in the platform viewer
-names: showFile, show-file, quicklook, Quick Look, QLPreviewController, QLPreviewView, preview-file, open-pdf
+names: show-file, quicklook, Quick Look, QLPreviewController, QLPreviewView, preview-file, open-pdf
 
 `showFile(path, title=)` opens an `app:/` file behind the app's `fs.read` grant in the
 platform's file viewer. `title=` is optional and defaults to `path`'s basename.

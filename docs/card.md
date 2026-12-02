@@ -65,7 +65,7 @@ tags: attributes; on events. Every tag also takes CSS style attributes and colou
   image "…": alt; on load
   button: disabled buttonStyle destructive; on press
   link: href; on press
-  input textarea: value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck autofocus disabled readonly emojiPicker; on input change select selectionchange beforeinput
+  input textarea: value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker; on input change select selectionchange beforeinput
   input: type min max step checked name accept multiple; on submit
   textarea: rows markup
   select: value disabled; on change
@@ -172,7 +172,7 @@ reading and writing data: app.ts's `loadItems`, `addItem` match their shape; ref
   action add
     send added = addItem("Milk")
   text items.join(", ")
-a dated record: The write reads the clock, not a ticked `now`; `performanceNow()` alone restarts at 0. `"iso"` is the day, compared as text; its label `formatDay(at, now, …)`: Today, Yesterday. Tests pin `epoch` and `time-zone`.
+a dated record: The write reads the clock, not a ticked `now`; `performanceNow()` alone restarts at 0. `"iso"` is the day, compared as text; `formatDay(at, now, …)` labels it. Tests pin `epoch` and `time-zone`.
   shape Time
     epochAtZero: number
     utcOffset: number
@@ -214,5 +214,5 @@ component App
 - `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad its ± key.
 - No announce call: a screen reader reads a mounted `text role="status"` (or `"alert"`) as it changes (`vocab live`).
 - Not in Contract: abs pow sqrt sort reduce find some every contains padStart parseInt.
-idioms with code: viewport-and-container-units bluetooth scroll loading plural choice select screen notfound modal confirm date persist swipe task mutation resource transient source match for if let fn shape props derive action stepper gradients menu search menubar ::placeholder ::backdrop view-transition glass bar-buttons haptics symbol-effect status-bar live toast titlebar share use members svg env edges safe-area var media css cache rtl :active
+idioms with code: viewport-and-container-units bluetooth scroll loading plural choice select screen notfound modal confirm date persist swipe task mutation resource transient source match for if let fn shape props derive action stepper gradients menu search menubar ::placeholder ::backdrop view-transition glass bar-buttons haptics symbol-effect status-bar live toast titlebar share showFile use members svg env edges safe-area var media css cache rtl :active
 symbol roles ("symbol:<role>"; * has a <role>-fill; symbol:sf/<name> is Apple-only): back close compose add microphone send search copy select-text more delete forward home* person* messages notifications* settings repeat activity bookmark* document select* reorder list cart sort filter heart* reply share ellipsis photo play* pause* skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop* circle alert* minus-circle pencil waveform info* camera star* minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag* phone smartphone article radio running walking stopwatch timer history ruler speed location* location-off* skip-next* finish globe sim-card*
