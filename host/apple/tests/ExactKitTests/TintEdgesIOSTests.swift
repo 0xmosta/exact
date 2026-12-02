@@ -317,6 +317,63 @@ final class TintEdgesIOSTests: XCTestCase {
         try check(made)
     }
 
+    // A title's avatar is a badge face in the title's image view, and the title hears the tint change itself.
+    func testATitlesAvatarDimsItsTintAndRecovers() throws {
+        guard !UIApplication.shared.connectedScenes.isEmpty else { throw missing("scene", "an alert needs a scene window") }
+        let p = mount()
+        p.viewport.tintColor = red
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": ["semanticTag": "header"]],
+            ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 4, "kind": "view", "style": ["background_color": tint]],
+            ["op": "create", "id": 5, "kind": "image", "props": ["imageSource": "symbol:sf/square.fill", "symbolName": "square.fill"],
+             "style": ["text_color": [0, 255, 0, 255], "written": ["text_color"]]],
+            ["op": "create", "id": 6, "kind": "text", "props": ["accessibilityRole": "heading", "text": "Chat"]],
+            ["op": "children", "id": 4, "ids": [5]], ["op": "children", "id": 3, "ids": [4, 6]], ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+        ]))
+        let route = RouteController(try XCTUnwrap(p.views[1]))
+        let nav = p.navigationHost.makeNavigation(first: nil)
+        nav.setViewControllers([route], animated: false)
+        func group(fill: Any) throws -> HeaderTitle {
+            p.apply(wireBatch([["op": "style", "id": 4, "style": ["background_color": fill]]]))
+            return try XCTUnwrap(HeaderTitle(header: try XCTUnwrap(p.views[2]), heading: try XCTUnwrap(p.views[6]), tap: nil, apart: []))
+        }
+        // The same red, written as a colour: no part of it is the tint.
+        let literal = try group(fill: [255, 0, 0, 255]), tinted = try group(fill: tint)
+        window.rootViewController = nav
+        controller = route
+        func show() -> HeaderTitleView {
+            let title = HeaderTitleView(host: p.navigationHost)
+            title.update(tinted, title: "Chat")
+            route.navigationItem.titleView = title
+            nav.view.layoutIfNeeded()
+            waitFor("the bar holds the title, laid out") { title.window != nil && title.avatar.bounds.width > 0 }
+            return title
+        }
+        var title = show()
+        func check(dimmed expected: Bool, fill: UIColor? = nil) throws {
+            XCTAssertEqual(title.tintAdjustmentMode == .dimmed, expected)
+            let fill = fill ?? (expected ? dimmed(red) : red)
+            assertColor(try pixel(title.avatar, x: 0.1), fill, alpha: Double(fill.cgColor.alpha) * 255)
+            assertColor(try pixel(title.avatar, x: 0.5), green)
+        }
+        try check(dimmed: false)
+        try alert {
+            try check(dimmed: true)
+            title.update(literal, title: "Chat")
+            try check(dimmed: true, fill: red)
+            // Updated while the tint is dimmed: drawn dimmed, for a face that differs only in which parts are the tint.
+            title.update(tinted, title: "Chat")
+            try check(dimmed: true)
+            // Made while the tint is dimmed: drawn dimmed once the bar holds it.
+            title = show()
+            try check(dimmed: true)
+        }
+        try check(dimmed: false)
+    }
+
     private func dimmed(_ color: UIColor) -> UIColor {
         let view = UIView(); view.tintColor = color; view.tintAdjustmentMode = .dimmed
         return view.tintColor

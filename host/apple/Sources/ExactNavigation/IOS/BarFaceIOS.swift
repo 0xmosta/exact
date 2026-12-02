@@ -198,9 +198,7 @@ extension NavigationHost {
         let dimmed = nav.navigationBar.tintAdjustmentMode == .dimmed
         for route in nav.viewControllers.compactMap({ $0 as? RouteController }) {
             for made in route.barItemsMade.values {
-                if let face = made.item.badge, face.shares.contains(where: { $0 != nil }) {
-                    made.bar.image = face.image(dimmed: dimmed)
-                }
+                if let image = made.item.badge?.redrawn(dimmed: dimmed) { made.bar.image = image }
                 #if os(tvOS)
                 if let dot = made.item.dot, dot.tintShare != nil { made.bar.image = dot.image(dimmed: dimmed) }
                 #endif

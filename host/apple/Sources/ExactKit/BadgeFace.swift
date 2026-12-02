@@ -28,7 +28,7 @@ package struct BadgeFace: Equatable {
     private let textWeight: Int
     /// The fill's and the ink's share of the tint where each is the tint (`AccentColor` 1,
     /// `Highlight` 0.2), nil otherwise: the parts drawn in UIKit's grey while it dims tints.
-    package let shares: [Double?]
+    private let shares: [Double?]
     #endif
     package init?(_ button: NodeView) {
         // A child hidden as authored is no part of the face.
@@ -90,7 +90,7 @@ package struct BadgeFace: Equatable {
         let rgba = { (c: [[Double]]) in c.map { $0.map { String($0) }.joined(separator: ",") }.joined(separator: ";") }
         var source = "\(text)|\(symbol ?? "")|\(picture.map { "\(ObjectIdentifier($0))" } ?? "")|\(fit)|\(rgba(light))|\(rgba(dark))|\(corners.map { "\($0.width)x\($0.height)" }.joined(separator: ","))|\(size)"
         #if !os(macOS)
-        source += "|\(darkScheme)|\(textSize)|\(textWeight)"
+        source += "|\(darkScheme)|\(textSize)|\(textWeight)|\(shares.map { $0.map { String($0) } ?? "" }.joined(separator: ","))"
         #endif
         return source
     }
@@ -131,6 +131,11 @@ package struct BadgeFace: Equatable {
     /// original bitmap does not follow.
     package func image(dimmed: Bool) -> UIImage {
         draw(darkScheme ? dark : light, dimmed: dimmed).withRenderingMode(.alwaysOriginal)
+    }
+    /// The face drawn again once UIKit has dimmed the tint or returned it; nil for a face with no
+    /// tint part, which looks the same either way.
+    package func redrawn(dimmed: Bool) -> UIImage? {
+        shares.contains { $0 != nil } ? image(dimmed: dimmed) : nil
     }
     private func draw(_ c: [[Double]], dimmed: Bool) -> UIImage {
         let rect = CGRect(x: 0, y: 0, width: size, height: size)
