@@ -749,12 +749,12 @@ fn a_paired_searchs_scroller_takes_the_keys_and_the_field_and_its_root_keeps_its
         lay_out(&mut k);
         assert_eq!((bottom(&k, 2), taken(&k)), (810.0, depth), "{policy:?}");
     }
-    // An owner no paired search receives in resizes its content root again, and its scroller
-    // takes nothing
+    // An owner no paired search receives in resizes its content root again, and its scroller,
+    // filling it, reaches under the keys and takes them alone (D13)
     k.set_keyboard_policy(Some(KeyboardPolicy::ResizesContent));
     assert!(k.set_owner_paired(2, None).unwrap());
     lay_out(&mut k);
-    assert_eq!((bottom(&k, 2), taken(&k)), (UP, 0.0));
+    assert_eq!((bottom(&k, 2), taken(&k)), (UP, 844.0 - UP));
     // A field that is not finite, or has a negative size, is refused
     for refused in [[0.0, f32::NAN, 358.0, 50.0], [0.0, 448.0, 358.0, -1.0]] {
         let refusal = k.set_owner_paired(

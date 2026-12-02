@@ -454,9 +454,20 @@ fn a_scroller_passes_the_band_on_an_edge_it_ignores_where_it_reaches_the_area() 
 }
 
 #[test]
-fn under_resizes_content_reach_stops_at_the_keyboards_top() {
-    // The content root ends at the keyboard's top, 516: the bottom bar rests on it, 476 to
-    // 516, and 4 reaches under the bar alone, holding none of the keyboard, nor taking it
+fn under_resizes_content_a_scroller_reaches_under_the_keys_and_takes_them() {
+    // The content root ends at the keyboard's top, 516, and 4, filling it, reaches the allocation's
+    // bottom through the keyboard and takes its 328, as a `UITableViewController`'s table does
+    let alone = holding(
+        &[(4, scroller(&[]))],
+        Some((KeyboardPolicy::ResizesContent, UP)),
+    );
+    let t = terms(&alone, 4);
+    assert_eq!(
+        (t.reach[2], t.reserved[2], t.keyboard[2]),
+        (328.0, None, 328.0)
+    );
+    // A bottom bar rests on the keyboard's top, 476 to 516, and 4 reaches under the bar and the
+    // keyboard, reserving to the bar's top and taking the keyboard
     let k = holding(
         &[(4, scroller(&[])), (5, bar("bottom", "40"))],
         Some((KeyboardPolicy::ResizesContent, UP)),
@@ -465,8 +476,63 @@ fn under_resizes_content_reach_stops_at_the_keyboards_top() {
     let t = terms(&k, 4);
     assert_eq!(
         (t.reach[2], t.reserved[2], t.keyboard[2]),
-        (40.0, Some(40.0), 0.0)
+        (368.0, Some(368.0), 328.0)
     );
+    // One that scrolls only sideways reaches under the bar alone and takes no keyboard
+    let sideways = scroller(&[
+        (StyleId::OverflowY, "hidden"),
+        (StyleId::OverflowX, "scroll"),
+    ]);
+    let k = holding(
+        &[(4, sideways), (5, bar("bottom", "40"))],
+        Some((KeyboardPolicy::ResizesContent, UP)),
+    );
+    let t = terms(&k, 4);
+    assert_eq!((t.reach[2], t.keyboard[2]), (40.0, 0.0));
+}
+
+#[test]
+fn under_a_root_that_takes_the_keyboard_region_a_vertical_scroller_in_the_layer_takes_it() {
+    // The root ignores the keyboard region, so its content root runs under the keys to the band's
+    // inner side, and 4, laid out there, takes the keyboard's overlap with its reached box, as each
+    // UIKit scroll view has its own guide; one that scrolls only sideways takes none
+    let at = |rows: &[(StyleId, &'static str)]| {
+        let k = owner_with(
+            Some(BAND),
+            &[(StyleId::SafeAreaIgnore, "keyboard")],
+            &[(4, scroller(rows))],
+            &[],
+            &[],
+            Some((KeyboardPolicy::ResizesContent, UP)),
+        );
+        let t = terms(&k, 4);
+        (t.reach[2], t.keyboard[2])
+    };
+    assert_eq!(at(&[]), (34.0, 328.0));
+    let sideways = [
+        (StyleId::OverflowY, "hidden"),
+        (StyleId::OverflowX, "scroll"),
+    ];
+    assert_eq!(at(&sideways), (34.0, 0.0));
+}
+
+#[test]
+fn under_resizes_content_a_plain_fill_and_a_scroller_clear_of_the_keys_stop_at_their_top() {
+    // 5, a 50-point composer with a plain fill, rests on the keyboard and reaches none of it, as
+    // SwiftUI's `background(_:ignoresSafeAreaEdges:)` stops at the keyboard's top; 4 above it
+    // touches no edge there, so it reaches nothing and takes no keyboard
+    let composer = vec![
+        (StyleId::Height, "50"),
+        (StyleId::BackgroundColor, "#336699"),
+    ];
+    let k = holding(
+        &[(4, scroller(&[])), (5, composer)],
+        Some((KeyboardPolicy::ResizesContent, UP)),
+    );
+    assert_eq!(frame(&k, 5).1 + 50.0, UP);
+    assert_eq!(box_reach(&k, 5).unwrap()[2], 0.0);
+    let t = terms(&k, 4);
+    assert_eq!((t.reach[2], t.keyboard[2]), (0.0, 0.0));
 }
 
 #[test]
@@ -541,9 +607,24 @@ fn the_scrollers_and_the_boxes_that_can_reach_follow_their_type_and_style() {
 }
 
 #[test]
-fn an_owners_root_that_scrolls_holds_its_padding_on_the_keyboard() {
+fn an_owners_root_that_scrolls_reaches_under_the_keys_with_its_padding_on_them() {
+    // Unpadded, it reaches through the keyboard and takes it
+    let k = owner_with(
+        Some(BAND),
+        &[(StyleId::OverflowY, "scroll")],
+        &[],
+        &[],
+        &[],
+        Some((KeyboardPolicy::ResizesContent, UP)),
+    );
+    let t = terms(&k, 2);
+    assert_eq!(
+        (t.reach[2], t.reserved[2], t.keyboard[2]),
+        (328.0, None, 328.0)
+    );
     // Under `resizes-content` the root's 10 of safe-area padding rides on the keyboard's top: the
-    // root reaches and reserves that 10 alone, and takes no keyboard
+    // root reaches the allocation's bottom through the padding and the keyboard, reserves both,
+    // and takes the keyboard's 328, as a `UITableViewController`'s table does
     let rows = [
         (StyleId::OverflowY, "scroll"),
         (StyleId::SafeAreaPaddingBottom, "10"),
@@ -559,7 +640,7 @@ fn an_owners_root_that_scrolls_holds_its_padding_on_the_keyboard() {
     let t = terms(&k, 2);
     assert_eq!(
         (t.reach[2], t.reserved[2], t.keyboard[2]),
-        (10.0, Some(10.0), 0.0)
+        (338.0, Some(338.0), 328.0)
     );
 }
 

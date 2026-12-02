@@ -247,6 +247,56 @@ final class PadBarIOSTests: XCTestCase {
         XCTAssertEqual(try node("content").pageBand.bottom, 0, "the accessory inset leaves with the keyboard")
     }
 
+    private var keysFrame: CGRect?
+
+    /// LLP 1123 D13 under the owner layout: under `resizes-content` the edge list is laid out above the system keys and
+    /// drawn under them to the window's bottom, its content inset clearing the keys and their bar, as a hand-built
+    /// `UITableViewController` keeps its table whole under the keys; the focused field stays above them.
+    func testUnderTheOwnerLayoutTheListReachesUnderTheKeysAndItsContentClearsThem() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "the system keyboard needs the hosted app's window scene")
+        }
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_PAD_BAR_PLAN"], "build.mjs --test --ios compiles the pad-bar fixture")
+        ExactGroupedLists.install()
+        let session = ExactApp.shared.makeSession(label: "pad-bar-owner", ownerLayout: true)
+        self.session = session
+        let view = ExactView(session: session), host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        sessionWindow = window
+        view.frame = host.view.bounds
+        host.view.addSubview(view)
+        XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: path)), size: view.bounds.size).error)
+        view.layoutIfNeeded()
+        let p = session.presenter
+        func named(_ id: String) -> NodeView? { p.views.values.first { $0.props["testId"] == id && $0.window != nil } }
+        func box(_ v: UIView) -> CGRect { v.convert(v.bounds, to: nil) }
+        waitFor("the list and its field are shown") {
+            named("from-value")?.field != nil && named("content").flatMap { p.navigationHost.shownScroll($0) }?.window != nil
+        }
+        let from = try XCTUnwrap(named("from-value")), field = try XCTUnwrap(from.field)
+        let list = try XCTUnwrap(p.navigationHost.shownScroll(try XCTUnwrap(named("content"))))
+        keysFrame = nil
+        let token = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] note in
+            self?.keysFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        XCTAssertTrue(field.becomeFirstResponder())
+        waitFor("the list reaches under the keys and its content clears them") {
+            guard let top = self.keysFrame?.minY else { return false }
+            return abs(box(list).maxY - window.bounds.maxY) < 0.5
+                && abs(list.adjustedContentInset.bottom - (window.bounds.maxY - top)) < 0.5
+                && box(from).maxY <= top + 0.5
+        }
+        let top = try XCTUnwrap(keysFrame, "the system keyboard showed").minY
+        XCTAssertEqual(box(list).maxY, window.bounds.maxY, accuracy: 0.5, "the edge list draws under the keys to the window's bottom")
+        XCTAssertEqual(list.adjustedContentInset.bottom, window.bounds.maxY - top, accuracy: 0.5, "its content clears the keys and their bar")
+        XCTAssertLessThanOrEqual(box(from).maxY, top + 0.5, "the focused field above the keys: \(box(from))")
+        field.resignFirstResponder()
+    }
+
     func testAOneTimeCodeGetsNoBarAndABarTakesTheFieldsTint() throws {
         // Lexy's verification code: the code's suggestion sits over the pad
         // and the screen has its own Verify button.

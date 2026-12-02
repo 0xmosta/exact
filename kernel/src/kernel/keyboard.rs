@@ -310,14 +310,20 @@ pub(super) fn passes(arena: &NodeArena, s: u32, space: &Space, depth: f32) -> bo
 }
 
 /// D14's keyboard term for the scroller `s`, whose bottom edge its reach
-/// moves `reach` points down: under `resizes-visual`, where it takes the
-/// docked keyboard that reaches it, the keyboard's overlap with its reached
-/// box, measured up from the space's bottom as the occupancy is (D7), and in
-/// a paired search's owner the overlap of the whole bottom obstruction
-/// ([`obstruction`]); else 0.
+/// moves `reach` points down: under `resizes-visual`, and in an owner under
+/// `resizes-content` for a vertical scroller, where it takes the docked
+/// keyboard that reaches it, the keyboard's overlap with its reached box,
+/// measured up from the space's bottom as the occupancy is (D7), and in a
+/// paired search's owner the overlap of the whole bottom obstruction
+/// ([`obstruction`]); else 0. Under `resizes-content` a reached box lies in
+/// the keyboard layer where the scroller reaches through it (D13) or is laid
+/// out in it, under a root that takes the keyboard region.
 pub(super) fn taken(arena: &NodeArena, s: u32, space: &Space, reach: f32) -> f32 {
-    if policy_in(arena, space.owner) != Some(KeyboardPolicy::ResizesVisual) {
-        return 0.0;
+    match policy_in(arena, space.owner) {
+        Some(KeyboardPolicy::ResizesVisual) => {}
+        Some(KeyboardPolicy::ResizesContent)
+            if space.owner.is_some() && scroll_axes(arena, s).1 => {}
+        _ => return 0.0,
     }
     let depth = obstruction(arena, space);
     if depth <= 0.0 || passes(arena, s, space, depth) || !past_scrollers(arena, s, space, depth) {

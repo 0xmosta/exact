@@ -23,8 +23,9 @@ pub struct ScrollTerms {
     /// How far its native view reaches past its laid-out box on each edge (D13): to the outer
     /// side of the area that reaches it, where its border edge meets or lies inside that area
     /// and its reach names the edge, no further than the furthest in of the padding edges of
-    /// the ancestors that stop reach there, and under `resizes-content` no further down than the
-    /// keyboard's top, where the content root ends.
+    /// the ancestors that stop reach there. Under `resizes-content` one that scrolls vertically
+    /// reaches through the keyboard layer below the content root as it reaches through the band;
+    /// one that scrolls only sideways stops at the keyboard's top.
     pub reach: [f32; 4],
     /// D14's `reserved` term where Exact reserves on that edge, its ancestors' additional insets
     /// and safe-area padding (D11), the bar slots stacked there (D12), or an owner's root's own:
@@ -32,10 +33,10 @@ pub struct ScrollTerms {
     /// included. It replaces the native band there, as it holds Exact's writes and a negative
     /// inset's reduction, which UIKit's band may not; `None` where nothing is reserved.
     pub reserved: [Option<f32>; 4],
-    /// D14's `keyboard` term: under `resizes-visual`, the docked keyboard's overlap with the
-    /// reached box on the bottom edge, where the scroller takes it (D7); under `overlays-content`,
-    /// the depth up to a lifted keyboard toolbar's raised top, where the scroller's bottom meets it
-    /// (`keyboard::under_toolbars`); 0 elsewhere.
+    /// D14's `keyboard` term: under `resizes-visual`, and in an owner under `resizes-content`, the
+    /// docked keyboard's overlap with the reached box on the bottom edge, where the scroller takes
+    /// it (D7, D13); under `overlays-content`, the depth up to a lifted keyboard toolbar's raised
+    /// top, where the scroller's bottom meets it (`keyboard::under_toolbars`); 0 elsewhere.
     pub keyboard: [f32; 4],
     /// Whether the band of its space, its owner's or the session's, reaches it on each edge past
     /// every scroller between it and its layout's root, the root included (D9). A scroller above
@@ -313,10 +314,12 @@ fn sides(
 
 /// How far `slot` reaches past its border box on each edge `named` names (D13): to the outer side
 /// of the area that reaches it, `sides`, where that area has depth and its border edge meets or
-/// lies inside it within half a device pixel, no further than the ancestors' stops and, under
-/// `resizes-content`, the keyboard's top, where the content root ends; 0 elsewhere. Outside every
-/// owner, a reach that arrives at the page's area's edge goes on through the session's margin there
-/// ([`session_margins`]).
+/// lies inside it within half a device pixel, no further than the ancestors' stops; 0 elsewhere.
+/// Under `resizes-content` a vertical scroller reaches through the keyboard layer as through the
+/// band, touching it at the keyboard's top, as SwiftUI's `List` reaches under the keys, and any
+/// other box stops at the keyboard's top, where the content root ends, as SwiftUI's
+/// `background(_:ignoresSafeAreaEdges:)` does. Outside every owner, a reach that arrives at the
+/// page's area's edge goes on through the session's margin there ([`session_margins`]).
 fn reach_on(
     arena: &NodeArena,
     slot: u32,
@@ -326,6 +329,15 @@ fn reach_on(
 ) -> [f32; 4] {
     let tolerance = area::tolerance(arena);
     let edges = space.edges(arena, slot);
+    let keys = space
+        .owner
+        .map_or([0.0; 4], |owner| keyboard::cover(arena, owner));
+    let vertical = area::scroll_view(arena, slot) && area::scroll_axes(arena, slot).1;
+    let sides: [[f32; 2]; 4] = std::array::from_fn(|e| match vertical && sides[e][0] < keys[e] {
+        true => [sides[e][0], sides[e][1].max(keys[e])],
+        false => sides[e],
+    });
+    let cover = if vertical { [0.0; 4] } else { keys };
     let touches: [bool; 4] = std::array::from_fn(|e| {
         named[e] && sides[e][1] > sides[e][0] && edges[e] <= sides[e][1] + tolerance
     });
@@ -335,9 +347,6 @@ fn reach_on(
         true => stops(arena, slot, space),
         false => ([0.0; 4], [false; 4]),
     };
-    let cover = space
-        .owner
-        .map_or([0.0; 4], |owner| keyboard::cover(arena, owner));
     let reach: [f32; 4] = std::array::from_fn(|e| match touches[e] {
         true => (edges[e] - sides[e][0].max(cover[e]).max(stops[e])).max(0.0),
         false => 0.0,
