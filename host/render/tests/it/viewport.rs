@@ -141,6 +141,74 @@ fn a_page_is_rendered_for_its_reader_s_viewport_and_kept_per_class() {
     );
 }
 
+/// A phone's primary input is a coarse pointer that cannot hover (Media Queries 4 §7), as its runtime reads it: a page
+/// that reads the pointer is drawn for the request's device class, kept per class, and varies by what names the class.
+#[test]
+fn a_phone_s_page_is_drawn_for_touch() {
+    super::warm_transport();
+    let plan = contract::compile(
+        r#"
+routes nav
+  home "/" render=cached
+
+shape Viewport
+  pointer: string
+
+component App
+  resource viewport = exactViewport() as shape Viewport
+  derive touch = viewport.pointer == "coarse"
+  view
+    text (touch ? "touch" : "mouse")
+"#,
+    )
+    .unwrap();
+    let dist = dist("pointer");
+    let server = Server::bind(
+        Serve {
+            dist: dist.to_path_buf(),
+            port: 0,
+            name: "Page".into(),
+            origin: None,
+            deadline: Duration::from_secs(5),
+            renders: 1,
+            queue: 4,
+            viewport: Default::default(),
+            lifetime: Duration::from_secs(120),
+            generations: None,
+        },
+        plan,
+        "",
+    )
+    .unwrap();
+    let addr = server.addr();
+    let stop = server.stopper();
+    let thread = std::thread::spawn(move || server.run(|| Nothing));
+    let iphone = "User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148\r\n";
+    // (the text drawn, whether the page was a kept one)
+    let page = |headers: &str| {
+        let (status, headers, body) = get(addr, "/", headers);
+        assert_eq!(status, 200);
+        assert_eq!(header(&headers, "accept-ch"), None, "{headers:?}");
+        assert!(
+            headers
+                .iter()
+                .any(|(n, v)| n == "vary" && v == "Sec-CH-UA-Mobile, User-Agent"),
+            "{headers:?}"
+        );
+        let drawn = ["touch", "mouse"]
+            .into_iter()
+            .find(|text| body.contains(&format!(">{text}<")));
+        (drawn, header(&headers, "age").is_some())
+    };
+    assert_eq!(page(iphone), (Some("touch"), false));
+    assert_eq!(page("Sec-CH-UA-Mobile: ?1\r\n"), (Some("touch"), true));
+    assert_eq!(page("Sec-CH-UA-Mobile: ?0\r\n"), (Some("mouse"), false));
+    // A client that names no device is drawn as the page viewport says
+    assert_eq!(page(""), (Some("mouse"), true));
+    stop.stop();
+    thread.join().unwrap().unwrap();
+}
+
 #[test]
 fn a_page_that_reads_no_viewport_asks_for_no_hints() {
     let (status, headers, _) = super::serve::get(super::serve::start("nohints", 1, 4, 5).addr, "/");

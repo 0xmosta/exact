@@ -3,9 +3,9 @@
 //! A page whose plan reads `exactViewport()` is rendered at the reader's
 //! viewport: the browser's client hints when it sends them
 //! (`Sec-CH-Viewport-Width` and `-Height`, the `Sec-CH-Prefers-*` facts),
-//! else the class its user agent names — a phone's `pageViewport`, a
-//! desktop's [`DESKTOP`]. A plan that reads no viewport renders as before,
-//! and its pages say nothing of hints.
+//! else the class its user agent names — a phone's `pageViewport` and touch
+//! screen, a desktop's [`DESKTOP`]. A plan that reads no viewport renders as
+//! before, and its pages say nothing of hints.
 //!
 //! A kept page is kept per **class**: two viewports are one class when
 //! every comparison the plan makes on each fact it reads comes out the same
@@ -20,9 +20,9 @@ use exact_runner::Viewport;
 /// window, the most common desktop width class's lower edge.
 pub(crate) const DESKTOP: (f64, f64) = (1280.0, 800.0);
 
-/// The facts a request's hints can carry, with the client hint for each
-/// (none: the browser has no hint for it).
-const HINTED: [(&str, Option<&str>); 6] = [
+/// The facts a request can say, with the client hint for each (none: the
+/// browser has no hint for it; the device class says `pointer` and `hover`).
+const HINTED: [(&str, Option<&str>); 8] = [
     ("width", Some("Sec-CH-Viewport-Width")),
     ("height", Some("Sec-CH-Viewport-Height")),
     (
@@ -35,6 +35,8 @@ const HINTED: [(&str, Option<&str>); 6] = [
     ),
     ("prefersContrast", None),
     ("prefersColorScheme", Some("Sec-CH-Prefers-Color-Scheme")),
+    ("pointer", None),
+    ("hover", None),
 ];
 
 /// What of the viewport a plan reads ([`PlanReads`]), as a server renders,
@@ -63,9 +65,12 @@ impl Reads {
         HINTED.iter().any(|(fact, _)| self.plan.reads(fact))
     }
 
-    /// Whether it reads the size, which a browser without hints is guessed at.
-    fn size(&self) -> bool {
-        self.plan.reads("width") || self.plan.reads("height")
+    /// Whether it reads what the device class decides: the size of a
+    /// browser that sends no hint for it, and the primary input.
+    fn device(&self) -> bool {
+        ["width", "height", "pointer", "hover"]
+            .iter()
+            .any(|fact| self.plan.reads(fact))
     }
 
     /// The header lines a page adds: `Accept-CH` naming the hints for the
@@ -78,7 +83,7 @@ impl Reads {
             .filter_map(|(_, hint)| *hint)
             .collect();
         let mut vary = hints.clone();
-        if self.size() {
+        if self.device() {
             vary.extend(["Sec-CH-UA-Mobile", "User-Agent"]);
         }
         let mut out = String::new();
@@ -169,7 +174,10 @@ impl Hints {
 
     /// The viewport to render at: the hints, else the class the user agent
     /// names — `page` (the manifest's `pageViewport`) for a phone or a
-    /// client that says nothing, [`DESKTOP`] for a desktop browser.
+    /// client that says nothing, [`DESKTOP`] for a desktop browser. A
+    /// phone's primary input is its touch screen, `pointer: coarse` and
+    /// `hover: none` (Media Queries 4 §7), as its runtime reads them; any
+    /// other client's is `page`'s.
     pub(crate) fn viewport(&self, page: Viewport) -> Viewport {
         let desktop = self.mobile == Some(false);
         let (width, height) = if desktop {
@@ -188,6 +196,10 @@ impl Hints {
         p.dark = self.dark.unwrap_or(p.dark);
         p.reduced_motion = self.reduced_motion.unwrap_or(p.reduced_motion);
         p.reduced_transparency = self.reduced_transparency.unwrap_or(p.reduced_transparency);
+        if self.mobile == Some(true) {
+            p.pointer = exact_runner::Pointer::Coarse;
+            p.hover = exact_runner::Hover::None;
+        }
         viewport
     }
 }
@@ -385,5 +397,38 @@ mod tests {
         // A client that says nothing, or nonsense, gets the page viewport.
         assert_eq!(at(&[("Sec-CH-Viewport-Width", "abc")]), page);
         assert_eq!(at(&[]), page);
+        // A phone's primary input is a touch screen; any other client's is the page viewport's.
+        let input = |v: Viewport| (v.preferences.pointer, v.preferences.hover);
+        let touch = (exact_runner::Pointer::Coarse, exact_runner::Hover::None);
+        assert_eq!(input(phone), touch);
+        assert_eq!(input(emulated), touch);
+        assert_eq!(input(at(&[("Sec-CH-UA-Mobile", "?1")])), touch);
+        for other in [desktop, safari, hinted] {
+            assert_eq!(input(other), input(page));
+        }
+    }
+
+    #[test]
+    fn a_pointer_read_varies_by_the_device_and_a_preference_read_does_not() {
+        let page = Viewport::default();
+        let phone = Hints::parse(&[("Sec-CH-UA-Mobile", "?1")]);
+        let desktop = Hints::parse(&[("Sec-CH-UA-Mobile", "?0")]);
+        let none = Hints::parse(&[]);
+        for fact in ["pointer == \"coarse\"", "hover == \"none\""] {
+            let name = fact.split(' ').next().unwrap();
+            let r = reads(&format!("shape Viewport\n  {name}: string\ncomponent A\n  resource viewport = exactViewport() as shape Viewport\n  derive touch = viewport.{fact}\n  view\n    text (touch ? \"touch\" : \"mouse\")\n"));
+            assert!(r.any(), "{fact}");
+            // No client hint carries either fact: the device class does.
+            assert_eq!(r.headers(), "Vary: Sec-CH-UA-Mobile, User-Agent\r\n");
+            assert_ne!(r.class(&phone, page), r.class(&desktop, page), "{fact}");
+            assert_eq!(r.class(&none, page), r.class(&desktop, page), "{fact}");
+        }
+        // A plan that reads neither the size nor the input keeps one page for every device.
+        let scheme = reads("shape Viewport\n  prefersColorScheme: string\ncomponent A\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text viewport.prefersColorScheme\n");
+        assert_eq!(
+            scheme.headers(),
+            "Accept-CH: Sec-CH-Prefers-Color-Scheme\r\nVary: Sec-CH-Prefers-Color-Scheme\r\n"
+        );
+        assert_eq!(scheme.class(&phone, page), scheme.class(&desktop, page));
     }
 }

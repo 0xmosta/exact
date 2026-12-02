@@ -481,7 +481,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     Object.assign(made.ctx, { innerWidth: viewport.width, innerHeight: viewport.height });
     made.prefers.clear();
     made.missingOrigin.clear();
-    for (const [on, query] of [[fixedScheme ? fixedScheme === 'dark' : viewport.dark, '(prefers-color-scheme:dark)'], [viewport.reducedMotion, '(prefers-reduced-motion:reduce)'], [viewport.reducedTransparency, '(prefers-reduced-transparency:reduce)']]) if (on) made.prefers.add(query);
+    for (const [on, query] of [[fixedScheme ? fixedScheme === 'dark' : viewport.dark, '(prefers-color-scheme:dark)'], [viewport.reducedMotion, '(prefers-reduced-motion:reduce)'], [viewport.reducedTransparency, '(prefers-reduced-transparency:reduce)'], [viewport.touch, '(pointer:coarse)'], [viewport.touch, '(hover:none)']]) if (on) made.prefers.add(query);
     // The capture script imports the entry by the policy; an interaction
     // page drops the head's modulepreloads, and an undeclared one adds them
     // after its head once its render chose `eager` (page.rs `head_js`).
@@ -589,7 +589,7 @@ const refusedLine = ([name, api]) => `resource ${name} is pending: ${api} needs 
 const PAGE = { width: 390, height: 844 }, DESKTOP = { width: 1280, height: 800 };
 /** The viewport a request is rendered at, as the render host chooses it (LLP 1048.006 D2, viewport.rs `Hints`): its client
  * hints, else the class its user agent names — a desktop browser's 1280×800, a phone's or a client that says nothing the
- * page viewport. */
+ * page viewport. A phone's primary input is its touch screen (`touch`): a coarse pointer that cannot hover. */
 export function viewportOf(header) {
   const get = name => header(name)?.trim().replace(/^"|"$/g, '');
   const size = v => { const n = Number(v); return v && n >= 100 && n <= 10000 ? n : null; };
@@ -597,7 +597,7 @@ export function viewportOf(header) {
   const mobile = said === '?1' || phoneUA === true ? true : said === '?0' || phoneUA === false ? false : null;
   const at = mobile === false ? DESKTOP : PAGE;
   return { width: size(get('sec-ch-viewport-width') ?? get('viewport-width')) ?? at.width, height: size(get('sec-ch-viewport-height')) ?? at.height,
-    dark: get('sec-ch-prefers-color-scheme') === 'dark', reducedMotion: get('sec-ch-prefers-reduced-motion') === 'reduce', reducedTransparency: get('sec-ch-prefers-reduced-transparency') === 'reduce' };
+    dark: get('sec-ch-prefers-color-scheme') === 'dark', reducedMotion: get('sec-ch-prefers-reduced-motion') === 'reduce', reducedTransparency: get('sec-ch-prefers-reduced-transparency') === 'reduce', touch: mobile === true };
 }
 // What a page laid out by the viewport asks for and varies by (LLP 1048.006 D3).
 const HINTS = 'Sec-CH-Viewport-Width, Sec-CH-Viewport-Height, Sec-CH-Prefers-Color-Scheme, Sec-CH-Prefers-Reduced-Motion, Sec-CH-Prefers-Reduced-Transparency';
