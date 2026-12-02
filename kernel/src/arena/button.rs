@@ -89,10 +89,18 @@ impl NodeArena {
         ControlKind::of(self.node_type(slot), self.props(slot)) == Some(ControlKind::Button)
     }
 
-    fn neutral_bar_symbol(&self, slot: u32) -> Option<(f32, f32)> {
+    /// The children a face reads: those with a box. A `display: none` child
+    /// has none, so it is no title, symbol or badge, and no bar to fitting.
+    fn face_children(&self, slot: u32) -> impl Iterator<Item = u32> + '_ {
         self.children(slot)
             .iter()
-            .find_map(|&child| self.bar_symbol_size(child))
+            .copied()
+            .filter(|&child| self.style(child).display != crate::Display::None)
+    }
+
+    fn neutral_bar_symbol(&self, slot: u32) -> Option<(f32, f32)> {
+        self.face_children(slot)
+            .find_map(|child| self.bar_symbol_size(child))
             .map(|size| (self.root_font_size(), size))
     }
 
@@ -254,7 +262,7 @@ impl NodeArena {
             ..PressFace::default()
         };
         let (mut texts, mut images, mut badges) = (0, 0, Vec::new());
-        for &child in self.children(slot) {
+        for child in self.face_children(slot) {
             match self.node_type(child) {
                 NodeType::Text => {
                     texts += 1;
@@ -369,16 +377,15 @@ impl NodeArena {
                 || matches!(self.children(child), [only] if self.node_type(*only) == NodeType::Text))
     }
 
-    /// A tab or bar button's badge box when it shows: neither it nor its text
-    /// is `display: none` or fully transparent, its fill is visible, and if it
-    /// holds text the text is non-empty.
+    /// A tab or bar button's badge box in its face ([`Self::face_children`])
+    /// when it shows: neither it nor its text is fully transparent, its text
+    /// is not `display: none`, its fill is visible, and if it holds text the
+    /// text is non-empty.
     fn read_badge(&self, badge: u32) -> Option<crate::ButtonBadge> {
-        let shown = |s: u32| {
-            let style = self.style(s);
-            style.display != crate::Display::None && style.opacity > 0.0
-        };
         let fill = self.style(badge).background_color?;
-        if !shown(badge) || (fill.resolve(false).a() == 0 && fill.resolve(true).a() == 0) {
+        if self.style(badge).opacity <= 0.0
+            || (fill.resolve(false).a() == 0 && fill.resolve(true).a() == 0)
+        {
             return None;
         }
         match self.children(badge) {
@@ -388,7 +395,8 @@ impl NodeArena {
                 foreground: None,
             }),
             [text] => {
-                if !shown(*text) {
+                let style = self.style(*text);
+                if style.display == crate::Display::None || style.opacity <= 0.0 {
                     return None;
                 }
                 let words = self.read_words(*text);
@@ -496,17 +504,12 @@ impl NodeArena {
             }
             style
         };
-        let texts: Vec<_> = self
-            .children(slot)
-            .iter()
-            .copied()
-            .filter(|&c| self.node_type(c) == NodeType::Text)
-            .collect();
-        let title = text_style(texts.first().copied());
+        let mut texts = self
+            .face_children(slot)
+            .filter(|&c| self.node_type(c) == NodeType::Text);
+        let title = text_style(texts.next());
         let image = self
-            .children(slot)
-            .iter()
-            .copied()
+            .face_children(slot)
             .find(|&c| self.node_type(c) == NodeType::Image);
         let mut symbol = image.map_or_else(StyleProps::default, |c| {
             self.computed_style(c, StyleMask::INHERITED)
@@ -578,7 +581,7 @@ impl NodeArena {
             neutral_role_floor: self.neutral_role_floor(slot),
             neutral_menu_row: self.neutral_menu_row(slot),
             title,
-            subtitle: texts.get(1).map(|&c| text_style(Some(c))),
+            subtitle: texts.next().map(|c| text_style(Some(c))),
             symbol,
             button,
             image_gap: own.mask.has(gap_row).then_some(gap),

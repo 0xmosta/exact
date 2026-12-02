@@ -8,7 +8,10 @@ fn projected_title_direction_follows_its_text_or_its_own_label() {
   view
     main direction="rtl"
       button id="child" aria-label="Accessible label"
+        text "Debug" display="none" direction="rtl"
         text "Visible title" direction="ltr"
+      button id="hidden" appearance="none"
+        text "Debug" display="none"
       button id="empty" aria-label="Fallback label" width=100 height=40
         text blank direction="ltr"
       button id="label" aria-label="Own label" direction="ltr" width=100 height=40
@@ -26,6 +29,7 @@ fn projected_title_direction_follows_its_text_or_its_own_label() {
     let kernel = p.host.kernel();
     for (id, title, direction) in [
         ("child", "Visible title", Direction::Ltr),
+        ("hidden", "", Direction::Rtl),
         ("empty", "Fallback label", Direction::Rtl),
         ("label", "Own label", Direction::Ltr),
     ] {

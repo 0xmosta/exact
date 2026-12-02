@@ -27,7 +27,8 @@
 //! it; `none` refuses those too.
 pub use exact_kernel::confirmation::{alert_text, is_alert};
 use exact_kernel::{
-    ControlKind, Direction, Invocation, Kernel, NodeKey, NodeRef, NodeType, PropId, StyleId, ViewId,
+    ControlKind, Direction, Display, Invocation, Kernel, NodeKey, NodeRef, NodeType, PropId,
+    StyleId, ViewId,
 };
 
 /// One row a person can choose: an alert's button or a menu's item.
@@ -211,17 +212,20 @@ fn closes(kernel: &Kernel, row: &NodeRef<'_>, pop: &NodeRef<'_>, modal: bool) ->
 /// A node's text: a `text`'s own as it is read (`NodeRef::read_runs`: an
 /// image in it is its label), white space collapsed; else its children's, a
 /// space between them, less what is hidden from assistive technology (a
-/// submenu row's `›`).
-fn text_of(kernel: &Kernel, node: &NodeRef<'_>) -> String {
+/// submenu row's `›`) and, unless `unshown`, what is `display: none`. A
+/// label reference reads a subtree whole, shown or not (accname 1.2 step
+/// 2B: https://www.w3.org/TR/accname-1.2/#computation-steps).
+fn text_of(node: &NodeRef<'_>, unshown: bool) -> String {
     if node.node_type == NodeType::Text {
         let text = node.read_runs().concat();
         return text.split_whitespace().collect::<Vec<_>>().join(" ");
     }
-    node.children()
-        .into_iter()
-        .filter_map(|id| kernel.node(id))
-        .filter(|n| n.props.bool(PropId::AccessibilityElementsHidden) != Some(true))
-        .map(|n| text_of(kernel, &n))
+    node.child_nodes()
+        .filter(|n| {
+            (unshown || n.style.display != Display::None)
+                && n.props.bool(PropId::AccessibilityElementsHidden) != Some(true)
+        })
+        .map(|n| text_of(&n, unshown))
         .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -261,21 +265,18 @@ pub(in crate::presenter) fn direction(node: &NodeRef<'_>) -> Direction {
 pub(in crate::presenter) fn row(kernel: &Kernel, node: &NodeRef<'_>, cancel: bool) -> Row {
     let face = kernel.press_face(node.id).unwrap_or_default();
     let title_node = face.title.as_ref().and_then(|_| {
-        node.children()
-            .into_iter()
-            .filter_map(|id| kernel.node(id))
-            .find(|child| child.node_type == NodeType::Text)
+        node.child_nodes()
+            .find(|child| child.node_type == NodeType::Text && child.style.display != Display::None)
     });
     let symbol_node = face.symbol.as_ref().and_then(|_| {
-        node.children()
-            .into_iter()
-            .filter_map(|id| kernel.node(id))
-            .find(|child| child.node_type == NodeType::Image)
+        node.child_nodes().find(|child| {
+            child.node_type == NodeType::Image && child.style.display != Display::None
+        })
     });
     let title = face
         .title
         .or(face.label)
-        .unwrap_or_else(|| text_of(kernel, node));
+        .unwrap_or_else(|| text_of(node, false));
     Row {
         node: node.id,
         title,
@@ -430,7 +431,7 @@ pub fn alert(
     }
     let (lines, mut message_directions): (Vec<_>, Vec<_>) = texts
         .iter()
-        .map(|n| (text_of(kernel, n), direction(n)))
+        .map(|n| (text_of(n, false), direction(n)))
         .filter(|(line, _)| !line.is_empty())
         .unzip();
     if !is_alert(lines.len(), actions.len(), cancels.len()) {
@@ -575,7 +576,7 @@ fn section_title(kernel: &Kernel, node: &NodeRef<'_>) -> Option<String> {
             .filter_map(|key| kernel.node_by_key(key))
             .map(|n| match n.props.str(PropId::AccessibilityLabel) {
                 Some(own) if !own.is_empty() => own.to_owned(),
-                _ => text_of(kernel, &n),
+                _ => text_of(&n, true),
             })
             .filter(|words| !words.is_empty())
             .collect::<Vec<_>>()

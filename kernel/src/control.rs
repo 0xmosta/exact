@@ -426,7 +426,9 @@ pub struct ButtonBadge {
 /// A button's face (LLP 1069.011.000 D1): what every host projection shows
 /// of it — a toolbar item, a tab, a menu row, a swipe action, a shortcut —
 /// read live from its direct children, a custom `button` (`Pressable`) and a
-/// native one (`ControlKind::Button`) alike.
+/// native one (`ControlKind::Button`) alike. A `display: none` child is no
+/// part of it. An `aria-hidden` text is drawn, so it is in the face; leaving
+/// it out of a name is its reader's rule.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PressFace {
     /// Its first `text` child's text, processed by its effective `white-space`

@@ -33,18 +33,11 @@ extension MenuHost {
             UIImage(cgImage: bitmap).draw(in: CGRect(origin: .zero, size: size))
         }.withRenderingMode(.alwaysOriginal)
     }
-    private static func firstImage(in view: UIView) -> NodeView? {
-        for case let node as NodeView in (view as? NodeView)?.container.subviews ?? view.subviews {
-            if node.kind == "image" { return node }
-            if let found = firstImage(in: node) { return found }
-        }
-        return nil
-    }
 
     package func title(of v: NodeView) -> String {
         if v.kind == "text" { return v.paragraphSpec().runs.map(\.text).joined() }
-        // A native button's children are its face, not views: its title, else its label.
-        if v.isNativeButton { return v.face?.shown ?? "" }
+        // A native button's children are its face, not views.
+        if v.isNativeButton { return faceTitle(v.face, of: v) ?? "" }
         return contentTitle(of: v)
     }
 }

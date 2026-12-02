@@ -242,6 +242,100 @@ fn the_face_has_a_subtitle_and_all_four_placements() {
 }
 
 #[test]
+fn display_none_children_leave_the_face_and_its_styles() {
+    let mut k = tree(Box::new(MonospaceMeasurer::default()));
+    // An `aria-hidden` text is drawn, so it stays in the face.
+    let hidden_from_readers = Op::SetProp {
+        id: 4,
+        prop: PropId::AccessibilityElementsHidden,
+        value: PropValue::Bool(true),
+    };
+    k.apply(0, 2, &[hidden_from_readers]).unwrap();
+    patch(
+        &mut k,
+        3,
+        &[(StyleId::Display, "none"), (StyleId::FontSize, "20")],
+    );
+    patch(&mut k, 4, &[(StyleId::FontSize, "24")]);
+    let text = k.press_face(2).unwrap();
+    let style = k.button_face_style(2).unwrap();
+
+    // A second symbol 7 after the first, which is then hidden.
+    k.apply(
+        0,
+        3,
+        &[
+            Op::CreateView {
+                id: 7,
+                node_type: NodeType::Image,
+            },
+            prop(7, PropId::ImageSource, "symbol:star"),
+            Op::SetStyle {
+                id: 7,
+                patch: rows(&[(StyleId::FontSize, "12")]),
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![5, 3, 4, 7],
+            },
+        ],
+    )
+    .unwrap();
+    patch(
+        &mut k,
+        5,
+        &[(StyleId::Display, "none"), (StyleId::FontSize, "10")],
+    );
+    let second = k.press_face(2).unwrap();
+    let second_style = k.button_face_style(2).unwrap();
+    patch(&mut k, 7, &[(StyleId::Display, "none")]);
+    let image = k.press_face(2).unwrap();
+
+    k.apply(
+        0,
+        4,
+        &[
+            Op::CreateView {
+                id: 6,
+                node_type: NodeType::View,
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![4, 6],
+            },
+        ],
+    )
+    .unwrap();
+    let shown_box = k.press_face(2).unwrap().fits;
+    patch(&mut k, 6, &[(StyleId::Visibility, "hidden")]);
+    let invisible_box = k.press_face(2).unwrap().fits;
+    patch(&mut k, 6, &[(StyleId::Display, "none")]);
+    let removed_box = k.press_face(2).unwrap().fits;
+
+    assert_eq!(
+        (
+            (text.title.as_deref(), text.subtitle.as_deref(), text.fits),
+            (style.title.font_size, style.subtitle.is_some()),
+            (
+                second.symbol.as_deref(),
+                second.leading,
+                second.fits,
+                second_style.symbol.font_size,
+            ),
+            (image.symbol.as_deref(), image.leading),
+            (shown_box, invisible_box, removed_box),
+        ),
+        (
+            (Some("A subtitle"), None, true),
+            (24.0, false),
+            (Some("star"), false, true, 12.0),
+            (None, false),
+            (false, false, true)
+        ),
+    );
+}
+
+#[test]
 fn button_faces_measure_text_with_the_titles_effective_white_space() {
     let source = "  a\t b \n x\u{a0}\u{2003}y  ";
     let answers = Rc::new(RefCell::new((false, Vec::new())));

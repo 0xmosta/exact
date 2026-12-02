@@ -6,8 +6,8 @@ use exact_kernel::generated::metric;
 use exact_kernel::style::relative::{text_style, text_style_size, MEDIUM};
 use exact_kernel::{
     AxisOffer, ButtonFaceStyle, ButtonImagePlacement, ButtonMeasure, ButtonMeasureRequest,
-    ControlCornerStyle, ControlSize, Dimension, NodeRef, PropId, StyleId, StyleProps, TextAlign,
-    WhiteSpace,
+    ControlCornerStyle, ControlSize, Dimension, Display, NodeRef, NodeType, PropId, StyleId,
+    StyleProps, TextAlign, WhiteSpace,
 };
 use std::rc::Rc;
 use tiny_skia::Transform;
@@ -1231,10 +1231,8 @@ impl Painter {
             }
         };
         let texts: Vec<_> = if active_ink.is_some() {
-            node.children()
-                .into_iter()
-                .filter_map(|id| walk.scene.kernel.node(id))
-                .filter(|n| n.node_type == exact_kernel::NodeType::Text)
+            node.child_nodes()
+                .filter(|n| n.node_type == NodeType::Text && n.style.display != Display::None)
                 .collect()
         } else {
             Vec::new()
@@ -1296,10 +1294,8 @@ impl Painter {
             .filter(|_| !self.split_hides_symbol(node))
         {
             let image = node
-                .children()
-                .into_iter()
-                .filter_map(|id| walk.scene.kernel.node(id))
-                .find(|n| n.node_type == exact_kernel::NodeType::Image);
+                .child_nodes()
+                .find(|n| n.node_type == NodeType::Image && n.style.display != Display::None);
             let tint = if layout.symbol_style.mask.has(StyleId::TintColor) {
                 layout
                     .symbol_style

@@ -313,10 +313,6 @@ package struct ButtonFace: Equatable {
     static let unsaid = "bordered"
     #endif
 
-    /// The text a platform entry shows (a menu row, a confirmation's action):
-    /// the title, else the label (a symbol-only button's).
-    var shown: String? { title ?? label }
-
     /// A platform name without its stand-in mark, and whether it had one.
     static func drawn(_ name: String) -> (name: String, standIn: Bool) {
         name.hasPrefix("~") ? (String(name.dropFirst()), true) : (name, false)

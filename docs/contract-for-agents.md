@@ -6171,11 +6171,15 @@ one field at a time: with it, a cancel and at most three buttons, no `for`
 (`lower-alertdialog` says which row breaks it).
 
 On iOS and Android, a native menu button's second `text` is its subtitle.
+A menu item leaves out a child of its `button` that is `display="none"`: a
+text, an image, or a box, which then does not keep the menu from being the
+platform's.
 In a custom `button`, two block texts in a block button or two texts in a flex
 column supply the title and subtitle. The second may sit inside an `if`.
 Side-by-side texts or an absolutely positioned count form one title.
 In a custom `button` on iOS and macOS, a text that is `display="none"` or
-`aria-hidden` is in neither, and a button left with no words is titled by its
+`aria-hidden` is in neither. There a menu button left with no words, custom or
+native, is titled by the text its `aria-labelledby` names, else by its
 `aria-label`.
 On Android a checked item keeps its symbol leading and shows the check trailing.
 Without a symbol, the check is leading. A menu button’s `aria-label` names its

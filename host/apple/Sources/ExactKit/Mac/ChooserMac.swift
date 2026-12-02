@@ -208,12 +208,5 @@ extension MenuHost {
         let scale = min(side / max(natural.width, 1), side / max(natural.height, 1))
         return NSImage(cgImage: bitmap, size: NSSize(width: natural.width * scale, height: natural.height * scale))
     }
-    private static func firstImage(in row: NodeView) -> NodeView? {
-        for node in row.childNodes {
-            if node.kind == "image" { return node }
-            if let found = firstImage(in: node) { return found }
-        }
-        return nil
-    }
 }
 #endif
