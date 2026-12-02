@@ -78,7 +78,7 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
     'file-padding-block': ['padding'], 'file-gap': ['margin-inline-end'],
     'segmented-padding': ['padding'], 'segment-padding-block': ['padding'], 'segment-padding-inline': ['padding'], 'segment-height-coarse': ['min-height'],
     'segment-shadow-y': ['box-shadow'], 'segment-shadow-blur': ['box-shadow'],
-    'tabbar-height': ['min-height'], 'tabbar-padding-block': ['padding', 'padding-block', 'min-height'], 'tabbar-padding-inline': ['padding'], 'tabbar-font': ['font-size'],
+    'tabbar-height': ['min-height'], 'tabbar-padding-block': ['padding', 'padding-block', 'min-height'], 'tabbar-padding-inline': ['padding'], 'tabbar-clearance': ['--exact-tab-bar-lift'], 'tabbar-font': ['font-size'],
     'tabbar-badge-height': ['min-width', 'height'], 'tabbar-badge-padding': ['padding-inline', 'margin-inline-start'], 'tabbar-badge-font': ['font-size'],
     'button-image-gap': ['--exact-button-column-gap', '--exact-button-row-gap'],
     'tabbar-symbol': ['width', 'height'], 'tabbar-gap': ['--exact-button-space-height'],

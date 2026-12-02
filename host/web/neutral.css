@@ -323,11 +323,17 @@
   #exact-root [data-groupedrowseparator]:is([role="tablist"]:has(> button[data-button-style][role="tab"], > :where([data-exact-list-item]) > button[data-button-style][role="tab"]):not(:has(> [aria-controls], > :where([data-exact-list-item]) > [aria-controls])), [role="radiogroup"]:has(> button[data-button-style][role="radio"], > :where([data-exact-list-item]) > button[data-button-style][role="radio"])) { width: auto; background-color: transparent; border-radius: 0; }
 
   /* The root tab bar, narrow: a bar of the page's ground under a 1 px line, each tab its symbol over its label, the
-     selected one in the accent. As UIKit's, the root's bar along the bottom (`placeTabBar` in tab-bar.js) reaches the
-     window's bottom and sides while its tabs keep inside the safe area, above the home indicator
-     (`viewport-fit=cover`). */
+     selected one in the accent. As UIKit's, the root's bar along the bottom (`placeTabBar` in tab-bar.js) pads by the
+     window's side and bottom insets (`viewport-fit=cover`). Where the bottom inset is deeper than 20 px, half the
+     excess pads above the bar's content box rather than below, so its top and bottom padding still add up to the bottom
+     inset and the box sits centred between the inside edge of its top border and 20 px above the bar's bottom: at an
+     inset of 34 px, the bar pads 7 px above its content box and 27 px below it. UIKit's tab bar on iOS 27 centres its
+     items in a capsule that ends 20.3 points above the display's edge on an iPhone Duo, whose inset is 34. The look
+     cannot tell an author's size or padding on the bar from its own: an author's padding on either edge replaces the
+     look's on that edge alone, and a bar its author makes shorter than its tabs leaves them overflowing its content
+     box, which sits as much lower as the lift. */
   :where(#exact-root [role="tablist"]:has(> [role="tab"][aria-controls], > :where([data-exact-list-item]) > [role="tab"][aria-controls])) { background-color: var(--exact-background); box-shadow: none; border-top: 1px solid var(--exact-separator); }
-  :where(#exact-root [role="tablist"][data-exact-tab-bar]) { padding-right: env(safe-area-inset-right, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px); }
+  :where(#exact-root [role="tablist"][data-exact-tab-bar]) { --exact-tab-bar-lift: calc(max(0px, env(safe-area-inset-bottom, 0px) - 20px) / 2); padding-top: var(--exact-tab-bar-lift); padding-right: env(safe-area-inset-right, 0px); padding-bottom: calc(env(safe-area-inset-bottom, 0px) - var(--exact-tab-bar-lift)); padding-left: env(safe-area-inset-left, 0px); }
   /* Where its touch targets do not fit, as at a large text size on a phone, it scrolls, so every tab stays in reach. */
   @media (any-pointer: coarse) { :where(#exact-root [role="tablist"][data-exact-tab-bar]) { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } #exact-root :is([role="tablist"][data-exact-tab-bar], [role="tablist"][data-exact-tab-bar] > :where([data-exact-list-item])) > [role="tab"]:focus-visible { outline-offset: -2px; } }
   /* The box before that bar in the root's flow ends above the home indicator, so its own bottom inset is 0 (LLP 1123 D9);
@@ -336,14 +342,14 @@
   :where(#exact-root [data-exact-above-tab-bar]) { --exact-safe-area-inset-bottom: 0px; }
   :where(#exact-root [data-exact-above-tab-bar] :is(:modal, :popover-open)) { --exact-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px); }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]) { min-height: 3.5rem; border: none; padding: .375rem .5rem; font-size: .75rem; --exact-button-leading-areas: "image" "space" "title"; --exact-button-columns: minmax(var(--exact-button-title-min, min-content), auto); --exact-button-space: var(--exact-button-row-space); --exact-button-space-width: 0px; --exact-button-space-height: 2px; justify-items: center; }
-  /* In the root's bar along the bottom, the bar's padding is the room below a tab's label, so the look's tab gives up
-     as much of its padding as the inset covers of its bottom padding: its minimum height (3.5rem at a zero inset) is
-     that much less, and the padding it keeps is split evenly above and below. Where that reduced minimum still sets
-     the bar's height, the bar is as much shorter, and a tab's face, centred, ends half that much nearer the inset; at
-     any height the tab takes, its face is centred where it was at that height. A tab whose author wrote a block padding
-     edge skips this, keeping the look's minimum and its padding on an edge the author did not write. A tab that keeps
-     the default `overflow: clip` (index.html) and ends at the bar's content edge stops its face there, short of the
-     padding; an offset moves the tab, its clip with it. */
+  /* In the root's bar along the bottom, the bar's bottom padding is the room below a tab's label, so the look's tab
+     gives up as much of its padding as the inset covers of its bottom padding: its minimum height (3.5rem at a zero
+     inset) is that much less, and the padding it keeps is split evenly above and below. Where that reduced minimum
+     still sets the bar's height, the bar is as much shorter, and a tab's face, centred, is laid out half that much
+     nearer the bottom of the bar's content box, before any clip; at any height the tab takes, its face is centred where
+     it was at that height. A tab whose author wrote a block padding edge skips this, keeping the look's minimum and its
+     padding on an edge the author did not write. A tab that keeps the default `overflow: clip` (index.html) and ends at
+     the bar's content edge stops its face there, short of the padding; an offset moves the tab, its clip with it. */
   #exact-root :is([role="tablist"][data-exact-tab-bar], [role="tablist"][data-exact-tab-bar] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):not([data-exact-said~="padding-block"], [data-exact-padding-top], [data-exact-padding-bottom]) { min-height: calc(3.5rem - min(.375rem, env(safe-area-inset-bottom, 0px))); padding-block: calc(.375rem - min(.375rem, env(safe-area-inset-bottom, 0px)) / 2); }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]) > img { width: 1.375rem; height: 1.375rem; }
   #exact-root :is([role="tablist"], [role="tablist"] > :where([data-exact-list-item])) > button[role="tab"][aria-controls]:is([data-button-style="bordered"], [data-button-style="gray"]):enabled { color: var(--exact-secondary-label); }

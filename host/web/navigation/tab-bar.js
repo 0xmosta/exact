@@ -1,5 +1,5 @@
-// The root's tab bar (LLP 1115.002 item 5): wide, a sidebar; along the window's bottom, a bar whose tabs keep inside
-// the safe area while the box that ends at its top has no bottom inset (LLP 1123 D9; the rules are neutral.css's).
+// The root's tab bar (LLP 1115.002 item 5): wide, a sidebar; along the window's bottom, a bar whose tabs keep clear of
+// the home indicator while the box that ends at its top has no bottom inset (LLP 1123 D9; the rules are neutral.css's).
 // While a software keyboard covers the layout viewport below the fitted root (`fitVisualViewport`, environment.js), the
 // bar along that root's bottom is hidden, as the keys cover UIKit's tab bar, and the box above it ends at the keys.
 import { live, liveChildren, viewParent } from "./lists.js";
@@ -53,7 +53,8 @@ function place(root, list, wrapper, footer, parent, orientation, siblings, wide,
   const bar = getComputedStyle(list), box = wrapper ?? list, edge = box.getBoundingClientRect(), ends = siblings.map(el => el.getBoundingClientRect().bottom);
   if (bar.appearance === "none" || !bar.flexDirection?.startsWith("row") || !column(getComputedStyle(root))) return;
   // The root's shown bar that ends at the window's bottom, or at the fitted host root's above the keys, narrow or kept a
-  // bar by its authored position, keeps its tabs in the safe area, and the box that ends at its top has no bottom inset
+  // bar by its authored position, keeps its tabs clear of the home indicator, and the box that ends at its top has no
+  // bottom inset
   const along = inFlow(bar) && (!wide || !flow(bar)) && takesRoom(box) && edge.top < bottom - 1 && Math.abs(edge.bottom - bottom) < 1;
   if (list.toggleAttribute("data-exact-tab-bar", along)) (entry.above = siblings.findLast((el, i) => el !== box && takesRoom(el) && Math.abs(ends[i] - edge.top) < 1))?.setAttribute("data-exact-above-tab-bar", "");
   if (!flow(bar) || (!wide && !wrapper)) return;
