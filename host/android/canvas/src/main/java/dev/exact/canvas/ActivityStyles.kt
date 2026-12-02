@@ -1,10 +1,18 @@
 package dev.exact.canvas
 
 import android.app.Notification
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.drawable.Icon
+import android.os.ParcelFileDescriptor
 import org.json.JSONArray
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.file.Files
 import kotlin.math.roundToInt
 
 /**
@@ -143,4 +151,158 @@ internal object ActivityStyles {
         if (!obj.has(key) || obj.isNull(key)) null else (obj.get(key) as? String)?.takeIf { it.isNotEmpty() }
 
     private fun parseColor(raw: String): Int? = runCatching { Color.parseColor(raw) }.getOrNull()
+
+    /** Whether [value] conforms to a generated `activities/<kind>.schema.json` node. */
+    fun conformsSchema(value: Any?, schema: JSONObject): Boolean {
+        val anyOf = schema.optJSONArray("anyOf")
+        if (anyOf != null) {
+            return (0 until anyOf.length()).any { i ->
+                anyOf.optJSONObject(i)?.let { conformsSchema(value, it) } == true
+            }
+        }
+        return when (optNonEmptyString(schema, "type")) {
+            "null" -> value == null || value === JSONObject.NULL
+            "boolean" -> value is Boolean
+            "number" -> value is Number && value.toDouble().isFinite()
+            "string" -> {
+                if (value !is String) return false
+                val enumValues = schema.optJSONArray("enum") ?: return true
+                (0 until enumValues.length()).any { enumValues.optString(it) == value }
+            }
+            "array" -> {
+                if (value !is JSONArray) return false
+                val itemSchema = schema.optJSONObject("items") ?: return true
+                (0 until value.length()).all { i ->
+                    val elem = if (value.isNull(i)) null else value.get(i)
+                    conformsSchema(elem, itemSchema)
+                }
+            }
+            "object" -> {
+                if (value !is JSONObject) return false
+                val props = schema.optJSONObject("properties") ?: JSONObject()
+                val req = schema.optJSONArray("required")
+                if (req != null) {
+                    for (i in 0 until req.length()) {
+                        val key = req.optString(i)
+                        if (!value.has(key)) return false
+                    }
+                }
+                val allowExtra = schema.optBoolean("additionalProperties", true)
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val propSchema = props.optJSONObject(key)
+                    if (propSchema == null) {
+                        if (!allowExtra) return false
+                        continue
+                    }
+                    val propVal = if (value.isNull(key)) null else value.get(key)
+                    if (!conformsSchema(propVal, propSchema)) return false
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    /** Whether [field] in [schema]'s `properties` permits `null` (true if schema is absent or field is nullable). */
+    fun schemaFieldAllowsNull(schema: JSONObject?, field: String): Boolean {
+        val prop = schema?.optJSONObject("properties")?.optJSONObject(field) ?: return true
+        return conformsSchema(null, prop)
+    }
+
+    private const val MAX_ICON_BYTES = 8 * 1024 * 1024
+
+    @Volatile
+    private var symbolCache: Map<String, Int>? = null
+
+    fun resetCaches() {
+        symbolCache = null
+    }
+
+    fun decodeAssetOrAppImage(
+        context: Context,
+        spec: String,
+        maxPx: Int,
+        assetRoot: AssetRoot.ResolvedRoot,
+        allowAppStorage: Boolean,
+    ): Bitmap? {
+        if (spec.isEmpty() || '\u0000' in spec || '\\' in spec) return null
+        val clean = spec.removePrefix("/")
+        return runCatching {
+            when {
+                clean.startsWith("assets/") -> {
+                    if (clean.split('/').any { it.isEmpty() || it == ".." || it == "." || it == ".exact-staging" }) return null
+                    // Resolve strictly inside the active generation (never fall back to APK assets under OTA).
+                    val file = AssetRoot.materializeFrom(context, assetRoot, clean) ?: return null
+                    if (!file.isFile || Files.isSymbolicLink(file.toPath())) return null
+                    decodeScaled(ImageDecoder.createSource(file), maxPx)
+                }
+                spec.startsWith("app:/") && allowAppStorage -> {
+                    // Use the app's confined Rust reader enforcing declared fs.read grants (O_NOFOLLOW + active appId).
+                    val pfd = try { Native.openAppGranted(spec) } catch (_: LinkageError) { null } ?: return null
+                    val bytes = readBoundedBytes(pfd, MAX_ICON_BYTES) ?: return null
+                    decodeScaled(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), maxPx)
+                }
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    private fun readBoundedBytes(pfd: ParcelFileDescriptor, maxBytes: Int): ByteArray? =
+        ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        }
+
+    private fun decodeScaled(source: ImageDecoder.Source, maxPx: Int): Bitmap =
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val w = info.size.width
+            val h = info.size.height
+            if (w > maxPx || h > maxPx) {
+                val scale = minOf(maxPx.toFloat() / w, maxPx.toFloat() / h)
+                decoder.setTargetSize((w * scale).roundToInt().coerceAtLeast(1), (h * scale).roundToInt().coerceAtLeast(1))
+            }
+        }
+
+    /** Resolve `symbol:<name>` against the APK's generated `xml/exact_shortcut_symbols` lookup table. */
+    fun symbolDrawable(context: Context, spec: String): Int? {
+        val raw = spec.removePrefix("symbol:").takeIf { it.isNotEmpty() } ?: return null
+        val map = symbolCache ?: loadSymbols(context).also { symbolCache = it }
+        val normalized = if (raw.startsWith("sf/")) raw else raw.replace('.', '-').replace('_', '-')
+        return map[raw] ?: map[normalized] ?: map[normalized.removeSuffix("-fill")]
+    }
+
+    private fun loadSymbols(context: Context): Map<String, Int> {
+        val xmlId = context.resources.getIdentifier("exact_shortcut_symbols", "xml", context.packageName)
+        if (xmlId == 0) return emptyMap()
+        val out = HashMap<String, Int>()
+        runCatching {
+            val parser = context.resources.getXml(xmlId)
+            try {
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    if (event == XmlPullParser.START_TAG && parser.name == "symbol") {
+                        val name = parser.getAttributeValue(null, "name")
+                        val drawable = parser.getAttributeResourceValue(null, "drawable", 0)
+                        if (!name.isNullOrEmpty() && drawable != 0) out[name] = drawable
+                    }
+                    event = parser.next()
+                }
+            } finally {
+                parser.close()
+            }
+        }
+        return out
+    }
 }

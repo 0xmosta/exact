@@ -237,6 +237,23 @@ macro_rules! canvas_jni_extensions {
             }
         }
 
+        /// The regular file an `app:/data|cache|tmp/…` path names, opened for
+        /// reading through no symbolic link and strictly within the app's
+        /// declared `fs.read` grants (`picker::open_granted`), or -1.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_appGrantedDescriptor(
+            env: *mut JNIEnv,
+            _class: jclass,
+            path: jstring,
+        ) -> jint {
+            use std::os::fd::IntoRawFd;
+            let path = $crate::canvas::field::text(env, path);
+            match $crate::picker::open_granted(&path) {
+                Some(file) => file.into_raw_fd(),
+                None => -1,
+            }
+        }
+
         /// The reader's file `source` renamed to the `app:/` path `path`,
         /// reached through no symbolic link (`picker::publish`): whether it
         /// was.

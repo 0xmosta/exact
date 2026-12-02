@@ -302,6 +302,7 @@ class SignInModule(context: ExtensionContext) : ExactExtension(context) {
         if (context.credentials.ended) return reply(failure("AbortError", "the session ended"))
         if (!settings.edit().putLong("signOut", generation + 1).putBoolean("requireUI", true).commit())
             return reply(failure("IdentityCredentialError", "could not persist the requirement for interactive sign-in"))
+        dev.exact.canvas.Activities.onSignOut(context.application)
         val signal = CancellationSignal().also { signals[it] = Pending(cause.request, reply) }
         fun finish(answer: JSONObject) { signals.remove(signal)?.reply?.invoke(answer) }
         try {

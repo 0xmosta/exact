@@ -327,6 +327,7 @@ impl<D: DataSource> Host<D> {
         // is configured and whether or not anything was picked (D7).
         crate::picker::know_roots(data.app_id());
         let (app_id, grants) = (data.app_id(), data.grants());
+        crate::picker::set_read_grants(grants);
         // A named drive's secrets; a carried reload keeps memory and skips disk.
         let (mut store_snapshot, unread_kept) = store_read(app_id, grants, carried.is_some())
             .map_err(|e| HostError::Layout(format!("{e:?}")))?;

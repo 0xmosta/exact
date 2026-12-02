@@ -425,6 +425,11 @@ object Native {
         appDescriptor(path).takeIf { it >= 0 }?.let(android.os.ParcelFileDescriptor::adoptFd)
     /** [openApp]'s descriptor for the caller to adopt, or -1. */
     @JvmStatic external fun appDescriptor(path: String): Int
+    /** Open an `app:/` regular file strictly within the active app's declared `fs.read` grants (`picker::open_granted`). */
+    @JvmStatic fun openAppGranted(path: String): android.os.ParcelFileDescriptor? =
+        appGrantedDescriptor(path).takeIf { it >= 0 }?.let(android.os.ParcelFileDescriptor::adoptFd)
+    /** [openAppGranted]'s descriptor for the caller to adopt, or -1. */
+    @JvmStatic external fun appGrantedDescriptor(path: String): Int
     /** The reader's regular file [source] renamed to the `app:/` path [path], its missing directories made, each
      * directory reached through no symbolic link and a link found at [path] refused: whether [source] is now the file
      * at [path]. [source] is on the same file system. */

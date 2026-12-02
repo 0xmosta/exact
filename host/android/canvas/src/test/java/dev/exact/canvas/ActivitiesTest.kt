@@ -44,6 +44,10 @@ class ActivitiesTest {
                 openAppCalls += uri
                 return null
             }
+            @JvmStatic @Implementation fun openAppGranted(uri: String): ParcelFileDescriptor? {
+                openAppCalls += uri
+                return null
+            }
         }
     }
 
@@ -508,25 +512,46 @@ class ActivitiesTest {
             )))
             assertEquals("Order Placed", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
-            // Missing activities/<kind>.schema.json MUST fail closed (never accept unvalidated push state).
+            // Missing activities/<kind>.schema.json at start MUST fail closed (never accept unvalidated push state).
             val schemaFile = File(root, "activities/remote.schema.json")
             val savedSchema = schemaFile.readText()
             schemaFile.delete()
+            val unpinnedId = send(
+                "startActivity",
+                "remote",
+                JSONObject().put("title", "No Schema Start").put("detail", "Wait").put("icon", JSONObject.NULL),
+            ).getJSONObject("body").getString("id")
+            val unpinnedToken = tokenFor(unpinnedId)
             assertTrue(Activities.handlePush(context, mapOf(
-                "exact_activity" to "update", "id" to remoteId, "token" to token, "shape" to digest,
+                "exact_activity" to "update", "id" to unpinnedId, "token" to unpinnedToken, "shape" to digest,
                 "state" to """{"title":"Missing Schema","detail":"Bad","icon":null}""",
             )))
-            assertEquals("Order Placed", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("No Schema Start", posts(unpinnedId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            send(
+                "endActivity",
+                unpinnedId,
+                JSONObject().put("title", "Done").put("detail", JSONObject.NULL).put("icon", JSONObject.NULL),
+                "immediate",
+            )
             schemaFile.writeText(savedSchema)
 
-            // Remote FCM push MUST NOT open app:/ storage for largeIcon.
+            // Remote FCM push MUST NOT open app:/ storage AND must strip app:/ largeIcon from persisted state!
             Host.openAppCalls.clear()
             assertTrue(Activities.handlePush(context, mapOf(
                 "exact_activity" to "update", "id" to remoteId, "token" to token, "shape" to digest, "seq" to "5",
                 "state" to """{"title":"Courier En Route","detail":"2 min","icon":"app:/data/secret.png"}""",
             )))
             assertEquals("Courier En Route", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
-            assertTrue("remote FCM push must never call Native.openApp for app:/ largeIcon", Host.openAppCalls.isEmpty())
+            assertTrue("remote FCM push must never open app:/ largeIcon", Host.openAppCalls.isEmpty())
+            val savedAfterRemote = JSONObject(context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).getString(remoteId, null)!!)
+            assertTrue("remote app:/ largeIcon must be stripped before saving state", savedAfterRemote.isNull("icon"))
+
+            // Unsequenced push after a sequenced update (seq=5) MUST be refused.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to remoteId, "token" to token, "shape" to digest,
+                "state" to """{"title":"Unsequenced Overwrite","detail":"Bad","icon":null}""",
+            )))
+            assertEquals("Courier En Route", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
             // Out-of-order delayed push (seq <= 5) is dropped; seq=6 succeeds.
             assertTrue(Activities.handlePush(context, mapOf(
@@ -541,6 +566,15 @@ class ActivitiesTest {
             assertEquals("Arriving Now", posts(remoteId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
             // Background-thread FCM handoff updates on main thread cleanly (event-based wait, zero Thread.sleep).
+            // Unsequenced end after seq=6 must also be refused.
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "end",
+                "id" to remoteId,
+                "token" to token,
+                "policy" to "immediate",
+            )))
+            assertFalse("unsequenced end after seq=6 must be refused", posts(remoteId).isEmpty())
+
             Exact.live = true
             Host.reports.clear()
             val executor = Executors.newSingleThreadExecutor()
@@ -552,6 +586,7 @@ class ActivitiesTest {
                         "exact_activity" to "end",
                         "id" to remoteId,
                         "token" to token,
+                        "seq" to "7",
                         "policy" to "immediate",
                     ))
                 }
@@ -599,7 +634,7 @@ class ActivitiesTest {
         File(otaB, "activities/remote.schema.json").writeText(
             """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"gate":{"type":"string"}},"required":["title","detail","gate"],"additionalProperties":false}""",
         )
-        File(updateDir, "record.json").writeText("""{"selected":"ota_gen_a"}""")
+        File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_gen_a"}""")
         Host.assetRootOverride = otaA.path
         AssetRoot.recordActiveRoot(context, otaA.path)
 
@@ -608,12 +643,13 @@ class ActivitiesTest {
             val id = send("startActivity", "remote", JSONObject().put("title", "Gen A Start").put("detail", "Step 1")).getJSONObject("body").getString("id")
             val token = tokenFor(id)
 
-            // 2. Install Generation B (adds required `gate` field); process switches to B.
-            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_b","lastGood":"ota_gen_a"}""")
+            // 2. Install Generation B (adds required `gate` field); process switches to B AND GC deletes A!
+            File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_gen_b","lastGood":"ota_gen_a"}""")
             Host.assetRootOverride = otaB.path
             AssetRoot.recordActiveRoot(context, otaB.path)
+            otaA.parentFile!!.deleteRecursively()
 
-            // 3. Update carrying A's digest and valid A state (no `gate`) MUST succeed against pinned Generation A's schema!
+            // 3. Update carrying A's digest and valid A state (no `gate`) MUST still succeed via pinned schema snapshot even after GC removed A!
             assertTrue(Activities.handlePush(context, mapOf(
                 "exact_activity" to "update",
                 "id" to id,
@@ -622,6 +658,14 @@ class ActivitiesTest {
                 "state" to """{"title":"Gen A Update","detail":"Step 2"}""",
             )))
             assertEquals("Gen A Update", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // 3b. A record.json without integer codec==2 selects APK entry zero in cold process (matching Rust record.rs:96).
+            Host.assetRootOverride = null
+            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_b"}""")
+            assertSame(AssetRoot.ResolvedRoot.Apk, AssetRoot.resolveRoot(context, presenterLive = false))
+            File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_gen_b"}""")
+            assertTrue(AssetRoot.resolveRoot(context, presenterLive = false) is AssetRoot.ResolvedRoot.Ota)
+            Host.assetRootOverride = otaB.path
 
             // 4. Update carrying B's digest for the A-pinned notification is refused cleanly.
             assertTrue(Activities.handlePush(context, mapOf(
@@ -647,6 +691,71 @@ class ActivitiesTest {
             assertTrue(posts(id).isEmpty())
         } finally {
             File(context.noBackupFilesDir, "exact").deleteRecursively()
+        }
+    }
+
+    @Test fun privateTickerSuppressedSignOutCancelsAndRevokesTapsAndRequiredListRejectsNull() {
+        Activities.rows = mapOf(
+            "priv" to Activities.Row(
+                kind = "priv", channel = "trips", title = "title", text = "detail",
+                url = "url", metrics = "metrics", visibility = "private", push = true,
+            ),
+            "pub" to Activities.Row(
+                kind = "pub", channel = "trips", title = "title", text = "detail",
+                visibility = "public", push = true,
+            ),
+        )
+        AssetRoot.prepare(context)
+        val root = AssetRoot.of(context)
+        val digest = "f".repeat(64)
+        File(root, "plans").mkdirs(); File(root, "activities").mkdirs()
+        File(root, "plans/activities.json").writeText("""[{"kind":"priv","shape":"$digest"},{"kind":"pub","shape":"$digest"}]""")
+        File(root, "activities/priv.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"url":{"type":"string"},"metrics":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"value":{"type":"string"}},"required":["label","value"]}}},"required":["title","detail","url","metrics"],"additionalProperties":false}""",
+        )
+        File(root, "activities/pub.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
+        )
+        try {
+            // Required non-null metrics list must reject null locally.
+            val bad = send("startActivity", "priv", JSONObject().put("title", "T").put("detail", "D").put("url", "/a").put("metrics", JSONObject.NULL))
+            assertEquals(400, bad.getInt("status"))
+
+            // Private activity suppresses tickerText on alert; public activity sets it.
+            val privId = send("startActivity", "priv", JSONObject().put("title", "Order").put("detail", "Sec").put("url", "/orders/9").put("metrics", JSONArray())).getJSONObject("body").getString("id")
+            val privToken = tokenFor(privId)
+            val tapIntentCopy = android.content.Intent(shadowOf(posts(privId).single { !it.summary() }.notification.contentIntent).savedIntent)
+            assertTrue("active same-account tap is accepted", Activities.acceptTap(context, android.content.Intent(tapIntentCopy)))
+
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to privId, "token" to privToken, "shape" to digest,
+                "alert" to "Sensitive OTP 4242",
+                "state" to """{"title":"Order","detail":"Updated","url":"/orders/9","metrics":[]}""",
+            )))
+            assertNull("private activity must never expose alert in tickerText", posts(privId).single { !it.summary() }.notification.tickerText)
+
+            val pubId = send("startActivity", "pub", JSONObject().put("title", "Game").put("detail", "1-0")).getJSONObject("body").getString("id")
+            val pubToken = tokenFor(pubId)
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to pubId, "token" to pubToken, "shape" to digest,
+                "alert" to "Goal!",
+                "state" to """{"title":"Game","detail":"2-0"}""",
+            )))
+            assertEquals("Goal!", posts(pubId).single { !it.summary() }.notification.tickerText?.toString())
+
+            // Instance-less dismiss intent must be ignored (pre-1.0 rule).
+            Activities.DismissReceiver().onReceive(context, android.content.Intent("dev.exact.activity.DISMISS").putExtra("dev.exact.activity.id", privId))
+            assertEquals("instance-less dismiss must not cancel live activity", 2, posts(privId).size)
+
+            // Sign-out cancels all active activities, invalidates prior tap intent, and rejects prior tokens.
+            Activities.onSignOut(context)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("sign-out cancels all activities", posts(privId).isEmpty() && posts(pubId).isEmpty())
+            assertFalse("prior-account tap intent must be rejected after sign-out", Activities.acceptTap(context, android.content.Intent(tapIntentCopy)))
+        } finally {
+            File(root, "plans/activities.json").delete()
+            File(root, "activities/priv.schema.json").delete()
+            File(root, "activities/pub.schema.json").delete()
         }
     }
 

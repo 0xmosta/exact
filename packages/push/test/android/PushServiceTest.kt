@@ -235,7 +235,7 @@ class PushServiceTest {
             val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (!delivery.isDone && System.nanoTime() < limit) {
                 main.idle()
-                Thread.sleep(10)
+                Thread.yield()
             }
             delivery.get(5, TimeUnit.SECONDS)
             main.idle()
@@ -259,7 +259,7 @@ class PushServiceTest {
             val wakeLimit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (Session.wakes.isEmpty() && !fallthrough.isDone && System.nanoTime() < wakeLimit) {
                 settle()
-                Thread.sleep(20)
+                Thread.yield()
             }
             assertEquals("start push must fall through to app headless push handler", 1, Session.wakes.size)
             completed(Session.wakes.single().getString("id"))

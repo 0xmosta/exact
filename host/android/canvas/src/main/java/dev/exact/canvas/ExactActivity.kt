@@ -255,8 +255,10 @@ open class ExactActivity : Activity() {
 
     /** The launching intent's URL (LLP 1133.023 D15 item 3): the activity is exported, so any app may start it with
      * one, which reaches only what the navigation root routes, as a link does. */
-    private fun launchUrl(): String? =
-        intent.data?.takeUnless { Shares.isShare(intent) || Auth.claims(this, it) }?.toString() ?: pushed(intent)
+    private fun launchUrl(): String? {
+        if (!Activities.acceptTap(this, intent)) return null
+        return intent.data?.takeUnless { Shares.isShare(intent) || Auth.claims(this, it) }?.toString() ?: pushed(intent)
+    }
 
     /** A URL or a share given to the running activity: its location, as a link's (LLP 1133.023 D15 item 3), or the
      * share's (LLP 1133.024 D5; `singleTask` brings this task forward for it). */
@@ -267,6 +269,7 @@ open class ExactActivity : Activity() {
     }
 
     private fun received(intent: android.content.Intent) {
+        if (!Activities.acceptTap(this, intent)) return
         if (Auth.receive(this, intent)) return
         if (Controls.receive(this, intent)) return
         if (Activations.receive(this, intent)) return

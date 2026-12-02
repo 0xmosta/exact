@@ -21,6 +21,9 @@ object AssetRoot {
     private const val PREFS = "exact.asset_root"
     private const val KEY_STAMP = "stamp"
     private const val KEY_ROOT = "root"
+    private const val KEY_APP_ID = "app_id"
+    /** Must match `exact_update::STORE_CODEC` (`update/src/lib.rs`). */
+    private const val STORE_CODEC = 2L
     private const val MAX_RECORD_BYTES = 256 * 1024L
     private val lock = Any()
     private val materializedTrees = HashSet<String>()
@@ -34,6 +37,21 @@ object AssetRoot {
 
     fun of(context: Context): File = otaRoot()?.let(::File) ?: defaultRoot(context)
 
+    /** Extract the store's `<appId>` from `<noBackupFilesDir>/exact/<appId>/update/entries/<entry>/assets`. */
+    private fun extractStoreAppId(context: Context, dir: File): String? {
+        val exactRoot = try { File(context.noBackupFilesDir, "exact").canonicalFile.toPath() } catch (_: IOException) { return null }
+        val target = try { dir.canonicalFile.toPath() } catch (_: IOException) { return null }
+        if (!target.startsWith(exactRoot)) return null
+        val rel = exactRoot.relativize(target)
+        // <appId>/update/entries/<entry>/assets
+        if (rel.nameCount != 5) return null
+        if (rel.getName(1).toString() != "update" || rel.getName(2).toString() != "entries" || rel.getName(4).toString() != "assets") {
+            return null
+        }
+        val appId = rel.getName(0).toString()
+        return appId.takeIf { it.isNotEmpty() && it != "." && it != ".." && !it.contains('/') && !it.contains('\\') }
+    }
+
     /**
      * Persist the running blessed generation's OTA asset root (or clear it when on entry zero), keyed to this APK's
      * install stamp, so cold background processes such as direct FCM Live Update pushes can resolve the active OTA
@@ -43,15 +61,22 @@ object AssetRoot {
         val stamp = installStamp(context)
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val validated = overrideRoot?.let { verifiedOtaDir(context, File(it)) }
+        val appId = validated?.let { extractStoreAppId(context, it) }
         prefs.edit().apply {
             putString(KEY_STAMP, stamp)
-            if (validated != null) putString(KEY_ROOT, validated.path) else remove(KEY_ROOT)
+            if (validated != null) {
+                putString(KEY_ROOT, validated.path)
+                if (appId != null) putString(KEY_APP_ID, appId)
+            } else {
+                remove(KEY_ROOT)
+            }
         }.apply()
     }
 
     /**
      * Resolve the active generation's asset root. When the presenter is live in this process, [Native.assetRoot] is
-     * authoritative. In a cold process where the presenter has not booted, verifies on-disk `update/record.json`
+     * authoritative. In a cold process where the presenter has not booted, verifies the app's own
+     * `exact/<appId>/update/record.json` (requiring integer `codec == STORE_CODEC`, matching `update/src/store/record.rs`)
      * against the last blessed OTA root so an active signed update never silently falls back to APK assets.
      */
     internal fun resolveRoot(context: Context, presenterLive: Boolean): ResolvedRoot {
@@ -65,42 +90,55 @@ object AssetRoot {
         } else {
             return ResolvedRoot.Apk
         }
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val appId = prefs.getString(KEY_APP_ID, null)?.takeIf {
+            it.isNotEmpty() && it != "." && it != ".." && !it.contains('/') && !it.contains('\\')
+        } ?: app.packageName
+        val appDir = File(exactDir, appId)
+        val appPath = appDir.toPath()
+        if (!java.nio.file.Files.exists(appPath, LinkOption.NOFOLLOW_LINKS)) return ResolvedRoot.Apk
+        if (java.nio.file.Files.isSymbolicLink(appPath) || !java.nio.file.Files.isDirectory(appPath, LinkOption.NOFOLLOW_LINKS)) {
+            return ResolvedRoot.Unknown
+        }
+        val updateDir = File(appDir, "update")
+        val updatePath = updateDir.toPath()
+        if (!java.nio.file.Files.exists(updatePath, LinkOption.NOFOLLOW_LINKS)) return ResolvedRoot.Apk
+        if (!java.nio.file.Files.isDirectory(updatePath, LinkOption.NOFOLLOW_LINKS)) return ResolvedRoot.Unknown
+        val recordFile = File(updateDir, "record.json")
+        val recordPath = recordFile.toPath()
+        if (!java.nio.file.Files.exists(recordPath, LinkOption.NOFOLLOW_LINKS)) return ResolvedRoot.Apk
+        if (!Files.regular(recordFile) || recordFile.length() > MAX_RECORD_BYTES) return ResolvedRoot.Unknown
+        val record = runCatching { JSONObject(recordFile.readText(Charsets.UTF_8)) }.getOrNull()
+            ?: return ResolvedRoot.Unknown
+        // Match `update/src/store/record.rs:96`: only an exact integer `codec == STORE_CODEC` selects an OTA entry;
+        // records missing an integer codec (Fresh) or using another codec (Obsolete/Foreign) select entry zero.
+        val codecRaw = record.opt("codec")
+        val codec = when {
+            codecRaw is Int -> codecRaw.toLong()
+            codecRaw is Long -> codecRaw
+            else -> return ResolvedRoot.Apk
+        }
+        if (codec != STORE_CODEC) return ResolvedRoot.Apk
+
         val allowedOtaDirs = ArrayList<File>()
         var anySelected = false
         var anyLastGood = false
-        val children = exactDir.listFiles() ?: return ResolvedRoot.Unknown
-        for (appDir in children) {
-            val appPath = appDir.toPath()
-            if (java.nio.file.Files.isSymbolicLink(appPath)) return ResolvedRoot.Unknown
-            if (!java.nio.file.Files.isDirectory(appPath, LinkOption.NOFOLLOW_LINKS)) continue
-            val updateDir = File(appDir, "update")
-            val updatePath = updateDir.toPath()
-            if (!java.nio.file.Files.exists(updatePath, LinkOption.NOFOLLOW_LINKS)) continue
-            if (!java.nio.file.Files.isDirectory(updatePath, LinkOption.NOFOLLOW_LINKS)) return ResolvedRoot.Unknown
-            val recordFile = File(updateDir, "record.json")
-            val recordPath = recordFile.toPath()
-            if (!java.nio.file.Files.exists(recordPath, LinkOption.NOFOLLOW_LINKS)) continue
-            if (!Files.regular(recordFile) || recordFile.length() > MAX_RECORD_BYTES) return ResolvedRoot.Unknown
-            val record = runCatching { JSONObject(recordFile.readText(Charsets.UTF_8)) }.getOrNull()
+        if (record.has("selected") && !record.isNull("selected")) {
+            anySelected = true
+            val selected = record.optString("selected", "")
+            if (!isSafeEntryId(selected)) return ResolvedRoot.Unknown
+            val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), selected), "assets"))
                 ?: return ResolvedRoot.Unknown
-            if (record.has("selected") && !record.isNull("selected")) {
-                anySelected = true
-                val selected = record.optString("selected", "")
-                if (!isSafeEntryId(selected)) return ResolvedRoot.Unknown
-                val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), selected), "assets"))
-                    ?: return ResolvedRoot.Unknown
-                allowedOtaDirs.add(assetsDir)
-            }
-            if (record.has("lastGood") && !record.isNull("lastGood")) {
-                anyLastGood = true
-                val lastGood = record.optString("lastGood", "")
-                if (!isSafeEntryId(lastGood)) return ResolvedRoot.Unknown
-                val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), lastGood), "assets"))
-                if (assetsDir != null) allowedOtaDirs.add(assetsDir)
-            }
+            allowedOtaDirs.add(assetsDir)
+        }
+        if (record.has("lastGood") && !record.isNull("lastGood")) {
+            anyLastGood = true
+            val lastGood = record.optString("lastGood", "")
+            if (!isSafeEntryId(lastGood)) return ResolvedRoot.Unknown
+            val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), lastGood), "assets"))
+            if (assetsDir != null) allowedOtaDirs.add(assetsDir)
         }
         if (!anySelected) return ResolvedRoot.Apk
-        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(KEY_STAMP, null) != installStamp(app)) return ResolvedRoot.Unknown
         val recorded = prefs.getString(KEY_ROOT, null)?.takeIf { it.isNotEmpty() }
         if (recorded == null) {

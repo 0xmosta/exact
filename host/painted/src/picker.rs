@@ -54,6 +54,20 @@ fn base_from(value: Option<OsString>, home: Option<OsString>, fallback: &str) ->
 
 /// `app:/data`, `app:/cache`, `app:/tmp`, once storage is configured.
 static ROOTS: Mutex<Option<[PathBuf; 3]>> = Mutex::new(None);
+/// The active app's declared storage grants (used by `open_granted` to enforce
+/// effective `fs.read` grants for reader-side reads like Live Update images).
+static READ_GRANTS: Mutex<Option<ibex2::grant::GrantSet>> = Mutex::new(None);
+
+/// Record the active app's declared grants so reader-side `app:/` image reads
+/// enforce the app's effective `fs.read` ceiling instead of widening to all roots.
+pub fn set_read_grants(grants: &str) {
+    let parsed = parse_read_grants(grants);
+    *READ_GRANTS.lock().unwrap_or_else(|e| e.into_inner()) = parsed;
+}
+
+fn parse_read_grants(grants: &str) -> Option<ibex2::grant::GrantSet> {
+    ibex2::grant::GrantSet::parse(&exact_runner::io_grants(grants)).ok()
+}
 
 /// Record the app's directories, and empty `app:/tmp/picked/` and
 /// `app:/tmp/shared/` ([`empty_landings`]). On Linux and Windows their handles
@@ -507,6 +521,29 @@ impl AppFiles {
 pub fn open_known(path: &str) -> Option<std::fs::File> {
     let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     open_from(path, || roots)
+}
+
+/// Open an `app:/` regular file through no symbolic link strictly within the
+/// active app's declared `fs.read` grants (`set_read_grants`). Fails closed
+/// when roots or grants are unset or do not allow reading `path`.
+pub fn open_granted(path: &str) -> Option<std::fs::File> {
+    let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let grants = READ_GRANTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()?;
+    open_granted_with(path, roots, &grants)
+}
+
+fn open_granted_with(
+    path: &str,
+    roots: [PathBuf; 3],
+    grants: &ibex2::grant::GrantSet,
+) -> Option<std::fs::File> {
+    let parsed = exact_runner::storage::parse_app_path(path).ok()?;
+    let root = roots.into_iter().nth(parsed.root().index())?;
+    let directories = ibex2::stdlib::app_fs::AppDirectories::new(&root, &root, &root).ok()?;
+    directories.open_file(grants, path).ok()
 }
 
 /// The host's regular file `source`, outside the app's directories, renamed
@@ -1393,4 +1430,40 @@ fn failed_copy_removes_its_partial_destination() {
     let left = target.exists();
     let _ = std::fs::remove_file(target);
     assert!(!left, "a failed copy left its partial destination");
+}
+
+#[test]
+fn open_granted_enforces_effective_fs_read_grants() {
+    use std::io::Read;
+    let base = std::env::temp_dir().join(format!("exact-open-granted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let data = base.join("data");
+    let cache = base.join("cache");
+    let tmp = base.join("tmp");
+    for d in [&data, &cache, &tmp] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(data.join("allowed.png"), b"ok").unwrap();
+    std::fs::write(cache.join("denied.png"), b"no").unwrap();
+    let roots = [data, cache, tmp];
+
+    // Exact surface/device grants mixed with fs.read must still parse via io_grants.
+    let grants = parse_read_grants("surface.read notifications\ndoc.keep\nfs.read app:/data")
+        .expect("mixed grants must parse");
+    let mut got = Vec::new();
+    open_granted_with("app:/data/allowed.png", roots.clone(), &grants)
+        .expect("granted root must open")
+        .read_to_end(&mut got)
+        .unwrap();
+    assert_eq!(got, b"ok");
+    assert!(
+        open_granted_with("app:/cache/denied.png", roots.clone(), &grants).is_none(),
+        "ungranted root must be refused"
+    );
+
+    // Empty grants fail closed on every root.
+    let empty = parse_read_grants("").expect("empty grants must parse");
+    assert!(open_granted_with("app:/data/allowed.png", roots, &empty).is_none());
+
+    let _ = std::fs::remove_dir_all(&base);
 }

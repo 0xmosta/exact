@@ -271,7 +271,12 @@ function androidPermissionGrant(permission, appDir) {
 /** The Android backup rule domains (`<exclude domain="…" path="…" />`, LLP 1133.010 D6). */
 export const BACKUP_DOMAINS = new Set(['root', 'file', 'database', 'sharedpref', 'external']);
 const FQCN = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/;
-const BUILTIN_BACKUP_EXCLUDE = { domain: 'file', path: 'exact-presence/' };
+const BUILTIN_BACKUP_EXCLUDES = [
+  { domain: 'file', path: 'exact-presence/' },
+  { domain: 'sharedpref', path: 'exact.activities.meta.xml' },
+];
+const isBuiltinBackupExclude = ({ domain, path }) =>
+  BUILTIN_BACKUP_EXCLUDES.some(b => b.domain === domain && b.path === path);
 const PROTECTED_PROVIDERS = new Set(['androidx.startup.InitializationProvider']);
 
 /** Validate `backupExclude` entries (LLP 1133.010 D6): allowed Android backup domains and safe relative paths. */
@@ -300,14 +305,14 @@ export function backupExcludeProblems(list, source = 'app.json host.android.back
   return problems;
 }
 
-/** Deduplicated backup exclusions from the app and bound packages, sorted deterministically (exact-presence/ stays built in). */
+/** Deduplicated backup exclusions from the app and bound packages, sorted deterministically (built-ins stay excluded). */
 export function fragmentBackupExcludes(bound, appExcludes = []) {
   const problems = backupExcludeProblems(appExcludes);
   if (problems.length) throw new Error(problems.join('\n'));
   const seen = new Map();
   const add = (list) => {
     for (const { domain, path } of list) {
-      if (domain === BUILTIN_BACKUP_EXCLUDE.domain && path === BUILTIN_BACKUP_EXCLUDE.path) continue;
+      if (isBuiltinBackupExclude({ domain, path })) continue;
       seen.set(`${domain}\0${path}`, { domain, path });
     }
   };
@@ -321,9 +326,9 @@ export function fragmentBackupExcludes(bound, appExcludes = []) {
   return [...seen.values()].sort((a, b) => a.domain.localeCompare(b.domain) || a.path.localeCompare(b.path));
 }
 
-/** Exact's backup XML files (`exact_backup.xml` and `exact_data_extraction.xml`), always keeping `file/exact-presence/` first. */
+/** Exact's backup XML files (`exact_backup.xml` and `exact_data_extraction.xml`), keeping built-in exclusions first. */
 export function backupRulesXml(excludes = []) {
-  const entries = [BUILTIN_BACKUP_EXCLUDE, ...excludes.filter(e => !(e.domain === BUILTIN_BACKUP_EXCLUDE.domain && e.path === BUILTIN_BACKUP_EXCLUDE.path))];
+  const entries = [...BUILTIN_BACKUP_EXCLUDES, ...excludes.filter(e => !isBuiltinBackupExclude(e))];
   const lines = (indent) => entries.map(({ domain, path }) => `${indent}<exclude domain="${domain}" path="${path}" />`).join('\n');
   return {
     backup: `<?xml version="1.0" encoding="utf-8"?>\n<full-backup-content>\n${lines('    ')}\n</full-backup-content>\n`,
@@ -376,7 +381,7 @@ export function androidHostProblems(android, appDir) {
 
 /** Native source comparisons use the app's declarations. The installed names come from Gradle's merge. */
 export function androidHostMetadata({ permissions = [], backupExclude = [], removeProviders = [], callbacks = [], mavenRepositories = [], ...host } = {}) {
-  const excludes = [...new Map(backupExclude.filter(e => !(e?.domain === BUILTIN_BACKUP_EXCLUDE.domain && e?.path === BUILTIN_BACKUP_EXCLUDE.path))
+  const excludes = [...new Map(backupExclude.filter(e => !isBuiltinBackupExclude(e))
     .map(e => [`${e.domain}\0${e.path}`, { domain: e.domain, path: e.path }])).values()]
     .sort((a, b) => a.domain.localeCompare(b.domain) || a.path.localeCompare(b.path));
   const sortedCallbacks = [...callbacks]
