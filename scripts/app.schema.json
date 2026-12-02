@@ -1122,6 +1122,19 @@
               "type": "array",
               "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$" }
             },
+            "callbacks": {
+              "description": "Closed allow-list of SDK-mandated explicit-component Android callbacks for modules/android (LLP 1133.030 D9, #2828): each entry pairs a role (`wechat-entry` → `${applicationId}.wxapi.WXEntryActivity`, `wechat-pay` → `${applicationId}.wxapi.WXPayEntryActivity`) with the Kotlin Activity class name.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["role", "class"],
+                "additionalProperties": false,
+                "properties": {
+                  "role": { "enum": ["wechat-entry", "wechat-pay"] },
+                  "class": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$" }
+                }
+              }
+            },
             "certificates": {
               "description": "The SHA-256 fingerprints of every certificate that signs the app (the debug key, the upload key, Play App Signing's), as `AB:CD:…`: the origin's `/.well-known/assetlinks.json` lets each use the app's passkeys (LLP 1133.011 D6).",
               "type": "array",

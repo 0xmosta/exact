@@ -717,37 +717,50 @@ abstract class CheckCarManifest : DefaultTask() {
         }
         fun org.w3c.dom.Element.children() = (0 until childNodes.length).mapNotNull { childNodes.item(it) as? org.w3c.dom.Element }
         if (approvedFragment.isPresent) {
-            // Compare every tools:node="replace" entry (carAppService, package-private activities)
-            // with the shape the package allow-list emitted so no AAR widens it during manifest merge.
+            // Compare every tools:node="replace" entry (carAppService, package-private activities,
+            // explicit-component SDK callbacks) with the shape the allow-list emitted so no AAR widens it during manifest merge.
             val tools = "http://schemas.android.com/tools"
             val fragment = "<manifest xmlns:android=\"$ns\" xmlns:tools=\"$tools\">" + approvedFragment.get().asFile.readText() + "</manifest>"
             val approved = factory.newDocumentBuilder().parse(fragment.byteInputStream())
+            fun resolvePlaceholders(value: String): String = value.replace("\${applicationId}", appId)
             fun shape(node: org.w3c.dom.Element): List<Any> {
                 val attributes = (0 until node.attributes.length).map { node.attributes.item(it) }.filter { it.namespaceURI == ns }
-                return listOf(node.tagName, attributes.associate { it.localName to if (it.localName == "name") canonicalName(it.nodeValue) else it.nodeValue }, node.children().map(::shape))
+                return listOf(node.tagName, attributes.associate {
+                    val resolved = resolvePlaceholders(it.nodeValue)
+                    it.localName to if (it.localName == "name" || it.localName == "targetActivity") canonicalName(resolved) else resolved
+                }, node.children().map(::shape))
             }
+            val callbackNames = setOf("$appId.wxapi.WXEntryActivity", "$appId.wxapi.WXPayEntryActivity")
             val privateActivities = mutableSetOf<String>()
+            val approvedCallbackAliases = mutableSetOf<Pair<String, String>>()
             val reservedThemes = mutableSetOf<String>()
             for (entry in approved.getElementsByTagName("*").elements()) {
                 when (entry.getAttributeNS(tools, "node")) {
                     "replace" -> {
-                        val expectedName = canonicalName(entry.name())
+                        val expectedName = canonicalName(resolvePlaceholders(entry.name()))
                         val installed = app.children().singleOrNull { it.tagName == entry.tagName && canonicalName(it.name()) == expectedName }
                         require(installed != null && shape(installed) == shape(entry)) { "Merged ${entry.name()} differs from the approved manifest entry" }
-                        if (entry.tagName == "activity" && entry.getAttributeNS(ns, "exported") == "false") {
-                            privateActivities.add(expectedName)
+                        if (entry.tagName == "activity") {
+                            if (entry.getAttributeNS(ns, "exported") == "false") privateActivities.add(expectedName)
                             val theme = entry.getAttributeNS(ns, "theme")
                             if (theme.startsWith("@style/")) reservedThemes.add(theme.removePrefix("@style/"))
+                        } else if (entry.tagName == "activity-alias" && expectedName in callbackNames) {
+                            val target = canonicalName(resolvePlaceholders(entry.getAttributeNS(ns, "targetActivity")))
+                            approvedCallbackAliases.add(expectedName to target)
                         }
                     }
                     "remove" -> if (entry.tagName == "provider" || (expected.isNotEmpty() && entry.name().startsWith("androidx.car.app."))) {
                         val authority = entry.getAttributeNS(ns, "authorities")
-                        val removedName = canonicalName(entry.name())
+                        val removedName = canonicalName(resolvePlaceholders(entry.name()))
                         require(doc.getElementsByTagName(entry.tagName).elements().none {
                             canonicalName(it.name()) == removedName || authority.isNotEmpty() && it.getAttributeNS(ns, "authorities") == authority
                         }) { "Merged manifest retained removed ${entry.tagName} ${entry.name()}" }
                     }
                 }
+            }
+            for (cb in callbackNames) {
+                val matches = app.children().filter { (it.tagName == "activity" || it.tagName == "activity-alias") && canonicalName(it.name()) == cb }
+                require(matches.size <= 1) { "Merged manifest contains multiple declarations for callback $cb" }
             }
             if (privateActivities.isNotEmpty()) {
                 for (alias in app.children().filter { it.tagName == "activity-alias" }) {
@@ -756,7 +769,8 @@ abstract class CheckCarManifest : DefaultTask() {
                         "Merged activity-alias ${alias.name()} must use a literal android:targetActivity when package-private activities are present"
                     }
                     val target = canonicalName(rawTarget)
-                    require(target !in privateActivities) {
+                    val aliasName = canonicalName(alias.name())
+                    require(target !in privateActivities || (aliasName to target) in approvedCallbackAliases) {
                         "Merged activity-alias ${alias.name()} cannot target package-private activity $target"
                     }
                 }

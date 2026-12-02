@@ -131,7 +131,9 @@ export const withVendorReach = (rows, manifest) => rows && [...rows, ...['ios', 
 ...(manifest.host?.android?.backupExclude?.length ? [{
   grant: 'Android backup exclusions', purpose: null, enforced: 'declared by app.json host.android.backupExclude (exact-presence/ stays excluded)' }] : []),
 ...(manifest.host?.android?.removeProviders?.length ? [{
-  grant: `Android removed providers (${manifest.host.android.removeProviders.join(', ')})`, purpose: null, enforced: 'declared by app.json host.android.removeProviders' }] : [])];
+  grant: `Android removed providers (${manifest.host.android.removeProviders.join(', ')})`, purpose: null, enforced: 'declared by app.json host.android.removeProviders' }] : []),
+...(manifest.host?.android?.callbacks?.length ? [{
+  grant: `Android callbacks (${manifest.host.android.callbacks.map(c => c.role).join(', ')})`, purpose: null, enforced: 'closed explicit-component allow-list (app.json host.android.callbacks)' }] : [])];
 
 export function installData(manifest, build = {}) {
   const errors = installProblems(manifest);

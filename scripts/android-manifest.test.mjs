@@ -998,3 +998,95 @@ writeFileSync(resolve(out, 'app.module.json'), JSON.stringify({ appId: 'com.exam
     rmSync(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+test('WeChat query and explicit-component SDK callbacks follow LLP 1133.030 D9 allow-list', async () => {
+  const { manifestFragment, androidHostProblems, androidHostMetadata, callbackProblems } = await import('./android-manifest.mjs');
+
+  // 1. com.tencent.mm query is admitted in both host.android.queries and package manifest.queries; unlisted packages remain refused.
+  const appQueryXml = manifestFragment([], { appQueries: [{ package: 'com.tencent.mm' }] });
+  assert.ok(appQueryXml.includes('<package android:name="com.tencent.mm" />'));
+  const pkgQueryXml = manifestFragment([{
+    extension: 'wechat', className: 'com.example.wechat.WeChatModule',
+    manifest: { queries: [{ package: 'com.tencent.mm' }] },
+  }]);
+  assert.ok(pkgQueryXml.includes('<package android:name="com.tencent.mm" />'));
+  assert.throws(() => manifestFragment([], { appQueries: [{ package: 'com.example.unlisted' }] }), /not on the list/);
+
+  // 2. Direct concrete class at <applicationId>.wxapi.WXEntryActivity emits a single exported <activity> with fixed attributes.
+  const directXml = manifestFragment([], {
+    appQueries: [{ package: 'com.tencent.mm' }],
+    appCallbacks: [{ role: 'wechat-entry', class: 'com.example.app.wxapi.WXEntryActivity' }],
+    applicationId: 'com.example.app',
+  });
+  assert.ok(directXml.includes('<activity android:name="${applicationId}.wxapi.WXEntryActivity" android:exported="true" android:launchMode="singleTask" android:taskAffinity="${applicationId}" android:theme="@style/ExactTranslucent" android:excludeFromRecents="true" android:allowTaskReparenting="false" tools:node="replace" />'), directXml);
+  assert.ok(!directXml.includes('<activity-alias'), directXml);
+  assert.ok(!directXml.includes('exact.privacy_policy'), directXml);
+
+  // 3. Variant / different-package app class emits an unexported target <activity> plus an exported ${applicationId}-prefixed <activity-alias>.
+  const variantXml = manifestFragment([], {
+    appCallbacks: [{ role: 'wechat-entry', class: 'com.example.app.wxapi.WXEntryActivity' }],
+    applicationId: 'com.example.app.dev',
+  });
+  assert.ok(variantXml.includes('<activity android:name="com.example.app.wxapi.WXEntryActivity" android:exported="false" android:launchMode="singleTask" android:taskAffinity="${applicationId}" android:theme="@style/ExactTranslucent" android:excludeFromRecents="true" android:allowTaskReparenting="false" tools:node="replace" />'), variantXml);
+  assert.ok(variantXml.includes('<activity-alias android:name="${applicationId}.wxapi.WXEntryActivity" android:targetActivity="com.example.app.wxapi.WXEntryActivity" android:exported="true" tools:node="replace" />'), variantXml);
+
+  // 4. Bound package callback emits target in package namespace + ${applicationId} alias (both entry and pay roles).
+  const pkgXml = manifestFragment([{
+    extension: 'wechat', className: 'com.acme.wechat.WeChatModule',
+    manifest: {
+      queries: [{ package: 'com.tencent.mm' }],
+      callbacks: [
+        { role: 'wechat-entry', class: 'com.acme.wechat.WeChatEntryActivity' },
+        { role: 'wechat-pay', class: 'com.acme.wechat.WeChatPayEntryActivity' },
+      ],
+    },
+  }], { applicationId: 'com.example.app' });
+  assert.ok(pkgXml.includes('<activity android:name="com.acme.wechat.WeChatEntryActivity" android:exported="false"'), pkgXml);
+  assert.ok(pkgXml.includes('<activity-alias android:name="${applicationId}.wxapi.WXEntryActivity" android:targetActivity="com.acme.wechat.WeChatEntryActivity" android:exported="true" tools:node="replace" />'), pkgXml);
+  assert.ok(pkgXml.includes('<activity-alias android:name="${applicationId}.wxapi.WXPayEntryActivity" android:targetActivity="com.acme.wechat.WeChatPayEntryActivity" android:exported="true" tools:node="replace" />'), pkgXml);
+
+  // 5. Refusals: unknown role, extra/inherited keys, duplicate roles, namespace violations, reserved app classes, collisions.
+  assert.throws(() => manifestFragment([], { appCallbacks: [{ role: 'qq-entry', class: 'com.example.QqEntry' }] }), /not on the list/);
+  assert.throws(() => manifestFragment([], { appCallbacks: [{ role: 'wechat-entry', class: 'com.example.Entry', exported: true }] }), /"exported"/);
+  assert.throws(() => manifestFragment([], { appCallbacks: [{ role: 'wechat-entry', class: 'com.example.Entry', taskAffinity: 'other' }] }), /"taskAffinity"/);
+  assert.throws(() => manifestFragment([], { appCallbacks: [{ role: 'wechat-entry', class: 'dev.exact.app.Entry' }] }), /reserved class/);
+  assert.throws(() => manifestFragment([], { appCallbacks: [{ role: 'wechat-entry', class: 'androidx.core.Entry' }] }), /reserved class/);
+  assert.throws(() => manifestFragment([], { appCallbacks: 'bad' }), /not a list/);
+  const inherited = Object.assign(Object.create({ role: 'wechat-entry' }), { class: 'com.example.Entry' });
+  assert.ok(callbackProblems([inherited]).some(p => p.includes('not on the list')));
+  // Duplicate role across app and package or within one list.
+  assert.throws(() => manifestFragment([{
+    extension: 'wechat', className: 'com.acme.wechat.Module',
+    manifest: { callbacks: [{ role: 'wechat-entry', class: 'com.acme.wechat.Entry' }] },
+  }], { appCallbacks: [{ role: 'wechat-entry', class: 'com.example.app.Entry' }], applicationId: 'com.example.app' }), /already claimed/);
+  assert.throws(() => manifestFragment([], {
+    appCallbacks: [
+      { role: 'wechat-entry', class: 'com.example.A' },
+      { role: 'wechat-entry', class: 'com.example.B' },
+    ],
+  }), /twice/);
+  // Package class outside its own Kotlin package is refused (including subpackage and prefix lookalike).
+  for (const badClass of ['com.example.app.wxapi.WXEntryActivity', 'com.acme.wechat.sub.Entry', 'com.acme.wechat2.Entry']) {
+    assert.throws(() => manifestFragment([{
+      extension: 'wechat', className: 'com.acme.wechat.Module',
+      manifest: { callbacks: [{ role: 'wechat-entry', class: badClass }] },
+    }], { applicationId: 'com.example.app' }), /not a class in com\.acme\.wechat/);
+  }
+  // Collision with a package-private activity of the same name is refused.
+  assert.throws(() => manifestFragment([{
+    extension: 'wechat', className: 'com.acme.wechat.Module',
+    manifest: {
+      activities: [{ name: 'com.acme.wechat.Entry', private: true }],
+      callbacks: [{ role: 'wechat-entry', class: 'com.acme.wechat.Entry' }],
+    },
+  }], { applicationId: 'com.example.app' }), /twice/);
+
+  // 6. androidHostProblems & androidHostMetadata validate and canonicalize callbacks.
+  assert.equal(androidHostProblems({ callbacks: [{ role: 'wechat-entry', class: 'com.example.app.WeChatEntry' }] }).length, 0);
+  assert.ok(androidHostProblems({ callbacks: [{ role: 'unknown', class: 'com.example.app.Entry' }] }).length > 0);
+  assert.deepEqual(
+    androidHostMetadata({ callbacks: [{ role: 'wechat-pay', class: 'com.example.Pay' }, { role: 'wechat-entry', class: 'com.example.Entry' }] }),
+    androidHostMetadata({ callbacks: [{ role: 'wechat-entry', class: 'com.example.Entry' }, { role: 'wechat-pay', class: 'com.example.Pay' }] }),
+  );
+  assert.deepEqual(androidHostMetadata({ callbacks: [] }), {});
+});
