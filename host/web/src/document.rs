@@ -1100,8 +1100,12 @@ impl<S: Source> Walk<'_, '_, S> {
             let z = if z == "null" { z } else { format!("\"{z}\"") };
             attrs.push(("data-exact-paint".into(), Some(format!("[{flags},{z}]"))));
         }
-        // paint.js `paintFlush` marks a node that stacks by the host's policy alone.
-        if self.tables.is_some() && paint.own.policy {
+        // paint.js `paintFlush` marks a node that stacks by the host's policy alone; the node table may hold the
+        // mark too.
+        if self.tables.is_some()
+            && paint.own.policy
+            && !attrs.iter().any(|(name, _)| name == "data-exact-policy")
+        {
             attrs.push(("data-exact-policy".into(), None));
         }
         self.open(id, element, &attrs)?;

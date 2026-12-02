@@ -499,6 +499,22 @@ component App
     );
 }
 
+/// An element has a mark once when the node table and the document's own paint summary both give it.
+#[test]
+fn a_mark_the_node_table_and_the_document_both_give_is_written_once() {
+    let src = "component App\n  state items = [\"a\"]\n  view\n    list virtualized=true height=300\n      for item in items key=item\n        text item\n";
+    let host = host(src, Says(""), "/");
+    let tables = exact_web::document::NodeTables::parse(
+        br#"{"plan":"","sites":false,"media":{},"nodes":{"0":{"class":0,"attrs":[["data-exact-policy",""]]}}}"#,
+    )
+    .unwrap();
+    let root = exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+        .unwrap()
+        .root;
+    let list = &root[..root.find('>').unwrap()];
+    assert_eq!(list.matches("data-exact-policy").count(), 1, "{root}");
+}
+
 /// The root of `src`'s document as the JavaScript runtime's renderer writes it.
 fn javascript_root(src: &str) -> String {
     let host = host(src, Says(""), "/");
