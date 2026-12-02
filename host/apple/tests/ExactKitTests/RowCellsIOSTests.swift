@@ -110,6 +110,18 @@ final class RowCellsIOSTests: XCTestCase {
     private func lines(_ p: Presenter) -> RowLinesView? {
         p.views[2]?.container.subviews.compactMap { $0 as? RowLinesView }.first
     }
+    /// The opacity of `image`'s pixel at `point`, in points from its top left
+    private func alpha(_ image: UIImage, at point: CGPoint) -> UInt8 {
+        guard let cg = image.cgImage else { return 0 }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let (x, y) = (Int(point.x * image.scale), Int(point.y * image.scale))
+        pixel.withUnsafeMutableBytes { bytes in
+            let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(cg, in: CGRect(x: -x, y: y + 1 - cg.height, width: cg.width, height: cg.height))
+        }
+        return pixel[3]
+    }
     private func ground(_ p: Presenter) -> RowGroundView? {
         p.views[2]?.container.subviews.compactMap { $0 as? RowGroundView }.first
     }
@@ -254,6 +266,10 @@ final class RowCellsIOSTests: XCTestCase {
             ["op": "children", "id": 40, "ids": [41]], ["op": "children", "id": 1, "ids": [2, 40]],
             ["op": "frame", "id": 40, "x": 0.0, "y": 0.0, "w": 220.0, "h": 44.0],
             ["op": "frame", "id": 41, "x": 0.0, "y": 0.0, "w": 220.0, "h": 44.0],
+            // The row's disclosure chevron, as Contract marks one (LLP 1084.000), drawn as a red square
+            ["op": "create", "id": 42, "kind": "view", "props": ["rowDisclosure": "semantic"], "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "children", "id": 11, "ids": [21, 42]],
+            ["op": "frame", "id": 42, "x": 370.0, "y": 14.0, "w": 16.0, "h": 16.0],
         ]))
         let list = try XCTUnwrap(p.views[2]), row = try XCTUnwrap(p.views[11]), other = try XCTUnwrap(p.views[10])
         waitFor("a frame shows the row") { p.showed(row) }
@@ -276,6 +292,9 @@ final class RowCellsIOSTests: XCTestCase {
         let preview = try XCTUnwrap(context.lift(try XCTUnwrap(context.open)), "and morphs it into the menu's preview")
         let picture = try XCTUnwrap(preview.view.subviews.compactMap { $0 as? UIImageView }.first?.image)
         XCTAssertEqual(picture.size, row.bounds.size, "a picture of the row's own box")
+        let chevron = CGPoint(x: 378, y: 22)
+        XCTAssertEqual(alpha(picture, at: chevron), 0, "without its disclosure chevron")
+        XCTAssertEqual(alpha(try XCTUnwrap(ContextMenuHost.picture(of: row, in: nil)), at: chevron), 255, "which the row draws")
         XCTAssertEqual(preview.preferredContentSize, row.bounds.size)
         row.pressed = false
         XCTAssertNil(lifted.superview)

@@ -18,8 +18,9 @@
 //   morphs it into the menu's preview, a platter UIKit rounds as it goes.
 //   The collection view's preview is its cell scaled down, its part under a
 //   side's safe area as empty room past the content (folded iPhone Duo, iOS
-//   27.1); Exact's is a picture of the row's own box, taken as the finger
-//   lands, before UIKit's preview stands in for the row;
+//   27.1); Exact's is a picture of the row's own box without its
+//   disclosure chevron, taken as the finger lands, before UIKit's preview
+//   stands in for the row;
 // - a tapped row stays selected while the screen it pushed is up, and
 //   fades as the reader comes back, clocked by the pop's progress; with no
 //   transition to ride, it fades as a spring of 0.3 s (no bounce), and the

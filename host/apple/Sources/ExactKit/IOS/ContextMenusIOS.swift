@@ -464,7 +464,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         if let run, let container = LiftTarget.container(of: source), let lines = RunLines(run, in: source, over: container) {
             owner.runPreview = Self.runPreview(lines, of: source)
         }
-        if run == nil, presenter?.rowCells.liftCell(of: source) != nil { owner.rowPicture = Self.picture(of: source) }
+        if run == nil, presenter?.rowCells.liftCell(of: source) != nil { owner.rowPicture = Self.picture(of: source, in: presenter) }
         let configuration = UIContextMenuConfiguration(identifier: NSNumber(value: run?.id ?? source.id), previewProvider: { [weak self, weak owner] in
             guard let self, let owner else { return nil }
             return self.lift(owner)
