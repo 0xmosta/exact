@@ -227,15 +227,23 @@ final class IframeCaptureTests: XCTestCase {
         let handle = try mount(arm, seen, configuration: ["partition": "memory-pinch", "allowsMagnification": true], src: "\(baseURL)/target")
         defer { arm.destroy(handle) }
         spin { seen.records.contains { $0.event == "navigatesuccess" } }
+        #if os(macOS)
         pause(0.3)
         let web = current(arm, handle) as! WKWebView
-        #if os(macOS)
         web.setMagnification(1.5, centeredAt: .zero)
         // A pan, by the page's own scroll: WebKit on macOS moves the visual viewport with it.
         web.evaluateJavaScript("scrollBy(60, 40)") { _, _ in }
         #else
-        web.scrollView.setZoomScale(1.5, animated: false)
-        web.scrollView.setContentOffset(CGPoint(x: 90, y: 60), animated: false)
+        let web = current(arm, handle) as! WKWebView
+        // The load can end before WebKit gives the scroll view the page's zoom limits and size. Until
+        // then the limits are UIScrollView's default 1 to 1, which clamp a zoom away, and the page's
+        // arrival puts the offset back at the top.
+        let scroll = web.scrollView
+        waitFor("the page's zoom limits and size in the scroll view", facts: { "zoom \(scroll.minimumZoomScale) to \(scroll.maximumZoomScale), content \(scroll.contentSize)" }) {
+            scroll.maximumZoomScale >= 1.5 && scroll.contentSize.height > scroll.bounds.height
+        }
+        scroll.setZoomScale(1.5, animated: false)
+        scroll.setContentOffset(CGPoint(x: 90, y: 60), animated: false)
         #endif
         // WebKit hands the zoom and the offset to the page a few frames later, later still under
         // load (a fixed 0.8 s failed twice in full parallel runs): read until the page has both.
