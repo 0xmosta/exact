@@ -1,5 +1,7 @@
 // A non-finite argument refuses before the source is asked, including
-// inside containers and in a send. Finite signed zeros still cross.
+// inside containers and in a send. A queued send with a non-finite argument
+// is dropped at its turn and stops the advance (LLP 1092 D3).
+// Finite signed zeros still cross.
 shape Query
   values: option<number>[]
 
@@ -12,6 +14,7 @@ component App
   resource positive = loadZero(0) as shape string
   resource negative = loadZero(-0) as shape string
   mutation result as shape number
+  mutation queued as shape number queue
   action scalarArgument
     badScalar = true
   action nestedArgument
@@ -19,6 +22,13 @@ component App
   action sendArgument
     flipped = true
     send result = loadNumber(0 / 0)
+  action queuedLast
+    send queued = loadNumber(1)
+    send queued = loadNumber(0 / 0)
+  action queuedBetween
+    send queued = loadNumber(2)
+    send queued = loadNumber(0 / 0)
+    send queued = loadNumber(3)
   action flip
     flipped = not flipped
   view
@@ -28,6 +38,8 @@ component App
       button "scalar" press=scalarArgument testId="scalar"
       button "nested" press=nestedArgument testId="nested"
       button "send" press=sendArgument testId="send"
+      button "queued last" press=queuedLast testId="queued-last"
+      button "queued between" press=queuedBetween testId="queued-between"
       button "flip" press=flip testId="flip"
 
 test "non-finite arguments refuse and signed zeros cross"
@@ -43,5 +55,14 @@ test "non-finite arguments refuse and signed zeros cross"
   expect state flipped == true
   tap "missing"
   expect state flipped == true
+  tap "flip"
+  expect state flipped == false
+
+test "a queued non-finite send refuses at its turn"
+  tap "queued-last"
+  tap "flip"
+  expect state flipped == true
+  tap "queued-between"
+  clock +1
   tap "flip"
   expect state flipped == false

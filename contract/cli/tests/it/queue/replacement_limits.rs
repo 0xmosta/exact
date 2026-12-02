@@ -37,6 +37,50 @@ fn a_typed_replacement_with_an_oversized_shared_leaf_is_refused_promptly() {
     });
 }
 
+#[test]
+fn an_oversized_queue_operand_keeps_both_sends() {
+    let src = format!(
+        "shape Increment\n  delta: number\n  note: string\n\n{}",
+        APP.replace(
+            "  view\n",
+            concat!(
+                "  action countPair(earlier: Increment, later: Increment)\n",
+                "    send rec = save(\"first\")\n",
+                "    send rec = increment(earlier)\n",
+                "    send rec = increment(later)\n",
+                "  view\n",
+            ),
+        )
+    );
+    let too_long = exact_runner::vm::MAX_STRING + 1;
+    let oversized = Value::record(vec![Value::Number(1.0), Value::str(&"x".repeat(too_long))]);
+    let valid = Value::record(vec![Value::Number(1.0), Value::str("")]);
+    let mut r = boot_with(
+        &src,
+        Desk {
+            replace_queue_tail: true,
+            ..Desk::default()
+        },
+    );
+    let oversized_ask = format!("increment:1:{too_long}");
+    for (inputs, expected) in [
+        (
+            [&oversized, &valid],
+            [oversized_ask.as_str(), "increment:1:0"],
+        ),
+        ([&valid, &oversized], ["increment:1:0", &oversized_ask]),
+    ] {
+        r.act("countPair", inputs.into_iter().cloned().collect())
+            .unwrap();
+        r.advance(0.0).unwrap();
+        assert_eq!(
+            r.source::<Desk>().asks,
+            ["save:first", expected[0], expected[1]]
+        );
+        r.source::<Desk>().asks.clear();
+    }
+}
+
 fn check_replacement_deadline(run: impl FnOnce() + Send + 'static) {
     let (done, completed) = std::sync::mpsc::channel();
     let check = std::thread::spawn(move || {

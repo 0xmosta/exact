@@ -2,6 +2,7 @@
 //! one request in flight, each asked in a `next` commit of its own after
 //! the reply before it and its `then`.
 
+mod held_inputs;
 mod replacement_limits;
 
 use crate::source::{boxed, Read, Source};
@@ -550,50 +551,6 @@ fn a_wrong_type_replacement_preserves_both_sends_and_their_optimistic_writes() {
 }
 
 #[test]
-fn an_oversized_queue_operand_keeps_both_sends() {
-    let src = format!(
-        "shape Increment\n  delta: number\n  note: string\n\n{}",
-        APP.replace(
-            "  view\n",
-            concat!(
-                "  action countPair(earlier: Increment, later: Increment)\n",
-                "    send rec = save(\"first\")\n",
-                "    send rec = increment(earlier)\n",
-                "    send rec = increment(later)\n",
-                "  view\n",
-            ),
-        )
-    );
-    let too_long = exact_runner::vm::MAX_STRING + 1;
-    let oversized = Value::record(vec![Value::Number(1.0), Value::str(&"x".repeat(too_long))]);
-    let valid = Value::record(vec![Value::Number(1.0), Value::str("")]);
-    let mut r = boot_with(
-        &src,
-        Desk {
-            replace_queue_tail: true,
-            ..Desk::default()
-        },
-    );
-    let oversized_ask = format!("increment:1:{too_long}");
-    for (inputs, expected) in [
-        (
-            [&oversized, &valid],
-            [oversized_ask.as_str(), "increment:1:0"],
-        ),
-        ([&valid, &oversized], ["increment:1:0", &oversized_ask]),
-    ] {
-        r.act("countPair", inputs.into_iter().cloned().collect())
-            .unwrap();
-        r.advance(0.0).unwrap();
-        assert_eq!(
-            r.source::<Desk>().asks,
-            ["save:first", expected[0], expected[1]]
-        );
-        r.source::<Desk>().asks.clear();
-    }
-}
-
-#[test]
 fn a_replacement_past_the_worker_codec_limit_keeps_both_sends() {
     let src = APP.replace(
         "  view\n",
@@ -677,17 +634,18 @@ fn assert_non_finite_send_keeps_fifo(actions: [&str; 2]) {
     }
     assert_eq!(r.queued(), [("rec".to_string(), 2)]);
     r.fulfill(first, reply("ok")).unwrap();
-    let first_advance = r.advance(0.0);
-    if actions[0] == "notFinite" {
-        assert!(matches!(
-            first_advance,
-            Err(RunnerError::Data {
-                error: DataError::BadArguments(_),
-                ..
-            })
-        ));
+    let advanced = r.advance_timed(0.0);
+    assert!(matches!(
+        advanced.error,
+        Some(RunnerError::Data {
+            error: DataError::BadArguments(_),
+            ..
+        })
+    ));
+    if actions[0] == "finite" {
+        assert_eq!(r.source::<Desk>().asks, ["save:first", "saveNumber:2"]);
     } else {
-        first_advance.unwrap();
+        assert_eq!(r.source::<Desk>().asks, ["save:first"]);
     }
     assert!(r.journal().any(|line| line.contains("non-finite number")));
     r.advance(0.0).unwrap();
@@ -790,6 +748,54 @@ fn a_next_refused_by_its_own_ask_is_dropped_and_its_successor_goes_before_a_time
         ["save:p", "broken:z", "save:after"]
     );
     assert_eq!(slot(&r, "log"), " t:after", "asked before the timer");
+}
+
+#[test]
+fn a_refused_last_queued_send_publishes_its_end_and_leaves_the_timer_due() {
+    let src = APP.replace(
+        "  view\n    column\n",
+        concat!(
+            "  action recordNonFinite\n",
+            "    send rec = save(\"p\")\n",
+            "    send rec = saveNumber(0 / 0)\n",
+            "  task recordOnce mount\n    after(1000, recordNonFinite)\n",
+            "  task beat mount\n    after(1000, tick)\n",
+            "  view\n    column\n",
+            "      text pending(rec) ? \"busy\" : \"idle\" testId=\"recording\"\n",
+        ),
+    );
+    let mut r = boot_with(&src, Desk::default());
+    let (advanced, trace) = r.trace_commits(|r| r.advance_timed(1001.0));
+    assert!(
+        matches!(
+            &advanced.error,
+            Some(RunnerError::Data {
+                resource,
+                error: DataError::BadArguments(reason),
+            }) if resource == "rec" && reason == "argument 1 contains a non-finite number"
+        ),
+        "{advanced:?}"
+    );
+    assert!(
+        trace.iter().any(|line| line == "ran queue rec refused"),
+        "{trace:?}"
+    );
+    let [sent, ended] = advanced.receipts.as_slice() else {
+        panic!("expected the send and its end, got {advanced:?}");
+    };
+    assert_eq!(
+        (sent.at_ms, ended.at_ms, advanced.now_ms),
+        (1000.0, 1000.0, 1000.0)
+    );
+    let recording = r.kernel().find_by_test_id("recording")[0];
+    assert!(sent.receipt.epoch < ended.receipt.epoch);
+    assert!(ended.receipt.touched.contains(&recording));
+    assert!(r.queued().is_empty());
+    assert_eq!(r.source::<Desk>().asks, ["save:p"]);
+    assert_eq!(slot(&r, "log"), "");
+    assert_eq!(r.timer_due_ms(), Some(1000.0));
+    r.advance(1001.0).unwrap();
+    assert_eq!(slot(&r, "log"), " t:p");
 }
 
 #[test]
@@ -898,13 +904,15 @@ fn frame_tasks_fire_every_frame_while_a_next_is_stalled() {
         r.source::<Desk>().fail_check = true;
         for k in 1..=5 {
             let (a, ran) = r.trace_commits(|r| r.frame(k as f64 * 16.0));
-            // Each frame's own frame task fires, whatever its prelude met
-            // (one that changes nothing leaves no receipt).
-            assert!(
-                ran.contains(&format!("ran task {task} ok")),
-                "frame {k} ({task}): {:?}",
-                a.error
-            );
+            assert!(ran.contains(&format!("ran task {task} ok")), "{ran:?}");
+            if k == 1 || retried {
+                assert!(
+                    matches!(a.error, Some(RunnerError::Data {
+                        error: DataError::Unavailable(ref reason), ..
+                    }) if reason == "check refused"),
+                    "frame {k} ({task}): {a:?}"
+                );
+            }
         }
         let checks = r.source::<Desk>().checks;
         r.frame(100.0);
@@ -1331,9 +1339,6 @@ fn data_ready_s_sends_open_a_gate_and_a_bad_key_refuses_them() {
     assert_eq!(r.slot("loaded"), Some(&Value::NONE), "the commit as it was");
 }
 
-/// b6 review A4: after a queued send refused by its own ask, the commit
-/// that tells the view `pending` ended reaches the host when it refuses,
-/// as a failed reply's commit made again does.
 #[test]
 fn the_commit_after_a_refused_queued_ask_reports_its_refusal() {
     let src = APP.replace("  state ticks = 0\n", "  state ticks = 0\n  state armed = false\n").replace(
@@ -1350,10 +1355,14 @@ fn the_commit_after_a_refused_queued_ask_reports_its_refusal() {
     r.act("arm", vec![]).unwrap();
     let t = tickets(&mut r);
     r.fulfill(t[0], reply("ok")).unwrap();
-    assert!(matches!(
-        r.advance(1.0),
-        Err(RunnerError::TaskKey { task }) if task == "watch"
-    ));
+    let (a, trace) = r.trace_commits(|r| r.advance_timed(1.0));
+    assert!(a.receipts.is_empty());
+    let error = a.error.expect("the cleanup commit refused");
+    assert!(matches!(&error, RunnerError::TaskKey { task } if task == "watch"));
+    assert_eq!(
+        trace,
+        ["ran queue rec refused".to_string(), format!("# {error:?}")]
+    );
     assert!(r.journal().any(|l| l.contains("rec queued send refused")));
 }
 

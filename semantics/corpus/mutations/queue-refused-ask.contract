@@ -1,0 +1,23 @@
+// Two timers are due together. The first's action sends twice to a `queue`
+// mutation, the second send with a non-finite argument: asked at its turn
+// it is refused and dropped, and the advance stops there (LLP 1092 D3). The
+// other timer stays due and fires in the next advance, which the test's
+// clock makes for the request the first send made (LLP 1151 D4.1).
+component App
+  mutation saved as shape number queue
+  state count = 0
+  action twice
+    send saved = save(1)
+    send saved = save(0 / 0)
+  action bump
+    count = count + 1
+  task first mount
+    after(10, twice)
+  task second mount
+    after(10, bump)
+  view
+    text `${count}`
+
+test "a refused queued ask leaves the next timer due"
+  clock +10
+  expect state count == 1

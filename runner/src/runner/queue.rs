@@ -305,9 +305,14 @@ impl<D: DataSource> Runner<D> {
 
     /// A `next` commit (D3): `m`'s head, popped and asked as an action's
     /// send is. Its own ask's refusal drops the head (it can never be
-    /// asked) and the successor is due; any other refusal keeps the head
-    /// and stalls `m` until a standing commit changes the state.
-    pub(super) fn run_next(&mut self, m: usize) -> Result<CommitReceipt, RunnerError> {
+    /// asked), the successor is due, and the refusal comes back beside the
+    /// receipt of the commit that ended the send, when one was made; a
+    /// refusal of that commit comes back instead. Any other refusal keeps
+    /// the head and stalls `m` until a standing commit changes the state.
+    pub(super) fn run_next(
+        &mut self,
+        m: usize,
+    ) -> (Option<CommitReceipt>, Result<(), RunnerError>) {
         self.queues.next_due[m] = f64::INFINITY;
         let name = self.mutation_name(m).to_string();
         let was_poisoned = self.poisoned;
@@ -322,10 +327,7 @@ impl<D: DataSource> Runner<D> {
         // Its `then`, and the commit a refused ask makes, are the queued
         // send's: armed and made under its cause.
         self.as_cause(cause, |r| r.arm_then(result.is_ok()));
-        // The commit that tells the view `pending` ended is the host's to
-        // apply, its refusal the host's to hear, as a failed reply's is (b6
-        // review A4).
-        let mut ended = None;
+        let mut ended = Ok(None);
         if let Err(e) = &result {
             if self.poisoned {
                 self.log_outcome(&format!("{name} next"), &result, was_poisoned);
@@ -335,13 +337,16 @@ impl<D: DataSource> Runner<D> {
                 let shown = self.end_waiting(m, head);
                 self.sync_pending_flags();
                 self.log(format!("{name} queued send refused: {e:?}"));
-                // Nothing waits behind it and nothing is in flight: the
-                // view hears `pending` end, as after a failed reply; and
-                // the resources its write showed in drop it.
+                // As after a failed reply, the view hears `pending` end
+                // when no send waits or is in flight, and the resources
+                // showing the write drop it. The host applies the commit,
+                // and the advance still stops with the ask's refusal.
                 if (was && !self.pending_mut[m]) || shown {
-                    ended = Some(self.as_cause(cause, |r| {
-                        r.commit_again(Vec::new(), "a refused queued send")
-                    }));
+                    ended = self
+                        .as_cause(cause, |r| {
+                            r.commit_again(Vec::new(), "a refused queued send")
+                        })
+                        .map(Some);
                 }
             } else {
                 self.queues.waiting[m]
@@ -357,7 +362,13 @@ impl<D: DataSource> Runner<D> {
             }
         }
         self.arm_next(result.is_ok());
-        ended.unwrap_or(result)
+        let (receipt, outcome) = match (result, ended) {
+            (Ok(receipt), _) => (Some(receipt), Ok(())),
+            (_, Err(e)) => (None, Err(e)),
+            (Err(e), Ok(receipt)) => (receipt, Err(e)),
+        };
+        self.record_ran("queue", self.mutation_row(m).name, was_poisoned, &outcome);
+        (receipt, outcome)
     }
 
     fn next_inner(

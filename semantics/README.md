@@ -137,8 +137,9 @@ extends the harness vocabulary; the original `Observe.Event`, `step` and every
 existing theorem stay unchanged.
 
 The runner also commits transport or MIDI answers, re-asks, wake deliveries and
-expiry, drop deadlines, transport ends, and the advance tail's presence, polls,
-live times and text-axis frames. These have no corresponding semantics branch.
+expiry, drop deadlines, transport ends, the end of a queued send whose ask
+refused (`a refused queued send`), and the advance tail's presence, polls, live
+times and text-axis frames. These have no corresponding semantics branch.
 They print no `ran` line. For each step, `observe.rs` compares successful commit receipts
 with successful `ran` lines. Extra receipts mark it with
 `# a commit the semantics has no branch for`; the census prints
@@ -146,8 +147,10 @@ with successful `ran` lines. Extra receipts mark it with
 steps from `after`. The work before the advance loop (module deadlines, listed
 due work and presence) has no receipt; tracing compares the configuration before
 and after it. A move prints `untraced configuration moved` as well as the marker,
-so comparison fails even if later work restores the old value. A step that moves
-without any successful `ran` line gets the same diagnostic. An extra receipt alone
+so comparison fails even if later work restores the old value. A step that
+moves without any successful `ran` line gets the same diagnostic, except that
+each `ran queue <mutation> refused` accounts for at most one send dropped from
+that mutation's `queued` count, which is still compared. An extra receipt alone
 is counted; a differing configuration is a divergence named with the marker.
 
 `land` drains armed `then`s and queued sends at the current clock, without firing
@@ -1122,9 +1125,9 @@ concludes, a scan (`Config.armNexts`, the runner's `arm_next`) arms the
 `next` of each free queue mutation with a send waiting, due at the commit's
 time (`Config.nexts`, the runner's `next_due`), so a queue's drain waits
 while its `then` is armed and `then` runs once per reply, in send order.
-`advance` runs an armed `next` (`clockPick`) before a `then` due at or after
-its time and before a timer due after it, as the runner's `advance_within`
-orders them; `nextCommit` (D3's `next` commit) asks the oldest waiting send,
+`advance` (`clockPick`) runs work in order of due time, with `then`s before
+`next`s before timers at a tie, as the runner's `advance_within` does.
+`nextCommit` (D3's `next` commit) asks the oldest waiting send,
 arms the mutation's `then` when it lands, and scans: its own ask's refusal
 drops it and stops the advance; any other refusal keeps it, records the state
 it saw in `Config.stalled`, and stops the advance, and no `next` is armed

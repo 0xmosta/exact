@@ -1413,7 +1413,7 @@ def timerCommit (p : Program) (o : Oracle) (c : Config) (tm : Timer) : Config ×
 time (ties by declaration order), each at its own due time. An armed
 `then` runs, as its own commit, before any timer due at or after its
 time (the answer landed first). A `queue` mutation's armed `next` runs
-before a `then` due at or after its time and before a timer due after it
+before a `then` due after its time and before a timer due at or after it
 (LLP 1092 D3; the runner's `advance`). A refusal stops the advance there,
 with the clock at the refusing timer's due time. Before an input, the host
 applies each change receipt and continues to the same cutoff. -/

@@ -221,6 +221,26 @@ fn queued_commits_name_the_mutation_and_then_names_the_action() {
 }
 
 #[test]
+fn refused_queue_turns_account_for_at_most_one_dropped_send_each() {
+    let before = ["slot seen 0", "queued save 2", "queued post 1"].map(str::to_string);
+    let refused = ["ran queue save refused", "ran queue save refused"].map(str::to_string);
+    for (after, refusals, moved) in [
+        (["slot seen 0", "queued save 1", "queued post 1"], 1, false),
+        (["slot seen 1", "queued save 1", "queued post 1"], 1, true),
+        (["slot seen 0", "queued save 1", "queued post 0"], 1, true),
+        (["slot seen 0", "queued save 3", "queued post 1"], 1, true),
+        (["slot seen 0", "queued save 0", "queued post 1"], 1, true),
+        (["slot seen 0", "queued save 0", "queued post 1"], 2, false),
+    ] {
+        assert_eq!(
+            observe::moved_untraced(&before, &after.map(str::to_string), &refused[..refusals]),
+            moved,
+            "{after:?} with {refusals} refusals"
+        );
+    }
+}
+
+#[test]
 fn land_has_no_timer_commit_and_an_unmodeled_receipt_is_marked() {
     let source = include_str!("../../corpus/properties/land.contract");
     let mut s = script::scripted("land", source, None).unwrap().remove(0);

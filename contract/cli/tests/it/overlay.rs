@@ -6,8 +6,8 @@
 use crate::source::{boxed, Read, Source};
 use exact_kernel::{Kernel, PropId};
 use exact_runner::{
-    Answer, DataError, DataSource, Message, Outcome, Overlaid, Request, Response, Runner, Store,
-    Value, Write,
+    Answer, DataError, DataSource, Message, Outcome, Overlaid, Request, Response, Runner,
+    RunnerError, Store, Value, Write,
 };
 
 const SRC: &str = r#"
@@ -551,10 +551,16 @@ fn a_queued_send_whose_ask_is_refused_ends_its_write() {
     assert_eq!(shown(&r), "a,b,gone");
     let first = ticket(&requests(&mut r), "queued");
     r.fulfill(first, ok()).unwrap();
-    // The waiting send's turn: its ask is refused, and it ends in a commit
-    // the host applies.
-    let advanced = r.advance(0.0);
-    assert!(advanced.is_ok_and(|receipts| !receipts.is_empty()));
+    let advanced = r.advance_until_request(0.0);
+    assert!(matches!(
+        advanced.error,
+        Some(RunnerError::Data {
+            error: DataError::UnknownSource(source),
+            ..
+        }) if source == "add"
+    ));
+    assert_eq!(advanced.receipts.len(), 1);
+    assert!(advanced.stopped_on_request);
     assert!(r.journal().any(|l| l.contains("queued send refused")));
     assert!(!shown(&r).contains("gone"), "{}", shown(&r));
 }

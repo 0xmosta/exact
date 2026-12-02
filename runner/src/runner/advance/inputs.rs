@@ -118,26 +118,36 @@ impl<D: DataSource> Runner<D> {
             stopped_on_request: false,
             needs_apply: false,
         };
-        while let Some(at) = self.held_input_due().filter(|at| *at <= cutoff) {
+        let mut next_refused = false;
+        'held: while let Some(at) = self.held_input_due().filter(|at| *at <= cutoff) {
             let due = self.seek_cutoff(at);
             for _ in 0..TIMER_FIRE_LIMIT {
+                self.queues.stopped_on_next = false;
                 let step = self.advance_due(due, until_request, timers, false);
                 a.receipts.extend(step.receipts);
+                let stops = step.error.is_none()
+                    || self.poisoned
+                    || matches!(step.error, Some(RunnerError::TimerFireLimit { .. }))
+                    || a.receipts.len() >= TIMER_FIRE_LIMIT;
+                if let Some(error) = step.error {
+                    if a.error.is_none() {
+                        next_refused = self.queues.stopped_on_next;
+                    }
+                    a.error.get_or_insert(error);
+                }
                 if step.needs_apply || step.stopped_on_request {
                     a.needs_apply = step.needs_apply;
                     a.stopped_on_request = step.stopped_on_request;
-                    a.now_ms = self.now_ms;
-                    return a;
+                    break 'held;
                 }
-                let Some(error) = step.error else {
-                    break;
-                };
-                let stops = self.poisoned
-                    || matches!(error, RunnerError::TimerFireLimit { .. })
-                    || a.receipts.len() >= TIMER_FIRE_LIMIT;
-                a.error.get_or_insert(error);
                 if stops {
                     break;
+                }
+                // The receipts so far are applied before a change action
+                // runs, as within one advance.
+                if !a.receipts.is_empty() && self.change_due_by(due) {
+                    a.needs_apply = true;
+                    break 'held;
                 }
             }
             let held = self.clock.held.pop_front().expect("a held input");
@@ -178,9 +188,13 @@ impl<D: DataSource> Runner<D> {
                     at_ms: at.max(self.now_ms),
                     receipt,
                 })),
-                Err(e) => a.error = Some(e),
+                Err(e) => {
+                    a.error = Some(e);
+                    next_refused = false;
+                }
             }
         }
+        self.queues.stopped_on_next = next_refused;
         a.now_ms = self.now_ms;
         a
     }

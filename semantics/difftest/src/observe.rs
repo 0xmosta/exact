@@ -457,7 +457,8 @@ impl Driver {
         if !r.is_poisoned() {
             state(r, &self.plan, &mut after);
         }
-        let moved_without_trace = traced == 0 && !r.is_poisoned() && before != after;
+        let moved_without_trace =
+            traced == 0 && !r.is_poisoned() && moved_untraced(before, &after, &out);
         if (receipts > traced || moved_without_trace) && !out.iter().any(|l| l == OMITTED_COMMIT) {
             out.push(OMITTED_COMMIT.into());
         }
@@ -542,6 +543,43 @@ impl Driver {
             })
             .collect()
     }
+}
+
+/// Whether the configuration moved beyond what the step's trace accounts
+/// for. A refused `next` accounts for at most one dropped send from its
+/// queue (LLP 1092 D3). The differential comparison still checks the count.
+pub(super) fn moved_untraced(before: &[String], after: &[String], step: &[String]) -> bool {
+    let refused_queues: Vec<_> = step
+        .iter()
+        .filter_map(|line| line.strip_prefix("ran queue ")?.strip_suffix(" refused"))
+        .collect();
+    before.len() != after.len()
+        || before.iter().zip(after).any(|(before, after)| {
+            if before == after {
+                return false;
+            }
+            let Some(((queue, before), (after_queue, after))) =
+                before.rsplit_once(' ').zip(after.rsplit_once(' '))
+            else {
+                return true;
+            };
+            let Some(name) = queue
+                .strip_prefix("queued ")
+                .filter(|_| queue == after_queue)
+            else {
+                return true;
+            };
+            let dropped = before
+                .parse::<usize>()
+                .ok()
+                .zip(after.parse().ok())
+                .and_then(|(before, after)| before.checked_sub(after));
+            let refusals = refused_queues
+                .iter()
+                .filter(|&&queue| queue == name)
+                .count();
+            dropped.is_none_or(|dropped| dropped > refusals)
+        })
 }
 
 /// The bindings that trapped since journal line `from` (counted from boot),
@@ -851,6 +889,7 @@ pub const OMITTED_KINDS: &[&str] = &[
     "a wake's delivery and expiry",
     "a drop deadline",
     "a transport-end action",
+    "the end of a refused queued send",
     "the advance tail's presence",
     "polls",
     "live times",

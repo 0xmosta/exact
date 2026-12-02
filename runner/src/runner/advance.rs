@@ -34,7 +34,8 @@ pub struct Timed {
 /// it committed (on a seek clock its due time); the clock afterwards — the requested time, or the
 /// last time reached before a refusal or, advancing until a request, at the timer that sent it
 /// (on a live clock, the last sample if later); and that refusal, if any. Commits before a refusal are
-/// kept: they are in the kernel, and a host must show them.
+/// kept, and so is the commit that ends a queued send whose ask refused: they are in the kernel, and
+/// a host must show them.
 #[derive(Debug)]
 pub struct Advanced {
     /// The commits, in order.
@@ -228,8 +229,9 @@ impl<D: DataSource> Runner<D> {
         let presenting = std::mem::replace(&mut self.clock.presenting, true);
         let mut a = self.advance_timed(cutoff);
         self.clock.presenting = presenting;
-        // A refused `next` is journaled and the frame goes on: its frame
-        // tasks fire, and the `next` waits for a later wake (LLP 1092 D3).
+        // After a refused `next`, the frame still fires its tasks and
+        // reports the refusal. A stalled `next` waits for a later wake
+        // (LLP 1092 D3).
         let next_refused = std::mem::take(&mut self.queues.stopped_on_next);
         if a.needs_apply || (a.error.is_some() && !next_refused) || !self.wants_frames() {
             return a;
@@ -237,7 +239,7 @@ impl<D: DataSource> Runner<D> {
         let tail =
             self.frame_tasks_with_limit(now_ms, TIMER_FIRE_LIMIT.saturating_sub(a.receipts.len()));
         a.receipts.extend(tail.receipts);
-        a.error = tail.error;
+        a.error = a.error.or(tail.error);
         a.now_ms = tail.now_ms;
         a
     }
@@ -496,28 +498,8 @@ impl<D: DataSource> Runner<D> {
                         needs_apply: false,
                     };
                 }
-                self.now_ms = self.now_ms.max(at);
-                let result = self.scheduled(at, |r| {
-                    let was = r.poisoned;
-                    let result = r.run_next(m);
-                    r.record_ran("queue", r.mutation_row(m).name, was, &result);
-                    result
-                });
-                match result {
-                    Ok(receipt) => receipts.push(Timed {
-                        at_ms: self.now_ms,
-                        receipt,
-                    }),
-                    Err(e) => {
-                        self.queues.stopped_on_next = true;
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: Some(e),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        };
-                    }
+                if let Some(stopped) = self.advance_next(m, at, &mut receipts) {
+                    return stopped;
                 }
                 continue;
             }
@@ -588,6 +570,30 @@ impl<D: DataSource> Runner<D> {
             stopped_on_request: false,
             needs_apply: false,
         }
+    }
+
+    /// Run `m`'s `next` due at `at`. Add its receipt to `receipts`, or add
+    /// the receipt of the commit that ends a send whose ask refused. A
+    /// refused `next` stops the advance (LLP 1092 D3), which returns the
+    /// `Advanced` in `Some`.
+    fn advance_next(&mut self, m: usize, at: f64, receipts: &mut Vec<Timed>) -> Option<Advanced> {
+        self.now_ms = self.now_ms.max(at);
+        let (receipt, result) = self.scheduled(at, |r| r.run_next(m));
+        if let Some(receipt) = receipt {
+            receipts.push(Timed {
+                at_ms: self.now_ms,
+                receipt,
+            });
+        }
+        let error = result.err()?;
+        self.queues.stopped_on_next = true;
+        Some(Advanced {
+            receipts: std::mem::take(receipts),
+            now_ms: self.now_ms,
+            error: Some(error),
+            stopped_on_request: false,
+            needs_apply: false,
+        })
     }
 
     fn seek_cutoff(&self, now_ms: f64) -> f64 {
@@ -935,31 +941,14 @@ impl<D: DataSource> Runner<D> {
                         needs_apply: false,
                     };
                 }
-                self.now_ms = self.now_ms.max(at);
                 let ticket = self.next_ticket;
-                let result = self.scheduled(at, |r| {
-                    let was = r.poisoned;
-                    let result = r.run_next(m);
-                    r.record_ran("queue", r.mutation_row(m).name, was, &result);
-                    result
-                });
-                match result {
-                    Ok(receipt) => receipts.push(Timed {
-                        at_ms: self.now_ms,
-                        receipt,
-                    }),
-                    Err(e) => {
-                        self.queues.stopped_on_next = true;
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: Some(e),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        };
-                    }
+                let refused = self.advance_next(m, at, &mut receipts);
+                let sent_request = until_request && self.next_ticket != ticket;
+                if let Some(mut stopped) = refused {
+                    stopped.stopped_on_request = sent_request;
+                    return stopped;
                 }
-                if until_request && self.next_ticket != ticket {
+                if sent_request {
                     landed = self.now_ms;
                     stopped_on_request = true;
                     break;
