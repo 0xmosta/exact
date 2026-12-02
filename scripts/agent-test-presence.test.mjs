@@ -92,6 +92,8 @@ always "choice stays empty"
       };
       return s;
     }}));
+    // On iOS a passing test ends with the comparison with a fresh build, whose settle is no part of a presence step
+    mock.module(${JSON.stringify(fileURLToPath(new URL('./agent-rebuild.mjs', import.meta.url)))}, () => ({compareWithFreshBuild: async () => {}}));
     const {runTests} = await import(${JSON.stringify(fileURLToPath(new URL('./agent-test.mjs', import.meta.url)))});
     ({sessionInput} = await import(${JSON.stringify(fileURLToPath(new URL('./agent-input.mjs', import.meta.url)))}));
     for (currentHost of ['web', 'macos', 'ios', 'tvos', 'linux', 'windows', 'android']) {
