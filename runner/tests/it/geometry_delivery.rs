@@ -4,6 +4,7 @@
 //! later reads unavailable until then; and a fact or a list of facts made non-current stays so
 //! until a counted delivery, an unchanged answer and an empty list included.
 
+use super::boxed;
 use exact_kernel::{Kernel, Offer, ViewId};
 use exact_plan::Value;
 use exact_runner::{agent, DataError, DataSource, Event, Runner};
@@ -803,12 +804,6 @@ fn a_refused_delivery_waits_for_a_layout_or_a_renewal() {
     assert!(matches!(r.refresh_geometry(), Ok(None)));
 }
 
-/// `source` with its type erased, so the tests that need a source of their own share one
-/// runner instantiation (`docs/testing.md`).
-fn boxed(source: impl DataSource + 'static) -> Box<dyn DataSource> {
-    Box::new(source)
-}
-
 /// A data source whose module never loads.
 struct Unready;
 impl DataSource for Unready {
@@ -1037,23 +1032,18 @@ impl DataSource for Writing {
                 }
                 Value::Bool(true)
             }
-            _ => Value::Bool(true),
+            _ => return self.query(source, args).map(exact_runner::Answer::Now),
         };
         Ok(exact_runner::Answer::Now(value))
     }
 }
 
-/// `component` under [`SHAPES`] with [`Writing`] and two children: `Writer`, which writes, and
-/// `FollowUp`, whose own ask makes a later settlement of the same commit.
+/// `component` under [`SHAPES`] with [`Writing`] and its `Writer` child.
 fn boot_writing(component: &str) -> Runner<Box<dyn DataSource>> {
     let children = "component Writer
   resource commit = writeFromChild() as shape bool
   view
     text \"Writer\"
-component FollowUp
-  resource follow = followUp() as shape bool
-  view
-    text \"Follow-up\"
 ";
     let source = format!("{SHAPES}{component}{children}");
     let mut r = Runner::boot(
@@ -1079,7 +1069,7 @@ fn deliver_boxed(r: &mut Runner<Box<dyn DataSource>>) -> bool {
 #[test]
 fn a_list_restoration_that_reached_logic_is_charged() {
     // The eighth delivery restores the emptied `gs`, whose `current(gs)` mounts `Writer`; its
-    // write gives `gs` a new member in a later settlement of the same commit, so `gs` ends
+    // write gives `gs` a new member in that later settlement of the same commit, so `gs` ends
     // non-current. The restoration reached logic, so the delivery spends the eighth correction
     let mut r = boot_writing(
         "component App
@@ -1100,8 +1090,6 @@ fn a_list_restoration_that_reached_logic_is_charged() {
       column id=\"grow\" width=(last + 1) height=10
       if phase == 2 && current(gs)
         Writer()
-      if roster.length > 0
-        FollowUp()
       button \"Add\" press=add testId=\"add\"
       button \"Clear\" press=clear testId=\"clear\"
 ",
@@ -1163,7 +1151,7 @@ fn a_fact_asked_anew_later_in_its_delivery_holds_its_last_publication() {
 
 #[test]
 fn a_member_that_takes_a_row_in_its_delivery_does_not_take_the_old_members_answer() {
-    // The delivery publishes `signal`, which lets `old` go and mounts `Writer`; in a later
+    // The delivery publishes `signal`, which lets `old` go and mounts `Writer`; in that later
     // settlement of the same commit `new` takes `old`'s row, asking the same fact. It is a new
     // reader: unavailable and non-current until the next delivery
     let mut r = boot_writing(
@@ -1179,8 +1167,6 @@ fn a_member_that_takes_a_row_in_its_delivery_does_not_take_the_old_members_answe
       column id=\"h\" width=10 height=10
       if signal.available
         Writer()
-      if roster.length > 0
-        FollowUp()
 ",
     );
     assert!(deliver_boxed(&mut r));

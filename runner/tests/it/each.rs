@@ -5,11 +5,12 @@
 //! or failed when any element's request is. A rendered page's checkpoint holds
 //! each element's answer, and an element that a boot from the page makes takes
 //! the answer at its arguments (LLP 1048.000 D6).
+use super::boxed;
 use exact_kernel::Kernel;
 use exact_plan::{Plan, Value};
 use exact_runner::{
     Answer, Checkpoint, DataError, DataSource, InFlight, Message, Outcome, Overlaid, Request,
-    Response, Runner, Store, Write,
+    Response, Runner, RunnerError, Store, Write,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -891,4 +892,432 @@ fn list_members_do_not_change_the_plan() {
     assert_eq!(r.plan().encode(), encoded);
     r.act("add", vec![Value::str("d")]).unwrap();
     assert_eq!(r.plan().encode(), encoded);
+}
+
+/// `listed` reads `ids` from the store. The list uses `first` until `ids` matches `want`.
+/// `look` answers each member or starts its request. `keep` waits for the list, then
+/// writes `want` so the retry uses the stored `ids`. `save` sends a write that refreshes the list;
+/// its reply lands it.
+const SHELF: &str = r#"shape Got
+  phase: string
+shape Shelf
+  ids: string[]
+component App
+  state want = "a"
+  state first: string[] = ["old", "old"]
+  resource shelf = listed() as shape Shelf
+  derive ids = shelf.ids.join(",") == want ? shelf.ids : first
+  resource got = look(u) for u in ids as shape Got
+  resource kept = keep(want, got.length) as shape string
+  mutation saved as shape bool refreshes got
+  action save
+    send saved = save()
+  action show(ids: string, early: string[])
+    want = ids
+    first = early
+  action reload(ids: string, early: string[])
+    show(ids, early)
+    refresh got
+  derive phases = got.map(g => g.phase).join(",")
+  view
+    text phases
+"#;
+
+#[derive(Default)]
+struct ShelfCalls {
+    looked: Vec<String>,
+    discarded: Vec<u64>,
+    overlaid: Vec<String>,
+    later: Option<&'static str>,
+    unready: bool,
+}
+
+#[derive(Default)]
+struct Shelf(Rc<RefCell<ShelfCalls>>);
+
+impl DataSource for Shelf {
+    fn ready(&self) -> bool {
+        !self.0.borrow().unready
+    }
+
+    fn grants(&self) -> &str {
+        "secret.keep ids\n"
+    }
+
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+
+    fn answer(
+        &mut self,
+        store: &mut Store,
+        source: &str,
+        args: &[Value],
+    ) -> Result<Answer, DataError> {
+        let value = match source {
+            "listed" => {
+                let ids = store.get("ids").unwrap_or_default();
+                let ids = ids.split(',').filter(|id| !id.is_empty());
+                Value::record(vec![Value::list(ids.map(Value::str).collect())])
+            }
+            "keep" => {
+                store.set("ids", args[0].as_str().unwrap()).unwrap();
+                Value::str("kept")
+            }
+            "look" => {
+                let id = args[0].as_str().unwrap();
+                let mut calls = self.0.borrow_mut();
+                calls.looked.push(id.into());
+                if calls.later == Some(id) {
+                    return Ok(Answer::Later(Request::get(&format!(
+                        "https://example.test/{id}"
+                    ))));
+                }
+                match id {
+                    "transient" => {
+                        let _ = store.get("ids");
+                        let mut request = Request::get("https://example.test/transient");
+                        request.continuation = Some(1);
+                        return Ok(Answer::Later(request));
+                    }
+                    "drop" => return Ok(Answer::Later(Request::get("https://example.test/drop"))),
+                    "live" => {
+                        return Ok(Answer::stream(Request::get("https://example.test/live")));
+                    }
+                    "overrun" => return Err(DataError::Overrun("out of time".into())),
+                    _ => Value::record(vec![args[0].clone()]),
+                }
+            }
+            "grow" => {
+                let id = args[0].as_str().unwrap().parse::<usize>().unwrap();
+                assert!(id < 12, "settlement did not bound the retries");
+                store.set("ids", &(id + 1).to_string()).unwrap();
+                Value::str("grown")
+            }
+            "save" => return Ok(Answer::Later(Request::get("https://example.test/save"))),
+            _ => return self.query(source, args).map(Answer::Now),
+        };
+        Ok(Answer::Now(value))
+    }
+
+    fn parse(
+        &mut self,
+        _: &mut Store,
+        source: &str,
+        args: &[Value],
+        outcome: Outcome,
+    ) -> Result<Answer, DataError> {
+        let value = match (source, outcome) {
+            ("save", Outcome::Response(_)) => Value::Bool(true),
+            ("look", Outcome::Response(_)) => Value::record(vec![args[0].clone()]),
+            ("look", Outcome::Message(message)) => Value::record(vec![Value::str(&message.data)]),
+            (_, outcome) => panic!("unexpected {source} outcome: {outcome:?}"),
+        };
+        Ok(Answer::Now(value))
+    }
+
+    fn overlay(
+        &mut self,
+        _: &str,
+        args: &[Value],
+        _: &Value,
+        writes: &[Write<'_>],
+    ) -> Result<Option<Overlaid>, DataError> {
+        self.0
+            .borrow_mut()
+            .overlaid
+            .push(args[0].as_str().unwrap().into());
+        Ok(writes.iter().any(|w| !w.answered).then(|| Overlaid {
+            value: Value::record(vec![Value::str("writing")]),
+            keep: Vec::new(),
+        }))
+    }
+
+    fn discard(&mut self, token: u64) {
+        self.0.borrow_mut().discarded.push(token);
+    }
+}
+
+fn shelf(plan: &str) -> (Runner<Box<dyn DataSource>>, Rc<RefCell<ShelfCalls>>) {
+    let source = Shelf::default();
+    let calls = source.0.clone();
+    (boot_shelf(plan, source), calls)
+}
+
+fn boot_shelf(plan: &str, source: Shelf) -> Runner<Box<dyn DataSource>> {
+    Runner::boot(
+        contract::compile(plan).unwrap(),
+        boxed(source),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap()
+}
+
+fn phases(r: &Runner<Box<dyn DataSource>>) -> &str {
+    r.derive("phases").unwrap().as_str().unwrap()
+}
+
+fn show(r: &mut Runner<Box<dyn DataSource>>, action: &str, ids: &str, first: &[&str]) {
+    r.act(
+        action,
+        vec![
+            Value::str(ids),
+            Value::list(first.iter().copied().map(Value::str).collect()),
+        ],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_store_write_in_the_same_commit_that_changes_the_list_rejoins_it() {
+    let (mut r, calls) = shelf(SHELF);
+    assert_eq!(
+        phases(&r),
+        "a",
+        "the boot's write replaces both copies of `old`"
+    );
+    show(&mut r, "show", "b,b,a", &["a"]);
+    assert_eq!(phases(&r), "b,b,a");
+    show(&mut r, "show", "b,c", &["b", "a"]);
+    assert_eq!(phases(&r), "b,c");
+    show(&mut r, "show", "", &["b", "c"]);
+    assert_eq!(phases(&r), "");
+    assert_eq!(calls.borrow().looked, ["old", "a", "b", "c"]);
+}
+
+#[test]
+fn a_landed_write_reaches_a_member_joining_on_a_store_retry() {
+    let (mut r, calls) = shelf(SHELF);
+    r.act("save", vec![]).unwrap();
+    let send = r.take_requests()[0].ticket;
+    calls.borrow_mut().later = Some("a");
+    r.fulfill(send, reply(200, "")).unwrap();
+    let refresh = r.take_requests();
+    assert_eq!(refresh.len(), 1);
+    assert_eq!(refresh[0].request.url, "https://example.test/a");
+    assert_eq!(phases(&r), "writing");
+    assert!(matches!(r.writes().as_slice(), [(_, "saved", true)]));
+
+    {
+        let mut calls = calls.borrow_mut();
+        calls.later = Some("b");
+        calls.overlaid.clear();
+    }
+    show(&mut r, "reload", "a,b", &["a"]);
+    assert_eq!(phases(&r), "a,writing");
+    assert_eq!(calls.borrow().overlaid, ["a", "b"], "a retires only once");
+    let refresh = r.take_requests();
+    assert_eq!(refresh.len(), 1);
+    assert_eq!(refresh[0].request.url, "https://example.test/b");
+    r.fulfill(refresh[0].ticket, reply(200, "")).unwrap();
+    assert_eq!(phases(&r), "a,b");
+    assert!(r.writes().is_empty());
+}
+
+#[test]
+fn a_store_retry_keeps_a_returning_stream_and_discards_a_tentative_request() {
+    let (mut r, calls) = shelf(&SHELF.replace(r#"["old", "old"]"#, r#"["a"]"#));
+    show(&mut r, "show", "live,drop", &["live", "drop"]);
+    let requests = r.take_requests();
+    let [live, drop] = requests.as_slice() else {
+        panic!("two requests");
+    };
+    let message = |data: &str| {
+        Outcome::Message(Message {
+            data: data.into(),
+            ..Message::default()
+        })
+    };
+    r.fulfill(live.ticket, message("first")).unwrap();
+    assert_eq!(phases(&r), "first,");
+    assert!(r.is_open_stream(live.ticket));
+
+    // `transient` takes the row boot's `a` left, then the retry leaves it empty again.
+    show(&mut r, "show", "live,new", &["transient"]);
+    assert_eq!(phases(&r), "first,new");
+    assert!(r.take_requests().is_empty());
+    assert_eq!(r.pending(), [("got".into(), live.ticket)]);
+    assert!(r.is_open_stream(live.ticket));
+    assert_eq!(calls.borrow().discarded, [1]);
+    assert_eq!(
+        calls.borrow().looked,
+        ["a", "live", "drop", "transient", "new"]
+    );
+    assert!(r
+        .fulfill(drop.ticket, reply(200, "late"))
+        .unwrap()
+        .is_none());
+    r.fulfill(live.ticket, message("next")).unwrap();
+    assert_eq!(phases(&r), "next,new");
+}
+
+#[test]
+fn a_refused_store_retry_discards_a_tentative_members_continuation() {
+    let plan = SHELF.replace(
+        "  view\n",
+        "  derive guard = 1 / (phases == \"refuse\" ? 0 : 1)\n  view\n",
+    );
+    let (mut r, calls) = shelf(&plan);
+    let result = r.act(
+        "show",
+        vec![
+            Value::str("refuse"),
+            Value::list(vec![Value::str("transient")]),
+        ],
+    );
+    assert!(result.is_err());
+    assert_eq!(calls.borrow().looked, ["old", "a", "transient", "refuse"]);
+    assert_eq!(calls.borrow().discarded, [1]);
+    assert!(r.take_requests().is_empty());
+    assert_eq!(phases(&r), "a");
+}
+
+#[test]
+fn a_departed_store_reader_is_not_owed_an_ask_on_a_later_refusal() {
+    let (mut r, calls) = shelf(
+        r#"shape Shelf
+  ids: string[]
+shape Got
+  phase: string
+shape Delivery
+  seq: number
+component App
+  resource shelf = listed() as shape Shelf
+  resource delivery = exactDelivery() as shape Delivery
+  resource got = look(u) for u in (shelf.ids.length == 0 ? ["transient"] : shelf.ids) as shape Got
+  derive phases = got.map(g => g.phase).join(",")
+  derive guard = 1 / (1 - delivery.seq)
+  view
+    text phases + guard.toString()
+"#,
+    );
+    assert_eq!(r.take_requests().len(), 1);
+    r.store_changed(vec![("ids".into(), b"b".to_vec())])
+        .unwrap();
+    assert_eq!(phases(&r), "b");
+    assert_eq!(calls.borrow().looked, ["transient", "b"]);
+    assert!(r.pending().is_empty());
+
+    let mut delivery = r.delivery().clone();
+    delivery.seq = 1;
+    assert!(r.set_delivery(delivery).is_err());
+    assert!(!r
+        .journal()
+        .any(|line| line.contains("the reads a refused commit owed")));
+}
+
+#[test]
+fn a_member_reusing_a_row_during_activation_does_not_inherit_its_launch_ask() {
+    let source = Shelf::default();
+    let calls = source.0.clone();
+    calls.borrow_mut().unready = true;
+    let mut r = boot_shelf(
+        r#"shape Shelf
+  ids: string[]
+shape Got
+  phase: string
+component App
+  resource shelf = listed() as shape Shelf
+  derive switching = shelf.ids.join(",") == "switch"
+  derive ids = switching ? [] : (shelf.ids.length == 0 ? ["a"] : shelf.ids)
+  resource got = look(u) for u in ids as shape Got
+  view
+    column
+      text got.map(g => g.phase).join(",")
+      if switching
+        Writer()
+component Writer
+  resource written = keep("overrun") as shape string
+  view
+    text written
+"#,
+        source,
+    );
+    r.adopt_store(vec![("ids".into(), b"switch".to_vec())])
+        .unwrap();
+    calls.borrow_mut().unready = false;
+    // Activation drops `a`, then mounts Writer, whose store write fills the vacated row.
+    r.data_ready().unwrap();
+    assert_eq!(calls.borrow().looked, ["overrun"]);
+    calls.borrow_mut().later = Some("overrun");
+    r.advance(r.timer_due_ms().unwrap()).unwrap();
+    let requests = r.take_requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].forced, "the new member's re-ask is a refresh");
+}
+
+#[test]
+fn a_store_retry_refreshes_final_members_once() {
+    let (mut r, calls) = shelf(&SHELF.replace(r#"["old", "old"]"#, r#"["a"]"#));
+    show(&mut r, "show", "a,live", &["a", "live"]);
+    assert!(!r.take_requests()[0].forced);
+    show(&mut r, "reload", "a,live,new", &["a", "a", "overrun"]);
+    assert_eq!(phases(&r), "a,,new");
+    let requests = r.take_requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].forced, "the retry's `live` is refreshed too");
+    assert!(
+        r.timer_due_ms().is_none(),
+        "the unlisted member has no re-ask"
+    );
+    assert_eq!(
+        calls.borrow().looked,
+        ["a", "live", "a", "overrun", "live", "new"]
+    );
+}
+
+#[test]
+fn a_store_retry_counts_only_the_page_answers_its_list_takes() {
+    let answer = |id: &str| {
+        (
+            "got".into(),
+            "look".into(),
+            vec![Value::str(id)],
+            Value::record(vec![Value::str(&format!("page-{id}"))]),
+        )
+    };
+    let checkpoint = Checkpoint {
+        answers: vec![answer("old"), answer("a")],
+        ..Default::default()
+    };
+    let source = Shelf::default();
+    let calls = source.0.clone();
+    let r = Runner::boot_checkpoint(
+        contract::compile(SHELF).unwrap(),
+        boxed(source),
+        Kernel::with_monospace(),
+        &checkpoint,
+        Vec::new(),
+        Default::default(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(phases(&r), "page-a");
+    assert!(calls.borrow().looked.is_empty());
+    assert!(r
+        .journal()
+        .any(|line| line.contains("checkpoint: 1 of 2 answers taken")));
+}
+
+#[test]
+fn new_rows_do_not_extend_the_store_retry_bound() {
+    let plan = contract::compile(
+        "shape Shelf\n  ids: string[]\ncomponent App\n  resource shelf = listed() as shape Shelf\n  resource grown = grow(id) for id in (shelf.ids.length == 0 ? [\"0\"] : shelf.ids) as shape string\n  view\n    text grown.join(\",\")\n",
+    )
+    .unwrap();
+    let result = Runner::boot(
+        plan,
+        boxed(Shelf::default()),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    );
+    assert!(
+        matches!(result, Err(RunnerError::Cycle)),
+        "{:?}",
+        result.err()
+    );
 }

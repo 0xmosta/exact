@@ -68,3 +68,8 @@ mod uses;
 mod viewport;
 
 mod wait_timers;
+
+/// Erase the source type so fixtures share one runner instantiation (`docs/testing.md`).
+fn boxed(source: impl exact_runner::DataSource + 'static) -> Box<dyn exact_runner::DataSource> {
+    Box::new(source)
+}

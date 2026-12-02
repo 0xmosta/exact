@@ -54,6 +54,10 @@ impl Writes {
     }
 }
 
+/// The landed writes a settlement's answers retired, each with the row it no
+/// longer shows in.
+pub(super) type Retired = std::collections::BTreeSet<(u64, usize)>;
+
 /// A resource's last overlay, by what it was computed from.
 #[derive(Clone)]
 pub(super) struct OverlayCache {
@@ -272,15 +276,15 @@ impl<D: DataSource> Runner<D> {
     /// The records showing in resource `i`, in the order an overlay sees
     /// them (LLP 1161.000 D3): those landed, in the order they landed, then
     /// those still out, in send order. Only a parallel mutation's land out
-    /// of send order.
-    fn writes_for(&self, i: usize) -> Vec<&WriteRecord> {
+    /// of send order. A landed write shows in no row `retired` pairs it with.
+    fn writes_for(&self, i: usize, retired: &Retired) -> Vec<&WriteRecord> {
         let declared = self.member(i).map_or(i, |m| m.family);
         let mut writes: Vec<&WriteRecord> = (self.writes.records.iter())
             .filter(|r| match &r.landed {
-                Some(l) => l
-                    .showing
-                    .iter()
-                    .any(|&r| r == i || self.member(r).is_some_and(|m| m.family == i)),
+                Some(l) => l.showing.iter().any(|&row| {
+                    (row == i || self.member(row).is_some_and(|m| m.family == i))
+                        && !retired.contains(&(r.id, row))
+                }),
                 None => self.declared_refreshes(r.mutation).contains(&declared),
             })
             .collect();
@@ -306,14 +310,17 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    /// A removed member no longer holds a landed write over its answer.
-    pub(super) fn forget_member_writes(&mut self, leaving: &[usize]) {
-        if leaving.is_empty() {
+    /// The settlement stood: each landed write stops showing in the rows whose
+    /// answers retired it and in the members that left, and a write no row
+    /// shows is gone.
+    pub(super) fn retire_writes(&mut self, retired: &Retired, leaving: &[usize]) {
+        if retired.is_empty() && leaving.is_empty() {
             return;
         }
         for w in &mut self.writes.records {
             if let Some(l) = &mut w.landed {
-                l.showing.retain(|i| !leaving.contains(i));
+                l.showing
+                    .retain(|i| !leaving.contains(i) && !retired.contains(&(w.id, *i)));
             }
         }
         self.writes
@@ -323,20 +330,24 @@ impl<D: DataSource> Runner<D> {
 
     /// Whether any write shows in resource `i` (it is not carried).
     pub(super) fn written(&self, i: usize) -> bool {
-        !self.writes_for(i).is_empty()
+        !self.writes_for(i, &Retired::new()).is_empty()
     }
 
     /// What resource `i` shows: `answer`, asked at `origin`, or the source's
     /// overlay of the writes showing in it. A landed write the answer was
-    /// asked after is answered by it and retired here, unless the overlay
-    /// keeps it. An overlay outside the resource's shape, or one that fails,
-    /// is journaled and counts as none: the answer shows.
+    /// asked after is answered by it and retired from `i`, unless the overlay
+    /// keeps it: the pair joins `retired`, which hides the write from `i` in
+    /// the settlement's later passes, and its record stays until the
+    /// settlement stands ([`Self::retire_writes`]), for a member that joins
+    /// the list meanwhile. An overlay outside the resource's shape, or one
+    /// that fails, is journaled and counts as none: the answer shows.
     pub(super) fn shown(
         &mut self,
         i: usize,
         args: &[Value],
         answer: &crate::held::Held,
         origin: u64,
+        retired: &mut Retired,
     ) -> crate::held::Held {
         let row = self.resource_row(i);
         let source = self.plan.str(row.source).to_string();
@@ -344,7 +355,7 @@ impl<D: DataSource> Runner<D> {
         let writes: Vec<WriteRecord> = if exact_plan::runner_owned_source(&source) {
             Vec::new()
         } else {
-            self.writes_for(i).into_iter().cloned().collect()
+            self.writes_for(i, retired).into_iter().cloned().collect()
         };
         if writes.is_empty() {
             self.resources[i].overlay = None;
@@ -410,26 +421,10 @@ impl<D: DataSource> Runner<D> {
             }
         };
         // Answered writes the overlay did not keep are retired from `i`.
-        let retire: Vec<u64> = writes
-            .iter()
-            .filter(|w| answered(w) && !keep.contains(&w.id))
-            .map(|w| w.id)
-            .collect();
-        if !retire.is_empty() {
-            for r in &mut self.writes.records {
-                if let (true, Some(l)) = (retire.contains(&r.id), &mut r.landed) {
-                    l.showing.retain(|x| *x != i);
-                }
-            }
-            self.writes
-                .records
-                .retain(|r| r.landed.as_ref().is_none_or(|l| !l.showing.is_empty()));
-        }
+        let retires = |&(id, _, answered): &(u64, bool, bool)| answered && !keep.contains(&id);
+        retired.extend(key.iter().filter(|k| retires(k)).map(|k| (k.0, i)));
         // Keyed by what remains, so the next settlement reuses it
-        let remaining: Vec<(u64, bool, bool)> = key
-            .into_iter()
-            .filter(|(id, ..)| !retire.contains(id))
-            .collect();
+        let remaining: Vec<(u64, bool, bool)> = key.into_iter().filter(|k| !retires(k)).collect();
         self.resources[i].overlay = Some(OverlayCache {
             answer: answer.clone(),
             args: args.to_vec(),
