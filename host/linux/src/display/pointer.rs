@@ -66,9 +66,10 @@ pub(super) fn dispatch<D: DataSource>(
         InputEvent::Cancel => (0, u32::MAX),
         _ => (0, 0),
     };
+    let was_held = mouse.held;
     mouse.held &= !released;
     let delivered = p.person_if(now_ms, act, |p| {
-        deliver(p, mouse, viewport, scale, event, now_ms)
+        deliver(p, mouse, was_held, viewport, scale, event, now_ms)
     });
     match &delivered {
         Ok(()) => mouse.held |= pressed,
@@ -81,6 +82,7 @@ pub(super) fn dispatch<D: DataSource>(
 fn deliver<D: DataSource>(
     p: &mut Presenter<D>,
     mouse: &mut Pointer,
+    was_held: u32,
     viewport: (f32, f32),
     scale: f32,
     event: InputEvent,
@@ -137,7 +139,10 @@ fn deliver<D: DataSource>(
         }
         InputEvent::Aux(bit, down) => {
             mouse.previous = None;
-            p.pointer_aux(bit, down, pointer.0, pointer.1, now_ms)
+            p.pointer_aux(bit, down, pointer.0, pointer.1, now_ms);
+            if bit == 2 && !down && was_held & 2 != 0 && mouse.held == 0 {
+                p.context_menu_at_point(*pointer);
+            }
         }
         InputEvent::Cancel => {
             mouse.previous = None;
@@ -169,7 +174,9 @@ fn deliver<D: DataSource>(
             if code == "Escape" && down {
                 p.pointer_abandoned(now_ms)?;
             }
-            p.hardware_key(code, key, down, repeat);
+            if !(down && p.context_menu_key(code, key, repeat)) {
+                p.hardware_key(code, key, down, repeat);
+            }
         }
     }
     Ok(())
@@ -699,5 +706,112 @@ component App
                 );
             }
         }
+    }
+
+    #[test]
+    fn right_click_release_and_menu_keys_open_context_menu() {
+        let plan = contract::compile(
+            r#"component App
+  state opens = 0
+  action opened
+    opens = opens + 1
+  view
+    column width=400 height=300
+      button testId="item" width=200 height=60 contextmenu=opened contextPopover="menu"
+        text "Item"
+      column id="menu" popover="auto" role="menu"
+        button "Copy" press=opened
+      text `${opens}` testId="count"
+"#,
+        )
+        .unwrap();
+        let (mut p, err) = Presenter::boot_with(
+            &plan.encode(),
+            (),
+            (400., 300.),
+            1.,
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(err.is_none(), "{err:?}");
+        p.serve_overlays();
+        p.frame();
+        let mut at = Pointer::new((50., 30.));
+        // Unmatched right-button release opens nothing.
+        dispatch(
+            &mut p,
+            &mut at,
+            ((400., 300.), 1.),
+            InputEvent::Aux(2, false),
+            1.,
+        )
+        .unwrap();
+        assert_eq!(count(&p), "0");
+        assert!(p.surface().is_none());
+
+        // Right press + release opens the context popover and fires contextmenu.
+        dispatch(
+            &mut p,
+            &mut at,
+            ((400., 300.), 1.),
+            InputEvent::Aux(2, true),
+            2.,
+        )
+        .unwrap();
+        assert_eq!(count(&p), "0");
+        dispatch(
+            &mut p,
+            &mut at,
+            ((400., 300.), 1.),
+            InputEvent::Aux(2, false),
+            3.,
+        )
+        .unwrap();
+        assert_eq!(count(&p), "1");
+        assert!(p.surface().is_some());
+        dispatch(&mut p, &mut at, ((400., 300.), 1.), press(1), 4.).unwrap();
+        assert!(p.surface().is_none());
+
+        // Focus the button via Tab and trigger Menu key (KEY_COMPOSE = 127 and KEY_MENU = 139) and Shift+F10.
+        dispatch(&mut p, &mut at, ((400., 300.), 1.), press(15), 5.).unwrap();
+        for (i, code) in [127u16, 139u16].into_iter().enumerate() {
+            dispatch(
+                &mut p,
+                &mut at,
+                ((400., 300.), 1.),
+                press(code),
+                10. + i as f64,
+            )
+            .unwrap();
+            assert!(p.surface().is_some(), "evdev {code}");
+            dispatch(
+                &mut p,
+                &mut at,
+                ((400., 300.), 1.),
+                press(1),
+                20. + i as f64,
+            )
+            .unwrap();
+            assert!(p.surface().is_none(), "evdev {code} escape");
+        }
+        assert_eq!(count(&p), "3");
+
+        dispatch(&mut p, &mut at, ((400., 300.), 1.), press(42), 30.).unwrap();
+        dispatch(
+            &mut p,
+            &mut at,
+            ((400., 300.), 1.),
+            InputEvent::Key {
+                code: 68,
+                shift: true,
+                down: true,
+                repeat: false,
+            },
+            31.,
+        )
+        .unwrap();
+        assert_eq!(count(&p), "4");
+        assert!(p.surface().is_some());
     }
 }

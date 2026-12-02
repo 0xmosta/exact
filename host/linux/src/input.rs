@@ -668,6 +668,8 @@ pub(crate) fn key(code: u16, shift: bool) -> Option<(&'static str, &'static str)
         88 => ("F12", "F12", "F12"),
         125 => ("MetaLeft", "Meta", "Meta"),
         126 => ("MetaRight", "Meta", "Meta"),
+        // KEY_COMPOSE (127) and KEY_MENU (139): the context-menu key.
+        127 | 139 => ("ContextMenu", "ContextMenu", "ContextMenu"),
         // KEY_BACK, a keyboard's own Back key, by the web's name for it.
         158 => ("BrowserBack", "BrowserBack", "BrowserBack"),
         159 => ("BrowserForward", "BrowserForward", "BrowserForward"),

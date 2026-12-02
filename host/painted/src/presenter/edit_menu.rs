@@ -46,16 +46,35 @@ impl EditMenu {
 }
 
 impl<D: DataSource> Presenter<D> {
+    /// A secondary click's context menu on hosts without a native text-editing
+    /// menu (Linux). Authored `contextmenu` handlers bubble with cancellation
+    /// and `stopPropagation`; if uncanceled, the nearest `contextPopover` opens
+    /// at `point`.
+    pub fn context_menu_at_point(&mut self, point: (f32, f32)) {
+        if self.page_inert() {
+            return;
+        }
+        if let Some(id) = self.hit(point.0, point.1) {
+            let _ = self.context_menu_default(id, point);
+        }
+    }
+
     /// A secondary click's default menu. Authored context menus and handlers
     /// run first; disabled, covered and hosted fields have no painted-field menu.
     pub fn edit_menu_at(&mut self, point: (f32, f32)) -> Option<EditMenu> {
-        let id = self.context_menu_field_at(point)?;
+        if self.page_inert() {
+            return None;
+        }
+        let id = self.hit(point.0, point.1)?;
         self.open_edit_menu(id, point, true)
     }
 
     pub(super) fn agent_contextmenu_at(&mut self, point: (f32, f32)) -> Result<(), String> {
-        if let Some(id) = self.context_menu_field_at(point) {
-            if self.field_menu_default(id, point) {
+        if self.page_inert() {
+            return Ok(());
+        }
+        if let Some(id) = self.hit(point.0, point.1) {
+            if self.context_menu_default(id, point) {
                 // The desktop agent runs headless: it cannot show a native menu.
                 return Err("native text editing menu is unavailable through the agent".into());
             }
@@ -63,16 +82,10 @@ impl<D: DataSource> Presenter<D> {
         Ok(())
     }
 
-    fn context_menu_field_at(&mut self, point: (f32, f32)) -> Option<ViewId> {
-        if self.page_inert() {
-            return None;
-        }
-        let id = self.hit(point.0, point.1)?;
-        if !self.menu_field(id) {
-            self.long_press(point.0, point.1, self.host.now());
-            return None;
-        }
-        Some(id)
+    /// Handle the context-menu key or Shift+F10 on hosts without a native
+    /// text-editing menu (Linux). `false` leaves the key to the ordinary path.
+    pub fn context_menu_key(&mut self, code: &str, key: &str, repeat: bool) -> bool {
+        self.context_menu_key_inner(code, key, repeat, false).0
     }
 
     /// Handle the context-menu key or Shift+F10, including key handlers and
@@ -83,12 +96,22 @@ impl<D: DataSource> Presenter<D> {
         key: &str,
         repeat: bool,
     ) -> (bool, Option<EditMenu>) {
+        self.context_menu_key_inner(code, key, repeat, true)
+    }
+
+    fn context_menu_key_inner(
+        &mut self,
+        code: &str,
+        key: &str,
+        repeat: bool,
+        native_edit: bool,
+    ) -> (bool, Option<EditMenu>) {
         let held = self.modifiers();
         let asks = key == "ContextMenu" || (key == "F10" && held.shift);
         if !asks || held.ctrl || held.alt || held.meta || self.page_inert() {
             return (false, None);
         }
-        let Some(id) = self.focus.filter(|&id| self.menu_field(id)) else {
+        let Some(id) = self.focus else {
             return (false, None);
         };
         let now = self.host.now();
@@ -106,8 +129,20 @@ impl<D: DataSource> Presenter<D> {
         let menu = if prevented || repeat || self.focus != Some(id) {
             None
         } else {
-            let rect = self.caret_frame().or_else(|| self.rect_of(id));
-            rect.and_then(|r| self.open_edit_menu(id, (r.0, r.1 + r.3), false))
+            let rect = if self.menu_field(id) {
+                self.caret_frame().or_else(|| self.rect_of(id))
+            } else {
+                self.rect_of(id)
+            };
+            rect.and_then(|r| {
+                let point = (r.0, r.1 + r.3);
+                if native_edit {
+                    self.open_edit_menu(id, point, false)
+                } else {
+                    let _ = self.context_menu_default(id, point);
+                    None
+                }
+            })
         };
         self.hatch_key(mark, key, code, true, repeat);
         (true, menu)
@@ -123,7 +158,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn open_edit_menu(&mut self, id: ViewId, point: (f32, f32), mouse: bool) -> Option<EditMenu> {
-        if !self.menu_field(id) || !self.field_menu_default(id, point) {
+        if !self.context_menu_default(id, point) {
             return None;
         }
         let key = self.host.kernel().node(id)?.key;
@@ -154,8 +189,9 @@ impl<D: DataSource> Presenter<D> {
         Some(self.make_edit_menu(id, point))
     }
 
-    /// Dispatch authored menus and report whether the native default is needed.
-    fn field_menu_default(&mut self, id: ViewId, point: (f32, f32)) -> bool {
+    /// Dispatch authored `contextmenu` handlers and `contextPopover` for `id`,
+    /// reporting whether the native text-editing default menu is still needed.
+    fn context_menu_default(&mut self, id: ViewId, point: (f32, f32)) -> bool {
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };
@@ -166,12 +202,15 @@ impl<D: DataSource> Presenter<D> {
         let mut at = Some(id);
         let mut popover = None;
         while let Some(node) = at.and_then(|id| self.host.kernel().node(id)) {
+            if node.props.bool(PropId::Disabled) == Some(true) {
+                break;
+            }
             if popover.is_none() {
                 popover = node
                     .props
                     .str(PropId::ContextPopover)
                     .filter(|s| !s.is_empty())
-                    .map(|s| (node.id, s.to_owned()));
+                    .map(|s| (node.key, s.to_owned()));
             }
             if self
                 .host
@@ -200,21 +239,23 @@ impl<D: DataSource> Presenter<D> {
                 break;
             }
         }
-        if prevented || !self.input_live(key) || !self.menu_field(id) || self.page_inert() {
+        if prevented || self.page_inert() {
             return false;
         }
-        if let Some((invoker, name)) = popover {
-            self.present(
-                self.element(&name),
-                &name,
-                Some(invoker),
-                Some(point),
-                false,
-                now,
-            );
+        if let Some((invoker_key, name)) = popover {
+            if let Some(invoker) = self.host.kernel().node_by_key(invoker_key) {
+                self.present(
+                    self.element(&name),
+                    &name,
+                    Some(invoker.id),
+                    Some(point),
+                    false,
+                    now,
+                );
+            }
             return false;
         }
-        true
+        self.input_live(key) && self.menu_field(id)
     }
 
     fn make_edit_menu(&self, id: ViewId, point: (f32, f32)) -> EditMenu {
@@ -567,5 +608,160 @@ mod tests {
             assert_eq!(p.field_text(id), before, "{attrs}");
             assert!(!menu(&mut p).enabled(EditAction::Undo));
         }
+    }
+
+    #[test]
+    fn context_menu_at_point_bubbles_cancels_stops_at_disabled_and_opens_popover() {
+        let source = r#"component App
+  state log = ""
+  action onParent
+    log = `${log}P`
+  action onChild
+    log = `${log}C`
+  action onStop
+    log = `${log}S`
+    stopPropagation()
+  action onCancel
+    log = `${log}X`
+    preventDefault()
+  view
+    column width=400 height=300 contextmenu=onParent
+      column testId="bubbler" width=100 height=40 contextmenu=onChild contextPopover="menu"
+        text "Bubble"
+      column testId="stopper" width=100 height=40 contextmenu=onStop contextPopover="menu"
+        text "Stop"
+      column testId="canceler" width=100 height=40 contextmenu=onCancel contextPopover="menu"
+        text "Cancel"
+      button testId="disabled" disabled=true width=100 height=40 contextmenu=onChild contextPopover="menu"
+        text "Off"
+      column id="menu" popover="auto" role="menu"
+        button "Item" press=onChild
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (400., 300.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.serve_overlays();
+        p.frame();
+        let center = |p: &mut Presenter<()>, tid: &str| {
+            let k = p.host.kernel();
+            let id = k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id;
+            let r = p.rect_of(id).unwrap();
+            (r.0 + r.2 / 2., r.1 + r.3 / 2.)
+        };
+        let log_val = |p: &Presenter<()>| {
+            p.host
+                .runner()
+                .slot("log")
+                .and_then(|v| v.as_str())
+                .expect("log string")
+                .to_string()
+        };
+
+        // Bubbles child -> parent and opens contextPopover when not prevented.
+        let at = center(&mut p, "bubbler");
+        p.context_menu_at_point(at);
+        assert_eq!(log_val(&p), "CP");
+        assert!(p.surface().is_some());
+        p.dismiss_surface(1.);
+        assert!(p.surface().is_none());
+
+        // stopPropagation stops parent handler while still opening the popover.
+        let at = center(&mut p, "stopper");
+        p.context_menu_at_point(at);
+        assert_eq!(log_val(&p), "CPS");
+        assert!(p.surface().is_some());
+        p.dismiss_surface(2.);
+
+        // preventDefault suppresses contextPopover.
+        let at = center(&mut p, "canceler");
+        p.context_menu_at_point(at);
+        assert_eq!(log_val(&p), "CPSXP");
+        assert!(p.surface().is_none());
+
+        // Disabled node stops the context-menu walk.
+        let at = center(&mut p, "disabled");
+        p.context_menu_at_point(at);
+        assert_eq!(log_val(&p), "CPSXP");
+        assert!(p.surface().is_none());
+    }
+
+    #[test]
+    fn context_menu_key_opens_popover_and_respects_key_cancel_on_non_field_focus() {
+        let source = r#"component App
+  state opens = 0
+  state blockKey = false
+  action opened
+    opens = opens + 1
+  action onKey(key: string)
+    if blockKey
+      preventDefault()
+  view
+    column width=400 height=200
+      button testId="target" width=120 height=40 key=onKey contextmenu=opened contextPopover="menu"
+        text "Target"
+      column id="menu" popover="auto" role="menu"
+        button "Item" press=opened
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (400., 200.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.serve_overlays();
+        p.frame();
+        let target = {
+            let k = p.host.kernel();
+            k.node_by_key(k.find_by_test_id("target")[0]).unwrap().id
+        };
+        // Nothing focused: key passes through unhandled.
+        assert!(!p.context_menu_key("ContextMenu", "ContextMenu", false));
+        assert_eq!(
+            p.host.runner().slot("opens"),
+            Some(&exact_runner::Value::Number(0.))
+        );
+
+        // Focused button: ContextMenu opens contextPopover and fires contextmenu.
+        p.set_focus(Some(target), 1.);
+        assert!(p.context_menu_key("ContextMenu", "ContextMenu", false));
+        assert_eq!(
+            p.host.runner().slot("opens"),
+            Some(&exact_runner::Value::Number(1.))
+        );
+        assert!(p.surface().is_some());
+        p.dismiss_surface(2.);
+
+        // Repeat press is handled but does not reopen the menu.
+        assert!(p.context_menu_key("ContextMenu", "ContextMenu", true));
+        assert_eq!(
+            p.host.runner().slot("opens"),
+            Some(&exact_runner::Value::Number(1.))
+        );
+        assert!(p.surface().is_none());
+
+        // Shift+F10 also opens contextPopover on focused button.
+        p.hold_modifier("ShiftLeft", true);
+        assert!(p.context_menu_key("F10", "F10", false));
+        p.hold_modifier("ShiftLeft", false);
+        assert_eq!(
+            p.host.runner().slot("opens"),
+            Some(&exact_runner::Value::Number(2.))
+        );
+        assert!(p.surface().is_some());
+        p.dismiss_surface(3.);
+
+        // Unshifted F10 is not a context-menu key.
+        assert!(!p.context_menu_key("F10", "F10", false));
     }
 }

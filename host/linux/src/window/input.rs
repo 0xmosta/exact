@@ -382,14 +382,16 @@ impl Input {
                         if down && code == "Escape" {
                             presenter.pointer_abandoned(now_ms)?;
                         }
-                        press(
-                            presenter,
-                            &code,
-                            &key,
-                            event.text.as_deref(),
-                            down,
-                            event.repeat,
-                        );
+                        if !(down && presenter.context_menu_key(&code, &key, event.repeat)) {
+                            press(
+                                presenter,
+                                &code,
+                                &key,
+                                event.text.as_deref(),
+                                down,
+                                event.repeat,
+                            );
+                        }
                         Ok::<(), String>(())
                     })?;
                 }
@@ -566,6 +568,7 @@ impl Input {
             return Ok(());
         };
         presenter.set_pointer_kind(PointerKind::Mouse);
+        let released = !down && self.buttons & bit != 0;
         if down {
             self.buttons |= bit;
         } else {
@@ -587,6 +590,9 @@ impl Input {
         } else {
             self.previous_click = None;
             presenter.pointer_aux(bit, down, x, y, now_ms);
+            if bit == 2 && released && self.buttons == 0 {
+                presenter.context_menu_at_point((x, y));
+            }
         }
         Ok(())
     }
