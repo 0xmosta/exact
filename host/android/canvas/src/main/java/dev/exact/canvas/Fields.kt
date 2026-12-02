@@ -1040,8 +1040,10 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 val w = weight.coerceIn(1, 1000)
                 val hash = family.lastIndexOf('#')
                 val made = if (hash <= 0) null else try {
-                    Typeface.Builder(File(family.substring(0, hash))).setTtcIndex(family.substring(hash + 1).toIntOrNull() ?: 0)
-                        .setFontVariationSettings(axes.ifEmpty { "'wght' $w" }).setWeight(w).setItalic(italic).build()
+                    val builder = Typeface.Builder(File(family.substring(0, hash)))
+                        .setTtcIndex(family.substring(hash + 1).toIntOrNull() ?: 0)
+                    try { builder.setFontVariationSettings(axes.ifEmpty { "'wght' $w" }) } catch (e: RuntimeException) {}
+                    builder.setWeight(w).setItalic(italic).build()
                 } catch (e: RuntimeException) { null }
                 made ?: Typeface.create(Typeface.DEFAULT, w, italic)
             }

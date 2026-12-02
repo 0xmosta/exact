@@ -661,8 +661,8 @@ pub struct GlyphRun {
 pub struct TextEngine {
     catalog: catalog::Lease,
     paragraphs: cache::Cache,
-    /// Hosted field files by this catalog's stack, weight and slant (LLP 1019 D4).
-    pub(crate) field_faces: HashMap<(u16, u16, bool), String>,
+    /// Hosted field files by this catalog's stack, weight, slant and stretch (LLP 1019 D4).
+    pub(crate) field_faces: HashMap<(u16, u16, bool, u32), String>,
     /// Canonical shaped-source builds, independent of width layout.
     pub shape_calls: usize,
     pub(crate) layout_calls: usize,
@@ -712,6 +712,11 @@ impl TextEngine {
     #[cfg(test)]
     pub(crate) fn from_font_files(paths: &[&Path], sans: &str) -> Self {
         Self::with_catalog(catalog::Catalog::from_files(paths, sans))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_font_bytes(fonts: &[&[u8]], sans: &str) -> Self {
+        Self::with_catalog(catalog::Catalog::from_bytes(fonts, sans))
     }
 
     fn with_catalog(catalog: catalog::Catalog) -> Self {
@@ -775,8 +780,31 @@ impl TextEngine {
     pub fn install_runtime(&mut self, compiled: usize, lists: &[String]) {
         let added = self.catalog.borrow_mut().install_runtime(compiled, lists);
         if !added.is_empty() {
+            self.field_faces
+                .retain(|(family, ..), _| !added.contains(family));
             self.paragraphs.invalidate_families(added);
         }
+    }
+
+    /// The path and collection index for `font`, materializing in-memory app
+    /// fonts once under `$HOME/.exact-fonts/` for Android Canvas and EditText.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn face_file(&mut self, font: &parley::FontData) -> Option<(Arc<str>, u32)> {
+        self.catalog.borrow_mut().materialize_file(font)
+    }
+
+    /// Resolve `(family, weight, italic, stretch)` to its font file path and
+    /// collection index, materializing in-memory app fonts when needed.
+    pub(crate) fn resolved_face_file(
+        &mut self,
+        family: u16,
+        weight: u16,
+        italic: bool,
+        stretch: f32,
+    ) -> Option<(Arc<str>, u32)> {
+        self.catalog
+            .borrow_mut()
+            .resolved_face_file(family, weight, italic, stretch)
     }
 
     fn install_plan_assets(&mut self, plan: &Plan, assets: &Assets) {

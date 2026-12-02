@@ -99,6 +99,8 @@ pub(super) struct Catalog {
     pub(super) layout: LayoutContext<u32>,
     /// Each file-backed blob's path (LLP 1076 §3.3).
     pub(super) files: Arc<HashMap<u64, Arc<str>>>,
+    /// In-memory blobs (declared APK/OTA app fonts) materialized once under `$HOME/.exact-fonts/`.
+    materialized: HashMap<u64, Option<Arc<str>>>,
     pub(super) locale: String,
     #[cfg(target_os = "android")]
     pub(super) density: f32,
@@ -260,6 +262,7 @@ impl Catalog {
                 vec![FamilyChoice::SansSerif],
             ],
             declared_faces: HashMap::new(),
+            materialized: HashMap::new(),
         }
     }
 
@@ -316,6 +319,7 @@ impl Catalog {
         next.use_density(self.density);
         next.families = self.families.clone();
         next.declared_faces = self.declared_faces.clone();
+        next.materialized = self.materialized.clone();
         next.sans = self.sans.clone();
         next
     }
@@ -503,7 +507,7 @@ impl Catalog {
 
     /// The face CSS font matching picks for a run's family, weight and
     /// style, as font data.
-    fn resolved_face(
+    pub(super) fn resolved_face(
         &mut self,
         family: u16,
         weight: u16,
@@ -524,6 +528,20 @@ impl Catalog {
                 FontWeight::new(f32::from(weight)),
             ),
         )
+    }
+
+    /// The file and collection index for `family`/`weight`/`italic`/`stretch`,
+    /// materializing in-memory app fonts once under `$HOME/.exact-fonts/` so
+    /// native fields (`EditText`) and painted text open the same file (#2684).
+    pub(super) fn resolved_face_file(
+        &mut self,
+        family: u16,
+        weight: u16,
+        italic: bool,
+        stretch: f32,
+    ) -> Option<(Arc<str>, u32)> {
+        let font = self.resolved_face(family, weight, italic, stretch)?;
+        self.materialize_file(&font)
     }
 
     /// The face CSS font matching picks for a run's family, weight and style.
@@ -812,6 +830,38 @@ impl Catalog {
         self.files
             .get(&font.data.id())
             .map(|p| (p.clone(), font.index))
+    }
+
+    /// Like [`Self::file`], materializing an in-memory font blob (e.g. an
+    /// Android APK/OTA app font) once to `$HOME/.exact-fonts/<hash>.ttf` so
+    /// both Canvas text and native `EditText` fields can load it by path (#2684).
+    pub(super) fn materialize_file(&mut self, font: &FontData) -> Option<(Arc<str>, u32)> {
+        let blob = font.data.id();
+        if let Some(path) = self.files.get(&blob) {
+            return Some((path.clone(), font.index));
+        }
+        if let Some(path) = self.materialized.get(&blob) {
+            return path.clone().map(|p| (p, font.index));
+        }
+        let bytes = font.data.data();
+        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let dir = std::path::Path::new(&std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
+            .join(".exact-fonts");
+        let path = dir.join(format!("{hash:016x}.ttf"));
+        let ok = path.exists() || {
+            let tmp = dir.join(format!("{hash:016x}.{}.tmp", std::process::id()));
+            std::fs::create_dir_all(&dir).is_ok()
+                && std::fs::write(&tmp, bytes).is_ok()
+                && (std::fs::rename(&tmp, &path).is_ok() || {
+                    let _ = std::fs::remove_file(&tmp);
+                    path.exists()
+                })
+        };
+        let path: Option<Arc<str>> = ok.then(|| Arc::from(path.to_string_lossy().as_ref()));
+        self.materialized.insert(blob, path.clone());
+        path.map(|p| (p, font.index))
     }
     /// Drop Parley's scratch after a giant paragraph: it keeps its high-water
     /// allocations (about 50 MiB after a 1 MiB paragraph; the storage

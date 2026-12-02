@@ -335,8 +335,6 @@ pub struct Recorder {
     fonts: HashMap<FontKey, u32>,
     /// The face last looked up, which the next run mostly shares.
     last_font: Option<(FontKey, u32)>,
-    /// Files standing in for faces loaded from bytes, by blob id.
-    face_files: HashMap<u64, Option<Arc<str>>>,
     /// Whether a face has an `opsz` axis, by blob id and index.
     optical: HashMap<(u64, u32), bool>,
     /// Pictures announced to the reader, by allocation, with a weak handle
@@ -433,7 +431,6 @@ impl Recorder {
             planes: Vec::new(),
             fonts: HashMap::new(),
             last_font: None,
-            face_files: HashMap::new(),
             optical: HashMap::new(),
             images: HashMap::new(),
             next_image: 1,
@@ -535,28 +532,6 @@ impl Recorder {
                 PathOp::Close => self.ops.push(3),
             }
         }
-    }
-
-    /// A face loaded from bytes (a declared `font`) has no file for Android's
-    /// `Font`: its bytes are written once to `$HOME/.exact-fonts/`, named by
-    /// their hash, and that file stands in.
-    fn face_file(&mut self, font: &parley::FontData) -> Option<(Arc<str>, u32)> {
-        let blob = font.data.id();
-        if let Some(path) = self.face_files.get(&blob) {
-            return path.clone().map(|p| (p, font.index));
-        }
-        let bytes = font.data.data();
-        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
-        });
-        let dir = std::path::Path::new(&std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
-            .join(".exact-fonts");
-        let path = dir.join(format!("{hash:016x}.ttf"));
-        let ok = path.exists()
-            || (std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&path, bytes).is_ok());
-        let path: Option<Arc<str>> = ok.then(|| Arc::from(path.to_string_lossy().as_ref()));
-        self.face_files.insert(blob, path.clone());
-        path.map(|p| (p, font.index))
     }
 
     /// Length, then UTF-8 bytes padded to whole words.

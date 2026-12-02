@@ -16,7 +16,7 @@
 //!
 //! A Markdown field (`markup="markdown"`) is never hosted: an `EditText`
 //! shows plain text, and that editor keeps the painted field it has.
-use crate::text::{Run, RunPaint, Spec, TextEngine};
+use crate::text::{Run, TextEngine};
 use exact_kernel::{AxisOffer, FieldKind, NodeRef, PropId, TextMeasureRequest, TextMetrics};
 use std::cell::Cell;
 
@@ -195,39 +195,22 @@ fn family(engine: &mut TextEngine, style: &exact_kernel::TextStyle, italic: bool
     if style.font_family == 0 && axes(style).is_empty() {
         return String::new();
     }
-    let key = (style.font_family, style.font_weight, italic);
+    let key = (
+        style.font_family,
+        style.font_weight,
+        italic,
+        style.font_stretch.to_bits(),
+    );
     if let Some(known) = engine.field_faces.get(&key) {
         return known.clone();
     }
-    // One glyph shaped in the face: the catalog names the file it came from.
-    let probe = exact_kernel::TextStyle {
-        font_size: 16.0,
-        line_height: exact_kernel::LineHeight::Normal,
-        letter_spacing: 0.0,
-        ..*style
-    };
-    let spec = Spec {
-        strut: Run::from_style("", probe),
-        runs: vec![Run::from_style("0", probe)],
-        align: exact_kernel::TextAlign::Left,
-        line_clamp: 0,
-        overflow_wrap: Default::default(),
-        white_space: Default::default(),
-        text_wrap_style: Default::default(),
-        direction: exact_kernel::Direction::Ltr,
-        text_indent: 0.0,
-        text_box_trim: Default::default(),
-        text_box_edge: Default::default(),
-    };
-    let paragraph = engine.paragraph(&spec, None);
-    let paint = [RunPaint {
-        color: [0, 0, 0, 0xff],
-        source: 0,
-    }];
     let file = engine
-        .glyph_runs(&paragraph, &paint)
-        .into_iter()
-        .find_map(|run| run.file)
+        .resolved_face_file(
+            style.font_family,
+            style.font_weight,
+            italic,
+            style.font_stretch,
+        )
         .map_or_else(String::new, |(path, index)| format!("{path}#{index}"));
     engine.field_faces.insert(key, file.clone());
     file
@@ -299,5 +282,35 @@ mod axes_tests {
         declared.font_family = 8;
         declared.font_size = 17.0;
         assert_eq!(super::axes(&declared), "'wght' 400, 'opsz' 17");
+    }
+
+    #[test]
+    fn in_memory_app_font_resolves_to_a_materialized_file_for_fields() {
+        const INTER: &[u8] = include_bytes!("../tests/fonts/Inter-Regular.ttf");
+        let mut engine = crate::text::TextEngine::from_font_bytes(&[INTER], "Inter");
+        // Simulate a runtime-installed / declared family backed only by in-memory bytes
+        // (matching Android APK/OTA app fonts where Assets::path returns None, #2684).
+        engine.install_runtime(8, &["Inter".to_owned()]);
+        let mut style = exact_kernel::TextStyle::from_style(&exact_kernel::StyleProps::default());
+        style.font_family = 8;
+        style.font_size = 32.0;
+
+        let face = super::face(&mut engine, &style, false, 1.0);
+        let (path, index) = face
+            .family
+            .rsplit_once('#')
+            .expect("in-memory app font must resolve to path#index for Android EditText");
+        assert_eq!(index, "0");
+        assert!(
+            std::path::Path::new(path).is_file(),
+            "materialized font file must exist on disk: {path}"
+        );
+        assert_eq!(
+            std::fs::read(path).expect("read materialized font"),
+            INTER,
+            "materialized file bytes must match the declared app font"
+        );
+        // Repeat resolution hits field_faces cache and stays identical.
+        assert_eq!(super::family(&mut engine, &style, false), face.family);
     }
 }

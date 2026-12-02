@@ -36,7 +36,7 @@ impl Recorder {
             if run.paint.color[3] == 0 {
                 continue;
             }
-            let Some(file) = run.file.or_else(|| self.face_file(&run.font)) else {
+            let Some(file) = run.file.or_else(|| text.face_file(&run.font)) else {
                 continue;
             };
             let mut glyphs = run.glyphs;
