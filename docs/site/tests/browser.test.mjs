@@ -363,6 +363,18 @@ test('a WebMCP search retries the same request after a transient failure', () =>
   expect(requests).toEqual(Array(2).fill({ query: 'deep link', hitsPerPage: 3 }));
 }));
 
+test('a table-of-contents link scrolls to its heading while a WebMCP search waits for its answer', () => withPage({}, async page => {
+  let asked;
+  const searching = new Promise(resolve => { asked = resolve; });
+  await page.route('https://*.algolia.net/**', () => asked());
+  const call = await visitWithTools(page, '/recipes/website');
+  call('search_docs', { query: 'deep link', limit: 3 }).catch(() => {});
+  await searching;
+  await page.locator('[data-testid="toc"] a[href="/recipes/website#a-deep-link"]').click();
+  await headingInView(page);
+  expect(new URL(page.url()).hash).toBe('#a-deep-link');
+}));
+
 test('WebMCP search and section tools explain invalid inputs', () => withPage({}, async page => {
   const call = await visitWithTools(page);
   expect(await call('search_docs', { query: ' ', limit: 3 })).toMatchObject({ outcome: 'failed', value: 'query must not be empty.' });

@@ -98,6 +98,10 @@ them for readers.
 - A tool that reads writes what it asks for to state, and the resource `answered` (`answerTool`
   in `app.ts`) holds the answer. The call ends when that resource settles. A tool whose action
   has a `send` is not read-only for the agent (`readOnlyHint`).
+- A read tool's fetches are `exactHeld: true` (`../reference.md`, a long poll). The router
+  scrolls to a link's fragment only once no counted request is in flight, and a held one does not
+  count, so a table-of-contents link still scrolls while an agent's `search_docs` waits for
+  Algolia. The search dialog's own query is not held.
 - `app.ts` can fetch only `/assets/` files from the site's own origin. The tools read
   `/assets/markdown/<route>.md` and `/assets/llms.txt`, a copy of `/llms.txt` that
   `tools/postbuild.ts` writes.

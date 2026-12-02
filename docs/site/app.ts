@@ -175,18 +175,19 @@ function resolve(url: string): Result<'resolveMoved'> {
   return { to: '', go: '', suggestions };
 }
 
-const searchHits = async (body: Record<string, unknown>) => {
+const searchHits = async (body: Record<string, unknown>, exactHeld = false) => {
   const response = await fetch(`${SEARCH_HOST}/1/indexes/${search.index}/query`, {
     method: 'POST',
     headers: { 'X-Algolia-Application-Id': search.appId, 'X-Algolia-API-Key': search.searchKey },
     body: JSON.stringify(body),
+    exactHeld,
   });
   if (!response.ok) throw new Error(`Search answered ${response.status}.`);
   return ((await response.json()) as { hits: DocSearchHit[] }).hits;
 };
 
 async function textAt(url: string, cache?: RequestCache) {
-  const response = await fetch(url, { cache });
+  const response = await fetch(url, { cache, exactHeld: true });
   if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
   return await response.text();
 }
@@ -253,7 +254,7 @@ function sectionsIn(area: string, section: string) {
 async function searchResults(query: string, limit: number) {
   if (!query.trim()) throw new Error('query must not be empty.');
   if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('limit must be a whole number from 1 to 20.');
-  const hits = await searchHits({ query: query.trim(), hitsPerPage: limit });
+  const hits = await searchHits({ query: query.trim(), hitsPerPage: limit }, true);
   return hits.map(hit => {
     const url = new URL(hit.url);
     return { title: LEVELS.map(level => hit.hierarchy[level]).filter(Boolean).join(' > '), path: `${url.pathname}${url.hash}` };
