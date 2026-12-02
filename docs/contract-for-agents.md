@@ -9230,3 +9230,17 @@ reason, rather than being silently treated as local family names.
 CSS escapes and literal double quote characters at the start or end of a family
 name are not implemented. Apostrophes and interior double quotes are supported
 inside a name quoted with the other quote character.
+
+On the web a list reaches the page as written, and the browser resolves it: each
+family stays in its place, a one-word name bare (`Arial`, `BlinkMacSystemFont`)
+and any other quoted. Only Safari knows the `ui-*` generics. A list that names
+one and no CSS generic (`serif`, `sans-serif`, `monospace`, `system-ui`; in a
+string from state or data also `cursive`, `fantasy`, `math`, `emoji`,
+`fangsong`) ends with what its first `ui-*` generic means: `monospace` for
+`ui-monospace`, `serif` for `ui-serif`, and `system-ui, sans-serif` for
+`ui-sans-serif` and `ui-rounded`. So `ui-sans-serif, Inter, ui-rounded` is
+served as `ui-sans-serif, Inter, ui-rounded, system-ui, sans-serif`, and a
+browser that knows no `ui-*` generic tries Inter before the fallback. A literal
+`-apple-system` is `system-ui` on every host, the web included; a string from
+state or data keeps it on the web, where a browser that does not know it tries
+the next family.

@@ -516,7 +516,7 @@ fn a_varying_type_or_family_token_is_a_property_a_row() {
         assert!(c.contains(part), "{part}\n{css}");
     }
     assert!(
-        r.contains("--x-family-vary:ui-monospace") && c.contains("--x-family-vary:\"Georgia\""),
+        r.contains("--x-family-vary:ui-monospace") && c.contains("--x-family-vary:Georgia"),
         "{css}"
     );
     // A bound row maps the varying token's name to its property, the

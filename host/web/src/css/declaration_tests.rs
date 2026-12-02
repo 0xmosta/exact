@@ -84,12 +84,8 @@ fn composed_declarations_keep_their_text() {
     exact_kernel::style::link_all();
     let cases = [
         css(
-            &[(StyleId::FontFamily, StyleValue::Number(0.0))],
-            &["Inter \"Var\"\n"],
-        ),
-        css(
             &[(StyleId::FontFamily, StyleValue::Number(1.0))],
-            &["x", "ui-monospace"],
+            &["x", "ui-monospace, monospace"],
         ),
         css(
             &[(
@@ -164,8 +160,7 @@ fn composed_declarations_keep_their_text() {
         ),
     ];
     let golden = [
-        r#"font-family:"Inter \"Var\"\a ";"#,
-        "font-family:ui-monospace,monospace;",
+        "font-family:ui-monospace, monospace;",
         "transition:opacity 0.25s ease-in-out 0s,all 0.5s cubic-bezier(0.4,0,0.2,1) 0.1s;",
         "display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;",
         "box-shadow:0px 2.5px 12px 0px #11223359, inset 0px 1px 0px 2px light-dark(#00000080, #ffffffff);",

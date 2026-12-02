@@ -250,22 +250,32 @@ fn style_rows_lower_to_css_by_their_names() {
 
     s.set_dynamic(StyleId::FontFamily, &StyleValue::Number(2.0))
         .unwrap();
-    let families = vec![String::new(), String::new(), "sans-serif".into()];
+    let families = vec![String::new(), String::new(), "Inter, sans-serif".into()];
     let (css, skipped) = css_text(&s, &families);
-    assert!(css.contains("font-family:sans-serif;"), "{css}");
-    assert!(!css.contains("font-family:\"sans-serif\";"), "{css}");
+    assert!(css.contains("font-family:Inter, sans-serif;"), "{css}");
     assert!(skipped.is_empty(), "{skipped:?}");
-    // Chrome knows no `ui-*` family: bare, each rendered as Times.
-    for (family, stack) in [
-        ("ui-monospace", "ui-monospace,monospace"),
-        ("ui-serif", "ui-serif,serif"),
-        ("ui-sans-serif", "ui-sans-serif,system-ui,sans-serif"),
-        ("ui-rounded", "ui-rounded,system-ui,sans-serif"),
-        ("system-ui", "system-ui"),
-    ] {
-        let families = vec![String::new(), String::new(), family.into()];
-        let (css, _) = css_text(&s, &families);
-        assert!(css.contains(&format!("font-family:{stack};")), "{css}");
+}
+
+/// Every case of font_family_cases.tsv a compiled style can write, which
+/// the run-time writers read too: the three serve one list.
+#[test]
+fn a_compiled_font_family_is_written_as_the_shared_cases_say() {
+    let cases = include_str!("../../../src/font_family_cases.tsv").lines();
+    for case in cases.filter(|line| !line.starts_with('#')) {
+        let mut columns = case.split('\t');
+        let (written, served) = (columns.next().unwrap(), columns.next().unwrap());
+        let served = columns.next().unwrap_or(served);
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    text \"x\" font-family=`{written}`\n"
+        ));
+        if served == "-" {
+            assert!(plan.is_err(), "{written}");
+            continue;
+        }
+        let plan = plan.unwrap_or_else(|e| panic!("{written}: {e:?}"));
+        let stack = exact_runner::bridge::plan_stack(&plan, written).expect(written);
+        let names = exact_web::css::font_family_names(&plan);
+        assert_eq!(names[usize::from(stack)], served, "{written}");
     }
 }
 

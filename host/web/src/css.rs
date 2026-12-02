@@ -35,7 +35,8 @@ pub struct Skipped {
 /// one device pixel (LLP 1115.000 D10.3).
 pub const HAIRLINE: &str = "var(--exact-hairline, 1px)";
 
-/// The `cssText` for a node's set rows, plus what was skipped.
+/// The `cssText` for a node's set rows, plus what was skipped. `font_names`
+/// is each font stack's CSS family list, by stack id ([`font_family_names`]).
 /// Keep `em` and viewport units for the browser: its control fonts and viewport
 /// variants can differ from the kernel's.
 pub fn css_text(style: &StyleProps, font_names: &[String]) -> (String, Vec<Skipped>) {
@@ -474,14 +475,7 @@ pub(crate) fn css_text_in(
             }
             (StyleId::FontFamily, RowValue::Number(index)) => {
                 if let Some(family) = font_names.get(*index as usize) {
-                    let value = if family.starts_with('"') || family.contains(',') {
-                        family.clone()
-                    } else if is_generic_family(family) {
-                        generic_stack(family).to_string()
-                    } else {
-                        css_string(family)
-                    };
-                    push_text!(&mut out, "font-family:{};", value);
+                    push_text!(&mut out, "font-family:{};", family);
                 } else {
                     skipped.push(Skipped {
                         row: id,
@@ -861,35 +855,6 @@ pub(crate) fn send_keyframes(
 /// An `animation` list as CSS, naming [`keyframes_name`]'s rules.
 pub fn animations_css(a: &exact_motion::animation::Animations, press: bool) -> String {
     a.css_named(&|a| std::borrow::Cow::Owned(keyframes_name(a, press)))
-}
-
-fn is_generic_family(value: &str) -> bool {
-    matches!(
-        value,
-        "system-ui"
-            | "ui-sans-serif"
-            | "sans-serif"
-            | "ui-serif"
-            | "serif"
-            | "ui-monospace"
-            | "monospace"
-            | "ui-rounded"
-    )
-}
-
-/// A generic family as a stack every browser renders. Only Safari knows the
-/// `ui-*` families: elsewhere a bare one names no font and the text falls to
-/// the browser's default, Times (every Markdown code block in Chrome). Each
-/// carries the CSS generic it means — for sans-serif and rounded, through
-/// `system-ui`, the face Apple's `ui-*` families are.
-fn generic_stack(family: &str) -> &str {
-    match family {
-        "ui-monospace" => "ui-monospace,monospace",
-        "ui-serif" => "ui-serif,serif",
-        "ui-sans-serif" => "ui-sans-serif,system-ui,sans-serif",
-        "ui-rounded" => "ui-rounded,system-ui,sans-serif",
-        other => other,
-    }
 }
 
 pub(crate) fn css_string(value: &str) -> String {

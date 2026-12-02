@@ -1,12 +1,22 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { fontFamily } from './font-family.js';
 
-test('runtime family lists preserve installed names and portable generic fallback', () => {
-  expect(fontFamily('"Comma, Family", ui-monospace, Georgia')).toBe('"Comma, Family",ui-monospace,monospace, Georgia');
-  expect(fontFamily("'ui-serif', ui-serif")).toBe("'ui-serif',ui-serif,serif");
-  expect(fontFamily('Arial, sans-serif')).toBe('Arial, sans-serif');
-  // A family named as a member Object.prototype holds is an installed name too.
-  expect(fontFamily('Georgia, constructor, __proto__')).toBe('Georgia, constructor, __proto__');
+// font_family_cases.tsv, which the Rust CSS writer reads too (host/web/src/css/fonts.rs).
+const cases = readFileSync(new URL('../web/src/font_family_cases.tsv', import.meta.url), 'utf8').split('\n')
+  .filter(line => line && !line.startsWith('#')).map(line => line.split('\t'));
+
+test.each(cases)('the runtime list %s is served as %s', (written, served) => {
+  expect(fontFamily(written)).toBe(served);
+});
+
+test('a list the browser would refuse is returned as written', () => {
+  for (const list of ['Arial;', '1Arial, serif', 'serif,, monospace', "'unfinished, serif", 'Ari"al, ui-serif', ''])
+    expect(fontFamily(list)).toBe(list);
+});
+
+test('a quoted name keeps its characters in a double-quoted string', () => {
+  expect(fontFamily(`'A"B', '1Arial', Büro`)).toBe(`"A\\"B", "1Arial", Büro`);
 });
 
 test('CSS-wide keywords follow the kernel: initial is its family 0, revert inherits', () => {
@@ -15,5 +25,5 @@ test('CSS-wide keywords follow the kernel: initial is its family 0, revert inher
   expect(fontFamily('revert')).toBe('unset');
   expect(fontFamily('Revert-Layer')).toBe('unset');
   expect(fontFamily('inherit')).toBe('inherit');
-  expect(fontFamily("'initial'")).toBe("'initial'");
+  expect(fontFamily("'initial'")).toBe('"initial"');
 });

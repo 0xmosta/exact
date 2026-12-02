@@ -1,0 +1,32 @@
+# A `font-family` list on the web: what css/fonts.rs writes for a list set at run time (`runtime_font_family`) and
+# for a compiled one (`font_family_names`), and what host/web-js/font-family.js writes (`fontFamily`). Read by
+# css/fonts.rs, tests/it/host/css_tests.rs and host/web-js/font-family.test.js. Tab-separated: the written list,
+# then the served one. A third column is what a compiled list serves where that differs: `-` where the compiler
+# refuses the list (a generic no native host maps), and `system-ui` for `-apple-system`, which the plan holds as
+# its `system-ui` member (#2626).
+Arial, sans-serif	Arial, sans-serif
+"Arial",Georgia	Arial, Georgia
+"Segoe UI", 'Helvetica Neue', Tahoma	"Segoe UI", "Helvetica Neue", Tahoma
+Fira Sans, serif	"Fira Sans", serif
+# A family named as a member Object.prototype holds is a name too.
+Verdana, constructor, __proto__	Verdana, constructor, __proto__
+'serif', Courier	"serif", Courier
+system-ui	system-ui
+ui-monospace	ui-monospace, monospace
+ui-serif	ui-serif, serif
+ui-sans-serif	ui-sans-serif, system-ui, sans-serif
+ui-rounded	ui-rounded, system-ui, sans-serif
+UI-Monospace, Menlo	ui-monospace, Menlo, monospace
+"Comma, Family", ui-monospace, Palatino	"Comma, Family", ui-monospace, Palatino, monospace
+ui-sans-serif, Inter, ui-rounded	ui-sans-serif, Inter, ui-rounded, system-ui, sans-serif
+Lato, ui-serif, ui-monospace	Lato, ui-serif, ui-monospace, serif
+ui-sans-serif, Roboto, sans-serif	ui-sans-serif, Roboto, sans-serif
+ui-monospace, system-ui	ui-monospace, system-ui
+'ui-serif', ui-serif	"ui-serif", ui-serif, serif
+ui-rounded, "sans-serif"	ui-rounded, "sans-serif", system-ui, sans-serif
+BlinkMacSystemFont, sans-serif	BlinkMacSystemFont, sans-serif
+-apple-system, Helvetica, sans-serif	-apple-system, Helvetica, sans-serif	system-ui, Helvetica, sans-serif
+-apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif	-apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif	system-ui, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif
+ui-rounded, -apple-system	ui-rounded, -apple-system, system-ui, sans-serif	ui-rounded, system-ui
+Optima, cursive	Optima, cursive	-
+ui-serif, Fangsong	ui-serif, fangsong	-
