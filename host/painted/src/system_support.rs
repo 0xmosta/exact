@@ -168,8 +168,9 @@ impl exact_data::secrets::Backend for SecretFiles {
             None => ibex2::secrets::SecretStore::forget(&self.0, name),
         }
         .map_err(|error| error.to_string())?;
-        exact_data::secrets::sync_directory_chain(&self.1)?;
+        // Notify widgets as soon as the on-disk secret mutates, even if directory sync fails.
         let _ = crate::snapshot::note_widget_store_write();
+        exact_data::secrets::sync_directory_chain(&self.1)?;
         Ok(())
     }
 }

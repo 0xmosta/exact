@@ -113,6 +113,7 @@ internal class Painter(
     private val lightContext: Context by lazy { themed(false) }
     private val darkContext: Context by lazy { themed(true) }
     private val rawBytesCache = HashMap<String, ByteArray?>()
+    private val paintableImageCache = HashMap<String, Boolean>()
     private var rawBytesCachedTotal = 0L
     private var extractedAppFreshCached: Boolean? = null
 
@@ -653,12 +654,64 @@ internal class Painter(
         canvas.restoreToCount(saved)
     }
 
-    /** Whether [image] resolves to visible pixels (symbol paths with visible color, or readable raster bytes). */
+    /** Whether [image] resolves to visible pixels (symbol paths with visible color, or a decodable raster with any non-zero alpha). */
     internal fun hasPaintablePixels(image: Image): Boolean {
         if (image.symbol != null || image.src.startsWith("symbol:")) {
             return image.symbol?.paths?.isNotEmpty() == true && image.color?.isVisible() != false
         }
-        return readRasterBytes(image.src) != null
+        if (image.src.isEmpty()) return false
+        paintableImageCache[image.src]?.let { return it }
+        val bytes = readRasterBytes(image.src) ?: return false.also { paintableImageCache[image.src] = false }
+        val visible = probeRasterHasVisiblePixels(bytes)
+        paintableImageCache[image.src] = visible
+        return visible
+    }
+
+    private fun probeRasterHasVisiblePixels(bytes: ByteArray): Boolean {
+        val probeCap = min(budget.maxBytes, 1L * 1024L * 1024L).coerceAtLeast(4L)
+        val bmp = runCatching {
+            val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val natW = info.size.width
+                val natH = info.size.height
+                if (natW > 0 && natH > 0) {
+                    val (outW, outH) = computeDecoderTargetSize(
+                        natW, natH, MAX_DIM.toFloat(), MAX_DIM.toFloat(), "contain", probeCap,
+                    )
+                    decoder.setTargetSize(outW, outH)
+                }
+            }
+        }.getOrNull() ?: runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sample = 1
+            while ((bounds.outWidth / sample).coerceAtLeast(1).toLong() *
+                (bounds.outHeight / sample).coerceAtLeast(1).toLong() * 4L > probeCap ||
+                (bounds.outWidth / sample) > MAX_DIM || (bounds.outHeight / sample) > MAX_DIM
+            ) {
+                sample *= 2
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            })
+        }.getOrNull() ?: return false
+        return try {
+            if (bmp.width <= 0 || bmp.height <= 0) return false
+            if (!bmp.hasAlpha()) return true
+            val row = IntArray(bmp.width)
+            for (y in 0 until bmp.height) {
+                bmp.getPixels(row, 0, bmp.width, 0, y, bmp.width, 1)
+                for (px in row) {
+                    if ((px ushr 24) != 0) return true
+                }
+            }
+            false
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
     }
 
     private fun decodeRaster(src: String, targetW: Float, targetH: Float, fit: String): DecodedRaster? {

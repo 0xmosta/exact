@@ -995,10 +995,10 @@ open class ExactActivity : Activity() {
      * app without widgets has no providers. */
     private fun updateWidgets(drained: Boolean) {
         if (Build.VERSION.SDK_INT < 31) return
-        val manager = getSystemService(android.appwidget.AppWidgetManager::class.java) ?: return
-        val providers = manager.getInstalledProvidersForPackage(packageName, null)
-        if (providers.isEmpty()) return
         val app = applicationContext
+        val manager = app.getSystemService(android.appwidget.AppWidgetManager::class.java) ?: return
+        val providers = manager.getInstalledProvidersForPackage(app.packageName, null)
+        if (providers.isEmpty()) return
         val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
         val rev = java.io.File(dir, "app-revision")
         val pendingFile = java.io.File(dir, "store-drain-pending")
@@ -1012,10 +1012,14 @@ open class ExactActivity : Activity() {
             }
             true
         }.getOrDefault(false)
-        fun invalidateFailClosed() {
+        fun invalidateFailClosed(): Boolean {
             runCatching { dir.mkdirs() }
-            runCatching { pendingFile.createNewFile() }
+            val truncatedPending = runCatching {
+                java.io.FileOutputStream(pendingFile, false).close()
+                true
+            }.getOrDefault(false)
             runCatching { java.io.FileOutputStream(rev, false).close() }
+            return truncatedPending
         }
         fun broadcastAll() {
             for (info in providers) {
@@ -1031,15 +1035,22 @@ open class ExactActivity : Activity() {
             // clear it mid-drain. `:widgets` sees it and immediately invalidates stale caches.
             val pendingToken = java.util.UUID.randomUUID().toString()
             var fellBackToEmpty = false
+            var claimedOwnership = false
             synchronized(widgetStateLock) {
-                if (!writeTokenAtomic(pendingFile, pendingToken)) {
-                    invalidateFailClosed()
-                    fellBackToEmpty = pendingFile.exists() && pendingFile.length() == 0L
+                if (writeTokenAtomic(pendingFile, pendingToken)) {
+                    activeWidgetDrainToken = pendingToken
+                    claimedOwnership = true
+                } else if (invalidateFailClosed() && pendingFile.exists() && pendingFile.length() == 0L) {
+                    activeWidgetDrainToken = pendingToken
+                    fellBackToEmpty = true
+                    claimedOwnership = true
+                } else {
+                    activeWidgetDrainToken = null
                 }
             }
             fun isStillOwned(): Boolean {
-                if (!pendingFile.exists()) return false
-                if (fellBackToEmpty && pendingFile.length() == 0L) return true
+                if (!claimedOwnership || activeWidgetDrainToken != pendingToken || !pendingFile.exists()) return false
+                if (fellBackToEmpty) return pendingFile.length() == 0L
                 val text = runCatching { pendingFile.readText().trim() }.getOrNull() ?: return false
                 return text == pendingToken
             }
@@ -1062,7 +1073,12 @@ open class ExactActivity : Activity() {
                             // Advance app-revision BEFORE removing store-drain-pending so :widgets never sees
                             // a window where pending is absent while app-revision still holds a pre-drain token.
                             if (writeTokenAtomic(rev, java.util.UUID.randomUUID().toString())) {
-                                if (pendingFile.delete()) cleared = true else invalidateFailClosed()
+                                if (pendingFile.delete()) {
+                                    activeWidgetDrainToken = null
+                                    cleared = true
+                                } else {
+                                    invalidateFailClosed()
+                                }
                             } else {
                                 invalidateFailClosed()
                             }
@@ -1076,6 +1092,7 @@ open class ExactActivity : Activity() {
         // Only clear an earlier timed-out/failed drain marker; otherwise `store_writer` already advanced
         // `app-revision` if and only if store/secret/storage state actually changed (preserving offline caches).
         synchronized(widgetStateLock) {
+            activeWidgetDrainToken = null
             if (pendingFile.exists()) {
                 if (writeTokenAtomic(rev, java.util.UUID.randomUUID().toString())) {
                     if (!pendingFile.delete()) invalidateFailClosed()
@@ -1256,6 +1273,7 @@ open class ExactActivity : Activity() {
 
     private companion object {
         val widgetStateLock = Any()
+        var activeWidgetDrainToken: String? = null
         var hatchesLooked = false
         var hatchReader: HatchReader? = null
     }

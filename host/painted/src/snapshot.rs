@@ -527,22 +527,33 @@ fn write_widget_atomic(dir: &Path, name: &str, bytes: &[u8]) -> bool {
     false
 }
 
+fn write_widget_store_marker(dir: &Path, track_dirty: bool) -> bool {
+    let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let token = unique_revision_token();
+    let ok = write_widget_atomic(dir, "app-revision", token.as_bytes());
+    if track_dirty {
+        WIDGET_REVISION_DIRTY.store(!ok, std::sync::atomic::Ordering::Release);
+    }
+    ok
+}
+
 /// Record a store/storage/secret persistence event in `dir`: writes a fresh,
 /// globally unique non-repeating `app-revision` token so `:widgets` expires
 /// older cached timelines and never collides after marker loss or corruption.
+#[cfg(test)]
 pub(crate) fn note_widget_store_write_in(dir: &Path) -> bool {
-    let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let token = unique_revision_token();
-    write_widget_atomic(dir, "app-revision", token.as_bytes())
+    write_widget_store_marker(dir, false)
 }
 
 /// Record that the app persisted a store, secret, or `storage.fs` mutation
 /// readable by widget refreshes. Returns `true` if updated or unconfigured.
 pub(crate) fn note_widget_store_write() -> bool {
-    let ok = match widget_state_dir() {
-        Some(dir) => note_widget_store_write_in(&dir),
-        None => true,
-    };
-    WIDGET_REVISION_DIRTY.store(!ok, std::sync::atomic::Ordering::Release);
-    ok
+    match widget_state_dir() {
+        Some(dir) => write_widget_store_marker(&dir, true),
+        None => {
+            let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            WIDGET_REVISION_DIRTY.store(false, std::sync::atomic::Ordering::Release);
+            true
+        }
+    }
 }

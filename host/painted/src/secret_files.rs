@@ -68,12 +68,6 @@ impl EncryptedFiles {
             value,
         )
     }
-
-    fn seal(&self, sealed: &FileStore, name: &str, value: &str) -> Result<(), String> {
-        let value = self.crypt(1, name, value)?;
-        sealed.set(name, &value).map_err(|e| e.to_string())?;
-        exact_data::secrets::sync_directory_chain(&self.root.join("secrets-encrypted"))
-    }
 }
 impl Backend for EncryptedFiles {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
@@ -87,11 +81,16 @@ impl Backend for EncryptedFiles {
     }
 
     fn write(&self, name: &str, value: Option<&str>) -> Result<(), String> {
+        let mut mutated = false;
         let res = self.locked(|sealed| {
             if let Some(value) = value {
-                self.seal(sealed, name, value)
+                let encrypted = self.crypt(1, name, value)?;
+                sealed.set(name, &encrypted).map_err(|e| e.to_string())?;
+                mutated = true;
+                exact_data::secrets::sync_directory_chain(&self.root.join("secrets-encrypted"))
             } else {
                 sealed.forget(name).map_err(|e| e.to_string())?;
+                mutated = true;
                 let dir = self.root.join("secrets-encrypted");
                 if dir.exists() {
                     exact_data::secrets::sync_directory_chain(&dir)?;
@@ -99,7 +98,8 @@ impl Backend for EncryptedFiles {
                 Ok(())
             }
         });
-        if res.is_ok() {
+        // Notify widgets whenever the on-disk secret mutated, even if directory sync subsequently fails.
+        if mutated {
             let _ = crate::snapshot::note_widget_store_write();
         }
         res

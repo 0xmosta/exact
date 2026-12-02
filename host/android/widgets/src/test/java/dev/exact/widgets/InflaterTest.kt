@@ -665,5 +665,54 @@ class InflaterTest {
         assertEquals(listOf("/rounded-root"), asked)
         val rootHits = all(roundedHrefView.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
         assertEquals("uniform rounded root must emit inscribed link inside clip box", 1, rootHits.size)
+
+        // Malformed or fully-transparent rasters must NOT occlude a live Chronometer, while opaque rasters and
+        // visually painted aria-hidden text MUST occlude it.
+        fun encodePng(argb: Int): ByteArray {
+            val bmp = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(argb)
+            return java.io.ByteArrayOutputStream().use { out ->
+                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                bmp.recycle()
+                out.toByteArray()
+            }
+        }
+        val rasterDir = java.io.File(context.cacheDir, "exact-raster-probe-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            java.io.File(rasterDir, "clear.png").writeBytes(encodePng(0x00000000))
+            java.io.File(rasterDir, "bad.png").writeBytes("not-a-valid-image".toByteArray())
+            java.io.File(rasterDir, "solid.png").writeBytes(encodePng(0xFF224466.toInt()))
+            fun inflateWithRaster(childJson: String): android.view.View {
+                val tree = root("""{"x":0,"y":0,"w":100,"h":40,"opacity":0.8,"background":{"m":7,"a":100},
+                    "children":[
+                        {"x":0,"y":0,"w":40,"h":20,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
+                        $childJson]}""")
+                val rv = Inflater(context, links, now, 10_000L, bitmapScale = 1f, assetRoots = listOf(rasterDir)).widget(tree, 0f)
+                return rv.apply(context, FrameLayout(context))
+            }
+            val clearView = inflateWithRaster("""{"x":0,"y":0,"w":100,"h":40,"image":{"src":"clear.png","fit":"contain"}},
+                {"x":0,"y":0,"w":100,"h":40,"image":{"src":"bad.png","fit":"contain"}}""")
+            assertEquals(
+                "fully transparent and corrupt rasters must not occlude Chronometer",
+                1,
+                all(clearView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+            )
+            val solidView = inflateWithRaster("""{"x":0,"y":0,"w":100,"h":40,"image":{"src":"solid.png","fit":"contain"}}""")
+            assertEquals(
+                "opaque raster must occlude Chronometer",
+                0,
+                all(solidView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+            )
+            val ariaHiddenView = inflateWithRaster("""{"x":0,"y":0,"w":100,"h":40,"lines":[{"text":"Badge","x":0,"top":0,"height":16,"baseline":12,"width":40,"rtl":false,
+                "runs":[{"start":0,"end":5,"x":0,"width":40,"size":12,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,
+                    "hidden":true,"color":{"l":-16777216,"d":-1}}]}]}""")
+            assertEquals(
+                "visually painted aria-hidden text must still occlude Chronometer",
+                0,
+                all(ariaHiddenView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+            )
+        } finally {
+            rasterDir.deleteRecursively()
+        }
     }
 }

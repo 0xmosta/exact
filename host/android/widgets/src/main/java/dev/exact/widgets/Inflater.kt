@@ -338,16 +338,22 @@ internal class Inflater(
         val contentPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         val myOrder = nextOrder()
         if (alpha > 0f && node.width > 0f && node.height > 0f) {
+            val paintsBg = if (redact) {
+                node.background != null || node.gradients.isNotEmpty()
+            } else {
+                node.background?.isVisible() == true || node.gradients.any { it.isVisible() }
+            }
             val paintsText = node.lines.any { line ->
-                line.text.isNotBlank() && line.runs.any { run ->
-                    !run.hidden && (run.color == null || run.color.isVisible()) &&
-                        run.start < run.end && run.start < line.text.length
+                if (line.runs.isEmpty()) redact
+                else line.runs.any { run ->
+                    run.isRedacted(keyguard, publicNode) ||
+                        (line.text.isNotBlank() && (run.color == null || run.color.isVisible()) &&
+                            run.start < run.end && run.start < line.text.length)
                 }
             }
-            val paintsProgress = node.progress?.color?.isVisible() == true
-            val paintsImage = node.image?.let { painter.hasPaintablePixels(it) } == true
-            val paintsFill = node.background?.isVisible() == true || node.gradients.any { it.isVisible() } ||
-                paintsImage || paintsProgress || paintsText
+            val paintsProgress = node.progress != null && (redact || node.progress.color.isVisible())
+            val paintsImage = node.image != null && (redact || painter.hasPaintablePixels(node.image))
+            val paintsFill = paintsBg || paintsImage || paintsProgress || paintsText
             if (paintsFill) {
                 val rect = intersectRect(clipRect, floatArrayOf(x, y, x + node.width, y + node.height))
                 if (rect != null && rect[2] > rect[0] && rect[3] > rect[1]) {
