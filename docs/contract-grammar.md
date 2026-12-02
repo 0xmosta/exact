@@ -3258,10 +3258,13 @@ A `select`, an `input type="range"` and a `date`, `time` or `datetime-local`
 input follow the same rule for their `input` and `change` actions, on every
 host: the control shows its bound `value` after its own action assigns state
 that expression read, the old value included, so `level = min(v, 40)` stops a
-range at 40 and `pick = pick` refuses a choice. An action that writes
-nothing, or only `send`s a mutation whose reply will write the value, leaves
-the person's choice showing until the binding changes. A checkbox, a switch
-and a radio show their bound `checked` after every action.
+range at 40 and `pick = pick` refuses a choice. With both handlers, `change`
+carries the value the control shows after its `input` action, as the DOM's
+`change` reads the element: a cap in `input` holds though `change` assigns
+what it is given. An action that writes nothing, or only `send`s a mutation
+whose reply will write the value, leaves the person's choice showing until
+the binding changes. A checkbox, a switch and a radio show their bound
+`checked` after every action.
 
 While an input method composes in a text field or a textarea (Japanese kana
 before its kanji, pinyin, a Korean syllable), `input` fires at every change

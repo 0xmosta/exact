@@ -16,6 +16,47 @@ final class RangeMacTests: XCTestCase {
         super.tearDown()
     }
 
+    /// A control's `change` carries what the control shows after its
+    /// `input` action committed a value, as the web's `change` reads the
+    /// element that action left (LLP 1069.001 D4): a cap in `input` holds
+    /// though `change` assigns what it is given.
+    func testChangeCarriesTheValueTheInputActionCommitted() throws {
+        let f = try SheetFixture(page: """
+        component Proof
+          state level = 50
+          state pick = "a"
+          state due = "2026-11-25"
+          action cap(v: number)
+            level = min(v, 40)
+          action setLevel(v: number)
+            level = v
+          action keepPick(v: string)
+            pick = pick
+          action setPick(v: string)
+            pick = v
+          action keepDue(v: string)
+            due = due
+          action setDue(v: string)
+            due = v
+          view
+            column testId="page" width="100%" height="100%" padding=20 gap=12
+              input type="range" value=level input=cap change=setLevel testId="level" width=200
+              select value=pick input=keepPick change=setPick testId="pick"
+                option "A" value="a"
+                option "B" value="b"
+              input type="date" value=due input=keepDue change=setDue testId="due"
+              text `${level} ${pick} ${due}` testId="status"
+
+        """)
+        defer { f.close() }
+        for (control, typed, shown) in [("level", "70", "40"), ("pick", "b", "a"), ("due", "2026-12-01", "2026-11-25")] {
+            let reply = try XCTUnwrap(f.presenter.controls.type(try f.node(control), typed))
+            f.settle()
+            XCTAssertEqual(reply["value"] as? String, shown, "\(control): \(reply)")
+        }
+        XCTAssertEqual(f.status, "40 a 2026-11-25")
+    }
+
     private func channels(_ color: NSColor?) throws -> [Double] {
         let resolved = try XCTUnwrap(color?.usingColorSpace(.sRGB))
         return [resolved.redComponent, resolved.greenComponent, resolved.blueComponent, resolved.alphaComponent]

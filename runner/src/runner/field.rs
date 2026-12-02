@@ -347,8 +347,10 @@ impl<D: DataSource> Runner<D> {
             return None;
         }
         let node = self.kernel.node(edit.view)?;
+        // A colour input is a colour well on the web and a text field elsewhere.
         let text = node.node_type == exact_kernel::NodeType::TextInput
-            && exact_kernel::control::is_text_input_type(node.props);
+            && (exact_kernel::control::is_text_input_type(node.props)
+                || node.props.str(PropId::Type) == Some("color"));
         if !text && !self.valued_control(edit.view) {
             return None;
         }
@@ -540,15 +542,18 @@ component Child
     #[test]
     fn a_control_receipt_names_the_control_whose_action_assigned_its_value() {
         let plan = contract::compile(
-            r#"component App
+            r##"component App
   state level = 40
   state pick = "a"
   state due = "2026-11-25"
   state seen = ""
+  state tint = "#ff0000"
   action cap(v: number)
     level = min(v, 40)
   action keep(v: string)
     pick = pick
+  action keepTint(v: string)
+    tint = tint
   action refuse(v: string)
     due = due
   action note(v: string)
@@ -561,7 +566,8 @@ component Child
         option "B" value="b"
       input type="date" value=due input=note change=refuse testId="due"
       input type="time" value="11:00" change=note testId="literal"
-"#,
+      input type="color" value=tint input=keepTint testId="tint"
+"##,
         )
         .unwrap();
         let mut runner = Runner::boot(
@@ -581,6 +587,7 @@ component Child
             ("due", "2026-12-01", false, false),
             ("due", "2026-12-01", true, true),
             ("literal", "13:30", true, false),
+            ("tint", "#00ff00", false, true),
         ] {
             let key = runner.kernel().find_first_by_test_id(control).unwrap();
             let id = runner.kernel().node_by_key(key).unwrap().id;

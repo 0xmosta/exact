@@ -387,4 +387,12 @@ extension ControlHost {
         presenter.controlValue(id, value, input: input, change: change)
         return delivering?.wrote == true
     }
+
+    /// What `id` shows once its own `input` action committed a value, nil
+    /// when it committed none: what the `change` after it carries, as the
+    /// web's `change` reads the element its `input` action left.
+    func committedValue(_ id: UInt32) -> String? {
+        guard delivering?.id == id, delivering?.wrote == true, let props = presenter.views[id]?.props else { return nil }
+        return kinds[id] == "range" ? RangeSpec.format(RangeSpec(props).shown(props)) : props["value"] ?? ""
+    }
 }

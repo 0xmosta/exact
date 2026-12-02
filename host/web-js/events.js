@@ -167,14 +167,15 @@ export const onValue = (e, kind, f, l) => {
     if (radio) settleRadios(e, r => r.$checked);
   });
 };
-// Check the reads before settlement can switch a conditional to another arm.
-export function filterInput(e, action) {
+// Check the reads before settlement can switch a conditional to another arm. `control` says the node is a control
+// that shows a `value` (tree.js `controlValue`); any other input is checked only while its type holds text.
+export function filterInput(e, action, control) {
   const run = (...args) => {
     if (deferForReplacement(() => run(...args))) return true;
     return commit(() => {
       const first = Writes.length;
       action(...args);
-      if (first === Writes.length || e.localName === 'input' && !/^(text|search|url|tel|email|password|range|date|time|datetime-local)$/.test(e.type)) return;
+      if (first === Writes.length || !control && e.localName === 'input' && !/^(text|search|url|tel|email|password)$/.test(e.type)) return;
       const { binding, show } = e.$field;
       const assigned = new Set();
       for (let i = first; i < Writes.length; i++) assigned.add(Writes[i][0]);

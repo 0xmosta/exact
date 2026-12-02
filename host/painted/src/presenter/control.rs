@@ -340,10 +340,13 @@ impl<D: DataSource> Presenter<D> {
         self.host.values.watch(id, Some(self.bound_text(id)));
         let mut error = None;
         let mut dispatched = false;
+        // What `change` carries: the value the control shows after its
+        // `input`, as the web's `change` reads the element that action left.
+        let mut carried = std::borrow::Cow::Borrowed(value);
         for &kind in kinds {
             let event = match kind {
                 EventKind::Input => Event::Input(value.into()),
-                _ => Event::Change(value.into()),
+                _ => Event::Change((&*carried).into()),
             };
             // A control its input disabled loses the focus before its change.
             if dispatched {
@@ -352,6 +355,9 @@ impl<D: DataSource> Presenter<D> {
             if self.host.runner().handlers_of(id).contains(&kind) {
                 error = error.or(self.host.dispatch_at(id, event, now));
                 dispatched = true;
+                if kind == EventKind::Input && !self.host.values.watching(id) {
+                    carried = self.bound_text(id).into();
+                }
             }
         }
         let after = self.after_commit();

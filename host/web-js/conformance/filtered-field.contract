@@ -49,6 +49,14 @@ component App
     numberValue = min(v, 40)
   action keepDate(v: string)
     dateValue = dateValue
+  state capped = 50
+  action capInput(v: number)
+    capped = min(v, 40)
+  action takeChange(v: number)
+    capped = v
+  state tint = "#ff0000"
+  action keepTint(v: string)
+    tint = tint
   action keepChecked(v: bool)
     checked = checked
   state saved = ""
@@ -110,6 +118,8 @@ component App
       input type="range" value=numberValue input=capNumber testId="range"
       input type="date" value=dateValue input=keepDate testId="date"
       input type="time" value=timeValue input=guarded testId="time"
+      input type="range" value=capped input=capInput change=takeChange testId="capped"
+      input type="color" value=tint input=keepTint testId="tint"
       input type="date" value=due change=setDue testId="due"
       input type="checkbox" checked=checked change=keepChecked testId="box"
       input type="checkbox" role="switch" checked=checked change=keepChecked testId="toggle"

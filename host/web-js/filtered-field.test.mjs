@@ -132,6 +132,8 @@ async function check(dist, serve, plan) {
       ['range', '30', '30'], // taken
       ['date', '2026-12-01', '2026-11-25'], // refused with the date it had
       ['time', '13:30', '13:30'], // an action that writes nothing
+      ['capped', '70', '40'], // its `change` carries what its `input` action left showing
+      ['tint', '#00ff00', '#ff0000'],
     ]) {
       await choose(id, value);
       expect([id, await field(id).inputValue()]).toEqual([id, shown]);

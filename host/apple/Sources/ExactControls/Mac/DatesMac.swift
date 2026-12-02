@@ -48,7 +48,7 @@ extension ControlHost {
         let id = UInt32(picker.tag)
         guard presenter.views[id] != nil, let kind = kinds[id] else { return }
         (picker as? DateField)?.empty = false
-        presenter.controlValue(id, DateValue.format(kind, picker.dateValue), input: true, change: true)
+        deliver(id, DateValue.format(kind, picker.dateValue), input: true, change: true)
         if let owner = presenter.views[id] { configureDate(picker, owner) }
     }
 
@@ -62,7 +62,7 @@ extension ControlHost {
         }
         if let date = DateValue.parse(kind, text) { picker.dateValue = date }
         (picker as? DateField)?.empty = text.isEmpty
-        presenter.controlValue(node.id, text, input: true, change: true)
+        deliver(node.id, text, input: true, change: true)
         if let owner = presenter.views[node.id] { configureDate(picker, owner) }
         // What it shows, as the web's reply says: the choice, or what the
         // action wrote over it.

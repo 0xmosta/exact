@@ -781,7 +781,7 @@ public final class ExactSession {
         presenter.onControlValue = { [unowned self] id, value, input, change in admit(id) {
             let handlers = presenter.views[id]?.handlers ?? []
             if input, handlers.contains("input") { applyInput(runtime.input(id, value, now: now())) }
-            if change, handlers.contains("change") { applyInput(runtime.change(id, value, now: now())) }
+            if change, handlers.contains("change") { applyInput(runtime.change(id, presenter.controls.committedValue(id) ?? value, now: now())) }
         } }
         presenter.selectOptions = { [unowned self] id in runtime.selectOptions(id) }
         presenter.controls.radioGroup = { [unowned self] id in runtime.radioGroup(id) }

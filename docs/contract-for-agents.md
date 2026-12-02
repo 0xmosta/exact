@@ -7633,10 +7633,12 @@ painted popover, as the tap's first step.
 field's rule (LLP 1069.001 D4, amended): the control's own `input` or `change`
 action that assigns a slot its `value` reads shows the committed value, even
 when it assigns the value the slot had, so an action can cap a range or refuse
-a choice. An action that writes nothing, or only sends a mutation whose reply
-will write the value, shows the choice until the bound value changes. This
-holds on every host, and `type` replies with what the control shows. A
-checkbox still snaps back to its bound `checked`.
+a choice. Its `change` carries the value its `input` action left showing. The
+web's colour well, `input type="color"`, follows the rule too. An action that
+writes nothing, or only sends a mutation whose reply will write the value,
+shows the choice until the bound value changes. This holds on every host, and
+`type` replies with what the control shows. A checkbox still snaps back to its
+bound `checked`.
 On a text field or textarea `type` inserts the text, one `input` (in a CLI op the
 text is the rest of the op's words, joined by one space, quotes included:
 `"type new-task buy milk"`;

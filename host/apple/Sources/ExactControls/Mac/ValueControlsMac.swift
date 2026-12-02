@@ -73,7 +73,7 @@ extension ControlHost {
         // The shown title can resize even when the action writes no bound value.
         defer { self.sync() }
         let before = selectMenu(id)
-        presenter.controlValue(id, value, input: true, change: true)
+        deliver(id, value, input: true, change: true)
         // The batch has shown a value the action committed (`configureValue`).
         // An action that wrote none leaves the person's choice showing, as the
         // web build's select does (LLP 1069.001 D4).

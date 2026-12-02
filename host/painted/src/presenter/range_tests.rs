@@ -178,6 +178,32 @@ fn a_range_its_action_caps_stops_there_under_the_drag() {
     );
 }
 
+/// A range's `change` carries what the range shows after its `input`: the
+/// value that action committed, as the web's `change` reads the element.
+#[test]
+fn a_ranges_change_carries_the_value_its_input_action_committed() {
+    let mut p = boot(
+        r#"component App
+  state level = 50
+  state log = ""
+  action cap(v: number)
+    level = min(v, 40)
+    log = `${log}i${v} `
+  action take(v: number)
+    level = v
+    log = `${log}c${v} `
+  view
+    column width=400
+      input type="range" value=level input=cap change=take testId="r" width=200
+"#,
+    );
+    let r = named(&p, "r");
+    let reply = p.set_control_value(r, "70").unwrap();
+    assert_eq!(log(&p), "i70 c40 ");
+    assert_eq!(level(&p), 40.0);
+    assert!(reply.contains(r#""value":"40""#), "{reply}");
+}
+
 /// A select whose action assigns the option it had shows that option; a
 /// date whose action writes nothing its value reads keeps the choice.
 #[test]

@@ -64,7 +64,7 @@ extension ControlHost {
         let id = UInt32(picker.tag)
         guard presenter.views[id] != nil, let kind = kinds[id] else { return }
         (picker as? BoundDatePicker)?.empty = false
-        presenter.controlValue(id, DateValue.format(kind, picker.date), input: true, change: true)
+        deliver(id, DateValue.format(kind, picker.date), input: true, change: true)
         if let owner = presenter.views[id] { configureDate(picker, owner) }
     }
 
@@ -73,17 +73,12 @@ extension ControlHost {
     func typeDate(_ picker: UIDatePicker, _ node: NodeView, _ text: String) -> [String: Any] {
         let kind = kinds[node.id] ?? "date"
         // An empty value clears it, as deleting every segment does on the web.
-        if text.isEmpty {
-            (picker as? BoundDatePicker)?.empty = true
-            presenter.controlValue(node.id, "", input: true, change: true)
-            return ["typed": Int(node.id), "value": presenter.views[node.id]?.props["value"] ?? "", "delivery": "host-activation", "native": "control"]
-        }
-        guard let date = DateValue.parse(kind, text) else {
+        guard text.isEmpty || DateValue.parse(kind, text) != nil else {
             return ["error": "\"\(text)\" is not a \(kind) value (HTML's format, as 2026-09-27, 14:30 or 2026-09-27T14:30)"]
         }
-        picker.setDate(date, animated: false)
-        (picker as? BoundDatePicker)?.empty = false
-        presenter.controlValue(node.id, text, input: true, change: true)
+        if let date = DateValue.parse(kind, text) { picker.setDate(date, animated: false) }
+        (picker as? BoundDatePicker)?.empty = text.isEmpty
+        deliver(node.id, text, input: true, change: true)
         if let owner = presenter.views[node.id] { configureDate(picker, owner) }
         // What it shows, as the web's reply says: the choice, or what the
         // action wrote over it.

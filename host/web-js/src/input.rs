@@ -48,15 +48,15 @@ pub(super) fn text_field(parts: &exact_web::host::template::Parts) -> bool {
 }
 
 impl Em<'_> {
-    /// Whether node `i` is a select, a range or a date or time input whose
-    /// `input` or `change` action writes state: its `value` is checked
+    /// Whether node `i` is a select, a range or a date, time or colour input
+    /// whose `input` or `change` action writes state: its `value` is checked
     /// against that action's writes (events.js `filterInput`).
     pub(super) fn acted_control(&self, i: u32, parts: &exact_web::host::template::Parts) -> bool {
         let valued = parts.tag == "select"
             || parts.tag == "input"
                 && matches!(
                     parts.props.get("type").map(String::as_str),
-                    Some("range" | "date" | "time" | "datetime-local")
+                    Some("range" | "date" | "time" | "datetime-local" | "color")
                 );
         let plan = self.plan;
         valued

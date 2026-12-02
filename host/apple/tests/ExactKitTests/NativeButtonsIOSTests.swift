@@ -368,6 +368,7 @@ final class NativeButtonsIOSTests: XCTestCase {
         XCTAssertEqual(p.controls.valueObservation(picker)?["value"] as? String, "2026-06-01")
         let cleared = try XCTUnwrap(p.controls.type(node, ""))
         XCTAssertNil(cleared["error"], "\(cleared)")
+        XCTAssertEqual(cleared["value"] as? String, "", "the reply is what the picker shows, though no action wrote the bound value")
         XCTAssertEqual(p.controls.valueObservation(picker)?["value"] as? String, "", "cleared reads empty")
         XCTAssertNotNil(p.controls.type(node, "2026-07-04"))
         XCTAssertEqual(p.controls.valueObservation(picker)?["value"] as? String, "2026-07-04")
