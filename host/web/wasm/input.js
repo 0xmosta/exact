@@ -484,9 +484,10 @@ export function attach(el, id, handlers) {
         finally { host.inputField = outer; }
       });
     } else if (kind === "hover") {
-      // pointerenter/pointerleave: the element's own, not a bubbling mouseover.
-      on("pointerenter", () => send(host.wasm.exact_dispatch(id, 2, 0, now())));
-      on("pointerleave", () => send(host.wasm.exact_dispatch(id, 3, 0, now())));
+      // pointerenter/pointerleave: the element's own, not a bubbling mouseover. A finger has no hover, as on iOS
+      // (LLP 1008): its tap sends both around itself.
+      on("pointerenter", (e) => e.pointerType === "touch" || send(host.wasm.exact_dispatch(id, 2, 0, now())));
+      on("pointerleave", (e) => e.pointerType === "touch" || send(host.wasm.exact_dispatch(id, 3, 0, now())));
     } else if (kind === "focusin" || kind === "focusout") {
       on(kind, (e) => {
         if (e.exactStopped) {

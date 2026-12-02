@@ -207,9 +207,10 @@ export const onBeforeInput = (e, kind, f, l) =>
       KeyEvent = outer;
     }
   });
+// A finger has no hover, as on iOS (LLP 1008): its tap sends an enter and a leave around itself.
 export const onHover = (e, kind, f, l) => {
-  l('pointerenter', () => f(true));
-  return l('pointerleave', () => f(false));
+  l('pointerenter', ev => ev.pointerType === 'touch' || f(true));
+  return l('pointerleave', ev => ev.pointerType === 'touch' || f(false));
 };
 export const onFocusWithin = (e, kind, f, l) =>
   l(kind, ev => {
