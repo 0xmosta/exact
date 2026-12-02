@@ -7,7 +7,7 @@ import { test, expect } from 'bun:test';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { builtFile } from './content-names.mjs';
 import { engagement, whenRendered } from '../web/engagement.js';
-import { agentParameters } from '../web/navigation/agent-parameters.js';
+import { agentParameters, editQuery } from '../web/navigation/agent-parameters.js';
 
 test('relaunch reloads the browser document and keeps committed storage', async () => {
   const server = Bun.serve({ port: 0, fetch(request) {
@@ -300,8 +300,8 @@ test.each([false, true])('a saved scheme waits beneath a grid copy pin (wasm: %s
   const boot = glueDeclarations(source('../web/wasm/boot.js'), ['bootNow', 'reportColors']);
   const client = glueNode(source('./dev.mjs'), n => n.type === 'VariableDeclarator' && n.id.name === 'client' && n.init);
   const boundary = glueNode(source('./dev.mjs'), n => n.type === 'FunctionDeclaration' && n.id.name === 'replacementBoundary' && n);
-  const script = new Function('INSPECT_EVENTS', 'replacementBoundary', 'engagement', 'agentParameters', 'whenRendered',
-    `return (${client})(0, null, {epoch: 'fixture'})`)([], boundary, engagement, agentParameters, whenRendered)
+  const script = new Function('INSPECT_EVENTS', 'replacementBoundary', 'engagement', 'agentParameters', 'editQuery', 'whenRendered',
+    `return (${client})(0, null, {epoch: 'fixture'})`)([], boundary, engagement, agentParameters, editQuery, whenRendered)
     .replace(/^<script>|<\/script>$/g, '');
   const pin = glueNode(wasm ? source('../web/dev.js') : script, n => n.type === 'VariableDeclarator' && n.id.name === 'pin' && n.init);
   const server = Bun.serve({ port: 0, fetch(request) {
@@ -326,7 +326,7 @@ test.each([false, true])('a saved scheme waits beneath a grid copy pin (wasm: %s
       let choose;
       if (wasm) {
         const noop = () => {}, services = {
-          root: document.body, AGENT_ADMITTED: true, agentMode: false,
+          root: document.body, AGENT_ADMITTED: true, HAS_PACKAGE_VIEWS: false, agentMode: false,
           bootAttempt: 0, incarnation: 0, devAssets: null,
           memory: { buffer: new ArrayBuffer(128) },
           wasm: { exact_in: () => 0, exact_plan_fonts: () => '[]', exact_set_screen_reader: noop, exact_boot_plan: () => JSON.stringify({
