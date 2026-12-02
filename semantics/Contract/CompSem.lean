@@ -581,12 +581,13 @@ def cliteral : Nat → CProgram → Frame → Locals → Expr → Expr
   | _ + 1, _, _, _, e => e
 
 /-- Render a component's view. Returns the elements and the instances
-live after it (their states, kept or initialized now). -/
-def crender : Nat → RCx → Locals → List CNode → Store → Result (List CVNode × Store)
+live after it (their states, kept or initialized now), and whether the
+next expanded site is still the first. Even an empty arm or loop takes a site. -/
+def crender : Nat → RCx → Locals → List CNode → Store → Result (List CVNode × Store × Bool)
   | 0, _, _, _, _ => .error outOfFuel
-  | _ + 1, _, _, [], live => .ok ([], live)
+  | _ + 1, cx, _, [], live => .ok ([], live, cx.tabs.first)
   | fuel + 1, cx, ls, n :: rest, live => do
-    let (here, live) ← (match n with
+    let (here, live, first) ← (match n with
       | .element tag pos props hs kids => do
         let text ← ctext fuel cx.env cx.frame ls tag pos
         let testId ← ctestId fuel cx.env cx.frame ls props
@@ -601,13 +602,13 @@ def crender : Nat → RCx → Locals → List CNode → Store → Result (List C
         let kids := if windowed then kids.map (fun child => match child with
           | .each .. => .element "#window" [] [] [] [child]
           | _ => child) else kids
-        let (kids, live) ← (if navigation.opened then
+        let (kids, live, _) ← (if navigation.opened then
           crender fuel { cx with tabs := cx.tabs.children props } ls kids live
-          else pure ([], live))
+          else pure ([], live, false))
         pure ([{ tag, testId, text, handlers,
                  control := elementControl tag props,
                  windowed := tag == "#window",
-                 navigation, children := kids : CVNode }], live)
+                 navigation, children := kids : CVNode }], live, false)
       | .when id c thn els => do
         match ← ceval fuel cx.env cx.frame ls c with
         | .bool true => crender fuel (cx.enter id (.num 0) 0) ls thn live
@@ -620,7 +621,8 @@ def crender : Nat → RCx → Locals → List CNode → Store → Result (List C
         | _ => .error (.type "`match` on a value that is not an option")
       | .each id x ix list key body => do
         let items ← (← ceval fuel cx.env cx.frame ls list).asList
-        crenderRows fuel cx ls id x ix key body items 0 [] live
+        let (rows, live) ← crenderRows fuel cx ls id x ix key body items 0 [] live
+        pure (rows, live, false)
       | .use id name args fill => do
         let C ← cx.env.comp name
         let path := cx.path ++ [{ comp := cx.comp, node := id }]
@@ -637,7 +639,7 @@ def crender : Nat → RCx → Locals → List CNode → Store → Result (List C
         let slots ← csettleOwned fuel cx C f path slots
         let cx' : RCx := { cx with
           env := { cx.env with store := (path, slots) :: cx.env.store },
-          frame := f, comp := name, path, tabs := cx.tabs.enter,
+          frame := f, comp := name, path, tabs := cx.tabs.splice,
           provides := cx.provides ++ C.provides.map fun (x, e) => (x, e, f, []),
           fill := if C.slot then Option.some (.mk fill cx.frame ls cx.provides cx.fill) else Option.none }
         crender fuel cx' [] C.view (live ++ [(path, slots)])
@@ -650,10 +652,10 @@ def crender : Nat → RCx → Locals → List CNode → Store → Result (List C
             | .inst c _ _ => c)
           let step : Step := { comp := cx.comp, node := id }
           let cx' : RCx := { cx with frame := f, comp := cname, path := cx.path ++ [step],
-                                     provides := provides, fill := outer, tabs := cx.tabs.enter }
-          crender fuel cx' ls' nodes live : Result (List CVNode × Store))
-    let (more, live) ← crender fuel { cx with tabs := cx.tabs.next } ls rest live
-    pure (here ++ more, live)
+                                     provides := provides, fill := outer, tabs := cx.tabs.splice }
+          crender fuel cx' ls' nodes live : Result (List CVNode × Store × Bool))
+    let (more, live, first) ← crender fuel { cx with tabs := cx.tabs.next first } ls rest live
+    pure (here ++ more, live, first)
 where
   crenderRows : Nat → RCx → Locals → Nat → String → Option String → Expr → List CNode →
       List Value → Nat → List Value → Store → Result (List CVNode × Store)
@@ -666,7 +668,7 @@ where
         | .none => ls'
       let k ← rowKey (← ceval fuel cx.env cx.frame ls' key)
       let dup := (seen.filter (Value.same k ·)).length
-      let (vs, live) ← crender fuel (cx.enter id k dup) ls' body live
+      let (vs, live, _) ← crender fuel (cx.enter id k dup) ls' body live
       let (more, live) ← crenderRows fuel cx ls id x ix key body items (i + 1) (seen ++ [k]) live
       pure (vs ++ more, live)
 
@@ -678,7 +680,7 @@ def ctabIndex : List CVNode → Tabs.Index
 def crenderTabs : Nat → RCx → Result (List CVNode × Store)
   | 0, _ => .error outOfFuel
   | n + 1, cx => do
-    let (view, live) ← crender fuel cx [] cx.env.prog.root.view []
+    let (view, live, _) ← crender fuel cx [] cx.env.prog.root.view []
     let opened := Tabs.toOpen (ctabIndex view)
     if opened.isEmpty then pure (view, live) else
       crenderTabs n { cx with

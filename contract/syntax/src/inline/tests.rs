@@ -661,9 +661,13 @@ fn a_statement_let_is_renamed_apart_from_a_replacement_for_the_rest_of_its_block
 
 /// A tab panel's contents are one arm (LLP 1075.003 §9.14) in typed
 /// expansion as in ordinary: a role passed as a typed prop reaches the
-/// element ascribed, and is still the literal `"tabpanel"`.
+/// element ascribed, and is still the literal `"tabpanel"`. The view's
+/// first node is a navigation root without `navigationBack` (LLP 1116 D6);
+/// a keyed element inside it is not.
 #[test]
 fn a_tab_panel_is_one_arm_in_both_expansions() {
+    use crate::ast::Node;
+
     let src = "routes nav
   tab a \"/\"
   tab b \"/b\"
@@ -687,32 +691,42 @@ component Editor
   view
     text draft
 ";
-    let file = crate::parse(src).unwrap();
-    let plain = super::expand(&file).unwrap();
-    let (typed, errors) = super::expand_typed(&file);
-    assert!(errors.is_empty(), "{errors:?}");
-    fn whens(nodes: &[crate::ast::Node]) -> usize {
-        use crate::ast::Node;
-        nodes
-            .iter()
-            .map(|n| match n {
-                Node::Element { children, .. } => whens(children),
-                Node::When {
-                    then, otherwise, ..
-                } => 1 + whens(then) + whens(otherwise),
-                Node::Each { body, .. } => whens(body),
-                Node::Match { some, none, .. } => whens(&some.1) + whens(none),
-                _ => 0,
-            })
-            .sum()
+    let unnamed = src.replace(" navigationBack=\"back\"", "");
+    let later = unnamed.replacen(
+        "    main navigationKey=`${top(nav).id}`\n      for t in nav.tabs key=t.name\n        Panel",
+        "    column\n      main navigationKey=`${top(nav).id}`\n        for t in nav.tabs key=t.name\n          Panel",
+        1,
+    );
+    assert_ne!(later, unnamed);
+    for (source, panel_arms) in [(src, 1), (&unnamed, 1), (&later, 0)] {
+        let file = crate::parse(source).unwrap();
+        let plain = super::expand(&file).unwrap();
+        let (typed, errors) = super::expand_typed(&file);
+        assert!(errors.is_empty(), "{errors:?}");
+        for expanded in [&plain, &typed] {
+            assert_eq!(expanded.lazy_panels.len(), panel_arms, "{source}");
+            assert_eq!(
+                Node::walk(&expanded.root.view)
+                    .filter(|n| matches!(
+                        n,
+                        Node::When {
+                            cond: Expr::Bool(true, _),
+                            ..
+                        }
+                    ))
+                    .count(),
+                panel_arms,
+                "{source}"
+            );
+        }
+        assert_eq!(plain.owners, typed.owners);
+        if let Some(&tag) = plain.lazy_panels.first() {
+            assert_eq!(
+                plain.owners.last(),
+                Some(&super::Owner::Arm { tag, arm: 0 })
+            );
+        }
     }
-    assert_eq!(whens(&plain.root.view), 1);
-    assert_eq!(whens(&typed.root.view), 1);
-    assert_eq!(plain.owners, typed.owners);
-    assert!(matches!(
-        plain.owners.last(),
-        Some(super::Owner::Arm { arm: 0, .. })
-    ));
 }
 
 #[test]

@@ -1,0 +1,53 @@
+// The view's first node is the navigation root when it has a
+// `navigationKey`, with or without `navigationBack` (LLP 1116 D6): its
+// panels wait for their first selection, and a component used directly in
+// one starts its state then.
+routes nav
+  tab main "/"
+  tab timer "/timer"
+
+component App
+  state start = 1
+  action bump
+    start = start + 1
+  action pick(name: string)
+    nav = select(nav, name)
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow
+      button "Bump" press=bump testId="bump"
+      for t in nav.tabs key=t.name
+        column role="tabpanel" id=`panel-${t.name}`
+          Counter(name=t.name, start=start)
+          for e in t.stack key=e.id
+            column navigationKey=`${e.id}`
+              if e.name == "timer"
+                Timer()
+              else
+                text "Main" testId="main"
+      row role="tablist"
+        for t in nav.tabs key=t.name
+          button t.name role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name) testId=`tab-${t.name}`
+
+component Counter
+  props
+    name: string
+    start: number
+  state count = start
+  view
+    text `${count}` testId=`count-${name}`
+
+component Timer
+  state running = false
+  view
+    text "25:00" testId="time"
+
+test "the unnamed root builds the timer panel on first selection"
+  expect tree has "main"
+  expect tree missing "time"
+  expect tree missing "count-timer"
+  tap "bump"
+  tap "tab-timer"
+  expect text "time" == "25:00"
+  expect text "count-timer" == "2"

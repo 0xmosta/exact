@@ -491,6 +491,7 @@ fn expand_with_sites(
         source_keys: BTreeMap::new(),
         each_steps: BTreeMap::new(),
         site_depth: 0,
+        first: true,
         provides: Vec::new(),
         fill: None,
         arms: Vec::new(),
@@ -634,6 +635,8 @@ struct Ctx<'a> {
     /// Emitted view/region sites above the node being expanded. A component
     /// use and a slot's `children` are replaced, so neither consumes a site.
     site_depth: usize,
+    /// No site of the expanded view precedes this one.
+    first: bool,
     /// Provided bindings in force, outermost component first, each already
     /// substituted into the scope of the component that provides it.
     provides: Vec<Binding>,
@@ -642,8 +645,8 @@ struct Ctx<'a> {
     fill: Option<Rc<Fill>>,
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
-    /// Whether the current site lies between a navigation root and its
-    /// routes, where a `tabpanel` is a tab built when first selected.
+    /// Whether the nearest keyed ancestor is a navigation root. A root
+    /// binds `navigationBack` or is the first site of the expanded view.
     tabs: bool,
     /// The next region tag.
     next_tag: u32,
@@ -766,6 +769,8 @@ fn inline_nodes(
             );
             continue;
         }
+        let first = ctx.first;
+        ctx.first &= !is_site;
         ctx.site_depth += usize::from(is_site);
         let parent = ctx.place.len();
         let outer = ctx.outer_step;
@@ -843,7 +848,7 @@ fn inline_nodes(
                     });
                 let tabs = ctx.tabs;
                 if has("navigationKey") {
-                    ctx.tabs = has("navigationBack");
+                    ctx.tabs = first || has("navigationBack");
                 }
                 // Its rows come and go with its window (LLP 1068): a
                 // repetition no request may be under.

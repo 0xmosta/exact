@@ -16,7 +16,7 @@ tested against it, differentially and at random.
 | `Contract/Sort.lean` | `sortBy`'s order (LLP 1116.016 §5): a key per item (a number with NaN as +0, or a string's UTF-16 code units), core's `List.mergeSort` on the items decorated with their keys, ascending or descending. |
 | `Contract/SortFacts.lean` | That order proved: a strict total order on keys, and the sort's answer a permutation, sorted by key, stable (below). Kept apart from `Sort.lean`, which the VM model imports and the extracted VM builds at another Lean. |
 | `Contract/Eval.lean` | Operational semantics of expressions: the interpreter `eval`. |
-| `Contract/Tabs.lean` | Navigation tab eligibility and selection, shared by the flat and component interpreters. |
+| `Contract/Tabs.lean` | Navigation tab eligibility and selection, shared by the expander and the flat and component interpreters. |
 | `Contract/Settle.lean` | Run-time value checks (`conforms`, `typed`), the data seam (`Oracle`), and settlement of derives and resources. |
 | `Contract/Runtime.lean` | Operational semantics of programs: statements, actions as transactions, rendering with keyed rows, a child's requests and sends, timers (gated by `when` and `key=`), queued sends, events. |
 | `Contract/Big.lean` | The same semantics as inductive big-step relations, with proofs that the interpreter is sound and complete for them and that they are deterministic. |
@@ -746,7 +746,9 @@ its props (declared type, whether `action`), injects, `provide` section,
 `slot`, states, derives, resources and actions (each with the checker's types:
 the root's from the expanded root, a child's from the checker's standalone
 pass), and a view whose `Use` and `children` nodes are still there, each
-region, use and `children` node numbered within its component.
+region, use and `children` node numbered within its component. The root's
+view holds the `notfound` screen the compiler writes for an app that declares
+none (LLP 1116.009 D2), as the expanded root does.
 
 **Its meaning** (`Contract.CompSem`) is given directly, not by expanding.
 A use is an *instance*, identified by its path from the root: every use,
@@ -1351,10 +1353,14 @@ the change the runner publishes to a host after a commit. A refused verb
 answers its input, and the runner journals the refusal in its log, which no
 observation shows. The router slot is observed like any other root slot.
 
-Navigation tabs are in (`Contract/Tabs.lean`, LLP 1075.003 §9.14): a literal
-`role="tabpanel"` below a navigation root waits for its first selection.
-Selection opens panels until a route holds the root's key, preferring an
-`aria-selected` tab, then tab order; a panel no tab names opens at once.
+Navigation tabs (`Contract/Tabs.lean`, LLP 1075.003 §9.14) build the contents
+of a literal `role="tabpanel"` whose nearest keyed ancestor is the navigation
+root on its first selection.
+The root is the expanded view's first node when it has a `navigationKey`:
+one that writes no `navigationBack` gets the empty Back name (LLP 1116 D6),
+and lowering refuses the pair on any other element. Selection opens panels until a
+route holds the root's key, preferring an `aria-selected` tab, then tab
+order. A panel no tab names opens at once.
 Visited panels retain their contents and state until removed. The expander
 puts a panel's contents in one arm, so component state initializes when
 that panel first opens; a virtualized panel keeps its `for` as the owner.

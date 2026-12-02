@@ -59,7 +59,7 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
-pub use notfound::implicit_notfound;
+pub use notfound::{implicit_notfound, implicit_notfound_view};
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
     parse_source_with_view_ranges, same_launch, Partial, SyntaxError,

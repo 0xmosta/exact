@@ -134,8 +134,14 @@ impl Emitter<'_> {
                 }
             ));
         }
+        // The root's view holds the `notfound` screen the compiler writes
+        // (LLP 1116.009 D2), as the expanded root does.
+        let file = self.checked.file;
+        let screen = (k == 0 && contract_syntax::implicit_notfound(file))
+            .then(|| contract_syntax::implicit_notfound_view(file.routes.as_ref()?, &c.view))
+            .flatten();
         let mut ids = 0usize;
-        let view = self.cnodes(&c.view, &mut ids)?;
+        let view = self.cnodes(screen.as_deref().unwrap_or(&c.view), &mut ids)?;
         let resources = self.resources_list(c, ct, &[])?;
         let mutations = self.mutations_list(c, ct, &[], &[])?;
         let tasks = self.tasks_list(c, &[], &[])?;

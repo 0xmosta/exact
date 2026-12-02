@@ -1,0 +1,42 @@
+// The navigation root is the expanded view's first node wherever it is
+// written: here in a slot's fill, after a use that expands to no node.
+component App
+  state selected = "a"
+  state start = 1
+  action bump
+    start = start + 1
+  action pick
+    selected = "b"
+  view
+    Content()
+    Content()
+      main navigationKey=selected
+        button "Bump" press=bump testId="bump"
+        row role="tablist"
+          button "A" role="tab" aria-controls="a" aria-selected=(selected == "a")
+          button "B" role="tab" aria-controls="b" aria-selected=(selected == "b") press=pick testId="pick"
+        column role="tabpanel" id="a"
+          column navigationKey="a"
+            text "first" testId="first"
+        column role="tabpanel" id="b"
+          Counter(start=start)
+
+component Content
+  slot
+  view
+    children
+
+component Counter
+  props
+    start: number
+  state count = start
+  view
+    column navigationKey="b"
+      text `${count}` testId="count"
+
+test "a root in a slot's fill is the view's first node"
+  expect tree has "first"
+  expect tree missing "count"
+  tap "bump"
+  tap "pick"
+  expect text "count" == "2"
