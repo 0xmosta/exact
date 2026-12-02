@@ -242,7 +242,8 @@ fn the_dialog_and_the_menu_keep_materials_metrics() {
         (20.0, 48.0),
         "never under the status bar"
     );
-    // When no candidate fits (narrow or short window), clamp inside both far edges and margins.
+    // In a small window: ending at its anchor's end, and resting at the
+    // bottom margin where it fits neither under nor over its anchor.
     assert_eq!(
         look::place(
             (180.0, 100.0, 40.0, 40.0),
@@ -251,8 +252,9 @@ fn the_dialog_and_the_menu_keep_materials_metrics() {
             (40.0, 20.0),
             exact_kernel::Direction::Ltr
         ),
-        (60.0, 80.0)
+        (20.0, 80.0)
     );
+    // One as tall as the room between the margins fills it.
     assert_eq!(
         look::place(
             (10.0, 20.0, 20.0, 20.0),
@@ -263,6 +265,21 @@ fn the_dialog_and_the_menu_keep_materials_metrics() {
         ),
         (10.0, 40.0)
     );
+    // One larger than the window's room fits no candidate: it starts at the
+    // window's left and under the top margin.
+    for direction in [exact_kernel::Direction::Ltr, exact_kernel::Direction::Rtl] {
+        assert_eq!(
+            look::place(
+                (180.0, 100.0, 40.0, 40.0),
+                (300.0, 300.0),
+                (260.0, 320.0),
+                (40.0, 20.0),
+                direction
+            ),
+            (0.0, 40.0),
+            "{direction:?}"
+        );
+    }
 }
 
 #[test]
