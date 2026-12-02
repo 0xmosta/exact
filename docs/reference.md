@@ -5897,6 +5897,14 @@ the bitmap and draws again with `frame.cause` `"size"`, as assigning
 `canvas.width` does on the web. A size is a whole number of pixels: a negative
 one is 0, and a fraction leaves it unset.
 
+On painted hosts (Android, Linux and Windows), 2D canvases rasterize on the CPU
+with `tiny-skia`, so per-frame cost scales with the backing pixel count. Use
+`bitmap-width` and `bitmap-height` when an animated 2D canvas does not need full
+device-pixel density, and prefer CSS `filter="drop-shadow(…)"` on the `canvas`
+element over `ctx.shadowBlur` when shadowing the whole artwork (`ctx.shadowBlur`
+runs a per-pixel alpha blur on the CPU every frame). For GPU-rendered procedural
+artwork, use a GPU module (`canvas surface=…` backed by `gpu/`).
+
 ### A 2D canvas's pixels as an image file (`captureCanvas`)
 
 `captureCanvas(surface, path, type, quality)` writes what the host has drawn and
@@ -7986,7 +7994,8 @@ keep `speed` on every platform. `host.ios.optimize` (also used by tvOS),
 `"size"` or `"balanced"`; `--optimize speed|size|balanced` overrides it. Size
 uses Cargo's `size` profile (and Swift `-Osize -internalize-at-link` on Apple);
 speed uses `release` (and `-O`); balanced uses the `balanced` profile (size,
-with the engine's hot crates at opt-level 3; `-O` on Apple). Games refuse
+with the engine's hot crates and `tiny-skia` at opt-level 3; `-O` on Apple).
+Apps with heavy per-pixel CPU work outside `tiny-skia` can choose `speed`. Games refuse
 `size` and `balanced` because their generated Cargo workspace has neither
 profile.
 Development builds keep `host-dev` (LLP 1047.001 D9).

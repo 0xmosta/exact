@@ -79,9 +79,11 @@ lto = "fat"
 strip = false
 
 # The iOS, tvOS and Android app default (LLP 1047.001 D9, "balanced"): size,
-# except the five crates LLP 1167's chat replay spent the most time in, at
-# opt-level 3; ExactKit builds with -O. A crate joins the list only with a
-# measurement.
+# except the crates LLP 1167's chat replay spent the most time in, plus
+# tiny-skia (2026-12-02, #2804: ARM64 845×845 radial-gradient Canvas 2D
+# 49.8 → 20.5 ms vs speed 19.2 ms, +75.3 KiB / +0.36% on arm64-v8a
+# libcaltrain_android.so, 0 B on Apple), at opt-level 3; ExactKit builds
+# with -O. A crate joins the list only with a measurement.
 [profile.balanced]
 inherits = "size"
 
@@ -96,6 +98,8 @@ opt-level = 3
 [profile.balanced.package.exact-apple]
 opt-level = 3
 [profile.balanced.package.exact-data]
+opt-level = 3
+[profile.balanced.package.tiny-skia]
 opt-level = 3
 
 [profile.balanced.build-override]

@@ -1034,7 +1034,7 @@
             },
             "optimize": {
               "enum": ["speed", "size", "balanced"],
-              "description": "What a production Android build (--release, --bundle, deploy) optimizes the Rust library for (LLP 1047.001 D9): \"speed\" (opt-level 3), \"size\" (opt-level z) or \"balanced\" (size, with the hot engine crates at opt-level 3). Absent: balanced for an app, speed for a game. Games refuse size and balanced because their generated Cargo workspace has neither profile. `exact android --optimize` overrides it."
+              "description": "What a production Android build (--release, --bundle, deploy) optimizes the Rust library for (LLP 1047.001 D9): \"speed\" (opt-level 3), \"size\" (opt-level z) or \"balanced\" (size, with the hot engine crates and `tiny-skia` at opt-level 3). Absent: balanced for an app, speed for a game. Apps with heavy per-pixel CPU work outside `tiny-skia` can choose \"speed\". Games refuse size and balanced because their generated Cargo workspace has neither profile. `exact android --optimize` overrides it."
             },
             "locales": {
               "description": "BCP 47 locale tags kept in Android's APK/AAB resource table (`androidResources.localeFilters`), stripping unused AndroidX and library translations. Absent: derived from the app's `strings/<locale>.json` tables (LLP 1060) plus `en`, or unfiltered when the app has no `strings/` directory. Set explicitly to keep additional library locales (for example `[\"en\", \"zh\"]` or `[\"en\", \"zh-CN\"]`), or `[]` to keep all library translations. Changing it requires a new Android build.",
