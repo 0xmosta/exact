@@ -49,10 +49,10 @@ impl Table {
         Some(id)
     }
 
-    /// Per-node `data-exact-media` ids for `.gen/nodes.json`, or `None` when no node carries media rules.
-    pub(crate) fn nodes_json(&self) -> Option<String> {
-        (!self.node_ids.is_empty())
-            .then(|| serde_json::json!({ "media": self.node_ids }).to_string())
+    /// Per-node `data-exact-media` ids for `.gen/nodes.json`. A plan with no media rules has an empty table: the
+    /// render host tells that from a site that lost the file, which it refuses to serve.
+    pub(crate) fn nodes_json(&self) -> String {
+        serde_json::json!({ "media": self.node_ids }).to_string()
     }
 
     /// Emit all `@media` blocks in source cascade order.
@@ -204,8 +204,7 @@ mod tests {
             out.css
         );
         // `.gen/nodes.json` records each plan node's 1-based `data-exact-media` id.
-        let nodes: serde_json::Value =
-            serde_json::from_str(out.nodes.as_deref().expect("nodes.json emitted")).unwrap();
+        let nodes: serde_json::Value = serde_json::from_str(&out.nodes).unwrap();
         let media = nodes["media"].as_object().expect("media table");
         assert_eq!(media.len(), 3, "{nodes}");
         let ids: Vec<u64> = media.values().map(|v| v.as_u64().unwrap()).collect();

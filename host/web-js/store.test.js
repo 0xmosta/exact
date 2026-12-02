@@ -406,6 +406,7 @@ test('the render fetch boundary defers effective credentials before the cache or
         catch (error) { if (!error.renderDeferred) throw error; deferred.push(true); }
         return { activate: 'eager', deferred };
       };`,
+    '.gen/page-style.json': '[]',
   };
   let page;
   try {

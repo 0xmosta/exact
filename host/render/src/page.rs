@@ -288,12 +288,10 @@ pub fn page_with_rules(shell: &str, rules: &str, rendered: &Rendered) -> Result<
     if !is_js(shell) {
         return page(shell, rendered);
     }
-    Ok(page_with(
-        shell,
-        &Js::of(shell)?.with_rules(rules),
-        rendered,
-        None,
-    ))
+    let js = Js::of(shell)?
+        .with_rules(rules)
+        .map_err(|e| format!("the analyzed sheet: {e}"))?;
+    Ok(page_with(shell, &js, rendered, None))
 }
 
 /// What a JavaScript shell's pages are composed from, read once: a server
@@ -331,11 +329,12 @@ impl Js {
         })
     }
 
-    /// With the build's analyzed sheet (`.gen/page-style.json`); unchanged
-    /// when it does not parse or the shell has no sheet.
-    pub(crate) fn with_rules(mut self, json: &str) -> Js {
-        self.rules = self.sheet.and(crate::page_style::parse(json));
-        self
+    /// With the build's analyzed sheet (`.gen/page-style.json`), or why it
+    /// does not parse; unchanged when the shell has no sheet.
+    pub(crate) fn with_rules(mut self, json: &str) -> Result<Js, serde_json::Error> {
+        let rules = crate::page_style::parse(json)?;
+        self.rules = self.sheet.and(Some(rules));
+        Ok(self)
     }
 }
 
@@ -1249,7 +1248,7 @@ mod tests {
         for rules in [None, Some("[]")] {
             let js = Js::of(&shell).unwrap();
             let js = match rules {
-                Some(rules) => js.with_rules(rules),
+                Some(rules) => js.with_rules(rules).unwrap(),
                 None => js,
             };
             for preload in [true, false] {

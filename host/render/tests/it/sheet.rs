@@ -1,0 +1,122 @@
+//! A JavaScript build's analyzed sheet (LLP 1048.007 D4): a rendered page
+//! carries the rules of it its document selects, and a site that renders a
+//! page does not start without the sheet and the node tables.
+
+use super::serve::{dist, get, serving, BOUND, JS_SHELL};
+use exact_plan::{Plan, Value};
+use exact_render::{Serve, Server};
+use exact_runner::{DataError, DataSource};
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Duration;
+
+struct Nothing;
+
+impl DataSource for Nothing {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+}
+
+const SHEET: &str = r#"[["","main{margin:0}",[["t:main"]]],["","aside{color:red}",[["t:aside"]]]]"#;
+
+/// A JavaScript build's site whose sheet holds a rule the page selects and
+/// one it does not.
+fn site(name: &str) -> super::Dist {
+    let dir = dist(name);
+    super::js_site(&dir);
+    let shell = JS_SHELL.replace("p{margin:0}", "main{margin:0}aside{color:red}");
+    std::fs::write(dir.join("shell.html"), shell).unwrap();
+    std::fs::write(dir.join(".gen/page-style.json"), SHEET).unwrap();
+    dir
+}
+
+fn serve(dir: &Path) -> Serve {
+    Serve {
+        dist: dir.to_path_buf(),
+        port: 0,
+        name: "Sheet".into(),
+        origin: None,
+        deadline: BOUND,
+        renders: 1,
+        queue: 4,
+        viewport: Default::default(),
+        lifetime: Duration::from_secs(60),
+        generations: None,
+    }
+}
+
+const PAGE: &str = "routes nav\n  home \"/\" render=request\n\ncomponent App\n  view\n    main\n      text t(\"title\")\n";
+
+/// `PAGE` with a strings table for each of `locales`.
+fn localized(name: &str, locales: &[&str]) -> Plan {
+    let app = dist(name);
+    std::fs::create_dir_all(app.join("strings")).unwrap();
+    std::fs::write(app.join("app.contract"), PAGE).unwrap();
+    for locale in locales {
+        let table = app.join(format!("strings/{locale}.json"));
+        std::fs::write(table, r#"{"title": "Home"}"#).unwrap();
+    }
+    contract::compile_path(&app.join("app.contract")).unwrap()
+}
+
+#[test]
+fn a_served_page_carries_its_own_rules_whatever_the_plans_locales() {
+    super::warm_transport();
+    for locales in [&["en"][..], &["en", "de"]] {
+        let plan = localized(&format!("sheet-app-{}", locales.len()), locales);
+        let dir = site(&format!("sheet-{}", locales.len()));
+        let served = serving(Server::bind(serve(&dir), plan, "").unwrap(), || Nothing);
+        let (status, _, body) = get(served.addr, "/");
+        assert_eq!(status, 200);
+        assert!(body.contains(">Home<"), "{locales:?}: {body}");
+        assert!(body.contains("main{margin:0}"), "{locales:?}: {body}");
+        assert!(!body.contains("aside{color:red}"), "{locales:?}: {body}");
+    }
+}
+
+#[test]
+fn a_site_that_renders_does_not_start_without_its_sheet_and_node_tables() {
+    super::warm_transport();
+    let dir = site("sheet-required");
+    let rendered = contract::compile(&PAGE.replace("t(\"title\")", "\"Home\"")).unwrap();
+    let bind = |plan: &Plan| {
+        Server::bind(serve(&dir), plan.clone(), "")
+            .map(drop)
+            .map_err(|e| e.to_string())
+    };
+    let shell = dir.join("shell.html").to_string_lossy().into_owned();
+    let cli = |plan: &Plan| {
+        let args = ["--shell", &shell, "/"].map(str::to_owned);
+        let status = exact_render::main_with(&plan.encode(), || Nothing, args, &mut Vec::new());
+        format!("{status:?}") == format!("{:?}", ExitCode::SUCCESS)
+    };
+    assert_eq!(bind(&rendered), Ok(()));
+    assert!(cli(&rendered));
+    for (file, whole) in [
+        (".gen/page-style.json", SHEET),
+        (".gen/nodes.json", r#"{"media":{}}"#),
+    ] {
+        let at = dir.join(file);
+        for broken in [None, Some("{")] {
+            match broken {
+                Some(text) => std::fs::write(&at, text).unwrap(),
+                None => std::fs::remove_file(&at).unwrap(),
+            }
+            let refused = bind(&rendered).unwrap_err();
+            assert!(refused.contains(&*at.to_string_lossy()), "{refused}");
+            assert!(!cli(&rendered), "{file}: {broken:?}");
+            // A plan whose routes all render on the client reads neither file
+            for client in [
+                PAGE.replace(" render=request", ""),
+                "component App\n  view\n    main\n      text \"Home\"\n".into(),
+            ] {
+                let client =
+                    contract::compile(&client.replace("t(\"title\")", "\"Home\"")).unwrap();
+                assert_eq!(bind(&client), Ok(()), "{file}: {broken:?}");
+            }
+        }
+        std::fs::write(&at, whole).unwrap();
+    }
+    assert_eq!(bind(&rendered), Ok(()));
+}

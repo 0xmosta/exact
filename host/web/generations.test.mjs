@@ -36,7 +36,7 @@ const reading = (made = () => {}) => ({ pageServer: (read) => {
   made(read);
   return async () => ({ status: 200, headers: { 'cache-control': 'no-store' }, body: `${read('shell.html')}${read('app.js')}` });
 } });
-const serverBundle = (tree) => { mkdirSync(join(tree, '.gen')); writeFileSync(join(tree, '.gen/server.js'), ''); return tree; };
+const serverBundle = (tree) => { mkdirSync(join(tree, '.gen')); writeFileSync(join(tree, '.gen/server.js'), ''); writeFileSync(join(tree, '.gen/page-style.json'), '[]'); return tree; };
 /** A swap's second half: the new build in place, the old kept as its generation, the lock released. */
 const finishSwap = (dist, id, next, release) => { renameSync(next, dist); mkdirSync(dist + '.gen', { recursive: true }); renameSync(dist + '.previous', join(dist + '.gen', id)); release(); };
 

@@ -739,7 +739,7 @@ test('web-build --out writes a site that serve.mjs serves by the hosting rule, r
     ]);
     const files = readdirSync(out);
     for (const name of ['index.html', 'shell.html', '404.html', 'routes.json', '.exact-build.json']) expect(files).toContain(name);
-    expect(readdirSync(resolve(out, '.gen')).sort()).toEqual(['page-style.json', 'server.js']);
+    expect(readdirSync(resolve(out, '.gen')).sort()).toEqual(['nodes.json', 'page-style.json', 'server.js']);
     expect(files).not.toContain('app.plan.map.json');
     expect(JSON.parse(readFileSync(resolve(out, '.exact-build.json'), 'utf8')).inputs).toBeUndefined();
     // A site to host is a release, as delivery builds one: no file of it admits agent mode, and its install pages say so.

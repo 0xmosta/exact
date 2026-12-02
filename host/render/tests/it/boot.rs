@@ -3,7 +3,7 @@
 //! fields in the head; the settled page follows, hiding it and removing it
 //! before the runtime adopts.
 
-use super::serve::{dist, get, header, unchunk, BOUND, JS_SHELL};
+use super::serve::{dist, get, header, unchunk, BOUND};
 use exact_plan::Value;
 use exact_render::{Serve, Server};
 use exact_runner::{Answer, DataError, DataSource, Outcome, Request, Response, Store};
@@ -128,7 +128,7 @@ pub(super) fn navigate(addr: std::net::SocketAddr, target: &str) -> (String, Opt
 fn a_boot_document_goes_before_the_answers_and_the_settled_page_replaces_it() {
     super::warm_transport();
     let dir = dist("boot");
-    std::fs::write(dir.join("shell.html"), JS_SHELL).unwrap();
+    super::js_site(&dir);
     let serve = Serve {
         dist: dir.to_path_buf(),
         port: 0,

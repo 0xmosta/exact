@@ -163,7 +163,7 @@ test('render.markdown disposes its realm timers and in-flight fetches on return 
           ${mode === 'markdown-rejects' ? 'throw new Error("markdown boom");' : 'return [["# hi", "", "", "[]"]];'}
         };
       `;
-      const files = { 'shell.html': Buffer.from(shell), '.gen/server.js': Buffer.from(serverJs) };
+      const files = { 'shell.html': Buffer.from(shell), '.gen/server.js': Buffer.from(serverJs), '.gen/page-style.json': Buffer.from('[]') };
       const render = renderer('/virtual', { read: p => { if (!(p in files)) throw Object.assign(new Error(p), { code: 'ENOENT' }); return files[p]; } });
       if (mode === 'ok') {
         expect(await render.markdown()).toEqual([['# hi', '', '', '[]']]);

@@ -584,7 +584,7 @@ component App
     // #2542 & #2541: both kernel and direct JS renders match byte-for-byte, emit `data-exact-media`,
     // keep pure base styles (so `max-width: 768px` is not baked inline at 390px!), retain @media rules
     // in page-style, and rewrite media src/poster/mask-image/hero-preload to hashed URLs.
-    let tables = crate::files::node_tables(&dist.0);
+    let tables = crate::files::node_tables(&dist.0).unwrap();
     let site = Site {
         name: "Test",
         origin: None,

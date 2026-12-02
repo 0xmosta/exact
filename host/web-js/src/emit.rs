@@ -109,7 +109,7 @@ pub struct Output {
     /// The declared faces' preloads, for the page's head.
     pub preloads: String,
     pub css: String,
-    pub nodes: Option<String>,
+    pub nodes: String,
     pub viewport: Option<String>,
     pub warnings: Vec<String>,
 }

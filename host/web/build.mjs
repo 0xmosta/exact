@@ -432,12 +432,15 @@ if (target !== '--wasm' && !game && !bakeOnly) {
       linkedSources: recordLinkedSources(app.dir, dist, resolve(stage, '.gen'), inputsAt),
       ...builtSettings(stage), ...(outDir ? { release: true } : {}) }) + '\n');
     // A site to host holds the site, not the build's intermediates (`.gen`, the app's captured sources among them;
-    // the receipt's file cards name no dot path), but for what `serve` renders a `render=request` or `cached` route's
-    // page with, when it has such a route: the server bundle (LLP 1153 D3.4) and the analyzed sheet a page selects
-    // its rules from (LLP 1048.007 D4); and, for a render server, the app's part of its CSP (LLP 1048.000 D11).
+    // the receipt's file cards name no dot path), but for what a server renders a page with: the server bundle
+    // (LLP 1153 D3.4), with which `serve` renders a `render=request` or `cached` route's page; the analyzed sheet a
+    // page selects its rules from (LLP 1048.007 D4) and the node tables, without which a render server
+    // (`<app>-render --serve`) does not start when it renders a route (every one but a `client` route, and the
+    // not-found document); and, for a render server, the app's part of its CSP (LLP 1048.000 D11).
     if (outDir) {
       const routes = JSON.parse(readFileSync(resolve(stage, 'routes.json'), 'utf8')).routes;
-      const kept = [...routes.some((r) => r.render === 'request' || r.render === 'cached') ? ['server.js', 'page-style.json', 'nodes.json'] : [], 'csp.json']
+      const kept = [...routes.some((r) => r.render === 'request' || r.render === 'cached') ? ['server.js'] : [],
+        ...routes.some((r) => r.notfound || r.render !== 'client') ? ['page-style.json', 'nodes.json'] : [], 'csp.json']
         .filter((name) => existsSync(resolve(stage, '.gen', name))).map((name) => [name, readFileSync(resolve(stage, '.gen', name))]);
       rmSync(resolve(stage, '.gen'), { recursive: true, force: true });
       if (kept.length) mkdirSync(resolve(stage, '.gen'));

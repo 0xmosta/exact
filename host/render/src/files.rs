@@ -1,6 +1,7 @@
 //! The dist's files as the server names them (LLP 1048.000 D10): which
 //! paths are files, their types, and the build a URL names.
 
+use exact_web::document::NodeTables;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -21,26 +22,47 @@ pub(crate) fn content_files(dist: &Path) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
+/// What a JavaScript shell's rendered pages are composed from besides the
+/// shell, read from the build's `.gen` beside it: the analyzed sheet
+/// (`page-style.json`, LLP 1048.007 D4) and the node tables. A build writes
+/// both, so a site that lacks one, or holds one that does not parse, is
+/// incomplete: its pages would carry the shell's whole sheet and no media
+/// ids. The error names the file.
+pub(crate) fn js_site(dist: &Path, shell: &str) -> Result<(crate::page::Js, NodeTables), String> {
+    let at = dist.join(".gen/page-style.json");
+    let named = |e: &dyn std::fmt::Display| format!("{}: {e}", at.display());
+    let rules = std::fs::read_to_string(&at).map_err(|e| named(&e))?;
+    let js = crate::page::Js::of(shell)?
+        .with_rules(&rules)
+        .map_err(|e| named(&e))?;
+    Ok((js, node_tables(dist)?))
+}
+
 /// Build-time tables for JavaScript-runtime pages: per-node `data-exact-media`
-/// ids (`.gen/nodes.json`, #2542) and static media asset hashes
-/// (`routes.json` `mediaAssets`, #2541). Empty when the files are absent.
-pub(crate) fn node_tables(dist: &Path) -> exact_web::document::NodeTables {
-    let media = std::fs::read(dist.join(".gen/nodes.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|table| table.get("media")?.as_object().cloned())
-        .map(|entries| {
+/// ids (`.gen/nodes.json`, #2542; an error naming the file when it is absent
+/// or is not that table) and static media asset hashes (`routes.json`
+/// `mediaAssets`, #2541; none for a build without them).
+pub(crate) fn node_tables(dist: &Path) -> Result<NodeTables, String> {
+    let at = dist.join(".gen/nodes.json");
+    let named = |e: &dyn std::fmt::Display| format!("{}: {e}", at.display());
+    let table: serde_json::Value = std::fs::read(&at)
+        .map_err(|e| named(&e))
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| named(&e)))?;
+    let media = table
+        .get("media")
+        .and_then(|media| media.as_object())
+        .and_then(|entries| {
             entries
-                .into_iter()
-                .filter_map(|(node, id)| {
+                .iter()
+                .map(|(node, id)| {
                     Some((
                         node.parse::<u32>().ok()?,
                         usize::try_from(id.as_u64()?).ok()?,
                     ))
                 })
-                .collect()
+                .collect::<Option<HashMap<u32, usize>>>()
         })
-        .unwrap_or_default();
+        .ok_or_else(|| named(&"it is not a `media` table of node ids"))?;
     let media_assets = std::fs::read(dist.join("routes.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
@@ -52,10 +74,10 @@ pub(crate) fn node_tables(dist: &Path) -> exact_web::document::NodeTables {
                 .collect()
         })
         .unwrap_or_default();
-    exact_web::document::NodeTables {
+    Ok(NodeTables {
         media,
         media_assets,
-    }
+    })
 }
 
 /// Whether a path names a file (its last segment has an extension the

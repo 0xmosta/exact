@@ -330,6 +330,7 @@ test('the render context reports UTC independently of the machine zone', async (
   const dir = mkdtempSync(resolve(import.meta.dir, '../../target/place-render-test-'));
   try {
     mkdirSync(resolve(dir, '.gen'));
+    writeFileSync(resolve(dir, '.gen/page-style.json'), '[]');
     writeFileSync(resolve(dir, 'shell.html'), '<html><head><title>Place</title><meta name="viewport" content="width=device-width">\n</head><body><div id="exact-root"></div><script type="module" data-entry src="./app.js"></script></body></html>');
     const entry = resolve(dir, 'probe.js');
     writeFileSync(entry, `import { placeReporter } from ${JSON.stringify(resolve(import.meta.dir, '../web/navigation/environment.js'))};

@@ -281,12 +281,12 @@ component Hero
 
 #[test]
 fn streamed_and_buffered_pages_keep_the_route_title_and_hero_image() {
-    use super::serve::{dist, get, header, serving, JS_SHELL};
+    use super::serve::{dist, get, header, serving};
     use exact_render::{Serve, Server};
 
     warm_transport();
     let dir = dist("hero");
-    std::fs::write(dir.join("shell.html"), JS_SHELL).unwrap();
+    super::js_site(&dir);
     let plan = contract::compile(
         r#"
 routes nav

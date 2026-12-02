@@ -36,3 +36,16 @@ test("a plan's sheet leaves out the rules that need, inside the root, a tag or a
   const page = tokens('<div id="exact-root"><select role="tab"></select></div>');
   expect(select(planRules(rules, without), page)).toBe(select(rules, page));
 });
+
+// A site that renders its pages holds the build's analyzed sheet. Without it a page would carry the whole sheet, so
+// no page renders, and the error names the file.
+test('a renderer needs the analyzed sheet', async () => {
+  const { renderer } = await import('./render.mjs');
+  const files = { 'shell.html': '<html><head><title>T</title><meta name="viewport" content="width=device-width">\n</head><body><div id="exact-root"></div></body></html>', '.gen/server.js': '' };
+  const read = path => { if (!(path in files)) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' }); return Buffer.from(files[path]); };
+  expect(() => renderer('', { read })).toThrow('.gen/page-style.json');
+  files['.gen/page-style.json'] = '{';
+  expect(() => renderer('', { read })).toThrow('.gen/page-style.json');
+  files['.gen/page-style.json'] = '[]';
+  expect(typeof renderer('', { read })).toBe('function');
+});

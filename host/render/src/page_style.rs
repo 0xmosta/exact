@@ -15,14 +15,13 @@ pub(crate) struct Rule {
     needs: Vec<Vec<String>>,
 }
 
-/// The rules the build wrote, or `None` when they don't parse.
-pub(crate) fn parse(json: &str) -> Option<Vec<Rule>> {
-    let rows: Vec<(String, String, Vec<Vec<String>>)> = serde_json::from_str(json).ok()?;
-    Some(
-        rows.into_iter()
-            .map(|(wrap, rule, needs)| Rule { wrap, rule, needs })
-            .collect(),
-    )
+/// The rules the build wrote, or why they don't parse.
+pub(crate) fn parse(json: &str) -> Result<Vec<Rule>, serde_json::Error> {
+    let rows: Vec<(String, String, Vec<Vec<String>>)> = serde_json::from_str(json)?;
+    Ok(rows
+        .into_iter()
+        .map(|(wrap, rule, needs)| Rule { wrap, rule, needs })
+        .collect())
 }
 
 /// The tokens a document's markup offers: `t:` a tag, `a:` an attribute

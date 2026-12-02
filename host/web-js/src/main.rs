@@ -679,17 +679,10 @@ fn main() -> ExitCode {
                 ("app.css", &out_files.css),
                 ("names.js", &out_files.names),
                 ("pages.json", &out_files.pages),
+                ("nodes.json", &out_files.nodes),
             ] {
                 if let Err(e) = std::fs::write(dir.join(name), text) {
                     eprintln!("{name}: {e}");
-                    return ExitCode::from(1);
-                }
-            }
-            let nodes_path = dir.join("nodes.json");
-            let _ = std::fs::remove_file(&nodes_path);
-            if let Some(nodes) = &out_files.nodes {
-                if let Err(e) = std::fs::write(&nodes_path, nodes) {
-                    eprintln!("nodes.json: {e}");
                     return ExitCode::from(1);
                 }
             }

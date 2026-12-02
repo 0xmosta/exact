@@ -262,11 +262,13 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const htmlTag = language => language ? `<html lang="${esc(language[0], true)}" dir="${language[1]}">` : `<html lang="${shellLang}" dir="ltr">`;
   // A fixed `userInterfaceStyle` (the shell's `<meta name="color-scheme">`, look.mjs) is the system scheme a page renders in.
   const fixedScheme = /<meta name="color-scheme" content="(light|dark)">/.exec(seen)?.[1];
-  // The shell's sheet as rules, when the build analyzed it: a page then carries only those its document can match, after
-  // its render, and the head sent before the render carries none (page-style.mjs, LLP 1048.007 D4).
-  let rules = null;
-  try { rules = JSON.parse(read('.gen/page-style.json').toString('utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const sheet = rules ? /<style>[\s\S]*?<\/style>\n?/ : /(?!)/;
+  // The shell's sheet as rules, as the build analyzed it: a page carries only those its document can match, after its
+  // render, and the head sent before the render carries none (page-style.mjs, LLP 1048.007 D4). A site that lacks the
+  // file, or holds one that does not parse, is incomplete: its pages would carry the whole sheet, so none renders.
+  const analyzed = read('.gen/page-style.json').toString('utf8');
+  let rules;
+  try { rules = JSON.parse(analyzed); } catch (error) { throw new Error(`.gen/page-style.json: ${error.message}`); }
+  const sheet = /<style>[\s\S]*?<\/style>\n?/;
   const rebase = head => generation ? withGenerationBase(head, generation, base) : head;
   // A rendered page paints without the runtime, which only adopts it, so its preloads are low priority (page.rs `push_low`).
   const headOf = (preload, language) => rebase(shell.slice(0, title).replace(/<html[^>]*>/, () => htmlTag(language)) + `<script>${capture}</script>\n`
@@ -505,7 +507,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         const revalidate = info.activate !== 'never' && (out.outstanding || out.continuing);
         const checkpoint = `{"location":${JSON.stringify(url.pathname + url.search)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);
-        const style = rules ? `<style data-exact-page>${select(rules, tokens(out.root + shell.slice(root)))}</style>\n` : '';
+        const style = `<style data-exact-page>${select(rules, tokens(out.root + shell.slice(root)))}</style>\n`;
         // A page made per request that waits for the reader names its answers past 1 KB rather than holding them: they
         // are needed only once the reader acts, and the capture script fetches them with the runtime (LLP 1048.007 D10).
         const deferred = faults === undefined && activate === 'interaction' && (info.policy === 'request' || info.policy === 'cached') && checkpoint.length > 1024;

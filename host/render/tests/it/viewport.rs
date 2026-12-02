@@ -258,6 +258,7 @@ component App
         r#"{"routes":[],"files":{},"mediaAssets":{"assets/hero.png":"abcd1234"}}"#,
     )
     .unwrap();
+    std::fs::write(js_dist.join(".gen/page-style.json"), "[]").unwrap();
     let js_server = Server::bind(
         Serve {
             dist: js_dist.to_path_buf(),

@@ -23,6 +23,7 @@ mod http_cache;
 mod longpoll;
 mod overload;
 mod serve;
+mod sheet;
 mod stream;
 mod viewport;
 
@@ -153,6 +154,17 @@ const SITE: Site<'static> = Site {
     name: "Blog",
     origin: None,
 };
+
+/// A JavaScript build's site in `dir`: its shell and, beside it, the
+/// analyzed sheet and the node tables a render server composes its pages
+/// with.
+pub fn js_site(dir: &Path) {
+    std::fs::create_dir_all(dir.join(".gen")).unwrap();
+    std::fs::write(dir.join("shell.html"), serve::JS_SHELL).unwrap();
+    let sheet = r#"[["","p{margin:0}",[["t:p"]]]]"#;
+    std::fs::write(dir.join(".gen/page-style.json"), sheet).unwrap();
+    std::fs::write(dir.join(".gen/nodes.json"), r#"{"media":{}}"#).unwrap();
+}
 
 pub fn warm_transport() {
     // Server::bind prepares the platform transport before accepting requests.
