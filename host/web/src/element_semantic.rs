@@ -6,12 +6,17 @@
 use exact_kernel::{NodeFacts, NodeType, PropId, PropList, StyleId};
 
 /// The layout row whose presentation belongs to the HTML element. An option
-/// remains visible in its native menu (LLP 1069.001 D2). A modal dialog is
-/// fixed to the viewport unless its author positions it.
+/// remains visible in its native menu (LLP 1069.001 D2). A modal dialog or a
+/// popover is fixed to the viewport, where the kernel lays the top layer
+/// out, unless its author positions it (LLP 1021, "Flip fallbacks"). A
+/// `relative` that only lowering implied (LLP 1074 T1) would compute to
+/// `absolute` there, in the initial containing block, which scrolls with
+/// the page (https://drafts.csswg.org/css-position-4/#top-styling).
 pub(super) fn browser_row(node: &NodeFacts<'_>) -> Option<StyleId> {
     if exact_kernel::control::is_option_node(node.node_type, node.props) {
         Some(StyleId::Display)
-    } else if node.props.str(PropId::SemanticTag) == Some("dialog")
+    } else if (node.props.str(PropId::SemanticTag) == Some("dialog")
+        || node.props.str(PropId::Popover).is_some())
         && node.style.mask.has(StyleId::PositionType)
         && !node.style.written.has(StyleId::PositionType)
     {

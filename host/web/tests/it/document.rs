@@ -814,6 +814,36 @@ component App
     }
 }
 
+/// A popover that blurs what is behind it and holds an absolute box is
+/// lowered `position: relative` (LLP 1074 T1). The page leaves that row to
+/// the browser's `[popover] { position: fixed }`, as the kernel lays an open
+/// popover out in the viewport, and writes a position its author wrote.
+#[test]
+fn a_popovers_implied_position_is_left_to_the_browser() {
+    let doc = document(
+        r#"
+component App
+  view
+    column
+      column id="implied" popover="auto" backdrop-filter="blur(8px)" testId="implied"
+        view position="absolute" top=8 right=8 width=20 height=20
+      column id="written" popover="auto" position="absolute" backdrop-filter="blur(8px)" testId="written"
+        text "Written"
+      column backdrop-filter="blur(8px)" testId="box"
+        view position="absolute" top=8 right=8 width=20 height=20
+"#,
+    );
+    let tag = |id: &str| {
+        let at = doc.find(&format!("data-testid=\"{id}\"")).unwrap();
+        let start = doc[..at].rfind('<').unwrap();
+        &doc[start..at + doc[at..].find('>').unwrap() + 1]
+    };
+    assert!(!tag("implied").contains("position:"), "{}", tag("implied"));
+    let written = tag("written");
+    assert!(written.contains("position:absolute;"), "{written}");
+    assert!(tag("box").contains("position:relative;"), "{}", tag("box"));
+}
+
 // @ref LLP 1075.003 §3.3, §3.7 — with tabs, each tab's panel holds its own
 // stack, built when the tab is first selected: the unselected panel is
 // hidden and inert; an app's data-* words are attributes of their own. Both are linked
