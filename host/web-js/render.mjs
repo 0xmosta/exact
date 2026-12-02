@@ -254,7 +254,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const headOf = (preload, language) => rebase(shell.slice(0, title).replace(/<html[^>]*>/, () => htmlTag(language)) + `<script>${capture}</script>\n`
     // The TypeScript seam's line is the shell's alone: a page loads the seam at its first ask (LLP 1047.003 D6). So is
     // symbols.js's: a page that shows a symbol asks for it as its entry starts (image-source.js).
-    + shell.slice(stop, early).replace(/<link rel="modulepreload" href="[^"]*" data-exact-asks>\n/g, '').replace(/(<link rel="modulepreload" href="[^"]*")>\n/g, preload ? '$1 fetchpriority="low">\n' : '')
+    + shell.slice(stop, early).replace(/<link rel="modulepreload" href="[^"]*" data-exact-asks>\n/g, '').replace(/<link rel="preload" as="image" [^>]*data-exact-launch>\n/g, '').replace(/(<link rel="modulepreload" href="[^"]*")>\n/g, preload ? '$1 fetchpriority="low">\n' : '')
     + shell.slice(early, root).replace(sheet, ''));
   const preloads = (shell.slice(stop, early).match(/<link rel="modulepreload" href="[^"]*">\n/g) ?? []).map(l => l.replace('>', ' fetchpriority="low">')).join('');
   // A realm for one render: a document, a context with the server bundle run in it, and its location, which `begin`

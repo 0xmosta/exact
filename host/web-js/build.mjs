@@ -33,7 +33,7 @@ import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, 
 import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSourceDirs, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, moduleGrants, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
 import { appDigest, developmentStore } from '../../scripts/agent-launch.mjs';
 import { productionManifestImports, settingLines } from '../../js/bake/src/__exact_env.mjs';
-import { colorSchemeMeta, interfaceStyle, launchBackground, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
+import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
 import { copyStaticTreeIfPresent } from '../web/serve.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
@@ -1302,7 +1302,7 @@ const fonts = existsSync(resolve(gen, 'preloads.html')) ? rewriteHtmlHrefAssets(
 // modulepreload fills the document's module map without evaluating the pieces that import() activates later, even when
 // HTTP caching is disabled. A page with a file grant preloads what its first read loads (ts-data.js `files`).
 const storagePreloads = tsGrantSet.entries.some(([, , grant]) => ['fs-read', 'fs-write'].includes(grant?.[0])) ? [storeKeyChunk, ...['storage-fs.js', 'storage-environment.js', 'grant-admission.js'].map(f => contentFiles[f] ?? f)].filter(f => f && f !== seamChunk && !preloadModules.includes(f)) : [];
-const preloads = fonts + [...preloadModules.filter(f => !args.includes('--inline') || f !== contentFiles['app.js']), ...storagePreloads].map(f => `<link rel="modulepreload" href="./${f}">\n`).join('') + [seamChunk, symbolsFirst && symbolsChunk].filter(Boolean).map(f => `<link rel="modulepreload" href="./${f}" data-exact-asks>\n`).join('');
+const splash = launchSplash(manifest, appDir, out, contentFiles), preloads = fonts + splash.preloads + [...preloadModules.filter(f => !args.includes('--inline') || f !== contentFiles['app.js']), ...storagePreloads].map(f => `<link rel="modulepreload" href="./${f}">\n`).join('') + [seamChunk, symbolsFirst && symbolsChunk].filter(Boolean).map(f => `<link rel="modulepreload" href="./${f}" data-exact-asks>\n`).join('');
 // A rendered page carries only the rules its document can match (page-style.mjs, LLP 1048.007 D4); the runtime adds
 // the sheet before its first render (main.js). A renderer reads each rule's first three fields (page.rs); the cut's
 // tokens are for the checks that no element inside the root has one (conform.mjs, document-checkpoints.test.mjs).
@@ -1323,7 +1323,7 @@ writeFileSync(resolve(out, 'index.html'), `<!doctype html>
 ${agentMeta}${pageModules ? '<meta name="exact-native" content="./modules/index.js">\n' : ''}${schemeMeta}<title>${attr(manifest.name)}</title>
 <meta name="viewport" content="${viewport}">
 ${!opt('--plan') ? webThemeColors(manifest).map(l => l + '\n').join('') : ''}${colorSchemeMeta(interfaceStyle(manifest))}${icon}
-${preloads}<style>${sheet}${launchBackground(manifest)}</style>
+${preloads}<style>${sheet}${launchBackground(manifest)}${splash.css}</style>
 ${languageScript}${webHead(manifest)}<div id="exact-root"${manifest.audio_session ? ` data-audio-session="${manifest.audio_session}"` : ''}></div>
 ${webAudioSession(manifest, contentFiles['audio-session.js'])}${args.includes('--inline')
   // The entry, marked so a renderer finds it (page.rs `js_entry`); an inline one names the external one, which a rendered

@@ -598,7 +598,7 @@ function launchImageProblems(manifest, dir) {
     if (!existsSync(path)) return [`${key}: ${src}, the launch screen's picture, does not exist`];
     return statSync(path).isFile() ? [] : [`${key}.src: ${src} must be a PNG file`];
   };
-  return ['ios', 'android'].flatMap((host) => {
+  return ['ios', 'android', 'web'].flatMap((host) => {
     const launch = manifest.host?.[host]?.launchImage, key = `host.${host}.launchImage`, dark = launch?.color_scheme_dark?.src;
     if (launch === true) return [`${key}: true is not a picture; false shows no icon, { "src", "width" } a picture`];
     const base = launch?.src ? picture(key, launch.src) : [];

@@ -2,7 +2,10 @@
 // as CSS (host/web/look.mjs `launchBackground`).
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { launchBackground } from '../host/web/look.mjs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { launchBackground, launchSplash } from '../host/web/look.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 
 test('a scheme\'s own member wins over the top level, which holds in every scheme, and a fixed style shows its side', () => {
@@ -40,4 +43,34 @@ test('the web\'s first paint is each scheme\'s launch colour, and the shell\'s p
   assert.equal(launchBackground({ color_scheme_dark: { background_color: '#14110d' } }), rule('light-dark(var(--exact-background),#14110d)'));
   assert.equal(launchBackground({ userInterfaceStyle: 'light', color_scheme_dark: { background_color: '#14110d' } }), '');
   assert.equal(launchBackground({}), '');
+});
+
+test('host.web.launchImage emits content-hashed preloads and scheme-aware CSS while respecting fixed userInterfaceStyle', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-web-launch-'));
+  try {
+    const out = resolve(dir, 'out');
+    const light = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+    const dark = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 2]);
+    writeFileSync(resolve(dir, 'light.png'), light);
+    writeFileSync(resolve(dir, 'dark.png'), dark);
+    const files = {};
+    const dual = launchSplash({ host: { web: { launchImage: { src: 'light.png', width: 120, color_scheme_dark: { src: 'dark.png' } } } } }, dir, dir, files);
+    assert.match(dual.preloads, /media="\(prefers-color-scheme: light\)" data-exact-launch/);
+    assert.match(dual.preloads, /media="\(prefers-color-scheme: dark\)" data-exact-launch/);
+    assert.match(dual.css, /center\/120px auto no-repeat/);
+    assert.match(dual.css, /@media \(prefers-color-scheme:dark\)/);
+    assert.match(dual.css, /color-scheme: dark/);
+    assert.equal(Object.keys(files).length, 2);
+    for (const f of Object.keys(files)) assert.ok(existsSync(resolve(dir, f)));
+
+    const fixedDark = launchSplash({ userInterfaceStyle: 'dark', host: { web: { launchImage: { src: 'light.png', width: 96, color_scheme_dark: { src: 'dark.png' } } } } }, dir, null);
+    assert.doesNotMatch(fixedDark.preloads, /prefers-color-scheme/);
+    assert.doesNotMatch(fixedDark.css, /@media/);
+    assert.match(fixedDark.preloads, /data-exact-launch/);
+
+    const none = launchSplash({}, dir, null);
+    assert.deepEqual(none, { preloads: '', css: '' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1704,9 +1704,10 @@ A colour is `#RGB`, `#RRGGBB`, `#RRGGBBAA`, or Display P3 as
 `color(display-p3 r g b)` (`/ a` for alpha), which iOS and the web's first paint
 show in Display P3 and Android takes clipped to sRGB. A fixed
 `userInterfaceStyle` shows its side in both on iOS and the web; Android follows
-the device. The web page has the colour until the first frame, the iOS launch
-screen centres `host.ios.launchImage` on it, and the Android launch window is
-it, with the bars' icons dark over a light colour. `theme_color` takes the same
+the device. The web page has the colour until the first frame, `host.web.launchImage`
+centres a PNG on it (`{ "src": "<png>", "width": <px>, "color_scheme_dark"?: { "src": "<png>" } }`,
+stripped from pre-rendered pages), the iOS launch screen centres `host.ios.launchImage`
+on it, and the Android launch window is it, with the bars' icons dark over a light colour. `theme_color` takes the same
 three places for the browser's toolbar. The `manifest.json` a browser reads has
 only the W3C members, so a colour named for light alone is not in it.
 

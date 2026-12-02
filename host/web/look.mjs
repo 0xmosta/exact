@@ -1,6 +1,8 @@
 // The web's neutral presentation, composed after the shared browser resets.
 // @ref LLP 1115.000 D4 part B
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseColour, schemeColours } from '../../scripts/scheme-colours.mjs';
 
 /** The shell inputs recorded by a web build's freshness receipt. */
@@ -59,4 +61,33 @@ export function launchBackground(manifest) {
   const page = 'var(--exact-background)';
   const color = light === dark ? light : `light-dark(${light ?? page},${dark ?? page})`;
   return `html:has(#exact-root:empty){background-color:${color}}`;
+}
+
+/** The manifest's `host.web.launchImage` copied into `outDir` under content-hashed filenames, returning `<link rel="preload">`
+ * tags (marked `data-exact-launch` so pre-rendered pages strip them) and pure-CSS `html:has(#exact-root:empty)::before` rules
+ * that centre the picture at `width` CSS px on top of `launchBackground` until `#exact-root` mounts its first frame. */
+export function launchSplash(manifest, appDir, outDir, contentFiles = null) {
+  const launch = manifest?.host?.web?.launchImage;
+  if (!launch || typeof launch !== 'object' || !launch.src) return { preloads: '', css: '' };
+  const emit = (src) => {
+    const bytes = readFileSync(resolve(appDir, src));
+    const file = `launch-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.png`;
+    if (outDir) writeFileSync(resolve(outDir, file), bytes);
+    if (contentFiles) contentFiles[file] = file;
+    return file;
+  };
+  const fixed = interfaceStyle(manifest), width = Number(launch.width);
+  const darkSrc = launch.color_scheme_dark?.src;
+  const lightFile = fixed === 'dark' && darkSrc ? emit(darkSrc) : emit(launch.src);
+  const darkFile = fixed === null && darkSrc ? emit(darkSrc) : null;
+  const base = `html:has(#exact-root:empty)::before{content:"";position:fixed;inset:0;pointer-events:none;background:url(./${lightFile}) center/${width}px auto no-repeat}`;
+  if (!darkFile || darkFile === lightFile) {
+    return { preloads: `<link rel="preload" as="image" href="./${lightFile}" data-exact-launch>\n`, css: base };
+  }
+  const preloads = `<link rel="preload" as="image" href="./${lightFile}" media="(prefers-color-scheme: light)" data-exact-launch>\n`
+    + `<link rel="preload" as="image" href="./${darkFile}" media="(prefers-color-scheme: dark)" data-exact-launch>\n`;
+  const css = base
+    + `@media (prefers-color-scheme:dark){html:not([style*="color-scheme: light" i],[style*="color-scheme:light" i]):has(#exact-root:empty)::before{background-image:url(./${darkFile})}}`
+    + `html:is([style*="color-scheme: dark" i],[style*="color-scheme:dark" i]):has(#exact-root:empty)::before{background-image:url(./${darkFile})}`;
+  return { preloads, css };
 }
