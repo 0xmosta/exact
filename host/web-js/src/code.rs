@@ -303,6 +303,7 @@ pub fn function(
         plan,
         scope,
         uses,
+        code_len: code.len(),
         out: String::new(),
         stack: Vec::new(),
         max_depth: 0,
@@ -414,12 +415,243 @@ struct Translator<'a> {
     plan: &'a Plan,
     scope: &'a Scope,
     uses: &'a mut Uses,
+    code_len: usize,
     out: String,
     stack: Vec<String>,
     max_depth: usize,
     locals: u16,
     max_local: Option<u16>,
     base_local: u16,
+}
+
+#[derive(Clone, Copy)]
+struct Ternary {
+    then_from: usize,
+    then_to: usize,
+    else_from: usize,
+    else_to: usize,
+    drops: u16,
+}
+
+/// For each top-level jump target in `ins[from..to]`, the `(min, max)` source
+/// pc of jumps targeting it (skipping `Map`/`Filter` callback bodies).
+fn collect_jump_sources(
+    ins: &[Instruction],
+    from: usize,
+    to: usize,
+) -> BTreeMap<usize, (usize, usize)> {
+    let mut sources: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+    let mut i = from;
+    while i < to {
+        let x = &ins[i];
+        match x.op {
+            Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                let target = x.args[0] as usize;
+                sources
+                    .entry(target)
+                    .and_modify(|(lo, hi)| {
+                        *lo = (*lo).min(x.pc);
+                        *hi = (*hi).max(x.pc);
+                    })
+                    .or_insert((x.pc, x.pc));
+            }
+            Opcode::Map | Opcode::Filter => {
+                let end = x.args[0] as usize;
+                while i + 1 < to && ins[i + 1].pc < end {
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    sources
+}
+
+/// Recognize a two-way choice (`JumpIfFalse else_pc; <then>; Jump join_pc; <else>`)
+/// whose arms each evaluate to one JS expression with no statements, no external
+/// jumps into the middle, and identical `DropLocal` counts (#2745).
+fn ternary_shape(
+    plan: &Plan,
+    ins: &[Instruction],
+    to: usize,
+    end_pc: usize,
+    i: usize,
+    jump_sources: &BTreeMap<usize, (usize, usize)>,
+) -> Option<Ternary> {
+    if ins[i].op != Opcode::JumpIfFalse {
+        return None;
+    }
+    let else_pc = ins[i].args[0] as usize;
+    let else_idx = ins[i + 1..to]
+        .iter()
+        .position(|x| x.pc == else_pc)
+        .map(|rel| i + 1 + rel)?;
+    if else_idx < i + 2 {
+        return None;
+    }
+    let jump_idx = else_idx - 1;
+    if ins[jump_idx].op != Opcode::Jump {
+        return None;
+    }
+    let join_pc = ins[jump_idx].args[0] as usize;
+    if join_pc <= else_pc {
+        return None;
+    }
+    let join_idx = if let Some(rel) = ins[else_idx..to].iter().position(|x| x.pc == join_pc) {
+        else_idx + rel
+    } else if join_pc == end_pc {
+        to
+    } else {
+        return None;
+    };
+    if join_idx <= else_idx {
+        return None;
+    }
+    // Reject any jump entering the middle of the ternary from outside it.
+    let cond_pc = ins[i].pc;
+    for k in (i + 1)..join_idx {
+        if let Some(&(min_src, max_src)) = jump_sources.get(&ins[k].pc) {
+            if k == else_idx {
+                if min_src != cond_pc || max_src != cond_pc {
+                    return None;
+                }
+            } else if min_src <= cond_pc || max_src >= join_pc {
+                return None;
+            }
+        }
+    }
+    let then_drops = expr_arm_drops(plan, ins, i + 1, jump_idx, ins[jump_idx].pc, jump_sources)?;
+    let else_drops = expr_arm_drops(plan, ins, else_idx, join_idx, join_pc, jump_sources)?;
+    if then_drops != else_drops {
+        return None;
+    }
+    Some(Ternary {
+        then_from: i + 1,
+        then_to: jump_idx,
+        else_from: else_idx,
+        else_to: join_idx,
+        drops: then_drops,
+    })
+}
+
+/// If `ins[from..to]` translates cleanly to a single stack expression with no
+/// emitted statements, return the number of `DropLocal` instructions it runs.
+fn expr_arm_drops(
+    plan: &Plan,
+    ins: &[Instruction],
+    from: usize,
+    to: usize,
+    end_pc: usize,
+    jump_sources: &BTreeMap<usize, (usize, usize)>,
+) -> Option<u16> {
+    let mut depth: usize = 0;
+    let mut drops: u16 = 0;
+    let mut i = from;
+    while i < to {
+        let x = &ins[i];
+        match x.op {
+            Opcode::Number
+            | Opcode::Bool
+            | Opcode::Str
+            | Opcode::None
+            | Opcode::Unit
+            | Opcode::LoadSlot
+            | Opcode::LoadDerive
+            | Opcode::LoadResource
+            | Opcode::LoadParam
+            | Opcode::LoadItem
+            | Opcode::LoadIndex
+            | Opcode::LoadBound
+            | Opcode::LoadLocal
+            | Opcode::PendingResource
+            | Opcode::CurrentResource
+            | Opcode::FailedMutation
+            | Opcode::FailureMutation
+            | Opcode::FailedResource
+            | Opcode::FailureResource
+            | Opcode::PendingMutation => depth += 1,
+            Opcode::Some | Opcode::Unwrap | Opcode::Field | Opcode::Not | Opcode::Neg => {
+                if depth < 1 {
+                    return None;
+                }
+            }
+            Opcode::Add
+            | Opcode::Concat
+            | Opcode::Sub
+            | Opcode::Mul
+            | Opcode::Div
+            | Opcode::Rem
+            | Opcode::Lt
+            | Opcode::Le
+            | Opcode::Gt
+            | Opcode::Ge
+            | Opcode::Eq
+            | Opcode::Ne => {
+                if depth < 2 {
+                    return None;
+                }
+                depth -= 1;
+            }
+            Opcode::Record => {
+                let n = plan.types.get(x.args[0] as usize)?.fields.len as usize;
+                if depth < n {
+                    return None;
+                }
+                depth = depth - n + 1;
+            }
+            Opcode::List => {
+                let n = x.args[0] as usize;
+                if depth < n {
+                    return None;
+                }
+                depth = depth - n + 1;
+            }
+            Opcode::NativeProps => {
+                let n = (x.args[0] as usize).checked_mul(2)?;
+                if depth < n {
+                    return None;
+                }
+                depth = depth - n + 1;
+            }
+            Opcode::Call => {
+                let f = Stdlib::from_wire(x.args[0] as u8)?;
+                if f == Stdlib::Join || stepped(f as u64) {
+                    return None;
+                }
+                let n = f.arity();
+                if depth < n {
+                    return None;
+                }
+                depth = depth - n + 1;
+            }
+            Opcode::DropLocal => drops = drops.checked_add(1)?,
+            Opcode::JumpIfFalse => {
+                if depth < 1 {
+                    return None;
+                }
+                depth -= 1;
+                let nested = ternary_shape(plan, ins, to, end_pc, i, jump_sources)?;
+                depth += 1;
+                drops = drops.checked_add(nested.drops)?;
+                i = nested.else_to;
+                continue;
+            }
+            Opcode::Jump
+            | Opcode::JumpIfNone
+            | Opcode::Pop
+            | Opcode::BindLocal
+            | Opcode::Map
+            | Opcode::Filter
+            | Opcode::StoreSlot
+            | Opcode::Command
+            | Opcode::Refresh
+            | Opcode::Return
+            | Opcode::Send => return None,
+        }
+        i += 1;
+    }
+    (depth == 1).then_some(drops)
 }
 
 fn reg(d: usize) -> String {
@@ -497,14 +729,28 @@ impl Translator<'_> {
     }
 
     fn range(&mut self, ins: &[Instruction], from: usize, to: usize) -> Result<Body, String> {
-        let end_pc = ins.get(to).map(|i| i.pc).unwrap_or(usize::MAX);
+        let end_pc = ins.get(to).map(|i| i.pc).unwrap_or(self.code_len);
         // Top-level jumps of this range (callback bodies are their own).
+        let jump_sources = collect_jump_sources(ins, from, to);
+        let mut ternaries: BTreeMap<usize, Ternary> = BTreeMap::new();
         let mut targets: Vec<(usize, usize)> = Vec::new(); // (start pc, target pc)
         let mut i = from;
         while i < to {
             let x = &ins[i];
             match x.op {
-                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                Opcode::JumpIfFalse => {
+                    if let Some(t) = ternary_shape(self.plan, ins, to, end_pc, i, &jump_sources) {
+                        ternaries.insert(i, t);
+                        i = t.else_to;
+                        continue;
+                    }
+                    let target = x.args[0] as usize;
+                    match targets.iter_mut().find(|(_, t)| *t == target) {
+                        Some(e) => e.0 = e.0.min(x.pc),
+                        None => targets.push((x.pc, target)),
+                    }
+                }
+                Opcode::Jump | Opcode::JumpIfNone => {
                     let target = x.args[0] as usize;
                     match targets.iter_mut().find(|(_, t)| *t == target) {
                         Some(e) => e.0 = e.0.min(x.pc),
@@ -761,6 +1007,36 @@ impl Translator<'_> {
                     dead = true;
                 }
                 Opcode::JumpIfFalse => {
+                    if let Some(&t) = ternaries.get(&i) {
+                        let c = self.pop()?;
+                        let mut arm =
+                            |a_from: usize, a_to: usize| -> Result<(String, u16), String> {
+                                let mut sub = Translator {
+                                    shared: self.shared,
+                                    plan: self.plan,
+                                    scope: self.scope,
+                                    uses: self.uses,
+                                    code_len: self.code_len,
+                                    out: String::new(),
+                                    stack: Vec::new(),
+                                    max_depth: 0,
+                                    locals: self.locals,
+                                    max_local: None,
+                                    base_local: self.locals,
+                                };
+                                match sub.range(ins, a_from, a_to)? {
+                                    Body::Expr(e) if sub.out.is_empty() => Ok((e, sub.locals)),
+                                    _ => Err("ternary arm emitted statements".into()),
+                                }
+                            };
+                        let (then_e, then_locals) = arm(t.then_from, t.then_to)?;
+                        let (else_e, else_locals) = arm(t.else_from, t.else_to)?;
+                        debug_assert_eq!(then_locals, else_locals);
+                        self.locals = then_locals;
+                        self.push(format!("({c}?{then_e}:{else_e})"));
+                        i = t.else_to;
+                        continue;
+                    }
                     let c = self.pop()?;
                     self.flush();
                     record(self, x.args[0] as usize);
@@ -802,6 +1078,7 @@ impl Translator<'_> {
                         plan: self.plan,
                         scope: self.scope,
                         uses: self.uses,
+                        code_len: self.code_len,
                         out: String::new(),
                         stack: Vec::new(),
                         max_depth: 0,
@@ -1100,5 +1377,28 @@ mod tests {
             .filter(|name| !exported(&format!("x_{name}")))
             .collect();
         assert!(missing.is_empty(), "rt.js lacks x_ exports for {missing:?}");
+    }
+
+    #[test]
+    fn a_conditional_with_expression_arms_is_a_conditional_expression() {
+        let plan = contract::compile(
+            "component App\n  state a = true\n  state b = false\n  state c = true\n  derive pick = a ? (b ? \"ab\" : \"a\") : \"none\"\n  derive chain = a and not b and c\n  derive pair = (a and b) == (b or c)\n  action step\n    if a\n      b = true\n    else\n      c = false\n  view\n    column\n      text pick\n      text `${chain}`\n      text `${pair}`\n      button press=step\n        text \"step\"\n",
+        )
+        .unwrap();
+        let js = crate::emit::emit(&plan, false, false).unwrap().js;
+        // Nested ternary and chained `and`/`or` emit `(c?a:b)` with no labelled blocks.
+        assert!(js.contains("?(s_1()?\"ab\":\"a\"):\"none\""), "{js}");
+        assert!(js.contains("l0=(l0?!s_1():l0);"), "{js}");
+        assert!(js.contains("return (l0?s_2():l0);"), "{js}");
+        // In `pair`, the second short-circuit binds `l0` again, flushing the first to `s0` first.
+        assert!(js.contains("s0=(l0?s_1():l0);l0=s_1();"), "{js}");
+        // No `l1` is leaked across chained `and`/`or` once both arms drop `l0`.
+        assert!(!js.contains("let l0,l1"), "{js}");
+        // Only the action's `if/else` statement uses labelled blocks (`break L`), never the derives.
+        let derive_part = js.split("const a_0=").next().unwrap_or(&js);
+        assert!(
+            !derive_part.contains("break L"),
+            "derives kept labelled blocks:\n{derive_part}"
+        );
     }
 }
