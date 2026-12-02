@@ -66,6 +66,26 @@ class AndroidHtmlTest {
         assertEquals(wrong.joinToString("\n"), 0, wrong.size)
     }
 
+    @Test fun sanitizingIsLinearInItsInput() {
+        // Each comment or script once scanned the rest of the input: 15.8 s and 6.7 s at 1 MiB.
+        for (unit in listOf("<!--x-->", "<script>x</script>", "<style>x</style>", "<b>x</b>")) {
+            val input = unit.repeat((1 shl 20) / unit.length)
+            val start = System.nanoTime()
+            sanitizeHtml(input)
+            val seconds = (System.nanoTime() - start) / 1e9
+            assertTrue("$unit × ${input.length / unit.length}: $seconds s", seconds < 3)
+        }
+    }
+
+    @Test fun aCancelledSanitizeStops() {
+        var checks = 0
+        try {
+            sanitizeHtml("<b>x</b>".repeat(10_000)) { if (++checks > 10) throw android.os.OperationCanceledException() }
+            throw AssertionError("it ran to the end")
+        } catch (_: android.os.OperationCanceledException) {}
+        assertEquals(11, checks)
+    }
+
     @Test fun whatItWritesReadsBackUnchangedWithOnlyTheAllowlist() {
         for (i in 0 until vectors.length()) {
             val v = vectors.getJSONObject(i)

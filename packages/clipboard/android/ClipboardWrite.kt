@@ -196,7 +196,7 @@ internal class Writer(private val context: ExtensionContext) {
 
     private fun prepare(item: Item, signal: CancellationSignal): Prepared {
         val clean = item.html?.let { html ->
-            val clean = try { sanitizeHtml(html) } catch (e: HtmlRefusal) { throw Refusal("NotAllowedError", "could not sanitize text/html: ${e.message}") }
+            val clean = try { sanitizeHtml(html) { signal.throwIfCanceled() } } catch (e: HtmlRefusal) { throw Refusal("NotAllowedError", "could not sanitize text/html: ${e.message}") }
             if (utf8Length(clean.html) > MAX_TEXT) throw Refusal("DataError", "sanitized text/html is over 1 MiB")
             clean
         }

@@ -82,11 +82,12 @@ private val NAMED: Map<String, Int> = LEGACY + mapOf("apos" to 0x27, "ensp" to 0
 private val LONGEST_LEGACY = LEGACY.keys.maxOf { it.length }
 
 /** [input] sanitized (module comment), or [HtmlRefusal] where it cannot be read as a browser would. */
-internal fun sanitizeHtml(input: String): Sanitized = HtmlReader(input.replace("\r\n", "\n").replace('\r', '\n')).read()
+internal fun sanitizeHtml(input: String, check: () -> Unit = {}): Sanitized =
+    HtmlReader(input.replace("\r\n", "\n").replace('\r', '\n'), check).read()
 
 private class Open(val name: String, val emitted: Boolean, val dropping: Boolean) { var cells = 0 }
 
-private class HtmlReader(private val s: String) {
+private class HtmlReader(private val s: String, private val check: () -> Unit) {
     private var at = 0
     private val stack = ArrayList<Open>()
     private val html = StringBuilder()
@@ -103,13 +104,16 @@ private class HtmlReader(private val s: String) {
     fun read(): Sanitized {
         if ('\u0000' in s) refuse("NUL")
         while (at < s.length) {
+            // A cancelled write stops here, so the next one need not wait for this one's input.
+            check()
             val lt = s.indexOf('<', at).let { if (it < 0) s.length else it }
             if (lt > at) characters(decode(s.substring(at, lt), attribute = false))
             at = lt
             if (at < s.length) markup()
         }
         while (stack.isNotEmpty()) pop()
-        return Sanitized(html.toString(), text.toString().trim(' ', '\n', '\t'))
+        // A block's closing line break waits for what follows it, so none ends the text; `pre` keeps its own.
+        return Sanitized(html.toString(), text.toString())
     }
 
     private fun markup() {
@@ -118,7 +122,7 @@ private class HtmlReader(private val s: String) {
         val next = s.getOrNull(at + 1)
         when {
             s.startsWith("<!--", at) -> comment()
-            next == '!' && s.regionMatches(at + 2, "doctype", 0, 7, ignoreCase = true) -> {
+            next == '!' && asciiAt(at + 2, "doctype") -> {
                 if (phase != 0) refuse("a doctype after the document starts")
                 // A doctype ends at its first `>`, even inside a quoted identifier.
                 at = s.indexOf('>', at).takeIf { it >= 0 }?.plus(1) ?: refuse("an unterminated doctype")
@@ -134,7 +138,7 @@ private class HtmlReader(private val s: String) {
         val body = at + 4
         if (s.startsWith(">", body) || s.startsWith("->", body)) refuse("an abruptly closed comment")
         val end = s.indexOf("-->", body).takeIf { it >= 0 } ?: refuse("an unterminated comment")
-        if (s.indexOf("--!>", body).let { it in 0 until end }) refuse("a comment closed by --!>")
+        if (s.subSequence(body, end).contains("--!>")) refuse("a comment closed by --!>")
         at = end + 3
     }
 
@@ -144,7 +148,7 @@ private class HtmlReader(private val s: String) {
         var i = at + (if (end) 2 else 1)
         val start = i
         while (i < s.length && s[i] !in " \t\n\u000c/>") i++
-        val name = s.substring(start, i).lowercase(java.util.Locale.ROOT)
+        val name = s.substring(start, i).asciiLower()
         val attributes = LinkedHashMap<String, String>()
         while (true) {
             while (i < s.length && s[i] in " \t\n\u000c/") i++
@@ -153,7 +157,7 @@ private class HtmlReader(private val s: String) {
             val a = i
             i++
             while (i < s.length && s[i] !in " \t\n\u000c/>=") i++
-            val key = s.substring(a, i).lowercase(java.util.Locale.ROOT)
+            val key = s.substring(a, i).asciiLower()
             while (i < s.length && s[i] in " \t\n\u000c") i++
             var value = ""
             if (i < s.length && s[i] == '=') {
@@ -257,8 +261,8 @@ private class HtmlReader(private val s: String) {
         val emitted = !dropped && name in FORMATTING
         if (!dropped) {
             if (name in LINES) line()
-            if ((name == "td" || name == "th") && stack.last().cells++ > 0) { text.append('\t'); space = false }
-            if (name == "br") { text.append('\n'); space = false }
+            if ((name == "td" || name == "th") && stack.last().cells++ > 0) { put('\t'); space = false }
+            if (name == "br") { put('\n'); space = false }
         }
         if (emitted) {
             html.append('<').append(name)
@@ -300,9 +304,9 @@ private class HtmlReader(private val s: String) {
         var i = at
         while (true) {
             val close = s.indexOf("</", i).takeIf { it >= 0 } ?: refuse("an unterminated <$name>")
-            if (s.regionMatches(close + 2, name, 0, name.length, ignoreCase = true) &&
-                s.getOrNull(close + 2 + name.length)?.let { it in " \t\n\u000c/>" } == true) {
-                if (name == "script" && s.indexOf("<!--", at).let { it in at until close }) refuse("<!-- inside <script>")
+            // HTML folds only ASCII case: `</ſcript>` is no end tag, though Unicode folds ſ to s.
+            if (asciiAt(close + 2, name) && s.getOrNull(close + 2 + name.length)?.let { it in " \t\n\u000c/>" } == true) {
+                if (name == "script" && s.subSequence(at, close).contains("<!--")) refuse("<!-- inside <script>")
                 at = close
                 tag(end = true)
                 return
@@ -328,18 +332,32 @@ private class HtmlReader(private val s: String) {
         if (current == "pre" && html.endsWith("<pre>") && clean.startsWith("\n")) html.append('\n')
         html.append(escape(clean, attribute = false))
         for (c in clean) {
-            if (!pre && c in " \t\n\u000c") { space = true; continue }
-            if (space && text.isNotEmpty() && text.last() !in "\n\t") text.append(' ')
+            if (pre) { put(c); continue }
+            if (c in " \t\n\u000c") { space = true; continue }
+            if (space && !line && text.isNotEmpty() && text.last() !in "\n\t") put(' ')
             space = false
-            text.append(c)
+            put(c)
         }
     }
 
-    /** A line break in the derived text, unless one is already there. */
+    /** A line break owed to a block's start or end, written before the next character. */
+    private var line = false
+
+    private fun put(c: Char) {
+        if (line && text.isNotEmpty() && text.last() != '\n') text.append('\n')
+        line = false
+        text.append(c)
+    }
+
+    /** A line break in the derived text before what follows, unless one is already there. */
     private fun line() {
-        if (text.isNotEmpty() && text.last() != '\n') text.append('\n')
+        line = true
         space = false
     }
+
+    /** Whether [name], lower-case ASCII, is at [i], ASCII case folded as HTML folds tag names. */
+    private fun asciiAt(i: Int, name: String) =
+        i + name.length <= s.length && name.indices.all { s[i + it].asciiLowerChar() == name[it] }
 
     /** [value] with its character references decoded as HTML decodes them, or [HtmlRefusal] for a name the tables
      * here may not decode as HTML's would. */
@@ -391,16 +409,86 @@ private class HtmlReader(private val s: String) {
     }
 }
 
-/** Whether an anchor keeps [href]: an absolute http(s) URL with a host, or mailto, with no white space or control
- * character (Apple's `URLComponents` rejects those; the web's check is no wider). */
+/** Whether an anchor keeps [href]: an absolute http(s) URL with a host, or mailto, with no white space, control
+ * character or backslash. Apple's `URLComponents` rejects those, and the host must also be one the WHATWG URL parser
+ * accepts, as the web's `new URL` does: a port of at most 65535, IPv6 without a zone, a numeric host by WHATWG's IPv4
+ * rules. So Android keeps no link the web drops. */
 private fun linkable(href: String): Boolean {
-    if (href.any { it <= ' ' || it == '\u007f' }) return false
+    if (href.any { it <= ' ' || it == '\u007f' || it == '\\' }) return false
     val uri = try { java.net.URI(href) } catch (_: java.net.URISyntaxException) { return false }
-    return when (uri.scheme?.lowercase(java.util.Locale.ROOT)) {
+    return when (uri.scheme?.asciiLower()) {
         "mailto" -> true
-        "http", "https" -> href.substring(uri.scheme.length).startsWith("://") && !uri.host.isNullOrEmpty()
+        "http", "https" -> href.substring(uri.scheme.length).startsWith("://") && !uri.host.isNullOrEmpty() &&
+            whatwgHost(href.substring(uri.scheme.length + 3).takeWhile { it !in "/?#" }.substringAfterLast('@'))
         else -> false
     }
+}
+
+/** Whether [authority] (`host[:port]`, no userinfo) is a host and port the WHATWG URL parser accepts for a special
+ * URL; only ASCII domains are accepted here, which is narrower than the web. */
+private fun whatwgHost(authority: String): Boolean {
+    val bracket = authority.startsWith("[")
+    val close = if (bracket) authority.indexOf(']').takeIf { it > 0 } ?: return false else -1
+    val host = if (bracket) authority.substring(1, close) else authority.substringBefore(':')
+    val port = authority.substring(if (bracket) close + 1 else host.length)
+    if (port.isNotEmpty()) {
+        if (port[0] != ':' || !port.substring(1).all { it in '0'..'9' }) return false
+        val digits = port.substring(1).trimStart('0')
+        if (digits.length > 5 || (digits.isNotEmpty() && digits.toInt() > 65535)) return false
+    }
+    return if (bracket) ipv6(host) else domain(host)
+}
+
+/** An IPv6 address as WHATWG parses one: eight groups of up to four hex digits, one `::`, an IPv4 tail; no zone. */
+private fun ipv6(address: String): Boolean {
+    if (address.isEmpty() || address.count { it == ':' } < 2) return false
+    val halves = address.split("::")
+    if (halves.size > 2) return false
+    var groups = 0
+    for ((h, half) in halves.withIndex()) {
+        if (half.isEmpty()) continue
+        val parts = half.split(':')
+        for ((i, part) in parts.withIndex()) {
+            val tail = h == halves.lastIndex && i == parts.lastIndex && '.' in part
+            if (tail) {
+                val octets = part.split('.')
+                if (octets.size != 4 || octets.any { o -> o.isEmpty() || o.length > 3 || !o.all { it in '0'..'9' } ||
+                        (o.length > 1 && o[0] == '0') || o.toInt() > 255 }) return false
+                groups += 2
+            } else {
+                if (part.isEmpty() || part.length > 4 || !part.all { it.isHexDigit() }) return false
+                groups++
+            }
+        }
+    }
+    return if (halves.size == 2) groups <= 7 else groups == 8
+}
+
+/** A domain WHATWG accepts, ASCII only: and where its last label is a number, an IPv4 address by WHATWG's rules
+ * (`0x` hex, a leading `0` octal, at most four parts, each in range), which `09` and `0x100000000` are not. */
+private fun domain(host: String): Boolean {
+    if (host.isEmpty() || !host.all { it.isAsciiLetterOrDigit() || it in ".-_" }) return false
+    val parts = host.split('.').let { if (it.size > 1 && it.last().isEmpty()) it.dropLast(1) else it }
+    val last = parts.last()
+    val numeric = last.isNotEmpty() && (last.all { it in '0'..'9' } || ipv4Number(last) != null)
+    if (!numeric) return true
+    if (parts.size > 4) return false
+    val numbers = parts.map { ipv4Number(it) ?: return false }
+    if (numbers.dropLast(1).any { it > java.math.BigInteger.valueOf(255) }) return false
+    return numbers.last() < java.math.BigInteger.valueOf(256).pow(5 - numbers.size)
+}
+
+/** One part of a WHATWG IPv4 address, or null where it is none. */
+private fun ipv4Number(part: String): java.math.BigInteger? {
+    if (part.isEmpty()) return null
+    val (digits, radix) = when {
+        part.startsWith("0x") || part.startsWith("0X") -> part.substring(2) to 16
+        part.length > 1 && part[0] == '0' -> part.substring(1) to 8
+        else -> part to 10
+    }
+    if (digits.isEmpty()) return java.math.BigInteger.ZERO
+    if (!digits.all { Character.digit(it, radix) >= 0 && it.code < 0x80 }) return null
+    return java.math.BigInteger(digits, radix)
 }
 
 private fun escape(value: String, attribute: Boolean): String {
@@ -429,6 +517,8 @@ private fun String.replaceLoneSurrogates(): String {
     return out.toString()
 }
 
+private fun Char.asciiLowerChar() = if (this in 'A'..'Z') this + 32 else this
+private fun String.asciiLower() = buildString(length) { for (c in this@asciiLower) append(c.asciiLowerChar()) }
 private fun Char.isAsciiLetter() = this in 'a'..'z' || this in 'A'..'Z'
 private fun Char.isAsciiDigit() = this in '0'..'9'
 private fun Char.isAsciiLetterOrDigit() = isAsciiLetter() || isAsciiDigit()
