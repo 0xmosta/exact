@@ -155,15 +155,19 @@ test('a rendered page connects its page module once after first paint, and its r
           await press(page);
           await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });
           expect([engine, asked.filter(p => p.startsWith('/modules/'))]).toEqual([engine, ['/modules/index.js', '/modules/index.js?exact-native-retry=1']]);
-          // The reader presses while the page's own load of the module is out. The runtime's load shares that fetch,
-          // so its failure is both's, and the runtime asks again.
+          // The reader presses while the page's own load of the module is out. The runtime waits for that load, and
+          // when it has failed loads the module itself, from the URL its retry asks.
           asked.length = 0;
           fail = 1;
           const module = hold('module');
           await page.goto(server.url.href);
           await module.came;
+          await page.evaluate(() => {
+            const load = self.exact.nativeLoad, then = load.then.bind(load);
+            load.then = (...handlers) => { self.waited = true; return then(...handlers); };
+          });
           await press(page);
-          await page.waitForFunction(() => self.exact.nativeAttempt === 1, null, { timeout: 5000 });
+          await page.waitForFunction(() => self.waited, null, { timeout: 5000 });
           held = {};
           module.release();
           await page.waitForFunction(() => globalThis.connected === 1, null, { timeout: 5000 });

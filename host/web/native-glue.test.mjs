@@ -62,6 +62,49 @@ test('a rejected or timed-out artifact loads again from a fresh URL, and a late 
   }
 });
 
+test('a page module whose connect throws is refused with one load and one connect', async () => {
+  let connects = 0;
+  const h = host();
+  const page = h.exact.pageNative(true, { changed() {}, ready: () => true, generation: () => 1 });
+  h.imports[0].resolve({ connect() { connects++; throw new Error('no meter'); } });
+  await expect(page).rejects.toThrow('no meter');
+  expect([connects, h.imports.length]).toEqual([1, 1]);
+});
+
+// web-js/capture.js `nativeLoad`: a load begun beside the capture script's would share its fetch, and its failure.
+test("the capture script's load of the artifact is waited for, then taken or loaded again from a fresh URL", async () => {
+  const session = heard => ({ changed: topic => heard.push(topic), ready: () => true, generation: () => 1 });
+  const turn = () => new Promise(done => setTimeout(done));
+  let settle;
+  const failed = host();
+  failed.exact.nativeLoad = new Promise(done => { settle = done; });
+  const later = failed.exact.pageNative(true, session([]));
+  await turn();
+  expect(failed.imports).toEqual([]);
+  failed.exact.nativeAttempt = 1;
+  settle();
+  await turn();
+  expect(failed.imports.map(i => i.url)).toEqual(['https://example.test/modules/index.js?exact-native-retry=1']);
+  failed.imports[0].resolve({ later: () => ({ ok: true }) });
+  expect(await (await later).later(btoa('{}'))).toBe('{"ok":true}');
+
+  const hung = host();
+  hung.exact.nativeLoad = new Promise(() => {});
+  hung.exact.pageNative(true, session([])).catch(() => {});
+  [...hung.timers.values()][0]();
+  await turn();
+  expect(hung.imports.map(i => i.url)).toEqual(['https://example.test/modules/index.js?exact-native-retry=1']);
+
+  const loaded = host(), heard = [];
+  let connects = 0;
+  loaded.exact.nativeLoad = new Promise(done => { settle = done; });
+  const page = loaded.exact.pageNative(true, session(heard));
+  Object.assign(loaded.exact, { nativeTopics: new Set(['meter']), nativeArtifact: Promise.resolve({ connect() { connects++; } }) });
+  settle();
+  (await page).drain();
+  expect([loaded.imports.length, connects, heard, failed.timers.size, loaded.timers.size]).toEqual([0, 0, ['meter'], 0, 0]);
+});
+
 test('announcements coalesce until the host drains and retired generations cannot re-ask', async () => {
   let announce, ready = false, generation = 1;
   const heard = [];

@@ -27,6 +27,8 @@ test('a refused page module can load on the next request', async () => {
     const { pageModule } = await import(resolve(dir, 'native.js') + '?retry');
     const options = { changed() {}, agent: false, now: () => 0 };
     await expect(pageModule(options)).rejects.toThrow('network');
+    // One connection for one request: a `connect` that threw is not run again within it.
+    expect(attempts).toBe(1);
     const page = await pageModule(options);
     expect(await page.later({})).toEqual({ ok: true });
     await pageModule(options);

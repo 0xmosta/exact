@@ -40,10 +40,7 @@ export const pageTable = () => globalThis.exact.nativeModule();
  * `later(request)`, and its `connect` announcements, each re-asking the
  * resources whose answers watched the topic (`changed`). */
 export function pageModule({ changed, agent, now }) {
-  const connect = () => globalThis.exact.pageNative(true, { changed, ready: () => true, generation: () => 0, agent, now });
-  // A rendered page's capture script may still be loading the artifact (capture.js). This load then shares its fetch,
-  // so one failure is both's and nothing else asks again: ask once more, which is at a fresh URL.
-  return loadOnce(loads, 'page', () => connect().catch(connect)).then(p => ({
+  return loadOnce(loads, 'page', () => globalThis.exact.pageNative(true, { changed, ready: () => true, generation: () => 0, agent, now })).then(p => ({
     later: request => p.later(base64(new TextEncoder().encode(JSON.stringify(request)))).then(JSON.parse),
   }));
 }

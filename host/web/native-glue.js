@@ -30,7 +30,7 @@ const NAMES = ['press', 'change', 'hover', 'focus', 'blur', 'key', 'submit', 'lo
 // The app's module artifact, loaded once for the page: its views' table
 // here, and its `later(request)` for `native.later` (pageNative, below).
 const artifactUrl = () => new URL('./modules/index.js', document.baseURI).href;
-const artifact = () => loadOnce(globalThis.exact, 'nativeArtifact', () => new Promise((resolve, reject) => {
+const fetched = () => loadOnce(globalThis.exact, 'nativeArtifact', () => new Promise((resolve, reject) => {
   const attempt = globalThis.exact.nativeAttempt ?? 0;
   globalThis.exact.nativeAttempt = attempt + 1;
   const url = new URL(artifactUrl());
@@ -44,6 +44,15 @@ const artifact = () => loadOnce(globalThis.exact, 'nativeArtifact', () => new Pr
     table => { clearTimeout(timer); resolve(table); },
     error => { clearTimeout(timer); reject(new Error(`the module artifact ${url} did not load: ${error?.message ?? error}`)); });
 }));
+// A rendered JavaScript page's capture script may still be loading the artifact (web-js/capture.js `nativeLoad`).
+// A load begun then would share its fetch, so one failure would be both's and nothing would ask again. This waits
+// for that load instead, as long as for a load of its own, then takes the module it connected or loads from a fresh
+// URL: that load failed, or is given up.
+const artifact = () => globalThis.exact.nativeArtifact || !globalThis.exact.nativeLoad ? fetched() : new Promise(done => {
+  const timer = setTimeout(() => { globalThis.exact.nativeAttempt ||= 1; done(); }, 10000);
+  const settled = () => { clearTimeout(timer); done(); };
+  globalThis.exact.nativeLoad.then(settled, settled);
+}).then(fetched);
 
 // The artifact itself, for the page module's hatches (LLP 1075.003.000).
 globalThis.exact.nativeModule = artifact;
