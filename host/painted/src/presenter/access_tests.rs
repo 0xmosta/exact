@@ -725,7 +725,12 @@ fn a_nodes_identity_outlives_a_commit_a_scroll_and_a_row_that_returns() {
     let moved = read(&mut p);
     let higher = named(&moved, "Row 3");
     assert_eq!((higher.id, higher.rect[1]), (row.id, row.rect[1] - 80.0));
-    assert_eq!(moved[1].reader_range(), [80.0, 12600.0, 0.0]);
+    // The range is the whole list's travel, not that of the rows it has built.
+    let extent = p.host().runner().collections()[0].total_extent;
+    assert_eq!(
+        moved[1].reader_range(),
+        [80.0, (extent - 400.0) as f32, 0.0]
+    );
     assert_eq!(moved[1].flags, flag::FORWARD | flag::BACKWARD);
     // Far away: the row is gone, and no row there is taken for one that
     // was here.
