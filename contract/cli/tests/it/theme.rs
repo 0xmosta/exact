@@ -189,6 +189,37 @@ fn a_theme_is_checked_where_it_is_declared() {
     assert!(format!("{:?}", contract::compile(&src).unwrap_err()).contains("forma-unknown-token"));
 }
 
+/// The lint, which reports beside a type error, binds a token named like a
+/// role (`background`, `separator`) by the name a row writes, as the build
+/// does, from a design file and from an inline `theme`.
+#[test]
+fn the_lint_binds_a_token_named_like_a_role_as_written() {
+    let view = "component App\n  view\n    column background-color=\"background\" border-color=\"separator\"\n      text \"a\" color=\"brand\"\n      text \"b\" color=\"brnad\"\n";
+    let lint = |source: &str, design: Option<&str>| {
+        let mut file = contract_syntax::parse(source).unwrap();
+        file.design = design.map(|text| contract_syntax::DesignSource {
+            path: "app.forma".into(),
+            home: "app.forma".into(),
+            text: text.into(),
+            source_id: 1,
+            bindable: false,
+            package: None,
+            root: None,
+        });
+        contract_lower::lint(&file)
+            .into_iter()
+            .map(|e| (e.id, e.span.line))
+            .collect::<Vec<_>>()
+    };
+    let design = "forma app\n\ntheme\n  background = light-dark(#f5f5f5, #000000)\n  separator = light-dark(#dddddd, #333333)\n  brand = light-dark(#0057b8, #7fb2ff)\n";
+    assert_eq!(lint(view, Some(design)), [("forma-unknown-token", 5)]);
+    let inline = "theme\n  background = \"light-dark(#f5f5f5, #000000)\"\n  separator = \"light-dark(#dddddd, #333333)\"\n  brand = \"light-dark(#0057b8, #7fb2ff)\"\n\n";
+    assert_eq!(
+        lint(&format!("{inline}{view}"), None),
+        [("forma-unknown-token", 10)]
+    );
+}
+
 /// A role the theme replaces is replaced where the kernel resolves it: its
 /// own defaults (unsaid text is `CanvasText`) and what crosses to a host,
 /// not only a row naming it. A plan without the override puts it back.
