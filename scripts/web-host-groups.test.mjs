@@ -4,6 +4,7 @@
 // storage capability without its drops and pastes on the wasm page (the module 404'd; conform's synthetic-file-drag).
 import { expect, test } from 'bun:test';
 import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { webHostFiles } from './app.mjs';
@@ -158,6 +159,28 @@ export function staticImports(source) {
   const found = new Bun.Transpiler({ loader: 'js' }).scanImports(source);
   return [...new Set(found.filter(i => i.kind === 'import-statement' && i.path.startsWith('./')).map(i => i.path.slice(2)))];
 }
+
+// The module hash of a development build (host/web-js/build.mjs, `--dev`) walks the tree `copyBytes` made.
+test('a development build hashes the files of an app\'s web modules and reads through no link among them', () => {
+  const dir = mkdtempSync(join(ROOT, 'target/module-links-')), modules = join(dir, 'modules/web'), out = join(dir, 'dist');
+  try {
+    mkdirSync(modules, { recursive: true });
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Links', app: { id: 'test.links', name: 'Links' } }));
+    writeFileSync(join(dir, 'app.contract'), 'component App\n  view\n    text "links"\n');
+    writeFileSync(join(modules, 'index.js'), 'export const later = () => 1;\n');
+    const logic = () => {
+      const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'links', '--out', out, '--render', 'none', '--dev'], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });
+      expect(built.status, built.stdout + built.stderr).toBe(0);
+      return readFileSync(join(out, '.exact-dev-logic.json'), 'utf8');
+    };
+    const plain = logic();
+    // A link that names nothing and one to a directory: the server sends nothing for either, so neither is part of what the page loads.
+    const links = { 'dangling.js': 'nothing-there.js', up: '..' };
+    for (const [name, target] of Object.entries(links)) symlinkSync(target, join(modules, name));
+    expect(logic()).toBe(plain);
+    expect(Object.keys(links).map(name => readlinkSync(join(out, 'modules', name)))).toEqual(Object.values(links));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
 
 test('static imports: import, export and side-effect forms, with comments, not dynamic import()', () => {
   expect(staticImports(`import { a } from './a.js';\nimport './b.js';\nexport { c } from "./c.js";\nconst d = await import('./d.js');`)).toEqual(['a.js', 'b.js', 'c.js']);

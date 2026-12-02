@@ -1382,14 +1382,14 @@ if (gpuLazy) writeLazyModules(gpuLazy);
 if (pageModules) {
   const modules = resolve(out, 'modules');
   copyBytes(moduleDirectory(appDir, 'web'), modules);
-  // The artifact may import helpers or load data at stable URLs. Hash the copied tree the page loads.
+  // The artifact may import helpers or load data at stable URLs. Hash the copied tree the page loads: its files, never a link, which the server sends nothing for.
   if (devReload) {
     const files = [];
     const visit = dir => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const file = resolve(dir, entry.name);
         if (entry.isDirectory()) visit(file);
-        else files.push([relative(modules, file).split(sep).join('/'), createHash('sha256').update(readFileSync(file)).digest('hex')]);
+        else if (entry.isFile()) files.push([relative(modules, file).split(sep).join('/'), createHash('sha256').update(readFileSync(file)).digest('hex')]);
       }
     };
     visit(modules);
