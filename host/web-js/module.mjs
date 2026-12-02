@@ -795,7 +795,7 @@ ${patch}`;
  * the region id) and which leaves with its scope. */
 const INSPECT_HOOKS = {
   'tree.js': [/^export function viewId\(e\) \{\n[\s\S]*?^\}\n/m, (fn) => `${fn}globalThis.$exactViewId = viewId;\n`],
-  'mount.js': [/^  let rows = new Map\(\),\n    single = false,\n    order = null;\n/m, (line) => `${line}  if (arguments[5] !== undefined) { const e = { region: arguments[5], rows: () => order ?? [], key, live: () => a.isConnected }; (globalThis.$exactEaches ??= new Set()).add(e); onEnd(() => globalThis.$exactEaches.delete(e)); }\n`],
+  'mount.js': [/^  let rows = new Map\(\),\n    single = false,\n    order = null,\n[^;]*;\n/m, (line) => `${line}  if (arguments[5] !== undefined) { const e = { region: arguments[5], rows: () => order ?? [], key, live: () => a.isConnected }; (globalThis.$exactEaches ??= new Set()).add(e); onEnd(() => globalThis.$exactEaches.delete(e)); }\n`],
 };
 export const inspectHooked = Object.keys(INSPECT_HOOKS);
 /** `text`, runtime file `file`'s source, with its inspect hook. Throws when
