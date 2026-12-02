@@ -33,14 +33,13 @@ type Node = Record<string, unknown>;
 const RULES: Record<string, (where: string, node: Node) => void> = {
   WebSite(where, node) {
     text(where, 'WebSite.name', node.name);
-    if (ORIGIN) absolute(where, 'WebSite.url', node.url);
+    text(where, 'WebSite.keywords', node.keywords);
+    if (ORIGIN) for (const field of ['@id', 'url']) absolute(where, `WebSite.${field}`, node[field]);
   },
   TechArticle(where, node) {
     text(where, 'TechArticle.headline', node.headline, 110);
     text(where, 'TechArticle.description', node.description);
     if (node.dateModified !== undefined && (typeof node.dateModified !== 'string' || !ISO_DATE_TIME.test(node.dateModified))) fail(where, `TechArticle.dateModified ${JSON.stringify(node.dateModified)} is not an ISO 8601 date and time with a timezone`);
-    const part = node.isPartOf as Node | undefined;
-    if (!part || part['@type'] !== 'WebSite') fail(where, 'TechArticle.isPartOf is not a WebSite');
     if (ORIGIN) absolute(where, 'TechArticle.url', node.url);
     if (ORIGIN && node.image !== ORIGIN + SHARE_IMAGE) fail(where, `TechArticle.image is ${JSON.stringify(node.image)}, not the og:image ${ORIGIN}${SHARE_IMAGE}`);
   },
@@ -51,6 +50,11 @@ const RULES: Record<string, (where: string, node: Node) => void> = {
     const logo = node.logo as Node | undefined;
     if (logo?.['@type'] !== 'ImageObject') fail(where, 'Organization.logo is not an ImageObject');
     https(where, 'Organization.logo.url', logo?.url);
+    text(where, 'Organization.description', node.description);
+    if (!Array.isArray(node.sameAs) || !node.sameAs.length) fail(where, 'Organization.sameAs is not a list of URLs');
+    else node.sameAs.forEach((url, i) => https(where, `Organization.sameAs[${i}]`, url));
+    if ((node.contactPoint as Node | undefined)?.['@type'] !== 'ContactPoint') fail(where, 'Organization.contactPoint is not a ContactPoint');
+    if ((node.address as Node | undefined)?.['@type'] !== 'PostalAddress') fail(where, 'Organization.address is not a PostalAddress');
   },
   BreadcrumbList(where, node) {
     const items = node.itemListElement;
@@ -63,7 +67,10 @@ const RULES: Record<string, (where: string, node: Node) => void> = {
     });
   },
 };
-const BY_ORGANIZATION: Record<string, string[]> = { WebSite: ['publisher'], TechArticle: ['author', 'publisher'] };
+const REFERENCES: Record<string, Record<string, string>> = {
+  WebSite: { publisher: 'Organization' },
+  TechArticle: { author: 'Organization', publisher: 'Organization', isPartOf: 'WebSite' },
+};
 
 for (const p of pages) {
   const file = join(DIST, p.path === '/' ? 'index.html' : `${p.path.slice(1)}/index.html`);
@@ -81,11 +88,15 @@ for (const p of pages) {
     if (!rule) fail(p.path, `@type ${JSON.stringify(type)} is not one this site uses`);
     else rule(p.path, node);
   }
-  const organizations = nodes.filter(node => node['@type'] === 'Organization');
-  if (organizations.length !== 1) fail(p.path, `${organizations.length} Organizations, not 1`);
+  const idOf: Record<string, unknown> = {};
+  for (const type of ['Organization', 'WebSite']) {
+    const found = nodes.filter(node => node['@type'] === type);
+    if (found.length !== 1) fail(p.path, `${found.length} ${type} nodes, not 1`);
+    idOf[type] = found[0]?.['@id'];
+  }
   for (const node of nodes)
-    for (const field of BY_ORGANIZATION[node['@type'] as string] ?? [])
-      if ((node[field] as Node | undefined)?.['@id'] !== organizations[0]?.['@id']) fail(p.path, `${node['@type']}.${field} is not the Organization's @id`);
+    for (const [field, type] of Object.entries(REFERENCES[node['@type'] as string] ?? {}))
+      if (!idOf[type] || (node[field] as Node | undefined)?.['@id'] !== idOf[type]) fail(p.path, `${node['@type']}.${field} is not the ${type}'s @id`);
   const main = nodes[0];
   const shown = main.headline ?? main.name;
   if (p.path !== '/' && shown !== p.title) fail(p.path, `headline ${JSON.stringify(shown)} is not the page title`);
@@ -93,7 +104,7 @@ for (const p of pages) {
   if (!html.includes(`<meta property="og:locale" content="${site.locale}">`)) fail(p.path, 'no og:locale');
   if (!html.includes(`<meta name="twitter:site" content="${site.twitterSite}">`)) fail(p.path, 'no twitter:site');
   if (!html.includes('<link rel="llms-txt" href="/llms.txt">')) fail(p.path, 'no llms-txt link');
-  if (ORIGIN) for (const tag of ['property="og:image"', 'name="twitter:image"']) if (!html.includes(`<meta ${tag} content="${ORIGIN}${SHARE_IMAGE}"`)) fail(p.path, `no ${tag} for ${SHARE_IMAGE}`);
+  if (ORIGIN) for (const tag of ['property="og:image"', 'property="og:image:url"', 'property="og:image:secure_url"', 'name="twitter:image"']) if (!html.includes(`<meta ${tag} content="${ORIGIN}${SHARE_IMAGE}"`)) fail(p.path, `no ${tag} for ${SHARE_IMAGE}`);
   const canonical = html.match(/<link rel="canonical" href="([^"]*)">/)?.[1];
   if (ORIGIN && canonical !== ORIGIN + p.path) fail(p.path, `canonical is ${JSON.stringify(canonical)}, not ${ORIGIN + p.path}`);
   if (!ORIGIN && canonical) fail(p.path, 'a canonical link without an origin');

@@ -82,13 +82,42 @@ const EXPO = {
   '@type': 'Organization',
   '@id': 'https://expo.dev/#organization',
   name: 'Expo',
+  legalName: '650 Industries, Inc.',
+  description: 'Expo is an open-source platform for making universal native apps for Android, iOS, and the web with JavaScript and React.',
   url: 'https://expo.dev',
+  contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', email: 'support@expo.dev' },
+  address: {
+    '@type': 'PostalAddress',
+    streetAddress: '624 University Ave, FL1',
+    addressLocality: 'Palo Alto',
+    addressRegion: 'CA',
+    postalCode: '94301',
+    addressCountry: 'US',
+  },
   logo: { '@type': 'ImageObject', url: 'https://docs.expo.dev/static/images/expo-logo.svg' },
+  sameAs: [
+    'https://github.com/expo',
+    'https://www.npmjs.com/org/expo',
+    'https://x.com/expo',
+    'https://bsky.app/profile/expo.dev',
+    'https://www.linkedin.com/company/expo-dev/',
+    'https://www.youtube.com/@expodevelopers',
+  ],
 };
 const byExpo = { '@id': EXPO['@id'] };
+const WEBSITE = {
+  '@type': 'WebSite',
+  '@id': `${ORIGIN}/#website`,
+  name: site.name,
+  description: site.description,
+  keywords: site.keywords,
+  inLanguage: 'en',
+  publisher: byExpo,
+  ...(ORIGIN ? { url: `${ORIGIN}/` } : {}),
+};
+const graph = (...nodes: object[]) => ({ '@context': 'https://schema.org', '@graph': [...nodes, WEBSITE, EXPO] });
 function structuredData(p: Page): object {
-  const url = ORIGIN ? { url: ORIGIN + p.path } : {};
-  if (p.path === '/') return { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: site.name, description: site.description, inLanguage: 'en', publisher: byExpo, ...url }, EXPO] };
+  if (p.path === '/') return graph();
   const article = {
     '@type': 'TechArticle',
     headline: p.title,
@@ -99,15 +128,15 @@ function structuredData(p: Page): object {
     ...(ORIGIN ? { image: ORIGIN + site.shareImage } : {}),
     author: byExpo,
     publisher: byExpo,
-    isPartOf: { '@type': 'WebSite', name: site.name, ...(ORIGIN ? { url: `${ORIGIN}/` } : {}) },
-    ...url,
+    isPartOf: { '@id': WEBSITE['@id'] },
+    ...(ORIGIN ? { url: ORIGIN + p.path } : {}),
   };
-  if (!ORIGIN || !p.breadcrumbs.length) return { '@context': 'https://schema.org', '@graph': [article, EXPO] };
+  if (!ORIGIN || !p.breadcrumbs.length) return graph(article);
   const breadcrumb = {
     '@type': 'BreadcrumbList',
     itemListElement: [...p.breadcrumbs, { name: p.title, path: p.path }].map(({ name, path }, i) => ({ '@type': 'ListItem', position: i + 1, name, item: ORIGIN + path })),
   };
-  return { '@context': 'https://schema.org', '@graph': [article, breadcrumb, EXPO] };
+  return graph(article, breadcrumb);
 }
 const headFor = (p: Page | undefined) =>
   p ? `${ORIGIN ? `<link rel="canonical" href="${esc(ORIGIN + p.path)}">` : ''}<link rel="alternate" type="text/markdown" href="${esc(ORIGIN + (p.path === '/' ? '/index' : p.path))}.md"><link rel="llms-txt" href="/llms.txt"><meta property="og:locale" content="${site.locale}"><meta name="twitter:site" content="${site.twitterSite}"><script type="application/ld+json">${json(structuredData(p))}</script>` : '';
@@ -120,6 +149,8 @@ function withSharedTitles(html: string, p: Page | undefined): string {
     return text.replace(tag, found => found.replace(/content="[^"]*"/, () => `content="${esc(p.title)}"`));
   }, html);
 }
+const withShareImageVariants = (html: string) =>
+  html.replace(/<meta property="og:image" content="([^"]+)"[^>]*>/, (tag, url) => `${tag}<meta property="og:image:url" content="${url}"><meta property="og:image:secure_url" content="${url}">`);
 
 const byFile = new Map(pages.map(p => [htmlOf(p.path), p]));
 let prepainted = 0;
@@ -127,7 +158,7 @@ for (const f of readdirSync(DIST, { recursive: true, encoding: 'utf8' }).filter(
   const text = readFileSync(join(DIST, f), 'utf8');
   if (!text.includes(BASE) || text.includes(PREPAINT)) continue;
   const page = byFile.get(f.split('\\').join('/'));
-  writeFileSync(join(DIST, f), withSharedTitles(text, page).replace(/<link rel="icon" href="[^"]*">/, FAVICON).replace(BASE, PREPAINT + headFor(page)));
+  writeFileSync(join(DIST, f), withShareImageVariants(withSharedTitles(text, page)).replace(/<link rel="icon" href="[^"]*">/, FAVICON).replace(BASE, PREPAINT + headFor(page)));
   prepainted++;
 }
 
