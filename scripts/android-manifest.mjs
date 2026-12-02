@@ -43,6 +43,7 @@ import { resolve } from 'node:path';
 import { grantBeside } from './grant-advice.mjs';
 import { implementationFor, moduleInterfaces } from '../js/bake/src/typescript.mjs';
 import { EXACT_PATHS, androidAuthCallbacks } from './links.mjs';
+import { mavenRepositoryProblems, normalizeMavenRepositories } from './android-maven.mjs';
 
 /** The broadcasts a package's receiver may name: the boot, the package replaced, the clock and zone, the exact-alarm
  * switch (LLP 1133.030 D9). */
@@ -361,7 +362,7 @@ export function removeProviderProblems(list, bound = [], source = 'app.json host
   return problems;
 }
 
-/** Validate `host.android` declarations checked outside JSON schema (permissions, backup exclusions, removed providers, callbacks). */
+/** Validate `host.android` declarations checked outside JSON schema (permissions, backup exclusions, removed providers, callbacks, mavenRepositories). */
 export function androidHostProblems(android, appDir) {
   if (!android || typeof android !== 'object') return [];
   return [
@@ -369,11 +370,12 @@ export function androidHostProblems(android, appDir) {
     ...(Array.isArray(android.backupExclude) ? backupExcludeProblems(android.backupExclude) : []),
     ...(Array.isArray(android.removeProviders) ? removeProviderProblems(android.removeProviders) : []),
     ...(Array.isArray(android.callbacks) ? callbackProblems(android.callbacks) : []),
+    ...(android.mavenRepositories !== undefined ? mavenRepositoryProblems(android.mavenRepositories) : []),
   ];
 }
 
 /** Native source comparisons use the app's declarations. The installed names come from Gradle's merge. */
-export function androidHostMetadata({ permissions = [], backupExclude = [], removeProviders = [], callbacks = [], ...host } = {}) {
+export function androidHostMetadata({ permissions = [], backupExclude = [], removeProviders = [], callbacks = [], mavenRepositories = [], ...host } = {}) {
   const excludes = [...new Map(backupExclude.filter(e => !(e?.domain === BUILTIN_BACKUP_EXCLUDE.domain && e?.path === BUILTIN_BACKUP_EXCLUDE.path))
     .map(e => [`${e.domain}\0${e.path}`, { domain: e.domain, path: e.path }])).values()]
     .sort((a, b) => a.domain.localeCompare(b.domain) || a.path.localeCompare(b.path));
@@ -381,12 +383,14 @@ export function androidHostMetadata({ permissions = [], backupExclude = [], remo
     .filter(c => c && typeof c.role === 'string' && typeof c.class === 'string')
     .map(c => ({ role: c.role, class: c.class }))
     .sort((a, b) => a.role.localeCompare(b.role) || a.class.localeCompare(b.class));
+  const repos = normalizeMavenRepositories(mavenRepositories);
   return {
     ...host,
     ...(permissions.length ? { permissions: [...new Set(permissions)].sort() } : {}),
     ...(excludes.length ? { backupExclude: excludes } : {}),
     ...(removeProviders.length ? { removeProviders: [...new Set(removeProviders)].sort() } : {}),
     ...(sortedCallbacks.length ? { callbacks: sortedCallbacks } : {}),
+    ...(repos.length ? { mavenRepositories: repos } : {}),
   };
 }
 

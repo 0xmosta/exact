@@ -39,6 +39,7 @@ import { packageConfigs, sourceString } from '../js/bake/src/package-config.mjs'
 import { recordBuiltSettings } from '../js/bake/src/__exact_env.mjs';
 export { composeArgs } from './android-manifest.mjs';
 import { androidLibraryArgs, backupExcludeArgs, systemWidgets, carAppService, configMetaData, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
+import { mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
 import { androidLinkFilters, androidLinkNotes } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
 import { CHANNELS_RECEIVER, androidNotificationResources, googleServices } from './android-channels.mjs';
@@ -1132,7 +1133,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
   catch (error) { console.error(error.message); return null; }
   const extensions = JSON.parse(readFileSync(resolve(out, 'artifacts.json'), 'utf8')).extensions;
   const bound = androidImplementations(app.dir, extensions);
-  const maven = mavenCoordinates(app, bound);
+  const maven = mavenCoordinates(app, bound), repos = mavenRepositories(app, bound, maven);
   if (!writeLocks && !mavenLocksPresent(app, maven)) return null;
   const compat = JSON.parse(readFileSync(resolve(out, 'compat.json'), 'utf8')), development = compat.embedded?.trust !== 'production';
   // Any release profile also enforces release-required keys under development trust.
@@ -1162,7 +1163,7 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, names, a
   const librariesArgs = androidLibraryArgs(app, bound, uses, env, development && !maven.length);
   // The token names its hatches read (LLP 1121 D12), beside them in the build.
   if (existsSync(resolve(app.dir, 'modules/android'))) writeFormaNames(app, 'kotlin');
-  const graph = mavenGraph(app, writeLocks, maven, env);
+  const graph = mavenGraph(app, writeLocks, maven, env, repos);
   let assembled;
   try {
     // Without file watching Gradle reads its inputs to decide what is up to date; a watcher that missed an edit
@@ -1241,9 +1242,10 @@ export function mavenLocksPresent(app, maven) {
 
 /** Gradle reads verification metadata only from its root project. A build or a lock report holds that
  * location until Gradle exits. The writer resolves cold so a fresh build can verify every download. */
-export function mavenGraph(app, writeLocks, maven, env) {
+export function mavenGraph(app, writeLocks, maven, env, repos = []) {
   const placed = resolve(READER, 'gradle/verification-metadata.xml');
   if (!maven.length) return { args: [], env: {}, kept() {}, done() {} };
+  if (writeLocks && repos.length) console.error(mavenRepositoryProvenance(repos));
   const lock = resolve(app.dir, 'gradle.lockfile'), checksums = resolve(app.dir, 'gradle-verification.xml');
   mkdirSync(resolve(READER, '.gradle'), { recursive: true });
   const release = takeLock(resolve(READER, '.gradle/verification.lock'), { waitMs: Infinity });
@@ -1258,7 +1260,7 @@ export function mavenGraph(app, writeLocks, maven, env) {
     home = writeLocks ? coldGradleHome(env) : null;
   } catch (error) { done(); throw error; }
   return {
-    args: [`-Pmaven=${maven.join(',')}`, `-PmavenLock=${lock}`, `-PandroidLockCommand=${androidLockCommand(app)}`, ...(writeLocks ? ['--write-locks', '--write-verification-metadata', 'sha256'] : ['--dependency-verification=strict'])],
+    args: [`-Pmaven=${maven.join(',')}`, ...(repos.length ? [`-PmavenRepositories=${JSON.stringify(repos)}`] : []), `-PmavenLock=${lock}`, `-PandroidLockCommand=${androidLockCommand(app)}`, ...(writeLocks ? ['--write-locks', '--write-verification-metadata', 'sha256'] : ['--dependency-verification=strict'])],
     env: home ? { GRADLE_USER_HOME: home } : {},
     kept() { if (writeLocks && existsSync(placed)) copyFileSync(placed, checksums); },
     done,
