@@ -110,6 +110,12 @@ them for readers.
 - A tool's parameters are all required, each a string, a number or a bool, so an empty string
   stands for one left out.
 - `tests/browser.test.mjs` gives the page a stand-in `document.modelContext` and calls each tool.
+- Chrome gives a page `document.modelContext` only with its WebMCP flag, or with an origin trial
+  token for the page's origin. `webmcpOriginTrialToken` in `constants/site.ts` is the token for
+  `https://exact.expo.dev`, and the `/*` rule in `_headers` sends it as `Origin-Trial`. It expires
+  on 30 March 2027, and `tests/pages.test.ts` fails from then on: register a new one in the
+  [Chrome Origin Trials console](https://developer.chrome.com/origintrials/#/register_trial/4163014905550602241).
+  Previews, `exact-docs.pages.dev` and `localhost` do not match the token and still need the flag.
 
 ## Descriptions
 

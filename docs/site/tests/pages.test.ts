@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { site as siteConfig } from '../constants/site.ts';
 import pages from '../content/pages.json';
 import { bySection } from '../tools/page-lists.ts';
 import { promptOf } from '../tools/prompts.ts';
@@ -134,6 +135,18 @@ test('a chat fetcher gets Markdown at a published page path', async () => {
   expect(await get('/learn/contract-for-humans/run-an-app', fetcher)).toEqual({ status: 200, type: 'text/markdown', location: null });
   expect(await get('/start/', fetcher)).toMatchObject({ status: 301, location: '/start' });
   expect(await get('/sitemap', fetcher)).toEqual({ status: 404, type: 'text/html', location: null });
+});
+
+test("a page sends the site's WebMCP origin trial token next to the discovery headers", async () => {
+  const response = await fetch(`${origin}/start`, { method: 'HEAD' });
+  expect([response.status, response.headers.get('Origin-Trial'), response.headers.get('X-Llms-Txt')])
+    .toEqual([200, siteConfig.webmcpOriginTrialToken, '/llms.txt']);
+  expect(response.headers.get('Link')).toContain('</llms.txt>; rel="llms-txt"');
+  const VERSION_SIGNATURE_AND_LENGTH_BYTES = 69;
+  const token = Buffer.from(siteConfig.webmcpOriginTrialToken, 'base64').subarray(VERSION_SIGNATURE_AND_LENGTH_BYTES);
+  const { origin: tokenOrigin, feature, expiry } = JSON.parse(token.toString());
+  expect([tokenOrigin, feature]).toEqual([`${siteConfig.origin}:443`, 'WebMCP']);
+  expect(expiry * 1000).toBeGreaterThan(Date.now());
 });
 
 test('a JSON HEAD 404 carries the Pages discovery headers', async () => {
