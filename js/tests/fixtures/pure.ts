@@ -113,6 +113,19 @@ export function exercise(source: string): string {
       new Intl.NumberFormat('ja', { notation: 'compact' }).format(12345),
     ].map(text => text.replace(/\s/g, ' ')));
   }
+  if (source === 'unnamedFormats') {
+    const day = new Date(Date.UTC(2026, 9, 6)), date: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' };
+    return JSON.stringify([
+      new Intl.NumberFormat().resolvedOptions().locale,
+      new Intl.NumberFormat().format(1234.5),
+      Intl.NumberFormat(undefined, { style: 'percent' }).format(0.5),
+      (1234.5).toLocaleString(),
+      new Intl.DateTimeFormat(undefined, date).format(day),
+      day.toLocaleDateString(undefined, date),
+      new Intl.NumberFormat('fr', { style: 'currency', currency: 'EUR' }).format(1234.5),
+    ].map(text => text.replace(/\s/g, ' ')));
+  }
+  if (source === 'unnamedOrder') return ['z', 'ä'].sort((a, b) => a.localeCompare(b)).join('');
   if (source === 'streamBodyBrands') return streamBodyBrands() as unknown as string;
   if (source === 'streamUpload') return streamUpload() as unknown as string;
   if (source === 'codecLimits') return codecLimits() as unknown as string;

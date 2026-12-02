@@ -343,6 +343,11 @@ struct HostState {
     baking: bool,
     /// The settings a launch may give this module: its grants' `env.launch` names (LLP 1153.002).
     launch: Vec<String>,
+    /// This module renders the web's pages (`render_web`): a formatter given no locale formats in `language`,
+    /// or `en-US` with none, where another module's formats in the platform's.
+    render: bool,
+    /// The plan's base strings table (`bind`), which a render shows (LLP 1060 D4); empty with no table.
+    language: String,
     /// A replacement candidate must answer successfully before it can be installed.
     validating: bool,
     readonly_secrets: bool,
@@ -638,12 +643,15 @@ impl Module {
         let native_slot = template.native_slot.clone();
         let secrets = template.host.secrets.clone();
         let launch = template.host.launch.clone();
+        let render = template.host.render;
         Box::new(move || {
             let mut module = Module::new(bytecode, app_id, grants)
                 .with_agent_seed(agent_seed)
                 .with_preloads(preloads);
-            // A render's template reads no launch's value (`render_web`), nor does its instance.
+            // A render's template reads no launch's value and no locale of this machine (`render_web`), nor does
+            // its instance.
             module.host.launch = launch;
+            module.host.render = render;
             // Before `activate`, which loads: a worker's answers wait for
             // their storage (LLP 1097 D6).
             module.main_thread = false;

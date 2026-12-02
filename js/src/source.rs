@@ -52,9 +52,12 @@ impl DataSource for Module {
     }
 
     /// No launch's value: a render reads the build's, as the browser does
-    /// (door 28 answers no name; LLP 1153.002 D2).
+    /// (door 28 answers no name; LLP 1153.002 D2). No locale of this machine
+    /// either: the same page is the same on every server (door 12 `locale`).
     fn render_web(&mut self) {
         self.host.launch.clear();
+        self.host.render = true;
+        engine::pin_locale();
     }
 
     fn ambient_taint(&self, _: &str) -> (bool, bool) {
@@ -457,6 +460,11 @@ impl DataSource for Module {
         if self.keeps_plan {
             self.plan = Some(plan.clone());
         }
+        self.host.language = plan
+            .locales
+            .first()
+            .map(|row| plan.str(row.name).to_owned())
+            .unwrap_or_default();
         self.sigs.clear();
         for row in &plan.sources {
             let start = row.params.start as usize;

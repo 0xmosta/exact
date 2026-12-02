@@ -11,7 +11,7 @@
 (function (global) {
   "use strict";
   // (op, a, b) -> string | undefined, js/src/door.rs's ops: 1 a request, 2-4 and 18-20 the store, 5 storage,
-  // 6 native, 7 pure, 8 secure randomness drawn, 9/10 canvas, 11 the agent's random bytes, 12 auth, 13 a journal line,
+  // 6 native, 7 pure, 8 secure randomness drawn, 9/10 canvas, 11 the agent's random bytes, 12 auth and a render's locale, 13 a journal line,
   // 16 a request withdrawn unsent, 21 the runner's clock as the call began, 22 module work's state (module-work.js), 23
   // a handed-out request the app aborted, 27 a native request/call id, 28 a setting's value from the launch (launch.js).
   var host = global.__exact_host;
@@ -53,6 +53,7 @@
       return overlaying;
     }
   );
+  if (tracker && host(12, "locale", "") !== undefined) global.__exact_locale = function () { return host(12, "locale", ""); };
   // What the runtime itself says through `console`: natively a line that is
   // not the app's, so no host writes it to the platform's log
   // (js/src/console.js, LLP 1027.009 D1); in a browser realm, its console.

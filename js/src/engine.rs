@@ -598,5 +598,21 @@ mod real {
 
 pub(crate) use real::{BytesFn, Engine, HostFn, Raw};
 
+/// Make `en_US` ICU's default locale for this process, which renders the web's pages (`render_web`). Linux's ICU
+/// otherwise reads the environment's (`LC_ALL`, `LC_MESSAGES`, `LANG`), and Hermes there collates every
+/// `localeCompare` in the process with one collator, made in the default locale at its first use: the one read of
+/// a locale the prelude cannot answer. Every other engine reads the operating system's.
+pub(crate) fn pin_locale() {
+    #[cfg(all(exact_js_engine, target_os = "linux"))]
+    {
+        extern "C" {
+            fn exact_js_pin_locale();
+        }
+        static PINNED: std::sync::Once = std::sync::Once::new();
+        // SAFETY: ICU sets its default under its own lock and keeps the locale it replaces.
+        PINNED.call_once(|| unsafe { exact_js_pin_locale() });
+    }
+}
+
 /// Whether this binary links an engine at all.
 pub const ENGINE_LINKED: bool = cfg!(exact_js_engine);

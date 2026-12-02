@@ -255,6 +255,16 @@ pub(crate) unsafe extern "C" fn host_door(
             Ok((state.store.is_some() && !state.deferring())
                 .then(|| exact_data::crypto::process_id(state.agent_seed)))
         }
+        // A render's default locale (`render_web`), which the prelude gives a
+        // formatter that names none; elsewhere none, and the engine's own is
+        // the platform's.
+        12 if a == "locale" => Ok(state.render.then(|| {
+            if state.language.is_empty() {
+                "en-US".into()
+            } else {
+                state.language.clone()
+            }
+        })),
         12 => Ok(crypto::auth_callback(state, &a)),
         // A journal line the runtime writes (LLP 1097 D8): a failed or
         // refused storage operation, an unhandled rejection. `logs` reads

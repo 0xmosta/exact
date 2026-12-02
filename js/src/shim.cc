@@ -11,6 +11,9 @@
 #include <jsi/jsi.h>
 #include <ibex2_jsi.h>
 #include <jsi/instrumentation.h>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <unicode/uloc.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -624,6 +627,13 @@ void exact_js_take_log(void *h, void *ctx,
 }
 
 bool exact_js_out_of_memory(void *h) { return static_cast<State *>(h)->oom; }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+void exact_js_pin_locale() {
+  UErrorCode status = U_ZERO_ERROR;
+  uloc_setDefault("en_US", &status);
+}
+#endif
 
 void exact_js_free(char *p) { std::free(p); }
 

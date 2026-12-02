@@ -139,6 +139,103 @@ fn a_module_formats_in_locales_other_than_english() {
     );
 }
 
+/// A formatter that names no locale formats in the page's language in a render: the plan's base strings table,
+/// or en-US with no table, and `localeCompare` collates so. In any other module it is the platform's, the machine's
+/// locale. The assertions run in a child of this test whose machine is Swedish, by `LANG` on Linux and by the
+/// argument Foundation reads on a Mac. The module that renders nothing answers first: Linux's ICU has one default
+/// locale for the process, which the first render sets.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_render_formats_in_the_pages_language_on_any_machine() {
+    const TEST: &str = "pure::a_render_formats_in_the_pages_language_on_any_machine";
+    const SWEDISH: &str = "EXACT_JS_SWEDISH_MACHINE";
+    if std::env::var_os(SWEDISH).is_none() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                TEST,
+                "--exact",
+                "--nocapture",
+                "--",
+                "-AppleLocale",
+                "sv_SE",
+            ])
+            .env(SWEDISH, "1")
+            .env("LANG", "sv_SE.UTF-8")
+            .env_remove("LC_ALL")
+            .env_remove("LC_MESSAGES")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+    const APP: &str = "component App\n  resource formats = unnamedFormats() as shape string\n  resource order = unnamedOrder() as shape string\n  view\n    column\n      text formats\n      text order\n";
+    let app = std::env::temp_dir().join(format!("exact-js-unnamed-locale-{}", std::process::id()));
+    std::fs::create_dir_all(app.join("strings")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.pure","name":"Pure"},"strings":{"base":"de"}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.join("app.contract"), APP).unwrap();
+    for table in ["de", "en"] {
+        std::fs::write(app.join(format!("strings/{table}.json")), "{}").unwrap();
+    }
+    let german = contract::compile_path(&app.join("app.contract"));
+    std::fs::remove_dir_all(&app).unwrap();
+    let (german, plain) = (german.unwrap(), contract::compile(APP).unwrap());
+    let module = |render: bool, plan: &exact_plan::Plan| {
+        let mut module = Module::new(
+            include_bytes!(concat!(env!("OUT_DIR"), "/pure.hbc")).to_vec(),
+            "test.pure",
+            "",
+        );
+        if render {
+            module.render_web();
+        }
+        module.load().unwrap();
+        // After the load, as a realm made ahead of its render is bound.
+        module.bind(plan);
+        // A host's first formatter loads its locale data, which is not this test's.
+        module.set_budget_ms(f64::INFINITY);
+        module
+    };
+    let asked = |module: &mut Module, source| {
+        module
+            .query(source, &[])
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let mut machine = module(false, &german);
+    assert_eq!(
+        asked(&mut machine, "unnamedFormats"),
+        r#"["sv-SE","1 234,5","50 %","1 234,5","6 oktober 2026","6 oktober 2026","1 234,50 €"]"#
+    );
+    // Linux's Hermes makes the process's one collator at the first `localeCompare`, which is a render's here.
+    #[cfg(target_os = "macos")]
+    assert_eq!(asked(&mut machine, "unnamedOrder"), "zä");
+    for (plan, formats) in [
+        (
+            &german,
+            r#"["de","1.234,5","50 %","1.234,5","6. Oktober 2026","6. Oktober 2026","1 234,50 €"]"#,
+        ),
+        (
+            &plain,
+            r#"["en-US","1,234.5","50%","1,234.5","October 6, 2026","October 6, 2026","1 234,50 €"]"#,
+        ),
+    ] {
+        let mut render = module(true, plan);
+        assert_eq!(asked(&mut render, "unnamedFormats"), formats);
+        assert_eq!(asked(&mut render, "unnamedOrder"), "äz");
+    }
+}
+
 #[test]
 fn readable_stream_bodies_are_collected_by_responses() {
     let mut module = Module::loaded(

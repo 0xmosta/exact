@@ -28,6 +28,10 @@
   delete global.__exact_runtime_line;
   delete global.self;
   delete global.navigator;
+  // A render's default locale, from the door (prelude.js; none in any other module): read at each use, since the plan
+  // that names it may be bound after this runs.
+  var renderLocale = global.__exact_locale;
+  delete global.__exact_locale;
   // The cache key of an Intl formatter's arguments when they read the same
   // whenever they are read: locales as a string or strings, and options as a
   // plain object of finite primitives in own enumerable data properties;
@@ -476,5 +480,46 @@
     value: function toLocaleString(locales, options) {
       return formatterFor(locales, options).format(Number.prototype.valueOf.call(this));
     },
+  });
+  // A render's default locale: the page's language, so a page
+  // is the same on every server, where an engine's own default is its
+  // machine's. Each `Intl` constructor and each method that takes `locales`
+  // is given it where the app names none, with `en-US` behind it: a language
+  // the engine has no data for would otherwise resolve to the machine's too.
+  // A locale the app names is passed as it is.
+  if (!renderLocale) return;
+  var apply = Reflect.apply, construct = Reflect.construct, canonical = global.Intl.getCanonicalLocales, tag, list;
+  function located(args, at) {
+    if (args[at] !== undefined) return args;
+    var read = renderLocale();
+    if (read !== tag) {
+      tag = read;
+      try { list = canonical([tag, "en-US"]); } catch (e) { list = ["en-US"]; }
+    }
+    var given = Array.prototype.slice.call(args);
+    while (given.length < at) given.push(undefined);
+    given[at] = list;
+    return given;
+  }
+  Object.getOwnPropertyNames(global.Intl).forEach(function (name) {
+    var service = global.Intl[name];
+    if (typeof service !== "function" || typeof service.supportedLocalesOf !== "function") return;
+    var proxy = new Proxy(service, {
+      apply: function (target, self, args) { return apply(target, self, located(args, 0)); },
+      construct: function (target, args, derived) { return construct(target, located(args, 0), derived); },
+    });
+    Object.defineProperty(global.Intl, name, { value: proxy, writable: true, configurable: true });
+    Object.defineProperty(service.prototype, "constructor", { value: proxy, writable: true, configurable: true });
+  });
+  [[Number.prototype, "toLocaleString", 0], [global.BigInt && BigInt.prototype, "toLocaleString", 0],
+    [Date.prototype, "toLocaleString", 0], [Date.prototype, "toLocaleDateString", 0], [Date.prototype, "toLocaleTimeString", 0],
+    [String.prototype, "toLocaleLowerCase", 0], [String.prototype, "toLocaleUpperCase", 0], [String.prototype, "localeCompare", 1],
+  ].forEach(function (m) {
+    var proto = m[0], method = proto && proto[m[1]];
+    if (typeof method !== "function") return;
+    Object.defineProperty(proto, m[1], {
+      writable: true, configurable: true,
+      value: new Proxy(method, { apply: function (target, self, args) { return apply(target, self, located(args, m[2])); } }),
+    });
   });
 })(globalThis);
