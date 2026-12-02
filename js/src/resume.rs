@@ -136,7 +136,7 @@ impl Module {
         let started = Instant::now();
         let budget_ms = self.turn_budget_ms(source, started);
         // (its own time on this thread's CPU clock, a wall backstop beside it: turn.rs)
-        let mut clock = TurnClock::start(&self.turn_time);
+        let mut clock = TurnClock::start(&self.turn_time, &self.native_slot);
         let result: Result<Step, DataError> = (|| {
             let engine = self.engine.as_mut().expect("checked above");
             module_work::begin_turn(engine, call, source)?;
@@ -360,7 +360,7 @@ impl Module {
         let started = Instant::now();
         let budget_ms = self.turn_budget_ms(source, started);
         // (its own time on this thread's CPU clock, a wall backstop beside it: turn.rs)
-        let mut clock = TurnClock::start(&self.turn_time);
+        let mut clock = TurnClock::start(&self.turn_time, &self.native_slot);
         let mut mapper = None;
         let result: Result<Step, DataError> = (|| {
             let engine = self.engine.as_mut().expect("checked by resume");

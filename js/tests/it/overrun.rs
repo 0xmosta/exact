@@ -265,3 +265,154 @@ fn an_overrun_first_turn_releases_its_fetch_before_the_retry() {
         assert_eq!(r.data().unsent(), 0);
     }
 }
+
+/// #2654: wall time while the runner's page is backgrounded or frozen does not
+/// count against a turn's wall backstop (even when the plan does not read
+/// `exactPage()`), while a foreground wait past ten budgets is still refused.
+#[test]
+fn a_backgrounded_turn_is_not_refused_by_the_wall_backstop() {
+    use exact_runner::Page;
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    let result_text = |r: &Runner<exact_data::Placed<Module>>| -> Option<String> {
+        let k = r.kernel();
+        let key = *k.find_by_test_id("result").first()?;
+        let node = k.node_by_key(key)?;
+        node.props
+            .str(exact_kernel::PropId::Text)
+            .map(str::to_owned)
+    };
+    let bg_page = Page {
+        hidden: true,
+        frozen: true,
+        ..Page::default()
+    };
+
+    for placement in [Placement::Main, Placement::Worker] {
+        let root = Root::new();
+        let plan = super::storage::plan();
+        let mut m = module(&root);
+        // 5 ms CPU budget -> 50 ms wall backstop; a 90 ms sleep costs ~0 ms CPU.
+        m.set_budget_ms(5.0);
+        let mut placed = m.placed(placement);
+        let slot = placed.native().unwrap();
+        slot.host(Some(Arc::new(|_, _| {})));
+        slot.host_call(Some(Arc::new(|body: &[u8]| {
+            std::thread::sleep(Duration::from_millis(90));
+            let v: serde_json::Value = serde_json::from_slice(body).unwrap();
+            let text = v["value"].as_str().unwrap_or("");
+            Ok(serde_json::json!({ "text": text }).to_string().into_bytes())
+        })));
+        placed.bind(&plan);
+        placed.activate().unwrap();
+        let mut r = Runner::boot(
+            plan,
+            placed,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        r.measure(true, false);
+
+        // Foreground: 90 ms wait past the 50 ms wall backstop is refused.
+        r.act(
+            "invoke",
+            vec![Value::str("await-saving-native"), Value::str("fg")],
+        )
+        .unwrap();
+        drive(&mut r);
+        let alerts = r.take_alerts();
+        assert!(
+            alerts
+                .iter()
+                .any(|l| l.contains("waited") && l.contains("over the 50 ms")),
+            "{placement:?} foreground should trip wall backstop: {alerts:?}"
+        );
+
+        // Backgrounded/frozen: the same 90 ms wait (with ~0 ms CPU) succeeds.
+        r.set_page(bg_page).unwrap();
+        r.act(
+            "invoke",
+            vec![Value::str("await-saving-native"), Value::str("bg")],
+        )
+        .unwrap();
+        drive(&mut r);
+        let alerts = r.take_alerts();
+        assert!(
+            alerts.is_empty(),
+            "{placement:?} backgrounded turn should not trip wall backstop: {alerts:?}"
+        );
+        assert_eq!(
+            result_text(&r).as_deref(),
+            Some("bg"),
+            "{placement:?} backgrounded turn committed its answer"
+        );
+        r.set_page(Page::default()).unwrap();
+    }
+
+    // Worker turn started in foreground, then transitioned to background mid-turn
+    // (as on iOS when didEnterBackground fires before the OS suspends the process).
+    let root = Root::new();
+    let plan = super::storage::plan();
+    let mut m = module(&root);
+    m.set_budget_ms(5.0);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (bg_done_tx, bg_done_rx) = mpsc::channel();
+    let bg_done_rx = std::sync::Mutex::new(bg_done_rx);
+    let mut placed = m.placed(Placement::Worker);
+    let slot = placed.native().unwrap();
+    slot.host(Some(Arc::new(|_, _| {})));
+    slot.host_call(Some(Arc::new(move |body: &[u8]| {
+        let _ = entered_tx.send(());
+        let _ = bg_done_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(90));
+        let v: serde_json::Value = serde_json::from_slice(body).unwrap();
+        let text = v["value"].as_str().unwrap_or("");
+        Ok(serde_json::json!({ "text": text }).to_string().into_bytes())
+    })));
+    placed.bind(&plan);
+    placed.activate().unwrap();
+    let mut r = Runner::boot(
+        plan,
+        placed,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.measure(true, false);
+    r.act(
+        "invoke",
+        vec![Value::str("await-saving-native"), Value::str("mid")],
+    )
+    .unwrap();
+    let req = r.take_requests().pop().expect("worker request");
+    let token = req.request.continuation.expect("continuation");
+    let Dispatch::Run(Work::Later(work)) = r.dispatch_work(token) else {
+        panic!("expected worker turn");
+    };
+    let (reply_tx, reply_rx) = mpsc::channel();
+    work(Reply::new(move |outcome| {
+        let _ = reply_tx.send(outcome);
+    }));
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker entered host_call");
+    r.set_page(bg_page).unwrap();
+    let _ = bg_done_tx.send(());
+    let outcome = reply_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker replied");
+    r.fulfill(req.ticket, outcome).unwrap();
+    drive(&mut r);
+    assert!(
+        r.take_alerts().is_empty(),
+        "mid-turn background transition should exclude suspended wall time"
+    );
+    assert_eq!(result_text(&r).as_deref(), Some("mid"));
+}

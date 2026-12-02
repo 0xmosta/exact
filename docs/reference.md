@@ -3541,7 +3541,9 @@ On Hermes each turn of an answer has 100 ms of its own time by default: its call
 resumption after a `fetch`, storage step or yield it awaited, until it awaits
 the next. Its own time is the calling thread's CPU clock where the platform keeps
 one, so a turn that waits on a blocked host call spends little of it; a turn may
-still take at most ten budgets (1 s) of wall clock. A turn over either is refused
+still take at most ten budgets (1 s) of foreground wall clock (wall time while
+the page is backgrounded or frozen does not count against this backstop, while
+the CPU budget still applies). A turn over either is refused
 as an overrun (`Overrun`: `` `work` took 904.5 ms of its own (CPU) time (2283.7 ms
 of wall), over the 100 ms budget for one turn; … ``), and the message names the
 repair: `await scheduler.yield()` every few thousand items of a long loop

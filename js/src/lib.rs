@@ -1101,7 +1101,7 @@ impl Module {
         let started = Instant::now();
         let budget_ms = self.turn_budget_ms(source, started);
         // (its own time on this thread's CPU clock, a wall backstop beside it: turn.rs)
-        let mut clock = TurnClock::start(&self.turn_time);
+        let mut clock = TurnClock::start(&self.turn_time, &self.native_slot);
         let mut begun = None;
         let result: Result<Step, DataError> = (|| {
             let engine = self.engine.as_mut().expect("checked above");
@@ -1314,7 +1314,7 @@ impl Module {
         let started = Instant::now();
         let budget_ms = self.turn_budget_ms(source, started);
         // (its own time on this thread's CPU clock, a wall backstop beside it: turn.rs)
-        let clock = TurnClock::start(&self.turn_time);
+        let clock = TurnClock::start(&self.turn_time, &self.native_slot);
         let engine = self.engine.as_mut().expect("checked above");
         let text = engine
             .call(

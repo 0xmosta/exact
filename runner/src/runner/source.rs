@@ -91,6 +91,40 @@ pub struct NativeSlots {
     hosted_call: std::sync::Mutex<Option<NativeCall>>,
     announce: std::sync::Mutex<Option<Announce>>,
     sync: std::sync::Mutex<Option<SyncAnswers>>,
+    background: std::sync::Mutex<BackgroundClock>,
+}
+
+/// Cumulative wall time this runner's page spent backgrounded or frozen:
+/// excluded from a data-module turn's wall backstop so OS process suspension
+/// in the background never refuses work within its CPU budget (#2654).
+#[derive(Default)]
+struct BackgroundClock {
+    total: std::time::Duration,
+    since: Option<std::time::Instant>,
+}
+
+impl BackgroundClock {
+    fn set(&mut self, in_background: bool, now: std::time::Instant) {
+        match (self.since, in_background) {
+            (None, true) => self.since = Some(now),
+            (Some(start), false) => {
+                self.total = self
+                    .total
+                    .saturating_add(now.saturating_duration_since(start));
+                self.since = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn elapsed_at(&self, now: std::time::Instant) -> std::time::Duration {
+        match self.since {
+            Some(start) => self
+                .total
+                .saturating_add(now.saturating_duration_since(start)),
+            None => self.total,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -133,6 +167,30 @@ impl Native {
     /// Cumulative mapping time on the calling thread, independent of its source.
     pub fn library_load_time() -> std::time::Duration {
         LIBRARY_LOAD_TIME.with(std::cell::Cell::get)
+    }
+
+    /// Record whether this runner's page is backgrounded or frozen so its data
+    /// turns exclude OS-suspended wall intervals from their wall backstop (#2654).
+    pub fn set_background(&self, in_background: bool) {
+        self.set_background_at(in_background, std::time::Instant::now());
+    }
+
+    fn set_background_at(&self, in_background: bool, now: std::time::Instant) {
+        self.0
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set(in_background, now);
+    }
+
+    /// Cumulative wall time this runner's page has spent backgrounded or frozen
+    /// up to `now`, including an ongoing background interval.
+    pub fn background_time_at(&self, now: std::time::Instant) -> std::time::Duration {
+        self.0
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed_at(now)
     }
 
     /// Fill the slot (activation) or empty it (unload).
@@ -1279,6 +1337,31 @@ mod native_tests {
         assert_eq!(run(slot.extension_handler()), "another host");
         slot.host(None);
         assert!(slot.handler().is_none());
+    }
+
+    #[test]
+    fn background_time_tracks_completed_and_ongoing_intervals() {
+        use std::time::{Duration, Instant};
+        let slot = super::Native::default();
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(2);
+        let t2 = t0 + Duration::from_secs(7);
+        let t3 = t0 + Duration::from_secs(10);
+        let t4 = t0 + Duration::from_secs(14);
+        assert_eq!(slot.background_time_at(t1), Duration::ZERO);
+        slot.set_background_at(true, t1);
+        // Repeated entry is idempotent; an in-flight read counts up to `now`.
+        slot.set_background_at(true, t1 + Duration::from_secs(1));
+        assert_eq!(slot.background_time_at(t2), Duration::from_secs(5));
+        // A clone (e.g. a worker module's slot) observes the same interval.
+        let worker = slot.clone();
+        assert_eq!(worker.background_time_at(t2), Duration::from_secs(5));
+        slot.set_background_at(false, t2);
+        slot.set_background_at(false, t3);
+        assert_eq!(slot.background_time_at(t3), Duration::from_secs(5));
+        // A second interval adds to the first.
+        slot.set_background_at(true, t3);
+        assert_eq!(slot.background_time_at(t4), Duration::from_secs(9));
     }
 }
 

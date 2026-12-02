@@ -258,7 +258,7 @@ export function helperClassifications(group) {
     ["runner:runner/src/runner.rs", "Runner::plan_site_of"],
     ["runner:runner/src/runner/checkpoint.rs", "Runner::record_render_request"],
     ["runner:runner/src/runner/owned.rs", "Runner::bake_launch_answers Runner::instance_resources"],
-    ["runner:runner/src/runner/source.rs", "Native::library_load_time Native::record_library_load"],
+    ["runner:runner/src/runner/source.rs", "BackgroundClock::set#since:1 BackgroundClock::set#total:1 Native::background_time_at Native::library_load_time Native::record_library_load Native::set_background"],
     ["runner:runner/src/sandbox.rs", "device line"],
     ["runner:runner/src/stdlib.rs", "format_time_iso format_time_two_digit"],
     ["runner:runner/src/storage.rs", "AppPath::canonical AppPath::components AppPath::join_under AppPath::root AppRoot::index AppRoot::name AppRoot::parse StorageRoots::new StorageRoots::resolve StorageRoots::resolve_dir StorageRoots::root_dir parse_app_dir parse_app_path validate_component"],
