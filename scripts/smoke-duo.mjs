@@ -944,6 +944,7 @@ async function suite({ open: openSession, check: record }, reset) {
   }
 
   if (leg('search')) await (await import('./duo/search.mjs')).searchDuo({ root: ROOT, out, compile, plans, open, pose, settle, check });
+  if (leg('search-background')) await (await import('./duo/search.mjs')).searchBackgroundDuo({ root: ROOT, compile, plans, open, pose, settle, check });
   // UIKit's Back, located by XCTest rather than the authored placeholder.
   if (leg('navigation') && plans['pushed-title']) {
     const s = await open({ host: 'ios', app: 'duo-lab', plan: plans['pushed-title'] });

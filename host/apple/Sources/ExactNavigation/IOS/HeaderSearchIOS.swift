@@ -289,6 +289,10 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         prepareCoverMove()
         // One move can report both a width change and a display-mode change: its first report keeps the field's state.
         guard restoreActivation, !restoreEditing, savedSelection == nil, host?.split?.searchState.resultBase == nil else { return }
+        // A move while the scene is in the background is UIKit laying the screen out for the system's snapshots, not a
+        // fold: UIKit takes the field out of editing there and leaves it so when the app returns, as a hand-built UIKit
+        // split's sidebar search does (iOS 27.1), so the field's editing is not kept for after it
+        guard host?.presenter.viewport.window?.windowScene?.activationState != .background else { return }
         let editor = bindEditor()
         // UIKit can take the field out of the window, and so out of editing, before it reports the move, and gives it
         // editing back itself after the move: the range is kept either way, and Exact restores only editing it saw.

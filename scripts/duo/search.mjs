@@ -148,3 +148,35 @@ export async function searchDuo({ root, compile, plans, open, pose, settle, chec
     await session.close();
   }
 }
+
+/** A search editing in the open Duo's detail column, sent to the background and back. While the app is in the
+ *  background UIKit lays the screen out for the system's snapshots, at the folded width among others: no fold a person
+ *  made, so the search comes back as a hand-built UIKit split's sidebar search does (iOS 27.1), with its query and
+ *  results and its field not editing. */
+export async function searchBackgroundDuo({ root, compile, plans, open, pose, settle, check }) {
+  compile('header-search', resolve(root, 'scripts/fixtures/search-levels.contract'));
+  if (!plans['header-search']) return;
+  const session = await open({ host: 'ios', app: 'duo-lab', plan: plans['header-search'], touch: 'platform', timing: 'platform' });
+  try {
+    await pose(session, 180);
+    await session.type('app', '/detail-search');
+    await settle(session);
+    check((await session.tap('search')).delivery === 'platform', 'search-background: UIKit receives the tap on the field');
+    await settle(session);
+    await session.type('search', 'Fuji');
+    await settle(session);
+    const search = (await session.tree()).nodes.find((node) => node.props.testId === 'search');
+    const before = await session.state();
+    check(search != null && before.focus.editor === search.id && before.keyboard.visible, 'search-background: the field edits before the app leaves');
+    await session.background(2000);
+    await settle(session);
+    const after = await session.state();
+    // No native editor holds first responder, so UIKit shows no keys
+    check(after.slots.query === 'Fuji' && after.window.split.search?.column === 'secondary' && after.focus.editor !== search?.id
+      && after.focus.native == null, `search-background: back from the background the search keeps its query and results, and its field does not edit: ${JSON.stringify({ query: after.slots.query, search: after.window.split.search, focus: after.focus, field: search?.id })}`);
+  } catch (error) {
+    check(false, `search-background: ${error.message}`);
+  } finally {
+    await session.close();
+  }
+}
