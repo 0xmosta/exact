@@ -6940,9 +6940,11 @@ returns clipboard items. Inspect `item.types` and call
 the 64 MiB and 64-million-pixel bounds. File access uses the app's ordinary
 file grants.
 
-On macOS, iOS and the web, a clipboard item can carry formatted text.
+On macOS, iOS, Android and the web, a clipboard item can carry formatted text.
 Supply the plain-text alternative explicitly when writing for both rich and
-plain-text fields.
+plain-text fields. Android's clip always carries plain text: without one, the
+item gets the text of the sanitized HTML (blocks on their own lines, cells
+separated by tabs), and `readText()` then answers it where Apple answers `""`.
 
 ```ts
 await write([new ClipboardItem({ "text/html": "<b>Note</b>", "text/plain": "Note" })]);
@@ -6951,6 +6953,12 @@ await write([new ClipboardItem({ "text/html": "<b>Note</b>", "text/plain": "Note
 Exact keeps text formatting, lists, tables and absolute HTTP, HTTPS and
 mailto links. It strips scripts, event handlers, styles and embedded resources
 before writing. Both the input and sanitized HTML must fit in 1 MiB of UTF-8.
+Android parses HTML with a strict tokenizer: it reads explicit, correctly
+nested end tags and the implied closes of `p`, `li`, `dd` and `dt`, and
+rejects with `NotAllowedError` what a browser would repair (a misnested end
+tag, text directly in a table, a table inside a paragraph, a second `body`,
+text after the body), CDATA, `svg`, `math`, `noscript` and a named character
+reference outside HTML 4's common set. It drops comments, as the other hosts do.
 Windows and a development bake with no target report
 `ClipboardItem.supports("text/html")` as false. A web page whose Trusted
 Types policy blocks HTML parsing needs a browser with `Document.parseHTML`
@@ -6970,7 +6978,19 @@ await write([new ClipboardItem({ "text/plain": note })], {
 time in milliseconds since the Unix epoch. UIKit removes the item at expiry.
 macOS, Windows and the web ignore both words.
 
+Android holds one clipboard item's strings (its label, which is the app's
+name, the plain text, the HTML and an image's URI) to 256 KiB, each counted as
+the larger of its UTF-8 bytes and two bytes for each UTF-16 unit, since Binder
+carries the clip in one transaction; past it the write rejects with
+`DataError`. A write needs no focus: an app in the background may write.
+
 Data code writes images with [`@exact/clipboard`](contract-grammar.md#clipboard).
+Android writes a sanitized PNG, from an `app:/` file (64 MiB) or bytes (2 MiB),
+to a file of the host's own and puts its read-only `content://` URI on the
+clip with the item's text and HTML. Each app that pastes it gets Android's
+grant, and the host serves it without the app running. The file stays until
+a later write lands; Android can empty the cache under storage pressure, and
+force-stopping the app takes back the grants of apps that already pasted it.
 Windows accepts an `app:/` PNG file, up to 64 MiB and 64,000,000 pixels;
 in-memory PNG bytes and raw pixels are not accepted. It offers sanitized
 PNG, a bitmap for untagged or explicitly sRGB images without an ICC profile,

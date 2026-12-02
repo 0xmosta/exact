@@ -2077,9 +2077,10 @@ reading. Nothing that isn't HTML is added by it.
   **Android image reads and writes (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0).**
   Pocket Lab’s Paste image reads an `image/*` content URI as a sanitized temporary PNG under D2 and D6’s bounds.
   Android writes of plain text, HTML with a plain alternative and PNG through the host’s file provider are
-  admitted and await implementation. A text write over the Binder bound is refused.
+  built (expo/exact#1588): a 256 KiB bound over the item’s strings, a strict HTML tokenizer and a host-owned
+  `clipboard/<random>.png` file the provider serves read-only.
   **Formatted clipboard writes (Charlie, 2026-11-24, "recs ok").** Pocket Lab
-  can write sanitized `text/html` on macOS, iOS and the web (LLP 1133.006 D1).
+  can write sanitized `text/html` on macOS, iOS, Android and the web (LLP 1133.006 D1).
   **Device-local and expiring copies (Charlie, 2026-11-24, "recs ok").**
   Pocket Lab can pass `apple.localOnly` and `apple.expirationDate` to an iOS
   write (LLP 1133.006 D4). Still out: `apple.currentHostOnly`,
