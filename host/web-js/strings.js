@@ -68,7 +68,10 @@ export function language(slot) {
     for (const r of Resources) if (r.source === 'exactTime') R(r);
   }, 'place');
   if (typeof document !== 'object' || !document.documentElement) return;
+  // A rendered page already carries both (render.mjs `htmlTag`), and assigning an equal value is still a DOM write.
   effect(() => {
-    [document.documentElement.lang, document.documentElement.dir] = resolvedLanguage();
+    const html = document.documentElement, [lang, dir] = resolvedLanguage();
+    if (html.lang !== lang) html.lang = lang;
+    if (html.dir !== dir) html.dir = dir;
   });
 }
