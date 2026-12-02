@@ -272,6 +272,17 @@ export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Learn', routes: ['contractForHumans', 'contractForAgents'] },
 ];
 
+export const headTitles: Record<string, string> = {
+  '/recipes/declared-source': 'Recipe: a read declared in Contract',
+  '/recipes/keep-a-playing-video': 'Recipe: a video that keeps playing into its detail',
+  '/recipes/porting-and-release': 'Recipe: porting an app and its release build',
+  '/recipes/socket-ticket': 'Recipe: a WebSocket with a single-use ticket',
+  '/recipes/supabase': 'Recipe: a Supabase backend',
+  '/recipes/suspending-feed': 'Recipe: release a desktop feed before suspension',
+  '/reference/developer/controls-control-center-the-lock-screen-the-action-button-quick-settings': 'Controls outside the app',
+  '/reference/developer/install-a-development-build-beside-the-release-one-variants': 'Install a development build beside the release one',
+};
+
 export const tabs: { id: NavTab; title: string; icon: string }[] = [
   { id: 'home', title: 'Home', icon: 'symbol:home' },
   { id: 'learn', title: 'Learn', icon: 'symbol:book' },

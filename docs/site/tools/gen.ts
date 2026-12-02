@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
-import { agentRows, searchSuggestions, sections, tabs, type NavPage } from '../constants/navigation.ts';
+import { agentRows, headTitles, searchSuggestions, sections, tabs, type NavPage } from '../constants/navigation.ts';
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { decode, descriptionOf, plain, sectionDescriptionProblems } from './descriptions.ts';
@@ -409,6 +409,7 @@ const dateOf = (source: string) => {
 const none: Link = { title: '', href: '' };
 const prompt = (url: string) => encodeURIComponent(`Read this documentation page, so I can ask questions about it:\n\n${url}`);
 const listed = pages.filter(p => !p.hidden);
+const headTitleOf = (p: SitePage) => headTitles[p.path] ?? p.title;
 const firstPage = (section: (typeof sections)[number]) => section.pages.find(p => !p.hidden && !p.landing);
 const AGENT_INTRO = 'Give your coding agent these docs, or let it read any page as Markdown.';
 const agentLinks = agentRows.map((r, i) => ({ id: `${i}`, title: r.title, detail: r.detail, href: `/agents#${r.anchor}` }));
@@ -470,6 +471,7 @@ pages.forEach(page => {
     section: sections.find(x => x.pages.some(n => n.source === page.source))?.title ?? '',
     crumbs: trailOf(page).map(({ title, path, icon, linked }) => ({ title, href: linked ? path : '', icon })),
     title: page.title,
+    headTitle: headTitleOf(page),
     description: page.description,
     subtitle: page.part ? '' : page.description,
     updated: dateOf(page.source),
@@ -519,13 +521,14 @@ writeFileSync(join(OUT, 'nav.ts'), `export default ${JSON.stringify(nav)};\n`);
 writeFileSync(join(OUT, 'index.ts'), `export const pages: Record<string, () => Promise<{ default: unknown }>> = {\n${pages.map(p => `  ${p.route}: () => import('./${p.route}.ts'),`).join('\n')}\n};\n`);
 
 const paths = new Set(pages.map(p => p.path));
+for (const path of Object.keys(headTitles)) if (!paths.has(path)) throw new Error(`headTitles in constants/navigation.ts names ${path}, which is no page`);
 const badRedirects = Object.entries(redirects).flatMap(([from, to]) => [
   ...(paths.has(from) ? [`redirect from ${from}: a page lives there`] : []),
   ...(paths.has(to) ? [] : [`redirect ${from} -> ${to}: no page lives at ${to}`]),
 ]);
 for (const e of badRedirects) console.error(e);
 writeFileSync(join(OUT, 'redirects.ts'), `const moved: { origin: string; redirects: Record<string, string>; pages: { path: string; title: string; route: string }[] } = ${JSON.stringify({ origin: ORIGIN, redirects, pages: listed.map(p => ({ path: p.path, title: p.title, route: p.route })) })};\nexport default moved;\n`);
-writeFileSync(join(OUT, 'pages.json'), JSON.stringify(listed.map(p => ({ path: p.path, route: p.route, title: p.title, description: p.description, source: p.source, section: sections.find(x => x.pages.some(n => n.source === p.source))?.title ?? '', updated: isoDateOf(p.source), breadcrumbs: trailOf(p).map(({ title, path }) => ({ name: title, path })) })), null, 2));
+writeFileSync(join(OUT, 'pages.json'), JSON.stringify(listed.map(p => ({ path: p.path, route: p.route, title: p.title, headTitle: headTitleOf(p), description: p.description, source: p.source, section: sections.find(x => x.pages.some(n => n.source === p.source))?.title ?? '', updated: isoDateOf(p.source), breadcrumbs: trailOf(p).map(({ title, path }) => ({ name: title, path })) })), null, 2));
 
 const app = readFileSync(APP, 'utf8');
 const begin = app.indexOf(ROUTES_BEGIN), end = app.indexOf(ROUTES_END);

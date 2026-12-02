@@ -75,6 +75,7 @@ shape Page
   section: string
   crumbs: Crumb[]
   title: string
+  headTitle: string
   description: string
   subtitle: string
   updated: string

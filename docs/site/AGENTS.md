@@ -119,3 +119,12 @@ section with no such sentence takes the first sentence of each item of its list,
 180 characters. A sentence over 180 characters ends at its last full stop that fits, or is cut.
 `bun run build` stops when two pages share a description, or when one is under 40 characters or
 ends with a colon. It names each page whose description is cut and carries on.
+
+## Titles
+
+A page's `<title>` is its heading and " - Exact Docs", and its `og:title` and `twitter:title` are
+its heading. SEO audits measure a `<title>` at 20 px Arial and rate one wider than 600 px as too
+long, so `bun run build` stops when a `<title>` is wider. Write a shorter title for that page in `headTitles` in
+`constants/navigation.ts`, keyed by the page's path: the head and the share tags use it, and the
+heading, the path and the JSON-LD headline keep the heading. The build also stops when a key names
+no page.

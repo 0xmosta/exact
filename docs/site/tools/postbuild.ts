@@ -8,7 +8,7 @@ const SITE = resolve(import.meta.dir, '..');
 const DIST = resolve(SITE, process.argv[2] ?? 'dist');
 const ORIGIN = site.origin;
 
-type Page = { path: string; route: string; title: string; description: string; source: string; section: string; updated: string; breadcrumbs: { name: string; path: string }[] };
+type Page = { path: string; route: string; title: string; headTitle: string; description: string; source: string; section: string; updated: string; breadcrumbs: { name: string; path: string }[] };
 const pages: Page[] = JSON.parse(readFileSync(join(SITE, 'content/pages.json'), 'utf8'));
 if (!existsSync(join(DIST, 'routes.json'))) throw new Error(`${DIST} has no routes.json: run web-build first`);
 
@@ -146,7 +146,7 @@ function withSharedTitles(html: string, p: Page | undefined): string {
   if (!p) return html;
   return SHARED_TITLE_TAGS.reduce((text, tag) => {
     if (!tag.test(text)) throw new Error(`postbuild: ${p.path} has no tag matching ${tag.source}`);
-    return text.replace(tag, found => found.replace(/content="[^"]*"/, () => `content="${esc(p.title)}"`));
+    return text.replace(tag, found => found.replace(/content="[^"]*"/, () => `content="${esc(p.headTitle)}"`));
   }, html);
 }
 const withShareImageVariants = (html: string) =>
