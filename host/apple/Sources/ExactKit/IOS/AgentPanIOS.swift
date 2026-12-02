@@ -268,7 +268,7 @@ extension Agent {
         // activation, no press and no focus change.
         guard reach.layoutHit?.isLive ?? true, reach.lifetime?.isLive(in: presenter) ?? true, reach.presentationsOpen, reach.path?.isLive(in: presenter) ?? true, reach.invocation?.isLive(in: presenter) ?? true,
               let node = reach.reached?.live(in: presenter), !node.disabled else { return ["pressed": NSNull()] }
-        if let run = reach.run, !node.inert, node.activateInline(run) { return ["pressed": Int(run)] }
+        if let run = reach.run, !node.inert, node.activateInline(run, at: p) { return ["pressed": Int(run)] }
         if let href = reach.href {
             if node.pressReaderAtom(href) { return ["pressed": Int(node.id)] } // an inline atom (LLP 1045.000 D7)
             presenter.session?.follow(href)

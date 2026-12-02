@@ -682,7 +682,13 @@ extension Agent {
         if req["phase"] == nil, req["wheel"] == nil, req["x"] == nil, req["y"] == nil, req["at"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
            let id = req["id"] as? UInt32, let run = presenter.inlineText(id), let node = presenter.textHost(id) {
             guard node.window != nil, !node.inert, !(secondary ? node.formDisabled : node.disabled), !run.hidden else { return ["error": "inline node #\(id) is unavailable"] }
-            if !attached, req["hover"] as? Bool != true, !secondary, node.activateInline(id) { return ["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"] }
+            if !attached, req["hover"] as? Bool != true, !secondary {
+                let point = tapPoint(req, node: node).map { p -> CGPoint in
+                    let clip = presenter.viewport.contentView
+                    return clip.convert(NSPoint(x: p.x + clip.bounds.minX, y: p.y + clip.bounds.minY), to: nil)
+                }
+                if node.activateInline(id, at: point) { return ["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"] }
+            }
         }
 
         if let phase = req["phase"] as? String { return contact(phase, req) }

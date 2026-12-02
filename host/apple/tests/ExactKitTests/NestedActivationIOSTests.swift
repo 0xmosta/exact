@@ -13,10 +13,13 @@ final class NestedActivationIOSTests: XCTestCase {
     }
     private final class Touch: UITouch {
         let target: UIView
-        init(_ target: UIView) { self.target = target; super.init() }
+        let localPoint: CGPoint
+        init(_ target: UIView, at localPoint: CGPoint = CGPoint(x: 20, y: 20)) {
+            self.target = target; self.localPoint = localPoint; super.init()
+        }
         override var view: UIView? { target }
         override func location(in view: UIView?) -> CGPoint {
-            target.convert(CGPoint(x: 20, y: 20), to: view)
+            target.convert(localPoint, to: view)
         }
     }
     private func page() throws -> Presenter {
@@ -82,6 +85,60 @@ final class NestedActivationIOSTests: XCTestCase {
             p.menus.action("hidePopover", ["inner"])
         }
         XCTAssertEqual(presses, [11, 11])
+    }
+
+    func testNestedInlinePressReportsClientPointForTouchAndAgentTap() throws {
+        let session = ExactApp.shared.makeSession(label: "inline-press-point")
+        defer { session.destroy() }
+        let p = session.presenter
+        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        p.viewport.frame = w.bounds; w.addSubview(p.viewport); w.makeKeyAndVisible(); window = w
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "text", "style": ["font_size": 20]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 390, "h": 844],
+            ["op": "frame", "id": 2, "x": 24, "y": 40, "w": 342, "h": 40],
+            ["op": "paragraph", "id": 2, "runs": [
+                ["id": 11, "parent": 2, "paint": true, "props": ["text": "some text with a "], "style": ["font_size": 20]],
+                ["id": 12, "parent": 2, "paint": true, "handlers": ["press"], "props": ["text": "word"], "style": ["font_size": 20]],
+                ["id": 13, "parent": 2, "paint": true, "props": ["text": " to press"], "style": ["font_size": 20]],
+            ]],
+        ]))
+        p.viewport.layoutIfNeeded()
+        let paragraph = try XCTUnwrap(p.views[2])
+        let run = try XCTUnwrap(p.inlineText(12))
+        let fragment = try XCTUnwrap(paragraph.inlineRects(run).first(where: { !$0.isEmpty }))
+        let localMid = CGPoint(x: fragment.midX, y: fragment.midY)
+        let expectedClient = CGPoint(x: 24 + localMid.x, y: 40 + localMid.y)
+
+        var points: [(UInt32, CGPoint?)] = []
+        p.onPress = { id in points.append((id, p.pressPoint)) }
+
+        // 1. Direct UITouch (real touch / XCUITest) reports the touch's client coordinates.
+        let touch = Touch(paragraph, at: localMid)
+        paragraph.touchesBegan([touch], with: nil)
+        paragraph.touchesEnded([touch], with: nil)
+
+        // 2. Agent inline host-activation reports the visible fragment's midpoint.
+        let agent = Agent(session: session)
+        let reply = agent.tap(["id": NSNumber(value: 12)])
+        XCTAssertNil(reply["error"])
+        XCTAssertEqual(reply["native"] as? String, "inline-text")
+
+        // 3. Keyboard / assistive activation (at: nil) keeps nil (0, 0).
+        XCTAssertTrue(paragraph.activateInline(12))
+
+        XCTAssertEqual(points.count, 3)
+        XCTAssertEqual(points[0].0, 12)
+        XCTAssertEqual(try XCTUnwrap(points[0].1).x, expectedClient.x, accuracy: 1.0)
+        XCTAssertEqual(try XCTUnwrap(points[0].1).y, expectedClient.y, accuracy: 1.0)
+        XCTAssertEqual(points[1].0, 12)
+        XCTAssertEqual(try XCTUnwrap(points[1].1).x, expectedClient.x, accuracy: 1.0)
+        XCTAssertEqual(try XCTUnwrap(points[1].1).y, expectedClient.y, accuracy: 1.0)
+        XCTAssertEqual(points[2].0, 12)
+        XCTAssertNil(points[2].1)
     }
 }
 #endif

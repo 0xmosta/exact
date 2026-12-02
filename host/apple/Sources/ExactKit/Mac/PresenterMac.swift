@@ -827,17 +827,21 @@ package final class Presenter {
     /// A native button's click being sent as a press (`activateNative`): its
     /// point only, since its focus is AppKit's button's, not `pressMount`'s.
     var nativeClick: NSEvent?
+    /// Where a synthetic agent inline tap landed in the window when no `NSEvent` exists.
+    var pressWindowPoint: CGPoint?
     /// Where that click was in the viewport, its `MouseEvent`'s `clientX`/`clientY`
     /// (LLP 1021 D2); none for a key's or VoiceOver's press, which DOM puts at 0, 0.
     var pressPoint: CGPoint? {
-        guard let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) else { return nil }
-        return client(NodeView.point(click, in: viewport.window))
+        if let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) {
+            return client(NodeView.point(click, in: viewport.window))
+        }
+        return pressWindowPoint.map(client)
     }
     /// The row of the split's list the press being sent is (`press`), which its batch carries (`Batch.splitPress`).
     var pressSplitRow: (row: UInt32, list: UInt32)?
     /// `splitList`: the split's table whose row this press is (`TableFeed.pressRow`).
-    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, splitList: UInt32? = nil) {
-        pressHeld = held; defer { pressHeld = "" } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
+    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, at: CGPoint? = nil, splitList: UInt32? = nil) {
+        pressHeld = held; pressWindowPoint = at; defer { pressHeld = ""; pressWindowPoint = nil } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
         guard let node = textHost(id), !(bubbled || outsideModal ? node.authoredInert : node.inert), !node.disabled,
               fromNativeMenu || (segments.shown(node) ?? sidebar.shows(node) ?? dataTables.shows(node) ?? !node.isHiddenOrHasHiddenAncestor) || toolbar.contains(node) else { return }
         fieldSelections.flush(); commitPendingEdit() // the press no longer ends a field's editing (FocusMac.swift)

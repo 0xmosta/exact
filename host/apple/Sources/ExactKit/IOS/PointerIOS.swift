@@ -555,7 +555,10 @@ extension NodeView {
         }
         if let run = inlinePressed {
             inlinePressed = nil
-            if let touch = touches.first, inlineActivationTarget(at: local(touch.location(in: nil)))?.id == run { _ = activateInline(run) }
+            if let touch = touches.first {
+                let point = touch.location(in: nil)
+                if inlineActivationTarget(at: local(point))?.id == run { _ = activateInline(run, at: point) }
+            }
             return
         }
         if let href = linkPressed {

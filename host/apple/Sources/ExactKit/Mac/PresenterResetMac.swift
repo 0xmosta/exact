@@ -32,7 +32,7 @@ extension Presenter {
                 if NSCursor.current === NSCursor.iBeam { NSCursor.arrow.set() }
             }
             keyCommand = nil; pressSplitRow = nil; lastWheel = nil; composedChord = nil
-            pressClick = nil; nativeClick = nil; pressHeld = ""
+            pressClick = nil; nativeClick = nil; pressWindowPoint = nil; pressHeld = ""
             defaultPrevented = false; propagationStopped = false
             mouseChain.bubbledPress?.cancel()
             mouseChain.early = nil; mouseChain.reported = []; mouseChain.heldUp = nil; mouseChain.releaseAfterBubbling = false

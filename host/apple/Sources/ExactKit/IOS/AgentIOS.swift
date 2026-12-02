@@ -562,7 +562,10 @@ extension Agent {
                 presenter.hoverInline(run.handlers.contains("hover") ? id : nil)
                 return ["tapped": Int(id), "hover": true]
             }
-            if req["contextmenu"] == nil, req["dblclick"] == nil, node.activateInline(id) { return delivered(["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"], node) }
+            if req["contextmenu"] == nil, req["dblclick"] == nil,
+               node.activateInline(id, at: tapPoint(req, node: node).map(windowPoint)) {
+                return delivered(["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"], node)
+            }
         }
 
         #if os(iOS)
