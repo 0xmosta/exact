@@ -37,6 +37,20 @@ impl exact_runner::DataSource for Granted {
     }
 }
 
+/// Recorder opens the microphone in the app, so its Android manifest asks
+/// `RECORD_AUDIO`, which the `device.microphone` line alone does not declare
+/// (LLP 1133.008.000 D5).
+#[test]
+fn recorder_declares_android_s_microphone_permission() {
+    use exact_runner::DataSource;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/recorder");
+    let (plan, _) = contract::compile_path_all(&dir.join("app.contract"), false)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let source = contract::native::app_text(&dir);
+    let permissions = contract::native::android_permissions(&plan, Some(Granted.grants()), &source);
+    assert_eq!(permissions, ["android.permission.RECORD_AUDIO"]);
+}
+
 type Calls = Arc<Mutex<Vec<Json>>>;
 
 fn track(id: &str, state: &str) -> Json {

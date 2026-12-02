@@ -266,12 +266,12 @@ test("an app and its packages declare install-time permissions on one allow-list
   assert.deepEqual(fragmentPermissions(bound, [capture, capture]), [capture, network]);
   assert.deepEqual(fragmentPermissions([], [capture]), [capture]);
   assert.deepEqual(fragmentPermissions(bound), [capture, network]);
-  for (const [entry, grant, option] of [
+  for (const [entry, grant, option, calls = []] of [
     ['unlisted', undefined],
-    ['android.permission.RECORD_AUDIO', 'device.microphone'],
+    ['android.permission.RECORD_AUDIO', 'device.microphone', undefined, ['getUserMedia from @exact/media-capture', 'startSpeechRecognition from @exact/speech-recognition']],
     ['android.permission.ACCESS_COARSE_LOCATION', 'device.geolocation-approximate'],
     ['android.permission.WRITE_CALENDAR', 'device.calendar-write-only'],
-    ['android.permission.CAMERA', 'device.camera'],
+    ['android.permission.CAMERA', 'device.camera', undefined, ['getUserMedia from @exact/media-capture']],
     ['android.permission.health.READ_HEALTH_DATA_HISTORY', 'device.health-read', 'android.readHealthDataHistory'],
     ['android.permission.READ_EXTERNAL_STORAGE', 'device.photos'],
     ['android.permission.SEND_SMS', undefined],
@@ -279,7 +279,8 @@ test("an app and its packages declare install-time permissions on one allow-list
     assert.throws(() => fragmentPermissions([], [entry]), error =>
       [entry, 'app.json host.android.permissions', capture, network, 'grant line'].every(part => error.message.includes(part))
       && (grant ? error.message.includes(`\`${grant} purpose.<key>\``) : !error.message.includes('Use `'))
-      && (!option || error.message.includes(`using ${option}`)));
+      && (!option || error.message.includes(`using ${option}`))
+      && calls.every(call => error.message.includes(`with ${call}`)));
     assert.throws(() => fragmentPermissions(impl({ permissions: [entry] })), {
       message: `alarms's Android implementation: its manifest fragment asks for "${entry}", which is not on the list (LLP 1133.031 D12 item 1: normal permissions only; a runtime permission comes from a grant line)`,
     });

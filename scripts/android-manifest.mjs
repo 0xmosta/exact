@@ -34,7 +34,8 @@
 // answers that library's action, and the library's `<provider>`, which would run at every process start, is removed.
 // An alias is guarded by `START_VIEW_PERMISSION_USAGE`, which only the system holds. A permission is only one whose
 // protection level is `normal`, on `NORMAL_PERMISSIONS` (LLP 1133.031 D12 item 1), which the system grants at install
-// and asks nothing for; a runtime permission comes only from a grant line, which derives its prompt (LLP 1133.002 D6).
+// and asks nothing for. Runtime permissions require a grant line, and some also require use of a module name
+// (LLP 1133.002 D6, LLP 1133.008 D6, LLP 1133.008.000 D5).
 // There is no `<provider>` but a library's removed one, and no `android:process`.
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

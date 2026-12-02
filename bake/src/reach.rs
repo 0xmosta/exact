@@ -1007,8 +1007,9 @@ mod tests {
     }
 
     /// LLP 1133.033 D3: one line derives iOS's `audio` mode with the key the
-    /// capture reads, and Android's normal permissions with the `capture`
-    /// service named by its purpose's text.
+    /// capture reads, and Android's service permissions with the `capture`
+    /// service named by its purpose's text. Neither line derives `RECORD_AUDIO`:
+    /// the name that opens the microphone does (LLP 1133.008.000 D5).
     #[test]
     fn the_background_capture_line_derives_audio_and_the_capture_service() {
         let dir = app(&[("en", r#"{"mic": "Records.", "bg": "Recording"}"#)]);
@@ -1023,8 +1024,7 @@ mod tests {
             android.reach["android"],
             json!([
                 "android.permission.FOREGROUND_SERVICE",
-                "android.permission.FOREGROUND_SERVICE_MICROPHONE",
-                "android.permission.RECORD_AUDIO"
+                "android.permission.FOREGROUND_SERVICE_MICROPHONE"
             ])
         );
         assert_eq!(

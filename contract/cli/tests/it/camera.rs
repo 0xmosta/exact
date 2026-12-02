@@ -48,7 +48,13 @@ impl App {
         let _ = std::fs::remove_dir_all(&path);
         let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
         std::fs::create_dir_all(path.join("node_modules/@exact")).unwrap();
-        for package in ["camera", "media-capture"] {
+        for package in [
+            "camera",
+            "media-capture",
+            "recording",
+            "speech-recognition",
+            "calls",
+        ] {
             let to = packages.join(package).canonicalize().unwrap();
             symlink_dir(to, path.join("node_modules/@exact").join(package)).unwrap();
         }
@@ -651,8 +657,8 @@ component App
 /// sibling: no grant line, the `camera-app` sheet holding with its options,
 /// `take` answering a `Video` and `cancel` `AbortError`, on Android, iOS and
 /// the web; every other host is `NotSupportedError` before the
-/// implementation hears of it. An app that only records derives no Android
-/// permission beyond its lines' (D5: the camera app records the sound).
+/// implementation hears of it. The call derives no Android permission
+/// (D5: the camera app records sound under its own permission).
 #[test]
 fn a_video_from_the_camera_app_holds_the_same_sheet_and_answers_a_video() {
     let (app, mut r, calls) = boot_with(App::with_source("camera-video", VIDEO_APP), "");
@@ -710,30 +716,120 @@ fn a_video_from_the_camera_app_holds_the_same_sheet_and_answers_a_video() {
     assert!(contract::native::android_permissions(&plan, both, VIDEO_APP).is_empty());
 }
 
-/// Android's `CAMERA` comes from opening the camera in the app: any use of
-/// `getUserMedia` under the `device.camera` line, since data code may compute
-/// its options (`getUserMedia(JSON.parse(saved))` names no `video`). The line
-/// alone, which iOS's system camera UI needs for its usage key, derives none:
-/// an app that only uses the camera app asks nothing on Android, and an
-/// audio-only app has no camera line (LLP 1133.008 D6 as amended).
+/// Android's `CAMERA` and `RECORD_AUDIO` come from opening the device in the
+/// app: any use of `getUserMedia` under the device's line, since data code may
+/// compute its options (`getUserMedia(JSON.parse(saved))` names neither
+/// `video` nor `audio`). A line alone, which iOS's system camera UI needs for
+/// its usage key, derives none: an app that only uses the camera app asks
+/// nothing on Android (LLP 1133.008 D6 as amended, LLP 1133.008.000 D5).
 #[test]
-fn android_s_camera_permission_comes_from_opening_the_camera_in_the_app() {
+fn android_s_capture_permissions_come_from_getusermedia_under_their_lines() {
     let plan = |source: &str| {
         let app = App::with_source("derives", source);
         contract::compile_path_all(&app.0.join("app.contract"), false)
             .unwrap_or_else(|e| panic!("{e:?}"))
             .0
     };
-    let camera = ["android.permission.CAMERA"];
-    let both = Some("device.camera purpose.camera\ndevice.microphone purpose.microphone");
-    let mic = Some("device.microphone purpose.microphone");
+    let camera = "android.permission.CAMERA";
+    let audio = "android.permission.RECORD_AUDIO";
+    let both_grants = Some("device.camera purpose.camera\ndevice.microphone purpose.microphone");
     let permissions = contract::native::android_permissions;
-    assert!(permissions(&plan(CAMERA_APP), both, CAMERA_APP).is_empty());
+    assert!(permissions(&plan(CAMERA_APP), both_grants, CAMERA_APP).is_empty());
     let opens = plan(APP);
-    assert_eq!(permissions(&opens, both, APP), camera);
-    // Computed in data code: no `video` in the source, still the camera.
+    assert_eq!(permissions(&opens, both_grants, APP), [camera, audio]);
     let computed = "const stream = await getUserMedia(JSON.parse(saved));\n";
-    assert_eq!(permissions(&opens, both, computed), camera);
-    // An app whose lines grant no camera opens none.
-    assert!(permissions(&opens, mic, computed).is_empty());
+    for (grants, expected) in [
+        (both_grants, &[camera, audio][..]),
+        (Some("device.camera purpose.camera"), &[camera]),
+        (Some("device.microphone purpose.microphone"), &[audio]),
+    ] {
+        assert_eq!(
+            permissions(&opens, grants, computed),
+            expected,
+            "{grants:?}"
+        );
+    }
+}
+
+/// The names that open the microphone on Android are `getUserMedia` and
+/// `startSpeechRecognition`; a recorder and a call use a track the first
+/// opened. The build reads them from the app's files, so the line alone
+/// writes no permission.
+#[test]
+fn android_derives_one_audio_permission_when_the_app_opens_the_microphone() {
+    let app = App::with_source(
+        "microphone-permission",
+        r#"use getUserMedia, MediaStream from "@exact/media-capture"
+use startMediaRecorder, MediaRecorderInfo from "@exact/recording"
+use startSpeechRecognition, SpeechRecognitionInfo from "@exact/speech-recognition"
+use startCall from "@exact/calls"
+
+component App
+  mutation stream as shape MediaStream
+  mutation recorder as shape MediaRecorderInfo
+  mutation speech as shape SpeechRecognitionInfo
+  action open
+    send stream = getUserMedia(audio=true)
+  action record
+    send recorder = startMediaRecorder(stream="stream", path="app:/data/take")
+  action transcribe
+    send speech = startSpeechRecognition(microphone=true)
+  action call
+    startCall(id="c1", handle="example")
+  view
+    text "App"
+"#,
+    );
+    let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), false)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let capture = "const stream = await getUserMedia({ audio: true });";
+    let computed = "const stream = await getUserMedia(JSON.parse(saved));";
+    let record = r#"await startMediaRecorder({ stream: stream.id, path: "app:/data/take" });"#;
+    let speech = "await startSpeechRecognition({ microphone: true });";
+    let call = r#"startCall({ id: "c1", handle: "example" });"#;
+    let mic = "device.microphone purpose.microphone";
+    let calls = "device.calls purpose.calls";
+    let recognition = "device.speech-recognition purpose.speech";
+    let audio = ["android.permission.RECORD_AUDIO"];
+    let empty: &[&str] = &[];
+    let permissions = contract::native::android_permissions;
+    for (source, extra_grants, expected) in [
+        ("", "", empty),
+        (capture, "", &audio),
+        (computed, "", &audio),
+        (&format!("{capture}\n{record}"), "", &audio),
+        (speech, recognition, &audio),
+        (&format!("{call}\n{capture}"), calls, &audio),
+        (&format!("{capture}\n{speech}"), recognition, &audio),
+        (record, "", empty),
+        (call, calls, empty),
+    ] {
+        let grants = format!("{mic}\n{extra_grants}");
+        assert_eq!(
+            permissions(&plan, Some(&grants), source),
+            expected,
+            "{source:?} with the microphone grant"
+        );
+        assert_eq!(
+            permissions(&plan, Some(extra_grants), source),
+            empty,
+            "{source:?} without the microphone grant"
+        );
+    }
+
+    let quiet = App::with_source(
+        "microphone-files",
+        "component App\n  view\n    text \"App\"\n",
+    );
+    let out = quiet.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let ceiling = format!(r#"{{"inputs":{{"grantCeiling":"{mic}"}}}}"#);
+    std::fs::write(out.join("compat.json"), ceiling).unwrap();
+    let written = || {
+        contract::native::android_reach(&quiet.0, &plan, &out).unwrap();
+        std::fs::read_to_string(out.join("permissions.txt")).unwrap()
+    };
+    assert_eq!(written(), "", "the line alone");
+    std::fs::write(quiet.0.join("capture.ts"), capture).unwrap();
+    assert_eq!(written(), audio[0]);
 }

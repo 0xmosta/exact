@@ -166,6 +166,11 @@ pub const DEVICES: &[Device] = &[
         tvos: false,
         ..ROW
     },
+    // The microphone (LLP 1133.008.000 D5). Android's `RECORD_AUDIO` comes
+    // from opening one in the app (any use of `getUserMedia` or
+    // `startSpeechRecognition` under this line, their `derives`), not from the
+    // line alone: `recordVideoWithCameraApp` needs the line for iOS's usage
+    // key, and on Android the camera app records under its own permission.
     Device {
         name: "microphone",
         sandbox: Some(Sandbox::Keys(&["device.audio-input"])),
@@ -173,7 +178,6 @@ pub const DEVICES: &[Device] = &[
         macos: &["NSMicrophoneUsageDescription"],
         hardened: Some("com.apple.security.device.audio-input"),
         web: Some("microphone"),
-        android: &["android.permission.RECORD_AUDIO"],
         ..ROW
     },
     // @ref LLP 1133.033 D3 — a microphone capture keeps running while the app
@@ -1154,6 +1158,7 @@ mod tests {
                 ("speech-recognition", "purpose.speech")
             ]
         );
+        assert!(all[0].device.android.is_empty());
         assert!(granted(spec, "microphone") && !granted(spec, "camera"));
         let errors = device_grants(
             "device.lidar purpose.x\ndevice.camera\ndevice.camera \"Takes photos.\"\ndevice.microphone a b\ndevice.geolocation a\ndevice.geolocation b",

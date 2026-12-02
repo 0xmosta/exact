@@ -91,6 +91,11 @@
         "track": "device.microphone",
         "microphone": "device.microphone"
       },
+      "derives": {
+        "android": {
+          "device.microphone": "android.permission.RECORD_AUDIO"
+        }
+      },
       "origin": {
         "whenAny": [
           "track",

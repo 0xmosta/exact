@@ -165,7 +165,9 @@ fn android_linux_and_android_platform_spellings_agree() {
         serde_json::json!({"google": ["client.apps.googleusercontent.com"]})
     );
     let perms = from_linux.reach["android"].as_array().unwrap();
-    assert!(perms.iter().any(|p| p == "android.permission.RECORD_AUDIO"));
+    assert!(perms
+        .iter()
+        .any(|p| p == "android.permission.FOREGROUND_SERVICE_MICROPHONE"));
     assert!(perms
         .iter()
         .any(|p| p == "android.permission.CHANGE_WIFI_MULTICAST_STATE"));

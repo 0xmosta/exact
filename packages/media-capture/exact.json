@@ -142,7 +142,8 @@
       },
       "derives": {
         "android": {
-          "device.camera": "android.permission.CAMERA"
+          "device.camera": "android.permission.CAMERA",
+          "device.microphone": "android.permission.RECORD_AUDIO"
         }
       },
       "options": {

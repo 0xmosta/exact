@@ -33,6 +33,14 @@ in `app.contract`, or `import` in `app.ts`. When a module needs the person's
 permission, the command also prints the grant to add to `app.ts`. The
 [permissions recipe](recipes/permissions.md) shows that flow.
 
+Android's `CAMERA` and `RECORD_AUDIO` need more than their grant lines
+(`device.camera`, `device.microphone`): the build declares each only when the
+app also calls a name that opens the device in the app, `getUserMedia` for
+either and `startSpeechRecognition` for the microphone. An app that writes a
+line only for the usage key iOS shows before `takePhotoWithCameraApp` or
+`recordVideoWithCameraApp` declares neither, since Android's camera app
+records under its own permissions.
+
 Many modules use the names of the matching web API. For example,
 `@exact/geolocation` has the Geolocation API's `getCurrentPosition`, and
 `@exact/purchases` follows the Digital Goods API. A module name links to its
