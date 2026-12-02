@@ -690,7 +690,7 @@ test.skipIf(process.platform !== 'darwin')('production share extensions keep sou
   const dir = mkdtempSync(join(tmpdir(), 'exact-share-symbols-'));
   const run = (command, args) => {
     const r = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 32 << 20 });
-    assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    assert.equal(r.status, 0, `${command}: ${r.error ?? r.stderr}`);
     return r;
   };
   const uuid = path => /UUID: ([A-F0-9-]+)/.exec(run('dwarfdump', ['--uuid', path]).stdout)?.[1];
@@ -719,7 +719,7 @@ test.skipIf(process.platform !== 'darwin')('production share extensions keep sou
         const dsym = join(symbols, 'ExactShare.appex.dSYM');
         assert.ok(uuid(binary));
         assert.equal(uuid(dsym), uuid(binary));
-        assert.match(run('dwarfdump', ['--debug-info', dsym]).stdout, /ShareInbox.swift/);
+        assert.match(run('dwarfdump', ['--show-sources', dsym]).stdout, /(^|\/)ShareInbox\.swift$/m);
       } else {
         assert.match(names, /^[0-9a-f]+ [a-z] /m);
         assert.ok(!existsSync(symbols));
