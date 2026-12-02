@@ -3,7 +3,7 @@
 
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { grantLines } from '../../scripts/grant-advice.mjs';
+import { grantBeside } from '../../scripts/grant-advice.mjs';
 import { appleImplementations } from '../../js/bake/src/typescript.mjs';
 
 export function mediaPlistKeys(manifest, ios) {
@@ -445,7 +445,7 @@ export function appleMetadataOwners() {
       'com.apple.security.network.client', 'com.apple.security.get-task-allow']],
   ]) add(hosts[platform].entitlements, keys);
   const table = readFileSync(new URL('../../runner/src/device.rs', import.meta.url), 'utf8');
-  const advice = grant => `write ${grantLines([grant], table)[0].map(line => `\`${line}\``).join(' beside ')}`;
+  const advice = grant => `write ${grantBeside(grant, table)}`;
   for (const [, name, row] of table.matchAll(/name: "([^"]+)",([\s\S]*?)\.\.ROW/g)) {
     const keys = field => [...(new RegExp(`\\b${field}: &\\[([^\\]]*)\\]`).exec(row)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map(m => m[1]);
     for (const [platform, { infoPlist }] of Object.entries(hosts)) {

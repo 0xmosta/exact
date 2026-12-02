@@ -227,7 +227,7 @@ test('Apple metadata dictionaries refuse Apple and Exact keys and every entitlem
     assert.throws(() => readManifest(dir, 'metadata'), error => {
       for (const text of [
         'host.ios.infoPlist.NSPhotoLibraryAddUsageDescription: refused; write `device.photos-add purpose.<key>`',
-        'host.ios.entitlements.aps-environment: refused; write `device.push` beside `device.notifications purpose.<key>`',
+        'host.ios.entitlements.aps-environment: refused; choose one: write `device.push` beside `device.notifications purpose.<key>` or write `device.calls-push` beside `device.calls purpose.<key>` and `device.microphone purpose.<key>`\n',
         'com.apple.developer.applesignin: refused; write `auth.apple <client id>`',
         'host.macos.infoPlist.NSMicrophoneUsageDescription: refused; write `device.microphone purpose.<key>`',
         'LSUIElement: refused; Exact writes this key itself from its declarations',

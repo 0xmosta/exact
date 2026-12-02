@@ -22,7 +22,7 @@ impl DataSource for Grants {
 
 #[test]
 fn data_code_module_calls_enforce_narrowed_request_grants() {
-    let app_grants = "device.camera\nfs.read app:/secret\nnet.fetch https://private.api\nauth.passkey example.com\ndevice.notify\n";
+    let app_grants = "device.camera\nfs.read app:/data/secret\nnet.fetch https://private.api\nauth.passkey example.com\ndevice.notify\n";
     let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
     let string = b.primitive(TypeKind::String);
     let specs: [(&str, Json); 5] = [
@@ -101,9 +101,9 @@ fn data_code_module_calls_enforce_narrowed_request_grants() {
         ("snap", json!({}), "NotAllowedError", "device.camera"),
         (
             "loadFile",
-            json!({ "from": "app:/secret/key.txt" }),
+            json!({ "from": "app:/data/secret/key.txt" }),
             "NotAllowedError",
-            "fs.read app:/secret",
+            "fs.read app:/data/secret",
         ),
         (
             "fetchJob",

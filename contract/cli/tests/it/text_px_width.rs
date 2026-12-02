@@ -409,15 +409,19 @@ fn text_width_stops_at_positioned_subtrees() {
     cases(&[
         ("box position=\"relative\" width=\"20rem\"\n  box width=48\n    text \"Mon\" position=\"absolute\" left=0 right=0 font-size=\"1rem\"", false),
         ("box width=48\n  box position=\"absolute\" width=\"20rem\"\n    text \"Mon\"", false),
+        ("box width=48\n  box position=\"fixed\" width=\"20rem\"\n    text \"Mon\"", false),
         ("text \"Mon\" position=\"absolute\" width=48", true),
     ]);
     let src = "component App\n  view\n    box width=48\n      box position=\"absolute\" width=\"20rem\"\n        text \"Mon\" width=48\n";
     assert_eq!(warned(src), [("lower-text-px-width".into(), 5)]);
-    let (result, warnings) = contract::compile_warned(
-        "component App\n  view\n    box width=48\n      text \"Mon\" position=\"fixed\"\n",
+    assert_eq!(
+        warned("component App\n  view\n    box width=48\n      text \"Mon\" position=\"fixed\"\n"),
+        []
     );
-    assert_eq!(result.unwrap_err().id, "lower-attr-value");
-    assert!(!warnings.iter().any(|w| w.id == "lower-text-px-width"));
+    assert_eq!(
+        warned("component App\n  view\n    box width=48\n      text \"Mon\" position=\"fixed\" width=48\n"),
+        [("lower-text-px-width".into(), 4)]
+    );
 
     cases(&[
         (

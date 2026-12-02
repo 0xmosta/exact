@@ -39,7 +39,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { grantLines } from './grant-advice.mjs';
+import { grantBeside } from './grant-advice.mjs';
 import { implementationFor, moduleInterfaces } from '../js/bake/src/typescript.mjs';
 import { EXACT_PATHS, androidAuthCallbacks } from './links.mjs';
 
@@ -183,7 +183,7 @@ function androidPermissionGrant(permission, appDir) {
     }
   }
   hints.sort((a, b) => Number(a.writes) - Number(b.writes) || a.count - b.count || a.grant.localeCompare(b.grant));
-  const lines = grant => grantLines([grant], table)[0].map(line => `\`${line}\``).join(' beside ');
+  const lines = grant => grantBeside(grant, table);
   if (hints.length) return `Use ${lines(hints[0].grant)}${hints[0].writes ? ' with a package call that writes under this grant' : ''}.`;
 
   // The app can install an interface outside Exact. Resolve it as the builder

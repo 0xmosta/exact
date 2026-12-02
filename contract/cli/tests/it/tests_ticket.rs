@@ -52,6 +52,11 @@ fn held_ticket_steps_parse_serialize_format_and_reject_invalid_forms() {
         lex_err.message.contains("quote") && lex_err.message.contains("@browser"),
         "{lex_err:?}"
     );
+    let lex_err = contract::tests("test \"t\"\n  type @date \"2026-10-10\"\n").unwrap_err();
+    assert!(
+        lex_err.message.contains("quote a held ticket target"),
+        "{lex_err:?}"
+    );
 
     // Invalid ticket targets and malformed arguments are refused with clear diagnostics.
     for (bad, needle) in [

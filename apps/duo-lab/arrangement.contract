@@ -157,11 +157,11 @@ component ChromeItems
     // as its tint; the row in the pane, whose words are tinted already, fills the chosen button lightly. The buttons show
     // on iOS only, where an unsaid button is `plain`
     if controls
-      button press=showSplit aria-pressed=(mode == "split") buttonStyle=(mode == "split" ? "tinted" : "plain") color=(mode == "split" ? "AccentColor" : none) testId=`${prefix}-split`
+      button appearance="auto" press=showSplit aria-pressed=(mode == "split") buttonStyle=(mode == "split" ? "tinted" : "plain") color=(mode == "split" ? "AccentColor" : none) testId=`${prefix}-split`
         text "Split"
-      button press=showOverlay aria-pressed=(mode == "overlay") buttonStyle=(mode == "overlay" ? "tinted" : "plain") color=(mode == "overlay" ? "AccentColor" : none) testId=`${prefix}-overlay`
+      button appearance="auto" press=showOverlay aria-pressed=(mode == "overlay") buttonStyle=(mode == "overlay" ? "tinted" : "plain") color=(mode == "overlay" ? "AccentColor" : none) testId=`${prefix}-overlay`
         text "Overlay"
-      button press=showAuthored aria-pressed=(mode == "css") buttonStyle=(mode == "css" ? "tinted" : "plain") color=(mode == "css" ? "AccentColor" : none) testId=`${prefix}-css`
+      button appearance="auto" press=showAuthored aria-pressed=(mode == "css") buttonStyle=(mode == "css" ? "tinted" : "plain") color=(mode == "css" ? "AccentColor" : none) testId=`${prefix}-css`
         text "Authored"
     // Gray, so it shows as a button on the web, where a bar's word button is a bare word. iOS's bar draws its own item;
     // the row in the first pane (Authored, folded) shows it gray too, beside toggles that stay plain. A pushed screen has

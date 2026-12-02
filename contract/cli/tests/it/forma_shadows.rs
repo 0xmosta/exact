@@ -5,7 +5,7 @@
 
 use crate::scratch::Scratch;
 use crate::source::{boxed, NoData, Source};
-use exact_kernel::{Kernel, StyleId};
+use exact_kernel::{Color, ColorValue, Kernel, RowValue, StyleId};
 use exact_plan::Plan;
 use exact_runner::Runner;
 
@@ -298,14 +298,29 @@ fn a_colour_token_inside_a_shadow_is_its_light_dark_pair() {
         &[("app.forma", design), ("app.contract", view)],
     );
     let r = booted(contract::compile_path(&path).unwrap());
-    let pair = "LightDark(Color(168430732), Color(4143248524))";
-    assert!(row(&r, "bg", StyleId::BackgroundColor).contains(pair));
-    for id in ["lit", "tmpl", "fn", "list"] {
-        let shadow = row(&r, id, StyleId::BoxShadow);
-        assert!(shadow.contains(&format!("color: {pair}")), "{id}: {shadow}");
+    let computed = |id, style| {
+        let k = r.kernel();
+        let key = k.find_by_test_id(id)[0];
+        k.node_by_key(key).unwrap().computed(style)
+    };
+    let pair = ColorValue::LightDark(Color(0x0a0a0c8c), Color(0xf6f4f48c));
+    assert_eq!(
+        computed("bg", StyleId::BackgroundColor),
+        RowValue::ColorValue(pair)
+    );
+    for (id, count) in [("lit", 1), ("tmpl", 1), ("fn", 1), ("list", 2)] {
+        let RowValue::BoxShadow(shadows) = computed(id, StyleId::BoxShadow) else {
+            panic!("{id} has no box shadow");
+        };
+        assert_eq!(shadows.shadows().len(), count, "{id}");
+        for shadow in shadows.shadows() {
+            assert_eq!(shadow.color, Some(pair), "{id}");
+        }
     }
-    assert_eq!(row(&r, "list", StyleId::BoxShadow).matches(pair).count(), 2);
-    assert!(row(&r, "text", StyleId::TextShadow).contains(pair));
+    let RowValue::TextShadow(shadow) = computed("text", StyleId::TextShadow) else {
+        panic!("text has no text shadow");
+    };
+    assert_eq!(shadow.shadow().unwrap().color, Some(pair));
     let unknown = app(
         "colour-in-shadow-unknown",
         &[

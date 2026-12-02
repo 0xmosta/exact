@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
-/** The lines that grant each of `grants` as the app writes them, one array a grant: its own line, then any line it
- * needs beside it. A `device.*` grant follows the device table (`runner/src/device.rs`, LLP 1069.008 D1):
- * `device.<name> purpose.<key>` with its purpose's strings key, `device.<name>` alone for a row nothing asks the person
- * about, beside the line a row needs (`device.push` beside `device.notifications purpose.<key>`). Every other
+/** The lines that grant each of `grants` as the app writes them, one array a grant: its own line, then each line it
+ * needs beside it, and each that one needs. A `device.*` grant follows the device table (`runner/src/device.rs`,
+ * LLP 1069.008 D1): `device.<name> purpose.<key>` with its purpose's strings key, `device.<name>` alone for a row
+ * nothing asks the person about, beside the line a row needs (`device.push` beside
+ * `device.notifications purpose.<key>`). Every other
  * namespace is written as its own grammar has it: `auth.apple <client id>`, `payment.apple-pay <merchant id>`, a line
  * that names no target alone (LLP 1020.002 D9), any other `<its target>`. */
 export function grantLines(grants, table = readFileSync(resolve(ROOT, 'runner/src/device.rs'), 'utf8')) {
@@ -18,16 +19,29 @@ export function grantLines(grants, table = readFileSync(resolve(ROOT, 'runner/sr
     const r = new RegExp(`name: "${name}",([\\s\\S]*?)\\.\\.ROW`).exec(table)?.[1] ?? '';
     return { purpose: !/purpose: false/.test(r), needs: /needs: Some\("([^"]+)"\)/.exec(r)?.[1] ?? null };
   };
-  const device = (name) => row(name).purpose ? `device.${name} purpose.<key>` : `device.${name}`;
+  const device = (name) => {
+    const lines = new Set();
+    while (name) {
+      const { purpose, needs } = row(name);
+      const line = purpose ? `device.${name} purpose.<key>` : `device.${name}`;
+      if (lines.has(line)) break;
+      lines.add(line);
+      name = needs;
+    }
+    return [...lines];
+  };
   const targets = { 'auth.apple': '<client id>', 'auth.google': '<client id>', 'auth.passkey': '<rp id>', 'payment.apple-pay': '<merchant id>' };
   const alone = ['browser.automation', 'clipboard.read', 'payment.google-pay', 'doc.keep'];
   return grants.map((grant) => {
-    if (grant.startsWith('device.')) {
-      const name = grant.slice('device.'.length), { needs } = row(name);
-      return needs ? [device(name), device(needs)] : [device(name)];
-    }
+    if (grant.startsWith('device.')) return device(grant.slice('device.'.length));
     return [alone.includes(grant) ? grant : `${grant} ${targets[grant] ?? '<its target>'}`];
   });
+}
+
+/** One grant's lines as a refusal writes them: its own line, then `beside` the lines it needs. */
+export function grantBeside(grant, table) {
+  const [line, ...beside] = grantLines([grant], table)[0].map((l) => `\`${l}\``);
+  return beside.length ? `${line} beside ${beside.join(' and ')}` : line;
 }
 
 /** How each of a package's grants is written, in words: its lines ([`grantLines`]), what a placeholder is. */

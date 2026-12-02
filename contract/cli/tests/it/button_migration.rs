@@ -169,7 +169,7 @@ fn every_app_corpus_and_example_compiles_and_the_button_migration_is_complete() 
                 compiled += 1;
                 for (file, span) in map.button_migrations() {
                     failures.push(format!(
-                        "{}:{}:{}: styled default button needs appearance=\"none\"",
+                        "{}:{}:{}: a styled button with no `appearance` needs one: \"none\" keeps the bare box, \"auto\" is the platform's button",
                         file.display(),
                         span.line,
                         span.col

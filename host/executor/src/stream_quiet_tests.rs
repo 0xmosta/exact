@@ -482,13 +482,26 @@ fn fixture_stream_handoff_reserves_stream_slot_and_skips_refused_work() {
     assert!(settled(&core));
 }
 
-/// Queued buffered `answer stream` replies (`Work::HttpResponse` / `Work::Now` on `request.stream == true`)
-/// never reserve or release a `StreamKind` slot on completion or cancellation.
+/// Buffered stream fixtures use the lane's request budget without taking a stream slot.
 #[test]
 fn buffered_stream_replies_keep_stream_count_intact() {
     let (core, _script, woke) = setup();
+    let assert_released = |ticket| {
+        let state = core.shared.state.lock().unwrap();
+        assert_eq!(state.streams.network, 0, "ticket {ticket}");
+        assert_eq!(state.counts, [0, 0], "ticket {ticket}");
+        // A drain can precede the finisher's physical release (LLP 1120 D5).
+        let (state, _) = core
+            .shared
+            .ready
+            .wait_timeout_while(state, HANG, |s| !s.running.is_empty())
+            .unwrap();
+        assert!(state.running.is_empty(), "ticket {ticket} is still running");
+        assert_eq!(state.streams.network, 0, "ticket {ticket}");
+        assert_eq!(state.counts, [0, 0], "ticket {ticket}");
+        assert_eq!(state.bytes, [0, 0], "ticket {ticket}");
+    };
 
-    // Buffered 429 on an idle executor: must not underflow `state.streams` when completing.
     let out1 = stream(1, "/buffered-429", 4096);
     let work1 = exact_runner::Work::HttpResponse(Arc::new(|| {
         Outcome::Response(exact_runner::Response {
@@ -498,18 +511,19 @@ fn buffered_stream_replies_keep_stream_count_intact() {
         })
     }));
     core.run_owned(out1, Some(work1)).unwrap();
+    assert_eq!(core.shared.state.lock().unwrap().streams.network, 0);
     let (t1, res1) = next(&core, &woke);
     assert_eq!(t1, 1);
     assert!(matches!(res1, Outcome::Response(r) if r.status == 429));
-    assert!(settled(&core));
+    assert_released(t1);
 
-    // Refused `Work::Now` on `request.stream == true` also leaves stream counts untouched.
     let out2 = stream(2, "/refused", 4096);
     let work2 = exact_runner::Work::Now(Box::new(|| Outcome::Failed {
         kind: FailureKind::Refused,
         message: "answer stream does not support exactBodyFrom".into(),
     }));
     core.run_owned(out2, Some(work2)).unwrap();
+    assert_eq!(core.shared.state.lock().unwrap().streams.network, 0);
     let (t2, res2) = next(&core, &woke);
     assert_eq!(t2, 2);
     assert!(matches!(
@@ -519,5 +533,5 @@ fn buffered_stream_replies_keep_stream_count_intact() {
             ..
         }
     ));
-    assert!(settled(&core));
+    assert_released(t2);
 }

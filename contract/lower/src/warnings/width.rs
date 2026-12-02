@@ -431,8 +431,9 @@ fn proven_width<'a>(
     font: Option<&Attr>,
     horizontal_flex: Option<bool>,
 ) -> Option<&'a Attr> {
-    let absolute = last(rows, "position").is_some_and(|a| literal_word(a, &["absolute"]));
-    if !known_display(rows) || !(in_flow(rows) || absolute) {
+    let out_of_flow =
+        last(rows, "position").is_some_and(|a| literal_word(a, &["absolute", "fixed"]));
+    if !known_display(rows) || !(in_flow(rows) || out_of_flow) {
         return None;
     }
     let fixed = |name: &str| {
@@ -440,7 +441,7 @@ fn proven_width<'a>(
         let n = fixed_bound(&attr.value, font).filter(|n| n.is_finite() && *n >= 0.0)?;
         attr.written.then_some((n, attr))
     };
-    let width = if absolute || horizontal_flex == Some(false) || flex_keeps_width(rows) {
+    let width = if out_of_flow || horizontal_flex == Some(false) || flex_keeps_width(rows) {
         fixed("width")
     } else {
         None

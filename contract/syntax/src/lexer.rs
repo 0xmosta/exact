@@ -584,9 +584,11 @@ impl Lexer {
                 let p = matched.ok_or_else(|| {
                     // `c` is one byte; the refusal names the whole character.
                     let c = trimmed[pos..].chars().next().unwrap_or(c);
+                    // A test's `tap` and `type` steps answer a held ticket by its target.
+                    let ticket = trimmed.starts_with("tap ") || trimmed.starts_with("type ");
                     LexError {
                         id: "syntax-unexpected-char",
-                        message: if c == '@' {
+                        message: if c == '@' && ticket {
                             "unexpected `@`: quote a held ticket target in a test step, as `tap \"@browser\" dismissed` or `type \"@date\" \"2026-10-10\"`".into()
                         } else {
                             format!("unexpected `{c}`")

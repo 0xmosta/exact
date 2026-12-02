@@ -436,7 +436,7 @@ fn a_choice_of_literal_families_resolves_each_arm_to_its_stack() {
 fn shared_font_choices_preserve_baseline_plan_bytes() {
     // Both spellings of the font choice encode these plan rows exactly (LLP
     // 1172.013 step 4). The fixture is this test's own output: recapture it
-    // when the plan's format changes, as when it gained the `controls` table.
+    // when the plan's format changes.
     let baseline = include_bytes!("../fixtures/shared-font-choice.plan");
     for face in ["\"serif\"", "`serif`"] {
         let plan = contract::compile(&format!(

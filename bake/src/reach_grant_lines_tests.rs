@@ -86,14 +86,20 @@ fn grant_lines_parse() {
     assert!(exact_runner::device::device_grants("device.auth.apple purpose.k").is_err());
 }
 
-/// Apply the diagnostic's lines verbatim, filling only its documented placeholders.
+/// Apply each diagnostic's grant lines or typed manifest setting.
 fn apple_metadata_cases() -> serde_json::Value {
     use serde_json::json;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let out = crate::bun()
         .current_dir(&root)
         .args(["--eval", r#"
+            import assert from 'node:assert/strict';
             import { appleMetadataOwners, appleMetadataProblem } from './host/apple/plist.mjs';
+            import { withVendorReach } from './scripts/install-page.mjs';
+            const attribution = {
+              SKAdNetworkItems: { skAdNetworkIds: ['v9wttpbfk9.skadnetwork'] },
+              NSAdvertisingAttributionReportEndpoint: { reportEndpoint: 'https://example.com' },
+            };
             const cases = [];
             for (const [platform, kinds] of Object.entries(appleMetadataOwners()))
               for (const [kind, keys] of Object.entries(kinds))
@@ -102,7 +108,20 @@ fn apple_metadata_cases() -> serde_json::Value {
                   if (!message.includes(owner)) throw new Error(message);
                   const lines = [...owner.matchAll(/`([^`]+)`/g)].map(m => m[1]);
                   if (!owner.startsWith('write ') || !lines.length) throw new Error(`unproven advice: ${owner}`);
-                  cases.push({ platform, kind, key, owner, ceiling: lines.join('\n') });
+                  const ceiling = lines.join('\n');
+                  if (ceiling === 'host.ios.adAttribution') {
+                    assert.equal(platform, 'ios', owner);
+                    assert.equal(kind, 'infoPlist', owner);
+                    assert.ok(Object.hasOwn(attribution, key), `unproven advice: ${owner} for ${key}`);
+                    const manifest = { host: { ios: { adAttribution: attribution[key] } } };
+                    assert.deepEqual(withVendorReach([], manifest), [{
+                      grant: `Info.plist ${key} (iOS)`, purpose: null,
+                      enforced: 'nothing; declared by app.json host.ios.adAttribution',
+                    }]);
+                    cases.push({ platform, kind, key, owner, ceiling: '', manifest });
+                  } else {
+                    cases.push({ platform, kind, key, owner, ceiling });
+                  }
                 }
             console.log(JSON.stringify(cases));
         "#])
@@ -125,7 +144,7 @@ fn apple_metadata_cases() -> serde_json::Value {
         assert!(!grants.contains('<'), "unfilled advice: {case}");
         let mut c = super::tests::compat(&grants);
         super::derive(&dir.0, platform, None, &mut c).unwrap_or_else(|e| panic!("{case}: {e}"));
-        if case["kind"] == "infoPlist" {
+        if case["kind"] == "infoPlist" && case["manifest"].is_null() {
             assert!(
                 c.reach["usage"]
                     .get(case["key"].as_str().unwrap())
@@ -141,6 +160,8 @@ fn apple_metadata_cases() -> serde_json::Value {
         "com.apple.developer.applesignin",
         "NSPhotoLibraryAddUsageDescription",
         "NSMicrophoneUsageDescription",
+        "SKAdNetworkItems",
+        "NSAdvertisingAttributionReportEndpoint",
     ] {
         assert!(
             cases.iter().any(|c| c["key"] == key),

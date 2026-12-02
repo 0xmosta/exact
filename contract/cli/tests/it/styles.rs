@@ -162,7 +162,7 @@ fn enum_refusals_list_accepted_values_and_each_suggestion_compiles() {
         ("overflow", StyleId::OverflowX, "truncate"),
         ("object-fit", StyleId::ObjectFit, "stretch"),
         ("font-style", StyleId::FontStyle, "slanted"),
-        ("position", StyleId::PositionType, "fixed"),
+        ("position", StyleId::PositionType, "float"),
         ("border-style", StyleId::BorderStyleTop, "double"),
         ("align-self", StyleId::AlignSelf, "middle"),
         (
@@ -201,8 +201,6 @@ fn enum_refusals_list_accepted_values_and_each_suggestion_compiles() {
             assert_eq!(error.id, "lower-attr-value");
             assert_eq!(error.span.line, if named_style { 2 } else { 3 });
             let values = error.message.split_once("expected one of ").unwrap().1;
-            // A hint may follow the list (`position="fixed"`'s).
-            let values = values.split_once("; ").map_or(values, |(list, _)| list);
             let expected = row
                 .enum_names()
                 .iter()
@@ -848,11 +846,9 @@ component Pin
     )
     .unwrap_err();
     assert_eq!(error.id, "lower-attr-value");
-    assert!(
-        error
-            .message
-            .contains("must be `relative`, `absolute` or `sticky`"),
-        "{error:?}"
+    assert_eq!(
+        error.message,
+        "a bound `position` on a box that clips, scrolls, transforms or animates: such a box is the containing block of its absolutely positioned descendants on every host, so every value its position can take must be `relative`, `absolute`, `sticky` or `fixed`"
     );
     contract::compile(
         "component App\n  state on = true\n  view\n    box position=(on ? \"relative\" : \"static\")\n",
@@ -860,6 +856,10 @@ component Pin
     .unwrap();
     contract::compile(
         "component App\n  state on = true\n  view\n    box position=(on ? \"relative\" : \"absolute\") overflow=\"hidden\"\n",
+    )
+    .unwrap();
+    contract::compile(
+        "component App\n  state on = true\n  view\n    box position=(on ? \"relative\" : \"fixed\") overflow=\"hidden\"\n",
     )
     .unwrap();
 }
