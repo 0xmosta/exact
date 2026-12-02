@@ -279,7 +279,9 @@
   #exact-root [data-exact-split="list"] { inset-inline-end: auto !important; box-sizing: border-box !important; width: calc(var(--exact-split, 320px) + var(--exact-split-move)) !important; }
   #exact-root [data-exact-split="detail"] { inset-inline-start: calc(var(--exact-split-detail, var(--exact-split, 320px)) + var(--exact-split-move)) !important; }
   #exact-root [data-exact-split="detail"][data-exact-split-inspector] { inset-inline-end: var(--exact-split-inspector, 320px) !important; }
-  #exact-root [data-exact-split="inspector"] { position: absolute !important; inset-block: 0 !important; inset-inline-start: auto !important; inset-inline-end: 0 !important; margin: 0 !important; box-sizing: border-box !important; width: var(--exact-split-inspector, 320px) !important; height: auto !important; max-height: none !important; z-index: auto; border-radius: 0; box-shadow: none; translate: none; transition: none; }
+  /* The inspector's width is the rule's own, so it holds when a commit's style write drops the copy navigation.js wrote
+     on the route. */
+  #exact-root [data-exact-split="inspector"] { --exact-split-inspector: 320px; position: absolute !important; inset-block: 0 !important; inset-inline-start: auto !important; inset-inline-end: 0 !important; margin: 0 !important; box-sizing: border-box !important; width: var(--exact-split-inspector) !important; height: auto !important; max-height: none !important; z-index: auto; border-radius: 0; box-shadow: none; translate: none; transition: none; }
   /* LLP 1116.006 D2: a split showing no detail fills the detail pane with one quiet line, centred, in the secondary
      label's colour, which asks for a choice as a web app's empty pane does, where an iPad's says "No Selection" (in
      English: the web host has no strings table of its own; LLP 1115.000 D4.16). The root

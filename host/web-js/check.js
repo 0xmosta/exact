@@ -507,6 +507,9 @@ export function observe(views, inactive = () => false) {
     }
     return null;
   };
+  // A target's least side in CSS px: 44 on a device with touch, whichever pointer it uses now (`any-pointer`, Media
+  // Queries 4 §5.3), else 24.
+  const min = matchMedia('(any-pointer: coarse)').matches ? 44 : 24;
   if (targets.size) {
     const edges = [], curved = [], bounds = new Map(), ports = new Map(), transformed = new Set(), tilted = new Set();
     const include = (target, r) => {
@@ -582,7 +585,6 @@ export function observe(views, inactive = () => false) {
         ports.set(e, port);
       }
     }
-    const min = matchMedia('(any-pointer: coarse)').matches ? 44 : 24;
     const measured = new Map(), squares = new Set();
     const intersects = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
     for (const [el, it] of targets) {
@@ -659,6 +661,6 @@ export function observe(views, inactive = () => false) {
     for (const name of JSON.parse(names).split(' ')) { probe.style.color = `var(--exact-${name})`; palette[scheme][name] = rgba(getComputedStyle(probe).color); }
   }
   probe.remove();
-  const coarse = matchMedia('(any-pointer: coarse)').matches, overlap = Math.max(0, H - (globalThis.visualViewport?.height ?? H));
-  return { viewport: { w: W, h: H, scrollW: page.scrollWidth }, scheme: used, ...(names ? { palette } : {}), target: coarse ? 44 : 24, ...(overlap ? { keyboard: r2(H - overlap) } : {}), items, ...(advice.length ? { advice } : {}) };
+  const overlap = Math.max(0, H - (globalThis.visualViewport?.height ?? H));
+  return { viewport: { w: W, h: H, scrollW: page.scrollWidth }, scheme: used, ...(names ? { palette } : {}), target: min, ...(overlap ? { keyboard: r2(H - overlap) } : {}), items, ...(advice.length ? { advice } : {}) };
 }

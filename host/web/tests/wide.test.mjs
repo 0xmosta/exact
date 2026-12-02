@@ -1104,6 +1104,8 @@ check('navigationInspector projects as a trailing non-modal column when wide eno
   await inChrome(page(custom), async (evaluate, size) => {
     expect(await evaluate(`[document.getElementById('r3').getAttribute('data-exact-split'), box('r1'), box('r2'), box('r3')]`))
       .toEqual(['inspector', [0, 0, 440, 800], [440, 0, 320, 800], [760, 0, 320, 800]]);
+    // A commit's style write replaces the route's inline style, and with it the width navigation.js wrote: the column keeps its width.
+    expect(await evaluate(`(document.getElementById('r3').style.removeProperty('--exact-split-inspector'), box('r3'))`)).toEqual([760, 0, 320, 800]);
     await size(1079);
     expect(await evaluate(`[document.getElementById('r3').hasAttribute('data-exact-split'), shown('r1'), shown('r2'), document.getElementById('nav').getAttribute('data-exact-scrim')]`))
       .toEqual([false, false, false, 'on']);

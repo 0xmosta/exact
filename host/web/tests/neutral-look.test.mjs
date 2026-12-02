@@ -69,7 +69,7 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
   const WHERE = {
     'control-height': ['min-height', 'min-width', 'height', 'padding-inline-end'], 'control-height-coarse': ['min-height', 'min-width', 'height'],
     'control-radius': ['border-radius'], 'surface-radius': ['border-radius'], 'sheet-wide-radius': ['border-radius'], 'mark-radius': ['border-radius'], 'segment-radius': ['border-radius'],
-    'control-line': ['border', 'border-top', 'border-bottom', 'border-inline-end', '--exact-raised', '--exact-modal', 'box-shadow'], // a list row's separator is a line in its box
+    'control-line': ['border', 'border-top', 'border-bottom', 'border-inline-start', 'border-inline-end', '--exact-raised', '--exact-modal', 'box-shadow'], // a list row's separator is a line in its box
     'focus-ring-offset': ['outline-offset'],
     'mark-size': ['width', 'height', 'background'], 'mark-size-coarse': ['width', 'height'],
     'switch-width': ['width'], 'switch-height': ['height'], 'range-height': ['height'], 'range-track': ['height'], 'range-thumb-line': ['border'],
@@ -885,7 +885,9 @@ for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${en
 
 // As it closes, it slides back down (navigation.js `sheetLeaves`): the route a commit removes stays, out of input,
 // accessibility and the routes, until it is off the window; under reduced motion it is gone at once.
-// The wasm runtime's commit (glue.js `apply`), with the host pieces a destroy and a reorder do not reach inert.
+// The wasm runtime's commit (glue.js `apply`, with its record of the head it settled and its GPU surface cleanup), with
+// the host pieces a destroy and a reorder do not reach inert. `apply` reports an op it cannot run to the console and
+// goes on, so here that report fails the test.
 const glueApply = `(() => {
   globalThis.exact ??= {};
   const views = window.glueViews = new Map(), retiredViews = new WeakSet(), root = document.getElementById('exact-root'), log = () => {};
@@ -895,7 +897,8 @@ const glueApply = `(() => {
   const followedScrolls = new Map(), pendingScrolls = new Map(), lists = new WeakSet(), messageFrames = new WeakMap(), messageViews = new Map();
   const viewFor = (_, id) => views.get(id), prepareContexts = () => {}, forgetList = () => {}, followScroll = () => {}, settleFollow = () => {}, settleValue = () => {};
   const refreshSymbols = () => {}, syncLists = () => {}, focusAutofocus = () => {}, positionContexts = () => {}, markScrollDocument = () => {}, rememberScroll = () => {};
-  ${glueDeclarations(read('../glue.js'), ['apply'])}
+  const console = { error: (...said) => { throw new Error(said.join(' ')); } };
+  ${glueDeclarations(read('../glue.js'), ['headOp', 'headTitle', 'headAddress', 'dropSurface', 'apply'])}
   return apply;
 })()`;
 const closing = `<div id="exact-root"><main id="nav" navigationKey="1" navigationBack="back" style="position:relative;height:600px">

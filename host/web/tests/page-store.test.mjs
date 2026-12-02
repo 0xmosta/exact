@@ -34,6 +34,7 @@ function host(storage, warned, enabled = true) {
     agentKeepsStore: enabled, root: {}, views: new Map(),
     presence: {}, listSelection: null, followedScrolls: new Map(), pendingScrolls: new Map(),
     prepareContexts: noop, navigation: { project: noop }, refreshSymbols: noop,
+    pageSaid: () => [], // a page with no title and no address: a commit leaves the head alone
     collections: { restyled: noop }, syncLists: noop, focusAutofocus: noop,
     inputHandlers: null, positionContexts: noop, markScrollDocument: noop, log: noop,
     console: { warn: (...line) => warned.push(line), error: (...line) => { throw new Error(line.join(' ')); } },
@@ -47,7 +48,7 @@ function host(storage, warned, enabled = true) {
   scope.pendingStore = pageStore(load, storage, scope.console.warn, { request: (_key, work) => work() });
   scope.host = scope;
   vm.createContext(scope);
-  vm.runInContext(glueDeclarations(readFileSync(new URL('../glue.js', import.meta.url), 'utf8'), ['apply']), scope);
+  vm.runInContext(glueDeclarations(readFileSync(new URL('../glue.js', import.meta.url), 'utf8'), ['headOp', 'headTitle', 'headAddress', 'apply']), scope);
   return async (...ops) => { scope.apply({ ops }); await scope.pendingStore.flush(); };
 }
 const write = value => ({ op: 'store', name: 'token', value });
