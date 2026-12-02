@@ -67,7 +67,7 @@ fn a_group_no_style_holds_keeps_no_wide_colour() {
         panic!("no shadow")
     };
     let colour = shadows.0[0].color;
-    let ColorValue::Wide(id) = colour else {
+    let Some(ColorValue::Wide(id)) = colour else {
         panic!("{colour:?}")
     };
     assert_eq!(
