@@ -372,22 +372,21 @@ if (!hasGpuArtifacts) {
 // The arms sheet's host stamp (lower.js, LLP 1071.001 part B): a digest of the runtime array above as copied (the mode
 // and inspect transforms included), lower.js's own unstamped source among it; not the files copied after this.
 { const lower = readFileSync(resolve(here, 'lower.js'), 'utf8'); writeFileSync(resolve(gen, 'lower.js'), withRuntimeStamp(lower, runtime.map(f => ({ path: f, text: f === 'lower.js' ? lower : readFileSync(resolve(gen, f), 'utf8') })))); }
-// Canvas 2D surfaces (a loaded chunk: this runtime's engine over the web
-// host's own replayer) are drawn by the Rust data module, or by a
-// TypeScript source's `draw` in the page (ts-draw.js, in the same chunk).
+// Canvas 2D surfaces (a loaded chunk: this runtime's engine over the web host's own replayer) are drawn by the Rust
+// data module, or by a TypeScript source's `draw` in the page (ts-draw.js, in the same chunk).
 const canvas2d = existsSync(resolve(gen, 'canvas2d.flag'));
 copyBytes(resolve(here, 'canvas2d.js'), resolve(gen, 'canvas2d.js'));
 // An image's pictures in the browser's floating window, loaded on first use (commands.js, LLP 1042 §9).
 copyBytes(resolve(here, 'picture-in-picture.js'), resolve(gen, 'picture-in-picture.js'));
-// `exactTime`: the runner's reserved source (runner/src/time.rs), answered
-// before the app's, as the web host tells the wasm runner (navigation.js).
-// The whole map: its type strings hold braces, so a source sorted before it
-// (`advance`, a nested shape) once hid `exactTime` and its app could not boot.
+// `exactTime`: the runner's reserved source (runner/src/time.rs), answered before the app's, as the web host tells the
+// wasm runner (navigation.js). The whole map: its type strings hold braces, so a source sorted before it (`advance`, a
+// nested shape) once hid `exactTime` and its app could not boot.
 const sources = JSON.parse(plan.match(/export const sources=(\{.*?\});export const wait=/)?.[1] ?? '{}');
 const time = Object.hasOwn(sources, 'exactTime');
-// A native module's names and extensions (modules.js, LLP 1133.002 D13): each
-// extension's web implementation is a chunk of its own, `ext-<name>.js`, loaded
-// outside the agent on first use; an extension with none answers by name.
+// Done once ahead of the first render (mount.js `ahead`): the first `Intl` read, the tint-rule scan, the safe-area probe.
+const once = [time && 'reportPlace', plan.includes('from"./symbols.js"') && 'prepare', /"safeArea[A-Z]/.test(plan) && 'environment'].filter(Boolean);
+// A native module's names and extensions (modules.js, LLP 1133.002 D13): each extension's web implementation is a chunk
+// of its own, `ext-<name>.js`, loaded outside the agent on first use; an extension with none answers by name.
 const moduleFlag = existsSync(resolve(gen, 'modules.flag')) ? JSON.parse(readFileSync(resolve(gen, 'modules.flag'), 'utf8')) : { extensions: {}, sources: [] };
 if (Object.keys(moduleFlag.extensions).length) {
   const entries = webPackageEntries(appDir, moduleFlag.extensions, production, m => console.warn(`${app}: ${m}`));
@@ -622,7 +621,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   ...(documents ? ["import './page-checkpoint.js';"] : []), ...(ts && !seamLazy ? ["import './held-hooks.js';"] : []),
   ...(ts || rustLinked ? ["import './store.js';"] : []), // the store's persistence, for the only code that uses it
   ...(!ts && rustLinked ? ["import { canvasCommitted } from './rt.js'; import { rt as Link } from './rt-link.js'; Link.canvasCommitted = canvasCommitted;"] : []), // a Rust request's canvas capture (admission.js; ts-link.js for app.ts)
-  "import app, { sources, wait } from './app.js';",
+  "import app, { sources, wait } from './app.js';", ...(once.includes('prepare') ? ["import { prepare } from './symbols.js';"] : []), ...(once.includes('environment') ? ["import { environment } from './navigation.js';"] : []),
   ...(devReload ? ["import { prepareDev } from './checkpoint.js';", "const finishDev = prepareDev();"] : []),
   ...(files ? ["import './files.js';"] : []),
   ...(soundTable ? [`import { install as sounds } from './sounds.js'; sounds(${soundTable});`] : []),
@@ -638,7 +637,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   // its own lines below use and what production glue reads from `globalThis.exact` (`journal`, `clock`: arrange.js;
   // `views`: media-glue.js; `viewId`: navigation.js; `After`: motion.js); the agent adapter, inspect and the dev
   // loop read the rest, so a development page names them too.
-  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${production ? '' : ', DEVELOPMENT_STORE, Kept, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
+  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, Kept, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
   ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(Kept('state'), Kept('secret'), ${JSON.stringify(plainSecretNames)});`] : []),
   `data.appId = ${JSON.stringify(readManifest(appDir, app).app.id)};`,
   ...(secretNames.length ? [`import { install as secrets } from './store-reader.js'; secrets(${JSON.stringify(secretNames)});`] : []),
@@ -714,9 +713,10 @@ writeFileSync(resolve(gen, 'main.js'), [
   languages ? "const answers = named && renderedAnswers(named);" : "const answers = named && (globalThis.exact?.answers ?? fetch(named.dataset.src).then(r => r.ok ? r.text() : null, () => null)).then(t => { named.textContent = t ?? JSON.stringify({ location: location.pathname, time: 0, answers: [] }); });"] : ['const sheet = null, answers = null;']),
   // Agent random streams initialize synchronously in ts-seed.js before app.ts evaluates (LLP 1195.000 D2.5).
   `const seeded = ${production ? 'null' : "agentMode() && new URL(location.href).searchParams.has('failFetch') ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null"};`,
-  ...(!languages ? ["const waits = [fonts, sheet, answers, seeded].filter(Boolean);"] : []),
-  `if ((sheet || answers || seeded${languages ? " || inLanguage" : ""}) && !fonts) { (globalThis.exact ??= {}).ready = new Promise(r => { booted = r; });${production ? '' : ' clock.agent = agentMode();'} }`,
-  languages ? "const go = (f, module) => Promise.all([answers, Promise.race([Promise.all([fonts, sheet, seeded, module]), globalThis.exact.languageLaunch.deadline])]).then(() => inLanguage(f)).catch(e => { const l = globalThis.exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; });" : "const go = f => waits.length ? Promise.all(waits).then(f) : f();",
+  `const prepared = ${once.length ? `ahead([${once}], [fonts, sheet, answers, seeded])` : 'null'};`,
+  ...(!languages ? ["const waits = [fonts, sheet, answers, seeded, prepared].filter(Boolean);"] : []),
+  `if ((sheet || answers || seeded || prepared${languages ? " || inLanguage" : ""}) && !fonts) { (globalThis.exact ??= {}).ready = new Promise(r => { booted = r; });${production ? '' : ' clock.agent = agentMode();'} }`,
+  languages ? "const go = (f, module) => Promise.all([answers, Promise.race([Promise.all([fonts, sheet, seeded, module, prepared]), globalThis.exact.languageLaunch.deadline])]).then(() => inLanguage(f)).catch(e => { const l = globalThis.exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; });" : "const go = f => waits.length ? Promise.all(waits).then(f) : f();",
   // Under the agent, an animation the first renders start (an indeterminate progress's turn) is held at the clock it
   // began at after each commit, before a frame shows it, until agent.js, which loads after the first render, takes it
   // (its `register`): never left on the browser's clock, nor turned on the compositor first (LLP 1069.001: a spinner

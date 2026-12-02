@@ -17,11 +17,12 @@ import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 const root = resolve(import.meta.dir, '../..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.ttf': 'font/ttf', '.wasm': 'application/wasm' };
 
-async function built(contract, faces) {
+async function built(contract, faces, picture) {
   const dir = mkdtempSync(resolve(root, 'target/fonts-boot-test-'));
   writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Fonts Boot Test', app: { id: 'test.fontsboot', name: 'Fonts Boot Test' }, host: { web: {} } }));
   mkdirSync(resolve(dir, 'assets'));
   if (faces) cpSync(resolve(root, 'host/apple/tests/fonts/InterVariable.ttf'), resolve(dir, 'assets/InterVariable.ttf'));
+  if (picture) writeFileSync(resolve(dir, 'assets/icon.png'), Buffer.from(picture, 'base64'));
   writeFileSync(resolve(dir, 'app.contract'), contract);
   const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'fonts-boot-test', '--out', resolve(dir, 'dist')], {
     cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
@@ -155,5 +156,71 @@ test('a page with no declared fonts loads none', async () => {
     await page.goto(server.url.href);
     await page.waitForSelector('[data-testid="word"]');
     expect((await page.evaluate(() => __fonts)).loads).toEqual([]);
+  } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+// What a page does once whatever its state runs ahead of the first render (mount.js `ahead`): the first `Intl` read
+// (`exactTime`'s place), the tint-rule scan (a tinted picture) and the safe-area probe (`exactViewport`'s insets).
+const ONCE = [
+  'routes nav',
+  '  home "/" render=build activate=idle',
+  'shape Time',
+  '  timeZone: string',
+  'shape Viewport',
+  '  width: number',
+  '  safeAreaTop: number',
+  'component App',
+  '  resource time = exactTime() as shape Time',
+  '  resource viewport = exactViewport() as shape Viewport',
+  '  view',
+  '    column',
+  '      text time.timeZone testId="zone"',
+  '      text `${viewport.safeAreaTop}` testId="inset"',
+  '      image "assets/icon.png" -exact-tint-color="currentcolor" width=16 height=16 alt=""',
+  '',
+].join('\n');
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+// Each piece as it runs, a task as it is posted (`post`) and as it starts (`task`), and the first render's start
+// (`mount`, which finds the root first).
+const order = () => {
+  const log = (globalThis.__order = []);
+  const options = Intl.DateTimeFormat.prototype.resolvedOptions;
+  Intl.DateTimeFormat.prototype.resolvedOptions = function () { log.push('intl'); return options.call(this); };
+  const rules = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules');
+  Object.defineProperty(CSSStyleSheet.prototype, 'cssRules', { ...rules, get() { log.push('scan'); return rules.get.call(this); } });
+  const computed = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = (e, ...rest) => { if (e.style?.cssText.includes('safe-area')) log.push('probe'); return computed(e, ...rest); };
+  const post = scheduler.postTask;
+  scheduler.postTask = function (f, o) { log.push('post'); return post.call(this, () => { log.push('task'); return f(); }, o); };
+  const byId = Document.prototype.getElementById;
+  Document.prototype.getElementById = function (id) { if (id === 'exact-root') log.push('mount'); return byId.call(this, id); };
+};
+
+test("a page's one-time work runs in a task before the first render's, and in the first render under the agent", async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const dir = await built(ONCE, false, PIXEL);
+  let browser, server;
+  try {
+    browser = await suiteBrowser();
+    server = serve(dir, null);
+    const load = async query => {
+      const page = await browser.newPage();
+      await page.addInitScript(order);
+      await page.goto(server.url.href + query);
+      await page.waitForFunction(() => globalThis.exact?.views); // the entry's, once the first render stands
+      const log = await page.evaluate(() => __order);
+      await page.close();
+      const at = log.indexOf('mount'), runs = list => list.filter((step, i) => step !== list[i - 1]);
+      return { before: runs(log.slice(0, at)), after: [...new Set(log.slice(at + 1))].sort() };
+    };
+    // Each piece once and in order, then a task of its own for the first render, which scans no sheet again.
+    const reader = await load('');
+    expect(reader.before).toEqual(['intl', 'scan', 'probe', 'post', 'task']);
+    expect(reader.after).not.toContain('scan');
+    // Under the agent the first render is the entry's own task, and does that work itself (the place is the drive's).
+    const agent = await load('?agent');
+    expect(agent.before).toEqual([]);
+    expect(agent.after).toEqual(expect.arrayContaining(['probe', 'scan']));
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);

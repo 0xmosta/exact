@@ -572,6 +572,23 @@ function slice() {
 const post = f =>
   globalThis.scheduler?.postTask ? scheduler.postTask(f, { priority: 'user-visible' }) : setTimeout(f);
 // ---------------------------------------------------------------- boot
+/** What a page does once whatever its state (`work`, which the entry names: build.mjs), in a task of its own after
+ * `waits`; the promise settles in the next task, where the entry starts the first render. A reader's press made
+ * meanwhile waits for one of the two tasks, not for both as one. A piece that throws is said and the rest still run.
+ * Null under the agent's clock and in a render, whose first render starts in the entry's own task. */
+export const ahead = (work, waits) =>
+  typeof document !== 'object' || agentMode()
+    ? null
+    : Promise.all(waits).then(() => new Promise(next => {
+        for (const f of work) {
+          try {
+            f();
+          } catch (e) {
+            say(`ahead of the first render: ${e?.message ?? e}`);
+          }
+        }
+        post(next);
+      }));
 /** Build the view into `#exact-root` and start the clock. */
 export function mount(f) {
   const root = document.getElementById('exact-root');

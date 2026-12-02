@@ -209,13 +209,18 @@ function everyRole() {
 // https://www.w3.org/TR/css-color-adjust-1/#forced-color-adjust-prop
 const STYLE = '@property --exact-tint{syntax:"<color>";inherits:false;initial-value:#000}:where(img[data-symbol-path]){--exact-tint:currentcolor}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"],[data-symbol-sized],[data-exact-width],[data-exact-height])){width:calc(1em * var(--exact-symbol-scale,1));height:calc(1em * var(--exact-symbol-scale,1))}:where(img[data-symbol-path]:not([data-symbol-source^="symbol:icon||"])){aspect-ratio:1}:where(img[data-symbol-file]){width:1em;height:1em;object-fit:contain}img[data-symbol-path]{background-color:var(--exact-tint)!important;mask-image:var(--exact-symbol-mask);mask-repeat:no-repeat;mask-position:var(--exact-symbol-position,center);mask-size:var(--exact-symbol-fit,contain);mask-origin:content-box;mask-clip:content-box}' +
   '@media (forced-colors:active){img[data-symbol-path]{color:inherit!important;forced-color-adjust:preserve-parent-color;background-color:currentColor!important}}';
+let Styled = false;
+const sheet = () => { if (!Styled) { Styled = true; document.head.append(Object.assign(document.createElement("style"), { textContent: STYLE })); } };
+/** What this module does once for a page whatever its state, its sheet and the tint-rule scan: the entry runs it in a
+ * task before the first render's (build.mjs). */
+export const prepare = () => { sheet(); tints(); };
 /** `table`: role → [path, filled], for sources a binding names. */
 export function symbols(table) {
   Table = table;
   AppURLs.clear();
   RefreshAll = true;
   if (typeof document === "undefined") return;
-  document.head.append(Object.assign(document.createElement("style"), { textContent: STYLE }));
+  sheet();
   // A hook before this one (pictures.js: a package's scheme) takes its sources first.
   const prior = PropHooks.src;
   PropHooks.src = (e, v) => {
