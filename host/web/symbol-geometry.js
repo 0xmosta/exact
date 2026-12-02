@@ -89,17 +89,23 @@ const rasterMaskSize = {
   'scale-down': 'var(--exact-tint-fit,contain)',
 };
 
-// A tinted raster's mask follows the computed fit and position, using the decoded size for scale-down.
-export function tintFit(el) {
-  if (!globalThis.CSS?.supports || !el.hasAttribute('data-exact-tinted')) return;
-  const cs = getComputedStyle(el);
-  const fit = cs.objectFit;
-  const fits = fit === 'scale-down' && el.complete && fitsContentBox(cs, el.naturalWidth, el.naturalHeight);
+// A tinted raster's mask follows the computed fit and position, using the decoded size for scale-down: its computed
+// `object-fit`, and each declaration its own style needs for that, none where its style or the page's rule
+// (neutral.css) already gives the value. Reads only, so a pass over many pictures reads them all before it writes.
+export function tintFits(el) {
+  if (!globalThis.CSS?.supports || !el.hasAttribute('data-exact-tinted')) return [null, []];
+  const cs = getComputedStyle(el), fit = cs.objectFit, writes = [];
+  if (!rasterMaskSize[fit]) return [fit, writes]; // out of the document, it computes nothing
+  const want = (name, value, computed, resolved = value) => { const own = el.style.getPropertyValue(name); if (own ? own !== value : computed !== resolved) writes.push([name, value]); };
   // Validate after var() substitution: an invalid mask-position would reset to top left.
   const position = cs.getPropertyValue('--exact-object-position').trim();
-  el.style.setProperty('mask-size', rasterMaskSize[fit]);
-  el.style.setProperty('mask-position', CSS.supports('object-position', position) ? position : '50% 50%');
-  if (fit !== 'scale-down') return;
-  if (!el.complete) { el.addEventListener('load', () => tintFit(el), { once: true }); return; }
-  el.style.setProperty('--exact-tint-fit', fits ? 'auto' : 'contain');
+  want('mask-size', rasterMaskSize[fit], cs.maskSize, fit === 'scale-down' ? cs.getPropertyValue('--exact-tint-fit').trim() || 'contain' : undefined);
+  want('mask-position', CSS.supports('object-position', position) ? position : '50% 50%', cs.maskPosition);
+  if (fit !== 'scale-down') return [fit, writes];
+  if (!el.complete) { el.addEventListener('load', () => tintFit(el), { once: true }); return [fit, writes]; }
+  want('--exact-tint-fit', fitsContentBox(cs, el.naturalWidth, el.naturalHeight) ? 'auto' : 'contain');
+  return [fit, writes];
+}
+export function tintFit(el) {
+  for (const [name, value] of tintFits(el)[1]) el.style.setProperty(name, value);
 }

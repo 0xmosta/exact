@@ -1,4 +1,4 @@
-import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFit } from "../symbol-geometry.js";
+import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits } from "../symbol-geometry.js";
 import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from "../drag-input.js";
 import { picker, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
 import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
@@ -259,9 +259,7 @@ export function refreshSymbols() {
     el.style.setProperty("--exact-symbol-fit", fit);
     el.style.setProperty("--exact-symbol-position", position);
   }
-  for (const el of rasters) {
-    tintFit(el);
-  }
+  for (const [el, writes] of rasters.map((el) => [el, tintFits(el)[1]])) for (const [name, value] of writes) el.style.setProperty(name, value);
 }
 export function writeValue(el, value, filtered = host.inputField === el) {
   // An option's value getter falls back to its label, so a bound value equal to the label is written still: the

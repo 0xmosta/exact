@@ -101,8 +101,9 @@ component App
   }, 600_000);
   afterAll(() => { server?.stop(true); rmSync(app, { recursive: true, force: true }); });
   // The agent's page (`?agent=1`) has `exact.ready`, which resolves once the page is adopted.
-  const open = async (browser, options) => {
+  const open = async (browser, options, before) => {
     const tab = await browser.newPage(options);
+    if (before) await tab.addInitScript(before);
     await tab.goto(`http://127.0.0.1:${server.port}/?agent=1`);
     await tab.waitForFunction(() => globalThis.exact?.ready);
     await tab.evaluate(() => globalThis.exact.ready.then(() => null));
@@ -138,6 +139,24 @@ component App
       const { width, data } = decodePng(await tab.screenshot());
       const pixel = (x, y) => [...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 3)].join();
       expect(pixel(x, y)).not.toBe(pixel(x + 200, y));
+    } finally { await browser.close(); }
+  }, 60_000);
+
+  engineTest.chromium('chromium: adopting and refitting write no style on a picture whose class holds its mask', async () => {
+    const browser = await suiteBrowser('chromium');
+    try {
+      const tab = await open(browser, undefined, () => {
+        const seen = [], note = (records) => { for (const record of records) seen.push(record.target.getAttribute('data-testid')); };
+        const observer = new MutationObserver(note);
+        observer.observe(document, { subtree: true, attributes: true, attributeFilter: ['style'] });
+        globalThis.styleWrites = (id) => { note(observer.takeRecords()); return seen.filter(seen => seen === id).length; };
+      });
+      const masks = () => tab.evaluate(() => ['literal', 'bound'].map(id => [...document.querySelector(`[data-testid="${id}"]`).style].filter(name => name.startsWith('mask'))));
+      expect([await tab.evaluate(() => globalThis.styleWrites('literal')), await masks()]).toEqual([0, [[], ['mask-image']]]);
+      // The swap's commit fits every picture again, and writes the bound one its new file.
+      await tab.click('[data-testid="swap"]');
+      await tab.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="bound"]')).maskImage.includes('/c-'));
+      expect([await tab.evaluate(() => [globalThis.styleWrites('literal'), globalThis.styleWrites('bound') > 0]), await masks()]).toEqual([[0, true], [[], ['mask-image']]]);
     } finally { await browser.close(); }
   }, 60_000);
 });

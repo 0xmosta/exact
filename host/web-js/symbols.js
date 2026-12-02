@@ -1,4 +1,4 @@
-import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFit } from "../web/symbol-geometry.js";
+import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFit, tintFits } from "../web/symbol-geometry.js";
 // Symbol images on the JS target (`image "symbol:<role>"`, LLP 1011): the
 // web host's rendering (`glue.js` `refreshSymbols`) — the role's path as a
 // mask in the node's `color` (LLP 1081 stage 2, as the Apple hosts draw a
@@ -393,12 +393,16 @@ function refresh(targets) {
   });
   for (const [el, fit, position] of fits) { el.style.setProperty("--exact-symbol-fit", fit); el.style.setProperty("--exact-symbol-position", position); }
   // A symbol's new intrinsic size can change the space its raster siblings have.
-  for (const el of rasters) {
+  const tints = rasters.map(el => {
+    const [fit, writes] = tintFits(el);
     // A class's mask is the build's URL for the file, which is not the picture's where the page's release moves its
     // `src` (elements.js `releaseAsset`).
-    if (!el.style.getPropertyValue("mask-image") && getComputedStyle(el).maskImage !== `url("${el.src}")`) el.style.setProperty("mask-image", `url(${JSON.stringify(el.getAttribute("src"))})`);
-    tintFit(el);
-    if (typeof ScaleDown !== "undefined") { if (getComputedStyle(el).objectFit === "scale-down") ScaleDown.add(el); else ScaleDown.delete(el); }
+    if (!el.style.getPropertyValue("mask-image") && getComputedStyle(el).maskImage !== `url("${el.src}")`) writes.push(["mask-image", `url(${JSON.stringify(el.getAttribute("src"))})`]);
+    return [el, fit, writes];
+  });
+  for (const [el, fit, writes] of tints) {
+    for (const [name, value] of writes) el.style.setProperty(name, value);
+    if (typeof ScaleDown !== "undefined") { if (fit === "scale-down") ScaleDown.add(el); else ScaleDown.delete(el); }
   }
   // Discard style writes made by refresh() itself so syncSymbolPlaceholder refits do not self-trigger.
   if (typeof Observer !== "undefined") Observer?.takeRecords?.();
