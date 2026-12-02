@@ -323,6 +323,118 @@ final class PanReleaseIOSTests: XCTestCase {
         withExtendedLifetime(presenter) {}
     }
 
+    /// The agent's `tap … pinch` without real touches (LLP 1057.001 §5) reports to the binding a pair of fingers
+    /// about the point would, 40 points to either side of it: the innermost enabled one holding both, neither
+    /// through a control, beside the zoom the same pinch makes.
+    func testTheAgentsRecognizedPinchReportsToTheBindingAPairWouldReach() throws {
+        let session = ExactApp.shared.makeSession(label: "reporting-pinch")
+        defer { session.destroy() }
+        let presenter = session.presenter, agent = Agent(session: session)
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        // Below the window's top: a midpoint is told from the viewport's.
+        presenter.viewport.frame = CGRect(x: 0, y: 40, width: 400, height: 600)
+        window.rootViewController?.view.addSubview(presenter.viewport)
+        presenter.apply(wireBatch([
+            // The page binds the release alone; its grid binds both, around a cell and a checkbox.
+            ["op": "create", "id": 1, "kind": "view", "handlers": ["pinchrelease"]],
+            ["op": "create", "id": 2, "kind": "view", "handlers": ["pinch", "pinchrelease"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "cell"]],
+            ["op": "create", "id": 4, "kind": "control", "props": ["type": "checkbox"], "handlers": ["change"]],
+            ["op": "create", "id": 5, "kind": "view", "props": ["testId": "beside"]],
+            ["op": "create", "id": 6, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "scroll", "min_zoom": 1, "max_zoom": 4]],
+            ["op": "create", "id": 7, "kind": "view"],
+            // A binding narrower than the pair.
+            ["op": "create", "id": 8, "kind": "view", "handlers": ["pinchrelease"]],
+            ["op": "children", "id": 1, "ids": [2, 5, 6, 8]],
+            ["op": "children", "id": 2, "ids": [3, 4]],
+            ["op": "children", "id": 6, "ids": [7]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 600.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0],
+            ["op": "frame", "id": 3, "x": 100.0, "y": 100.0, "w": 200.0, "h": 100.0],
+            ["op": "frame", "id": 4, "x": 100.0, "y": 220.0, "w": 200.0, "h": 40.0],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 310.0, "w": 400.0, "h": 50.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 370.0, "w": 400.0, "h": 160.0],
+            ["op": "frame", "id": 7, "x": 0.0, "y": 0.0, "w": 400.0, "h": 160.0],
+            ["op": "content", "id": 6, "w": 400.0, "h": 160.0],
+            ["op": "frame", "id": 8, "x": 180.0, "y": 545.0, "w": 40.0, "h": 40.0],
+        ]))
+        presenter.viewport.layoutIfNeeded()
+        var heard: [(id: UInt32, kind: UInt32, scale: Double, x: Double, y: Double)] = []
+        var checks = 0, disablesAt: Double?
+        presenter.onClipboard = { [weak presenter] id, kind, payload in
+            let n = payload.split(separator: ",").compactMap { Double($0) }
+            guard n.count == 3 else { return }
+            heard.append((id, kind, n[0], n[1], n[2]))
+            if kind == 67, n[0] == disablesAt { presenter?.views[id]?.props["disabled"] = "true" }
+        }
+        presenter.onChecked = { _, _ in checks += 1 }
+        func pinch(_ req: [String: Any]) -> [String: Any] {
+            heard = []
+            return agent.tap(req)
+        }
+
+        // A cell of the grid: the grid's binding hears the spread in eight moves, then its one release, at the midpoint.
+        var reply = pinch(["id": 3, "pinch": 1.5])
+        XCTAssertNil(reply["error"], "\(reply)")
+        XCTAssertEqual(reply["tapped"] as? Int, 2)
+        XCTAssertEqual(reply["delivery"] as? String, "recognized")
+        XCTAssertEqual(heard.map(\.id), Array(repeating: 2, count: 9), "the innermost binding, not the page's")
+        XCTAssertEqual(heard.map(\.kind), Array(repeating: 67, count: 8) + [68])
+        XCTAssertEqual(heard.map(\.scale), (1...8).map { 1 + 0.0625 * Double($0) } + [1.5])
+        XCTAssertTrue(heard.allSatisfy { abs($0.x - 200) < 0.01 && abs($0.y - 150) < 0.01 }, "\(heard)")
+
+        // `at` is the midpoint from the target's top-left. A scale too small for `1 + (scale - 1)` arrives whole.
+        reply = pinch(["id": 2, "pinch": 1e-20, "at": [200.0, 20.0]])
+        XCTAssertNil(reply["error"], "\(reply)")
+        XCTAssertEqual(heard.suffix(2).map(\.scale), [1e-20, 1e-20])
+        XCTAssertTrue(heard.allSatisfy { abs($0.x - 200) < 0.01 && abs($0.y - 20) < 0.01 }, "\(heard)")
+        XCTAssertNotNil(pinch(["id": 2, "pinch": 2.0, "at": [200.0, 320.0]])["error"], "a point outside the target")
+
+        // Outside the grid the page's binding hears it, which binds the release alone. So it does about a binding
+        // too narrow to hold both fingers.
+        for target in [5, 8] {
+            reply = pinch(["id": target, "pinch": 2.0])
+            XCTAssertEqual(reply["tapped"] as? Int, 1, "\(reply)")
+            XCTAssertEqual(heard.map(\.id), [1])
+            XCTAssertEqual(heard.map(\.kind), [68])
+            XCTAssertEqual(heard.first?.scale, 2)
+        }
+
+        // A zoomable scroller zooms, and the binding around it hears the same pair.
+        reply = pinch(["id": 6, "pinch": 2.0])
+        XCTAssertEqual(reply["scrollZoom"] as? Double, 2, "\(reply)")
+        XCTAssertEqual(reply["tapped"] as? Int, 6)
+        XCTAssertEqual(heard.map(\.id), [1])
+
+        // A checkbox under the fingers keeps the pair from the grid around it, and the pinch presses nothing.
+        reply = pinch(["id": 4, "pinch": 2.0])
+        XCTAssertNotNil(reply["error"], "\(reply)")
+        XCTAssertTrue(heard.isEmpty)
+        XCTAssertEqual(checks, 0)
+
+        // A grid its own action disables, at its first move or its last, hears the release a cancelled pair
+        // ends on, at scale 1.
+        for (at, moves) in [(1.0625, 1), (1.5, 8)] {
+            disablesAt = at
+            _ = pinch(["id": 3, "pinch": 1.5])
+            XCTAssertEqual(heard.map(\.kind), Array(repeating: 67, count: moves) + [68])
+            XCTAssertEqual(heard.last?.scale, 1)
+            presenter.views[2]?.props.removeValue(forKey: "disabled")
+        }
+
+        // A disabled grid hears nothing; the enabled binding around it does.
+        disablesAt = nil
+        presenter.views[2]?.props["disabled"] = "true"
+        reply = pinch(["id": 3, "pinch": 1.5])
+        XCTAssertEqual(reply["tapped"] as? Int, 1, "\(reply)")
+        XCTAssertEqual(heard.map(\.id), [1])
+    }
+
     func testPinchLiftSuppressesStaggeredLiftFlingButAllowsMovingSurvivorOrThirdFinger() {
         let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
         scroll.contentSize = CGSize(width: 320, height: 2000)
@@ -417,22 +529,24 @@ final class PanReleaseIOSTests: XCTestCase {
             withExtendedLifetime(p) {}
         }
         let cx = window.bounds.midX, cy = window.bounds.midY
+        let display = [Double(window.screen.bounds.width), Double(window.screen.bounds.height)]
 
         // 1. Spread: span 100 -> 200 (~2x) reports pinch + one pinchrelease at pair midpoint, no post-pinch fling.
         XCTAssertEqual(try touch.ask([
             "op": "pinch",
             "screen": [try fixed(CGPoint(x: cx - 50, y: cy), in: window), try fixed(CGPoint(x: cx + 50, y: cy), in: window)],
             "screenTo": [try fixed(CGPoint(x: cx - 100, y: cy), in: window), try fixed(CGPoint(x: cx + 100, y: cy), in: window)],
-            "over": 0.25,
+            "over": 0.25, "display": display,
         ])["done"] as? Bool, true)
         waitFor("spread pinchrelease arrives", cap: 5) { events().contains { $0.0 == 68 } }
         let spreadMoves = events().filter { $0.0 == 67 }
         let spreadReleases = events().filter { $0.0 == 68 }
         XCTAssertGreaterThan(spreadMoves.count, 0)
         XCTAssertEqual(spreadReleases.count, 1)
-        XCTAssertEqual(spreadReleases[0].1, 2.0, accuracy: 0.15)
-        XCTAssertEqual(spreadReleases[0].2, Double(cx), accuracy: 15)
-        XCTAssertEqual(spreadReleases[0].3, Double(cy), accuracy: 15)
+        let spread = try XCTUnwrap(spreadReleases.first)
+        XCTAssertEqual(spread.1, 2.0, accuracy: 0.15)
+        XCTAssertEqual(spread.2, Double(cx), accuracy: 15)
+        XCTAssertEqual(spread.3, Double(cy), accuracy: 15)
         let offsetAfterSpread = scroll.contentOffset.y
         RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         XCTAssertFalse(scroll.isDecelerating, "pinch end must not start a scroll fling")
@@ -444,12 +558,12 @@ final class PanReleaseIOSTests: XCTestCase {
             "op": "pinch",
             "screen": [try fixed(CGPoint(x: cx - 100, y: cy), in: window), try fixed(CGPoint(x: cx + 100, y: cy), in: window)],
             "screenTo": [try fixed(CGPoint(x: cx - 50, y: cy), in: window), try fixed(CGPoint(x: cx + 50, y: cy), in: window)],
-            "over": 0.25,
+            "over": 0.25, "display": display,
         ])["done"] as? Bool, true)
         waitFor("squeeze pinchrelease arrives", cap: 5) { events().contains { $0.0 == 68 } }
         let squeezeReleases = events().filter { $0.0 == 68 }
         XCTAssertEqual(squeezeReleases.count, 1)
-        XCTAssertEqual(squeezeReleases[0].1, 0.5, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(squeezeReleases.first).1, 0.5, accuracy: 0.1)
 
         // 3. One-finger vertical drag still scrolls cleanly with zero pinch reports.
         clear()

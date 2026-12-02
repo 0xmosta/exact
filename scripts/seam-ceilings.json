@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 594,
+      "ceiling": 591,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -176,7 +176,6 @@
         "host/apple/Sources/ExactKit/IOS/AgentFlatIOS.swift: (view: UIView) -> String in (view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentFlatIOS.swift: s as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: !((cur as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: !((view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: (box as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: (sv as? ScrollView)?.scrollingNode ?? (sv.superview as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: (up as? NodeView",
@@ -190,8 +189,6 @@
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: hit as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: if (v as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: n as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: next as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: next as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: node as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: return [\"tapped\": Int((hit as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: return [\"tapped\": Int((hit as? NodeView",
@@ -618,7 +615,7 @@
       ]
     },
     "treeWalks": {
-      "ceiling": 582,
+      "ceiling": 581,
       "sites": [
         "host/apple/Sources/ExactCollections/Collection.swift: guard let parent = (node as? PlatformView)?.superview else { return nil }",
         "host/apple/Sources/ExactCollections/Collection.swift: parent = current.superview",
@@ -794,7 +791,6 @@
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: var up = hit.superview",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: while let cur = n, !((cur as? NodeView)?.handlers.contains(\"hover\") ?? false) { n = cur.superview }",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: while let u = up, !(u is NodeView) { up = u.superview }",
-        "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: while let view = next, !((view as? NodeView).map { presenter.drags.transformClip($0.id) != nil || $0.extras?.zoom != nil } ?? false) { next = view.superview }",
         "host/apple/Sources/ExactKit/IOS/AgentMotionIOS.swift: at = v.superview",
         "host/apple/Sources/ExactKit/IOS/AgentMotionIOS.swift: pending.append(contentsOf: v.subviews)",
         "host/apple/Sources/ExactKit/IOS/AgentNativeIOS.swift: for sub in v.subviews { visit(sub, d + 1, parent: v, owner: nextOwner) }",
@@ -888,7 +884,6 @@
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: ancestor = presenter?.eventParent(of: view) ?? view.superview",
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: ancestor = view.superview",
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: at = presenter?.listenerParent(of: view) ?? view.superview",
-        "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: at = view.superview",
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: for sub in view.subviews {",
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: guard let inner = at as? NodeView, inner.superview === section.container else { return nil }",
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: guard var row = at as? NodeView, row.superview === pop.container, row.props[\"popover\"] == nil else { return nil }",
@@ -898,6 +893,7 @@
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: stack.append(contentsOf: view.subviews)",
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: while let up = at.superview, up !== pop.container { at = up }",
         "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: while let up = at.superview, up !== section.container { at = up }",
+        "host/apple/Sources/ExactKit/IOS/MenusIOS.swift: while let view = at { if let box = view as? NodeView, let closed = closedState(box) { return closed }; at = view.superview }",
         "host/apple/Sources/ExactKit/IOS/MountRelayIOS.swift: view = presenter?.pointerParent(of: v) ?? v.superview",
         "host/apple/Sources/ExactKit/IOS/NativeFieldsIOS.swift: for sub in view.subviews where found.count < 2 && !sub.isHidden {",
         "host/apple/Sources/ExactKit/IOS/NodePoolIOS.swift: for case let card as NodeView in inner.scroll?.content?.subviews ?? []",

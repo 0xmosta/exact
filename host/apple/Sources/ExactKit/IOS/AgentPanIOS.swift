@@ -140,6 +140,43 @@ extension Agent {
         #endif
     }
 
+    /// The `pinch` or `pinchrelease` binding a pair of fingers about `point` (in `window`) reports to, as
+    /// `ReportingPinch` receives a real pair: the fingers start 40 points to either side, where the real pinch
+    /// puts them (`realPinch`, `touches.mjs`), and the binding is this session's innermost enabled one that
+    /// holds both, neither through a control. Nil where none hears that pair.
+    func reportingPinchBinding(about point: CGPoint, in window: UIWindow) -> NodeView? {
+        #if os(iOS)
+        let fingers = ([-40, 40] as [CGFloat]).compactMap { window.hitTest(CGPoint(x: point.x + $0, y: point.y), with: nil) }
+        guard fingers.count == 2 else { return nil }
+        return Agent.enclosing(fingers[0]).first { node in
+            node.extras?.reportingPinch != nil && presenter.views[node.id] === node && SwipeInput.allows(node)
+                && fingers.allSatisfy { $0.isDescendant(of: node) && ReportingPinch.allowsHit($0, on: node, in: presenter) }
+        }
+        #else
+        return nil // tvOS touches no node (PointerIOS.swift)
+        #endif
+    }
+
+    /// The agent's `tap … pinch <scale>` to `binding` (LLP 1057.001 §4.1, §5): the spread in eight moves, then
+    /// its one release, about `point` (a window point). Each is sent to the node as it then stands: nothing more
+    /// once it is gone or its view is another node's, and once it is disabled the release at scale 1 that a
+    /// cancelled pair ends on, as `ReportingPinch` sends it.
+    func reportRecognizedPinch(_ binding: NodeView, scale: Double, about point: CGPoint) {
+        #if os(iOS)
+        let held = HeldNode(binding)
+        for step in 1...9 {
+            guard let node = held.live(in: presenter) else { return }
+            let at = presenter.client(point), x = Double(at.x), y = Double(at.y)
+            guard SwipeInput.allows(node) else {
+                if step > 1 { presenter.pinch(node, ended: true, scale: 1, x: x, y: y, cancelled: true) }
+                return
+            }
+            // From the eighth move on, the scale itself, which `1 + (scale - 1)` rounds away when it is tiny.
+            presenter.pinch(node, ended: step == 9, scale: step < 8 ? 1 + (scale - 1) * (Double(step) / 8) : scale, x: x, y: y)
+        }
+        #endif
+    }
+
     /// Native projections activate without traversing the ordinary press path.
     /// Their pointer observers still hear the contact before the control acts.
     func nativePointer(_ node: NodeView, request: [String: Any], at point: CGPoint? = nil) -> Bool {

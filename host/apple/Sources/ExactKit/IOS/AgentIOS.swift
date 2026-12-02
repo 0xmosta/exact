@@ -562,7 +562,7 @@ extension Agent {
                 presenter.hoverInline(run.handlers.contains("hover") ? id : nil)
                 return ["tapped": Int(id), "hover": true]
             }
-            if req["contextmenu"] == nil, req["dblclick"] == nil,
+            if req["contextmenu"] == nil, req["dblclick"] == nil, req["pinch"] == nil,
                node.activateInline(id, at: tapPoint(req, node: node).map(windowPoint)) {
                 return delivered(["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"], node)
             }
@@ -591,19 +591,18 @@ extension Agent {
             } ?? tapLanding(req, node: node)
             presenter.menus.agentTap(node, landing: landing)
         }
-        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil,
+        // A host activation is a press's: a wheel, a hover, a long press, a double tap or a pinch makes none.
+        let pressing = ["wheel", "hover", "contextmenu", "dblclick", "pinch"].allSatisfy { req[$0] == nil }
+        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)], pressing,
            let activated = presenter.menus.activate(node) {
             return activated ? delivered(["tapped": id, "delivery": "host-activation", "native": "confirmation"], node)
                 : ["error": "confirmation #\(id) is unavailable, transitioning, or its source is no longer active; `clock settle` first waits out a push or sheet still moving"]
         }
-        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil,
+        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)], pressing,
            let reply = presenter.groupedLists?.activate(node, before: { nativePointer(node, request: req, at: $0) }) {
             return delivered(reply, node)
         }
-        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil,
+        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)], pressing,
            tapHitsControl(node, request: req),
            let activated = presenter.controls.activate(node, before: { nativePointer(node, request: req, at: $0) }) {
             if var unsupported = presenter.controls.family.unopened(node) {
@@ -618,19 +617,16 @@ extension Agent {
            let why = drawnCovered(node, request: req) {
             return ["error": "tap #\(id): \(why)"]
         }
-        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil,
+        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)], pressing,
            let activated = presenter.segments.activate(node, before: { nativePointer(node, request: req, at: $0) }) {
             return activated ? delivered(["tapped": id, "delivery": "host-activation", "native": "segmented-control"], node)
                 : ["error": "native segment #\(id) is unavailable"]
         }
-        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil,
+        if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)], pressing,
            let reply = presenter.navigation.activateChrome(node, before: { nativePointer(node, request: req, at: $0) }) {
             return delivered(reply, node)
         }
-        if let id = req["id"] as? Int, presenter.swipeActions.ownsAction(UInt32(id)),
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil {
+        if let id = req["id"] as? Int, presenter.swipeActions.ownsAction(UInt32(id)), pressing {
             guard let button = presenter.swipeActions.actionView(UInt32(id)), let window = button.window,
                   let source = presenter.views[UInt32(id)], !source.disabled else {
                 // Not revealed: the action as assistive technology performs
@@ -672,8 +668,8 @@ extension Agent {
             // the span's), not at its paragraph's middle.
             if ["at", "x", "y"].allSatisfy({ req[$0] == nil }), (req["id"] as? Int).map({ presenter.inlineText(UInt32($0)) != nil }) == true,
                let q = tapPoint(req, node: v) { b = CGRect(origin: q, size: .zero) }
-            // A long press or a double tap at a point too: where its word is (LLP 1115.000 D11.6).
-            if req["x"] != nil || req["y"] != nil || req["at"] != nil && (plain || req["contextmenu"] as? Bool == true || req["dblclick"] as? Bool == true) {
+            // A long press or a double tap at a point too: where its word is (LLP 1115.000 D11.6). A pinch's is its midpoint.
+            if req["x"] != nil || req["y"] != nil || req["at"] != nil && (plain || req["contextmenu"] as? Bool == true || req["dblclick"] as? Bool == true || req["pinch"] != nil) {
                 if req["at"] != nil {
                     guard let at = req["at"] as? [Double], at.count == 2, at.allSatisfy(\.isFinite) else { return (b, ["error": "tap at needs two finite numbers"]) }
                 }
@@ -783,20 +779,26 @@ extension Agent {
             return ["error": "no \(event) handler at view \(v.id)"]
         }
         if let scale = req["pinch"] as? Double {
-            // UIKit synthesizes no pinch: the recognized scale (LLP 1057.001 §5).
-            var next: UIView? = v
-            while let view = next, !((view as? NodeView).map { presenter.drags.transformClip($0.id) != nil || $0.extras?.zoom != nil } ?? false) { next = view.superview }
-            if let port = next as? NodeView, port.extras?.zoom != nil {
-                let focal = (req["at"] as? [Double]).flatMap { $0.count == 2 ? v.convert(CGPoint(x: $0[0], y: $0[1]), to: nil) : nil } ?? p
-                return delivered(port.recognizedZoomPinch(scale, focal: focal).merging(["at": at]) { a, _ in a }, hit)
+            // UIKit synthesizes no pinch: the recognized scale (LLP 1057.001 §5). The zoom or the photo binding from
+            // the target up takes it, and the binding a pair of fingers about the point reports to, chosen before
+            // either acts, hears it: a real pair reaches both.
+            guard scale.isFinite, scale > 0 else { return ["error": "pinch: expected a positive finite scale"] }
+            let taker = Agent.enclosing(v).first { presenter.drags.transformClip($0.id) != nil || $0.extras?.zoom != nil }
+            let binding = reportingPinchBinding(about: p, in: win)
+            var made: [String: Any]?
+            if let port = taker, port.extras?.zoom != nil {
+                made = port.recognizedZoomPinch(scale, focal: p).merging(["at": at]) { a, _ in a }
+            } else if let handle = taker, let clip = presenter.drags.transformClip(handle.id).flatMap({ presenter.views[$0] }) {
+                let point = clip.convert(p, from: nil)
+                let refusal = DragLink.installed?.recognizedPinch(handle, scale: scale, focal: CGPoint(x: point.x - clip.bounds.midX, y: point.y - clip.bounds.midY))
+                made = refusal.map { ["error": $0] } ?? ["tapped": Int(handle.id), "pinch": scale, "at": at, "delivery": "recognized"]
             }
-            guard let handle = next as? NodeView, let clipID = presenter.drags.transformClip(handle.id), let clip = presenter.views[clipID] else {
-                return ["error": "no photo binding (transformDragFor) at view \(v.id)"]
+            if let made, made["error"] != nil { return made } // a zoom or a photo binding that refuses: nothing is reported
+            guard let reply = made ?? binding.map({ ["tapped": Int($0.id), "pinch": scale, "at": at, "delivery": "recognized"] }) else {
+                return ["error": "nothing at view \(v.id) hears a pinch: no zoomable scroll and no photo binding (transformDragFor) from it up, and no enabled `pinch` or `pinchrelease` binding takes both fingers, 40 points to either side of the pinch's midpoint and neither on a control"]
             }
-            let offset = (req["at"] as? [Double]).map { CGPoint(x: $0[0], y: $0[1]) } ?? CGPoint(x: handle.bounds.midX, y: handle.bounds.midY)
-            let point = handle.convert(offset, to: clip)
-            if let error = DragLink.installed?.recognizedPinch(handle, scale: scale, focal: CGPoint(x: point.x - clip.bounds.midX, y: point.y - clip.bounds.midY)) { return ["error": error] }
-            return delivered(["tapped": Int(handle.id), "pinch": scale, "at": at, "delivery": "recognized"], hit)
+            if let binding { reportRecognizedPinch(binding, scale: scale, about: p) }
+            return delivered(reply, hit)
         }
         if req["hover"] as? Bool == true {
             // The pointer onto the target: the node with a hover handler at
