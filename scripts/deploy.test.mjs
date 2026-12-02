@@ -1433,7 +1433,7 @@ test.each(['new', 'missing receipt', 'authenticated', 'interrupted repair'])('de
     loadSigner: () => signer, namesNative: () => true,
     bake: () => root, bakeJs: () => root, readBundle: () => bundle, readBuilds: () => [{ ...build, compat: { ...build.compat, inputs: { ...build.compat.inputs, platform: 'web' } } }],
     buildFor: () => { calls.push('native bake'); return build; },
-    holdBundles() {}, rustPackage: () => false, resolve, sealedSourceEnv: (_, env) => env,
+    holdBundles() {}, rustPackage: () => false, resolve, sealedSourceEnv: (_, env) => env, writeAppleBatchReader() {},
     streams, streamCandidates: async (_, __, found) => found.map(() => ({ row: stream, build, bundle })),
     classify, streamBundle, publishStream,
     refuse: message => { throw Error(message); },

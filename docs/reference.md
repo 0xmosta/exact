@@ -2565,14 +2565,13 @@ lacks: `bun <exact2>/scripts/exact.mjs setup --check` names what is missing,
 and `--platform <p>`, repeated, publishes only the platforms named.
 
 `deploy` publishes the commit at `HEAD` of the app's repository and refuses
-when the files it reads differ from that commit. `--dirty` publishes the
-working tree instead, uncommitted edits and files git ignores included; the
-table is marked `(DIRTY)` and lists them. An app outside the Exact checkout
-is refused without `--dirty` even when committed, because ignored files count
-as source: the `.exact/` its builds write, and generated files in the Exact
-checkout. So commit, pass `--dirty`, and read the list. An app's first build
-for a platform edits `app.json`: commit after it. `push` always publishes the
-working tree.
+when the files it reads differ from that commit. Files git ignores count as
+source too, with two exceptions: the workspace Exact generates for the app
+under `.exact/`, which the snapshot builds again, and what Exact records of
+its own runs (`app.contract.d.ts`, its logs under `.exact/`). `--dirty`
+publishes the working tree instead; the table is marked `(DIRTY)` and lists
+what differs. An app's first build for a platform edits `app.json`: commit
+after it. `push` always publishes the working tree.
 
 When the non-base language tables together reach 4 KiB gzipped, the JS web root
 includes a content-named file for each of them. A static host serves

@@ -4,11 +4,12 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { DirectoryOrigin, sha256 } from './origin.mjs';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep, toNamespacedPath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertCapturedContractSources, assertCapturedPackageDependencies, bake, buildFor, canonicalBytes, classify, classifyArtifacts, cohortReceipt, contractCompiler, copyBake, disposeSnapshot, installedContractPackage, materializeSnapshot, namesNative, nativePlatforms, publishRoot, snapshotOf, sourcePaths, unrelocatableContractDependency } from './deploy.mjs';
+import { BESIDE_APP_MARKER } from './app-shells.mjs';
 import { unitDepInfo } from './cargo-dep-info.mjs';
 import { streamHead } from './publisher.mjs';
 import { bakeOutput, bakeTarget, buildBake } from './app.mjs';
@@ -699,6 +700,140 @@ test('Android build products leave Git and deploy clean while host source edits 
   }
 }, 30_000);
 
+function deployAppFixture(prefix) {
+  const root = mkdtempSync(join(fixture, prefix));
+  const exact = join(root, 'exact'), dir = join(root, 'app');
+  const compiler = contractCompiler(compilerRoot('fn main() { print!(r#"{{"packages":[],"sources":[],"consulted":[],"errors":[]}}"#); }\n'));
+  const write = (repo, name, text = 'generated') => {
+    const path = join(repo, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+  const git = (repo, ...args) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(0);
+  };
+  const commit = (repo) => {
+    git(repo, 'add', '-A');
+    git(repo, '-c', 'user.name=Exact Test', '-c', 'user.email=exact@example.invalid', 'commit', '-qm', 'fixture');
+  };
+  write(dir, '.gitignore', '/.exact/\n/app.contract.d.ts\n/rust-toolchain.toml\n/.cargo/\n');
+  write(dir, 'app.contract', 'app Test\n');
+  write(exact, '.gitignore', '/apps/*/.exact/\n/apps/*/app.contract.d.ts\n/host/apple/Sources/ExactCore/GeneratedBatch.swift\n/semantics/.lake/\n');
+  write(exact, 'apps/other/app.contract', 'app Other\n');
+  for (const repo of [dir, exact]) git(repo, 'init', '-q');
+  const app = { name: 'test', dir, workspace: dir, manifest: {} };
+  return { root, exact, app, compiler, write, git, commit };
+}
+
+test('a deploy snapshot omits the app\'s generated workspace and Exact\'s run records, and refuses every other ignored file', () => {
+  const { root, exact, app, compiler, write, git, commit } = deployAppFixture('app-outputs-');
+  const { dir } = app;
+  app.generated = true;
+  app.workspace = join(dir, '.exact/shells');
+  write(exact, 'scripts/app-shells.mjs', 'export function settleShells() {}\n');
+  commit(dir);
+  commit(exact);
+  const appOutputs = ['.exact/shells/Cargo.toml', '.exact/shells/.stamp.json', '.exact/shells/src/lib.rs',
+    '.exact/gpu/Cargo.toml', '.exact/commands.jsonl', '.exact/runs.jsonl',
+    '.exact/verify/a.png', '.exact/warnings-web.txt', '.exact/ios-build.log', '.exact/web-js-loop.json.lock',
+    '.exact/typescript-inputs.json', 'app.contract.d.ts'];
+  const marked = ['rust-toolchain.toml', '.cargo/config.toml'];
+  const exactOutputs = ['apps/other/.exact/runs.jsonl', 'apps/other/app.contract.d.ts',
+    'host/apple/Sources/ExactCore/GeneratedBatch.swift', 'semantics/.lake/build/ir/Eval.c'];
+  // The snapshot asks Cargo for the live workspace's local dependencies, so it and the Cargo files beside it are real.
+  const toolchain = readFileSync(new URL('../rust-toolchain.toml', import.meta.url), 'utf8'), offline = '[net]\noffline = true\n';
+  for (const path of appOutputs) write(dir, path, path.endsWith('.rs') ? '' : '[workspace]\n[package]\nname = "shell"\nversion = "0.1.0"\nedition = "2021"\n');
+  for (const path of marked) write(dir, path, BESIDE_APP_MARKER + (path === 'rust-toolchain.toml' ? toolchain : offline));
+  for (const path of exactOutputs) write(exact, path);
+
+  const snapshot = snapshotOf(app, { compiler }, exact);
+  try {
+    expect(snapshot.dirty).toBe(false);
+    expect(snapshot.changes).toEqual([]);
+    const captured = materializeSnapshot(snapshot, join(root, 'run'), app);
+    // The stand-in generator writes nothing, so nothing of the live workspace is in the capture.
+    for (const path of [...appOutputs, ...marked]) expect(existsSync(join(captured.app.dir, path))).toBe(false);
+    for (const path of exactOutputs) expect(existsSync(join(captured.exactRoot, path))).toBe(false);
+  } finally { disposeSnapshot(snapshot); }
+
+  // Authored Cargo files, a bake's inputs, a name no writer uses, a package's workspace, and another app's workspace.
+  const inputs = ['.cargo/config.toml', '.exact/backend-origin', '.exact/customer-prebuild.json', '.exact/metal/a.metal',
+    '.exact/package-gpu/sky/Cargo.toml', '.exact/source.txt', 'rust-toolchain.toml'];
+  for (const path of inputs) write(dir, path, path === 'rust-toolchain.toml' ? toolchain : offline);
+  write(exact, 'apps/other/.exact/shells/Cargo.toml');
+  expect(() => snapshotOf(app, { compiler }, exact)).toThrow(new RegExp(['the source repositories this bake reads have',
+    ...inputs.map(path => `app A  ${path}\n`), 'exact2 A  apps/other/.exact/shells/Cargo.toml\n']
+    .map(text => text.replace(/[.\\/]/g, '\\$&')).join('[\\s\\S]*')));
+  // A file under an output root is refused while the index tracks it, and while only HEAD does.
+  const tracked = /tracked source \.exact\/shells\/Cargo\.toml lies beneath an inferred output root/;
+  git(dir, 'add', '--force', '.exact/shells/Cargo.toml');
+  expect(() => snapshotOf(app, { compiler, dirty: true }, exact)).toThrow(tracked);
+  git(dir, '-c', 'user.name=Exact Test', '-c', 'user.email=exact@example.invalid', 'commit', '-qm', 'a tracked output');
+  git(dir, 'rm', '-q', '--cached', '.exact/shells/Cargo.toml');
+  expect(() => snapshotOf(app, { compiler, dirty: true }, exact)).toThrow(tracked);
+}, 30_000);
+
+test('the captured checkout writes the app\'s workspaces again before their Cargo closure is checked', () => {
+  const { root, exact, app, compiler, write, commit } = deployAppFixture('captured-workspace-');
+  const { dir } = app;
+  app.generated = true;
+  app.workspace = join(dir, '.exact/shells');
+  const crate = name => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n`;
+  const workspace = '[workspace]\nmembers = ["member"]\nresolver = "2"\n';
+  write(dir, 'dependency/Cargo.toml', crate('dependency'));
+  write(dir, 'dependency/src/lib.rs', '');
+  commit(dir);
+  pinned(exact);
+  // The stand-in generator writes each workspace with one member, which depends on a crate at the paths given.
+  const generator = paths => `
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+export function settleShells(dir) {
+  for (const [name, dependency] of Object.entries(${JSON.stringify(paths)})) {
+    const write = (file, text) => {
+      const path = resolve(dir, '.exact', name, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+    };
+    write('Cargo.toml', ${JSON.stringify(workspace)});
+    write('member/Cargo.toml', ${JSON.stringify(crate('member'))} + '[dependencies]\\ndependency = { path = ' + JSON.stringify(dependency) + ' }\\n');
+    write('member/src/lib.rs', '');
+    write('.cargo/config.toml', '[net]\\noffline = true\\n');
+    copyFileSync(new URL('../rust-toolchain.toml', import.meta.url), resolve(dir, '.exact', name, 'rust-toolchain.toml'));
+  }
+}
+`;
+  const inside = '../../../dependency', live = join(dir, 'dependency');
+  for (const paths of [{ shells: live, gpu: inside }, { shells: inside, gpu: live }]) {
+    write(exact, 'scripts/app-shells.mjs', generator(paths));
+    commit(exact);
+    const escaping = snapshotOf(app, { compiler }, exact);
+    try {
+      // The capture's generator runs, not the live checkout's.
+      write(exact, 'scripts/app-shells.mjs', generator({ shells: inside, gpu: inside }));
+      expect(() => materializeSnapshot(escaping, join(root, `run-${Object.keys(paths).find(name => paths[name] === live)}`), app))
+        .toThrow('resolves outside the captured source root');
+    } finally { disposeSnapshot(escaping); }
+  }
+
+  commit(exact);
+  // At a stable path, a file written with the live workspace's bytes keeps the live file's time.
+  const old = new Date('2020-01-01T00:00:00Z');
+  write(dir, '.exact/shells/Cargo.toml', workspace);
+  write(dir, '.exact/shells/member/Cargo.toml', crate('member'));
+  write(dir, '.exact/shells/member/src/lib.rs', '');
+  write(dir, '.exact/shells/rust-toolchain.toml', readFileSync(new URL('../rust-toolchain.toml', import.meta.url), 'utf8'));
+  for (const file of ['Cargo.toml', 'member/Cargo.toml']) utimesSync(join(dir, '.exact/shells', file), old, old);
+  const closed = snapshotOf(app, { compiler, captureRoot: join(root, 'capture') }, exact);
+  try {
+    const captured = materializeSnapshot(closed, join(root, 'run-closed'), app);
+    for (const name of ['shells', 'gpu']) expect(readFileSync(join(captured.app.dir, '.exact', name, 'Cargo.toml'), 'utf8')).toBe(workspace);
+    expect(statSync(join(captured.app.dir, '.exact/shells/Cargo.toml')).mtime).toEqual(old);
+    expect(statSync(join(captured.app.dir, '.exact/shells/member/Cargo.toml')).mtime).not.toEqual(old);
+  } finally { disposeSnapshot(closed); }
+}, 30_000);
+
 test('Cargo manifests and JVM crash reports do not grow deployment Git arguments', () => {
   const repo = mkdtempSync(join(fixture, 'many-manifests-'));
   const app = { dir: repo, workspace: repo, manifest: {} };
@@ -713,6 +848,13 @@ test('Cargo manifests and JVM crash reports do not grow deployment Git arguments
     const crate = join(repo, 'vendor/crates', `standalone-installer-${index}`);
     mkdirSync(crate, { recursive: true });
     writeFileSync(join(crate, 'Cargo.toml'), '[workspace]\n');
+  }
+  writeFileSync(join(repo, '.gitignore'), '.exact/\n');
+  for (let index = 0; index < 165; index++) {
+    const dir = join(repo, 'apps', `app-${index}`);
+    mkdirSync(join(dir, '.exact'), { recursive: true });
+    writeFileSync(join(dir, 'app.contract'), 'app Test\n');
+    writeFileSync(join(dir, '.exact/commands.jsonl'), '{}\n');
   }
   git('add', '-A');
   const after = argv(sourcePaths(repo, app, repo).pathspec);

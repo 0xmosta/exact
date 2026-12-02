@@ -1483,8 +1483,8 @@ async function fixtureRun(app, use, run, key) {
       if (result.status !== 0) throw new Error(`diagnostic git ${args[0]}: ${result.stderr || result.error?.message}`);
       return result.stdout;
     };
-    // The capture's installed node_modules is an output, as in the live checkout.
-    const installed = [...new Set([fixture.exactRoot, fixture.app.workspace])].map((root) => `:(exclude)${relative(fixture.sourceRoot, resolve(root, 'node_modules'))}`);
+    // The capture's installed node_modules and the workspace generated in it are outputs, as in the live checkout.
+    const installed = [...[...new Set([fixture.exactRoot, fixture.app.workspace, fixture.app.dir])].map((root) => resolve(root, 'node_modules')), ...fixture.generated].map((path) => `:(exclude)${relative(fixture.sourceRoot, path)}`);
     for (const args of [['init', '-q', '-b', 'main'], ['add', '-f', '-A', '--', '.', ...installed], ['commit', '-qm', 'Captured diagnostic source']]) git(args);
     const manifest = readManifest(fixture.app.dir, app.name);
     return await use({ ...fixture, run, env, git, snapshot, app: { ...app, ...fixture.app,

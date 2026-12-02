@@ -318,7 +318,7 @@ test.each(['without release record', 'with release record'])('a healthy older iO
       bake: () => root, bakeJs: () => root, readBundle: () => bundle,
       readBuilds: () => [{ ...currentBuild, compat: { ...currentBuild.compat, inputs: { ...currentBuild.compat.inputs, platform: 'web' } } }],
       buildFor: () => { calls.push('native bake'); return currentBuild; },
-      holdBundles() {}, rustPackage: () => false, resolve, sealedSourceEnv: (_, env) => env,
+      holdBundles() {}, rustPackage: () => false, resolve, sealedSourceEnv: (_, env) => env, writeAppleBatchReader() {},
       streams,
       streamCandidates: async (_, __, found) => found.map(entry => ({
         row: { kind: 'stream', platform: entry.platform, ...entry.stream, action: 'bundle', receipt: entry.cohort },

@@ -45,13 +45,13 @@ Contract, assets and `app.ts`. A new grant or native code needs a new binary
    deploy a snapshot:
 
    ```sh
-   bun exact.mjs deploy --dirty --origin ../origin
-   bun exact.mjs deploy --dirty --origin ../origin --yes
+   bun exact.mjs deploy --origin ../origin
+   bun exact.mjs deploy --origin ../origin --yes
    ```
 
-   `--dirty` includes working-tree edits and is required for apps outside
-   the checkout. On Apple and Linux, `deploy` starts a new stream from an
-   analysis bake for a subsequent release build.
+   `deploy` publishes the commit at `HEAD`, so commit the edit first.
+   `--dirty` publishes the working tree. On Apple and Linux, `deploy` starts
+   a new stream from an analysis bake for a subsequent release build.
 6. **Offer it.** `staged` is true while a downloaded update waits:
 
 ```contract
