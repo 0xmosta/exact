@@ -170,6 +170,46 @@ pub fn work_dir() -> PathBuf {
     target.join("difftest")
 }
 
+/// How many threads or processes a phase runs side by side: `DIFFTEST_JOBS`,
+/// default half the cores.
+pub(crate) fn jobs() -> usize {
+    std::env::var("DIFFTEST_JOBS")
+        .ok()
+        .and_then(|j| j.parse::<usize>().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(1)))
+}
+
+/// `f` of each index below `count`, on at most `jobs` threads; the results
+/// in index order, whichever thread made each.
+pub(crate) fn side_by_side<R: Send>(
+    count: usize,
+    jobs: usize,
+    f: impl Fn(usize) -> R + Sync,
+) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<std::sync::Mutex<Option<R>>> =
+        (0..count).map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.clamp(1, count.max(1)) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if i >= count {
+                    break;
+                }
+                *results[i].lock().expect("result slot") = Some(f(i));
+            });
+        }
+    });
+    results
+        .into_iter()
+        .map(|r| {
+            r.into_inner()
+                .expect("result slot")
+                .expect("every index ran")
+        })
+        .collect()
+}
+
 /// Run `cases` on both sides, `batch` cases per Lean process, the Lean
 /// processes side by side (`DIFFTEST_JOBS`, default half the cores).
 pub fn check(cases: Vec<Case>, batch: usize, tag: &str) -> Result<Vec<Outcome>, String> {

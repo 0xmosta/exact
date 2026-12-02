@@ -539,9 +539,11 @@ The driver needs the repository's pinned Bun and installed dependencies; it
 downloads nothing. A build or driver failure fails verification and is named in
 the receipt.
 
-`difftest/js/drive.mjs` is the headless driver. Each case's program is
-compiled by `exact-web-js` (the build's compiler), bundled with the runtime
-and run under Bun in a fresh VM context over the render DOM
+`difftest/js/drive.mjs` is the headless driver. Each distinct program is
+compiled once by `exact-web-js` (the build's compiler) and bundled with the
+runtime, before any case runs (`drive.mjs --prepare`); `verify` compiles the
+app once. Each case runs its program's bundle under Bun in a fresh VM context
+over the render DOM
 (`host/web-js/dom.js`) given event listeners, the clock the driver's
 (`advance`, as under the agent). It boots with the agent URL, so navigation
 tabs use the live runtime's deferred construction. It omits virtualized

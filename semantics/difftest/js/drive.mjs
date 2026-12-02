@@ -1,18 +1,23 @@
 // The web JS target's half of a differential run (`difftest --js`): each
-// case's program compiled by `exact-web-js` (host/web-js, LLP 1071), the
-// module bundled with its runtime and run headless under Bun, in a fresh VM
-// context per case over the render DOM (host/web-js/dom.js) given event
+// program compiled once by `exact-web-js` (host/web-js, LLP 1071) and its
+// module bundled with its runtime; each case run headless under Bun, in a
+// fresh VM context over the render DOM (host/web-js/dom.js) given event
 // listeners, its data sources answered synchronously from the runner's
 // oracle transcript, and its state printed as `Contract.Observe` prints it
 // (semantics/Contract/Observe.lean).
 //
+//   bun semantics/difftest/js/drive.mjs --prepare <programs.json>
 //   bun semantics/difftest/js/drive.mjs <batch.json>
 //
-// The batch: { compiler, work, cases: [{ file, events, hostSources: [name…], launchAnswers?: [name…],
-// answers: [[revision, source, [arg…], answer]…], facts: {resource: value} }] }, every
-// number as {"$": "<16 hex digits of IEEE bits>"}. Prints one JSON line per
-// case: {lines} (the observation), {outside} (exact-web-js refused the
-// program: outside the JS target) or {error} (the driver failed).
+// `--prepare` takes { compiler, work, files: [file…] }, lays out the runtime
+// under `work` and prints one JSON line per file: {file, bundle, css} (the
+// bundle and sheet it wrote under `work`), {file, outside} (exact-web-js
+// refused the program: outside the JS target) or {file, error} (the driver
+// failed). A batch compiles nothing: { programs: [those lines…], cases:
+// [{ file, events, hostSources: [name…], launchAnswers?: [name…], answers:
+// [[revision, source, [arg…], answer]…], facts: {resource: value} }] }, every
+// number as {"$": "<16 hex digits of IEEE bits>"}. It prints one JSON line
+// per case: {lines} (the observation), or its program's {outside} or {error}.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
@@ -514,18 +519,38 @@ async function drive(code, c, hostSources, css = '') {
 }
 
 const quiet = process.env.DIFFTEST_JS_DEBUG ? console : { ...console, error() {}, warn() {} };
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === '--prepare') {
+  const { compiler, work, files } = JSON.parse(readFileSync(process.argv[3], 'utf8'));
+  const dir = resolve(work, 'runtime');
+  await runtime(dir);
+  for (const [i, file] of files.entries()) {
+    let result;
+    try {
+      const b = await build(compiler, dir, file);
+      if (b.outside !== undefined) result = b;
+      else {
+        result = { bundle: resolve(work, `${i}.js`), css: resolve(work, `${i}.css`) };
+        writeFileSync(result.bundle, b.code);
+        writeFileSync(result.css, b.css);
+      }
+    } catch (e) { result = { error: String(e?.stack ?? e) }; }
+    process.stdout.write(JSON.stringify({ file, ...result }) + '\n');
+  }
+} else if (import.meta.main) {
   // A loaded piece the drive does not carry (the Markdown wasm, a fetch)
   // fails after its case: never the process.
   process.on('unhandledRejection', () => {});
   installDOM();
   const batch = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-  await runtime(batch.work);
+  const programs = new Map(batch.programs.map(p => [p.file, p]));
+  // A program's bundle and sheet, read at its first case.
+  const loaded = p => p.loaded ??= { code: readFileSync(p.bundle, 'utf8'), css: readFileSync(p.css, 'utf8') };
   for (const c of batch.cases) {
     let result;
     try {
-      const b = await build(batch.compiler, batch.work, c.file);
-      result = b.outside !== undefined ? b : await drive(b.code, c, c.hostSources, b.css);
+      const p = programs.get(c.file);
+      if (p.bundle === undefined) result = p.outside !== undefined ? { outside: p.outside } : { error: p.error };
+      else result = await drive(loaded(p).code, c, c.hostSources, loaded(p).css);
     } catch (e) { result = { error: String(e?.stack ?? e) }; }
     process.stdout.write(JSON.stringify(result) + '\n');
   }
