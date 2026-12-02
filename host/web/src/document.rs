@@ -914,14 +914,24 @@ impl<S: Source> Walk<'_, '_, S> {
                     let drawn = props.get("data-symbol-path").is_some_and(|d| !d.is_empty())
                         && !value.starts_with("symbol:icon||");
                     let size = f64::from(font) * if drawn { symbol_scale() } else { 1.0 };
-                    // A path-only template's box in doubles, as `symbolSize` computes it.
+                    // A path-only template's box, as `symbolSize` computes it.
                     let (width, height) = value
                         .strip_prefix("symbol:")
                         .and_then(exact_kernel::Icon::parse)
                         .filter(|icon| icon.template_size(1.0).is_some())
                         .map_or((size, size), |icon| {
-                            let [_, _, w, h] =
-                                exact_kernel::object::view_box(icon.view_box).map(f64::from);
+                            // The sides as written, in doubles as `symbolBox` reads them.
+                            let [_, _, w, h] = exact_kernel::object::view_box(icon.view_box);
+                            let mut sides = icon
+                                .view_box
+                                .split(|c: char| c == ',' || c.is_ascii_whitespace())
+                                .filter(|s| !s.is_empty())
+                                .skip(2)
+                                .map(|s| s.parse::<f64>().unwrap_or(f64::NAN));
+                            let (w, h) = match (sides.next(), sides.next()) {
+                                (Some(x), Some(y)) if (x as f32, y as f32) == (w, h) => (x, y),
+                                _ => (f64::from(w), f64::from(h)),
+                            };
                             (size * (w / w.max(h)), size * (h / w.max(h)))
                         });
                     // To the thousandth of a pixel, as `symbolPlaceholder` spells a side
