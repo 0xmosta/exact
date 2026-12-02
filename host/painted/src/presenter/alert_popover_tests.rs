@@ -1,5 +1,6 @@
 //! A non-modal popover follows HTML: opening it leaves the focus where it
-//! was unless something inside it autofocuses, and the page stays live: a
+//! was unless something inside it autofocuses or it is a `dialog`, which
+//! runs the dialog focusing steps, and the page stays live: a
 //! press outside an auto popover closes it and reaches what it lands on, a
 //! press on its invoker closes it, and a manual popover stays open. Modal
 //! dialogs and alerts keep the inert page and move the focus in. (`role="dialog"`
@@ -983,9 +984,10 @@ component App
     assert_eq!(actual, expected);
 }
 
-/// The dialog focusing steps of a `dialog` popover choose the first stop
-/// in its own order, wherever the page's focus was: on a button, or on an
-/// inline control that is no stop.
+/// The dialog focusing steps of a `dialog` popover choose its first stop
+/// in tree order, whatever its `tabindex` (HTML's focus delegate), wherever
+/// the page's focus was: on a button, on an inline control that is no stop,
+/// or on a tab, which its tablist keeps as its stop.
 #[test]
 fn a_dialog_popover_shown_from_a_focused_page_control_focuses_its_first_stop() {
     let source = r#"component App
@@ -995,23 +997,130 @@ fn a_dialog_popover_shown_from_a_focused_page_control_focuses_its_first_stop() {
     column width="100%" height="100%"
       button "Edit" testId="edit" press=edit height=30
       dialog id="box" popover="auto" width=200
-        button "Later" testId="later" height=30
-        button "Sooner" testId="sooner" tabindex=1 height=30
+        button "First" testId="first" height=30
+        button "Indexed" testId="indexed" tabindex=1 height=30
 "#;
+    let edit = "      button \"Edit\" testId=\"edit\" press=edit height=30\n";
     let inline = source.replace(
-        "      button \"Edit\" testId=\"edit\" press=edit height=30\n",
+        edit,
         "      text\n        text \"Edit\" testId=\"edit\" tabindex=-1 press=edit\n",
     );
-    assert_ne!(inline, source);
+    let tab = source.replace(
+        edit,
+        "      row role=\"tablist\" aria-label=\"Views\"\n        button \"Edit\" role=\"tab\" testId=\"edit\" press=edit height=30\n",
+    );
+    assert!(inline != source && tab != source);
     let mut actual = Vec::new();
     let mut expected = Vec::new();
-    for source in [source, &inline] {
+    for source in [source, &inline, &tab] {
         let mut p = boot(source);
         assert_eq!(p.set_focus(Some(id(&p, "edit")), 0.), None);
         tap(&mut p, "edit");
         assert!(!p.alerts.is_empty());
         actual.push(p.focus());
-        expected.push(Some(id(&p, "sooner")));
+        expected.push(Some(id(&p, "first")));
+    }
+    assert_eq!(actual, expected);
+}
+
+/// A fragment's starting point is no part of the dialog focusing steps: the
+/// dialog's first stop takes the focus, though the fragment's target lies
+/// after it.
+#[test]
+fn a_dialog_popover_shown_after_a_fragment_focuses_its_first_stop() {
+    let source = r##"routes nav
+  home "/"
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  action back
+    nav = back(nav)
+  action edit
+    showPopover("box")
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          link href="#end" testId="link"
+            text "End"
+          button "Edit" press=edit aria-keyshortcuts="Alt+E" height=30
+          dialog id="box" popover="auto" width=200
+            button "First" testId="first" height=30
+            box id="end" testId="end" height=30
+            button "Second" testId="second" height=30
+"##;
+    let mut p = boot(source);
+    tap(&mut p, "link");
+    p.run_commands(|| ());
+    p.frame();
+    assert_eq!(
+        (p.focus, p.focus_start),
+        (None, Some(id(&p, "end"))),
+        "the fragment is the starting point"
+    );
+    // A shortcut, unlike a tap, moves no focus before the dialog opens.
+    p.hardware_key("AltLeft", "Alt", true, false);
+    p.hardware_key("KeyE", "e", true, false);
+    p.hardware_key("KeyE", "e", false, false);
+    p.hardware_key("AltLeft", "Alt", false, false);
+    p.run_commands(|| ());
+    p.frame();
+    assert!(!p.alerts.is_empty());
+    assert_eq!(p.focus, Some(id(&p, "first")));
+}
+
+/// An opening `dialog` looks for its first stop among its own nodes: that
+/// is its button, never the link or the tab in the page's text before it.
+/// Tab then reaches the link in the dialog's own text, leaves a popover for
+/// the page's first stop and stays inside a modal dialog, and Shift+Tab
+/// returns.
+#[test]
+fn a_dialogs_first_stop_is_never_in_the_pages_text() {
+    let popover = r#"component App
+  view
+    column width="100%" height="100%"
+      text
+        text "Read the "
+        text "guide" href="https://example.com/guide" testId="guide"
+      row role="tablist" aria-label="Views"
+        text
+          text "As a "
+          text "grid" role="tab" tabindex=0
+      button "Open" testId="open" popovertarget="box" width=120 height=30
+      dialog id="box" popover="auto" width=200
+        button "Save" testId="save" height=30
+        text
+          text "See the "
+          text "terms" href="https://example.com/terms" testId="terms"
+"#;
+    let modal = popover
+        .replace(
+            "popovertarget=\"box\"",
+            "commandfor=\"box\" command=\"show-modal\"",
+        )
+        .replace(" popover=\"auto\"", "");
+    assert_ne!(modal, popover);
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (source, after_terms) in [(popover, "guide"), (&modal, "save")] {
+        let mut p = boot(source);
+        p.key_down("Tab", 0.);
+        let mut seen = vec![p.focus];
+        tap(&mut p, "open");
+        assert!(!p.alerts.is_empty());
+        seen.push(p.focus);
+        for _ in 0..2 {
+            p.key_down("Tab", 0.);
+            seen.push(p.focus);
+        }
+        p.move_focus(true, 0.);
+        seen.push(p.focus);
+        actual.push(seen);
+        expected.push(
+            ["guide", "save", "terms", after_terms, "terms"]
+                .map(|name| Some(id(&p, name)))
+                .to_vec(),
+        );
     }
     assert_eq!(actual, expected);
 }

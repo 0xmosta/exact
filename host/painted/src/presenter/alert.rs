@@ -331,11 +331,9 @@ impl<D: DataSource> Presenter<D> {
         self.dirty = true;
         // An attached display still has the page's previous boxes. Initial
         // dialog focus follows its new layout before that picture is acknowledged.
-        let mut boxed: BTreeSet<ViewId> = self
-            .host
-            .preorder()
-            .into_iter()
-            .filter(|id| self.open_holds_key(key, *id) && !self.alert_message(*id))
+        let inside = self.host.kernel().preorder_where(&[id], |_, _| true);
+        let mut boxed: BTreeSet<ViewId> = (inside.iter().copied())
+            .filter(|id| !self.alert_message(*id))
             .filter(|id| {
                 self.host
                     .kernel()
@@ -343,7 +341,7 @@ impl<D: DataSource> Presenter<D> {
                     .is_some_and(|n| n.frame.width > 0. && n.frame.height > 0.)
             })
             .collect();
-        let autofocus = self.host.preorder().into_iter().find(|id| {
+        let autofocus = inside.iter().copied().find(|id| {
             boxed.contains(id)
                 && self.focusable(*id)
                 && self.focus_refusal(*id).is_none()
@@ -359,7 +357,11 @@ impl<D: DataSource> Presenter<D> {
                 // The dialog is the fallback, even when Windows makes its
                 // scroll container a Tab stop.
                 boxed.remove(&id);
-                self.move_focus_in(false, now, &boxed)
+                // HTML's focus delegate of a dialog: its first sequentially
+                // focusable descendant in tree order. A positive `tabindex`,
+                // the focus and a fragment's starting point do not move it.
+                let first = (inside.iter().copied()).find(|id| self.tabbable(*id, &boxed));
+                first.and_then(|first| self.set_focus(Some(first), now))
             }
             None => None,
         };

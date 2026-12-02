@@ -530,7 +530,10 @@ impl<D: DataSource> Presenter<D> {
 
     /// A focus candidate before radio groups and tablists reduce to one
     /// Tab stop. A TV remote uses every candidate (LLP 1115.001.003 D4).
-    /// An authored negative `tabindex` excludes a candidate.
+    /// An authored negative `tabindex` excludes a candidate. `boxed` says
+    /// which nodes have a box to show and is no scope: an inline node is a
+    /// candidate by its own rectangle, so a search of part of the tree
+    /// walks only that part, as a dialog's opening does.
     pub(super) fn focus_stop(&self, id: ViewId, boxed: &BTreeSet<ViewId>) -> bool {
         let explicit = self
             .host
@@ -554,40 +557,21 @@ impl<D: DataSource> Presenter<D> {
     /// `BringIntoViewOnFocusChange` has it.
     pub(crate) fn move_focus(&mut self, backward: bool, now_ms: f64) -> Option<String> {
         let before = self.focus;
-        let error = self.move_focus_filtered(backward, now_ms, |_, _| true);
+        let error = self.step_focus(backward, now_ms);
         if let Some(id) = self.focus.filter(|f| Some(*f) != before) {
             self.keep_in_view(id, reveal::Cause::FocusMove);
         }
         error
     }
 
-    pub(super) fn move_focus_filtered(
-        &mut self,
-        backward: bool,
-        now_ms: f64,
-        include: impl Fn(&Self, ViewId) -> bool,
-    ) -> Option<String> {
-        let boxed = self
-            .shown_boxes()
-            .into_iter()
-            .filter(|id| include(self, *id))
-            .collect();
-        self.move_focus_in(backward, now_ms, &boxed)
-    }
-
-    pub(super) fn move_focus_in(
-        &mut self,
-        backward: bool,
-        now_ms: f64,
-        boxed: &BTreeSet<ViewId>,
-    ) -> Option<String> {
+    fn step_focus(&mut self, backward: bool, now_ms: f64) -> Option<String> {
+        let boxed = &self.shown_boxes();
         let mut order: Vec<(i64, usize, ViewId)> = Vec::new();
         let mut start = None;
         let scope = self.alert_tab_scope();
         // A focused candidate that is no stop is the starting point: a box
-        // among `boxed`, or an inline node whose paragraph is. One outside
-        // them (the page's focus, when a dialog popover opens) is not: that
-        // search starts from the first stop.
+        // the display shows, or an inline node whose paragraph is one. Any
+        // other focus is not: that search starts as from no focus.
         let focused = (self.focus).filter(|f| {
             let candidate = boxed.contains(f)
                 || self.inline_box(*f).is_some()
