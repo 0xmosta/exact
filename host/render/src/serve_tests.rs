@@ -560,7 +560,7 @@ component App
     std::fs::write(
         dist.0.join(".gen/nodes.json"),
         serde_json::json!({
-            "plan": exact_web::document::plan_shape(&plan), "sites": true,
+            "plan": exact_web::document::plan_digest(&plan), "sites": true,
             "media": { media_node.to_string(): 1 },
             "nodes": { media_node.to_string(): { "class": 1, "attrs": [["data-exact-f", "4096"]] } },
         })

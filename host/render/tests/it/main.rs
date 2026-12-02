@@ -155,16 +155,18 @@ const SITE: Site<'static> = Site {
     origin: None,
 };
 
-/// A JavaScript build's site in `dir`: its shell and, beside it, the
-/// analyzed sheet and the node tables a render server composes its pages
-/// with.
-pub fn js_site(dir: &Path) {
+/// A JavaScript build's site of `plan` in `dir`: its shell and, beside it,
+/// the analyzed sheet and the node tables a render server composes its
+/// pages with.
+pub fn js_site(dir: &Path, plan: &Plan) {
     std::fs::create_dir_all(dir.join(".gen")).unwrap();
     std::fs::write(dir.join("shell.html"), serve::JS_SHELL).unwrap();
     let sheet = r#"[["","p{margin:0}",[["t:p"]]]]"#;
     std::fs::write(dir.join(".gen/page-style.json"), sheet).unwrap();
-    let nodes = r#"{"plan":"","sites":false,"media":{},"nodes":{}}"#;
-    std::fs::write(dir.join(".gen/nodes.json"), nodes).unwrap();
+    let nodes = serde_json::json!({
+        "plan": exact_web::document::plan_digest(plan), "sites": false, "media": {}, "nodes": {},
+    });
+    std::fs::write(dir.join(".gen/nodes.json"), nodes.to_string()).unwrap();
 }
 
 pub fn warm_transport() {

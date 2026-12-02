@@ -255,7 +255,6 @@ fn streamed_and_buffered_pages_keep_the_route_title_and_hero_image() {
 
     warm_transport();
     let dir = dist("hero");
-    super::js_site(&dir);
     let plan = contract::compile(
         r#"
 routes nav
@@ -279,6 +278,7 @@ component Hero
 "#,
     )
     .unwrap();
+    super::js_site(&dir, &plan);
     let served = serving(
         Server::bind(
             Serve {

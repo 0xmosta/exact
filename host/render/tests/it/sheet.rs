@@ -20,11 +20,11 @@ impl DataSource for Nothing {
 
 const SHEET: &str = r#"[["","main{margin:0}",[["t:main"]]],["","aside{color:red}",[["t:aside"]]]]"#;
 
-/// A JavaScript build's site whose sheet holds a rule the page selects and
-/// one it does not.
-fn site(name: &str) -> super::Dist {
+/// A JavaScript build's site of `plan` whose sheet holds a rule the page
+/// selects and one it does not.
+fn site(name: &str, plan: &Plan) -> super::Dist {
     let dir = dist(name);
-    super::js_site(&dir);
+    super::js_site(&dir, plan);
     let shell = JS_SHELL.replace("p{margin:0}", "main{margin:0}aside{color:red}");
     std::fs::write(dir.join("shell.html"), shell).unwrap();
     std::fs::write(dir.join(".gen/page-style.json"), SHEET).unwrap();
@@ -65,7 +65,7 @@ fn a_served_page_carries_its_own_rules_whatever_the_plans_locales() {
     super::warm_transport();
     for locales in [&["en"][..], &["en", "de"]] {
         let plan = localized(&format!("sheet-app-{}", locales.len()), locales);
-        let dir = site(&format!("sheet-{}", locales.len()));
+        let dir = site(&format!("sheet-{}", locales.len()), &plan);
         let served = serving(Server::bind(serve(&dir), plan, "").unwrap(), || Nothing);
         let (status, _, body) = get(served.addr, "/");
         assert_eq!(status, 200);
@@ -78,8 +78,8 @@ fn a_served_page_carries_its_own_rules_whatever_the_plans_locales() {
 #[test]
 fn a_site_that_renders_does_not_start_without_its_sheet_and_node_tables() {
     super::warm_transport();
-    let dir = site("sheet-required");
     let rendered = contract::compile(&PAGE.replace("t(\"title\")", "\"Home\"")).unwrap();
+    let dir = site("sheet-required", &rendered);
     let bind = |plan: &Plan| {
         Server::bind(serve(&dir), plan.clone(), "")
             .map(drop)
@@ -93,12 +93,10 @@ fn a_site_that_renders_does_not_start_without_its_sheet_and_node_tables() {
     };
     assert_eq!(bind(&rendered), Ok(()));
     assert!(cli(&rendered));
+    let nodes = std::fs::read_to_string(dir.join(".gen/nodes.json")).unwrap();
     for (file, whole) in [
         (".gen/page-style.json", SHEET),
-        (
-            ".gen/nodes.json",
-            r#"{"plan":"","sites":false,"media":{},"nodes":{}}"#,
-        ),
+        (".gen/nodes.json", &*nodes),
     ] {
         let at = dir.join(file);
         for broken in [None, Some("{")] {
@@ -122,4 +120,23 @@ fn a_site_that_renders_does_not_start_without_its_sheet_and_node_tables() {
         std::fs::write(&at, whole).unwrap();
     }
     assert_eq!(bind(&rendered), Ok(()));
+    // A node table is one plan's: not a plan's whose only difference is a style, which can number the classes
+    // anew, and a table that marks nothing is no exception.
+    let restyled =
+        contract::compile(&PAGE.replace("t(\"title\")", "\"Home\" color=\"#aa0000\"")).unwrap();
+    for (table, plan) in [
+        (&*nodes, &restyled),
+        (
+            r#"{"plan":"","sites":false,"media":{},"nodes":{}}"#,
+            &rendered,
+        ),
+    ] {
+        std::fs::write(dir.join(".gen/nodes.json"), table).unwrap();
+        let refused = bind(plan).unwrap_err();
+        assert!(
+            refused.contains(".gen/nodes.json: it was built from another plan"),
+            "{refused}"
+        );
+        assert!(!cli(plan));
+    }
 }

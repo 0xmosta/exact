@@ -1115,7 +1115,7 @@ fn a_connection_is_kept_for_the_next_request() {
     // says `Connection: close`.
     super::warm_transport();
     let dir = dist("kept");
-    super::js_site(&dir);
+    super::js_site(&dir, &contract::compile(SRC).unwrap());
     let served = run(Serve {
         dist: dir.to_path_buf(),
         port: 0,
@@ -1251,7 +1251,7 @@ component Site
     .unwrap();
     super::warm_transport();
     let dir = dist("navigation-kernel-fallback");
-    super::js_site(&dir);
+    super::js_site(&dir, &plan);
     let serve = Serve {
         dist: dir.to_path_buf(),
         port: 0,
@@ -1298,7 +1298,7 @@ fn a_navigation_gets_the_head_before_the_render_and_the_rest_after() {
     // @ref LLP 1071 D6 — the early flush (host/render/src/stream.rs).
     super::warm_transport();
     let dir = dist("flush");
-    super::js_site(&dir);
+    super::js_site(&dir, &contract::compile(SRC).unwrap());
     let served = run(Serve {
         dist: dir.to_path_buf(),
         port: 0,

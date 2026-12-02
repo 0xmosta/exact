@@ -18,7 +18,7 @@ pub struct NodeTables {
     pub nodes: HashMap<u32, nodes::NodeMarks>,
     /// Whether each element names its plan node (`data-site`), as a development build's do.
     pub sites: bool,
-    /// The plan the table was built from ([`nodes::plan_shape`]).
+    /// The plan the table was built from ([`nodes::plan_digest`]).
     pub plan: String,
     /// Percent-decoded `assets/...` relative path -> content hash.
     pub media_assets: HashMap<String, String>,

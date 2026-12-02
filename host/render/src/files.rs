@@ -62,9 +62,8 @@ pub(crate) fn node_tables(dist: &Path) -> Result<NodeTables, String> {
     Ok(tables)
 }
 
-/// Refuses a node table built from another plan than the one rendered: it
-/// names nodes by their index, so its classes and marks would land on
-/// other elements.
+/// Refuses a node table built from another plan than the one rendered: its
+/// classes and marks are that plan's, and would land on this one's elements.
 pub(crate) fn same_plan(tables: &NodeTables, plan: &exact_plan::Plan) -> Result<(), String> {
     match tables.of(plan) {
         true => Ok(()),

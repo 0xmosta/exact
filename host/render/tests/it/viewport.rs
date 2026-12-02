@@ -251,7 +251,7 @@ component App
     std::fs::write(
         js_dist.join(".gen/nodes.json"),
         serde_json::json!({
-            "plan": exact_web::document::plan_shape(&plan), "sites": false,
+            "plan": exact_web::document::plan_digest(&plan), "sites": false,
             "media": { media_node.to_string(): 1 }, "nodes": {},
         })
         .to_string(),

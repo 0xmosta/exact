@@ -16,24 +16,13 @@ pub struct NodeMarks {
     pub attrs: Vec<(String, String)>,
 }
 
-/// A plan's node structure as a short text: each node's type, parent, arm
-/// and order. A node table names nodes by their index, so it is another
-/// plan's when this differs.
-pub fn plan_shape(plan: &Plan) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut put = |value: u32| {
-        for byte in value.to_le_bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-        }
-    };
-    put(plan.nodes.len() as u32);
-    for node in plan.nodes.iter() {
-        put(u32::from(node.node_type));
-        put(node.parent.map_or(u32::MAX, |parent| parent.0));
-        put(node.arm.map_or(u32::MAX, |arm| arm.0));
-        put(node.order);
-    }
-    format!("{hash:016x}")
+/// A plan as a short text: the hash of its encoding, by the document
+/// digest's function. A node table gives each node, by its index, the class
+/// and marks the compiler made from that plan's rows, so it is another
+/// plan's when this differs: an edit that changes only a style can number
+/// the classes anew.
+pub fn plan_digest(plan: &Plan) -> String {
+    super::super::digest(&plan.encode(), "", "", "")
 }
 
 impl NodeTables {
@@ -73,11 +62,9 @@ impl NodeTables {
         })
     }
 
-    /// Whether the table was built from `plan`. One that puts nothing on an
-    /// element is any plan's.
+    /// Whether the table was built from `plan`.
     pub fn of(&self, plan: &Plan) -> bool {
-        let nothing = self.nodes.is_empty() && self.media.is_empty() && !self.sites;
-        nothing || self.plan == plan_shape(plan)
+        self.plan == plan_digest(plan)
     }
 
     /// Adds to `attrs`, the attributes of the element written for plan

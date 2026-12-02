@@ -32,7 +32,7 @@ use super::{layers, Host};
 
 #[path = "document_assets.rs"]
 mod assets;
-pub use assets::nodes::{plan_shape, NodeMarks};
+pub use assets::nodes::{plan_digest, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_safe_area.rs"]

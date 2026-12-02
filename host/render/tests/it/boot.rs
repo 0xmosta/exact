@@ -129,7 +129,7 @@ pub(super) fn navigate(addr: std::net::SocketAddr, target: &str) -> (String, Opt
 fn a_boot_document_goes_before_the_answers_and_the_settled_page_replaces_it() {
     super::warm_transport();
     let dir = dist("boot");
-    super::js_site(&dir);
+    super::js_site(&dir, &contract::compile(SRC).unwrap());
     let serve = Serve {
         dist: dir.to_path_buf(),
         port: 0,
