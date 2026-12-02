@@ -57,13 +57,9 @@ const untyped = v => typeof v === 'number' ? number(v) : typeof v === 'string' ?
   : v == null ? 'none' : Array.isArray(v) ? `[${v.map(untyped).join(',')}]` : `?${String(v)}`;
 
 // ---------------------------------------------------------------- the DOM
-// dom.js renders pages; a drive also needs listeners and the few element
-// reads rt.js's handlers make.
-const probe = createDocument();
-const ElementProto = Object.getPrototypeOf(probe.createElement('div'));
-const NodeProto = Object.getPrototypeOf(ElementProto);
 const captureListener = options => options === true || options?.capture === true;
-Object.assign(NodeProto, {
+/** A node's listeners, kept apart by phase as `fire` runs them. */
+export const listening = {
   addEventListener(type, f, options) {
     const table = captureListener(options) ? (this.$captures ??= {}) : (this.$listeners ??= {});
     (table[type] ??= []).push(f);
@@ -72,44 +68,54 @@ Object.assign(NodeProto, {
     const listeners = (captureListener(options) ? this.$captures : this.$listeners)?.[type];
     if (listeners?.includes(f)) listeners.splice(listeners.indexOf(f), 1);
   },
-  contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; },
-  getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; },
-  getElementsByClassName(names) {
-    const classes = names.split(/\s+/).filter(Boolean), found = [];
-    const walk = n => { for (const c of n.childNodes) { if (c.nodeType === 1 && classes.every(k => c.classList.contains(k))) found.push(c); walk(c); } };
-    walk(this); return found;
-  },
-});
-Object.defineProperty(NodeProto, 'ownerDocument', {
-  get() { const r = this.getRootNode(); return r.nodeType === 9 ? r : null; },
-  configurable: true,
-});
-Object.defineProperties(ElementProto, {
-  type: { get() { return this.getAttribute('type') ?? ''; }, configurable: true },
-  children: { get() { return this.childNodes.filter(c => c.nodeType === 1); }, configurable: true },
-  parentElement: { get() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }, configurable: true },
-});
-Object.assign(ElementProto, {
-  querySelectorAll(sel) { return this.getElementsByTagName('*').filter(el => el.matches(sel)); },
-  closest(sel) { for (let e = this; e; e = e.parentElement) if (e.matches(sel)) return e; return null; },
-  focus() {}, blur() {}, click() {}, scrollTo() {},
-  getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }; },
-  getClientRects() { return []; },
-});
-// A `<style>`'s sheet, as much as lower.js's arms sheet uses: each rule one nested
-// rule's declarations, kept unread, since a drive observes no style.
-const Declarations = probe.createElement('i').style.constructor;
-Object.defineProperty(ElementProto, 'sheet', {
-  get() {
-    if (this.localName !== 'style') return undefined;
-    return this.$sheet ??= {
-      cssRules: [],
-      insertRule(_, at) { this.cssRules.splice(at, 0, { cssRules: [{ style: new Declarations() }] }); return at; },
-      deleteRule(at) { this.cssRules.splice(at, 1); },
-    };
-  },
-  configurable: true,
-});
+};
+// dom.js renders pages; a drive also needs listeners and the few element
+// reads rt.js's handlers make. They go on dom.js's prototypes, which every
+// document of the process shares, so only a process that drives installs them.
+function installDOM() {
+  const probe = createDocument();
+  const ElementProto = Object.getPrototypeOf(probe.createElement('div'));
+  const NodeProto = Object.getPrototypeOf(ElementProto);
+  Object.assign(NodeProto, listening, {
+    contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; },
+    getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; },
+    getElementsByClassName(names) {
+      const classes = names.split(/\s+/).filter(Boolean), found = [];
+      const walk = n => { for (const c of n.childNodes) { if (c.nodeType === 1 && classes.every(k => c.classList.contains(k))) found.push(c); walk(c); } };
+      walk(this); return found;
+    },
+  });
+  Object.defineProperty(NodeProto, 'ownerDocument', {
+    get() { const r = this.getRootNode(); return r.nodeType === 9 ? r : null; },
+    configurable: true,
+  });
+  Object.defineProperties(ElementProto, {
+    type: { get() { return this.getAttribute('type') ?? ''; }, configurable: true },
+    children: { get() { return this.childNodes.filter(c => c.nodeType === 1); }, configurable: true },
+    parentElement: { get() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }, configurable: true },
+  });
+  Object.assign(ElementProto, {
+    querySelectorAll(sel) { return this.getElementsByTagName('*').filter(el => el.matches(sel)); },
+    closest(sel) { for (let e = this; e; e = e.parentElement) if (e.matches(sel)) return e; return null; },
+    focus() {}, blur() {}, click() {}, scrollTo() {},
+    getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }; },
+    getClientRects() { return []; },
+  });
+  // A `<style>`'s sheet, as much as lower.js's arms sheet uses: each rule one nested
+  // rule's declarations, kept unread, since a drive observes no style.
+  const Declarations = probe.createElement('i').style.constructor;
+  Object.defineProperty(ElementProto, 'sheet', {
+    get() {
+      if (this.localName !== 'style') return undefined;
+      return this.$sheet ??= {
+        cssRules: [],
+        insertRule(_, at) { this.cssRules.splice(at, 0, { cssRules: [{ style: new Declarations() }] }); return at; },
+        deleteRule(at) { this.cssRules.splice(at, 1); },
+      };
+    },
+    configurable: true,
+  });
+}
 // A date, time or datetime-local input holds HTML's value format, within its
 // `min` and `max` compared as the times they name, or nothing: the runner's
 // checks (runner/src/runner/control.rs `control_payload`) on the kernel's
@@ -512,6 +518,7 @@ if (import.meta.main) {
   // A loaded piece the drive does not carry (the Markdown wasm, a fetch)
   // fails after its case: never the process.
   process.on('unhandledRejection', () => {});
+  installDOM();
   const batch = JSON.parse(readFileSync(process.argv[2], 'utf8'));
   await runtime(batch.work);
   for (const c of batch.cases) {
