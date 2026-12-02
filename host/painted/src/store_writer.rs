@@ -31,6 +31,7 @@ struct Commit {
     roots: StoreRoots,
     writes: Vec<exact_runner::StoreWrite>,
     stamps: Vec<Option<exact_data::secrets::Stamp>>,
+    storage_changed: bool,
 }
 
 #[derive(Default)]
@@ -81,6 +82,7 @@ fn writer() -> &'static Writer {
 fn write_all(writer: &'static Writer) {
     // Each app's pending writes, as each host kept them.
     let mut stores: BTreeMap<String, StoreWrites> = BTreeMap::new();
+    let mut revision_dirty: BTreeSet<String> = BTreeSet::new();
     let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         let Some(commit) = queue.commits.pop_front() else {
@@ -92,8 +94,16 @@ fn write_all(writer: &'static Writer) {
         #[cfg(test)]
         tests::step();
         let store = stores.entry(commit.app.clone()).or_default();
-        let warnings = store.flush_to(&commit.roots, &commit.writes, &commit.stamps);
-        let pending = store.pending();
+        let (warnings, any_written) = store.flush_to(&commit.roots, &commit.writes, &commit.stamps);
+        let mut pending = store.pending();
+        if any_written || commit.storage_changed || revision_dirty.contains(&commit.app) {
+            if crate::snapshot::note_widget_store_write() {
+                revision_dirty.remove(&commit.app);
+            } else {
+                revision_dirty.insert(commit.app.clone());
+                pending = true;
+            }
+        }
         #[cfg(test)]
         tests::finished();
         queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
@@ -123,8 +133,9 @@ fn queue_commit(
     app: &str,
     roots: StoreRoots,
     writes: Vec<exact_runner::StoreWrite>,
+    storage_changed: bool,
 ) -> bool {
-    if writes.is_empty() {
+    if writes.is_empty() && !storage_changed {
         let owed = queue.pending.contains(app)
             || queue.busy.as_deref() == Some(app)
             || queue.commits.iter().any(|c| c.app == app);
@@ -145,6 +156,7 @@ fn queue_commit(
         roots,
         writes,
         stamps,
+        storage_changed,
     });
     true
 }
@@ -152,11 +164,29 @@ fn queue_commit(
 /// A commit's store writes for app `app_id`, written by the writer thread in
 /// turn; the warnings of this app's writes tried since its last commit. A
 /// commit with no writes still has a failed write tried again, as before.
+#[cfg(test)]
 pub(super) fn submit(app_id: &str, writes: Vec<exact_runner::StoreWrite>) -> Vec<String> {
+    submit_with_storage(app_id, writes, false)
+}
+
+/// Like [`submit`], also recording whether a `storage.fs` mutation took effect
+/// in the same commit so widget revision invalidation runs FIFO on the writer
+/// thread even when no kv/secret writes occurred or a kv write failed.
+pub(super) fn submit_with_storage(
+    app_id: &str,
+    writes: Vec<exact_runner::StoreWrite>,
+    storage_changed: bool,
+) -> Vec<String> {
     let writer = writer();
     let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
     let warnings = queue.warnings.remove(app_id).unwrap_or_default();
-    if queue_commit(&mut queue, app_id, store_roots(app_id), writes) {
+    if queue_commit(
+        &mut queue,
+        app_id,
+        store_roots(app_id),
+        writes,
+        storage_changed,
+    ) {
         writer.work.notify_one();
     }
     warnings
@@ -197,7 +227,7 @@ fn drain_retrying(timeout: Duration, retried: &mut bool) -> bool {
             let apps: Vec<String> = queue.pending.iter().cloned().collect();
             for app in apps {
                 if let Some(roots) = queue.roots.get(&app).cloned() {
-                    queue_commit(&mut queue, &app, roots, Vec::new());
+                    queue_commit(&mut queue, &app, roots, Vec::new(), false);
                 }
             }
             writer.work.notify_one();

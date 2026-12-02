@@ -664,3 +664,51 @@ fn windows_production_secrets_use_a_private_memory_coordinator() {
     lease.write(Some("rotated")).unwrap();
     lease.finish().unwrap();
 }
+
+/// Widget revision tokens advance asynchronously on partial batch success and
+/// storage-only commits, never repeat even after marker deletion, and retry on
+/// write failure.
+#[test]
+fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
+    if !in_child("widget_revision_advances_uniquely_for_partial_and_storage_only_commits") {
+        return;
+    }
+    let widget_dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("widgets");
+    std::fs::create_dir_all(&widget_dir).unwrap();
+    std::env::set_var("EXACT_WIDGET_STATE_DIR", &widget_dir);
+    let read_rev = || -> Option<String> {
+        std::fs::read_to_string(widget_dir.join("app-revision"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+
+    // Clean idle queue: a storage-only commit advances app-revision asynchronously.
+    let clean_app = "test.exact.store-writer-storage-only";
+    assert!(submit_with_storage(clean_app, Vec::new(), true).is_empty());
+    assert!(drain(Duration::from_secs(10)));
+    let rev1 = read_rev().expect("storage-only commit writes app-revision");
+
+    // Deleting app-revision must never cause the next mutation to repeat rev1.
+    std::fs::remove_file(widget_dir.join("app-revision")).unwrap();
+    assert!(submit_with_storage(clean_app, Vec::new(), true).is_empty());
+    assert!(drain(Duration::from_secs(10)));
+    let rev2 = read_rev().expect("second storage-only commit writes fresh app-revision");
+    assert_ne!(rev1, rev2, "revisions must never repeat after marker loss");
+
+    // Partial batch failure (one key succeeds while another fails) still advances app-revision.
+    let app = "test.exact.store-writer-partial-rev";
+    block_kept(app, true);
+    assert!(submit(
+        app,
+        vec![
+            write("exact.state.session", Some("signed-out")),
+            write("exact.kept.blocked", Some("fail")),
+        ]
+    )
+    .is_empty());
+    assert!(drain(Duration::from_secs(10)));
+    let rev3 = read_rev().expect("partial batch success writes app-revision");
+    assert_ne!(rev2, rev3);
+    block_kept(app, false);
+}

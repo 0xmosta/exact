@@ -22,8 +22,6 @@ internal class Node(
     val clip: Boolean,
     val padding: FloatArray?,
     val privacy: String?,
-    /** What of the box's paint is still refused by the inflater. */
-    val picture: List<String>,
     val label: String?,
     val role: String?,
     val heading: Int?,
@@ -68,7 +66,6 @@ internal class Node(
                 )
             },
             privacy = o.optString("privacy").ifEmpty { null },
-            picture = o.optJSONArray("picture").strings(),
             label = o.optString("label").ifEmpty { null },
             role = o.optString("role").ifEmpty { null },
             heading = if (o.has("heading")) o.getInt("heading") else null,
@@ -210,7 +207,20 @@ internal class Run(
     val underline: Boolean = false,
     val strike: Boolean = false,
     val family: String = "sans-serif",
+    val privacy: String? = null,
+    val hidden: Boolean = false,
 ) {
+    /** Whether this inline run must be redacted on a locked keyguard under [nodePublic]. */
+    fun isRedacted(keyguard: Boolean, nodePublic: Boolean): Boolean {
+        if (!keyguard) return false
+        val runPublic = when (privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> nodePublic
+        }
+        return !runPublic
+    }
+
     companion object {
         fun parse(o: JSONObject) = Run(
             start = o.getInt("start"),
@@ -226,6 +236,8 @@ internal class Run(
             underline = o.optBoolean("underline"),
             strike = o.optBoolean("strike"),
             family = o.optString("family", "sans-serif").ifEmpty { "sans-serif" },
+            privacy = o.optString("privacy").ifEmpty { null },
+            hidden = o.optBoolean("hidden"),
         )
     }
 }
@@ -362,6 +374,3 @@ private fun JSONArray?.floats(count: Int, fallback: FloatArray): FloatArray {
 
 private fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else List(length()) { getJSONObject(it) }
-
-private fun JSONArray?.strings(): List<String> =
-    if (this == null) emptyList() else List(length()) { getString(it) }

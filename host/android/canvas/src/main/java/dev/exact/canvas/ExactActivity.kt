@@ -978,9 +978,10 @@ open class ExactActivity : Activity() {
         natives?.stopMedia(allowBackground = !isFinishing && reads())
         // Behind the hide, the pads' release and the stop of the turns (none queued after it), what they and anything
         // since the pause committed is on disk before Android may kill it.
-        if (!Exact.drainStore()) android.util.Log.w("exact", "the store's writes did not finish before the stop")
+        val drained = Exact.drainStore()
+        if (!drained) android.util.Log.w("exact", "the store's writes did not finish before the stop")
         Partitions.flush(natives?.profiles().orEmpty())
-        if (reads() && !isChangingConfigurations) updateWidgets()
+        if (reads() && !isChangingConfigurations) updateWidgets(drained)
         stopContrastUpdates?.invoke()
         stopContrastUpdates = null
         contentResolver.unregisterContentObserver(settings)
@@ -992,29 +993,54 @@ open class ExactActivity : Activity() {
     /** Ask the app's own home-screen widgets to refresh, now that what it wrote is on disk (LLP 1126.003 D5): an
      * explicit update to each provider of this package, by name, so the reader links nothing of the widgets module. An
      * app without widgets has no providers. */
-    private fun updateWidgets() {
+    private fun updateWidgets(drained: Boolean) {
         if (Build.VERSION.SDK_INT < 31) return
         val manager = getSystemService(android.appwidget.AppWidgetManager::class.java) ?: return
         val providers = manager.getInstalledProvidersForPackage(packageName, null)
         if (providers.isEmpty()) return
-        // Mark that the foreground app ran (and may have changed account/store state) so `:widgets`
-        // never reuses a pre-sign-out cached timeline if the subsequent refresh fails or returns empty.
-        runCatching {
-            val dir = java.io.File(noBackupFilesDir, "exact-widgets").apply { mkdirs() }
-            val tmp = java.io.File(dir, ".app-revision.tmp")
-            val rev = java.io.File(dir, "app-revision")
-            tmp.writeText(java.util.UUID.randomUUID().toString())
-            if (!tmp.renameTo(rev)) {
-                rev.writeText(tmp.readText())
-                tmp.delete()
+        val dir = java.io.File(noBackupFilesDir, "exact-widgets")
+        val rev = java.io.File(dir, "app-revision")
+        fun writeRevision(token: String) {
+            runCatching {
+                dir.mkdirs()
+                val tmp = java.io.File(dir, ".app-revision.${java.util.UUID.randomUUID()}.tmp")
+                tmp.writeText(token)
+                if (!tmp.renameTo(rev)) {
+                    rev.writeText(token)
+                    tmp.delete()
+                }
             }
         }
-        for (info in providers) {
-            val ids = manager.getAppWidgetIds(info.provider)
-            if (ids.isEmpty()) continue
-            sendBroadcast(android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE).setComponent(info.provider)
-                .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
+        fun broadcastAll() {
+            for (info in providers) {
+                val ids = manager.getAppWidgetIds(info.provider)
+                if (ids.isEmpty()) continue
+                sendBroadcast(android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE).setComponent(info.provider)
+                    .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
+            }
         }
+        if (!drained) {
+            // Writes did not finish within the stop drain: mark revision as pending so `:widgets` immediately
+            // invalidates stale caches and shows the unavailable fallback without reading undrained disk state.
+            val pendingToken = "pending:${java.util.UUID.randomUUID()}"
+            writeRevision(pendingToken)
+            broadcastAll()
+            Thread({
+                if (Exact.drainStore(10_000)) {
+                    val current = runCatching { rev.readText().trim() }.getOrNull()
+                    if (current == pendingToken) writeRevision(java.util.UUID.randomUUID().toString())
+                    broadcastAll()
+                }
+            }, "exact-widget-drain").apply { isDaemon = true }.start()
+            return
+        }
+        // Only clear an earlier timed-out pending marker; otherwise `store_writer` already advanced `app-revision`
+        // if and only if store/secret/storage state actually changed (preserving offline caches on unchanged stops).
+        val existing = runCatching { if (rev.exists()) rev.readText().trim() else null }.getOrNull()
+        if (existing != null && existing.startsWith("pending:")) {
+            writeRevision(java.util.UUID.randomUUID().toString())
+        }
+        broadcastAll()
     }
 
     /** In front again: a share sheet that was up and chose nothing was dismissed ([Requests.resumed]); an extension

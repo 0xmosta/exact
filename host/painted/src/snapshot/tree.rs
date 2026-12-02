@@ -514,6 +514,7 @@ fn privacy_word(n: &NodeRef<'_>) -> Option<&'static str> {
     match parsed.get("privacy").and_then(Value::as_str) {
         Some("public") => Some("public"),
         Some("private") => Some("private"),
+        Some("sensitive") => Some("sensitive"),
         _ => None,
     }
 }
@@ -529,24 +530,15 @@ fn access(n: &NodeRef<'_>, out: &mut Map<String, Value>) {
             out.insert(key.into(), v.into());
         }
     }
-    let level = n
-        .props
-        .get(PropId::AccessibilityHeadingLevel)
-        .and_then(|v| match v {
-            PropValue::Int(i) if (1..=6).contains(i) => Some(*i as u8),
-            PropValue::Float(f) if f.is_finite() && (1.0..=6.0).contains(f) => Some(*f as u8),
-            PropValue::Str(s) => s.parse::<u8>().ok().filter(|l| (1..=6).contains(l)),
-            _ => None,
-        });
-    if let Some(level) = level {
-        out.insert("heading".into(), level.into());
+    if let Some(PropValue::Int(i)) = n.props.get(PropId::AccessibilityHeadingLevel) {
+        if (1..=6).contains(i) {
+            out.insert("heading".into(), (*i as u8).into());
+        }
     }
-    let hidden = match n.props.get(PropId::AccessibilityElementsHidden) {
-        Some(PropValue::Bool(b)) => *b,
-        Some(PropValue::Str(s)) => s == "true",
-        _ => false,
-    };
-    if hidden {
+    if matches!(
+        n.props.get(PropId::AccessibilityElementsHidden),
+        Some(PropValue::Bool(true))
+    ) {
         out.insert("hidden".into(), true.into());
     }
 }
@@ -583,7 +575,7 @@ fn lines(
     let paragraph = text.borrow_mut().paragraph(&spec, Some(width));
     let inherited_dec = ancestor_decoration(kernel, n);
     let mut meta = Vec::new();
-    run_meta(kernel, n, inherited_dec, &mut meta);
+    run_meta(kernel, n, inherited_dec, None, false, true, &mut meta);
     let mut out = Vec::new();
     for line in paragraph.layout_runs() {
         // A clamp's or an overflow's ellipsis is glyphs with an empty range at
@@ -641,9 +633,9 @@ fn lines(
                     .get(run)
                     .or_else(|| (meta.len() == 1).then(|| &meta[0]))
                     .copied();
-                let color = run_info.map(|(c, _)| c);
+                let color = run_info.map(|r| r.color);
                 let dec =
-                    run_info.map_or(inherited_dec, |(_, d)| d) | (r.mark & (UNDERLINE | STRIKE));
+                    run_info.map_or(inherited_dec, |r| r.dec) | (r.mark & (UNDERLINE | STRIKE));
                 let family = resolve_font(plan, r.family);
                 let mut item = Map::new();
                 item.insert("x".into(), num(left + from));
@@ -664,6 +656,12 @@ fn lines(
                 }
                 if family != "sans-serif" {
                     item.insert("family".into(), family.into());
+                }
+                if let Some(privacy) = run_info.and_then(|r| r.privacy) {
+                    item.insert("privacy".into(), privacy.into());
+                }
+                if run_info.is_some_and(|r| r.hidden) {
+                    item.insert("hidden".into(), true.into());
                 }
                 Some(Value::Object(item))
             })
@@ -709,12 +707,47 @@ fn ancestor_decoration(kernel: &Kernel, n: &NodeRef<'_>) -> u8 {
     bits
 }
 
-/// Each canonical run's unresolved colour and accumulated decoration bits,
-/// in the paragraph's run order.
-fn run_meta(kernel: &Kernel, n: &NodeRef<'_>, inherited_dec: u8, out: &mut Vec<(ColorValue, u8)>) {
+#[derive(Clone, Copy)]
+struct RunMeta {
+    color: ColorValue,
+    dec: u8,
+    privacy: Option<&'static str>,
+    hidden: bool,
+}
+
+/// Each canonical run's unresolved colour, accumulated decoration bits, and
+/// inline privacy / aria-hidden overrides in the paragraph's run order.
+fn run_meta(
+    kernel: &Kernel,
+    n: &NodeRef<'_>,
+    inherited_dec: u8,
+    inherited_privacy: Option<&'static str>,
+    inherited_hidden: bool,
+    is_paragraph: bool,
+    out: &mut Vec<RunMeta>,
+) {
     let dec = inherited_dec | decoration_bits(n.style.text_decoration_line);
+    let privacy = if is_paragraph {
+        None
+    } else {
+        privacy_word(n).or(inherited_privacy)
+    };
+    let hidden = if is_paragraph {
+        false
+    } else {
+        inherited_hidden
+            || matches!(
+                n.props.get(PropId::AccessibilityElementsHidden),
+                Some(PropValue::Bool(true))
+            )
+    };
     if n.props.str(PropId::Text).is_some() {
-        out.push((n.text_color(), dec));
+        out.push(RunMeta {
+            color: n.text_color(),
+            dec,
+            privacy,
+            hidden,
+        });
         return;
     }
     for child in n.children() {
@@ -722,9 +755,20 @@ fn run_meta(kernel: &Kernel, n: &NodeRef<'_>, inherited_dec: u8, out: &mut Vec<(
             continue;
         };
         if child.node_type == NodeType::Text && child.is_shown_run() {
-            run_meta(kernel, &child, dec, out);
+            run_meta(kernel, &child, dec, privacy, hidden, false, out);
         } else if child.inline_box().is_some() {
-            out.push((ColorValue::Fixed(exact_kernel::style::Color(0)), dec));
+            let child_privacy = privacy_word(&child).or(privacy);
+            let child_hidden = hidden
+                || matches!(
+                    child.props.get(PropId::AccessibilityElementsHidden),
+                    Some(PropValue::Bool(true))
+                );
+            out.push(RunMeta {
+                color: ColorValue::Fixed(exact_kernel::style::Color(0)),
+                dec,
+                privacy: child_privacy,
+                hidden: child_hidden,
+            });
         }
     }
 }

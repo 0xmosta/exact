@@ -1343,7 +1343,8 @@ impl<D: DataSource> Host<D> {
             self.runner.log(line);
         }
         let app_id = self.runner.data().app_id().to_string();
-        for line in store_writer::submit(&app_id, writes) {
+        let storage_changed = self.runner.data().take_storage_changed();
+        for line in store_writer::submit_with_storage(&app_id, writes, storage_changed) {
             self.runner.log(line);
         }
         paint |= self.project_navigation(!receipts.is_empty());

@@ -23,7 +23,7 @@ internal object WidgetAssets {
 
     /** Single-open `NOFOLLOW_LINKS` reader for JVM unit tests where `libexactcanvas.so` is not loaded. */
     fun readConfinedJvm(base: File, parts: List<String>): ByteArray? {
-        if (parts.isEmpty() || parts.any { it.isEmpty() || it == "." || it == ".." || it.contains('\u0000') || it.contains('/') || it.contains('\\') }) {
+        if (parts.isEmpty() || parts.any { it.isEmpty() || it == "." || it == ".." || it == ".exact-staging" || it.contains('\u0000') || it.contains('/') || it.contains('\\') }) {
             return null
         }
         val basePath = base.toPath()
@@ -58,10 +58,11 @@ internal object WidgetAssets {
     }
 
     fun readApkAssetBytes(context: Context, assetPath: String): ByteArray? {
+        // Only resolve inside the app's staged `app/` subtree so missing assets never hit unrelated APK root entries.
         val candidates = if (assetPath.startsWith("assets/")) {
-            listOf("app/$assetPath", assetPath, assetPath.removePrefix("assets/"))
+            listOf("app/$assetPath")
         } else {
-            listOf("app/assets/$assetPath", "app/$assetPath", "assets/$assetPath", assetPath)
+            listOf("app/assets/$assetPath", "app/$assetPath")
         }
         for (candidate in candidates) {
             val bytes = runCatching {
@@ -157,6 +158,28 @@ internal object WidgetAssets {
             }
         }
 
+        private fun parseClampArgs(): List<Double?>? {
+            if (peek() != '(') return null
+            pos++
+            val args = ArrayList<Double?>(3)
+            while (true) {
+                skipWs()
+                val isNone = pos + 4 <= len && expr.substring(pos, pos + 4).equals("none", ignoreCase = true) &&
+                    (pos + 4 == len || !(expr[pos + 4].isLetterOrDigit() || expr[pos + 4] == '-'))
+                if (isNone) {
+                    pos += 4
+                    args.add(null)
+                } else {
+                    args.add(parseExpr() ?: return null)
+                }
+                when (peek()) {
+                    ',' -> pos++
+                    ')' -> { pos++; return args }
+                    else -> return null
+                }
+            }
+        }
+
         private fun parseAtom(): Double? {
             val ch = peek() ?: return null
             if (ch == '(') {
@@ -170,12 +193,20 @@ internal object WidgetAssets {
                 val start = pos
                 while (pos < len && (expr[pos].isLetterOrDigit() || expr[pos] == '-')) pos++
                 val fn = expr.substring(start, pos).lowercase()
+                if (fn == "clamp") {
+                    val args = parseClampArgs() ?: return null
+                    if (args.size != 3) return null
+                    val mid = args[1] ?: return null
+                    val lo = args[0]
+                    val hi = args[2]
+                    val boundedHi = if (hi != null) min(mid, hi) else mid
+                    return if (lo != null) max(lo, boundedHi) else boundedHi
+                }
                 val args = parseArgs() ?: return null
                 return when (fn) {
                     "calc" -> args.singleOrNull()
                     "min" -> args.minOrNull()
                     "max" -> args.maxOrNull()
-                    "clamp" -> if (args.size == 3) max(args[0], min(args[1], args[2])) else null
                     else -> null
                 }
             }

@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Matrix
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.Region
+import android.graphics.RegionIterator
 import android.graphics.drawable.Icon
 import android.text.SpannableString
 import android.text.Spanned
@@ -110,7 +112,6 @@ internal class Inflater(
         // The launcher reapplies an update to the views it has, where `addView` appends: the content starts empty.
         views.removeAllViews(R.id.exact_widget_content)
         if (rootComposites) {
-            if (root.picture.isNotEmpty()) throw Unsupported(root.picture.first())
             if (root.clipPath?.empty != true) {
                 compositeSubtree(
                     views, R.id.exact_widget_content, root, inset, inset,
@@ -118,6 +119,12 @@ internal class Inflater(
                     fullBleedInset = if (rootFullBleedComposite) inset else 0f,
                 )
             }
+        } else if (root.clip) {
+            val box = RemoteViews(pkg, R.layout.exact_widget_box)
+            place(box, R.id.exact_widget_view, inset, inset, root.width, root.height)
+            box.setViewOutlinePreferredRadius(R.id.exact_widget_view, root.radius, COMPLEX_UNIT_DIP)
+            contents(box, R.id.exact_widget_view, root, 0f, 0f, 2, 1f, hidden = root.hidden, isPublic = rootPublic, isRoot = true)
+            views.addView(R.id.exact_widget_content, box)
         } else {
             contents(views, R.id.exact_widget_content, root, inset, inset, 1, 1f, hidden = root.hidden, isPublic = rootPublic, isRoot = true)
         }
@@ -137,7 +144,6 @@ internal class Inflater(
         isPublic: Boolean,
         isRoot: Boolean = false,
     ) {
-        node.picture.firstOrNull()?.let { throw Unsupported(it) }
         if (node.clipPath?.empty == true) return
         val x = ox + node.x
         val y = oy + node.y
@@ -190,6 +196,7 @@ internal class Inflater(
         val alpha: Float,
         val hidden: Boolean,
         val kind: String, // "chronometer" or "indeterminate"
+        val order: Int,
     )
 
     private fun compositeSubtree(
@@ -205,11 +212,29 @@ internal class Inflater(
     ) {
         val overlays = ArrayList<NativeOverlay>()
         val skipNodes = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
+        val painted = ArrayList<Pair<Int, FloatArray>>()
+        var order = 0
         collectNativeOverlays(
             node, x, y, alpha, hidden, isPublic,
             clipRect = null, clipPaths = emptyList(), isRoot = true,
-            out = overlays, skipNodes = skipNodes,
+            out = overlays, skipNodes = skipNodes, painted = painted, nextOrder = { order++ },
         )
+        // Drop any lifted overlay covered by a later-painted sibling/node so CSS z-order is preserved.
+        val keptOverlays = ArrayList<NativeOverlay>(overlays.size)
+        for (ov in overlays) {
+            val l = ov.x
+            val t = ov.y
+            val r = ov.x + ov.node.width
+            val b = ov.y + ov.node.height
+            val occluded = painted.any { (ord, box) ->
+                ord > ov.order && l < box[2] && box[0] < r && t < box[3] && box[1] < b
+            }
+            if (occluded) {
+                skipNodes.remove(ov.node)
+            } else {
+                keptOverlays.add(ov)
+            }
+        }
         val parentAlpha = alpha / node.opacity.coerceAtLeast(1e-6f)
         val rendered = painter.renderSubtree(
             node, parentAlpha, nowMs,
@@ -220,16 +245,22 @@ internal class Inflater(
         // Exclude descendant link text, lifted native overlays, and redacted content so TalkBack announces each once.
         val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = isPublic, skipNodes = skipNodes)
         val activeHref = if (!keyguard || isPublic) node.href else null
-        val layout = if (desc != null || activeHref != null) R.layout.exact_widget_image else R.layout.exact_widget_image_silent
+        val clippedOwnHref = activeHref != null && (node.clipPath != null || (node.clip && node.isRounded()))
+        val attachHrefToView = activeHref != null && !clippedOwnHref
+        val layout = when {
+            (desc != null || attachHrefToView) && node.heading != null -> R.layout.exact_widget_heading_image
+            desc != null || attachHrefToView -> R.layout.exact_widget_image
+            else -> R.layout.exact_widget_image_silent
+        }
         val view = RemoteViews(pkg, layout)
         place(view, R.id.exact_widget_view, x + rendered.offsetX, y + rendered.offsetY, rendered.width, rendered.height)
         setDualBitmap(view, R.id.exact_widget_view, rendered.bitmaps)
-        if (desc != null) view.setContentDescription(R.id.exact_widget_view, desc)
-        activeHref?.let { view.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
+        if (desc != null && !clippedOwnHref) view.setContentDescription(R.id.exact_widget_view, desc)
+        if (attachHrefToView) view.setOnClickPendingIntent(R.id.exact_widget_view, links.link(activeHref, linkIndex++))
         parent.addView(parentId, view)
 
-        // Overlay unclipped live chronometers & indeterminate progress bars above the composited bitmap.
-        for (ov in overlays) {
+        // Overlay unclipped, unoccluded live chronometers & indeterminate progress bars above the composited bitmap.
+        for (ov in keptOverlays) {
             if (ov.kind == "chronometer") {
                 val time = ov.node.time ?: continue
                 val line = ov.node.lines.firstOrNull() ?: continue
@@ -237,6 +268,20 @@ internal class Inflater(
             } else if (ov.kind == "indeterminate") {
                 val prog = ov.node.progress ?: continue
                 renderProgress(parent, parentId, ov.node, prog, ov.x, ov.y, ov.alpha, ov.hidden, ov.node.label)
+            }
+        }
+        // Clipped composited card's own href sits strictly inside its inscribed clip region (below child links).
+        if (clippedOwnHref) {
+            val ownPaths = appendRoundedClip(
+                appendClipPath(emptyList(), node.clipPath, x, y),
+                node, redact = keyguard && !isPublic, x, y,
+            )
+            clipHitRect(x, y, x + node.width, y + node.height, null, ownPaths)?.let { hitRect ->
+                val hit = RemoteViews(pkg, R.layout.exact_widget_link)
+                place(hit, R.id.exact_widget_view, hitRect[0], hitRect[1], hitRect[2] - hitRect[0], hitRect[3] - hitRect[1])
+                hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(activeHref, linkIndex++))
+                if (desc != null) hit.setContentDescription(R.id.exact_widget_view, desc)
+                parent.addView(parentId, hit)
             }
         }
         // Preserve descendant tap targets over the composited bitmap, clipped to ancestor overflow and clip-path bounds.
@@ -256,6 +301,8 @@ internal class Inflater(
         isRoot: Boolean,
         out: MutableList<NativeOverlay>,
         skipNodes: MutableSet<Node>,
+        painted: MutableList<Pair<Int, FloatArray>>,
+        nextOrder: () -> Int,
     ) {
         if (node.clipPath?.empty == true) return
         val x = if (isRoot) ox else ox + node.x
@@ -275,25 +322,35 @@ internal class Inflater(
             if (node.clip) floatArrayOf(x + bw, y + bw, x + node.width - bw, y + node.height - bw) else null,
         )
         val contentPaths = appendRoundedClip(nextPaths, node, redact, x, y)
+        val myOrder = nextOrder()
+        val paintsOwn = node.background != null || node.gradients.isNotEmpty() || node.hasBorder() ||
+            node.image != null || node.progress != null || node.lines.isNotEmpty()
+        if (paintsOwn && node.width > 0f && node.height > 0f) {
+            painted.add(myOrder to floatArrayOf(x, y, x + node.width, y + node.height))
+        }
 
         if (!redact) {
             val countdown = node.time?.takeIf(::isLiveTime)
-            if (countdown != null && node.lines.firstOrNull()?.runs?.isNotEmpty() == true &&
+            val hasRedactedInline = node.lines.any { l -> l.runs.any { it.isRedacted(keyguard, publicNode) } }
+            if (countdown != null && !hasRedactedInline && node.lines.firstOrNull()?.runs?.isNotEmpty() == true &&
                 boxInsideClips(x, y, x + node.width, y + node.height, contentClip, contentPaths)
             ) {
                 skipNodes.add(node)
-                out.add(NativeOverlay(node, x, y, alpha, isHidden, "chronometer"))
+                out.add(NativeOverlay(node, x, y, alpha, isHidden, "chronometer", myOrder))
             }
             if (node.progress?.indeterminate == true &&
                 boxInsideClips(x, y, x + node.width, y + node.height, contentClip, contentPaths)
             ) {
                 skipNodes.add(node)
-                out.add(NativeOverlay(node, x, y, alpha, isHidden, "indeterminate"))
+                out.add(NativeOverlay(node, x, y, alpha, isHidden, "indeterminate", myOrder))
             }
         }
 
         for (child in node.children) {
-            collectNativeOverlays(child, x, y, alpha, isHidden, publicNode, contentClip, contentPaths, isRoot = false, out = out, skipNodes = skipNodes)
+            collectNativeOverlays(
+                child, x, y, alpha, isHidden, publicNode, contentClip, contentPaths,
+                isRoot = false, out = out, skipNodes = skipNodes, painted = painted, nextOrder = nextOrder,
+            )
         }
     }
 
@@ -391,7 +448,7 @@ internal class Inflater(
             region = next
             if (region.isEmpty) return null
         }
-        val bounds = region.bounds
+        val bounds = largestInscribedRect(region) ?: return null
         val rl = bounds.left / HIT_SCALE
         val rt = bounds.top / HIT_SCALE
         val rr = bounds.right / HIT_SCALE
@@ -399,11 +456,66 @@ internal class Inflater(
         return if (rr > rl && rb > rt) floatArrayOf(rl, rt, rr, rb) else null
     }
 
+    /** Largest axis-aligned rectangle wholly contained inside [region], so cut-away clip corners never accept taps. */
+    private fun largestInscribedRect(region: Region): Rect? {
+        if (region.isEmpty) return null
+        if (region.isRect) return region.bounds
+        val bands = ArrayList<Pair<Pair<Int, Int>, MutableList<Pair<Int, Int>>>>()
+        val iter = RegionIterator(region)
+        val r = Rect()
+        while (iter.next(r)) {
+            if (r.isEmpty) continue
+            val last = bands.lastOrNull()
+            if (last != null && last.first.first == r.top && last.first.second == r.bottom) {
+                last.second.add(r.left to r.right)
+            } else {
+                bands.add((r.top to r.bottom) to mutableListOf(r.left to r.right))
+            }
+        }
+        var bestArea = 0L
+        var best: Rect? = null
+        for (i in bands.indices) {
+            val top = bands[i].first.first
+            for ((initL, initR) in bands[i].second) {
+                var curL = initL
+                var curR = initR
+                var prevBottom = top
+                for (j in i until bands.size) {
+                    val (bTop, bBot) = bands[j].first
+                    if (j > i && bTop != prevBottom) break
+                    var bestSegL = 0
+                    var bestSegR = 0
+                    for ((sl, sr) in bands[j].second) {
+                        val nl = maxOf(curL, sl)
+                        val nr = minOf(curR, sr)
+                        if (nr - nl > bestSegR - bestSegL) {
+                            bestSegL = nl
+                            bestSegR = nr
+                        }
+                    }
+                    if (bestSegR <= bestSegL) break
+                    curL = bestSegL
+                    curR = bestSegR
+                    prevBottom = bBot
+                    val area = (curR - curL).toLong() * (bBot - top).toLong()
+                    if (area > bestArea) {
+                        bestArea = area
+                        best = Rect(curL, top, curR, bBot)
+                    }
+                }
+            }
+        }
+        return best
+    }
+
     /** Whether a box `[l, t, r, b]` lies completely inside every active overflow clip and `clipPath`. */
     private fun boxInsideClips(l: Float, t: Float, r: Float, b: Float, clipRect: FloatArray?, clipPaths: List<Path>): Boolean {
         if (r <= l || b <= t) return false
-        if (clipRect != null && (l < clipRect[0] - 0.5f || t < clipRect[1] - 0.5f || r > clipRect[2] + 0.5f || b > clipRect[3] + 0.5f)) {
-            return false
+        if (clipRect != null) {
+            if (clipRect[2] <= clipRect[0] || clipRect[3] <= clipRect[1]) return false
+            if (l < clipRect[0] - 0.5f || t < clipRect[1] - 0.5f || r > clipRect[2] + 0.5f || b > clipRect[3] + 0.5f) {
+                return false
+            }
         }
         if (clipPaths.isEmpty()) return true
         val box = Region(
@@ -425,6 +537,30 @@ internal class Inflater(
         return true
     }
 
+    /** Build accessible text for [lines] excluding inline `aria-hidden` runs and keyguard-redacted runs. */
+    private fun accessibleLinesText(lines: List<Line>, nodePublic: Boolean): String? {
+        val lineTexts = ArrayList<String>(lines.size)
+        for (line in lines) {
+            if (line.runs.isEmpty()) {
+                if (!keyguard || nodePublic) {
+                    val t = line.text.trim()
+                    if (t.isNotEmpty()) lineTexts.add(t)
+                }
+                continue
+            }
+            val sb = StringBuilder()
+            for (run in line.runs) {
+                if (run.hidden || run.isRedacted(keyguard, nodePublic)) continue
+                val a = run.start.coerceIn(0, line.text.length)
+                val b = run.end.coerceIn(a, line.text.length)
+                if (a < b) sb.append(line.text, a, b)
+            }
+            val t = sb.toString().trim()
+            if (t.isNotEmpty()) lineTexts.add(t)
+        }
+        return lineTexts.joinToString(" ").replace(Regex("\\s+"), " ").trim().ifEmpty { null }
+    }
+
     private fun subtreeDescription(
         node: Node,
         skipChildLinks: Boolean = false,
@@ -444,9 +580,8 @@ internal class Inflater(
             node.label?.let { return it }
         }
         val parts = mutableListOf<String>()
-        if (!redact && node.lines.isNotEmpty()) {
-            val joined = node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
-            if (joined.isNotEmpty()) parts.add(joined)
+        if (node.lines.isNotEmpty()) {
+            accessibleLinesText(node.lines, publicNode)?.let { parts.add(it) }
         }
         for (child in node.children) {
             subtreeDescription(child, skipChildLinks, isRoot = false, inheritedPublic = publicNode, skipNodes = skipNodes)?.let { parts.add(it) }
@@ -525,8 +660,8 @@ internal class Inflater(
             }
         }
 
-        var described = !describe || hidden || redact
-        val description = if (hidden || redact) null else (node.label ?: node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { null })
+        val description = if (hidden) null else (if (!redact) node.label else null) ?: accessibleLinesText(node.lines, isPublic)
+        var described = !describe || hidden || description == null
 
         node.image?.let { img ->
             if (redact) {
@@ -545,9 +680,12 @@ internal class Inflater(
 
         // Contract's countdown stops at zero and its timer is an absolute duration; a `Chronometer` does neither, so it
         // draws a countdown only while its instant is ahead and the kernel's text after (LLP 1126.003 D6).
-        if (redact && node.lines.isNotEmpty()) {
-            redactedAny = true
-            for (line in node.lines) {
+        val countdown = node.time?.takeIf(::isLiveTime)
+        for ((i, line) in node.lines.withIndex()) {
+            val anyRedacted = if (line.runs.isEmpty()) redact else line.runs.any { it.isRedacted(keyguard, isPublic) }
+            val allRedacted = if (line.runs.isEmpty()) redact else line.runs.all { it.isRedacted(keyguard, isPublic) }
+            if (anyRedacted) redactedAny = true
+            if (allRedacted) {
                 val pillH = (line.height * 0.65f).coerceAtLeast(6f)
                 val pillY = line.top + (line.height - pillH) / 2f
                 val pillW = maxOf(line.width, 16f)
@@ -556,50 +694,62 @@ internal class Inflater(
                 pill.setViewOutlinePreferredRadius(R.id.exact_widget_view, pillH / 2f, COMPLEX_UNIT_DIP)
                 paint(pill, R.id.exact_widget_view, Color(4, 18, 0, 0), alpha)
                 parent.addView(parentId, pill)
+                continue
             }
-        } else {
-            val countdown = node.time?.takeIf(::isLiveTime)
-            for ((i, line) in node.lines.withIndex()) {
-                if (countdown != null && i == 0 && line.runs.isNotEmpty()) {
-                    parent.addView(parentId, chronometer(line, countdown, x, y, alpha, hidden, if (!described) node.label else null))
-                    described = true
-                    continue
+            if (!anyRedacted && countdown != null && i == 0 && line.runs.isNotEmpty()) {
+                parent.addView(parentId, chronometer(line, countdown, x, y, alpha, hidden, if (!described) node.label else null))
+                described = true
+                continue
+            }
+            if (canRenderNatively(line, isPublic)) {
+                val pillH = (line.height * 0.65f).coerceAtLeast(6f)
+                val pillY = line.top + (line.height - pillH) / 2f
+                for (group in groups(line, isPublic)) {
+                    val left = group.minOf { it.x }
+                    val width = group.maxOf { it.x + it.width } - left
+                    if (group.first().isRedacted(keyguard, isPublic)) {
+                        val pill = RemoteViews(pkg, R.layout.exact_widget_paint)
+                        place(pill, R.id.exact_widget_view, x + left, y + pillY, maxOf(width, 16f), pillH)
+                        pill.setViewOutlinePreferredRadius(R.id.exact_widget_view, pillH / 2f, COMPLEX_UNIT_DIP)
+                        paint(pill, R.id.exact_widget_view, Color(4, 18, 0, 0), alpha)
+                        parent.addView(parentId, pill)
+                        continue
+                    }
+                    val shown = spanned(line, group)
+                    val first = group.first()
+                    val letterSpacingEm = if (first.size > 0f) first.letterSpacing / first.size else 0f
+                    val speak = !hidden && !described && description != null
+                    val textView = text(shown, group, line.rtl, node.heading != null && speak, silent = !speak, alpha = alpha, letterSpacingEm = letterSpacingEm)
+                    if (speak) {
+                        textView.setContentDescription(R.id.exact_widget_view, description)
+                        described = true
+                    }
+                    val drawn = measure(shown, first.size, line.rtl, letterSpacingEm)
+                    place(textView, R.id.exact_widget_view, x + left, y + line.baseline - drawn.baseline,
+                        maxOf(width, drawn.width) + SLACK, drawn.height)
+                    parent.addView(parentId, textView)
                 }
-                if (canRenderNatively(line)) {
-                    for (group in groups(line)) {
-                        val shown = spanned(line, group)
-                        val first = group.first()
-                        val letterSpacingEm = if (first.size > 0f) first.letterSpacing / first.size else 0f
-                        val speak = !hidden && !described
-                        val textView = text(shown, group, line.rtl, node.heading != null && speak, silent = !speak, alpha = alpha, letterSpacingEm = letterSpacingEm)
-                        if (speak && description != null) {
-                            textView.setContentDescription(R.id.exact_widget_view, description)
-                        }
-                        if (speak) described = true
-                        val drawn = measure(shown, first.size, line.rtl, letterSpacingEm)
-                        val left = group.minOf { it.x }
-                        val width = group.maxOf { it.x + it.width } - left
-                        place(textView, R.id.exact_widget_view, x + left, y + line.baseline - drawn.baseline,
-                            maxOf(width, drawn.width) + SLACK, drawn.height)
-                        parent.addView(parentId, textView)
+            } else {
+                painter.renderTextLine(line, alpha, keyguard = keyguard, nodePublic = isPublic)?.let { rendered ->
+                    val speak = !hidden && !described && description != null
+                    val layout = when {
+                        speak && node.heading != null -> R.layout.exact_widget_heading_image
+                        speak -> R.layout.exact_widget_image
+                        else -> R.layout.exact_widget_image_silent
                     }
-                } else {
-                    painter.renderTextLine(line, alpha)?.let { rendered ->
-                        val speak = !hidden && !described && description != null
-                        val view = RemoteViews(pkg, if (speak) R.layout.exact_widget_image else R.layout.exact_widget_image_silent)
-                        place(view, R.id.exact_widget_view, x + rendered.x, y + rendered.y, rendered.width, rendered.height)
-                        if (rendered.maskColor != null) {
-                            setBitmapIcon(view, R.id.exact_widget_view, rendered.bitmaps.light)
-                            paint(view, R.id.exact_widget_view, rendered.maskColor, alpha)
-                        } else {
-                            setDualBitmap(view, R.id.exact_widget_view, rendered.bitmaps)
-                        }
-                        if (speak) {
-                            view.setContentDescription(R.id.exact_widget_view, description)
-                            described = true
-                        }
-                        parent.addView(parentId, view)
+                    val view = RemoteViews(pkg, layout)
+                    place(view, R.id.exact_widget_view, x + rendered.x, y + rendered.y, rendered.width, rendered.height)
+                    if (rendered.maskColor != null) {
+                        setBitmapIcon(view, R.id.exact_widget_view, rendered.bitmaps.light)
+                        paint(view, R.id.exact_widget_view, rendered.maskColor, alpha)
+                    } else {
+                        setDualBitmap(view, R.id.exact_widget_view, rendered.bitmaps)
                     }
+                    if (speak) {
+                        view.setContentDescription(R.id.exact_widget_view, description)
+                        described = true
+                    }
+                    parent.addView(parentId, view)
                 }
             }
         }
@@ -759,9 +909,9 @@ internal class Inflater(
         return false
     }
 
-    private fun canRenderNatively(line: Line): Boolean {
+    private fun canRenderNatively(line: Line, nodePublic: Boolean): Boolean {
         if (line.runs.isEmpty()) return true
-        val split = groups(line)
+        val split = groups(line, nodePublic)
         if (split.size > 1) {
             if (line.rtl) return false
             for (i in 1 until split.size) {
@@ -778,12 +928,19 @@ internal class Inflater(
         return true
     }
 
-    /** A line's runs, split where the colour changes: a view's text colour is one, so a role stays a resource. */
-    private fun groups(line: Line): List<List<Run>> {
+    /** A line's runs, split where colour or keyguard redaction changes so private text never enters a `TextView`. */
+    private fun groups(line: Line, nodePublic: Boolean): List<List<Run>> {
         val out = mutableListOf<MutableList<Run>>()
         for (run in line.runs) {
             val last = out.lastOrNull()
-            if (last != null && last.last().color == run.color) last.add(run) else out.add(mutableListOf(run))
+            if (last != null &&
+                last.last().color == run.color &&
+                last.last().isRedacted(keyguard, nodePublic) == run.isRedacted(keyguard, nodePublic)
+            ) {
+                last.add(run)
+            } else {
+                out.add(mutableListOf(run))
+            }
         }
         return out
     }

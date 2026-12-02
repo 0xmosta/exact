@@ -316,7 +316,7 @@ pub fn read_confined(base: &Path, rel: &str, max_bytes: u64) -> Option<Vec<u8>> 
     if parts.is_empty()
         || parts
             .iter()
-            .any(|p| p.is_empty() || *p == "." || *p == "..")
+            .any(|p| p.is_empty() || *p == "." || *p == ".." || *p == ".exact-staging")
     {
         return None;
     }
@@ -428,4 +428,100 @@ fn link_grammars() {
     exact_kernel::style::link_segments();
     exact_kernel::style::link_wide_colors();
     exact_kernel::timeline::link();
+}
+
+static WIDGET_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static WIDGET_REV_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn widget_state_dir() -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("EXACT_WIDGET_STATE_DIR")?;
+    if path.is_empty() {
+        return None;
+    }
+    Some(std::path::PathBuf::from(path))
+}
+
+fn unique_revision_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::Ordering;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = WIDGET_REV_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut rand_bytes = [0u8; 16];
+    let mut got_urandom = false;
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            got_urandom = f.read_exact(&mut rand_bytes).is_ok();
+        }
+    }
+    if !got_urandom {
+        let mut h1 = std::collections::hash_map::RandomState::new().build_hasher();
+        h1.write_u128(nanos);
+        h1.write_u64(seq);
+        h1.write_u32(std::process::id());
+        let a = h1.finish().to_le_bytes();
+        let mut h2 = std::collections::hash_map::RandomState::new().build_hasher();
+        h2.write_u64(seq.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let b = h2.finish().to_le_bytes();
+        rand_bytes[..8].copy_from_slice(&a);
+        rand_bytes[8..].copy_from_slice(&b);
+    }
+    let mut hex = String::with_capacity(32);
+    for b in rand_bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    format!("{nanos}-{seq}-{hex}")
+}
+
+fn write_widget_atomic(dir: &Path, name: &str, bytes: &[u8]) -> bool {
+    use std::io::Write;
+    if std::fs::create_dir_all(dir).is_err() {
+        let _ = std::fs::remove_file(dir.join(name));
+        return false;
+    }
+    let tmp = dir.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        WIDGET_REV_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    for attempt in 0..2 {
+        let wrote = std::fs::File::create(&tmp).and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        });
+        if wrote.is_ok() && std::fs::rename(&tmp, dir.join(name)).is_ok() {
+            return true;
+        }
+        let _ = std::fs::remove_file(&tmp);
+        if attempt == 1 {
+            eprintln!("exact: failed to write widget state file {name}");
+        }
+    }
+    let _ = std::fs::remove_file(dir.join(name));
+    false
+}
+
+/// Record a store/storage/secret persistence event in `dir`: writes a fresh,
+/// globally unique non-repeating `app-revision` token so `:widgets` expires
+/// older cached timelines and never collides after marker loss or corruption.
+pub fn note_widget_store_write_in(dir: &Path) -> bool {
+    let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let token = unique_revision_token();
+    write_widget_atomic(dir, "app-revision", token.as_bytes())
+}
+
+/// Record that the app persisted a store, secret, or `storage.fs` mutation
+/// readable by widget refreshes. Returns `true` if updated or unconfigured.
+pub fn note_widget_store_write() -> bool {
+    match widget_state_dir() {
+        Some(dir) => note_widget_store_write_in(&dir),
+        None => true,
+    }
 }

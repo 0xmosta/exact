@@ -327,13 +327,41 @@ class InflaterTest {
     }
 
     @Test
-    fun unrecognized_picture_tag_still_fails_the_render_by_name() {
-        fun refused(node: Node) = assertThrows(Unsupported::class.java) { apply(node) }.message!!
-        assertTrue(refused(root(box(0f, """"picture":["unknown-feature"]"""))).contains("unknown-feature"))
+    fun spaced_multicolor_runs_split_natively_while_inline_privacy_hidden_and_bitmap_headings_are_honored() {
         val spaced = """{"text":"red blue","x":0,"top":0,"height":18,"baseline":14,"width":64,"rtl":false,"runs":[
             {"start":0,"end":4,"x":0,"width":32,"size":16,"color":{"m":4,"a":100}},
             {"start":4,"end":8,"x":32,"width":32,"size":16,"color":{"m":5,"a":100}}]}"""
         assertEquals(listOf("red ", "blue"), texts(apply(root(box(0f, """"lines":[$spaced]""")))))
+
+        // Public paragraph with an inline private balance run redacts the balance on keyguard & strips it from TalkBack.
+        val mixedLine = """{"text":"Bal: $900","x":0,"top":0,"height":18,"baseline":14,"width":80,"rtl":false,"runs":[
+            {"start":0,"end":5,"x":0,"width":40,"size":16,"color":{"m":4,"a":100}},
+            {"start":5,"end":9,"x":40,"width":40,"size":16,"color":{"m":4,"a":100},"privacy":"private"}]}"""
+        val publicPara = root(
+            """{"x":0,"y":0,"w":90,"h":20,"privacy":"public","lines":[$mixedLine]}""",
+            more = ""","privacy":"public"""",
+        )
+        val lockedPara = apply(publicPara, keyguard = true)
+        assertEquals(listOf("Bal: "), texts(lockedPara))
+        assertEquals("Unlock to view", lockedPara.findViewById<View>(android.R.id.background).contentDescription)
+        val spoken = all(lockedPara).filterIsInstance<TextView>().single()
+        assertEquals("Bal:", spoken.contentDescription)
+
+        // Inline aria-hidden run stays visually drawn but omitted from TalkBack description.
+        val hiddenRunLine = """{"text":"Open ->","x":0,"top":0,"height":18,"baseline":14,"width":70,"rtl":false,"runs":[
+            {"start":0,"end":5,"x":0,"width":45,"size":16,"color":{"m":4,"a":100}},
+            {"start":5,"end":7,"x":45,"width":25,"size":16,"color":{"m":4,"a":100},"hidden":true}]}"""
+        val hiddenRunView = apply(root(box(0f, """"lines":[$hiddenRunLine]""")))
+        assertEquals("Open", all(hiddenRunView).filterIsInstance<TextView>().first().contentDescription)
+
+        // Heading rendered via bitmap text (mid-word color split) still carries accessibilityHeading = true.
+        val midWordHeading = """{"text":"Hot","x":0,"top":0,"height":18,"baseline":14,"width":40,"rtl":false,"runs":[
+            {"start":0,"end":1,"x":0,"width":14,"size":16,"color":{"m":4,"a":100}},
+            {"start":1,"end":3,"x":14,"width":26,"size":16,"color":{"m":5,"a":100}}]}"""
+        val headingView = apply(root("""{"x":0,"y":0,"w":60,"h":22,"heading":2,"lines":[$midWordHeading]}"""))
+        val headingImg = all(headingView.findViewById(R.id.exact_widget_content)).filterIsInstance<ImageView>().single()
+        assertTrue("bitmap heading preserves accessibilityHeading", headingImg.isAccessibilityHeading)
+        assertEquals("Hot", headingImg.contentDescription)
     }
 
     @Test
@@ -544,5 +572,46 @@ class InflaterTest {
         val roundedClickables = all(roundedView.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
         assertEquals(1, roundedClickables.size)
         assertEquals("Center", roundedClickables[0].contentDescription)
+
+        // Root overflow:hidden with uniform corners wraps content in a clipping box inside the inset.
+        val clippedRoot = Node.parse(JSONObject("""{"x":0,"y":0,"w":100,"h":60,"clip":true,"radius":12,
+            "background":{"m":3,"a":100},"children":[{"x":0,"y":0,"w":140,"h":20,"lines":[${line("Wide")}]}]}"""))
+        val clippedRootView = apply(clippedRoot)
+        val rootContent = clippedRootView.findViewById<ViewGroup>(R.id.exact_widget_content)
+        val clipBox = rootContent.getChildAt(0)
+        assertTrue("uniform-corner clipped root creates a clipToOutline container", clipBox.clipToOutline)
+
+        // Later overlapping sibling keeps an earlier countdown in bitmap z-order instead of lifting above it.
+        val occludedTimer = """{"x":0,"y":0,"w":100,"h":40,"opacity":0.8,"background":{"m":7,"a":100},
+            "children":[
+                {"x":4,"y":4,"w":60,"h":16,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
+                {"x":4,"y":4,"w":60,"h":16,"background":{"l":-65536,"d":-65536}}]}"""
+        val occludedView = apply(root(occludedTimer))
+        assertTrue(
+            "occluded countdown must not lift above later covering sibling",
+            all(occludedView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().isEmpty(),
+        )
+
+        // Partly clipped triangle link uses an inscribed rect so the cut-away top-left corner is outside the hit box.
+        asked.clear()
+        val partialTri = """{"x":0,"y":0,"w":40,"h":40,"background":{"m":0,"a":100},
+            "clipPath":{"evenOdd":false,"ops":[["M",20,0],["L",40,40],["L",0,40],["Z"]]},
+            "children":[{"x":0,"y":20,"w":20,"h":20,"href":"/partial","label":"Corner"}]}"""
+        val partialView = apply(root(partialTri))
+        val hit = all(partialView.findViewById(R.id.exact_widget_content)).single { it.hasOnClickListeners() }
+        val lp = hit.layoutParams as ViewGroup.MarginLayoutParams
+        val hitLeftDp = lp.leftMargin / context.resources.displayMetrics.density - Widgets.INSET
+        val hitTopDp = lp.topMargin / context.resources.displayMetrics.density - Widgets.INSET
+        // At (0, 20) the triangle edge is at x = 10; inscribed rect must start past x > 0 or y > 20 so (0, 20) is excluded.
+        assertTrue("inscribed hit box excludes cut-away corner (left=$hitLeftDp, top=$hitTopDp)", hitLeftDp > 1f || hitTopDp > 21f)
+
+        // clamp(none, 100%, 10px) evaluates to 10dp at 50dp, .exact-staging is blocked, and 16384x1 respects 16 KiB budget.
+        assertEquals(10f, WidgetAssets.evalLengthExpr("clamp(none, 100%, 10px)", 50f)!!, 0.01f)
+        assertEquals(12f, WidgetAssets.evalLengthExpr("clamp(12px, 10%, none)", 50f)!!, 0.01f)
+        val tinyPainter = Painter(context, Inflater.ROLES, 1f, appId = "dev.exact.stage", budget = Painter.Budget(16 * 1024L))
+        assertNull(".exact-staging must be refused in app:/ reads", tinyPainter.loadConfinedBytes("app:/data/.exact-staging/a.png"))
+        val sample = tinyPainter.computeSampleSize(16_384, 1, 100f, 1f, "contain")
+        assertTrue("16384x1 under 16 KiB must downsample (sample=$sample)", sample >= 16)
+        assertTrue("sampled bytes fit within 16 KiB", (16_384 / sample).toLong() * 1L * 4L <= 16 * 1024L)
     }
 }

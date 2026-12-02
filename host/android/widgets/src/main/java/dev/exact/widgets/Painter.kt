@@ -63,14 +63,17 @@ internal class Painter(
     internal class Budget(val maxBytes: Long = MAX_RENDER_BYTES) {
         var totalBytes: Long = 0L
             private set
+        var overflowed: Boolean = false
+            internal set
         private val created = ArrayList<Bitmap>()
 
         fun record(bmp: Bitmap) {
             totalBytes += bmp.allocationByteCount.toLong()
             created.add(bmp)
+            if (totalBytes > maxBytes) overflowed = true
         }
 
-        fun remaining(): Long = (maxBytes - totalBytes).coerceAtLeast(MIN_BITMAP_BYTES)
+        fun remaining(): Long = (maxBytes - totalBytes).coerceAtLeast(0L)
 
         fun recycleAll() {
             for (bmp in created) if (!bmp.isRecycled) bmp.recycle()
@@ -134,17 +137,25 @@ internal class Painter(
 
     private fun bitmap(widthDp: Float, heightDp: Float, maxScale: Float = scale, draw: (Canvas) -> Unit): Bitmap? {
         if (!widthDp.isFinite() || !heightDp.isFinite() || widthDp <= 0f || heightDp <= 0f) return null
+        val remaining = budget.remaining()
+        if (budget.overflowed || remaining < 4L) {
+            budget.overflowed = true
+            return null
+        }
         val effectiveScale = min(scale, maxScale).coerceAtLeast(0.5f)
         val rawW = ceil(widthDp * effectiveScale).toInt().coerceAtLeast(1)
         val rawH = ceil(heightDp * effectiveScale).toInt().coerceAtLeast(1)
         var shrink = min(1f, min(MAX_DIM.toFloat() / rawW, MAX_DIM.toFloat() / rawH))
-        val remaining = budget.remaining()
         val estBytes = (rawW * shrink).roundToInt().toLong() * (rawH * shrink).roundToInt().toLong() * 4L
         if (estBytes > remaining && estBytes > 0L) {
             shrink *= sqrt(remaining.toDouble() / estBytes.toDouble()).toFloat()
         }
         val w = (rawW * shrink).roundToInt().coerceAtLeast(1)
         val h = (rawH * shrink).roundToInt().coerceAtLeast(1)
+        if (w.toLong() * h.toLong() * 4L > remaining) {
+            budget.overflowed = true
+            return null
+        }
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         budget.record(bmp)
         val canvas = Canvas(bmp)
@@ -663,7 +674,7 @@ internal class Painter(
             val parts = src.removePrefix("app:/").split('/')
             if (parts.size < 2) return null
             val rel = parts.drop(1)
-            if (rel.any { it.isEmpty() || it == "." || it == ".." }) return null
+            if (rel.any { it.isEmpty() || it == "." || it == ".." || it == ".exact-staging" }) return null
             val (base, fullParts) = when (parts[0]) {
                 "data" -> context.filesDir to (listOf("data", "exact", id, "data") + rel)
                 "cache" -> context.cacheDir to (listOf("exact", id, "cache") + rel)
@@ -700,6 +711,10 @@ internal class Painter(
     }
 
     private fun decodeBytes(bytes: ByteArray, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
+        if (budget.overflowed || budget.remaining() < 4L) {
+            budget.overflowed = true
+            return null
+        }
         var natW = 0
         var natH = 0
         val bmp = runCatching {
@@ -760,6 +775,10 @@ internal class Painter(
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val sample = computeSampleSize(bounds.outWidth, bounds.outHeight, targetW, targetH, fit)
+        if (sample <= 0) {
+            budget.overflowed = true
+            return null
+        }
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -767,19 +786,24 @@ internal class Painter(
         return DecodedRaster(bmp, bounds.outWidth.toFloat(), bounds.outHeight.toFloat())
     }
 
-    private fun computeSampleSize(natW: Int, natH: Int, targetW: Float, targetH: Float, fit: String): Int {
+    internal fun computeSampleSize(natW: Int, natH: Int, targetW: Float, targetH: Float, fit: String): Int {
+        val remaining = budget.remaining()
+        if (remaining < 4L) return -1
         val maxW = if (fit == "none") min(natW, MAX_DIM) else max(1, min(MAX_DIM, ceil(targetW).toInt()))
         val maxH = if (fit == "none") min(natH, MAX_DIM) else max(1, min(MAX_DIM, ceil(targetH).toInt()))
-        val remaining = budget.remaining()
         var sample = 1
-        while (natW / sample > MAX_DIM || natH / sample > MAX_DIM ||
-            (natW / sample).toLong() * (natH / sample).toLong() * 4L > remaining ||
-            (natW / (sample * 2) >= maxW && natH / (sample * 2) >= maxH)
-        ) {
-            if (natW / (sample * 2) < 1 || natH / (sample * 2) < 1) break
+        while (true) {
+            val outW = max(1, natW / sample)
+            val outH = max(1, natH / sample)
+            val needsShrink = outW > MAX_DIM || outH > MAX_DIM || outW.toLong() * outH.toLong() * 4L > remaining ||
+                (natW / (sample * 2) >= maxW && natH / (sample * 2) >= maxH)
+            if (!needsShrink) return sample
+            if (natW / (sample * 2) < 1 && natH / (sample * 2) < 1) break
             sample *= 2
         }
-        return sample
+        val outW = max(1, natW / sample)
+        val outH = max(1, natH / sample)
+        return if (outW <= MAX_DIM && outH <= MAX_DIM && outW.toLong() * outH.toLong() * 4L <= remaining) sample else -1
     }
 
     // -------------------------------------------------------------------------
@@ -855,10 +879,11 @@ internal class Painter(
      * Render a kernel text [line] onto a bitmap when native `RemoteViews` `TextView` splitting cannot represent it
      * (mid-word colour change, multi-colour RTL line, or mixed `letter-spacing` within one colour group).
      */
-    fun renderTextLine(line: Line, alpha: Float): RenderedLine? {
+    fun renderTextLine(line: Line, alpha: Float, keyguard: Boolean = false, nodePublic: Boolean = true): RenderedLine? {
         if (line.text.isEmpty() || line.runs.isEmpty()) return null
+        val hasRedactedRun = line.runs.any { it.isRedacted(keyguard, nodePublic) }
         val distinctColors = line.runs.map { it.color }.distinct()
-        val singleColor = distinctColors.size == 1 && distinctColors[0] != null
+        val singleColor = !hasRedactedRun && distinctColors.size == 1 && distinctColors[0] != null
         val maxSize = line.runs.maxOf { it.size }.coerceAtLeast(1f)
         val pad = max(2f, maxSize * 0.2f)
         val kernelWidth = max(line.width, line.runs.maxOf { it.x + it.width } - line.x)
@@ -868,7 +893,7 @@ internal class Painter(
         if (widthDp <= 0f || heightDp <= 0f) return null
 
         val maskColor = if (singleColor) distinctColors[0] else null
-        val schemeAware = maskColor == null && line.runs.any { it.color == null || it.color.isSchemeAware() }
+        val schemeAware = hasRedactedRun || (maskColor == null && line.runs.any { it.color == null || it.color.isSchemeAware() })
         val drawX = pad
         val baselineInBitmap = (line.baseline - line.top).coerceAtLeast(maxSize * 0.8f) + pad
         val topDp = line.baseline - baselineInBitmap
@@ -881,7 +906,10 @@ internal class Painter(
             DualBitmap(mask, null)
         } else {
             dual(widthDp, heightDp, schemeAware) { canvas, dark ->
-                drawLineToCanvas(canvas, line, drawX, baselineInBitmap, widthDp, alpha, dark, forceWhite = false)
+                drawLineToCanvas(
+                    canvas, line, drawX, baselineInBitmap, widthDp, alpha, dark, forceWhite = false,
+                    keyguard = keyguard, nodePublic = nodePublic,
+                )
             } ?: return null
         }
         return RenderedLine(bitmaps, maskColor, leftDp, topDp, widthDp, heightDp)
@@ -907,6 +935,8 @@ internal class Painter(
         alpha: Float,
         dark: Boolean,
         forceWhite: Boolean,
+        keyguard: Boolean = false,
+        nodePublic: Boolean = true,
     ): SpannableString {
         val defaultInk = Color(4, 100, 0, 0)
         val spannable = SpannableString(line.text)
@@ -921,6 +951,10 @@ internal class Painter(
             val runEm = if (run.size > 0f) run.letterSpacing / run.size else 0f
             if (runEm != 0f) {
                 spannable.setSpan(LetterSpacingSpan(runEm), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (run.isRedacted(keyguard, nodePublic)) {
+                spannable.setSpan(ForegroundColorSpan(android.graphics.Color.TRANSPARENT), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                continue
             }
             val argb = if (forceWhite) android.graphics.Color.WHITE
             else resolveColor(run.color ?: defaultInk, dark, alpha)
@@ -940,6 +974,8 @@ internal class Painter(
         alpha: Float,
         dark: Boolean,
         forceWhite: Boolean,
+        keyguard: Boolean = false,
+        nodePublic: Boolean = true,
     ) {
         val runs = line.runs
         if (runs.isEmpty()) return
@@ -953,7 +989,7 @@ internal class Painter(
             else resolveColor(first.color ?: defaultInk, dark, alpha)
         }
         // Single StaticLayout preserves Arabic/Hebrew bidi joining, mid-word kerning, and per-run LetterSpacingSpan.
-        val spannable = buildLineSpannable(line, first, alpha, dark, forceWhite)
+        val spannable = buildLineSpannable(line, first, alpha, dark, forceWhite, keyguard, nodePublic)
         val desired = Layout.getDesiredWidth(spannable, paint) + 2f
         val layoutWidth = ceil(max(maxWidth, desired)).toInt().coerceAtLeast(1)
         val layout = StaticLayout.Builder.obtain(spannable, 0, spannable.length, paint, layoutWidth)
@@ -968,6 +1004,33 @@ internal class Painter(
         canvas.translate(originX - layout.getLineLeft(0), top)
         layout.draw(canvas)
         canvas.restore()
+
+        if (keyguard) {
+            val pillH = (line.height * 0.65f).coerceAtLeast(6f)
+            val pillTop = baselineY - (line.baseline - line.top) + (line.height - pillH) / 2f
+            val r = pillH / 2f
+            var pillPaint: Paint? = null
+            var i = 0
+            while (i < runs.size) {
+                if (!runs[i].isRedacted(true, nodePublic)) { i++; continue }
+                var segLeft = runs[i].x
+                var segRight = runs[i].x + runs[i].width
+                var j = i + 1
+                while (j < runs.size && runs[j].isRedacted(true, nodePublic)) {
+                    segLeft = min(segLeft, runs[j].x)
+                    segRight = max(segRight, runs[j].x + runs[j].width)
+                    j++
+                }
+                val p = pillPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = resolveColor(Color(4, 18, 0, 0), dark, alpha)
+                    style = Paint.Style.FILL
+                }.also { pillPaint = it }
+                val pl = originX + (segLeft - line.x)
+                val pw = max(segRight - segLeft, 16f)
+                canvas.drawRoundRect(pl, pillTop, pl + pw, pillTop + pillH, r, r, p)
+                i = j
+            }
+        }
     }
 
     private fun typefaceFor(run: Run): Typeface {
@@ -1000,7 +1063,7 @@ internal class Painter(
             visualBounds(node)
         }
         if (bounds.width() <= 0f || bounds.height() <= 0f) return null
-        val schemeAware = isSubtreeSchemeAware(node, keyguard, inheritedPublic)
+        val schemeAware = (fullBleedInset > 0f && node.background == null) || isSubtreeSchemeAware(node, keyguard, inheritedPublic)
         var redactedAny = false
         val bitmaps = dual(bounds.width(), bounds.height(), schemeAware) { canvas, dark ->
             val outer = canvas.save()
@@ -1080,6 +1143,7 @@ internal class Painter(
             else -> inheritedPublic
         }
         if (keyguard && !publicNode) return true // Placeholder neutral role adapts to light/dark.
+        if (keyguard && node.lines.any { l -> l.runs.any { it.isRedacted(true, publicNode) } }) return true
         if (node.background?.isSchemeAware() == true) return true
         if (node.gradients.any { it.isSchemeAware() }) return true
         if (node.border?.let { it.visible() && it.color.isSchemeAware() } == true) return true
@@ -1208,22 +1272,25 @@ internal class Painter(
             }
         }
         if (node.lines.isNotEmpty() && node !in skipOverlayNodes) {
-            if (redact) {
-                redacted = true
-                val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = resolveColor(Color(4, 18, 0, 0), dark)
-                    style = Paint.Style.FILL
-                }
-                for (line in node.lines) {
+            for (line in node.lines) {
+                val anyRedacted = if (line.runs.isEmpty()) redact else line.runs.any { it.isRedacted(keyguard, publicNode) }
+                val allRedacted = if (line.runs.isEmpty()) redact else line.runs.all { it.isRedacted(keyguard, publicNode) }
+                if (anyRedacted) redacted = true
+                if (allRedacted) {
+                    val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = resolveColor(Color(4, 18, 0, 0), dark)
+                        style = Paint.Style.FILL
+                    }
                     val pillH = (line.height * 0.65f).coerceAtLeast(6f)
                     val pillY = line.top + (line.height - pillH) / 2f
                     val pillW = max(line.width, 16f)
                     val r = pillH / 2f
                     canvas.drawRoundRect(line.x, pillY, line.x + pillW, pillY + pillH, r, r, pillPaint)
-                }
-            } else {
-                for (line in node.lines) {
-                    drawLineToCanvas(canvas, line, line.x, line.baseline, max(node.width, line.width) + 4f, 1f, dark, forceWhite = false)
+                } else {
+                    drawLineToCanvas(
+                        canvas, line, line.x, line.baseline, max(node.width, line.width) + 4f,
+                        1f, dark, forceWhite = false, keyguard = keyguard, nodePublic = publicNode,
+                    )
                 }
             }
         }
@@ -1251,8 +1318,5 @@ internal class Painter(
 
         /** Soft per-render bitmap memory budget (2 MB per RemoteViews size) before adaptive downscaling kicks in. */
         private const val MAX_RENDER_BYTES = 2L * 1024L * 1024L
-
-        /** Floor allocation when adapting after budget exhaustion so small icons/rings remain legible. */
-        private const val MIN_BITMAP_BYTES = 16L * 1024L
     }
 }

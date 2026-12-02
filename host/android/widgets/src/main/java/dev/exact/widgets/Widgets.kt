@@ -80,14 +80,16 @@ internal object Widgets {
         var timeline: Timeline? = null
         var instant = Double.POSITIVE_INFINITY
         try {
-            val invalidated = store.isRevisionStale()
+            val revisionAtStart = store.currentRevision()
+            val pendingOrCorrupt = revisionAtStart == null || revisionAtStart.startsWith("pending:")
+            val invalidated = pendingOrCorrupt || store.isRevisionStale(revisionAtStart)
             if (invalidated) store.clear()
-            timeline = store.timeline()
-            var showUnavailable = store.isUnavailable()
+            timeline = if (pendingOrCorrupt) null else store.timeline(revisionAtStart)
+            val wasUnavailable = if (pendingOrCorrupt) false else store.isUnavailable(revisionAtStart)
+            var showUnavailable = pendingOrCorrupt || wasUnavailable
             var refreshed = false
-            if (refresh || invalidated || (timeline == null && !showUnavailable) || store.due() <= now) {
+            if (!pendingOrCorrupt && (refresh || invalidated || (timeline == null && !showUnavailable) || store.due(revisionAtStart) <= now)) {
                 refreshed = true
-                val revisionAtStart = store.currentRevision()
                 val budget = if (warm) WARM else COLD
                 warm = true
                 val answer = runCatching {
@@ -103,17 +105,21 @@ internal object Widgets {
                 timeline = outcome.timeline
                 showUnavailable = outcome.showUnavailable
             }
-            due = store.due().takeIf { it > now } ?: (now + Timeline.RETRY)
+            due = if (pendingOrCorrupt) {
+                now + Timeline.RETRY
+            } else {
+                store.due(revisionAtStart).takeIf { it > now } ?: (now + Timeline.RETRY)
+            }
             timeline?.next(now)?.let { due = minOf(due, it) }
             val mustReplace = invalidated || refreshed || showUnavailable
-            val targets = if (invalidated || showUnavailable) allPlaced else placed
+            val targets = if (invalidated || wasUnavailable || showUnavailable) allPlaced else placed
             for (id in targets) {
                 try {
                     val next = if (showUnavailable) {
                         publishUnavailable(context, manager, kind, id)
                         null
                     } else {
-                        render(context, manager, kind, id, timeline, now, mustReplace)
+                        render(context, manager, store, kind, id, timeline, revisionAtStart!!, now, mustReplace)
                     }
                     Store.saveInstant(context, id, next)
                     next?.let { instant = minOf(instant, it) }
@@ -123,10 +129,12 @@ internal object Widgets {
                     if (mustReplace) publishUnavailable(context, manager, kind, id)
                 }
             }
-            // Preserve sibling placements' earlier countdown/interval deadlines during partial updates (e.g. resize).
+            // Preserve sibling placements' earlier or overdue countdown/interval deadlines during partial updates.
             for (sibling in allPlaced) {
                 if (sibling in targets) continue
-                Store.instant(context, sibling)?.takeIf { it > now }?.let { instant = minOf(instant, it) }
+                Store.instant(context, sibling)?.takeIf { it.isFinite() }?.let {
+                    instant = minOf(instant, maxOf(now, it))
+                }
             }
         } finally {
             val target = minOf(due, approach(instant, now))
@@ -150,7 +158,9 @@ internal object Widgets {
         if (currentRevision != revisionAtStart) {
             Log.w(TAG, "widget $kind: app-revision changed during refresh; discarding stale result")
             store.clear()
-            store.retry(0.0, revision = currentRevision, unavailable = true)
+            if (currentRevision != null && !currentRevision.startsWith("pending:")) {
+                store.retry(0.0, revision = currentRevision, unavailable = true)
+            }
             return RefreshOutcome(null, showUnavailable = true)
         }
         if (Timeline.isEmptyArray(answer)) {
@@ -198,14 +208,17 @@ internal object Widgets {
     private fun render(
         context: Context,
         manager: AppWidgetManager,
+        store: Store,
         kind: String,
         id: Int,
         timeline: Timeline?,
+        expectedRevision: String,
         now: Double,
         mustReplace: Boolean,
     ): Double? {
         val sizes = sizes(manager, id)
         val row = Row.of(context, kind)
+        val isPreview = timeline == null
         val props = timeline?.current(now)?.props ?: row?.preview
         val configuration = Store.configuration(context, id) ?: row?.defaults()?.toString()
         val flat = FloatArray(sizes.size * 2) { i -> maxOf(0f, (if (i % 2 == 0) sizes[i / 2].width else sizes[i / 2].height) - 2 * INSET) }
@@ -217,7 +230,7 @@ internal object Widgets {
             return null
         }
         val rendered = answer.getJSONArray("sizes")
-        val appId = answer.optString("appId").ifEmpty { null }
+        val appId = if (isPreview) null else answer.optString("appId").ifEmpty { null }
         val elapsed = SystemClock.elapsedRealtime()
         val links = links(context, id)
         val keyguard = isKeyguard(manager, id)
@@ -227,6 +240,7 @@ internal object Widgets {
             inflateWithinBudget(
                 context, links, now, elapsed, appId, sizes, roots,
                 keyguard = keyguard,
+                allowAppStorage = !isPreview,
                 confinedReader = { base, parts ->
                     Native.readConfined(base.absolutePath.toByteArray(), parts.joinToString("/").toByteArray())
                 },
@@ -238,6 +252,11 @@ internal object Widgets {
         } ?: run {
             Log.w(TAG, "widget $kind: views stayed past $MAX_BYTES bytes even at minimum bitmap scale")
             if (mustReplace) publishUnavailable(context, manager, kind, id)
+            return null
+        }
+        if (store.currentRevision() != expectedRevision) {
+            Log.w(TAG, "widget $kind #$id: app-revision changed before publication; publishing unavailable")
+            publishUnavailable(context, manager, kind, id)
             return null
         }
         try {
@@ -277,6 +296,7 @@ internal object Widgets {
         maxBytes: Int = MAX_BYTES,
         maxBitmapBytes: Long = maxBitmapMemoryBytes(context),
         keyguard: Boolean = false,
+        allowAppStorage: Boolean = true,
         confinedReader: (File, List<String>) -> ByteArray? = WidgetAssets::readConfinedJvm,
     ): RemoteViews? {
         val density = context.resources.displayMetrics.density
@@ -294,11 +314,15 @@ internal object Widgets {
                 variants[sizes[i]] = Inflater(
                     context, links, now, elapsed,
                     bitmapScale = scale, appId = appId, bitmapBudget = budget,
-                    keyguard = keyguard, confinedReader = confinedReader,
+                    keyguard = keyguard, allowAppStorage = allowAppStorage,
+                    confinedReader = confinedReader,
                 ).widget(roots[i], INSET)
+                if (budget.overflowed) break
             }
-            val views = if (variants.size == 1) variants.values.first() else RemoteViews(variants)
-            if (budget.totalBytes <= maxBitmapBytes && parcelBytes(views) <= maxBytes) return views
+            if (!budget.overflowed && variants.size == roots.size) {
+                val views = if (variants.size == 1) variants.values.first() else RemoteViews(variants)
+                if (budget.totalBytes <= maxBitmapBytes && parcelBytes(views) <= maxBytes) return views
+            }
             budget.recycleAll()
         }
         return null
@@ -308,7 +332,8 @@ internal object Widgets {
         Parcel.obtain().let { p -> views.writeToParcel(p, 0); p.dataSize().also { p.recycle() } }
 
     /** The earliest instant a countdown, relative time, or interval progress in [node] changes by itself (D6). */
-    internal fun changes(node: Node, now: Double): Double? {
+    internal fun changes(node: Node, now: Double, inComposite: Boolean = false): Double? {
+        val composite = inComposite || node.clipPath != null || (node.clip && !node.hasUniformRoundCorners()) || node.opacity < 1f
         val intervalNext = node.progress?.let { p ->
             val start = p.start
             val end = p.end
@@ -317,11 +342,19 @@ internal object Widgets {
                 else minOf(end, now + maxOf(30_000.0, (end - start) / 20.0))
             } else null
         }
+        val timeNext = node.time?.let { t ->
+            when {
+                t.format == "countdown" && t.datetime > now ->
+                    if (composite) minOf(t.datetime, now + 60_000.0) else t.datetime
+                t.format == "timer" && composite -> now + 60_000.0
+                t.format == "relative" -> now + 60_000.0
+                else -> null
+            }
+        }
         return listOfNotNull(
-            node.time?.datetime?.takeIf { node.time.format == "countdown" && it > now },
-            node.time?.takeIf { it.format == "relative" }?.let { now + 60_000.0 },
+            timeNext,
             intervalNext,
-            node.children.mapNotNull { changes(it, now) }.minOrNull(),
+            node.children.mapNotNull { changes(it, now, composite) }.minOrNull(),
         ).minOrNull()
     }
 
@@ -337,7 +370,7 @@ internal object Widgets {
         timeline?.next(now)?.let { target = minOf(target, it) }
         var instant = Double.POSITIVE_INFINITY
         for (id in allPlaced) {
-            Store.instant(context, id)?.takeIf { it > now }?.let { instant = minOf(instant, it) }
+            Store.instant(context, id)?.takeIf { it.isFinite() }?.let { instant = minOf(instant, maxOf(now, it)) }
         }
         return minOf(target, approach(instant, now))
     }
@@ -404,24 +437,29 @@ internal class Store(private val context: Context, private val kind: String) {
 
     private fun readRaw(): JSONObject? = runCatching { JSONObject(file.readText()) }.getOrNull()
 
-    private fun read(): JSONObject? = readRaw()?.takeIf {
-        it.optString("cohort") == cohort(context) && it.optString("revision") == appRevision(context)
+    private fun read(revision: String? = currentRevision()): JSONObject? {
+        if (revision == null) return null
+        return readRaw()?.takeIf {
+            it.optString("cohort") == cohort(context) && it.optString("revision") == revision
+        }
     }
 
-    fun currentRevision(): String = appRevision(context)
+    fun currentRevision(): String? = appRevision(context)
 
-    fun isRevisionStale(): Boolean {
+    fun isRevisionStale(revision: String? = currentRevision()): Boolean {
         val raw = readRaw() ?: return false
-        return raw.optString("cohort") != cohort(context) || raw.optString("revision") != appRevision(context)
+        if (revision == null) return true
+        return raw.optString("cohort") != cohort(context) || raw.optString("revision") != revision
     }
 
-    fun isUnavailable(): Boolean = read()?.optBoolean("unavailable", false) == true
+    fun isUnavailable(revision: String? = currentRevision()): Boolean = read(revision)?.optBoolean("unavailable", false) == true
 
-    fun timeline(): Timeline? = read()?.optJSONArray("timeline")?.let { runCatching { Timeline.admit(it.toString()) }.getOrNull() }
+    fun timeline(revision: String? = currentRevision()): Timeline? =
+        read(revision)?.optJSONArray("timeline")?.let { runCatching { Timeline.admit(it.toString()) }.getOrNull() }
 
-    fun due(): Double = read()?.optDouble("due", 0.0) ?: 0.0
+    fun due(revision: String? = currentRevision()): Double = read(revision)?.optDouble("due", 0.0) ?: 0.0
 
-    fun keep(timeline: Timeline, due: Double, revision: String = currentRevision()) = write(
+    fun keep(timeline: Timeline, due: Double, revision: String = currentRevision() ?: "") = write(
         JSONObject()
             .put("cohort", cohort(context))
             .put("revision", revision)
@@ -429,7 +467,7 @@ internal class Store(private val context: Context, private val kind: String) {
             .put("due", due),
     )
 
-    fun retry(due: Double, revision: String = currentRevision(), unavailable: Boolean = false) {
+    fun retry(due: Double, revision: String = currentRevision() ?: "", unavailable: Boolean = false) {
         val current = readRaw()?.takeIf {
             it.optString("cohort") == cohort(context) && it.optString("revision") == revision
         }
@@ -466,8 +504,12 @@ internal class Store(private val context: Context, private val kind: String) {
             return "${info.longVersionCode}-${info.lastUpdateTime}"
         }
 
-        private fun appRevision(context: Context): String =
-            runCatching { File(root(context), "app-revision").readText().trim() }.getOrDefault("")
+        /** Current app revision token: `""` when absent, non-blank token when present, `null` when corrupt/unreadable. */
+        private fun appRevision(context: Context): String? {
+            val f = File(root(context), "app-revision")
+            if (!f.exists()) return ""
+            return runCatching { f.readText().trim().ifEmpty { null } }.getOrNull()
+        }
 
         private fun configurationFile(dir: File, id: Int) = File(dir, "configuration-$id.json")
 

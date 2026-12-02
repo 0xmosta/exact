@@ -222,6 +222,9 @@ fn read_confined_refuses_symlinks_at_root_intermediate_and_leaf_and_enforces_cap
     );
     assert!(read_confined(&root, "sub/ok.bin", 4).is_none());
     assert!(read_confined(&root, "../outside/secret.bin", 64).is_none());
+    std::fs::create_dir_all(root.join(".exact-staging")).unwrap();
+    std::fs::write(root.join(".exact-staging/temp.bin"), b"staged").unwrap();
+    assert!(read_confined(&root, ".exact-staging/temp.bin", 64).is_none());
 
     #[cfg(unix)]
     {
@@ -240,4 +243,31 @@ fn read_confined_refuses_symlinks_at_root_intermediate_and_leaf_and_enforces_cap
     }
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn inline_privacy_sensitive_and_inline_aria_hidden_cross_the_wire() {
+    let src = r#"shape Props
+  amount: string
+component Card
+  props
+    amount: string
+  view
+    column data-privacy="public" gap=4
+      text data-privacy="public"
+        text "Balance: "
+        text amount data-privacy="private"
+        text " *" aria-hidden=true
+      text "PIN" data-privacy="sensitive"
+"#;
+    let plan = compile_widget("priv", src, json!({"amount": "$900"}));
+    let envelope = render_envelope(&plan, "priv", (200.0, 200.0));
+    let root = &envelope["sizes"][0]["root"];
+    let children = root["children"].as_array().unwrap();
+    let runs = children[0]["lines"][0]["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 3, "{}", children[0]);
+    assert!(runs[0].get("privacy").is_none(), "{}", runs[0]);
+    assert_eq!(runs[1]["privacy"], "private", "{}", runs[1]);
+    assert_eq!(runs[2]["hidden"], true, "{}", runs[2]);
+    assert_eq!(children[1]["privacy"], "sensitive", "{}", children[1]);
 }

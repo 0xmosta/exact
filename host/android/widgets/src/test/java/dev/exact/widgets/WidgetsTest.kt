@@ -160,7 +160,7 @@ class WidgetsTest {
         val now = 1_000_000.0
         val store = Store(context, "account")
         File(storeDir, "app-revision").apply { parentFile!!.mkdirs(); writeText("rev-1") }
-        val revAtStart = store.currentRevision()
+        val revAtStart = store.currentRevision()!!
         assertEquals("rev-1", revAtStart)
 
         // Foreground sign-out writes rev-2 while Native.timeline for rev-1 is in flight.
@@ -196,6 +196,25 @@ class WidgetsTest {
         assertTrue(!recovered.showUnavailable)
         assertTrue(!store.isUnavailable())
         assertNotNull(store.timeline())
+
+        // Single-snapshot revision check: reading under rev-3 never returns rev-2's cached timeline.
+        assertNull(store.timeline("rev-3"))
+        assertTrue(store.isRevisionStale("rev-3"))
+
+        // Timeline.isEmptyArray rejects oversized responses (>1 MiB) without JSON parsing.
+        val huge = "[" + " ".repeat((1 shl 20) + 16) + "]"
+        assertTrue(!Timeline.isEmptyArray(huge))
+        assertTrue(Timeline.isEmptyArray("  [ \n ] "))
+
+        // Overdue sibling deadline clamps to `now` instead of being discarded on partial resize.
+        Store.saveInstant(context, 42, now - 5_000.0)
+        assertEquals(now, Widgets.nextAlarmTarget(context, now + 900_000.0, null, intArrayOf(42), now), 0.0)
+
+        // Clipped/composite countdown schedules 60s ticks instead of waiting until final expiry.
+        val clippedCountdown = Node.parse(JSONObject("""{"x":0,"y":0,"w":80,"h":40,
+            "clipPath":{"evenOdd":false,"ops":[["M",0,0],["L",80,0],["L",40,40],["Z"]]},
+            "children":[{"x":10,"y":10,"w":40,"h":16,"time":{"datetime":${now + 600_000},"format":"countdown"}}]}"""))
+        assertEquals(now + 60_000.0, Widgets.changes(clippedCountdown, now)!!, 0.0)
     }
 
     @Test

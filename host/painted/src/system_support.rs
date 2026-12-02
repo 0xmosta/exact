@@ -168,7 +168,9 @@ impl exact_data::secrets::Backend for SecretFiles {
             None => ibex2::secrets::SecretStore::forget(&self.0, name),
         }
         .map_err(|error| error.to_string())?;
-        exact_data::secrets::sync_directory_chain(&self.1)
+        exact_data::secrets::sync_directory_chain(&self.1)?;
+        let _ = crate::snapshot::note_widget_store_write();
+        Ok(())
     }
 }
 
@@ -379,20 +381,23 @@ impl StoreWrites {
     ) -> Vec<String> {
         let roots = store_roots(app_id);
         let stamps = write_stamps(&roots, writes);
-        self.flush_to(&roots, writes, &stamps)
+        self.flush_to(&roots, writes, &stamps).0
     }
 
     /// [`StoreWrites::flush`] to `roots`, resolved when the writes were
-    /// committed (the store's own thread writes them later).
+    /// committed (the store's own thread writes them later). Returns the new
+    /// warnings and whether any write or deletion took effect on disk.
     pub(super) fn flush_to(
         &mut self,
         roots: &StoreRoots,
         writes: &[exact_runner::StoreWrite],
         stamps: &[Option<exact_data::secrets::Stamp>],
-    ) -> Vec<String> {
+    ) -> (Vec<String>, bool) {
+        let mut any_written = false;
         for (write, stamp) in writes.iter().zip(stamps) {
             if write.durable {
                 self.0.remove(&write.name);
+                any_written = true;
                 continue;
             }
             self.0.insert(
@@ -405,12 +410,12 @@ impl StoreWrites {
             );
         }
         if self.0.is_empty() {
-            return Vec::new();
+            return (Vec::new(), any_written);
         }
         let stores = match roots {
             Ok(None) => {
                 self.0.clear();
-                return Vec::new();
+                return (Vec::new(), any_written);
             }
             Ok(Some((root, secrets))) => Ok((
                 secrets.as_ref().map(|root| secret_backend(root)),
@@ -470,10 +475,11 @@ impl StoreWrites {
                 }
                 true
             } else {
+                any_written = true;
                 false
             }
         });
-        errors
+        (errors, any_written)
     }
 }
 
