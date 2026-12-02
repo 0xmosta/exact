@@ -705,7 +705,7 @@ export function Sr(e, prop, unit, f) {
 export const backdropValue = (v, report = true) =>
   backdropCss(v, report ? why => say(`unset backdrop-filter: ${why}`) : undefined);
 /** Loaded pieces' hooks: `style(e, prop, value)` takes a dynamic row's write on a node the motion piece holds
- * (motion.js); `image(e)` an image built or adopted (symbols.js); `frame(e, v)` an
+ * (motion.js); `image(e)` an image built or adopted (image-pass.js, symbols.js); `frame(e, v)` an
  * iframe's app file (iframes.js); `listItem(e, owner)` and `listRoles(e)` a List's row and its role (list-items.js). */
 export const Hooks = {};
 /** `S` on a node the motion engine follows (`mo`): while a hold owns it, a

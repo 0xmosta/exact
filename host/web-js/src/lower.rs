@@ -220,7 +220,7 @@ impl Em<'_> {
         scope: &Scope,
         seen: Vec<Seen>,
     ) -> Result<(), String> {
-        // A tinted image's source stamps its template rows inline (symbols.js `template`).
+        // A tinted image's source stamps its template rows inline (image-pass.js `template`).
         let tinted = parts.tag == "img"
             && (parts.css.contains("--exact-tint")
                 || seen.iter().any(|s| s.raw.contains("\"--exact-tint\"")));

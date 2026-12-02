@@ -72,7 +72,7 @@ const content = `<div style="font-size:17px;display:flex;flex-direction:column;a
 // Each runtime's painter, its module's other parts stood in for.
 const RUNTIMES = {
   'host/web/glue.js': ['const views = new Map([...document.querySelectorAll("#exact-root img")].entries()), log = () => {}, host = {};', ['tintFit', 'refreshSymbols'], 'refreshSymbols();'],
-  'host/web-js/symbols.js': ['const All = true, journal = [], clock = { now: 0 }, appSource = () => {}, Images = new Set(document.querySelectorAll("#exact-root img")), image = e => Images.add(e);', ['refresh'], 'refresh();'],
+  'host/web-js/symbols.js': ['const All = true, journal = [], clock = { now: 0 }, appSource = () => {}, Images = new Set(document.querySelectorAll("#exact-root img")), image = e => Images.add(e), ScaleDown = new Set(), taken = () => {};', ['refresh'], 'refresh();'],
 };
 
 for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) {

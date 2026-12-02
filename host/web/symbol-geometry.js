@@ -109,3 +109,19 @@ export function tintFits(el) {
 export function tintFit(el) {
   for (const [name, value] of tintFits(el)[1]) el.style.setProperty(name, value);
 }
+
+// A pass over tinted rasters: each one's fit and mask, all read before any is written. `scaleDown` keeps the ones whose
+// fit follows their box, for the caller to pass again when a box may have changed.
+export function tintPass(rasters, scaleDown) {
+  const tints = rasters.map(el => {
+    const [fit, writes] = tintFits(el);
+    // A class's mask is the build's URL for the file, which is not the picture's where the page's release moves its
+    // `src` (elements.js `releaseAsset`).
+    if (!el.style.getPropertyValue('mask-image') && getComputedStyle(el).maskImage !== `url("${el.src}")`) writes.push(['mask-image', `url(${JSON.stringify(el.getAttribute('src'))})`]);
+    return [el, fit, writes];
+  });
+  for (const [el, fit, writes] of tints) {
+    for (const [name, value] of writes) el.style.setProperty(name, value);
+    if (fit === 'scale-down') scaleDown.add(el); else scaleDown.delete(el);
+  }
+}

@@ -240,7 +240,7 @@ class Element extends Node {
   get checked() { return this.hasAttribute('checked'); }
   set muted(v) {} pause() {} play() { return Promise.resolve(); }
   set className(v) { this.setAttribute('class', v); }
-  // Read only (symbols.js `tinted`): the class attribute's names.
+  // Read only (image-pass.js `tinted`): the class attribute's names.
   get classList() { const names = (this.getAttribute('class') ?? '').split(/\s+/).filter(Boolean); return Object.assign(names, { contains: c => names.includes(c) }); }
   set href(v) { this.setAttribute('href', v); }
   // Reflected as a browser reflects it, so an icon symbols.js draws from its file is written with the file (element.rs).
@@ -527,7 +527,7 @@ export function createCSS() {
 /** A document for one render: `#exact-root` in a body, a head for metas. */
 export function createDocument(shell = '') {
   // The shell's classes that set a font size, `display: none`, a visibility, and a tint (a static style is a class:
-  // emit.rs). The last are the document's style sheet, where symbols.js `tinted` asks which classes tint a picture: a
+  // emit.rs). The last are the document's style sheet, where image-pass.js `tinted` asks which classes tint a picture: a
   // bound source that can only be a file leaves its tint in its class (contract/lower/src/symbols/ink.rs).
   const fonts = new Map(), displays = new Map(), visibilities = new Map(), tints = [];
   for (const rule of shell.matchAll(/\.([\w-]+)\{([^}]+)\}/g)) {

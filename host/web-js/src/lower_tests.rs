@@ -327,7 +327,7 @@ component Badge
     assert!(!js.contains("pf(v"), "{js}");
 }
 
-/// Round 1 B1: a tinted image's template rows (symbols.js `template`) are
+/// Round 1 B1: a tinted image's template rows (image-pass.js `template`) are
 /// glue-written there; a dynamic source makes the tint a binding too.
 #[test]
 fn a_tinted_images_template_rows_keep_their_effects() {
@@ -345,7 +345,7 @@ fn a_tinted_images_template_rows_keep_their_effects() {
     lowered("image \"symbol:star\" width=20 height=20 background-color=(s == \"a\" ? \"#00FF00\" : \"#0000FF\")");
 }
 
-/// A source written before its tint would find none (symbols.js `template`)
+/// A source written before its tint would find none (image-pass.js `template`)
 /// and be no template until it changed.
 #[test]
 fn an_images_tint_is_written_before_its_source() {

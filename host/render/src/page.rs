@@ -1148,7 +1148,9 @@ fn tag_end(tag: &str) -> Option<usize> {
 
 /// A `modulepreload` in the JavaScript shell's head (`host/web-js/build.mjs`).
 const MODULE_PRELOAD: &str = "<link rel=\"modulepreload\" href=\"";
-/// The mark on the shell's preload of the TypeScript seam (LLP 1047.003 D6).
+/// The mark on a preload that is the shell's alone: the TypeScript seam's
+/// (LLP 1047.003 D6), and symbols.js's where the shell's first render waits
+/// for it (`host/web-js/image-source.js` `first`).
 pub(crate) const ASKS: &str = " data-exact-asks>";
 
 #[cfg(test)]

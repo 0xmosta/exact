@@ -179,7 +179,7 @@ struct Em<'a> {
     portals: bool,
     /// Whether a route declares its own entrance or exit (shared.js plays it).
     route_parts: bool,
-    /// What the plan's images ask of symbols.js.
+    /// What the plan's images ask of the page's image modules.
     symbols: crate::symbols::Use,
     /// Possible height and transform owners whose motion values must be observed.
     heights: std::collections::BTreeSet<u32>,
@@ -471,8 +471,8 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             body.push_str(&m.js(plan, &em.classes));
         }
     }
-    // Symbols (symbols.js): a bound source picks its role, or an icon token
-    // (LLP 1121 D10), from the plan's own table.
+    // Symbols (symbols.js, or image-source.js ahead of it): a bound source
+    // picks its role, or an icon token (LLP 1121 D10), from the plan's own table.
     let symbols = em.symbols.link(plan);
     body.push_str(symbols.as_ref().map_or("", |s| &s.1));
     if paint {
@@ -743,7 +743,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (midi, "import{midi as $midi}from\"./midi.js\";"),
             (transport, "import{sequence as $sequence,transport as $transport}from\"./transport.js\";"),
             (!facts.is_empty(), facts.as_str()),
-            (symbols.is_some(), symbols.as_ref().map_or("", |s| s.0)),
+            (symbols.is_some(), symbols.as_ref().map_or("", |s| s.0.as_str())),
             (modes.is_some() && crate::modes::runtime(plan), "import{modes as $modes,Sx}from\"./modes.js\";"),
             (plan.slots.iter().any(|s| s.is_persisted()), "import{stored as $stored,keep as $keep}from\"./persist.js\";"),
             (exact_runner::uses::chooses_locale(plan), "import{localeSlot as $localeSlot,setLocale as $setLocale}from\"./chosen.js\";"),

@@ -365,8 +365,8 @@ test('tinted rasters fit and position like images through static and bound sourc
 }, 60000);
 
 
-// #2647: the fit of each tinted picture a commit templates is read once the commit's tree is whole (symbols.js
-// `refresh`), not picture by picture between its writes, each of which would bring style up to date; and a press's
+// #2647: the fit of each tinted picture a commit templates is read once the commit's tree is whole (image-pass.js
+// `flush`), not picture by picture between its writes, each of which would bring style up to date; and a press's
 // commit reads it in the frame (the first press learns whether a frame can size a placeholder, and reads in its task).
 test('a press that templates tinted pictures reads their fit after its last write, in the frame', async () => {
   const dir = mkdtempSync(resolve(root, 'target/tint-reads-web-'));

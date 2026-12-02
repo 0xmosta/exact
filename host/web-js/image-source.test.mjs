@@ -1,6 +1,6 @@
-// image-source.js: a plan that binds an image's source and can name no symbol itself loads symbols.js when data first
-// names one. First the module alone, beside stand-ins for the runtime and symbols.js; then a built app in a browser,
-// under the agent, and as a served page.
+// image-source.js: a plan that binds an image's source and writes no symbol as one runs symbols.js when a source
+// first names one. First the module alone, beside stand-ins for the runtime and symbols.js; then built apps
+// in a browser, under the agent, and as served pages.
 import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,80 +28,122 @@ function staged(rt, symbolsModule) {
   globalThis.imageSourceRt = rt;
   return import(resolve(dir, 'image-source.js'));
 }
-// `effect`: the effect a source is written under; `scope` runs under a child of the one it is given.
+// symbols.js as the module sees it: it waits for `rt.arrived`, its hook goes over the one there and takes a symbol or
+// an app's file, and it answers its refresh.
+const SYMBOLS = `import { PropHooks, owner } from './rt.js';
+  const rt = globalThis.imageSourceRt;
+  await rt.arrived;
+  export function symbols(table) {
+    const prior = PropHooks.src;
+    rt.tables.push(table);
+    PropHooks.src = (e, v) => prior?.(e, v) || (rt.drawn.push([e.name, v, owner()]), /^(symbol:|app:\\/)/.test(v));
+    return () => rt.refreshes++;
+  }`;
+// `effect`: the effect a source is written under; `scope` runs under a child of the one it is given. `template`: what
+// image-pass.js is asked for a source that is a file.
 const runtime = () => {
-  const rt = { PropHooks: {}, inflight: { n: 0 }, journal: [], clock: { now: 7 }, ends: [], effect: null,
+  const rt = { PropHooks: {}, inflight: { n: 0 }, journal: [], clock: { now: 7 }, ends: [], effect: null, tables: [], drawn: [], refreshes: 0, templates: [],
     owner: () => rt.effect, onEnd: f => rt.ends.push(f),
     scope: (f, parent) => { const was = rt.effect; rt.effect = `under ${parent}`; try { f(); } finally { rt.effect = was; } } };
+  rt.arrived = new Promise(r => { rt.arrive = r; });
+  rt.template = (e, v) => rt.templates.push([e.name, v]);
   rt.write = (e, v, effect = e.name) => { rt.effect = effect; try { return rt.PropHooks.src(e, v); } finally { rt.effect = null; } };
   return rt;
 };
 const picture = (name, attrs = {}) => {
   const map = new Map(Object.entries(attrs));
-  return { name, localName: 'img', map, getAttribute: k => map.get(k) ?? null, removeAttribute: k => map.delete(k) };
+  return { name, localName: 'img', map, getAttribute: k => map.get(k) ?? null, hasAttribute: k => map.has(k), setAttribute: (k, v) => map.set(k, v), removeAttribute: k => map.delete(k) };
 };
 const settled = async rt => { while (rt.inflight.n) await Bun.sleep(1); };
 
-test('a plain source is the picture\'s own, and a symbol or an app:/ file waits for symbols.js and ends at its last source', async () => {
-  const rt = runtime();
-  let arrive;
-  Object.assign(rt, { arrived: new Promise(r => { arrive = r; }), tables: [], drawn: [], refreshes: 0 });
-  // symbols.js as the module sees it: its hook goes over the one there, and it answers its refresh.
-  const { sources } = await staged(rt, `import { PropHooks, owner } from './rt.js';
-    const rt = globalThis.imageSourceRt;
-    await rt.arrived;
-    export function symbols(table) {
-      const prior = PropHooks.src;
-      rt.tables.push(table);
-      PropHooks.src = (e, v) => prior?.(e, v) || (rt.drawn.push([e.name, v, owner()]), true);
-      return () => rt.refreshes++;
-    }`);
+test('a file is the picture\'s own source, and a symbol or an app:/ file waits for symbols.js untouched and ends at its last source', async () => {
+  const rt = runtime(), table = { share: ['M0 0', 0] };
+  const { sources } = await staged(rt, SYMBOLS);
   rt.PropHooks.src = (e, v) => !!v?.startsWith('swatch:'); // a package's scheme, hooked first
-  sources();
+  sources(rt.template, table);
 
   const plain = picture('plain', { src: 'assets/old.png' });
   expect([rt.write(plain, 'assets/a.png'), rt.write(plain, 'swatch:red'), rt.write({ localName: 'iframe' }, 'app:/page.html')]).toEqual([false, true, false]);
   expect([rt.write(plain, `data:image/png;base64,${'A'.repeat(1024 * 1024)}`), plain.map.has('src'), rt.journal]).toEqual([true, false, ['t=7 image refused: a data: source is over 1048576 bytes']]);
-  expect(rt.inflight.n).toBe(0);
+  // Only the file was a template's to take.
+  expect([rt.inflight.n, rt.templates]).toEqual([0, [['plain', 'assets/a.png']]]);
 
-  const first = picture('first', { src: 'assets/old.png' }), changed = picture('changed'), back = picture('back', { src: 'assets/old.png' });
-  const served = picture('served', { src: 'data:placeholder', 'data-symbol-source': 'symbol:share' }), file = picture('file'), ended = picture('ended');
-  expect([rt.write(first, 'symbol:share'), first.map.has('src')]).toEqual([true, false]);
+  const first = picture('first', { src: 'assets/old.png' }), changed = picture('changed'), back = picture('back', { src: 'assets/old.png' }), taken = picture('taken');
+  const marks = () => ({ src: 'data:placeholder', 'data-symbol-source': 'symbol:share', 'data-symbol-path': 'M0 0', 'data-symbol-fill': '', 'data-symbol-sized': '' });
+  const served = picture('served', marks()), left = picture('left', marks()), emptied = picture('emptied', marks()), packaged = picture('packaged', marks());
+  const file = picture('file'), ended = picture('ended');
+  // A picture that shows a file keeps it for the wait.
+  expect([rt.write(first, 'symbol:share'), first.map.get('src')]).toEqual([true, 'assets/old.png']);
   rt.write(changed, 'symbol:share'); rt.write(changed, 'symbol:heart');
   rt.write(back, 'symbol:share');
   expect(rt.write(back, 'assets/b.png')).toBe(false);
-  rt.write(served, 'symbol:share'); rt.write(file, 'app:/data/a.png');
+  // A source a package takes ends the wait for a symbol.
+  rt.write(taken, 'symbol:share');
+  expect(rt.write(taken, 'swatch:red')).toBe(true);
+  // A served symbol keeps its marks while its source is a symbol. One that is a symbol no longer loses them with the
+  // source, whoever takes it: they would keep its file's `load` and `error` unsaid (elements.js). The mark of its
+  // authored size is the build's and stays. A served app's file is forgotten likewise.
+  rt.write(served, 'symbol:heart');
+  expect([rt.write(left, 'assets/c.png'), rt.write(emptied, null), rt.write(packaged, 'swatch:red'), rt.templates.at(-1)]).toEqual([false, false, true, ['emptied', null]]);
+  expect([served, left, emptied, packaged].map(e => [...e.map.keys()].filter(name => name.startsWith('data-symbol-')).length)).toEqual([4, 1, 1, 1]);
+  const app = picture('app', { 'data-app-src': 'app:/data/old.png' });
+  expect([rt.write(app, 'assets/d.png'), app.map.has('data-app-src')]).toEqual([false, false]);
+  rt.write(file, 'app:/data/a.png');
   const ends = rt.ends.length;
   rt.write(ended, 'symbol:share');
   rt.ends[ends]();
-  // A served symbol keeps its placeholder; one load is out for all of them, and nothing is drawn before it lands.
+  // One load is out for all of them, and nothing is drawn before it lands.
   expect([served.map.get('src'), rt.inflight.n, rt.drawn]).toEqual(['data:placeholder', 1, []]);
 
-  arrive();
+  rt.arrive();
   await settled(rt);
-  expect([rt.tables, rt.refreshes]).toEqual([[{}], 1]);
-  expect(rt.drawn).toEqual([['first', 'symbol:share', 'under first'], ['changed', 'symbol:heart', 'under changed'], ['served', 'symbol:share', 'under served'], ['file', 'app:/data/a.png', 'under file']]);
+  expect([rt.tables, rt.refreshes]).toEqual([[table], 1]);
+  expect(rt.drawn).toEqual([['first', 'symbol:share', 'under first'], ['changed', 'symbol:heart', 'under changed'], ['served', 'symbol:heart', 'under served'],
+    ['file', 'app:/data/a.png', 'under file']]);
   // symbols.js's hook is over this one now, which only lets the package's go first.
-  expect([rt.write(plain, 'symbol:heart'), rt.write(plain, 'swatch:red'), rt.drawn.length]).toEqual([true, true, 5]);
+  expect([rt.write(plain, 'symbol:heart'), rt.write(plain, 'swatch:red'), rt.drawn.length, rt.templates.length]).toEqual([true, true, 5, 5]);
 });
 
-test('symbols.js that does not load is said each time, and the next symbol asks for it again', async () => {
+test('symbols.js that does not load is said each time, its pictures show nothing, and the next symbol asks for it again', async () => {
   const rt = runtime();
   const { sources } = await staged(rt, "throw new Error('offline');");
-  sources();
+  sources(rt.template);
   const first = picture('first', { src: 'assets/old.png' });
   expect(rt.write(first, 'symbol:share')).toBe(true);
   await settled(rt);
-  expect([first.map.has('src'), rt.journal]).toEqual([false, ['t=7 symbols: unavailable: offline']]);
+  expect([first.map.has('src'), rt.journal, rt.templates]).toEqual([false, ['t=7 symbols: unavailable: offline'], [['first', null]]]);
   rt.write(picture('second'), 'symbol:heart');
   expect(rt.inflight.n).toBe(1);
   await settled(rt);
   expect(rt.journal.length).toBe(2);
 });
 
+test('a first render that adopts nothing has symbols.js, and one that adopts a page does not wait for it', async () => {
+  const was = globalThis.document;
+  try {
+    // A served page.
+    globalThis.document = { getElementById: () => ({ firstElementChild: {} }) };
+    const page = runtime();
+    expect((await staged(page, SYMBOLS)).first()).toBe(null);
+    expect(page.inflight.n).toBe(0);
+
+    // A shell: the entry waits for `first`, then the plan's `sources` hands its table straight to symbols.js.
+    globalThis.document = { getElementById: () => ({ firstElementChild: null }) };
+    const rt = runtime(), table = { share: ['M0 0', 0] };
+    const { first, sources } = await staged(rt, SYMBOLS);
+    const waited = first();
+    expect(rt.inflight.n).toBe(1);
+    rt.arrive();
+    await waited;
+    sources(null, table);
+    expect([rt.tables, rt.write(picture('pic'), 'symbol:share'), rt.drawn]).toEqual([[table], true, [['pic', 'symbol:share', 'pic']]]);
+  } finally { globalThis.document = was; }
+});
+
 // The picture's source is a plain file until `n` is 2, then a symbol the plan's strings do not name: assembled, as a
-// data module's answer would be. `named` writes the same source as one string, which links symbols.js from the start.
-const app = ({ n = 0, named = false, routes = '' } = {}) => `${routes}component App
+// data module's answer would be. `named` writes the same source as one string, as the plan of #2648 does; `drawn`
+// adds an image whose written source is a symbol, which links symbols.js into the entry.
+const app = ({ n = 0, named = false, drawn = false, routes = '' } = {}) => `${routes}component App
   state n = ${n}
   state scheme = "symbol"
   state loads = 0
@@ -113,7 +155,7 @@ const app = ({ n = 0, named = false, routes = '' } = {}) => `${routes}component 
     column
       button "Next" press=next testId="next"
       image (n == 2 ? ${named ? '"symbol:share"' : '`${scheme}:share`'} : "assets/a.svg") width=16 height=16 alt="" load=loaded testId="pic"
-      text \`\${loads}\` testId="loads"
+      text \`\${loads}\` testId="loads"${drawn ? '\n      image "symbol:heart" width=16 height=16 alt=""' : ''}
 `;
 function build(name, contract, render) {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
@@ -128,16 +170,38 @@ function build(name, contract, render) {
   expect({ status: built.status, error: built.status ? built.stdout + built.stderr : '' }).toEqual({ status: 0, error: '' });
   return dist;
 }
-/** `dist` served, each request's path in `requests`; a script whose name matches `late` answers after 300 ms. */
+/** `dist` served, each request's path in `requests`; a script whose name matches `late` answers after 300 ms, or once
+ * `late.release()` is called where it has one. */
 function serve(dist, requests = [], late = null) {
+  const held = late?.release && new Promise(release => { late.release = release; });
   return Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
     const path = decodeURIComponent(new URL(request.url).pathname);
     requests.push(path);
-    if (late?.test(path)) await Bun.sleep(300);
+    if (late?.test(path)) await (held ?? Bun.sleep(300));
     const file = path.startsWith('/shared/') ? resolve(ROOT, 'host/web', path.slice(8)) : resolve(dist, path === '/' ? 'index.html' : path.slice(1));
     return existsSync(file) ? new Response(Bun.file(file)) : new Response('Not found', { status: 404 });
   } });
 }
+/** symbols.js's chunk, held until the test lets it go. */
+const heldChunk = () => Object.assign(/^\/symbols-/, { release: true });
+const chunkOf = dist => Object.values(JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')).files).find(name => /^symbols-.*\.js$/.test(name));
+/** Before the page's scripts: `frames` takes, at each frame the picture is in, whether it shows something (a symbol's
+ * mask over its box, or a file that has loaded) and whether that is a symbol. */
+const watchFrames = page => page.addInitScript(() => {
+  globalThis.frames = [];
+  const sample = () => {
+    const e = document.querySelector('[data-testid="pic"]');
+    if (e) {
+      const symbol = getComputedStyle(e).maskImage.startsWith('url(') && e.hasAttribute('data-symbol-path');
+      frames.push([symbol ? e.offsetWidth > 0 : !!e.getAttribute('src') && e.naturalWidth > 0, symbol].join());
+    }
+    requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+});
+const twoFrames = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+/** `frames`, each run of the same sample as one. */
+const framesOf = async page => (await page.evaluate(() => frames)).filter((frame, i, all) => frame !== all[i - 1]);
 const shown = page => page.evaluate(() => {
   const e = document.querySelector('[data-testid="pic"]');
   return { src: (e.getAttribute('src') ?? '').replace(/^(data:image\/svg\+xml|assets\/a)[^]*$/, '$1'), source: e.getAttribute('data-symbol-source'), drawn: !!e.getAttribute('data-symbol-path') && !!e.style.getPropertyValue('--exact-symbol-mask'),
@@ -151,7 +215,7 @@ const onUseBuild = () => (onUse ??= build('on-use', app(), 'none'));
 for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: symbols.js is a chunk the entry prepares, and runs when the picture's source first is a symbol`, async () => {
   const dist = onUseBuild(), requests = [], server = serve(dist, requests), browser = await suiteBrowser(engine);
   try {
-    const chunk = Object.values(JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')).files).find(name => /^symbols-.*\.js$/.test(name));
+    const chunk = chunkOf(dist);
     expect([existsSync(resolve(dist, chunk)), readFileSync(resolve(dist, builtFile(dist, 'app.js')), 'utf8').includes(chunk)]).toEqual([true, true]);
 
     const page = await browser.newPage(), errors = [];
@@ -174,6 +238,63 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: symb
   } finally { await browser.close(); server.stop(true); }
 }, 60000);
 
+let namedPage, namedShell;
+const ROUTES = 'routes nav\n  home "/" render=build\n\n';
+const namedPageBuild = () => (namedPage ??= build('named-page', app({ named: true, routes: ROUTES }), 'js'));
+
+// #2648's plan, served as a page that shows the file: its entry holds no symbols.js, which runs at the press that
+// makes the source a symbol. The chunk is held, to see what the picture shows while the page waits for it.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a picture that becomes a symbol shows its file until symbols.js draws the symbol`, async () => {
+  const dist = namedPageBuild(), late = heldChunk(), requests = [], server = serve(dist, requests, late), browser = await suiteBrowser(engine);
+  try {
+    const entry = readFileSync(resolve(dist, builtFile(dist, 'app.js')), 'utf8');
+    expect([entry.includes('data-symbol-mirror'), entry.includes(chunkOf(dist)), readFileSync(resolve(dist, 'index.html'), 'utf8').includes(chunkOf(dist))]).toEqual([false, true, false]);
+
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await watchFrames(page);
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    const loads = text => page.waitForFunction(text => document.querySelector('[data-testid="loads"]')?.textContent === text, text);
+    await page.waitForFunction(() => globalThis.exact?.ready === true);
+    await loads('1');
+    await page.click('[data-testid="next"]');
+    // From here, with the file loaded: symbols.js has not run, and nothing is in flight.
+    expect(await page.evaluate(() => [exact.inflight.n, typeof exact.refreshSymbols, frames.splice(0).at(-1)])).toEqual([0, 'undefined', 'true,false']);
+    await page.click('[data-testid="next"]');
+    // The source is the symbol now, and the page waits for the chunk.
+    await page.waitForFunction(() => exact.inflight.n === 1);
+    await twoFrames(page);
+    expect([engine, await shown(page), await framesOf(page)]).toEqual([engine, { ...file, loads: '1', symbols: 'undefined' }, ['true,false']]);
+    late.release();
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-mask'));
+    await twoFrames(page);
+    // No frame between the two: the picture was never empty.
+    expect([await shown(page), await framesOf(page), errors]).toEqual([{ ...symbol, loads: '1', symbols: 'function' }, ['true,false', 'true,true'], []]);
+    await page.click('[data-testid="next"]');
+    await loads('2');
+    expect(await shown(page)).toEqual({ ...file, loads: '2', symbols: 'function' });
+    expect(requests.filter(path => path.includes('symbol:'))).toEqual([]);
+  } finally { late.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
+// The same plan where the symbol is its first source, served nothing to adopt: the first render waits for symbols.js,
+// which the shell's head asks for beside the entry.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a shell whose plan names a symbol draws it in the first frame its picture is in`, async () => {
+  const dist = (namedShell ??= build('named-shell', app({ n: 2, named: true }), 'none')), late = heldChunk(), server = serve(dist, [], late), browser = await suiteBrowser(engine);
+  try {
+    expect(readFileSync(resolve(dist, 'index.html'), 'utf8')).toContain(`<link rel="modulepreload" href="./${chunkOf(dist)}" data-exact-asks>`);
+    const page = await browser.newPage();
+    await watchFrames(page);
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    await twoFrames(page);
+    expect(await page.evaluate(() => [document.querySelector('[data-testid="pic"]'), frames])).toEqual([null, []]);
+    late.release();
+    await page.waitForFunction(() => globalThis.exact?.ready === true);
+    await twoFrames(page);
+    expect([engine, await shown(page), await framesOf(page)]).toEqual([engine, { ...symbol, loads: '0', symbols: 'function' }, ['true,true']]);
+  } finally { late.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
 test('the agent\'s settle waits for symbols.js, so a drive reads the symbol and never the wait for it', async () => {
   const server = serve(onUseBuild(), [], /^\/symbols-/);
   let session;
@@ -186,19 +307,24 @@ test('the agent\'s settle waits for symbols.js, so a drive reads the symbol and 
   } finally { await session?.close(); server.stop(true); }
 }, 60000);
 
-engineTest.chromium('chromium: a served symbol is the markup a plan that names it serves, and its page writes no more to it than that plan\'s does', async () => {
+const servedBuilds = {};
+/** The plan served as a page that shows the symbol; `drawn` links symbols.js into its entry. */
+const servedBuild = drawn => (servedBuilds[drawn] ??= build(drawn ? 'served-drawn' : 'served', app({ n: 2, named: drawn, drawn, routes: ROUTES }), 'js'));
+
+engineTest.chromium('chromium: a served symbol is the markup a plan with symbols.js in its entry serves, and its page writes no more to it than that plan\'s does', async () => {
   // The picture's attributes in name order: the two plans write the same ones in different orders.
-  const routes = 'routes nav\n  home "/" render=build\n\n', picture = html => html.match(/<img[^>]*data-testid="pic"[^>]*>/)[0].match(/ [\w-]+(?:="[^"]*")?/g).sort().join('');
-  const dists = [false, true].map(named => build(named ? 'served-named' : 'served', app({ n: 2, named, routes }), 'js'));
-  const [served, named] = dists.map(dist => picture(readFileSync(resolve(dist, 'index.html'), 'utf8')));
+  const picture = html => html.match(/<img[^>]*data-testid="pic"[^>]*>/)[0].match(/ [\w-]+(?:="[^"]*")?/g).sort().join('');
+  const dists = [false, true].map(servedBuild);
+  const [served, drawn] = dists.map(dist => picture(readFileSync(resolve(dist, 'index.html'), 'utf8')));
   expect(served).toContain('data-symbol-path="M');
-  expect(served).toBe(named);
+  expect(served).toBe(drawn);
   expect(served).toContain(' data-symbol-source="symbol:share"');
+  expect(dists.map(dist => !!chunkOf(dist))).toEqual([true, false]);
 
   // Every attribute of the picture that changes while the page starts, but its style, where the mask goes: the
-  // placeholder's `src`, in both.
-  const writes = async (dist) => {
-    const server = serve(dist, [], /^\/symbols-/), browser = await suiteBrowser('chromium');
+  // placeholder's `src`, in both. The chunk is asked for as the entry starts, and the page is adopted without it.
+  const writes = async (dist, chunk) => {
+    const late = heldChunk(), requests = [], server = serve(dist, requests, late), browser = await suiteBrowser('chromium');
     try {
       const page = await browser.newPage();
       await page.addInitScript(() => {
@@ -206,11 +332,32 @@ engineTest.chromium('chromium: a served symbol is the markup a plan that names i
         new MutationObserver(records => { for (const r of records) if (r.target.getAttribute?.('data-testid') === 'pic' && r.attributeName !== 'style' && r.oldValue !== r.target.getAttribute(r.attributeName)) writes.push(r.attributeName); })
           .observe(document, { attributes: true, attributeOldValue: true, subtree: true });
       });
-      await page.goto(server.url.href);
+      await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => globalThis.exact?.ready === true);
+      if (chunk) expect([requests.includes(`/${chunkOf(dist)}`), ...await page.evaluate(() => [typeof exact.refreshSymbols, writes])]).toEqual([true, 'undefined', []]);
+      late.release();
       await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-mask'));
-      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await twoFrames(page);
       return await page.evaluate(() => writes);
-    } finally { await browser.close(); server.stop(true); }
+    } finally { late.release(); await browser.close(); server.stop(true); }
   };
-  expect(await writes(dists[0])).toEqual(await writes(dists[1]));
+  expect(await writes(dists[0], true)).toEqual(await writes(dists[1], false));
+}, 120000);
+
+// The page adopts its served symbol before symbols.js has run, and a press can change the source in that time.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served symbol that becomes a file before symbols.js runs is the file, and its load is said`, async () => {
+  const late = heldChunk(), server = serve(servedBuild(false), [], late), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => globalThis.exact?.ready === true);
+    await page.click('[data-testid="next"]');
+    await page.waitForFunction(() => document.querySelector('[data-testid="loads"]').textContent === '1', null, { timeout: 10000 });
+    const marks = () => page.evaluate(() => document.querySelector('[data-testid="pic"]').getAttributeNames().filter(name => name.startsWith('data-symbol-')));
+    expect([engine, await shown(page), await marks()]).toEqual([engine, { ...file, loads: '1', symbols: 'undefined' }, ['data-symbol-sized']]);
+    late.release();
+    await page.waitForFunction(() => typeof exact.refreshSymbols === 'function');
+    await twoFrames(page);
+    expect([await shown(page), await marks()]).toEqual([{ ...file, loads: '1', symbols: 'function' }, ['data-symbol-sized']]);
+  } finally { late.release(); await browser.close(); server.stop(true); }
 }, 90000);

@@ -17,7 +17,7 @@ const RUNTIMES = {
     'refreshSymbols();',
   ],
   'host/web-js/symbols.js': [
-    'const rolesReady = true, journal = [], clock = { now: 0 }, appSource = () => {}, Images = new Set(document.querySelectorAll("#exact-root img")), image = e => Images.add(e);',
+    'const rolesReady = true, journal = [], clock = { now: 0 }, appSource = () => {}, Images = new Set(document.querySelectorAll("#exact-root img")), image = e => Images.add(e), ScaleDown = new Set(), taken = () => {};',
     ['refresh'],
     'refresh();',
   ],
