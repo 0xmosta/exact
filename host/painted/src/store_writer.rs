@@ -220,9 +220,13 @@ pub fn drain_clean(timeout: Duration) -> bool {
     if !drain(timeout) {
         return false;
     }
+    // Retry any failed revision-marker update from direct secret writes outside `store_writer`.
+    if crate::snapshot::widget_revision_dirty() && !crate::snapshot::note_widget_store_write() {
+        return false;
+    }
     let writer = writer();
     let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
-    queue.idle() && queue.pending.is_empty()
+    queue.idle() && queue.pending.is_empty() && !crate::snapshot::widget_revision_dirty()
 }
 
 /// [`drain`], its one retry of what failed taken already when `retried`.

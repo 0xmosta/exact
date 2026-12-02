@@ -158,7 +158,7 @@ internal object Widgets {
         if (currentRevision != revisionAtStart) {
             Log.w(TAG, "widget $kind: app-revision changed during refresh; discarding stale result")
             store.clear()
-            if (currentRevision != null && !currentRevision.startsWith("pending:")) {
+            if (currentRevision != null) {
                 store.retry(0.0, revision = currentRevision, unavailable = true)
             }
             return RefreshOutcome(null, showUnavailable = true)
@@ -329,7 +329,11 @@ internal object Widgets {
     internal fun changes(node: Node, now: Double, inComposite: Boolean = false, depth: Int = 0): Double? {
         val composite = inComposite || node.clipPath != null || (node.clip && !node.hasUniformRoundCorners()) ||
             node.opacity < 1f || (depth >= Inflater.MAX_DEPTH && (node.clip || node.href != null))
-        val nextDepth = if (depth > 0 && (node.clip || node.href != null)) depth + 1 else if (depth == 0) 1 else depth
+        val nextDepth = when {
+            depth == 0 -> if (node.clip) 2 else 1
+            node.clip || node.href != null -> depth + 1
+            else -> depth
+        }
         val intervalNext = node.progress?.let { p ->
             val start = p.start
             val end = p.end

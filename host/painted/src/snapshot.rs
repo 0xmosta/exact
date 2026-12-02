@@ -432,6 +432,14 @@ fn link_grammars() {
 
 static WIDGET_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static WIDGET_REV_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static WIDGET_REVISION_DIRTY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the most recent `note_widget_store_write()` failed to persist a fresh
+/// revision marker (including direct secret-file writes outside `store_writer`).
+pub(crate) fn widget_revision_dirty() -> bool {
+    WIDGET_REVISION_DIRTY.load(std::sync::atomic::Ordering::Acquire)
+}
 
 fn widget_state_dir() -> Option<std::path::PathBuf> {
     let path = std::env::var_os("EXACT_WIDGET_STATE_DIR")?;
@@ -531,8 +539,10 @@ pub(crate) fn note_widget_store_write_in(dir: &Path) -> bool {
 /// Record that the app persisted a store, secret, or `storage.fs` mutation
 /// readable by widget refreshes. Returns `true` if updated or unconfigured.
 pub(crate) fn note_widget_store_write() -> bool {
-    match widget_state_dir() {
+    let ok = match widget_state_dir() {
         Some(dir) => note_widget_store_write_in(&dir),
         None => true,
-    }
+    };
+    WIDGET_REVISION_DIRTY.store(!ok, std::sync::atomic::Ordering::Release);
+    ok
 }

@@ -639,5 +639,31 @@ class InflaterTest {
         assertTrue("sampled bytes fit within 16 KiB", (16_384 / sample).toLong() * 1L * 4L <= 16 * 1024L)
         val (decW, decH) = tinyPainter.computeDecoderTargetSize(16_384, 1, 16_384f, 1f, "none", 1024L)
         assertTrue("ImageDecoder target size must fit within 1024-byte remaining budget (${decW}x${decH})", decW.toLong() * decH.toLong() * 4L <= 1024L)
+
+        // Transparent text and missing-image siblings must not occlude a live Chronometer, nor cut-away corners of a rounded hollow border.
+        // For radius=20 centered at (20,20), (5,5) has distance^2 = 15^2+15^2 = 450 > 20^2 = 400, strictly outside the curved border.
+        val transparentOverlay = """{"x":0,"y":0,"w":100,"h":40,"opacity":0.8,"background":{"m":7,"a":100},
+            "children":[
+                {"x":0,"y":0,"w":5,"h":5,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
+                {"x":0,"y":0,"w":100,"h":40,"radius":20,"border":{"width":2,"color":{"l":-16777216,"d":-1},"style":"solid"}},
+                {"x":0,"y":0,"w":100,"h":40,"image":{"src":"assets/does-not-exist.png","fit":"contain"}},
+                {"x":0,"y":0,"w":100,"h":40,"lines":[{"text":"Ghost","x":0,"top":0,"height":16,"baseline":12,"width":40,"rtl":false,
+                    "runs":[{"start":0,"end":5,"x":0,"width":40,"size":12,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,
+                        "color":{"l":0,"d":0}}]}]}]}"""
+        val transparentView = apply(root(transparentOverlay))
+        assertEquals(
+            "cut-away corner of rounded border, missing image, and alpha-0 text must not occlude Chronometer",
+            1,
+            all(transparentView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.Chronometer>().size,
+        )
+
+        // Uniform rounded clipped root attaches root.href strictly inside an inscribed link view, not on unclipped background.
+        asked.clear()
+        val roundedHrefRoot = Node.parse(JSONObject("""{"x":0,"y":0,"w":100,"h":60,"clip":true,"radius":24,"href":"/rounded-root",
+            "background":{"m":3,"a":100},"children":[{"x":12,"y":12,"w":60,"h":20,"lines":[${line("Card")}]}]}"""))
+        val roundedHrefView = apply(roundedHrefRoot)
+        assertEquals(listOf("/rounded-root"), asked)
+        val rootHits = all(roundedHrefView.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
+        assertEquals("uniform rounded root must emit inscribed link inside clip box", 1, rootHits.size)
     }
 }

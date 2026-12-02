@@ -101,9 +101,9 @@ internal class Inflater(
                 color(views, R.id.exact_widget_fill, "setImageTintList", bg, root.opacity, forceAlpha = true)
             }
         }
-        // On a locked keyguard, never attach a private root href; if the root itself is clipped into a composited
-        // shape, compositeSubtree places the inscribed href inside the clip while outer taps open the app.
-        val rootClippedHref = rootComposites && root.href != null && (root.clipPath != null || (root.clip && root.isRounded()))
+        // On a locked keyguard, never attach a private root href; if the root itself is clipped (by clipPath or
+        // rounded corners), place the inscribed href inside the clip while outer taps open the app.
+        val rootClippedHref = root.href != null && (root.clipPath != null || (root.clip && root.isRounded()))
         val rootIntent = if (!rootClippedHref && (!keyguard || rootPublic)) root.href?.let { links.link(it, linkIndex++) } ?: links.open()
         else links.open()
         views.setOnClickPendingIntent(android.R.id.background, rootIntent)
@@ -121,6 +121,15 @@ internal class Inflater(
             val box = RemoteViews(pkg, R.layout.exact_widget_box)
             place(box, R.id.exact_widget_view, inset, inset, root.width, root.height)
             box.setViewOutlinePreferredRadius(R.id.exact_widget_view, root.radius, COMPLEX_UNIT_DIP)
+            if (rootClippedHref && (!keyguard || rootPublic)) {
+                val ownPaths = appendRoundedClip(emptyList(), root, redact = keyguard && !rootPublic, 0f, 0f)
+                clipHitRect(0f, 0f, root.width, root.height, null, ownPaths)?.let { hitRect ->
+                    val hit = RemoteViews(pkg, R.layout.exact_widget_link)
+                    place(hit, R.id.exact_widget_view, hitRect[0], hitRect[1], hitRect[2] - hitRect[0], hitRect[3] - hitRect[1])
+                    hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(root.href, linkIndex++))
+                    box.addView(R.id.exact_widget_view, hit)
+                }
+            }
             contents(box, R.id.exact_widget_view, root, 0f, 0f, 2, 1f, hidden = root.hidden, isPublic = rootPublic, isRoot = true)
             views.addView(R.id.exact_widget_content, box)
         } else {
@@ -329,8 +338,16 @@ internal class Inflater(
         val contentPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         val myOrder = nextOrder()
         if (alpha > 0f && node.width > 0f && node.height > 0f) {
+            val paintsText = node.lines.any { line ->
+                line.text.isNotBlank() && line.runs.any { run ->
+                    !run.hidden && (run.color == null || run.color.isVisible()) &&
+                        run.start < run.end && run.start < line.text.length
+                }
+            }
+            val paintsProgress = node.progress?.color?.isVisible() == true
+            val paintsImage = node.image?.let { painter.hasPaintablePixels(it) } == true
             val paintsFill = node.background?.isVisible() == true || node.gradients.any { it.isVisible() } ||
-                node.image != null || node.progress != null || node.lines.isNotEmpty()
+                paintsImage || paintsProgress || paintsText
             if (paintsFill) {
                 val rect = intersectRect(clipRect, floatArrayOf(x, y, x + node.width, y + node.height))
                 if (rect != null && rect[2] > rect[0] && rect[3] > rect[1]) {
@@ -346,18 +363,34 @@ internal class Inflater(
                     painted.add(PaintedArea(myOrder, rect, fillPaths))
                 }
             } else if (!redact && node.hasBorder() && node.border!!.color.isVisible()) {
-                // Hollow border-only sibling: only its four edge strips paint pixels; its interior stays unoccluded.
-                val borderW = node.border.width.coerceAtLeast(0f)
-                val edges = arrayOf(
-                    floatArrayOf(x, y, x + node.width, min(y + borderW, y + node.height)),
-                    floatArrayOf(x, maxOf(y, y + node.height - borderW), x + node.width, y + node.height),
-                    floatArrayOf(x, y + borderW, min(x + borderW, x + node.width), maxOf(y + borderW, y + node.height - borderW)),
-                    floatArrayOf(maxOf(x, x + node.width - borderW), y + borderW, x + node.width, maxOf(y + borderW, y + node.height - borderW)),
-                )
-                for (edge in edges) {
-                    val clippedEdge = intersectRect(clipRect, edge)
-                    if (clippedEdge != null && clippedEdge[2] > clippedEdge[0] && clippedEdge[3] > clippedEdge[1]) {
-                        painted.add(PaintedArea(myOrder, clippedEdge, nextPaths))
+                // Hollow border-only sibling: record only its actual border ring (curved EVEN_ODD ring when rounded,
+                // or 4 rectangular edge strips when square) so both hollow interiors and cut-away corners stay unoccluded.
+                if (node.isRounded()) {
+                    val clippedBox = intersectRect(clipRect, floatArrayOf(x, y, x + node.width, y + node.height))
+                    if (clippedBox != null && clippedBox[2] > clippedBox[0] && clippedBox[3] > clippedBox[1]) {
+                        val ring = Path().apply {
+                            fillType = Path.FillType.EVEN_ODD
+                            addPath(painter.outerBoxPath(node))
+                            addPath(painter.innerClipPath(node, redact = false))
+                            val m = Matrix()
+                            m.setTranslate(x, y)
+                            transform(m)
+                        }
+                        painted.add(PaintedArea(myOrder, clippedBox, nextPaths + ring))
+                    }
+                } else {
+                    val borderW = node.border.width.coerceAtLeast(0f)
+                    val edges = arrayOf(
+                        floatArrayOf(x, y, x + node.width, min(y + borderW, y + node.height)),
+                        floatArrayOf(x, maxOf(y, y + node.height - borderW), x + node.width, y + node.height),
+                        floatArrayOf(x, y + borderW, min(x + borderW, x + node.width), maxOf(y + borderW, y + node.height - borderW)),
+                        floatArrayOf(maxOf(x, x + node.width - borderW), y + borderW, x + node.width, maxOf(y + borderW, y + node.height - borderW)),
+                    )
+                    for (edge in edges) {
+                        val clippedEdge = intersectRect(clipRect, edge)
+                        if (clippedEdge != null && clippedEdge[2] > clippedEdge[0] && clippedEdge[3] > clippedEdge[1]) {
+                            painted.add(PaintedArea(myOrder, clippedEdge, nextPaths))
+                        }
                     }
                 }
             }

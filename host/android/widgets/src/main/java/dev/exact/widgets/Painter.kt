@@ -653,6 +653,14 @@ internal class Painter(
         canvas.restoreToCount(saved)
     }
 
+    /** Whether [image] resolves to visible pixels (symbol paths with visible color, or readable raster bytes). */
+    internal fun hasPaintablePixels(image: Image): Boolean {
+        if (image.symbol != null || image.src.startsWith("symbol:")) {
+            return image.symbol?.paths?.isNotEmpty() == true && image.color?.isVisible() != false
+        }
+        return readRasterBytes(image.src) != null
+    }
+
     private fun decodeRaster(src: String, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
         if (src.isEmpty() || src.startsWith("symbol:")) return null
         val bytes = readRasterBytes(src) ?: return null
