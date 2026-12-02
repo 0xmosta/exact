@@ -39,7 +39,7 @@ extension CollectionHost {
               let presenter, let entry = entries[id], let scroll = presenter.views[id]?.scroll,
               !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating else { return }
         let horizontal = entry.snapshot.horizontal, key = "ride-\(CACurrentMediaTime())", path = horizontal ? "position.x" : "position.y"
-        let offset = horizontal ? scroll.contentOffset.x : scroll.contentOffset.y
+        let offset = (horizontal ? scroll.contentOffset.x : scroll.contentOffset.y) - portOrigin(of: scroll, horizontal: horizontal)
         var seen = Set<UInt32>(), moves: [(at: CGFloat, by: CGFloat)] = [], mounted: [(view: UIView, at: CGFloat)] = []
         for row in Array(entry.batchRows.keys) + entry.snapshot.rows.map(\.view) where seen.insert(row).inserted {
             guard let view = presenter.views[row] ?? presenter.leaving[row]?.view, view.isDescendant(of: scroll) else { continue }
@@ -70,7 +70,8 @@ extension CollectionHost {
     /// knows, never a view inside a row or a fixed item.
     func rowsAtBegin(_ id: UInt32) -> (starts: [UInt32: CGFloat], shown: Set<UInt32>) {
         guard let presenter, let entry = entries[id], let scroll = presenter.views[id]?.scroll else { return ([:], []) }
-        let horizontal = entry.snapshot.horizontal, offset = horizontal ? scroll.contentOffset.x : scroll.contentOffset.y
+        let horizontal = entry.snapshot.horizontal
+        let offset = (horizontal ? scroll.contentOffset.x : scroll.contentOffset.y) - portOrigin(of: scroll, horizontal: horizontal)
         let visible = scroll.bounds
         var starts: [UInt32: CGFloat] = [:], shown = Set<UInt32>(), parent: UIView?
         func take(_ row: UInt32, _ view: UIView) {
@@ -96,6 +97,15 @@ extension CollectionHost {
     private func start(of view: UIView, in scroll: UIScrollView, horizontal: Bool) -> CGFloat {
         let frame = view.superview === (scroll as? ScrollView)?.content ? view.frame : view.convert(view.bounds, to: scroll)
         return horizontal ? frame.minX : frame.minY
+    }
+
+    /// Where the scroll view's own frame starts in its window along the list's axis.
+    /// A short bottom-aligned list whose frame grows upward moves its rows inside the
+    /// scroll view without moving them on screen; subtracting this keeps both captures
+    /// in screen coordinates (#2685).
+    private func portOrigin(of scroll: UIScrollView, horizontal: Bool) -> CGFloat {
+        let origin = scroll.convert(scroll.bounds.origin, to: nil)
+        return horizontal ? origin.x : origin.y
     }
 }
 #endif

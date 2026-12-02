@@ -202,5 +202,44 @@ final class CollectionRideIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset.y, 1740, accuracy: 0.5)
         XCTAssertNil(ride(try XCTUnwrap(p.views[10])), "no commit rode it: no motion")
     }
+
+    /// #2685: a short bottom-aligned list (`flex: 0 1 auto` at the end of a column)
+    /// grows upward when rows prepend before its existing rows. The existing rows
+    /// stay at the same y on screen even though their frames inside the scroll view
+    /// shift downward as the scroll view's own origin moves up; neither existing nor
+    /// newly mounted rows should ride a spurious gap.
+    func testAShortBottomAlignedListGrowingUpwardRidesNoStationaryRow() throws {
+        let p = presenter()
+        // Initially two 40 pt rows sit at the bottom of the 400 pt viewport (y = 320..400).
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 2, "totalExtent": 80, "rows": rows([10, 12]), "correction": NSNull(), "live": true]]],
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 10, "kind": "view"], ["op": "create", "id": 12, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [10, 12]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 320.0, "w": 300.0, "h": 80.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 300.0, "h": 40.0],
+            ["op": "frame", "id": 12, "x": 0.0, "y": 40.0, "w": 300.0, "h": 40.0],
+            ["op": "content", "id": 1, "w": 300.0, "h": 80.0],
+        ]))
+        // Prepend three 40 pt rows: the scroll view grows upward to y = 200..400 while
+        // rows 10 and 12 stay at screen y = 320 and 360 (local y = 120 and 160).
+        var prepended = wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 2, "scrollSequence": 0, "count": 5, "totalExtent": 200, "rows": rows([4, 6, 8, 10, 12]), "correction": NSNull(), "live": true]]],
+            ["op": "create", "id": 4, "kind": "view"], ["op": "create", "id": 6, "kind": "view"], ["op": "create", "id": 8, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [4, 6, 8, 10, 12]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 200.0, "w": 300.0, "h": 200.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 300.0, "h": 40.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 40.0, "w": 300.0, "h": 40.0],
+            ["op": "frame", "id": 8, "x": 0.0, "y": 80.0, "w": 300.0, "h": 40.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 120.0, "w": 300.0, "h": 40.0],
+            ["op": "frame", "id": 12, "x": 0.0, "y": 160.0, "w": 300.0, "h": 40.0],
+            ["op": "content", "id": 1, "w": 300.0, "h": 200.0],
+        ])
+        prepended.rides = [1]
+        p.apply(prepended)
+        for id: UInt32 in [4, 6, 8, 10, 12] {
+            XCTAssertNil(ride(try XCTUnwrap(p.views[id])), "row \(id) must not ride when existing rows did not move on screen")
+        }
+    }
 }
 #endif
