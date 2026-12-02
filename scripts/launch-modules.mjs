@@ -10,7 +10,7 @@ const ROOT = resolve(import.meta.dirname, '..');
  * `web/service.js`, and each painted host has `<host>/launch.rs`.
  * Every declared host, plus any host the builder selects, must have a part. */
 export function launchModules(dir, manifest, platforms = []) {
-  const hosts = new Set([...Object.keys(manifest.host ?? {}), ...Object.keys(manifest.deploy?.store ?? {}), ...platforms]);
+  const hosts = new Set([...Object.keys(manifest.host ?? {}), ...platforms]);
   return (manifest.launch ?? []).map((name) => {
     const own = resolve(dir, 'modules', name), shared = resolve(ROOT, 'modules', name);
     const base = existsSync(own) ? own : shared;
