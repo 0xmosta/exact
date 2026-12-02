@@ -143,20 +143,25 @@ extension NavigationTabsIOSTests {
             guard let event = ttr(), let cause = event.fields["exact.nav.cause"] as? String, let value = event.fields["value"] as? Double else { return nil }
             return (cause, value * 1000)
         }
+        let marks = NavigationMarks.shared
+        /// The start of the mark a commit just left pending, which is private. Read it before `next` turns the main
+        /// loop: a warm navigation's mark is gone at its first frame.
+        func start() throws -> Double { try XCTUnwrap(Mirror(reflecting: marks).descendant("pending", "some", "start") as? Double, "the commit left a pending mark") }
         // The tab bar's item presses its tab inside UIKit's dispatch of the
         // lift, as the window dispatches it (`ExactWindow`)
-        let marks = NavigationMarks.shared
-        marks.dispatching = CACurrentMediaTime() - 0.25
+        let lift = CACurrentMediaTime() - 0.25
+        marks.dispatching = lift
         tapTab(tabs, 1)
         marks.dispatching = nil
+        XCTAssertEqual(try start(), lift, "the mark starts at the lift")
         let tab = try XCTUnwrap(next("a tab bar tap's navigation"))
         XCTAssertEqual(tab.cause, "input")
         XCTAssertGreaterThanOrEqual(tab.ms, 250, "timed from the lift")
         // With no event in dispatch it is the person's all the same, timed from when the host took it
+        let tapped = CACurrentMediaTime()
         tapTab(tabs, 0)
-        let away = try XCTUnwrap(next("a tab bar tap with no recent event"))
-        XCTAssertEqual(away.cause, "input")
-        XCTAssertLessThan(away.ms, 250)
+        XCTAssertGreaterThanOrEqual(try start(), tapped, "the mark starts at the tap, not before it")
+        XCTAssertEqual(next("a tab bar tap with no recent event")?.cause, "input")
         try tapNode(session, "detail")
         XCTAssertEqual(next("a press's push")?.cause, "input")
         until("detail pushed in Home") { home.viewControllers.count == 2 && home.transitionCoordinator == nil }
@@ -178,7 +183,9 @@ extension NavigationTabsIOSTests {
         marks.acting(.program) { session.applyInput(session.runtime.press(detail, now: session.now())) }
         XCTAssertEqual(next("a script's click")?.cause, "program")
         back()
-        marks.acting(.person(at: CACurrentMediaTime() - 0.25)) { session.applyInput(session.runtime.press(detail, now: session.now())) }
+        let pressed = CACurrentMediaTime() - 0.25
+        marks.acting(.person(at: pressed)) { session.applyInput(session.runtime.press(detail, now: session.now())) }
+        XCTAssertEqual(try start(), pressed, "the mark starts at the lift")
         let bar = try XCTUnwrap(next("a bar button's press"))
         XCTAssertEqual(bar.cause, "input")
         XCTAssertGreaterThanOrEqual(bar.ms, 250, "timed from the lift")
