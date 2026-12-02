@@ -26,6 +26,12 @@ they scatter from the flashlight. Hunger drains; starving costs health, and the
 fire heals you and recharges the flashlight. Bring both children into the light.
 The HUD counts the nights you survive.
 
+The night is near black by design: the sky and fog are black-blue, the moon gives a
+tenth of the noon sun's light, and the proof ends at the edge of the fire's light,
+where a frame's mean luminance is 0.003. `app.json` silences the look's `near-black`
+tell for it (`game.look.silence`). The silence covers every frame of the game, the
+day's too; a proof still prints the tell.
+
 The title chooses the size of the forest (1k–250k trees; the world grows to keep
 the density), the wolf count, extra torch lights, Rapier or grid collision against
 trunks, and generated pines or primitive trees. These are canvas arguments, so a
