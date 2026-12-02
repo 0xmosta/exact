@@ -1226,7 +1226,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/access/actions.rs", "Presenter::action_available Presenter::action_targets"],
     ["painted:host/painted/src/presenter/access/walk.rs", "Presenter::access_hint Presenter::access_inline_words Presenter::access_label_in Presenter::access_pressable Presenter::access_walk Presenter::access_walk_contents Presenter::access_words_in"],
     ["painted:host/painted/src/presenter/addressed_tap.rs",
-      "Presenter::is_inside Presenter::lands_in Presenter::lands_in_press Presenter::press_reach Presenter::takes_press Presenter::touch_activation_contains " +
+      "Presenter::default_target_point Presenter::is_inside Presenter::lands_in Presenter::lands_in_press Presenter::press_reach Presenter::takes_press Presenter::touch_activation_contains " +
       "Presenter::touch_activation_live Presenter::touch_control Presenter::touch_target"],
     ["painted:host/painted/src/presenter/alert.rs",
       "Presenter::alert_close Presenter::alert_close_key Presenter::alert_close_request Presenter::alert_holds Presenter::alert_invoker_holds Presenter::alert_json Presenter::alert_key Presenter::alert_kind " +
@@ -1258,7 +1258,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/height_drag.rs", "Presenter::begin_height_drag Presenter::cancel_height_drag Presenter::finish_height_drag Presenter::list_handle Presenter::move_height_drag"],
     ["painted:host/painted/src/presenter/hosted.rs", "Presenter::field_beside Presenter::field_words Presenter::hosted_at Presenter::hosted_ids Presenter::hosts_field"],
     ["painted:host/painted/src/presenter/ime.rs", "Presenter::composing_field Presenter::finish_ime Presenter::ime_edit"],
-    ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_block Presenter::inline_box Presenter::link_at Presenter::run_link"],
+    ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_block Presenter::inline_box Presenter::inline_fragment_boxes Presenter::link_at Presenter::run_link"],
     ["painted:host/painted/src/presenter/pointer.rs", "Presenter::pointer_lifted_by Presenter::pointer_moved_over Presenter::pointer_pressed_with Presenter::pointer_record Presenter::wheel_event"],
     ["painted:host/painted/src/presenter/radio.rs", "Presenter::is_radio Presenter::radio_checked Presenter::radio_group Presenter::radio_key Presenter::radio_tab_stop"],
     ["painted:host/painted/src/presenter/range.rs",

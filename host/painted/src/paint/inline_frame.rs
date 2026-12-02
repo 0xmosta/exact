@@ -140,23 +140,34 @@ impl PaintedInline {
         Some((origin.0 + rect.0, origin.1 + p.baselines()[line]))
     }
 
+    /// Each placed line fragment of `view` in the paragraph's scroll coordinates,
+    /// paired with its placed line baseline.
+    pub(crate) fn local_fragments(&self, view: ViewId) -> Vec<(Rect4, f32)> {
+        let Some(run) = self.captured.runs.get(&view) else {
+            return Vec::new();
+        };
+        let p = &self.captured.paragraph;
+        let baselines = p.baselines();
+        p.inline_rects(run.runs.clone(), run.metrics, run.reach)
+            .into_iter()
+            .filter_map(|(line, rect)| {
+                let (_, origin) = self
+                    .placements
+                    .iter()
+                    .find(|(lines, _)| lines.contains(&line))?;
+                Some((
+                    (rect.0 + origin.0, rect.1 + origin.1, rect.2, rect.3),
+                    origin.1 + baselines[line],
+                ))
+            })
+            .collect()
+    }
+
     fn bounds(&self, view: ViewId, transform: Transform) -> Option<Rect4> {
-        let run = self.captured.runs.get(&view)?;
-        let fragments =
-            self.captured
-                .paragraph
-                .inline_rects(run.runs.clone(), run.metrics, run.reach);
         let mut first = None;
         let mut bound: Option<Rect4> = None;
-        for (line, rect) in fragments {
-            let (_, origin) = self
-                .placements
-                .iter()
-                .find(|(lines, _)| lines.contains(&line))?;
-            let r = bbox(
-                transform,
-                (rect.0 + origin.0, rect.1 + origin.1, rect.2, rect.3),
-            );
+        for (local, _) in self.local_fragments(view) {
+            let r = bbox(transform, local);
             first.get_or_insert(r);
             if r.2 <= 0. || r.3 <= 0. {
                 continue;

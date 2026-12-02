@@ -42,6 +42,11 @@ impl<D: DataSource> Presenter<D> {
         let b = self
             .box_of(id)
             .ok_or_else(|| format!("no view {id} on screen"))?;
+        let inline_frags = if at.is_none() {
+            self.inline_fragment_boxes(id)
+        } else {
+            Vec::new()
+        };
         let (mut x, mut y) = match at {
             Some((ax, ay)) => {
                 if !(ax.is_finite()
@@ -61,7 +66,7 @@ impl<D: DataSource> Presenter<D> {
                 }
                 (b.rect.0 + ax, b.rect.1 + ay)
             }
-            None => crate::paint::tap_point(self.host.kernel(), &b).unwrap_or_else(|| b.center()),
+            None => self.default_target_point(id, &b, &inline_frags),
         };
         if !self.lands_in(id, x, y) {
             return Err(format!(
@@ -82,10 +87,19 @@ impl<D: DataSource> Presenter<D> {
             let middle = self.press_reach(id, x, y);
             if self.takes_press(id) {
                 if !middle.is_some_and(|m| m.is_own(id)) {
-                    let found = aim_points(b.rect, (x, y)).into_iter().find(|&(px, py)| {
-                        b.contains(px, py)
-                            && self.press_reach(id, px, py).is_some_and(|r| r.is_own(id))
-                    });
+                    let found = if inline_frags.is_empty() {
+                        aim_points(b.rect, (x, y)).into_iter().find(|&(px, py)| {
+                            b.contains(px, py)
+                                && self.press_reach(id, px, py).is_some_and(|r| r.is_own(id))
+                        })
+                    } else {
+                        inline_frags.iter().find_map(|(frag, aim)| {
+                            aim_points(frag.rect, *aim).into_iter().find(|&(px, py)| {
+                                frag.contains(px, py)
+                                    && self.press_reach(id, px, py).is_some_and(|r| r.is_own(id))
+                            })
+                        })
+                    };
                     let Some((px, py)) = found else {
                         return Err(addressed_refusal(id, middle, true));
                     };
@@ -179,6 +193,41 @@ impl<D: DataSource> Presenter<D> {
             num(r2(x)),
             num(r2(y))
         ))
+    }
+
+    /// Default viewport point for an addressed tap, contextmenu, hover or mouse
+    /// click: aims at a live line fragment when an inline run wraps across lines
+    /// (#2692, #2712), a multi-column fragment when present, else `b.center()`.
+    pub(super) fn default_target_point(
+        &mut self,
+        id: ViewId,
+        b: &crate::paint::PaintedBox,
+        inline_frags: &[(crate::paint::PaintedBox, (f32, f32))],
+    ) -> (f32, f32) {
+        if !inline_frags.is_empty() {
+            let (vw, vh) = self.viewport;
+            let in_vp = |x: f32, y: f32| x >= 0. && y >= 0. && x < vw && y < vh;
+            let (cx, cy) = b.center();
+            if in_vp(cx, cy) && self.lands_in(id, cx, cy) {
+                return (cx, cy);
+            }
+            for (frag, aim) in inline_frags {
+                for (px, py) in [*aim, frag.center()] {
+                    if in_vp(px, py) && self.lands_in(id, px, py) {
+                        return (px, py);
+                    }
+                }
+            }
+            for (frag, aim) in inline_frags {
+                for (px, py) in aim_points(frag.rect, *aim) {
+                    if in_vp(px, py) && frag.contains(px, py) && self.lands_in(id, px, py) {
+                        return (px, py);
+                    }
+                }
+            }
+            return inline_frags[0].1;
+        }
+        crate::paint::tap_point(self.host.kernel(), b).unwrap_or_else(|| b.center())
     }
 
     /// Whether a press at (`x`, `y`) lands on `id`: the hit, or a node it

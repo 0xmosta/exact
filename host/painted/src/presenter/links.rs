@@ -159,12 +159,21 @@ impl<D: DataSource> Presenter<D> {
                 != exact_kernel::PointerEvents::None
                 && crate::paint::paints(kernel, leaf.id, None)
                 && (leaf.props.link().is_some()
+                    || leaf.props.str(PropId::ContextPopover).is_some()
+                    || leaf.props.str(PropId::Popovertarget).is_some()
+                    || exact_kernel::Invocation::of(kernel, &leaf).is_some()
                     || window_drag && leaf.style.mask.has(exact_kernel::StyleId::AppRegion)
-                    || self
-                        .host
-                        .runner()
-                        .handlers_of(leaf.id)
-                        .contains(&EventKind::Press))
+                    || self.host.runner().handlers_of(leaf.id).iter().any(|kind| {
+                        matches!(
+                            kind,
+                            EventKind::Press
+                                | EventKind::Contextmenu
+                                | EventKind::Hover
+                                | EventKind::Dblclick
+                                | EventKind::Pointerdown
+                                | EventKind::Pointerup
+                        )
+                    }))
             {
                 return Some(leaf.id);
             }
@@ -202,6 +211,49 @@ impl<D: DataSource> Presenter<D> {
         let paragraph = self.brush.inline_text.get(&parent)?;
         painted.id = id;
         painted.with_scroll_rect(paragraph.local_frame(id)?)
+    }
+
+    /// Each non-empty wrapped line fragment of inline node `id`, paired with a
+    /// glyph-aligned viewport aim point inside `inline_run_at`'s vertical band.
+    pub(super) fn inline_fragment_boxes(&self, id: ViewId) -> Vec<(PaintedBox, (f32, f32))> {
+        let kernel = self.host.kernel();
+        let Some(node) = kernel.node(id) else {
+            return Vec::new();
+        };
+        if node.node_type != NodeType::Text || !crate::paint::paints(kernel, id, None) {
+            return Vec::new();
+        }
+        let Some(parent) = self.inline_block(id) else {
+            return Vec::new();
+        };
+        let Some(parent_box) = self.boxes.iter().find(|b| b.id == parent) else {
+            return Vec::new();
+        };
+        let Some(paragraph) = self.brush.inline_text.get(&parent) else {
+            return Vec::new();
+        };
+        let font_size = node.computed_row(exact_kernel::StyleId::FontSize, |s| s.font_size);
+        let mapping = parent_box.scroll_mapping();
+        paragraph
+            .local_fragments(id)
+            .into_iter()
+            .filter(|(rect, _)| rect.2 > 0. && rect.3 > 0.)
+            .filter_map(|(local, baseline)| {
+                let mut painted = parent_box.clone();
+                painted.id = id;
+                let frag = painted.with_scroll_rect(local)?;
+                let aim = mapping
+                    .map(|m| {
+                        crate::placement::map(
+                            &m,
+                            local.0 + local.2 * 0.5,
+                            baseline - font_size * 0.35,
+                        )
+                    })
+                    .unwrap_or_else(|| frag.center());
+                Some((frag, aim))
+            })
+            .collect()
     }
 
     /// Follow `href` from `from`: a path naming a declared route navigates
@@ -946,5 +998,177 @@ component App
         let refused = p2.open_location("/secret", 10.).expect("refused");
         assert!(refused.contains("route `secret`"), "{refused}");
         assert_eq!(p2.host.router_op().unwrap().url, "/");
+    }
+
+    #[test]
+    fn wrapped_inline_tap_and_contextmenu_aim_at_a_live_line_fragment() {
+        struct NoopSurface;
+        impl super::top::SurfacePainter for NoopSurface {
+            fn record(
+                &mut self,
+                _: (f32, f32),
+                _: f32,
+                _: &mut dyn FnMut(&mut dyn crate::paint::Backend),
+            ) -> Vec<u32> {
+                Vec::new()
+            }
+        }
+
+        // #2712: pressable inline text run that wraps from the end of line 1 to the start of line 2,
+        // leaving its union bounding-box center outside its glyphs.
+        let wrap_tap = r#"component Wraplink
+  state opened = false
+  action open
+    opened = true
+  view
+    column testId="root" padding=24 gap=16 width=320
+      p font-size=14 line-height="18px" margin=0
+        text "Add your details in one step by "
+        text "entering the long link text here" text-decoration="underline" press=open testId="inlineLink"
+        text "."
+      text (opened ? "opened" : "closed") testId="result"
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(wrap_tap),
+            (),
+            (320., 300.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let link = p
+            .host
+            .kernel()
+            .node_by_key(p.host.kernel().find_by_test_id("inlineLink")[0])
+            .unwrap()
+            .id;
+        let frags = p.inline_fragment_boxes(link);
+        assert!(
+            frags.len() >= 2,
+            "expected wrapped link across >=2 lines, got {}",
+            frags.len()
+        );
+        p.tap(link).expect("wrapped inline link tap must succeed");
+        let result = p
+            .host
+            .kernel()
+            .node_by_key(p.host.kernel().find_by_test_id("result")[0])
+            .unwrap()
+            .id;
+        assert_eq!(
+            p.host
+                .kernel()
+                .node(result)
+                .unwrap()
+                .props
+                .str(PropId::Text),
+            Some("opened")
+        );
+
+        // #2692: wrapped inline contextmenu run (both with nested pressable words and standalone
+        // contextmenu-only inline text without press handlers) under Android surface-window mode.
+        let wrap_ctx = r#"component App
+  state held = ""
+  state picked = ""
+  action hold(id: string)
+    held = id
+  action pick(word: string)
+    picked = word
+  view
+    column padding=24 gap=12 width=260 testId="root"
+      text font-size=19 line-height=1.75
+        text contextmenu=hold("s1") testId="sentence"
+          for w, i in ["Maya", "used", "to", "give", "up", "on", "books", "after", "a", "few", "pages"] key=i
+            text w press=pick(w) testId=`w${i}`
+            text " "
+        text " Then a friend told her to read for only ten minutes a day."
+      text font-size=16 line-height=1.6
+        text "Prefix text before a "
+        text "standalone wrapped contextmenu inline run" contextmenu=hold("s2") testId="solo"
+        text " suffix."
+      text held testId="held"
+"#;
+        let (mut p2, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(wrap_ctx),
+            (),
+            (300., 500.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p2.serve_windows(Box::new(NoopSurface));
+        p2.frame();
+
+        let sentence = p2
+            .host
+            .kernel()
+            .node_by_key(p2.host.kernel().find_by_test_id("sentence")[0])
+            .unwrap()
+            .id;
+        assert!(p2.inline_fragment_boxes(sentence).len() >= 2);
+        p2.contextmenu(sentence, None)
+            .expect("wrapped sentence contextmenu must succeed");
+        let held = p2
+            .host
+            .kernel()
+            .node_by_key(p2.host.kernel().find_by_test_id("held")[0])
+            .unwrap()
+            .id;
+        assert_eq!(
+            p2.host.kernel().node(held).unwrap().props.str(PropId::Text),
+            Some("s1")
+        );
+
+        let solo = p2
+            .host
+            .kernel()
+            .node_by_key(p2.host.kernel().find_by_test_id("solo")[0])
+            .unwrap()
+            .id;
+        assert!(p2.inline_fragment_boxes(solo).len() >= 2);
+        p2.contextmenu(solo, None)
+            .expect("standalone wrapped contextmenu inline run must succeed");
+        assert_eq!(
+            p2.host.kernel().node(held).unwrap().props.str(PropId::Text),
+            Some("s2")
+        );
+
+        // A genuinely covered wrapped inline run is still refused.
+        let covered = r##"component Covered
+  state opened = false
+  action open
+    opened = true
+  view
+    box position="relative" width=260 height=200
+      p font-size=14 line-height="18px" margin=0
+        text "Add your details in one step by "
+        text "entering the long link text here" press=open testId="inlineLink"
+        text "."
+      box position="absolute" inset=0 background-color="#000"
+"##;
+        let (mut p3, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(covered),
+            (),
+            (260., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p3.frame();
+        let blocked = p3
+            .host
+            .kernel()
+            .node_by_key(p3.host.kernel().find_by_test_id("inlineLink")[0])
+            .unwrap()
+            .id;
+        let err = p3.tap(blocked).unwrap_err();
+        assert!(err.contains("covered or not hit"), "{err}");
     }
 }

@@ -1163,7 +1163,10 @@ impl<D: DataSource> Presenter<D> {
                     "view {id}: mouse/contextmenu at must be a finite point inside its box"
                 ))
             }
-            None => b.center(),
+            None => {
+                let inline_frags = self.inline_fragment_boxes(id);
+                self.default_target_point(id, &b, &inline_frags)
+            }
         };
         if x < 0. || y < 0. || x >= self.viewport.0 || y >= self.viewport.1 {
             return Err(format!("view {id}: pointer point is outside the viewport"));
