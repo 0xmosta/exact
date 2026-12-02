@@ -198,10 +198,15 @@ test.each([false, true])('the agent drive boots and commits with modes (token cl
       column -exact-mode="density=compact"
         text \`\${n}\` testId="n"
 `);
-  const batch = resolve(appDir, 'batch.json');
-  writeFileSync(batch, JSON.stringify({ compiler: resolve(root, `target/debug/exact-web-js${EXE}`), work: resolve(appDir, 'runtime'), cases: [{ file: resolve(appDir, 'app.contract'), answers: [], facts: {}, hostSources: [], events: [{ tap: 'count' }, { tap: 'count' }] }] }));
-  const driven = spawnSync(process.execPath, ['semantics/difftest/js/drive.mjs', batch], { cwd: root, encoding: 'utf8' });
-  expect(driven.status, driven.stderr).toBe(0);
+  const file = resolve(appDir, 'app.contract');
+  const run = (name, input, ...flag) => {
+    writeFileSync(resolve(appDir, name), JSON.stringify(input));
+    const driver = spawnSync(process.execPath, ['semantics/difftest/js/drive.mjs', ...flag, resolve(appDir, name)], { cwd: root, encoding: 'utf8' });
+    expect(driver.status, driver.stderr).toBe(0);
+    return driver;
+  };
+  const prepared = run('programs.json', { compiler: resolve(root, `target/debug/exact-web-js${EXE}`), work: appDir, files: [file] }, '--prepare');
+  const driven = run('batch.json', { programs: [JSON.parse(prepared.stdout)], cases: [{ file, answers: [], facts: {}, hostSources: [], events: [{ tap: 'count' }, { tap: 'count' }] }] });
   const result = JSON.parse(driven.stdout);
   expect(result.error ?? result.outside).toBeUndefined();
   expect(result.lines.filter(line => line.startsWith('outcome '))).toEqual(['outcome ok', 'outcome ok', 'outcome ok']);
