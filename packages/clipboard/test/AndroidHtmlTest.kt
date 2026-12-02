@@ -77,6 +77,17 @@ class AndroidHtmlTest {
         }
     }
 
+    @Test fun aNumericHostOfAMegabyteCostsOnePass() {
+        // BigInteger parsed each part whole: 11.4 s decimal, 35.1 s hex, 9.2 s octal near 1 MiB.
+        for (host in listOf("9", "0x" + "f", "0" + "7")) {
+            val digits = host + host.last().toString().repeat((1 shl 20) - 64)
+            val start = System.nanoTime()
+            sanitizeHtml("<a href=\"http://$digits/\">x</a>")
+            val seconds = (System.nanoTime() - start) / 1e9
+            assertTrue("${host.take(2)}…: $seconds s", seconds < 1)
+        }
+    }
+
     @Test fun aCancelledSanitizeStops() {
         var checks = 0
         try {

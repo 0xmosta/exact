@@ -24,7 +24,8 @@ private val FORMATTING = ("a b blockquote br caption code dd del div dl dt em h1
     "small span strong sub sup table tbody td th thead tfoot tr u ul").split(" ").toSet()
 private val CONTAINERS = setOf("html", "body", "main", "section", "article", "header", "footer")
 /** Elements a browser parses with no contents. */
-private val VOID = setOf("area", "base", "br", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr", "param")
+private val VOID = setOf("area", "base", "basefont", "bgsound", "br", "embed", "hr", "img", "input", "link", "meta", "source",
+    "track", "wbr", "param")
 /** Elements whose contents are text up to their end tag, which no host keeps. */
 private val RAW = setOf("script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes")
 /** What may stand in `head`. */
@@ -36,7 +37,7 @@ private val REFUSED = setOf("noscript", "plaintext", "listing",
     "isindex", "applet", "object", "marquee", "keygen", "col", "colgroup", "nobr", "menuitem", "rb", "rp", "rt", "rtc")
 /** Start tags that close an open `p` (HTML's "in body" rules, `table` as in no-quirks mode). */
 private val CLOSES_P = ("address article aside blockquote center details dialog dir div dl fieldset figcaption figure footer " +
-    "header hgroup main menu nav ol p search section summary ul h1 h2 h3 h4 h5 h6 pre li dd dt hr table").split(" ").toSet()
+    "header hgroup main menu nav ol p search section summary ul h1 h2 h3 h4 h5 h6 pre li dd dt hr table xmp").split(" ").toSet()
 /** End tags HTML closes after generating implied end tags; any other end tag must close the current element itself. */
 private val BLOCK_END = (CLOSES_P - setOf("hr", "table", "p", "li", "dd", "dt")) + setOf("p", "li", "dd", "dt", "body", "html", "td", "th")
 private val IMPLIED = setOf("p", "li", "dd", "dt")
@@ -322,6 +323,9 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
         val blank = chars.all { it in " \t\n\u000c" }
         if (!blank) {
             if (phase == 4) refuse("text after the body")
+            // Before `html` or in an implied `head` a browser ignores white space, and after `</head>` puts it outside the
+            // body; written here, it would read back as the first; the body starts at the first other character.
+            if (phase == 0 || phase == 2) chars = chars.trimStart(' ', '\t', '\n', '\u000c')
             body()
             if (current in TABLE_ROWS) refuse("text directly in <$current>")
         } else if (phase != 3 || dropping) return
@@ -401,7 +405,8 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
             code = minOf(code * (if (hex) 16 else 10) + Character.digit(value[j], 16), 0x110000L)
             j++
         }
-        if (j == digits) { out.append(value, start, j); return j }
+        // `&#;` and `&#x;` are text by HTML's tokenizer, U+FFFD by Chromium's DOMParser: not modelled.
+        if (j == digits) refuse("a numeric reference with no digits")
         if (value.getOrNull(j) == ';') j++
         if (code in 0x80..0x9F) refuse("a numeric reference to a C1 control")
         out.appendCodePoint(if (code == 0L || code > 0x10FFFF || code in 0xD800..0xDFFF) 0xFFFD else code.toInt())
@@ -409,34 +414,61 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
     }
 }
 
-/** Whether an anchor keeps [href]: an absolute http(s) URL with a host, or mailto, with no white space, control
- * character or backslash. Apple's `URLComponents` rejects those, and the host must also be one the WHATWG URL parser
- * accepts, as the web's `new URL` does: a port of at most 65535, IPv6 without a zone, a numeric host by WHATWG's IPv4
- * rules. So Android keeps no link the web drops. */
+/**
+ * Whether an anchor keeps [href], by the web host's rule: it starts `http://`, `https://` or `mailto:`, and the WHATWG
+ * URL parser (`new URL`) accepts it, with a host for http(s). The parse here is WHATWG's for what decides that: trailing
+ * C0 controls and spaces trimmed and tabs and newlines removed; for http(s) extra slashes and backslashes skipped, the
+ * authority up to `/`, `\`, `?` or `#`, userinfo up to its last `@`, a port of at most 65535, IPv6 without a zone, and
+ * a percent-decoded host checked as a domain and, where its last label is a number, as an IPv4 address. Deliberately
+ * narrower than the web: a non-ASCII or `xn--` host (IDNA is not implemented) and `mailto://…` are refused.
+ */
 private fun linkable(href: String): Boolean {
-    if (href.any { it <= ' ' || it == '\u007f' || it == '\\' }) return false
-    val uri = try { java.net.URI(href) } catch (_: java.net.URISyntaxException) { return false }
-    return when (uri.scheme?.asciiLower()) {
-        "mailto" -> true
-        "http", "https" -> href.substring(uri.scheme.length).startsWith("://") && !uri.host.isNullOrEmpty() &&
-            whatwgHost(href.substring(uri.scheme.length + 3).takeWhile { it !in "/?#" }.substringAfterLast('@'))
-        else -> false
-    }
+    val start = href.take(8).asciiLower()
+    val http = start.startsWith("http://") || start.startsWith("https://")
+    if (!http && !start.startsWith("mailto:")) return false
+    val url = href.trimEnd { it <= ' ' }.filterNot { it == '\t' || it == '\n' || it == '\r' }
+    val rest = url.substring(url.indexOf(':') + 1)
+    if (!http) return !rest.startsWith("//")
+    val authority = rest.trimStart('/', '\\').takeWhile { it !in "/\\?#" }
+    val at = authority.lastIndexOf('@')
+    val hostPort = authority.substring(at + 1)
+    return hostPort.isNotEmpty() && whatwgHost(hostPort)
 }
 
-/** Whether [authority] (`host[:port]`, no userinfo) is a host and port the WHATWG URL parser accepts for a special
- * URL; only ASCII domains are accepted here, which is narrower than the web. */
+/** Whether [authority] (`host[:port]`, no userinfo) is a host and port WHATWG's parser accepts for a special URL. */
 private fun whatwgHost(authority: String): Boolean {
     val bracket = authority.startsWith("[")
     val close = if (bracket) authority.indexOf(']').takeIf { it > 0 } ?: return false else -1
     val host = if (bracket) authority.substring(1, close) else authority.substringBefore(':')
     val port = authority.substring(if (bracket) close + 1 else host.length)
+    if (!bracket && host.isEmpty()) return false
     if (port.isNotEmpty()) {
         if (port[0] != ':' || !port.substring(1).all { it in '0'..'9' }) return false
         val digits = port.substring(1).trimStart('0')
         if (digits.length > 5 || (digits.isNotEmpty() && digits.toInt() > 65535)) return false
     }
-    return if (bracket) ipv6(host) else domain(host)
+    return if (bracket) ipv6(host) else domain(percentDecoded(host) ?: return false)
+}
+
+/** [host] with its `%XX` escapes decoded, or null where that gives a non-ASCII byte (IDNA is not implemented). */
+private fun percentDecoded(host: String): String? {
+    if ('%' !in host) return host.takeIf { h -> h.all { it.code < 0x80 } }
+    val out = StringBuilder(host.length)
+    var i = 0
+    while (i < host.length) {
+        val c = host[i]
+        if (c == '%' && i + 2 <= host.lastIndex && host[i + 1].isHexDigit() && host[i + 2].isHexDigit()) {
+            val byte = (Character.digit(host[i + 1], 16) shl 4) or Character.digit(host[i + 2], 16)
+            if (byte >= 0x80) return null
+            out.append(byte.toChar())
+            i += 3
+        } else {
+            if (c.code >= 0x80) return null
+            out.append(c)
+            i++
+        }
+    }
+    return out.toString()
 }
 
 /** An IPv6 address as WHATWG parses one: eight groups of up to four hex digits, one `::`, an IPv4 tail; no zone. */
@@ -464,31 +496,40 @@ private fun ipv6(address: String): Boolean {
     return if (halves.size == 2) groups <= 7 else groups == 8
 }
 
-/** A domain WHATWG accepts, ASCII only: and where its last label is a number, an IPv4 address by WHATWG's rules
- * (`0x` hex, a leading `0` octal, at most four parts, each in range), which `09` and `0x100000000` are not. */
+/** WHATWG's forbidden domain code points, ASCII ones; C0 controls and DEL too. */
+private const val FORBIDDEN_DOMAIN = " #%/:<>?@[\\]^|"
+
+/** A decoded ASCII domain WHATWG accepts: lower-cased by UTS 46, none of its forbidden code points, no `xn--` label
+ * (whose Punycode is not checked here), and where its last label is a number, an IPv4 address by WHATWG's rules. */
 private fun domain(host: String): Boolean {
-    if (host.isEmpty() || !host.all { it.isAsciiLetterOrDigit() || it in ".-_" }) return false
-    val parts = host.split('.').let { if (it.size > 1 && it.last().isEmpty()) it.dropLast(1) else it }
-    val last = parts.last()
+    if (host.any { it < ' ' || it == '\u007f' || it in FORBIDDEN_DOMAIN }) return false
+    val parts = host.asciiLower().split('.')
+    if (parts.any { it.startsWith("xn--") }) return false
+    val labels = if (parts.size > 1 && parts.last().isEmpty()) parts.dropLast(1) else parts
+    val last = labels.last()
     val numeric = last.isNotEmpty() && (last.all { it in '0'..'9' } || ipv4Number(last) != null)
     if (!numeric) return true
-    if (parts.size > 4) return false
-    val numbers = parts.map { ipv4Number(it) ?: return false }
-    if (numbers.dropLast(1).any { it > java.math.BigInteger.valueOf(255) }) return false
-    return numbers.last() < java.math.BigInteger.valueOf(256).pow(5 - numbers.size)
+    if (labels.size > 4) return false
+    val numbers = labels.map { ipv4Number(it) ?: return false }
+    if (numbers.dropLast(1).any { it > 255 }) return false
+    return numbers.last() < 1L shl (8 * (5 - numbers.size))
 }
 
-/** One part of a WHATWG IPv4 address, or null where it is none. */
-private fun ipv4Number(part: String): java.math.BigInteger? {
+/** One part of a WHATWG IPv4 address (`0x` hex, a leading `0` octal, else decimal), or null where it is none. A value
+ * past 2³² is [Long.MAX_VALUE]: no address takes it, and the digits are never parsed whole, so a host of a million
+ * digits costs one pass. */
+private fun ipv4Number(part: String): Long? {
     if (part.isEmpty()) return null
     val (digits, radix) = when {
         part.startsWith("0x") || part.startsWith("0X") -> part.substring(2) to 16
         part.length > 1 && part[0] == '0' -> part.substring(1) to 8
         else -> part to 10
     }
-    if (digits.isEmpty()) return java.math.BigInteger.ZERO
-    if (!digits.all { Character.digit(it, radix) >= 0 && it.code < 0x80 }) return null
-    return java.math.BigInteger(digits, radix)
+    if (!digits.all { it.code < 0x80 && Character.digit(it, radix) >= 0 }) return null
+    val significant = digits.trimStart('0')
+    if (significant.isEmpty()) return 0
+    if (significant.length > mapOf(16 to 8, 8 to 11, 10 to 10).getValue(radix)) return Long.MAX_VALUE
+    return significant.toLong(radix)
 }
 
 private fun escape(value: String, attribute: Boolean): String {
