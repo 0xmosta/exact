@@ -14,14 +14,17 @@
 // kept path reads the editor's save, and once another program has replaced
 // the file the next launch has forgotten it (ENOENT). A Linux drive and a
 // web drive keep nothing (D6), so they show the rows within the session.
+// Linux also opens the document from a launch given its `file:` URL, as the
+// desktop's recent files give it.
 //
 // usage: bun scripts/fixtures/kept-editor/kept.drives.mjs <web|linux|macos>, the app built first with
 //   EXACT_APP_DIR=scripts/fixtures/kept-editor set: host/web/build.mjs kept-editor-web,
 //   scripts/build-linux.mjs kept-editor, or host/apple/build.mjs kept-editor-apple
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const root = resolve(import.meta.dir, '../../..');
 const host = process.argv[2] ?? 'web';
@@ -33,8 +36,8 @@ function check(what, ok, detail = '') {
 }
 
 /** One launch: each op's JSON reply, in order. `during(i)` runs as reply `i` arrives. */
-function launch(storage, ops, { reset = true, during = () => {} } = {}) {
-  const args = ['scripts/agent.mjs', host, '--json', '--storage', storage, ...(reset ? ['--reset-storage'] : []), ...ops];
+function launch(storage, ops, { reset = true, during = () => {}, url } = {}) {
+  const args = ['scripts/agent.mjs', host, '--json', '--storage', storage, ...(reset ? ['--reset-storage'] : []), ...(url ? ['--url', url] : []), ...ops];
   const child = spawn('bun', args, { cwd: root, env: { ...process.env, EXACT_APP_DIR: app } });
   const replies = [];
   let out = '', err = '';
@@ -61,6 +64,18 @@ const one = (tree, id) => shown(tree, id)[0];
 const dir = mkdtempSync(join(tmpdir(), 'kept-editor-'));
 const file = join(dir, 'notes.md'), run = `kept-${Date.now().toString(36)}`;
 writeFileSync(file, '# Notes\n\nfirst\n');
+
+if (host === 'linux') {
+  const folder = join(dir, 'my notes');
+  mkdirSync(folder);
+  const document = join(folder, 'notes.md');
+  const contents = '# Opened from the desktop\n';
+  writeFileSync(document, contents);
+  const [, tree] = await launch(`${run}-url`, ['clock settle', 'tree'], { url: pathToFileURL(document).href });
+  const path = one(tree, 'path') ?? '';
+  check('a file URL at launch opens its document', /^doc:\/\d+\/my notes\/notes\.md$/.test(path) && one(tree, 'open-file') === path && one(tree, 'on-disk') === contents, JSON.stringify(tree));
+}
+
 /** Another program's atomic replace: a new file renamed over the path, as a sync client or another editor saves. */
 function replace(text) {
   writeFileSync(`${file}.theirs`, text);

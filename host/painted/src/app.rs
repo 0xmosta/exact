@@ -49,6 +49,9 @@ use exact_runner::DataSource;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod launch;
+pub use launch::LaunchArgument;
+
 /// The first non-flag path or scheme argument. @ref LLP 1038 D8
 pub fn launch_location(args: impl IntoIterator<Item = String>, compat: &str) -> String {
     launch_argument(args).map_or_else(|| "/".into(), |href| incoming_location(&href, compat))
@@ -77,12 +80,19 @@ pub(crate) struct IncomingLinks {
     origins: Vec<String>,
 }
 
+fn compat_inputs(compat: &str) -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(compat)
+        .ok()
+        .and_then(|value| value.get("inputs").cloned())
+        .unwrap_or_default()
+}
+
 impl IncomingLinks {
     pub(crate) fn from_compat(compat: &str) -> Self {
-        let inputs = serde_json::from_str::<serde_json::Value>(compat)
-            .ok()
-            .and_then(|value| value.get("inputs").cloned())
-            .unwrap_or_default();
+        Self::from_inputs(&compat_inputs(compat))
+    }
+
+    fn from_inputs(inputs: &serde_json::Value) -> Self {
         Self {
             mount: inputs.get("webMount").cloned(),
             origins: inputs
@@ -174,12 +184,7 @@ fn location_through(
 /// after a login item's `--login` (the Windows host's `Run` value, LLP
 /// 1133.025 D2) is that flag's, not a location.
 pub fn launch_argument(args: impl IntoIterator<Item = String>) -> Option<String> {
-    let mut after_login = false;
-    args.into_iter().find(|arg| {
-        let login_word = after_login && arg == "hidden";
-        after_login = arg == "--login";
-        !arg.starts_with('-') && !login_word
-    })
+    launch::positional_arguments(args).next()
 }
 
 /// `EXACT_SCALE`: device pixels per point, 1 when unset. A scale the
@@ -272,6 +277,9 @@ pub struct Config {
     /// Whether `launch` arrived from outside the app (argument or `EXACT_LAUNCH_URL`;
     /// LLP 1038 D8), so the route table's `external=` policy applies.
     pub launch_external: bool,
+    /// The documents the launch names, as absolute paths in argument order
+    /// ([`Config::read_linux_launch`]); boot takes them.
+    pub launch_documents: Vec<String>,
     /// The plan to boot: the binary's own bytes, borrowed, unless another
     /// plan was selected.
     pub plan: std::borrow::Cow<'static, [u8]>,
@@ -544,6 +552,7 @@ impl Config {
             // command line to arrive by (LLP 1133.023 D15 item 3).
             launch,
             launch_external,
+            launch_documents: Vec::new(),
             plan,
             fallback_plan,
             assets: env("EXACT_ASSETS")
@@ -812,6 +821,7 @@ pub(crate) fn boot_presenter_with_painter<D: DataSource + Default>(
     let (dev_url, dev_said) = (config.dev_url.clone(), config.dev_said.clone());
     let hatches = config.hatches;
     let packages = config.packages.clone();
+    let launch_documents = std::mem::take(&mut config.launch_documents);
     let delivered = |mut booted: (Presenter<D>, Option<String>),
                      updates: Option<Box<dyn Store>>,
                      dev_identity: Option<String>| {
@@ -835,6 +845,9 @@ pub(crate) fn boot_presenter_with_painter<D: DataSource + Default>(
         }
         booted.0.set_development(dev_url.clone(), dev_identity);
         booted.0.said_at_boot(dev_said.clone());
+        for path in launch_documents {
+            booted.0.open_document_when_active(path);
+        }
         booted
     };
     let module = config.module.clone();

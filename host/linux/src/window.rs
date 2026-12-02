@@ -19,7 +19,7 @@ mod tray;
 mod tray_wire;
 
 use crate::event_loop::LocalPlan;
-use exact_painted::app::{boot_presenter, Config};
+use exact_painted::app::{boot_presenter, Config, LaunchArgument};
 use exact_painted::desktop::WindowSettings;
 use exact_painted::presenter::top::StatusMenuAction;
 use exact_painted::presenter::{wall_since, Presenter};
@@ -71,7 +71,7 @@ pub(super) fn run<D: DataSource + Default>(config: &mut Config, started: Instant
     {
         match instance::claim(
             &app_id,
-            instance::launch_uris(),
+            config.handoff_uris(),
             startup_token.clone(),
             events.create_proxy(),
         ) {
@@ -149,7 +149,7 @@ enum Event {
     TrayJournal(String),
     InstanceActivate {
         token: Option<String>,
-        uris: Vec<String>,
+        arguments: Vec<LaunchArgument>,
     },
 }
 
@@ -447,8 +447,8 @@ impl<D: DataSource + Default> App<'_, D> {
         false
     }
 
-    fn deliver_instance_uris(&mut self, uris: Vec<String>, now: f64) {
-        if uris.is_empty() {
+    fn deliver_instance_arguments(&mut self, arguments: Vec<LaunchArgument>, now: f64) {
+        if arguments.is_empty() {
             return;
         }
         let Some(session) = self.session.as_mut() else {
@@ -456,49 +456,17 @@ impl<D: DataSource + Default> App<'_, D> {
         };
         warn(session.presenter.advance(now));
         let host_now = session.presenter.host().now();
-        for uri in uris {
-            if let Some(path) = file_uri_or_path(&uri) {
-                if let Err(refused) = session.presenter.open_document(path) {
-                    session.presenter.host_mut().log(refused);
-                }
-            } else if let Some(refused) = session.presenter.open_location(&uri, host_now) {
-                session.presenter.host_mut().log(refused);
-            }
-        }
-    }
-}
-
-fn file_uri_or_path(raw: &str) -> Option<String> {
-    if let Some(rest) = raw.strip_prefix("file://") {
-        let path = rest.strip_prefix("localhost").unwrap_or(rest);
-        if path.starts_with('/') {
-            return Some(percent_decode(path));
-        }
-    }
-    if raw.starts_with('/') && !raw.contains("://") && std::path::Path::new(raw).exists() {
-        return Some(raw.to_owned());
-    }
-    None
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
-                if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    out.push(byte);
-                    i += 3;
-                    continue;
+        for argument in arguments {
+            match argument {
+                LaunchArgument::Document(path) => session.presenter.open_document_when_active(path),
+                LaunchArgument::Location(href) => {
+                    if let Some(refused) = session.presenter.open_location(&href, host_now) {
+                        session.presenter.host_mut().log(refused);
+                    }
                 }
             }
         }
-        out.push(bytes[i]);
-        i += 1;
     }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
 }
 
 fn theme(dark: bool) -> Theme {
@@ -659,12 +627,12 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                 }
                 return;
             }
-            Event::InstanceActivate { token, uris } => {
+            Event::InstanceActivate { token, arguments } => {
                 if let Some(token) = token {
                     self.lifecycle.pending_token.store(&token, Instant::now());
                 }
                 self.bring_forward(events);
-                self.deliver_instance_uris(uris, now);
+                self.deliver_instance_arguments(arguments, now);
                 return;
             }
             Event::Access(event) => {

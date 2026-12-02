@@ -118,6 +118,7 @@ fn boot_config(compat: &str, plan: Vec<u8>, assets: PathBuf) -> Config {
         content_region: None,
         launch: "/".into(),
         launch_external: false,
+        launch_documents: Vec::new(),
         plan: plan.into(),
         fallback_plan: None,
         assets,

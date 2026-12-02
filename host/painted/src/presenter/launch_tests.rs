@@ -1,5 +1,4 @@
-//! The first window to show a host that booted with nothing showing it
-//! (LLP 1133.017 D7) gives its URL or share as the launch location.
+//! Delivering launch URLs, shares and documents around data activation.
 use super::*;
 use exact_kernel::PropValue;
 use exact_runner::{DataError, Value};
@@ -9,6 +8,7 @@ use std::rc::Rc;
 /// A module whose image is loaded once `loaded` says so.
 struct NoData {
     loaded: Rc<Cell<bool>>,
+    activation_error: Option<&'static str>,
 }
 impl DataSource for NoData {
     fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -16,6 +16,10 @@ impl DataSource for NoData {
     }
     fn preload(&self) -> Result<bool, DataError> {
         Ok(self.loaded.get())
+    }
+    fn activate(&mut self) -> Result<(), DataError> {
+        self.activation_error
+            .map_or(Ok(()), |error| Err(DataError::Unavailable(error.into())))
     }
 }
 
@@ -57,6 +61,7 @@ fn unshown(loaded: &Rc<Cell<bool>>) -> Presenter<NoData> {
         &contract::compile(APP).unwrap().encode(),
         NoData {
             loaded: loaded.clone(),
+            activation_error: None,
         },
         (400., 500.),
         1.,
@@ -159,4 +164,120 @@ fn a_share_given_before_the_data_module_is_active_lands_with_it() {
     };
     assert_eq!(claims(&p), 1, "the claim is journaled once");
     let _ = std::fs::remove_file(source);
+}
+
+const DOCUMENT_APP: &str = r#"component App
+  state opened = ""
+  state accepting = true
+  action open(path: string)
+    opened = opened + path + " "
+    accepting = path != "last"
+  view
+    column
+      if accepting
+        input testId="open-file" change=open
+      text opened testId="opened"
+"#;
+
+#[test]
+fn documents_a_launch_names_wait_for_active_data_and_arrive_once_in_order() {
+    let plan = crate::test_plan(DOCUMENT_APP);
+    let loaded = Rc::new(Cell::new(false));
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &plan,
+        NoData {
+            loaded: loaded.clone(),
+            activation_error: None,
+        },
+        (200., 100.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert_eq!(error, None);
+    p.open_document_when_active("first".into());
+    p.open_document_when_active("second".into());
+    let _ = p.frame();
+    p.first_pixel();
+    assert_eq!(p.data_state(), 0);
+    assert_eq!(text(&p, "opened"), "");
+
+    loaded.set(true);
+    p.first_pixel();
+    assert_eq!(p.data_state(), 1);
+    assert_eq!(text(&p, "opened"), "first second ");
+
+    p.open_document_when_active("last".into());
+    assert_eq!(text(&p, "opened"), "first second last ");
+    p.open_document_when_active("refused".into());
+    let _ = p.frame();
+    p.first_pixel();
+    assert_eq!(text(&p, "opened"), "first second last ");
+    let logs = exact_runner::agent::logs(p.host.runner(), 0).to_string();
+    assert_eq!(
+        logs.matches("open-file: no field with a change handler")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_failed_activation_refuses_held_and_later_launch_documents() {
+    let plan = crate::test_plan(DOCUMENT_APP);
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &plan,
+        NoData {
+            loaded: Rc::new(Cell::new(true)),
+            activation_error: Some("document data could not load"),
+        },
+        (200., 100.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert_eq!(error, None);
+    assert_eq!(p.data_state(), 0);
+    p.open_document_when_active("first.md".into());
+    p.open_document_when_active("second.md".into());
+    assert!(!p
+        .host
+        .runner()
+        .journal()
+        .any(|line| line.contains("open-file:")));
+
+    let _ = p.frame();
+    p.first_pixel();
+    assert_eq!(p.data_state(), -1);
+    assert!(p
+        .activation_error()
+        .unwrap()
+        .contains("document data could not load"));
+    assert_eq!(text(&p, "opened"), "");
+    assert_eq!(
+        document_refusals(&p),
+        ["first.md", "second.md"].map(|path| format!(
+            "open-file: {path} was not opened: {}",
+            p.activation_error().unwrap()
+        ))
+    );
+
+    p.open_document_when_active("later.md".into());
+    assert_eq!(text(&p, "opened"), "");
+    assert_eq!(
+        document_refusals(&p),
+        ["first.md", "second.md", "later.md"].map(|path| format!(
+            "open-file: {path} was not opened: {}",
+            p.activation_error().unwrap()
+        ))
+    );
+}
+
+fn document_refusals(p: &Presenter<NoData>) -> Vec<&str> {
+    p.host
+        .runner()
+        .journal()
+        .filter_map(|line| line.find("open-file: ").map(|start| &line[start..]))
+        .collect()
 }

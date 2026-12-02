@@ -137,6 +137,7 @@ fn run_composed_with<D: DataSource + Default>(
     }
     let started = Instant::now();
     let mut config = Config::from_env(baked, compat);
+    config.read_linux_launch();
     config.content_region = region;
     config.hatches = composed.hatches;
     config.packages = composed.packages;

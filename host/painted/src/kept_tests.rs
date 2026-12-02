@@ -348,3 +348,128 @@ fn chosen_documents_outlast_the_launch_in_a_desktop_session() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_launch_reopens_a_kept_document_at_its_saved_path_and_keeps_another_it_opens() {
+    use crate::presenter::{PainterChoice, Presenter};
+    use exact_data::documents::{self, Resolved};
+    use exact_runner::{DataError, DataSource, Value};
+
+    const PHASE: &str = "EXACT_LINUX_KEPT_REOPEN_PHASE";
+    let Some(phase) = std::env::var_os(PHASE) else {
+        let root = scratch("reopen").canonicalize().unwrap();
+        std::fs::write(root.join("notes.md"), "notes").unwrap();
+        std::fs::write(root.join("other.md"), "other").unwrap();
+        let failure = ["choose", "reopen"].into_iter().find_map(|phase| {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "kept::tests::a_launch_reopens_a_kept_document_at_its_saved_path_and_keeps_another_it_opens",
+                ])
+                .env(PHASE, phase)
+                .env("XDG_SESSION_TYPE", "wayland")
+                .env("HOME", &root)
+                .env("XDG_DATA_HOME", root.join("data"))
+                .env("XDG_CACHE_HOME", root.join("cache"))
+                .env_remove("EXACT_AGENT")
+                .env_remove("EXACT_SMOKE")
+                .env_remove("EXACT_SHOT")
+                .env_remove("EXACT_DISPLAY")
+                .output()
+                .unwrap();
+            (!output.status.success()).then_some((phase, output))
+        });
+        std::fs::remove_dir_all(root).unwrap();
+        if let Some((phase, output)) = failure {
+            panic!(
+                "launch {phase}: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        return;
+    };
+
+    struct Editor;
+    impl DataSource for Editor {
+        fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
+            ().query(source, args)
+        }
+        fn app_id(&self) -> &str {
+            "test.exact.kept-reopen"
+        }
+        fn grants(&self) -> &'static str {
+            "doc.keep\nfs.read doc:/"
+        }
+    }
+
+    let root = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let file = root.join("notes.md");
+    let other = root.join("other.md");
+    let saved = root.join("document-path");
+    let plan = crate::test_plan(
+        r#"component App
+  state opened = ""
+  action open(path: string)
+    opened = path
+  view
+    column
+      head title=opened
+      input testId="open-file" change=open
+"#,
+    );
+    let (mut presenter, error) = Presenter::boot_with_fixture_fonts(
+        &plan,
+        Editor,
+        (200., 100.),
+        1.,
+        root,
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert_eq!(error, None);
+    let reopening = phase == "reopen";
+    if reopening {
+        presenter.open_document_when_active(other.to_str().unwrap().into());
+        presenter.open_document_when_active(file.to_str().unwrap().into());
+    }
+    let _ = presenter.frame();
+    presenter.first_pixel();
+    assert_eq!(presenter.data_state(), 1);
+    if !reopening {
+        let path = chosen(0, &file).expect("the desktop picker keeps the document");
+        std::fs::write(saved, path).unwrap();
+        return;
+    }
+
+    let kept_path = std::fs::read_to_string(saved).unwrap();
+    let list = kept::list(0).expect("the desktop session opened its kept set");
+    assert!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == kept_path),
+        "kept path {kept_path} disappeared after reopening: {list}"
+    );
+    let resolves_to_file = |doc: &str| {
+        let Resolved::Real { path, .. } = documents::resolve(doc, 0).unwrap() else {
+            panic!("{doc} must name the file");
+        };
+        assert_eq!(documents::folder(doc, 0).unwrap().join(path), file);
+    };
+    resolves_to_file(&kept_path);
+    let opened = presenter.host().runner().head().title.unwrap();
+    resolves_to_file(&opened);
+    // The other document, opened from the system, is kept too, the file
+    // alone (LLP 1069.010.000 D3), and noted in the recent-files store.
+    let mut names: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["notes.md", "other.md"]);
+    assert!(recents().unwrap().held().contains(&other));
+}

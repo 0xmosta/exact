@@ -11,6 +11,7 @@
 use super::spec::normalize_token;
 use super::tray_wire::{dbus_app_id, dbus_app_object_path};
 use super::Event;
+use exact_painted::app::LaunchArgument;
 use futures_lite::future;
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -60,15 +61,16 @@ impl ApplicationObject {
         let token = extract_platform_token(&platform_data);
         let _ = self.proxy.send_event(Event::InstanceActivate {
             token,
-            uris: Vec::new(),
+            arguments: Vec::new(),
         });
     }
 
     fn open(&self, uris: Vec<String>, platform_data: HashMap<String, OwnedValue>) {
         let token = extract_platform_token(&platform_data);
+        let arguments = uris.into_iter().map(LaunchArgument::from_uri).collect();
         let _ = self
             .proxy
-            .send_event(Event::InstanceActivate { token, uris });
+            .send_event(Event::InstanceActivate { token, arguments });
     }
 
     fn activate_action(
@@ -78,13 +80,14 @@ impl ApplicationObject {
         platform_data: HashMap<String, OwnedValue>,
     ) {
         let token = extract_platform_token(&platform_data);
-        let uris = (!action_name.is_empty())
+        let arguments = (!action_name.is_empty())
             .then_some(action_name)
             .into_iter()
+            .map(LaunchArgument::from_uri)
             .collect();
         let _ = self
             .proxy
-            .send_event(Event::InstanceActivate { token, uris });
+            .send_event(Event::InstanceActivate { token, arguments });
     }
 }
 
@@ -99,21 +102,6 @@ fn extract_platform_token(platform_data: &HashMap<String, OwnedValue>) -> Option
         }
     }
     None
-}
-
-/// Collect positional launch arguments / `EXACT_LAUNCH_URL` to hand off to an
-/// already-running instance.
-pub(super) fn launch_uris() -> Vec<String> {
-    let mut uris: Vec<String> = std::env::args()
-        .skip(1)
-        .filter(|arg| !arg.is_empty() && !arg.starts_with('-'))
-        .collect();
-    if let Ok(url) = std::env::var("EXACT_LAUNCH_URL") {
-        if !url.is_empty() && !uris.contains(&url) {
-            uris.push(url);
-        }
-    }
-    uris
 }
 
 /// Claim `org.freedesktop.Application` for `app_id`, or hand off to the running instance.

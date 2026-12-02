@@ -19,6 +19,7 @@ fn delivery(platform: &str) {
             content_region: None,
             launch,
             launch_external: true,
+            launch_documents: Vec::new(),
             plan: plan.clone().into(),
             fallback_plan: None,
             assets: std::path::PathBuf::new(),

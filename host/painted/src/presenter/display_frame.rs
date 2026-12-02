@@ -737,6 +737,7 @@ impl<D: DataSource> Presenter<D> {
             log_alert(&line);
         }
         self.activation_failed = Some(error);
+        self.land_launch_documents();
     }
 
     pub(super) fn activate_first_pixel(&mut self) {
@@ -765,6 +766,7 @@ impl<D: DataSource> Presenter<D> {
         }
         self.land_cold_share();
         self.land_launch_share();
+        self.land_launch_documents();
         if (!self.reader_blesses || self.reader_drew_after_paint) && !self.blessed {
             self.blessed = true;
             if let Some(u) = self.updates.as_mut() {

@@ -100,8 +100,7 @@ impl<D: DataSource> Host<D> {
     }
 
     /// A real path arriving at the `open-file` field becomes the document
-    /// path, for an app granted `fs.read doc:/` (LLP 1069.010 D1): this
-    /// host's one route in besides `EXACT_LAUNCH_URL`.
+    /// path for an app granted `fs.read doc:/` (LLP 1069.010 D1).
     fn document_value(&self, view: ViewId, event: Event) -> Event {
         let Event::Change(exact_runner::ControlValue::Text(path)) = &event else {
             return event;

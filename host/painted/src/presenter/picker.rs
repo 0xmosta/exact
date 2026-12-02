@@ -842,6 +842,38 @@ impl<D: DataSource> Presenter<D> {
         );
     }
 
+    /// A document a launch names, its own or a later one's handed over:
+    /// [`Self::open_document`] once the data is active, and refused if it
+    /// failed to activate, a refusal going to stderr and the journal. One
+    /// the app took is kept, the file alone, as what the system opened is
+    /// (LLP 1069.010.000 D3). The kept set restores its handles' numbers as
+    /// the data activates (D4); a handle minted before that can take one of
+    /// them, and the document kept at it is then forgotten.
+    pub fn open_document_when_active(&mut self, path: String) {
+        let refusal = if let Some(cause) = self.activation_error() {
+            Some(format!("open-file: {path} was not opened: {cause}"))
+        } else if self.host.data_pending() {
+            self.pending_launch.documents.push(path);
+            return;
+        } else {
+            let opened = self.open_document(path.clone());
+            if opened.is_ok() {
+                crate::kept::chosen(0, std::path::Path::new(&path));
+            }
+            opened.err()
+        };
+        if let Some(refused) = refusal {
+            eprintln!("exact: {refused}");
+            self.host.log(refused);
+        }
+    }
+
+    pub(super) fn land_launch_documents(&mut self) {
+        for path in std::mem::take(&mut self.pending_launch.documents) {
+            self.open_document_when_active(path);
+        }
+    }
+
     /// Deliver a file opened by the desktop through the app's declared
     /// `open-file` change handler (LLP 1069.010 D1).
     pub fn open_document(&mut self, path: String) -> Result<(), String> {
@@ -882,6 +914,16 @@ impl<D: DataSource> Presenter<D> {
             eprintln!("exact: {e}");
         }
     }
+}
+
+/// What a launch brought that waits for the data to activate.
+#[derive(Default)]
+pub(super) struct PendingLaunch {
+    /// Paths for [`Presenter::open_document_when_active`], in order.
+    documents: Vec<String>,
+    /// A launch share's copies ([`Presenter::launch_share`]), until storage
+    /// is configured.
+    share: Option<(exact_runner::share_in::Claimed, crate::picker::Held)>,
 }
 
 #[cfg(test)]

@@ -57,6 +57,7 @@ fn run_installed<D: DataSource + Default>(
     }
     let started = std::time::Instant::now();
     let mut config = exact_painted::app::Config::from_env(baked, compat);
+    config.read_linux_launch();
     config.hatches = composed.hatches;
     config.packages = composed.packages;
     let base = exact_painted::picker::xdg_base("XDG_DATA_HOME", ".local/share");

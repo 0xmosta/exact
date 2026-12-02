@@ -900,6 +900,15 @@ in argument order. Relative filenames resolve in the launching process's
 working directory. An app that reads filenames in its Rust startup code can
 move that logic into the handler to receive cold and warm opens once each.
 
+On Linux, a local `file:` URL passed to the executable opens as a document,
+which is how the desktop's recent files reopen one. A path opens as a
+document when it names a file whose name ends, whatever its case, in a suffix
+`file_handlers` declare, or a folder when they declare `inode/directory`; any
+other argument is a location. Relative paths resolve in the launching
+process's working directory. Each document is delivered to the `open-file`
+field once the app's data is active, and a later launch of a `keepRunning` app
+hands its location and documents to the running one.
+
 Widget entries are top-level `app.json` `widgets` rows. For example:
 
 ```json

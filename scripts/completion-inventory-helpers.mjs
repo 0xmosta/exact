@@ -202,7 +202,9 @@ export function helperClassifications(group) {
     ["painted:host/painted/src/canvas/requests.rs", "CanvasHost::journal"],
   ]),
   group("session lifecycle", ["one-shot"], "host/session startup and platform configuration", "UI-owned",
-    "canvas/jni_start.rs starts or adopts the process's canvas session and binds its APK AssetManager; snapshot/jni.rs binds the APK AssetManager for widget renders; canvas/tls.rs installs its Android trust provider; canvas/jni_extensions.rs retires idle HTTP pools on Android network changes.", [
+    "canvas/jni_start.rs starts or adopts the process's canvas session and binds its APK AssetManager; snapshot/jni.rs binds the APK AssetManager for widget renders; canvas/tls.rs installs its Android trust provider; canvas/jni_extensions.rs retires idle HTTP pools on Android network changes. " +
+    "app/launch.rs reads Linux launch arguments and converts between launch settings and instance handoff URIs.", [
+    ["painted:host/painted/src/app/launch.rs", "Config::handoff_uris Config::read_linux_launch LaunchArgument::from_uri"],
     ["painted:host/painted/src/canvas/jni_start.rs", "Java_dev_exact_canvas_Native_adopt Java_dev_exact_canvas_Native_assets Java_dev_exact_canvas_Native_start Java_dev_exact_canvas_Native_startAsync"],
     ["painted:host/painted/src/snapshot/jni.rs", "Java_dev_exact_widgets_Native_assets"],
     ["painted:host/painted/src/canvas/tls.rs", "initialize Java_dev_exact_canvas_Native_trust"],

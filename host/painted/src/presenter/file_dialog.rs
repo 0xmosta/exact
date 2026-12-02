@@ -97,7 +97,7 @@ pub fn declared_types(compat: &str) -> Result<Vec<FileType>, String> {
 }
 
 /// The File System Access API's suffix, as the manifest readers write it.
-fn canonical_suffix(value: &str) -> bool {
+pub(crate) fn canonical_suffix(value: &str) -> bool {
     value.starts_with('.')
         && !value.ends_with('.')
         && value.len() <= 16

@@ -87,7 +87,7 @@ impl<D: DataSource> Presenter<D> {
         if let Some(e) = self.launch_at(&claimed.location, now_ms) {
             error.get_or_insert(e);
         }
-        self.launch_share = Some((claimed, held));
+        self.pending_launch.share = Some((claimed, held));
         error.map_or(Ok(()), Err)
     }
 
@@ -142,7 +142,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// A launch share's copies, when storage was not configured at its claim.
     pub(crate) fn land_launch_share(&mut self) {
-        let Some((mut claimed, held)) = self.launch_share.take() else {
+        let Some((mut claimed, held)) = self.pending_launch.share.take() else {
             return;
         };
         if let Err(e) = self.land(&mut claimed, &held) {

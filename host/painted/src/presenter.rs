@@ -257,9 +257,8 @@ pub struct Presenter<D: DataSource> {
     /// Nothing shows the session, so its data module activates with no
     /// pixel ([`Presenter::activate_unshown`]), until a frame is displayed.
     unshown: bool,
-    /// A launch share's copies ([`Presenter::launch_share`]), until storage
-    /// is configured.
-    launch_share: Option<(exact_runner::share_in::Claimed, crate::picker::Held)>,
+    /// Documents and share files waiting for data activation.
+    pending_launch: picker::PendingLaunch,
     /// Why the data module did not activate ([`Presenter::activation_error`]).
     activation_failed: Option<String>,
     dev: Option<crate::fetch::Poller>,
@@ -775,7 +774,7 @@ impl<D: DataSource> Presenter<D> {
             module: None,
             painted: false,
             unshown: false,
-            launch_share: None,
+            pending_launch: Default::default(),
             activation_failed: None,
             dev: None,
             waiting: None,
